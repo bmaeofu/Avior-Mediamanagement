@@ -1,0 +1,73 @@
+import type { AppConfig } from "./config";
+import type {
+  ChannelAvailability,
+  DecisionResult,
+  HistoryEntry,
+  StatusResponse,
+  TimerResponse,
+} from "./types";
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  let response: Response;
+  try {
+    response = await fetch(path, {
+      ...init,
+      headers: { Accept: "application/json", ...init?.headers },
+    });
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    throw new Error(`Cannot reach timer service: ${reason}`);
+  }
+
+  if (!response.ok) {
+    let detail = `Request failed (${response.status})`;
+    try {
+      const body: unknown = await response.json();
+      if (typeof body === "object" && body !== null && "detail" in body) {
+        const value = body.detail;
+        detail = typeof value === "string" ? value : JSON.stringify(value);
+      }
+    } catch {
+      // Keep the HTTP status when the server returned no JSON error body.
+    }
+    throw new Error(detail);
+  }
+
+  return response.json() as Promise<T>;
+}
+
+export function getStatus(): Promise<StatusResponse> {
+  return request("/api/status");
+}
+
+export function getChannels(): Promise<ChannelAvailability[]> {
+  return request("/api/channels");
+}
+
+export function getDecisions(): Promise<DecisionResult[]> {
+  return request("/api/decisions");
+}
+
+export function getTimers(): Promise<TimerResponse> {
+  return request("/api/timers");
+}
+
+export function getHistory(): Promise<HistoryEntry[]> {
+  return request("/api/history");
+}
+
+export function getConfig(): Promise<AppConfig> {
+  return request("/api/config");
+}
+
+export function saveConfig(yaml: string): Promise<StatusResponse> {
+  return request("/api/config", {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ yaml }),
+  });
+}
+
+export function reconcileNow(): Promise<StatusResponse> {
+  return request("/api/reconcile", { method: "POST" });
+}

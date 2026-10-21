@@ -1,0 +1,44 @@
+# Copy this file to /mnt/user/appdata/dvbviewer_timer/config/config.yaml and edit it before use.
+# Leave credentials in the Komodo environment settings, not in this file.
+server:
+  base_url: "http://dvbms:8089"
+  username: null
+
+# Read-only Avior MongoDB used to load name_exclude/sub_exclude at reconciliation time.
+avior_go:
+  mongo_url: "mongodb://192.168.178.75:27017"
+  database: "Avior"
+  timeout_seconds: 10
+
+media:
+  search_paths:
+    - "/media/tv"
+    - "/media/transcoded"
+
+# Replace with explicit DVBMS channel IDs. Empty means automatic scheduling is disabled.
+channels: []
+
+# Add explicit include/exclude rules before enabling scheduling.
+film_rules: []
+
+quality:
+  duration_tolerance_percent: 20
+  resolution_min_improvement_percent: 20
+  audio_accuracy: "medium"
+
+timer:
+  max_open_timers_per_movie: 2
+  pre_minutes: 2
+  post_minutes: 2
+  recording_folder: "Auto"
+  recording_format: 2
+  priority: 50
+  after_process: "avior_transcode"
+  reconciliation_interval_seconds: 300
+  timezone: "Europe/Berlin"
+
+llm:
+  enabled: false
+  base_url: null
+  model: null
+  minimum_confidence: null

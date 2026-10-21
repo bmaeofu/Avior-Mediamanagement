@@ -1,0 +1,34 @@
+import { createApp } from "vue";
+import { createVuetify } from "vuetify";
+import "@mdi/font/css/materialdesignicons.css";
+import "vuetify/styles";
+import App from "./App.vue";
+
+const vuetify = createVuetify({
+  theme: {
+    defaultTheme: "timerLight",
+    themes: {
+      timerLight: {
+        dark: false,
+        colors: {
+          background: "#f3f6f3",
+          surface: "#ffffff",
+          primary: "#176b58",
+          secondary: "#44746c",
+          info: "#356b8c",
+          success: "#217a51",
+          warning: "#9a5b12",
+          error: "#b42318",
+        },
+      },
+    },
+  },
+  defaults: {
+    VBtn: { rounded: "lg" },
+    VCard: { rounded: "xl", elevation: 0 },
+    VTextField: { variant: "outlined", density: "comfortable" },
+    VSelect: { variant: "outlined", density: "comfortable" },
+  },
+});
+
+createApp(App).use(vuetify).mount("#app");

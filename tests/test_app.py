@@ -1,0 +1,457 @@
+from __future__ import annotations
+
+import asyncio
+from dataclasses import replace
+from datetime import datetime, timedelta
+from pathlib import Path
+
+import httpx
+import yaml
+from dvbviewer_timer.registry import TimerOperation
+from dvbviewer_timer.avior import AviorMongoError
+
+from dvbviewer_timer.domain import Channel, EpgEvent, TimerRecord
+from dvbviewer_timer.library import LibraryIndex, MovieFile
+from dvbviewer_timer.log_metadata import RecordingMetadata
+from dvbviewer_timer.app import create_app as app_factory
+
+
+class FakeDvbms:
+    def __init__(self) -> None:
+        self.channel = Channel("channel-1", "epg-1", "ZDF HD (AC3,deu)")
+        start = datetime.now().replace(second=0, microsecond=0) + timedelta(days=1)
+        self.event = EpgEvent(
+            channel_id=self.channel.channel_id,
+            epg_id=self.channel.epg_id,
+            event_id="event-1",
+            pdc="pdc-1",
+            start=start,
+            stop=start + timedelta(minutes=90),
+            title="Alles gelogen",
+            subtitle="Spielfilm Deutschland 2024",
+            description="Eine Familienkomödie.",
+            content_code=16,
+            technical_tags=("[16:9]",),
+            channel_name=self.channel.name,
+        )
+        self.timers: list[TimerRecord] = []
+        self.add_calls = 0
+        self.closed = False
+
+    async def get_channels(self, group: str):
+        assert group == "HD"
+        return [self.channel]
+
+    async def get_epg(self, _channel: Channel):
+        return [self.event]
+
+    async def get_timers(self):
+        return list(self.timers)
+
+    async def add_timer(self, event: EpgEvent, _options):
+        self.add_calls += 1
+        self.timers.append(
+            TimerRecord(
+                timer_id=str(100 + self.add_calls),
+                guid=f"{{guid-{self.add_calls}}}",
+                channel_id=event.channel_id,
+                event_id=event.event_id,
+                pdc=event.pdc,
+                start=event.start,
+                stop=event.stop,
+                title=event.title,
+                source=None,
+                recording=False,
+            )
+        )
+
+    async def edit_timer(self, timer_id: str, event: EpgEvent, _options):
+        self.timers = [
+            TimerRecord(
+                timer_id=timer_id,
+                guid=f"{{guid-{timer_id}}}",
+                channel_id=event.channel_id,
+                event_id=event.event_id,
+                pdc=event.pdc,
+                start=event.start,
+                stop=event.stop,
+                title=event.title,
+                source=None,
+                recording=False,
+            )
+            if timer.timer_id == timer_id else timer
+            for timer in self.timers
+        ]
+
+    async def delete_timer(self, timer_id: str):
+        self.timers = [timer for timer in self.timers if timer.timer_id != timer_id]
+
+    async def close(self):
+        self.closed = True
+
+
+class FakeAviorDb:
+    def __init__(self, name_excludes=(), subtitle_excludes=(), error: Exception | None = None) -> None:
+        self.name_excludes = tuple(name_excludes)
+        self.subtitle_excludes = tuple(subtitle_excludes)
+        self.error = error
+        self.calls = 0
+        self.closed = False
+
+    def get_filename_exclusions(self):
+        self.calls += 1
+        if self.error:
+            raise self.error
+        return self.name_excludes, self.subtitle_excludes
+
+    def close(self):
+        self.closed = True
+
+
+def create_app(*args, **kwargs):
+    kwargs.setdefault("avior_db", FakeAviorDb())
+    return app_factory(*args, **kwargs)
+
+
+def write_config(path: Path, film_rules=None) -> None:
+    data = {
+        "server": {"base_url": "http://dvbms:8089"},
+        "avior_go": {"mongo_url": "mongodb://192.168.178.75:27017", "database": "Avior"},
+        "media": {"search_paths": ["/media/tv", "/media/transcoded"]},
+        "channels": [{"channel_id": "channel-1", "epg_id": "epg-1", "name": "ZDF HD (AC3,deu)"}],
+        "film_rules": film_rules if film_rules is not None else [
+            {
+                "id": "feature-films",
+                "decision": "include",
+                "mode": "any",
+                "conditions": [
+                    {"field": "subtitle", "operator": "contains", "value": "Spielfilm"}
+                ],
+            }
+        ],
+        "quality": {
+            "duration_tolerance_percent": 20,
+            "resolution_min_improvement_percent": 20,
+            "audio_accuracy": "medium",
+        },
+        "timer": {
+            "max_open_timers_per_movie": 2,
+            "pre_minutes": 2,
+            "post_minutes": 2,
+            "recording_folder": "Auto",
+            "recording_format": 2,
+            "priority": 50,
+            "after_process": "avior_transcode",
+            "reconciliation_interval_seconds": 300,
+        },
+        "llm": {"enabled": False},
+    }
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(yaml.safe_dump(data, allow_unicode=True), encoding="utf-8")
+
+
+def empty_library(roots, _cache):
+    return LibraryIndex((), {}, (), tuple(str(root) for root in roots))
+
+
+def test_full_scan_automatically_creates_timer_and_exposes_reason(tmp_path: Path) -> None:
+    config_path = tmp_path / "config.yaml"
+    write_config(config_path)
+    dvbms = FakeDvbms()
+    app = create_app(
+        config_path,
+        tmp_path / "state",
+        client=dvbms,
+        library_scanner=empty_library,
+        start_scheduler=False,
+    )
+
+    async def run():
+        async with app.router.lifespan_context(app):
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as web:
+                result = await web.post("/api/reconcile")
+                decisions = await web.get("/api/decisions")
+                timers = await web.get("/api/timers")
+                status = await web.get("/api/status")
+        return result, decisions, timers, status
+
+    result, decisions, timers, status = asyncio.run(run())
+
+    assert result.status_code == 200
+    assert result.json()["timers_added"] == 1
+    assert decisions.status_code == 200
+    assert decisions.json()[0]["action"] == "include"
+    assert "feature-films" in decisions.json()[0]["reason"]
+    assert decisions.json()[0]["origin"] == "rules"
+    assert decisions.json()[0]["timer_action"] == "add"
+    assert decisions.json()[0]["timer_reason"] == "new matching movie"
+    assert status.json()["scanned_roots"] == ["/media/tv", "/media/transcoded"]
+    assert datetime.fromisoformat(status.json()["last_run_at"]).utcoffset() is not None
+    assert status.json()["avior_go_status"] == "connected"
+    assert timers.status_code == 200
+    assert len(timers.json()["managed"]) == 1
+    assert timers.json()["managed"][0]["movie_key"] == "allesgelogen:2024"
+    assert timers.json()["managed"][0]["open"] is True
+    assert dvbms.add_calls == 1
+    assert dvbms.closed
+
+
+def test_reconcile_uses_mongo_exclusions_for_filename_match(tmp_path: Path) -> None:
+    config_path = tmp_path / "config.yaml"
+    write_config(config_path)
+    dvbms = FakeDvbms()
+    dvbms.event = replace(
+        dvbms.event,
+        title="FSK 12 Ach Egon",
+        subtitle="Spielfilm Deutschland 2024 - Trailer",
+    )
+    movie = MovieFile(
+        path=Path("/media/tv/Ach Egon - Spielfilm Deutschland 2024.mkv"),
+        canonical_key="achegon",
+        aliases=("Ach Egon - Spielfilm Deutschland 2024",),
+        year=2024,
+        log_status="current",
+        metadata=RecordingMetadata(
+            event_id="old-event",
+            pdc="old-pdc",
+            timer_name="Ach Egon - Spielfilm Deutschland 2024 - Trailer",
+            timer_duration_seconds=5400,
+            recorded_duration_seconds=5400,
+            errors=0,
+            total_size_bytes=1234,
+            video_log_lines=(),
+            audio_log_lines=(),
+        ),
+        duration_seconds=5400,
+        width=1280,
+        height=720,
+        audio_codecs=("ac3",),
+        audio_channels=(2,),
+        info_line="Spielfilm Deutschland 2024 - Trailer",
+        txt_duration_minutes=90,
+    )
+    avior = FakeAviorDb(name_excludes=("FSK 12",), subtitle_excludes=("Trailer",))
+    app = create_app(
+        config_path,
+        tmp_path / "state",
+        client=dvbms,
+        library_scanner=lambda _roots, _cache: LibraryIndex((movie,), {"achegon": (movie,)}, ()),
+        avior_db=avior,
+        start_scheduler=False,
+    )
+
+    async def run():
+        async with app.router.lifespan_context(app):
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as web:
+                result = await web.post("/api/reconcile")
+                decisions = await web.get("/api/decisions")
+        return result, decisions
+
+    result, decisions = asyncio.run(run())
+
+    assert result.json()["timers_added"] == 0
+    assert decisions.json()[0]["timer_action"] == "skip"
+    assert "identity confirmed" in decisions.json()[0]["timer_reason"]
+    assert avior.calls == 1
+    assert dvbms.add_calls == 0
+    assert avior.closed
+
+
+def test_mongo_exclusion_fetch_failure_blocks_timer_mutations(tmp_path: Path) -> None:
+    config_path = tmp_path / "config.yaml"
+    write_config(config_path)
+    dvbms = FakeDvbms()
+    avior = FakeAviorDb(error=AviorMongoError("MongoDB unavailable"))
+    app = create_app(
+        config_path,
+        tmp_path / "state",
+        client=dvbms,
+        library_scanner=empty_library,
+        avior_db=avior,
+        start_scheduler=False,
+    )
+
+    async def run():
+        async with app.router.lifespan_context(app):
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as web:
+                return await web.post("/api/reconcile")
+
+    response = asyncio.run(run())
+
+    assert response.json()["status"] == "error"
+    assert "MongoDB unavailable" in response.json()["last_error"]
+    assert dvbms.add_calls == 0
+
+
+def test_missing_mongo_url_blocks_automatic_scheduling(tmp_path: Path) -> None:
+    config_path = tmp_path / "config.yaml"
+    write_config(config_path)
+    data = yaml.safe_load(config_path.read_text(encoding="utf-8"))
+    data["avior_go"]["mongo_url"] = None
+    config_path.write_text(yaml.safe_dump(data, allow_unicode=True), encoding="utf-8")
+    dvbms = FakeDvbms()
+    app = create_app(
+        config_path,
+        tmp_path / "state",
+        client=dvbms,
+        library_scanner=empty_library,
+        start_scheduler=False,
+    )
+
+    async def run():
+        async with app.router.lifespan_context(app):
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as web:
+                return await web.post("/api/reconcile")
+
+    response = asyncio.run(run())
+
+    assert response.json()["status"] == "configuration-required"
+    assert response.json()["avior_go_status"] == "not-configured"
+    assert "MongoDB URL" in response.json()["last_error"]
+    assert dvbms.add_calls == 0
+
+
+def test_library_scan_error_blocks_all_timer_mutations(tmp_path: Path) -> None:
+    config_path = tmp_path / "config.yaml"
+    write_config(config_path)
+    dvbms = FakeDvbms()
+    bad_library = lambda _roots, _cache: LibraryIndex((), {}, ("share unavailable",))
+    app = create_app(
+        config_path,
+        tmp_path / "state",
+        client=dvbms,
+        library_scanner=bad_library,
+        start_scheduler=False,
+    )
+
+    async def run():
+        async with app.router.lifespan_context(app):
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as web:
+                return await web.post("/api/reconcile")
+
+    result = asyncio.run(run())
+
+    assert result.status_code == 200
+    assert result.json()["timers_added"] == 0
+    assert "share unavailable" in result.json()["scan_errors"]
+    assert dvbms.add_calls == 0
+
+
+def test_config_view_redacts_server_password(tmp_path: Path) -> None:
+    config_path = tmp_path / "config.yaml"
+    write_config(config_path)
+    dvbms = FakeDvbms()
+    app = create_app(
+        config_path,
+        tmp_path / "state",
+        client=dvbms,
+        library_scanner=empty_library,
+        environment={"DVBMS_USER": "alice", "DVBMS_PASS": "secret-value"},
+        start_scheduler=False,
+    )
+
+    async def run():
+        async with app.router.lifespan_context(app):
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as web:
+                return await web.get("/api/config")
+
+    response = asyncio.run(run())
+
+    assert response.status_code == 200
+    config = response.json()
+    assert config["server"]["username"] == "alice"
+    assert "secret-value" not in response.text
+
+def test_history_endpoint_shows_failed_mutation_without_payload(tmp_path: Path) -> None:
+    config_path = tmp_path / "config.yaml"
+    write_config(config_path)
+    app = create_app(
+        config_path,
+        tmp_path / "state",
+        client=FakeDvbms(),
+        library_scanner=empty_library,
+        start_scheduler=False,
+    )
+    service = app.state.timer_service
+    service.registry.record_pending(TimerOperation("op-failed", "event-key", "movie-key", "add", '{"secret":"hidden"}'))
+    service.registry.fail_operation("op-failed", "DVBMS timeout")
+
+    async def run():
+        async with app.router.lifespan_context(app):
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as web:
+                return await web.get("/api/history")
+
+    response = asyncio.run(run())
+
+    assert response.status_code == 200
+    assert response.json()[0]["status"] == "failed"
+    assert response.json()[0]["error"] == "DVBMS timeout"
+    assert "payload_json" not in response.text
+    assert "hidden" not in response.text
+
+
+def test_channels_endpoint_reports_whitelist_and_invalid_config_is_atomic(tmp_path: Path) -> None:
+    config_path = tmp_path / "config.yaml"
+    write_config(config_path)
+    original = config_path.read_text(encoding="utf-8")
+    app = create_app(
+        config_path,
+        tmp_path / "state",
+        client=FakeDvbms(),
+        library_scanner=empty_library,
+        start_scheduler=False,
+    )
+
+    async def run():
+        async with app.router.lifespan_context(app):
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as web:
+                channels = await web.get("/api/channels")
+                invalid = await web.put("/api/config", json={"yaml": "server: [broken"})
+        return channels, invalid
+
+    channels, invalid = asyncio.run(run())
+
+    assert channels.status_code == 200
+    assert channels.json()[0]["allowed"] is True
+    assert channels.json()[0]["channel"]["channel_id"] == "channel-1"
+    assert invalid.status_code == 422
+    assert config_path.read_text(encoding="utf-8") == original
+
+
+def test_external_matching_timer_counts_toward_movie_cap(tmp_path: Path) -> None:
+    config_path = tmp_path / "config.yaml"
+    write_config(config_path)
+    dvbms = FakeDvbms()
+    dvbms.timers.append(TimerRecord(
+        timer_id="manual-1",
+        guid="{manual-guid}",
+        channel_id=dvbms.event.channel_id,
+        event_id=dvbms.event.event_id,
+        pdc=dvbms.event.pdc,
+        start=dvbms.event.start,
+        stop=dvbms.event.stop,
+        title=dvbms.event.title,
+        source="Manual",
+        recording=False,
+    ))
+    app = create_app(
+        config_path,
+        tmp_path / "state",
+        client=dvbms,
+        library_scanner=empty_library,
+        start_scheduler=False,
+    )
+
+    async def run():
+        async with app.router.lifespan_context(app):
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as web:
+                await web.post("/api/reconcile")
+                return await web.get("/api/timers")
+
+    response = asyncio.run(run())
+
+    assert response.status_code == 200
+    assert response.json()["managed"] == []
+    assert response.json()["external"][0]["movie_key"] == "allesgelogen:2024"
+    assert response.json()["external"][0]["open"] is True
+    assert dvbms.add_calls == 0

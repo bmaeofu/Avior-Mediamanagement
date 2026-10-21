@@ -1,0 +1,435 @@
+from __future__ import annotations
+
+import json
+import uuid
+from dataclasses import dataclass, field
+from datetime import datetime
+from typing import Sequence
+
+from .domain import EpgEvent, TimerOptions, TimerRecord
+from .planner import DesiredTimerSet, TimerIntent
+from .registry import ManagedTimer, TimerOperation, TimerRegistry, timer_signature
+from .library import normalize_title
+
+
+@dataclass
+class ReconcileReport:
+    added: int = 0
+    edited: int = 0
+    deleted: int = 0
+    skipped: int = 0
+    conflicts: list[str] = field(default_factory=list)
+
+
+async def reconcile_timers(
+    client,
+    registry: TimerRegistry,
+    desired: DesiredTimerSet,
+    options: TimerOptions,
+) -> ReconcileReport:
+    """Converge the app-owned timers to the current desired event set."""
+    report = ReconcileReport()
+    live_timers = await client.get_timers()
+    pending_before = registry.load_pending_operations()
+    blocked_event_keys = _recover_pending_operations(registry, live_timers)
+    assigned_event_keys: set[str] = set()
+    blocked_movie_keys = {
+        operation.movie_key for operation in pending_before if operation.event_key in blocked_event_keys
+    }
+    priority = {"keep": 0, "edit": 0, "add": 1}
+    intents = sorted(
+        (item for item in desired.intents if item.action in priority and item.event is not None),
+        key=lambda item: priority[item.action],
+    )
+
+    for intent in intents:
+        event = intent.event
+        if event is None:
+            continue
+        event_key = intent.event_key
+        if event_key in blocked_event_keys:
+            report.conflicts.append(f"pending timer operation needs reconciliation for {event.title}")
+            blocked_movie_keys.add(intent.movie_key)
+            continue
+
+        live_timers = await client.get_timers()
+        managed_records = registry.load_managed_timers()
+        current = _timer_for_intent(intent, live_timers)
+        if current is not None:
+            owner = _managed_record_for_timer(current, managed_records)
+            if owner is None:
+                # An external timer suppresses a duplicate but is never adopted.
+                report.skipped += 1
+                continue
+            assigned_event_keys.add(owner.event_key)
+            if _timer_needs_update(current, event) or owner.event_key != event_key:
+                if await _edit_owned_timer(client, registry, owner, event, intent.movie_key, options):
+                    report.edited += 1
+                    assigned_event_keys.add(event_key)
+                else:
+                    report.conflicts.append(f"could not safely update timer for {event.title}")
+                    blocked_movie_keys.add(intent.movie_key)
+            else:
+                assigned_event_keys.add(event_key)
+                report.skipped += 1
+            continue
+
+        # Reuse an obsolete app-owned timer for the same movie before adding a
+        # replacement; this avoids a temporary duplicate and preserves the cap.
+        owner_and_timer = _reusable_managed_timer(
+            intent.movie_key, managed_records, live_timers, assigned_event_keys
+        )
+        if owner_and_timer is not None and not owner_and_timer[1].recording:
+            owner, existing = owner_and_timer
+            if await _edit_owned_timer(client, registry, owner, event, intent.movie_key, options):
+                report.edited += 1
+                assigned_event_keys.update((owner.event_key, event_key))
+            else:
+                report.conflicts.append(f"could not safely replace timer for {event.title}")
+                blocked_movie_keys.add(intent.movie_key)
+            continue
+
+        # Refresh immediately before add so an external/manual timer created
+        # concurrently cannot produce a duplicate.
+        baseline = await client.get_timers()
+        if _timer_for_event(event, baseline) is not None:
+            report.skipped += 1
+            continue
+        added = await _add_owned_timer(client, registry, event, intent.movie_key, options, baseline)
+        if added is None:
+            report.conflicts.append(f"timer add was not confirmed for {event.title}")
+            blocked_movie_keys.add(intent.movie_key)
+        else:
+            report.added += 1
+            assigned_event_keys.add(event_key)
+
+    desired_event_keys = {
+        intent.event_key for intent in desired.intents if intent.action in {"add", "keep", "edit"}
+    }
+    for owner in registry.load_managed_timers():
+        if owner.event_key in blocked_event_keys:
+            continue
+        if owner.event_key in assigned_event_keys or owner.event_key in desired_event_keys:
+            continue
+        if owner.movie_key in blocked_movie_keys:
+            continue
+        live_timers = await client.get_timers()
+        current = _timer_for_owner(owner, live_timers)
+        if current is None:
+            _commit_delete(registry, owner)
+            continue
+        if current.recording:
+            report.skipped += 1
+            continue
+        if not await _delete_owned_timer(client, registry, owner):
+            report.conflicts.append(f"could not safely remove obsolete timer for {owner.movie_key}")
+        else:
+            report.deleted += 1
+
+    return report
+
+
+def _recover_pending_operations(
+    registry: TimerRegistry, timers: Sequence[TimerRecord]
+) -> set[str]:
+    blocked: set[str] = set()
+    for operation in registry.load_pending_operations():
+        payload = json.loads(operation.payload_json)
+        if operation.action == "delete":
+            timer = _timer_for_operation(operation, payload, timers)
+            if timer is None:
+                registry.commit_operation(operation.operation_id, None)
+            else:
+                registry.fail_operation(operation.operation_id, "pending deletion still appears in DVBMS timer list")
+                blocked.add(operation.event_key)
+            continue
+        timer = _timer_for_operation(operation, payload, timers, exclude_baseline=True)
+        if timer is None:
+            registry.fail_operation(operation.operation_id, "pending timer mutation was not found in DVBMS timer list")
+            blocked.add(operation.event_key)
+        else:
+            registry.commit_operation(operation.operation_id, timer)
+    return blocked
+
+
+async def _add_owned_timer(
+    client,
+    registry: TimerRegistry,
+    event: EpgEvent,
+    movie_key: str,
+    options: TimerOptions,
+    baseline: Sequence[TimerRecord],
+) -> TimerRecord | None:
+    event_key = _event_key(event)
+    payload = _event_payload(event, movie_key)
+    payload["preexisting_timer_refs"] = [
+        {"timer_id": timer.timer_id, "timer_guid": timer.guid} for timer in baseline
+    ]
+    operation = TimerOperation(uuid.uuid4().hex, event_key, movie_key, "add", json.dumps(payload))
+    registry.record_pending(operation)
+    try:
+        await client.add_timer(event, options)
+    except Exception as exc:
+        # The request may have reached DVBMS before the connection failed.
+        current = _timer_for_operation(operation, payload, await client.get_timers(), exclude_baseline=True)
+        if current is not None:
+            registry.commit_operation(operation.operation_id, current)
+            return current
+        registry.fail_operation(operation.operation_id, str(exc))
+        return None
+    current = _timer_for_operation(operation, payload, await client.get_timers(), exclude_baseline=True)
+    if current is None:
+        registry.fail_operation(operation.operation_id, "added timer not present in refreshed timer list")
+        return None
+    registry.commit_operation(operation.operation_id, current)
+    return current
+
+
+async def _edit_owned_timer(
+    client,
+    registry: TimerRegistry,
+    owner: ManagedTimer,
+    event: EpgEvent,
+    movie_key: str,
+    options: TimerOptions,
+) -> bool:
+    live_timers = await client.get_timers()
+    current = _timer_for_owner(owner, live_timers)
+    if current is None or current.recording:
+        return False
+    event_key = _event_key(event)
+    payload = _event_payload(event, movie_key)
+    payload["replace_event_key"] = owner.event_key
+    payload["event_aliases"] = list(dict.fromkeys((*owner.event_aliases, owner.event_key)))
+    operation = TimerOperation(uuid.uuid4().hex, event_key, movie_key, "edit", json.dumps(payload))
+    registry.record_pending(operation)
+    try:
+        await client.edit_timer(current.timer_id, event, options)
+    except Exception as exc:
+        refreshed = await client.get_timers()
+        updated = _timer_for_event(event, refreshed)
+        if updated is None:
+            registry.fail_operation(operation.operation_id, str(exc))
+            return False
+        current = updated
+    else:
+        refreshed = await client.get_timers()
+        updated = _timer_for_event(event, refreshed)
+        if updated is None:
+            registry.fail_operation(operation.operation_id, "edited timer not present in refreshed timer list")
+            return False
+        current = updated
+    registry.commit_operation(operation.operation_id, current)
+    return True
+
+
+async def _delete_owned_timer(
+    client,
+    registry: TimerRegistry,
+    owner: ManagedTimer,
+) -> bool:
+    live_timers = await client.get_timers()
+    current = _timer_for_owner(owner, live_timers)
+    if current is None:
+        _commit_delete(registry, owner)
+        return True
+    if current.recording:
+        return False
+    payload = json.dumps({"timer_id": current.timer_id, "timer_guid": current.guid})
+    operation = TimerOperation(uuid.uuid4().hex, owner.event_key, owner.movie_key, "delete", payload)
+    registry.record_pending(operation)
+    try:
+        await client.delete_timer(current.timer_id)
+    except Exception as exc:
+        refreshed = await client.get_timers()
+        if _timer_for_owner(owner, refreshed) is not None:
+            registry.fail_operation(operation.operation_id, str(exc))
+            return False
+    refreshed = await client.get_timers()
+    if _timer_for_owner(owner, refreshed) is not None:
+        registry.fail_operation(operation.operation_id, "deleted timer still present in refreshed timer list")
+        return False
+    registry.commit_operation(operation.operation_id, None)
+    return True
+
+
+def _commit_delete(registry: TimerRegistry, owner: ManagedTimer) -> None:
+    operation = TimerOperation(
+        uuid.uuid4().hex,
+        owner.event_key,
+        owner.movie_key,
+        "delete",
+        json.dumps({"timer_id": owner.timer_id, "timer_guid": owner.timer_guid}),
+    )
+    registry.record_pending(operation)
+    registry.commit_operation(operation.operation_id, None)
+
+
+def _rekey_without_api(
+    registry: TimerRegistry,
+    owner: ManagedTimer,
+    current: TimerRecord,
+    event: EpgEvent,
+    movie_key: str,
+) -> None:
+    event_key = _event_key(event)
+    payload = _event_payload(event, movie_key)
+    payload["replace_event_key"] = owner.event_key
+    payload["event_aliases"] = list(dict.fromkeys((*owner.event_aliases, owner.event_key)))
+    operation = TimerOperation(uuid.uuid4().hex, event_key, movie_key, "edit", json.dumps(payload))
+    registry.record_pending(operation)
+    registry.commit_operation(operation.operation_id, current)
+
+
+def _timer_for_intent(intent: TimerIntent, timers: Sequence[TimerRecord]) -> TimerRecord | None:
+    if intent.timer_id:
+        exact = next((timer for timer in timers if timer.timer_id == intent.timer_id), None)
+        if exact is not None:
+            return exact
+    if intent.event is None:
+        return None
+    return _timer_for_event(intent.event, timers)
+
+
+def _timer_for_event(event: EpgEvent, timers: Sequence[TimerRecord]) -> TimerRecord | None:
+    matches = [timer for timer in timers if _same_event(event, timer)]
+    return matches[0] if matches else None
+
+
+def _timer_for_operation(
+    operation: TimerOperation,
+    payload: dict[str, object],
+    timers: Sequence[TimerRecord],
+    *,
+    exclude_baseline: bool = False,
+) -> TimerRecord | None:
+    if operation.action == "delete":
+        timer_id = payload.get("timer_id")
+        timer_guid = payload.get("timer_guid")
+        matches = [
+            timer for timer in timers
+            if (timer_guid and timer.guid == timer_guid) or (timer_id and timer.timer_id == timer_id)
+        ]
+        return matches[0] if matches else None
+
+    parts = operation.event_key.split("|", 2)
+    channel_id = str(payload.get("channel_id") or (parts[0] if parts else ""))
+    event_id = payload.get("event_id") or (parts[1] if len(parts) > 1 else "")
+    pdc = payload.get("pdc") or (parts[2] if len(parts) > 2 else "")
+    title = str(payload.get("title") or "")
+    start_text = payload.get("start")
+    try:
+        start = datetime.fromisoformat(str(start_text)) if start_text else None
+    except ValueError:
+        start = None
+    matches = []
+    for timer in timers:
+        if timer.channel_id != channel_id:
+            continue
+        identity_match = bool(event_id and timer.event_id == event_id) or bool(pdc and timer.pdc == pdc)
+        signature_match = bool(
+            title
+            and normalize_title(timer.title).startswith(normalize_title(title))
+            and start is not None
+            and timer.start.date() == start.date()
+            and abs((timer.start - start).total_seconds()) <= 3 * 60 * 60
+        )
+        if identity_match or signature_match:
+            matches.append(timer)
+    if exclude_baseline:
+        baseline = {
+            (str(item.get("timer_id") or ""), str(item.get("timer_guid") or ""))
+            for item in payload.get("preexisting_timer_refs", [])
+            if isinstance(item, dict)
+        }
+        matches = [timer for timer in matches if (timer.timer_id, timer.guid or "") not in baseline]
+    return matches[0] if matches else None
+
+
+def _same_event(event: EpgEvent, timer: TimerRecord) -> bool:
+    if event.channel_id != timer.channel_id:
+        return False
+    if event.event_id and timer.event_id == event.event_id:
+        return True
+    if event.pdc and timer.pdc == event.pdc:
+        return True
+    event_title = normalize_title(event.title)
+    timer_title = normalize_title(timer.title)
+    if not event_title or not timer_title or not (timer_title == event_title or timer_title.startswith(event_title)):
+        return False
+    return timer.start.date() == event.start.date() and abs((timer.start - event.start).total_seconds()) <= 3 * 60 * 60
+
+
+def _timer_for_owner(owner: ManagedTimer, timers: Sequence[TimerRecord]) -> TimerRecord | None:
+    if owner.timer_guid:
+        by_guid = [timer for timer in timers if timer.guid == owner.timer_guid]
+        if len(by_guid) == 1:
+            return by_guid[0]
+    if owner.timer_id:
+        by_id = [timer for timer in timers if timer.timer_id == owner.timer_id]
+        if len(by_id) == 1:
+            return by_id[0]
+    by_signature = [timer for timer in timers if _timer_signature(timer) == owner.timer_signature]
+    return by_signature[0] if len(by_signature) == 1 else None
+
+
+def _managed_record_for_timer(timer: TimerRecord, owners: Sequence[ManagedTimer]) -> ManagedTimer | None:
+    matches = [
+        owner for owner in owners
+        if (owner.timer_guid and owner.timer_guid == timer.guid)
+        or (owner.timer_id and owner.timer_id == timer.timer_id)
+        or owner.timer_signature == _timer_signature(timer)
+    ]
+    return matches[0] if len(matches) == 1 else None
+
+
+def _reusable_managed_timer(
+    movie_key: str,
+    owners: Sequence[ManagedTimer],
+    timers: Sequence[TimerRecord],
+    assigned_event_keys: set[str],
+) -> tuple[ManagedTimer, TimerRecord] | None:
+    for owner in owners:
+        if owner.movie_key != movie_key or owner.event_key in assigned_event_keys:
+            continue
+        current = _timer_for_owner(owner, timers)
+        if current is not None:
+            return owner, current
+    return None
+
+
+def _timer_needs_update(timer: TimerRecord, event: EpgEvent) -> bool:
+    return (
+        timer.channel_id != event.channel_id
+        or timer.event_id != event.event_id
+        or timer.pdc != event.pdc
+        or timer.start != event.start
+        or timer.stop != event.stop
+        or normalize_title(timer.title) != normalize_title(event.title)
+    )
+
+
+def _event_key(event: EpgEvent) -> str:
+    if event.event_id or event.pdc:
+        return f"{event.channel_id}|{event.event_id or ''}|{event.pdc or ''}"
+    return f"{event.channel_id}|{normalize_title(event.title)}|{event.start.isoformat()}"
+
+
+def _event_payload(event: EpgEvent, movie_key: str) -> dict[str, object]:
+    return {
+        "movie_key": movie_key,
+        "event_aliases": [],
+        "channel_id": event.channel_id,
+        "event_id": event.event_id,
+        "pdc": event.pdc,
+        "title": event.title,
+        "subtitle": event.subtitle,
+        "start": event.start.isoformat(),
+        "stop": event.stop.isoformat(),
+    }
+
+
+def _timer_signature(timer: TimerRecord) -> str:
+    return "|".join(
+        (timer.channel_id, normalize_title(timer.title), timer.start.isoformat(), timer.stop.isoformat())
+    )

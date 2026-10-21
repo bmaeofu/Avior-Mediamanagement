@@ -1,0 +1,77 @@
+import type { ChannelConfig } from "./config";
+
+export interface StatusResponse {
+  status: "not-run" | "running" | "ok" | "error" | "configuration-required" | string;
+  avior_go_status: "not-configured" | "checking" | "connected" | "error";
+  last_run_at: string | null;
+  last_error: string | null;
+  scan_errors: string[];
+  scanned_roots: string[];
+  epg_events_seen: number;
+  timers_added: number;
+  timers_edited: number;
+  timers_deleted: number;
+  timers_skipped: number;
+  reconciliation_conflicts: string[];
+}
+
+export interface ChannelAvailability {
+  channel: ChannelConfig;
+  allowed: boolean;
+}
+
+export interface EpgEvent {
+  channel_id: string;
+  epg_id: string;
+  event_id: string | null;
+  pdc: string | null;
+  start: string;
+  stop: string;
+  title: string;
+  subtitle: string;
+  description: string;
+  content_code: number | null;
+  technical_tags: string[];
+  channel_name: string;
+}
+
+export interface DecisionResult {
+  event: EpgEvent;
+  movie_key: string | null;
+  action: string;
+  reason: string;
+  confidence: number | null;
+  origin: string;
+  timer_action: string;
+  timer_reason: string;
+}
+
+export interface TimerRecord {
+  timer_id: string;
+  guid: string | null;
+  channel_id: string;
+  event_id: string | null;
+  pdc: string | null;
+  start: string;
+  stop: string;
+  title: string;
+  source: string | null;
+  recording: boolean;
+  movie_key: string | null;
+  open: boolean;
+}
+
+export interface TimerResponse {
+  managed: TimerRecord[];
+  external: TimerRecord[];
+}
+
+export interface HistoryEntry {
+  operation_id: string;
+  event_key: string;
+  movie_key: string;
+  action: string;
+  status: "pending" | "committed" | "failed" | string;
+  error: string | null;
+  updated_at: string;
+}

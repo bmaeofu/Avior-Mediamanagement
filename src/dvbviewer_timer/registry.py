@@ -1,0 +1,222 @@
+from __future__ import annotations
+
+import json
+import sqlite3
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Sequence
+
+from .domain import TimerRecord
+from .library import normalize_title
+
+
+@dataclass(frozen=True)
+class ManagedTimer:
+    event_key: str
+    movie_key: str
+    timer_signature: str
+    timer_guid: str | None
+    timer_id: str | None
+    event_aliases: tuple[str, ...]
+    status: str
+
+
+@dataclass(frozen=True)
+class TimerOperation:
+    operation_id: str
+    event_key: str
+    movie_key: str
+    action: str
+    payload_json: str
+    status: str = "pending"
+
+
+@dataclass(frozen=True)
+class TimerOperationHistory:
+    operation_id: str
+    event_key: str
+    movie_key: str
+    action: str
+    status: str
+    error: str | None
+    updated_at: str
+
+
+class TimerRegistry:
+    """Durable ownership and write-ahead journal for DVBMS timer mutations."""
+
+    def __init__(self, path: str | Path) -> None:
+        self.path = str(path)
+        if self.path != ":memory:":
+            Path(self.path).parent.mkdir(parents=True, exist_ok=True)
+        with self._connect() as connection:
+            connection.executescript(
+                """
+                CREATE TABLE IF NOT EXISTS managed_timers (
+                    event_key TEXT PRIMARY KEY,
+                    movie_key TEXT NOT NULL,
+                    timer_signature TEXT NOT NULL,
+                    timer_guid TEXT,
+                    timer_id TEXT,
+                    event_aliases TEXT NOT NULL,
+                    status TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS timer_operations (
+                    operation_id TEXT PRIMARY KEY,
+                    event_key TEXT NOT NULL,
+                    movie_key TEXT NOT NULL,
+                    action TEXT NOT NULL,
+                    payload_json TEXT NOT NULL,
+                    status TEXT NOT NULL,
+                    error TEXT,
+                    updated_at TEXT NOT NULL
+                );
+                """
+            )
+
+    def _connect(self) -> sqlite3.Connection:
+        connection = sqlite3.connect(self.path, timeout=30)
+        connection.row_factory = sqlite3.Row
+        return connection
+
+    def load_managed_timers(self) -> list[ManagedTimer]:
+        with self._connect() as connection:
+            rows = connection.execute(
+                "SELECT event_key, movie_key, timer_signature, timer_guid, timer_id, event_aliases, status "
+                "FROM managed_timers ORDER BY event_key"
+            ).fetchall()
+        return [
+            ManagedTimer(
+                event_key=row["event_key"],
+                movie_key=row["movie_key"],
+                timer_signature=row["timer_signature"],
+                timer_guid=row["timer_guid"],
+                timer_id=row["timer_id"],
+                event_aliases=tuple(json.loads(row["event_aliases"])),
+                status=row["status"],
+            )
+            for row in rows
+        ]
+
+    def managed_timer_ids_for(self, timers: Sequence[TimerRecord]) -> set[str]:
+        """Map persisted app ownership to the live DVBMS IDs for this process."""
+        owners = self.load_managed_timers()
+        return {
+            timer.timer_id
+            for timer in timers
+            if any(
+                (owner.timer_guid and owner.timer_guid == timer.guid)
+                or (owner.timer_id and owner.timer_id == timer.timer_id)
+                or owner.timer_signature == timer_signature(timer)
+                for owner in owners
+            )
+        }
+
+    def load_pending_operations(self) -> list[TimerOperation]:
+        with self._connect() as connection:
+            rows = connection.execute(
+                "SELECT operation_id, event_key, movie_key, action, payload_json, status "
+                "FROM timer_operations WHERE status = 'pending' ORDER BY updated_at"
+            ).fetchall()
+        return [TimerOperation(**dict(row)) for row in rows]
+
+
+    def load_recent_operations(self, limit: int = 50) -> list[TimerOperationHistory]:
+        bounded_limit = max(1, min(limit, 200))
+        with self._connect() as connection:
+            rows = connection.execute(
+                "SELECT operation_id, event_key, movie_key, action, status, error, updated_at "
+                "FROM timer_operations ORDER BY updated_at DESC, rowid DESC LIMIT ?",
+                (bounded_limit,),
+            ).fetchall()
+        return [TimerOperationHistory(**dict(row)) for row in rows]
+    def record_pending(self, operation: TimerOperation) -> None:
+        now = datetime.now(timezone.utc).isoformat()
+        with self._connect() as connection:
+            connection.execute(
+                "INSERT INTO timer_operations(operation_id, event_key, movie_key, action, payload_json, status, error, updated_at) "
+                "VALUES (?, ?, ?, ?, ?, 'pending', NULL, ?) "
+                "ON CONFLICT(operation_id) DO UPDATE SET status='pending', error=NULL, updated_at=excluded.updated_at",
+                (
+                    operation.operation_id,
+                    operation.event_key,
+                    operation.movie_key,
+                    operation.action,
+                    operation.payload_json,
+                    now,
+                ),
+            )
+
+    def commit_operation(self, operation_id: str, timer: TimerRecord | None) -> None:
+        now = datetime.now(timezone.utc).isoformat()
+        with self._connect() as connection:
+            operation = connection.execute(
+                "SELECT event_key, movie_key, action, payload_json FROM timer_operations WHERE operation_id = ?",
+                (operation_id,),
+            ).fetchone()
+            if operation is None:
+                raise KeyError(f"unknown timer operation: {operation_id}")
+            if operation["action"] == "delete":
+                connection.execute(
+                    "DELETE FROM managed_timers WHERE event_key = ?",
+                    (operation["event_key"],),
+                )
+            else:
+                if timer is None:
+                    raise ValueError("add/edit operation cannot commit without a verified timer")
+                payload = json.loads(operation["payload_json"])
+                aliases = list(payload.get("event_aliases", ()))
+                replaced_key = payload.get("replace_event_key")
+                if replaced_key and replaced_key != operation["event_key"]:
+                    connection.execute("DELETE FROM managed_timers WHERE event_key = ?", (replaced_key,))
+                    aliases.append(replaced_key)
+                aliases = tuple(dict.fromkeys(aliases))
+                signature = timer_signature(timer)
+                connection.execute(
+                    "INSERT INTO managed_timers(event_key, movie_key, timer_signature, timer_guid, timer_id, event_aliases, status, updated_at) "
+                    "VALUES (?, ?, ?, ?, ?, ?, 'active', ?) "
+                    "ON CONFLICT(event_key) DO UPDATE SET movie_key=excluded.movie_key, "
+                    "timer_signature=excluded.timer_signature, timer_guid=excluded.timer_guid, "
+                    "timer_id=excluded.timer_id, event_aliases=excluded.event_aliases, "
+                    "status='active', updated_at=excluded.updated_at",
+                    (
+                        operation["event_key"],
+                        operation["movie_key"],
+                        signature,
+                        timer.guid,
+                        timer.timer_id,
+                        json.dumps(aliases, ensure_ascii=False),
+                        now,
+                    ),
+                )
+            connection.execute(
+                "UPDATE timer_operations SET status='committed', error=NULL, updated_at=? WHERE operation_id=?",
+                (now, operation_id),
+            )
+
+    def fail_operation(self, operation_id: str, error: str) -> None:
+        with self._connect() as connection:
+            connection.execute(
+                "UPDATE timer_operations SET status='failed', error=?, updated_at=? WHERE operation_id=?",
+                (error, datetime.now(timezone.utc).isoformat(), operation_id),
+            )
+
+    def mark_obsolete(self, event_key: str) -> None:
+        with self._connect() as connection:
+            connection.execute(
+                "UPDATE managed_timers SET status='obsolete', updated_at=? WHERE event_key=?",
+                (datetime.now(timezone.utc).isoformat(), event_key),
+            )
+
+
+def timer_signature(timer: TimerRecord) -> str:
+    return "|".join(
+        (
+            timer.channel_id,
+            normalize_title(timer.title),
+            timer.start.isoformat(),
+            timer.stop.isoformat(),
+        )
+    )

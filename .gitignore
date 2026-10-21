@@ -1,0 +1,12 @@
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+frontend/node_modules/
+frontend/dist/
+src/dvbviewer_timer/static/
+*.sqlite
+*.sqlite3
+*.db
+build/
+*.egg-info/

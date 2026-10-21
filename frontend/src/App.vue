@@ -1,0 +1,714 @@
+<script setup lang="ts">
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import {
+  getChannels,
+  getConfig,
+  getDecisions,
+  getHistory,
+  getStatus,
+  getTimers,
+  reconcileNow,
+  saveConfig,
+} from "./api";
+import { dumpConfig, parseConfigYaml, sanitizePublicConfig, type AppConfig, type FilmRule } from "./config";
+import type {
+  ChannelAvailability,
+  DecisionResult,
+  HistoryEntry,
+  StatusResponse,
+  TimerResponse,
+} from "./types";
+import TimerTable from "./components/TimerTable.vue";
+import { formatServiceTime } from "./time";
+import { groupOpenTimersByMovie } from "./timerPolicy";
+
+const tabs = [
+  { value: "overview", title: "Overview", icon: "mdi-view-dashboard-outline" },
+  { value: "configuration", title: "Configuration", icon: "mdi-tune-variant" },
+  { value: "decisions", title: "EPG decisions", icon: "mdi-format-list-checks" },
+  { value: "timers", title: "Timers", icon: "mdi-timer-outline" },
+  { value: "history", title: "History", icon: "mdi-history" },
+];
+const activeTab = ref("overview");
+const status = ref<StatusResponse | null>(null);
+const config = ref<AppConfig | null>(null);
+const configYaml = ref("");
+const channels = ref<ChannelAvailability[]>([]);
+const decisions = ref<DecisionResult[]>([]);
+const timers = ref<TimerResponse>({ managed: [], external: [] });
+const history = ref<HistoryEntry[]>([]);
+const apiErrors = ref<Record<string, string>>({});
+const lastUpdated = ref<Record<string, string>>({});
+const refreshing = ref(false);
+const saving = ref(false);
+const reconciling = ref(false);
+const saveConfirmation = ref(false);
+const successMessage = ref("");
+const pathToAdd = ref("");
+const configError = ref("");
+const channelApiAvailable = ref(false);
+let refreshTimer: ReturnType<typeof setInterval> | undefined;
+
+const uniqueChannels = computed(() => {
+  const seen = new Set<string>();
+  return channels.value.filter(({ channel }) => {
+    if (seen.has(channel.channel_id)) return false;
+    seen.add(channel.channel_id);
+    return true;
+  });
+});
+const scannedRootSet = computed(() => new Set(status.value?.scanned_roots ?? []));
+const timerGroups = computed(() => groupOpenTimersByMovie(
+  [...timers.value.managed, ...timers.value.external],
+  config.value?.timer.max_open_timers_per_movie ?? null,
+));
+const problemList = computed(() => Object.entries(apiErrors.value).map(([area, message]) => ({ area, message })));
+const connectionLabel = computed(() => {
+  if (apiErrors.value.channels) return "Unavailable";
+  return channelApiAvailable.value ? "Connected" : "Checking";
+});
+const connectionColor = computed(() => {
+  if (apiErrors.value.channels) return "error";
+  return channelApiAvailable.value ? "success" : "warning";
+});
+const aviorLabel = computed(() => {
+  switch (status.value?.avior_go_status) {
+    case "connected": return "Connected";
+    case "error": return "Unavailable";
+    case "not-configured": return "Configure";
+    default: return "Checking";
+  }
+});
+const aviorColor = computed(() => {
+  if (status.value?.avior_go_status === "connected") return "success";
+  if (status.value?.avior_go_status === "error") return "error";
+  return "warning";
+});
+const statusColor = computed(() => {
+  switch (status.value?.status) {
+    case "ok": return "success";
+    case "running": return "info";
+    case "error": return "error";
+    case "configuration-required": return "warning";
+    default: return "secondary";
+  }
+});
+const conditionFields = ["title", "subtitle", "description", "content_code", "channel_id", "start"];
+const conditionOperators = ["equals", "contains", "regex", "at_least", "at_most"];
+const ruleDecisions = ["include", "exclude"];
+const ruleModes = ["any", "all"];
+const audioAccuracy = ["low", "medium", "high"];
+const timerFormats = [0, 1, 2];
+
+watch(config, (current) => {
+  if (current) configYaml.value = dumpConfig(current);
+}, { deep: true });
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+async function loadResource<T>(
+  key: string,
+  loader: () => Promise<T>,
+  consume: (result: T) => void,
+): Promise<void> {
+  try {
+    const value = await loader();
+    consume(value);
+    const nextErrors = { ...apiErrors.value };
+    delete nextErrors[key];
+    apiErrors.value = nextErrors;
+    lastUpdated.value = { ...lastUpdated.value, [key]: new Date().toISOString() };
+  } catch (error) {
+    apiErrors.value = { ...apiErrors.value, [key]: errorMessage(error) };
+    if (key === "channels") channelApiAvailable.value = false;
+  }
+}
+
+async function refreshAll(): Promise<void> {
+  if (refreshing.value) return;
+  refreshing.value = true;
+  successMessage.value = "";
+  try {
+    await Promise.all([
+      loadResource("status", getStatus, (value) => { status.value = value; }),
+      loadResource("channels", getChannels, (value) => {
+        channels.value = value;
+        channelApiAvailable.value = true;
+      }),
+      loadResource("config", getConfig, (value) => {
+        config.value = sanitizePublicConfig(value);
+        configError.value = "";
+      }),
+      loadResource("decisions", getDecisions, (value) => { decisions.value = value; }),
+      loadResource("timers", getTimers, (value) => { timers.value = value; }),
+      loadResource("history", getHistory, (value) => { history.value = value; }),
+    ]);
+  } finally {
+    refreshing.value = false;
+  }
+}
+
+function isAllowed(channel: ChannelAvailability): boolean {
+  return config.value?.channels.some((entry) => entry.channel_id === channel.channel.channel_id) ?? false;
+}
+
+function setAllowed(channel: ChannelAvailability, selected: boolean | null): void {
+  if (!config.value) return;
+  const channelId = channel.channel.channel_id;
+  const retained = config.value.channels.filter((entry) => entry.channel_id !== channelId);
+  if (selected) retained.push({ ...channel.channel });
+  config.value.channels = retained;
+}
+
+function addSearchPath(): void {
+  if (!config.value || !pathToAdd.value.trim()) return;
+  const path = pathToAdd.value.trim();
+  if (config.value.media.search_paths.includes(path)) {
+    configError.value = `Search path is already configured: ${path}`;
+    return;
+  }
+  config.value.media.search_paths.push(path);
+  pathToAdd.value = "";
+  configError.value = "";
+}
+
+function removeSearchPath(index: number): void {
+  config.value?.media.search_paths.splice(index, 1);
+}
+
+function addRule(): void {
+  if (!config.value) return;
+  const id = `film-rule-${Date.now()}`;
+  config.value.film_rules.push({
+    id,
+    decision: "include",
+    mode: "any",
+    enabled: false,
+    conditions: [{ field: "title", operator: "equals", value: "" }],
+  });
+}
+
+function removeRule(index: number): void {
+  config.value?.film_rules.splice(index, 1);
+}
+
+function addCondition(rule: FilmRule): void {
+  rule.conditions.push({ field: "title", operator: "equals", value: "" });
+}
+
+function removeCondition(rule: FilmRule, index: number): void {
+  rule.conditions.splice(index, 1);
+}
+
+function applyYamlToForm(): void {
+  try {
+    config.value = sanitizePublicConfig(parseConfigYaml(configYaml.value));
+    configError.value = "";
+  } catch (error) {
+    configError.value = errorMessage(error);
+  }
+}
+
+async function applyConfig(): Promise<void> {
+  saving.value = true;
+  configError.value = "";
+  successMessage.value = "";
+  try {
+    const parsed = sanitizePublicConfig(parseConfigYaml(configYaml.value));
+    const result = await saveConfig(dumpConfig(parsed));
+    status.value = result;
+    await refreshAll();
+    successMessage.value = "Configuration saved; automatic timer reconciliation completed.";
+    activeTab.value = "overview";
+  } catch (error) {
+    configError.value = errorMessage(error);
+    apiErrors.value = { ...apiErrors.value, config: configError.value };
+  } finally {
+    saving.value = false;
+    saveConfirmation.value = false;
+  }
+}
+
+async function runReconciliation(): Promise<void> {
+  reconciling.value = true;
+  try {
+    status.value = await reconcileNow();
+    await refreshAll();
+  } catch (error) {
+    apiErrors.value = { ...apiErrors.value, status: errorMessage(error) };
+  } finally {
+    reconciling.value = false;
+  }
+}
+
+function formatDate(value: string | null | undefined): string {
+  return value ? formatServiceTime(value, config.value?.timer.timezone ?? "Europe/Berlin") : "Not run yet";
+}
+
+function actionColor(action: string): string {
+  if (action === "include" || action === "add" || action === "keep" || action === "committed") return "success";
+  if (action === "exclude" || action === "skip" || action === "delete") return "secondary";
+  if (action === "failed" || action === "unresolved") return "error";
+  return "warning";
+}
+
+onMounted(() => {
+  void refreshAll();
+  refreshTimer = setInterval(() => { void refreshAll(); }, 30_000);
+});
+
+onBeforeUnmount(() => {
+  if (refreshTimer) clearInterval(refreshTimer);
+});
+</script>
+
+<template>
+  <v-app>
+    <v-main>
+      <div class="app-shell">
+        <header class="topbar">
+          <div class="brand-lockup">
+            <div class="brand-mark"><v-icon icon="mdi-television-play" size="24" /></div>
+            <div>
+              <div class="eyebrow">DVBViewer Media Server</div>
+              <h1>Timer Control</h1>
+            </div>
+          </div>
+          <div class="topbar-actions">
+            <v-chip :color="connectionColor" variant="tonal" prepend-icon="mdi-lan-connect">DVBMS {{ connectionLabel }}</v-chip>
+            <v-chip :color="aviorColor" variant="tonal" prepend-icon="mdi-database-cog-outline">Avior DB {{ aviorLabel }}</v-chip>
+            <v-chip :color="statusColor" variant="tonal" prepend-icon="mdi-circle-medium">{{ status?.status ?? "not-run" }}</v-chip>
+            <v-btn icon="mdi-refresh" variant="text" :loading="refreshing" aria-label="Refresh all data" @click="refreshAll" />
+          </div>
+        </header>
+
+        <v-alert v-if="problemList.length" class="message-alert" type="warning" variant="tonal" density="comfortable">
+          <div class="alert-title">Some service data could not be refreshed.</div>
+          <div v-for="problem in problemList" :key="problem.area" class="alert-line">
+            <strong>{{ problem.area }}:</strong> {{ problem.message }}
+            <span v-if="lastUpdated[problem.area]"> Last successful refresh: {{ formatDate(lastUpdated[problem.area]) }}.</span>
+            <span v-else> No successful response yet.</span>
+          </div>
+        </v-alert>
+        <v-alert v-if="successMessage" class="message-alert" type="success" variant="tonal" closable @click:close="successMessage = ''">
+          {{ successMessage }}
+        </v-alert>
+
+        <v-tabs v-model="activeTab" class="section-tabs" color="primary" align-tabs="start" show-arrows>
+          <v-tab v-for="tab in tabs" :key="tab.value" :value="tab.value" :prepend-icon="tab.icon">{{ tab.title }}</v-tab>
+        </v-tabs>
+
+        <v-window v-model="activeTab" class="content-window">
+          <v-window-item value="overview">
+            <section class="section-heading">
+              <div>
+                <p class="eyebrow">AUTOMATIC SELECTION</p>
+                <h2>System overview</h2>
+                <p class="muted">Monitoring and policy status. Matching events proceed automatically; no per-event approval is required.</p>
+              </div>
+              <v-btn color="primary" prepend-icon="mdi-sync" :loading="reconciling" @click="runReconciliation">Reconcile now</v-btn>
+            </section>
+
+            <div class="metric-grid">
+              <v-card class="metric-card">
+                <div class="metric-top"><span>Media Server</span><v-icon icon="mdi-server-network" /></div>
+                <div class="metric-value" :class="`text-${connectionColor}`">{{ connectionLabel }}</div>
+                <div class="metric-foot">{{ config?.server.base_url ?? "URL not configured" }}</div>
+              </v-card>
+              <v-card class="metric-card">
+                <div class="metric-top"><span>EPG events reviewed</span><v-icon icon="mdi-calendar-search" /></div>
+                <div class="metric-value">{{ status?.epg_events_seen ?? 0 }}</div>
+                <div class="metric-foot">Across configured HD channels</div>
+              </v-card>
+              <v-card class="metric-card">
+                <div class="metric-top"><span>Managed timers</span><v-icon icon="mdi-timer-check-outline" /></div>
+                <div class="metric-value">{{ timers.managed.length }}</div>
+                <div class="metric-foot">{{ timers.external.length }} external timers left untouched</div>
+              </v-card>
+              <v-card class="metric-card">
+                <div class="metric-top"><span>Last reconciliation</span><v-icon icon="mdi-clock-outline" /></div>
+                <div class="metric-value metric-date">{{ formatDate(status?.last_run_at) }}</div>
+                <div class="metric-foot">{{ status?.last_error ?? "Latest service result" }}</div>
+              </v-card>
+            </div>
+
+            <div class="overview-grid">
+              <v-card class="content-card">
+                <div class="card-heading">
+                  <div><p class="eyebrow">LIBRARY</p><h3>Configured movie roots</h3></div>
+                  <v-chip size="small" :color="status?.scan_errors.length ? 'warning' : 'success'" variant="tonal">
+                    {{ status?.scan_errors.length ? "Needs attention" : status?.last_run_at ? "Scan complete" : "Waiting for scan" }}
+                  </v-chip>
+                </div>
+                <div v-if="config?.media.search_paths.length" class="root-list">
+                  <div v-for="root in config.media.search_paths" :key="root" class="root-row">
+                    <span class="root-indicator" :class="scannedRootSet.has(root) ? 'root-ok' : 'root-pending'" />
+                    <span class="root-path">{{ root }}</span>
+                    <span class="root-state">{{ scannedRootSet.has(root) ? "Inspected" : status?.last_run_at ? "Not inspected" : "Not scanned" }}</span>
+                  </div>
+                </div>
+                <div v-else class="empty-state">Configure at least one movie root.</div>
+                <v-alert v-for="error in status?.scan_errors ?? []" :key="error" class="root-error" type="error" variant="tonal" density="compact">{{ error }}</v-alert>
+              </v-card>
+
+              <v-card class="content-card">
+                <div class="card-heading">
+                  <div><p class="eyebrow">LATEST RUN</p><h3>Reconciliation result</h3></div>
+                  <v-chip size="small" :color="statusColor" variant="tonal">{{ status?.status ?? "not-run" }}</v-chip>
+                </div>
+                <div class="run-counts">
+                  <div><strong>{{ status?.timers_added ?? 0 }}</strong><span>added</span></div>
+                  <div><strong>{{ status?.timers_edited ?? 0 }}</strong><span>edited</span></div>
+                  <div><strong>{{ status?.timers_deleted ?? 0 }}</strong><span>removed</span></div>
+                  <div><strong>{{ status?.timers_skipped ?? 0 }}</strong><span>skipped</span></div>
+                </div>
+                <v-alert v-for="conflict in status?.reconciliation_conflicts ?? []" :key="conflict" class="root-error" type="warning" variant="tonal" density="compact">{{ conflict }}</v-alert>
+                <p v-if="!status?.reconciliation_conflicts.length && !status?.last_error" class="muted small-note">Managed timers are reconciled against current EPG and library data.</p>
+              </v-card>
+            </div>
+          </v-window-item>
+
+          <v-window-item value="configuration">
+            <section class="section-heading">
+              <div>
+                <p class="eyebrow">AUTOMATION POLICY</p>
+                <h2>Configuration</h2>
+                <p class="muted">Edit the channel whitelist, film rules, library roots, quality policy, and timer defaults.</p>
+              </div>
+              <v-btn color="primary" prepend-icon="mdi-content-save-check-outline" :disabled="!config" :loading="saving" @click="saveConfirmation = true">Save and apply</v-btn>
+            </section>
+
+            <v-alert v-if="configError" class="config-alert" type="error" variant="tonal">{{ configError }}</v-alert>
+            <v-alert class="config-alert" type="info" variant="tonal" density="compact">
+              Server credentials remain in environment secrets. A valid save applies the configuration and immediately reconciles timers.
+            </v-alert>
+
+            <div v-if="config" class="config-layout">
+              <div class="config-sections">
+                <v-card class="content-card">
+                  <div class="card-heading"><div><p class="eyebrow">CONNECTION</p><h3>Media Server</h3></div><v-icon icon="mdi-server-outline" /></div>
+                  <v-text-field v-model="config.server.base_url" label="Base URL" placeholder="http://dvbms:8089" />
+                  <v-text-field v-model="config.avior_go.mongo_url" label="Avior MongoDB URL" placeholder="mongodb://192.168.178.75:27017" />
+                  <v-text-field v-model="config.avior_go.database" label="Database" />
+                  <v-text-field v-model.number="config.avior_go.timeout_seconds" type="number" min="1" max="60" label="Connection timeout (s)" />
+                  <p class="muted small-note">Read-only `name_exclude` and `sub_exclude` collections (`Name` field) supply the live filename filters.</p>
+                  <div class="credential-note"><v-icon icon="mdi-lock-check-outline" size="18" />
+                    {{ config.server.authenticated ? "Credentials are supplied securely by the service environment." : "No authenticated credentials are configured." }}
+                  </div>
+                </v-card>
+
+                <v-card class="content-card">
+                  <div class="card-heading"><div><p class="eyebrow">CHANNEL WHITELIST</p><h3>Allowed HD channels</h3></div><v-chip size="small" variant="tonal">{{ config.channels.length }} selected</v-chip></div>
+                  <p class="muted small-note">Only checked channels are scanned. New DVBMS channels are never added implicitly.</p>
+                  <div v-if="uniqueChannels.length" class="channel-grid">
+                    <v-checkbox
+                      v-for="entry in uniqueChannels"
+                      :key="entry.channel.channel_id"
+                      :model-value="isAllowed(entry)"
+                      :label="entry.channel.name"
+                      color="primary"
+                      hide-details
+                      @update:model-value="setAllowed(entry, $event)"
+                    />
+                  </div>
+                  <v-alert v-else type="warning" variant="tonal" density="compact">No DVBMS channels are available. Check the service connection.</v-alert>
+                  <div v-if="config.channels.some((item) => !uniqueChannels.some((entry) => entry.channel.channel_id === item.channel_id))" class="orphan-channels">
+                    Configured channel IDs not currently returned by DVBMS are retained until removed or restored.
+                  </div>
+                </v-card>
+
+                <v-card class="content-card">
+                  <div class="card-heading"><div><p class="eyebrow">MOVIE LIBRARY</p><h3>Recursive search paths</h3></div><v-icon icon="mdi-folder-search-outline" /></div>
+                  <div v-for="(path, index) in config.media.search_paths" :key="`${index}-${path}`" class="path-row">
+                    <v-text-field v-model="config.media.search_paths[index]" label="Container path" hide-details />
+                    <v-btn icon="mdi-delete-outline" variant="text" color="error" aria-label="Remove search path" @click="removeSearchPath(index)" />
+                  </div>
+                  <div class="path-add">
+                    <v-text-field v-model="pathToAdd" label="Add a path under /media" hide-details @keyup.enter="addSearchPath" />
+                    <v-btn variant="tonal" prepend-icon="mdi-plus" @click="addSearchPath">Add path</v-btn>
+                  </div>
+                  <p class="muted small-note">Only .mkv files are inspected. All paths must remain under the read-only /media mount.</p>
+                </v-card>
+
+                <v-card class="content-card">
+                  <div class="card-heading"><div><p class="eyebrow">FILM CLASSIFICATION</p><h3>Film rules</h3></div><v-btn variant="tonal" size="small" prepend-icon="mdi-plus" @click="addRule">Add rule</v-btn></div>
+                  <p class="muted small-note">Rules run deterministically over EPG fields. New rules start disabled; an optional LLM only classifies unresolved events.</p>
+                  <div v-if="!config.film_rules.length" class="empty-state">No rules configured. Automatic scheduling remains disabled until a rule is added.</div>
+                  <v-card v-for="(rule, ruleIndex) in config.film_rules" :key="rule.id" class="rule-card" variant="outlined">
+                    <div class="rule-heading">
+                      <v-text-field v-model="rule.id" label="Rule ID" hide-details />
+                      <v-select v-model="rule.decision" :items="ruleDecisions" label="Decision" hide-details />
+                      <v-select v-model="rule.mode" :items="ruleModes" label="Match mode" hide-details />
+                      <v-switch v-model="rule.enabled" label="Enabled" color="primary" hide-details inset />
+                      <v-btn icon="mdi-delete-outline" variant="text" color="error" aria-label="Remove rule" @click="removeRule(ruleIndex)" />
+                    </div>
+                    <div v-for="(condition, conditionIndex) in rule.conditions" :key="conditionIndex" class="condition-row">
+                      <v-select v-model="condition.field" :items="conditionFields" label="EPG field" hide-details />
+                      <v-select v-model="condition.operator" :items="conditionOperators" label="Operator" hide-details />
+                      <v-text-field v-model="condition.value" label="Value" hide-details />
+                      <v-btn icon="mdi-close" variant="text" aria-label="Remove condition" @click="removeCondition(rule, conditionIndex)" />
+                    </div>
+                    <v-btn variant="text" size="small" prepend-icon="mdi-plus" @click="addCondition(rule)">Add condition</v-btn>
+                  </v-card>
+                </v-card>
+
+                <v-card class="content-card">
+                  <div class="card-heading"><div><p class="eyebrow">QUALITY POLICY</p><h3>Duplicate and quality thresholds</h3></div><v-icon icon="mdi-shield-check-outline" /></div>
+                  <div class="field-grid">
+                    <v-text-field v-model.number="config.quality.duration_tolerance_percent" type="number" min="0" max="100" label="Runtime identity / completeness tolerance (%)" />
+                    <v-text-field v-model.number="config.quality.resolution_min_improvement_percent" type="number" min="0" max="100" label="Minimum resolution improvement (%)" />
+                    <v-select v-model="config.quality.audio_accuracy" :items="audioAccuracy" label="Audio comparison accuracy" />
+                  </div>
+                  <p class="muted small-note">The same tolerance gates sidecar-runtime identity and recorded-duration completeness. Unknown metadata remains unknown.</p>
+                </v-card>
+
+                <v-card class="content-card">
+                  <div class="card-heading"><div><p class="eyebrow">TIMER POLICY</p><h3>Scheduling defaults</h3></div><v-icon icon="mdi-timer-cog-outline" /></div>
+                  <div class="field-grid">
+                    <v-text-field v-model.number="config.timer.max_open_timers_per_movie" type="number" min="1" label="Maximum open timers per movie" />
+                    <v-text-field v-model.number="config.timer.pre_minutes" type="number" min="0" label="Padding before (minutes)" />
+                    <v-text-field v-model.number="config.timer.post_minutes" type="number" min="0" label="Padding after (minutes)" />
+                    <v-text-field v-model.number="config.timer.priority" type="number" min="0" max="100" label="Timer priority" />
+                    <v-text-field v-model="config.timer.recording_folder" label="Recording folder" />
+                    <v-select v-model="config.timer.recording_format" :items="timerFormats" label="Recording format" />
+                    <v-text-field v-model="config.timer.after_process" label="After-process command" />
+                    <v-text-field v-model="config.timer.reconciliation_interval_seconds" type="number" min="30" label="Reconcile interval (seconds)" />
+                    <v-text-field v-model="config.timer.timezone" label="IANA timezone" placeholder="Europe/Berlin" />
+                  </div>
+                </v-card>
+
+                <v-card class="content-card">
+                  <div class="card-heading"><div><p class="eyebrow">OPTIONAL CLASSIFIER</p><h3>LLM settings</h3></div><v-switch v-model="config.llm.enabled" label="Enabled" color="primary" hide-details inset /></div>
+                  <div class="field-grid">
+                    <v-text-field v-model="config.llm.base_url" label="OpenAI-compatible base URL" :disabled="!config.llm.enabled" />
+                    <v-text-field v-model="config.llm.model" label="Model" :disabled="!config.llm.enabled" />
+                    <v-text-field v-model.number="config.llm.minimum_confidence" type="number" min="0" max="1" step="0.01" label="Minimum confidence" :disabled="!config.llm.enabled" />
+                  </div>
+                  <p class="muted small-note">LLM credentials use the optional LLM_API_KEY environment secret. The classifier cannot mutate timers.</p>
+                </v-card>
+              </div>
+
+              <v-card class="yaml-card">
+                <div class="card-heading"><div><p class="eyebrow">ADVANCED</p><h3>Validated YAML</h3></div><v-btn size="small" variant="tonal" @click="applyYamlToForm">Apply to form</v-btn></div>
+                <p class="muted small-note">Changes in the form update this document. To edit YAML directly, apply it to the form before saving.</p>
+                <v-textarea v-model="configYaml" class="yaml-editor" auto-grow rows="32" spellcheck="false" aria-label="Configuration YAML" />
+                <v-btn block color="primary" prepend-icon="mdi-content-save-check-outline" :loading="saving" @click="saveConfirmation = true">Save and apply configuration</v-btn>
+              </v-card>
+            </div>
+            <v-skeleton-loader v-else type="article, article" />
+          </v-window-item>
+
+          <v-window-item value="decisions">
+            <section class="section-heading">
+              <div><p class="eyebrow">COMPLETE EPG SNAPSHOT</p><h2>Candidate decisions</h2><p class="muted">Rule explanations and the automatic timer-plan outcome for every reviewed event.</p></div>
+              <v-chip variant="tonal">{{ decisions.length }} event{{ decisions.length === 1 ? "" : "s" }}</v-chip>
+            </section>
+            <v-card class="content-card table-card">
+              <div v-if="!decisions.length" class="empty-state">No EPG decisions available. Check the scan status and configured channels.</div>
+              <div v-else class="table-scroll">
+                <table class="data-table">
+                  <thead><tr><th>Event</th><th>Channel</th><th>Rule decision</th><th>Timer plan</th><th>Explanation</th></tr></thead>
+                  <tbody>
+                    <tr v-for="item in decisions" :key="`${item.event.channel_id}-${item.event.event_id}-${item.event.pdc}-${item.event.start}`">
+                      <td><strong>{{ item.event.title }}</strong><span class="table-subtitle">{{ item.event.subtitle || item.event.description }}</span><span class="table-subtitle">{{ formatDate(item.event.start) }}</span></td>
+                      <td>{{ item.event.channel_name || item.event.channel_id }}</td>
+                      <td>
+                        <v-chip size="small" :color="actionColor(item.action)" variant="tonal">{{ item.action }}</v-chip>
+                        <span class="table-subtitle">{{ item.origin === "llm" ? "LLM-derived" : item.origin === "rules" ? "Deterministic rule" : "Unresolved" }}
+                          <span v-if='item.origin === "llm" && item.confidence !== null'> · Confidence {{ Math.round(item.confidence * 100) }}%</span>
+                        </span>
+                      </td>
+                      <td><v-chip size="small" :color="actionColor(item.timer_action)" variant="tonal">{{ item.timer_action }}</v-chip><span class="table-subtitle">{{ item.movie_key ?? "No canonical identity" }}</span></td>
+                      <td><strong>{{ item.reason }}</strong><span class="table-subtitle">{{ item.timer_reason }}</span></td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </v-card>
+          </v-window-item>
+
+          <v-window-item value="timers">
+            <section class="section-heading">
+              <div><p class="eyebrow">LIVE DVBMS TIMER LIST</p><h2>Scheduled timers</h2><p class="muted">Only confirmed app-managed timers are reconciled. Manual and legacy timers remain untouched.</p></div>
+              <v-chip variant="tonal">{{ timers.managed.length }} managed · {{ timers.external.length }} external</v-chip>
+            </section>
+            <v-card class="content-card cap-summary-card">
+              <div class="card-heading">
+                <div><p class="eyebrow">ACTIVE AND FUTURE ENTRIES</p><h3>Per-movie cap and date coverage</h3></div>
+                <v-chip v-if="config" size="small" variant="tonal">{{ config.timer.max_open_timers_per_movie }} per movie</v-chip>
+              </div>
+              <p class="muted small-note">Managed and external timers count toward the cap. Date coverage uses DVBMS service dates; unresolved movie identities are shown as unknown.</p>
+              <div v-if="!timerGroups.length" class="empty-state">No active or future timers.</div>
+              <div v-else class="table-scroll">
+                <table class="data-table">
+                  <thead><tr><th>Movie identity</th><th>Open timers / cap</th><th>Service dates</th><th>Policy state</th></tr></thead>
+                  <tbody>
+                    <tr v-for="group in timerGroups" :key="group.id">
+                      <td><strong>{{ group.label }}</strong></td>
+                      <td>
+                        <v-chip size="small" :color="!group.identityKnown ? 'warning' : group.cap !== null && group.openCount > group.cap ? 'error' : 'success'" variant="tonal">
+                          {{ group.openCount }} / {{ group.identityKnown ? group.cap ?? "unknown" : "unknown" }}
+                        </v-chip>
+                      </td>
+                      <td>{{ group.serviceDates.join(", ") }}</td>
+                      <td>{{ !group.identityKnown ? "Identity unresolved" : group.cap === null ? "Cap unavailable" : group.openCount > group.cap ? "Over cap" : group.openCount === group.cap ? "At cap" : "Within cap" }}</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </v-card>
+            <div class="timer-columns">
+              <v-card class="content-card table-card">
+                <div class="card-heading"><div><p class="eyebrow">APPLICATION OWNED</p><h3>Managed timers</h3></div><v-chip size="small" color="success" variant="tonal">{{ timers.managed.length }}</v-chip></div>
+                <TimerTable :items="timers.managed" :timezone="config?.timer.timezone ?? 'Europe/Berlin'" />
+              </v-card>
+              <v-card class="content-card table-card">
+                <div class="card-heading"><div><p class="eyebrow">READ ONLY</p><h3>External timers</h3></div><v-chip size="small" variant="tonal">{{ timers.external.length }}</v-chip></div>
+                <TimerTable :items="timers.external" :timezone="config?.timer.timezone ?? 'Europe/Berlin'" />
+              </v-card>
+            </div>
+          </v-window-item>
+
+          <v-window-item value="history">
+            <section class="section-heading">
+              <div><p class="eyebrow">PERSISTENT MUTATION JOURNAL</p><h2>Reconciliation history</h2><p class="muted">Most recent timer operations and outcomes. Sensitive operation payloads are not exposed.</p></div>
+              <v-chip variant="tonal">{{ history.length }} entr{{ history.length === 1 ? "y" : "ies" }}</v-chip>
+            </section>
+            <v-card class="content-card table-card">
+              <div v-if="!history.length" class="empty-state">No timer mutations have been recorded yet.</div>
+              <div v-else class="table-scroll">
+                <table class="data-table">
+                  <thead><tr><th>Updated</th><th>Action</th><th>Outcome</th><th>Movie</th><th>Operation / event</th></tr></thead>
+                  <tbody>
+                    <tr v-for="entry in history" :key="entry.operation_id">
+                      <td>{{ formatDate(entry.updated_at) }}</td>
+                      <td><v-chip size="small" variant="tonal">{{ entry.action }}</v-chip></td>
+                      <td><v-chip size="small" :color="actionColor(entry.status)" variant="tonal">{{ entry.status }}</v-chip><span v-if="entry.error" class="table-subtitle error-text">{{ entry.error }}</span></td>
+                      <td>{{ entry.movie_key }}</td>
+                      <td><span>{{ entry.operation_id }}</span><span class="table-subtitle">{{ entry.event_key }}</span></td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </v-card>
+          </v-window-item>
+        </v-window>
+
+        <footer class="page-footer">
+          <span>Last refresh: {{ formatDate(lastUpdated.status) }}</span>
+          <span>Automatic timer policy · Europe/Berlin configurable · media mounted read-only</span>
+        </footer>
+      </div>
+
+      <v-dialog v-model="saveConfirmation" max-width="520">
+        <v-card class="confirm-card">
+          <v-card-title>Apply automatic scheduling configuration?</v-card-title>
+          <v-card-text>Saving validates and persists this policy, then immediately reconciles DVBMS timers. Only timers confirmed as app-managed can be edited or removed.</v-card-text>
+          <v-card-actions>
+            <v-spacer />
+            <v-btn variant="text" @click="saveConfirmation = false">Cancel</v-btn>
+            <v-btn color="primary" :loading="saving" @click="applyConfig">Save and reconcile</v-btn>
+          </v-card-actions>
+        </v-card>
+      </v-dialog>
+    </v-main>
+  </v-app>
+</template>
+
+
+<style>
+:root { font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; color: #1e2d28; background: #f3f6f3; font-synthesis: none; }
+* { box-sizing: border-box; }
+body { margin: 0; min-width: 320px; background: #f3f6f3; }
+.app-shell { max-width: 1500px; margin: 0 auto; padding: 28px clamp(16px, 3vw, 42px) 22px; }
+.topbar { min-height: 66px; display: flex; justify-content: space-between; align-items: center; gap: 20px; margin-bottom: 24px; }
+.brand-lockup, .topbar-actions, .metric-top, .card-heading, .section-heading, .root-row, .path-row, .path-add, .rule-heading, .condition-row, .credential-note { display: flex; align-items: center; }
+.brand-lockup { gap: 13px; }
+.brand-mark { width: 46px; height: 46px; border-radius: 15px; display: grid; place-items: center; color: white; background: #176b58; box-shadow: 0 8px 20px #176b5825; }
+.eyebrow { margin: 0 0 5px; font-size: 10px; line-height: 1.3; letter-spacing: .14em; font-weight: 800; color: #6a8077; }
+h1, h2, h3, p { margin-top: 0; }
+h1 { font-size: 21px; line-height: 1.15; margin: 0; font-weight: 760; letter-spacing: -.025em; }
+h2 { margin: 0 0 6px; font-size: clamp(24px, 3vw, 31px); font-weight: 740; letter-spacing: -.035em; }
+h3 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -.015em; }
+.topbar-actions { gap: 10px; }
+.section-tabs { border-bottom: 1px solid #dfe7e1; margin-bottom: 24px; }
+.content-window { overflow: visible; }
+.section-heading { justify-content: space-between; gap: 18px; margin: 27px 0 18px; }
+.muted { color: #687970; margin-bottom: 0; font-size: 13px; line-height: 1.55; }
+.metric-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; }
+.metric-card, .content-card, .yaml-card { border: 1px solid #e3eae5; background: #fff; }
+.metric-card { padding: 18px 20px; min-height: 140px; }
+.metric-top { justify-content: space-between; color: #60746a; font-size: 12px; font-weight: 650; }
+.metric-value { font-size: 25px; font-weight: 750; margin: 17px 0 5px; letter-spacing: -.035em; }
+.metric-date { font-size: 14px; letter-spacing: 0; }
+.metric-foot { font-size: 11px; color: #7a8981; overflow-wrap: anywhere; }
+.overview-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-top: 14px; }
+.content-card { padding: 21px; }
+.card-heading { justify-content: space-between; gap: 12px; margin-bottom: 17px; }
+.root-list { display: grid; gap: 12px; }
+.root-row { gap: 10px; min-width: 0; }
+.root-indicator { width: 9px; height: 9px; border-radius: 99px; flex: none; }
+.root-ok { background: #218253; box-shadow: 0 0 0 4px #2182531b; }
+.root-pending { background: #a9b8b0; }
+.root-path { flex: 1; font-size: 13px; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; overflow-wrap: anywhere; }
+.root-state { font-size: 11px; color: #6b7d73; white-space: nowrap; }
+.root-error { margin-top: 10px; }
+.run-counts { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin: 6px 0 16px; }
+.run-counts div { display: grid; gap: 3px; padding: 12px 9px; border-radius: 12px; background: #f4f7f4; }
+.run-counts strong { font-size: 19px; }
+.run-counts span { font-size: 11px; color: #718078; }
+.small-note { font-size: 12px; margin-top: 10px; }
+.message-alert, .config-alert { margin: 0 0 14px; }
+.alert-title { font-weight: 750; margin-bottom: 4px; }
+.alert-line { font-size: 12px; margin-top: 3px; overflow-wrap: anywhere; }
+.config-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(350px, .8fr); align-items: start; gap: 16px; }
+.config-sections { display: grid; gap: 14px; }
+.yaml-card { padding: 18px; position: sticky; top: 16px; }
+.yaml-editor textarea { font-family: ui-monospace, SFMono-Regular, Consolas, monospace !important; font-size: 12px !important; line-height: 1.55 !important; }
+.credential-note { gap: 9px; color: #597166; font-size: 12px; margin: 2px 0 0; }
+.channel-grid { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 3px 12px; }
+.orphan-channels { padding: 10px 12px; background: #fff7e8; border-radius: 10px; font-size: 12px; color: #79551d; margin-top: 12px; }
+.path-row { gap: 8px; margin-bottom: 9px; }
+.path-row .v-input, .condition-row .v-input, .rule-heading .v-input { min-width: 0; }
+.path-add { gap: 9px; margin-top: 8px; }
+.rule-card { padding: 14px; margin-top: 12px; border-color: #e1e9e3 !important; }
+.rule-heading { gap: 9px; align-items: center; }
+.rule-heading .v-switch { min-width: 98px; }
+.condition-row { gap: 8px; margin: 12px 0 2px; }
+.field-grid { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 2px 12px; }
+.empty-state { padding: 28px 14px; color: #75837b; font-size: 13px; text-align: center; }
+.table-card { padding: 0; overflow: hidden; }
+.table-card > .card-heading { padding: 20px 21px 0; }
+.table-scroll { width: 100%; overflow: auto; }
+.data-table { width: 100%; border-collapse: collapse; font-size: 12px; text-align: left; }
+.data-table th { padding: 12px 15px; color: #61746b; background: #f7f9f7; font-size: 10px; letter-spacing: .08em; text-transform: uppercase; white-space: nowrap; }
+.data-table td { padding: 14px 15px; border-top: 1px solid #edf1ed; vertical-align: top; min-width: 110px; }
+.data-table td:first-child { min-width: 210px; }
+.data-table tbody tr:hover { background: #fafcf9; }
+.table-subtitle { display: block; color: #718078; font-size: 11px; line-height: 1.45; margin-top: 5px; overflow-wrap: anywhere; }
+.timer-columns { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; align-items: start; }
+.cap-summary-card { margin-bottom: 14px; }
+.error-text { color: #b42318; }
+.page-footer { display: flex; justify-content: space-between; gap: 12px; padding: 20px 4px 0; color: #77847d; font-size: 11px; }
+.confirm-card { padding: 9px; }
+@media (max-width: 1000px) {
+  .metric-grid { grid-template-columns: repeat(2, minmax(0,1fr)); }
+  .config-layout { grid-template-columns: 1fr; }
+  .yaml-card { position: static; }
+}
+@media (max-width: 720px) {
+  .app-shell { padding-top: 16px; }
+  .topbar { align-items: flex-start; }
+  .topbar-actions { gap: 3px; flex-wrap: wrap; justify-content: flex-end; }
+  .topbar-actions .v-chip { font-size: 10px; }
+  .overview-grid, .timer-columns { grid-template-columns: 1fr; }
+  .section-heading { align-items: flex-start; flex-direction: column; }
+  .channel-grid, .field-grid { grid-template-columns: 1fr; }
+  .rule-heading { display: grid; grid-template-columns: 1fr 1fr; }
+  .condition-row { display: grid; grid-template-columns: 1fr 1fr; }
+  .path-add { align-items: stretch; flex-direction: column; }
+  .page-footer { flex-direction: column; }
+}
+</style>

@@ -1,0 +1,78 @@
+# DVBViewer Timer Control
+
+FastAPI and Vue/Vuetify service for selecting future DVBMS timers from the complete EPG on an explicit HD-channel whitelist. It applies configured film rules, scans existing `.mkv` files, evaluates duplicate-copy quality, and reconciles only timers it can prove it manages.
+
+Timer creation and reconciliation are automatic. The GUI is for configuration and monitoring; it is not a per-event approval gate. Manual timers and legacy saved-search timers can suppress duplicate additions but are never edited or deleted by this service.
+
+## Deploy with Komodo on UNRAID
+
+1. Clone this repository into the Komodo stack and create the persistent directories through the user share:
+
+   ```sh
+   mkdir -p /mnt/user/appdata/dvbviewer_timer/config /mnt/user/appdata/dvbviewer_timer/state
+   cp config.example.yaml /mnt/user/appdata/dvbviewer_timer/config/config.yaml
+   chown -R 99:100 /mnt/user/appdata/dvbviewer_timer
+   ```
+
+   The container runs as UID/GID `99:100` by default. Set `PUID` and `PGID` in the stack if the appdata share uses different ownership. Do not access or mount `/mnt/disk*`.
+
+2. Set `GIT_TOKEN` in the Komodo stack environment for the build-only secret used to fetch private `movie_nfo_lib` (`movie-metadata` tag `v1.0.77`). Set `DVBMS_USER` and `DVBMS_PASS` if the Media Server requires authentication, and `LLM_API_KEY` only if the optional classifier is enabled. DVBMS/LLM credentials remain runtime environment secrets. Set `DVBVIEWER_TIMER_PORT` to change the host port (default `10014`).
+
+3. Edit `/mnt/user/appdata/dvbviewer_timer/config/config.yaml` or use the GUI after the first start. Set `server.base_url` to a DVBMS URL reachable from this container. Set `avior_go.mongo_url` to `mongodb://192.168.178.75:27017`, keep `database: "Avior"`, and ensure the container can reach port `27017`. The app reads the `name_exclude` and `sub_exclude` collections directly (field `Name`) on every reconciliation; no Avior API or UI copy is involved. Add exact DVBMS channel IDs to `channels`; populate `film_rules`; confirm `/media/tv` and `/media/transcoded`; and review the quality, timer-cap, padding, recording, timezone, and reconciliation settings. Empty channel/rule lists or an unset Mongo URL disable automatic scheduling.
+
+4. Deploy the stack. Open `http://<unraid-host>:10014`. The service starts reconciliation immediately and repeats at the configured interval. A valid GUI save persists the full YAML configuration and immediately runs reconciliation. Review Overview for connection, scanned-root, API, and timer-operation status.
+
+Compose mounts the user share `/mnt/user/media` at `/media` read-only. It mounts configuration at `/config` and SQLite state at `/state`; existing movies, logs, and sidecars are never modified. The application scans configured roots recursively and only considers `.mkv` files.
+
+## Configuration notes
+
+- `server.base_url`: HTTP(S) base URL for DVBViewer Media Server.
+- `avior_go.mongo_url`: MongoDB connection URL, e.g. `mongodb://192.168.178.75:27017`. The app reads `Avior.name_exclude` and `Avior.sub_exclude` directly each reconciliation; it does not use the Avior HTTP API or a copied UI list.
+- `avior_go.database`: Avior database name, default `Avior`.
+- `avior_go.timeout_seconds`: MongoDB server-selection/connect timeout, default `10`.
+- `channels`: explicit whitelist records with `channel_id`, `epg_id`, and display `name`. The API refreshes names but does not add channels to this list automatically.
+- `film_rules`: ordered include/exclude rules over supported EPG fields. The GUI can add rules and conditions; the validated YAML editor exposes all configuration fields.
+- `media.search_paths`: absolute paths under `/media`. An inaccessible or incomplete scan is an error and blocks timer mutations; it is never treated as an empty library.
+- `quality.duration_tolerance_percent`: maximum sidecar-runtime difference accepted as identity evidence and maximum recorded-duration shortfall accepted as complete. Resolution-improvement and audio-comparison thresholds are independent; missing metadata remains unknown.
+- `timer.max_open_timers_per_movie`: maximum simultaneous active/future timers for a canonical movie. Candidates are spread across service dates before a second airing on one date is selected.
+- `timer.timezone`: IANA timezone used to interpret DVBMS's local EPG times; initial example is `Europe/Berlin`.
+- `llm`: disabled by default. When enabled, configure the model URL, model, minimum confidence, and `LLM_API_KEY`. The LLM sees supplied EPG text only and cannot call timer APIs.
+- The Timers view summarizes active/future managed and external entries by known movie identity, cap, and service dates. Unresolved identities remain explicit and do not receive a guessed cap assignment. EPG decisions distinguish deterministic rules from LLM-derived classifications.
+- Existing-film identity uses `movie_metadata.metadata.extract_txt_metadata()` on same-stem `.txt`/`.log` sidecars. Title, Info line, release year, and runtime must corroborate a match. Its legacy `.log` fallback contributes identity only; recording-quality decisions still require the current-format `.log`. Missing or conflicting identity metadata is unresolved; no title-only match is confirmed.
+
+A positive error count in a matched movie's current-format `.log`, or a missing/outdated current-format log, can force a refresh recording. AVIOR-Go remains responsible for post-recording quality analysis and transcoding.
+
+## Local development and verification
+
+Python 3.12+, Node 24+, npm, and ffprobe are required for a native run. The pinned shared library is private; local installation requires GitHub credentials configured for its clone URL. Docker/Compose passes `GIT_TOKEN` only as a BuildKit secret.
+
+From the repository root:
+
+```sh
+python -m pip install -e ".[test]"
+python -m pytest -v
+cd frontend
+npm ci
+npm test
+npm run build
+```
+
+`npm run build` writes the production UI into `src/dvbviewer_timer/static/`; that generated directory is ignored by Git. The Docker build compiles the UI and installs it in the Python package automatically.
+
+Build the deployment image with the `GIT_TOKEN` environment variable set for the private shared library:
+
+```sh
+docker build --secret id=movie_nfo_lib_token,env=GIT_TOKEN -t dvbviewer-timer .
+```
+
+The container includes ffprobe from the `ffmpeg` package and serves the app on port `8080` internally. Compose defaults to host port `10014`.
+
+## Safety and troubleshooting
+
+- A `configuration-required` status means allowed HD channels, film rules, or `avior_go.mongo_url` are missing.
+- A failed DVBMS request, MongoDB read error, unavailable movie root, ffprobe error, or incomplete scan is shown in the GUI and prevents that reconciliation from mutating timers.
+- The history view reads the durable timer-operation journal and omits mutation payloads.
+- Timer IDs are refreshed from DVBMS before mutations; only registry-confirmed managed timers may be changed or removed.
+- Back up `/mnt/user/appdata/dvbviewer_timer/config` and `/mnt/user/appdata/dvbviewer_timer/state` together. Do not back up or modify media through an array-disk path.
+- Verify connectivity from the container to the configured `server.base_url`; if the channel list is unavailable, check container DNS/networking and the Media Server's HTTP access settings.
+- Verify connectivity from the container to `avior_go.mongo_url` and that `Avior.name_exclude` / `Avior.sub_exclude` exist. A Mongo read failure is shown as `error` and blocks timer mutations.

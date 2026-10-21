@@ -1,0 +1,80 @@
+import { describe, expect, it } from "vitest";
+import { reactive } from "vue";
+import type { AppConfig } from "./config";
+import { dumpConfig, parseConfigYaml, sanitizePublicConfig } from "./config";
+
+const publicConfig: AppConfig = {
+  server: { base_url: "http://dvbms:8089", username: "alice", authenticated: true },
+  avior_go: {
+    mongo_url: "mongodb://192.168.178.75:27017",
+    database: "Avior",
+    timeout_seconds: 10,
+  },
+  media: { search_paths: ["/media/tv", "/media/transcoded"] },
+  channels: [{ channel_id: "101", epg_id: "201", name: "HD One" }],
+  film_rules: [{
+    id: "feature-films",
+    decision: "include",
+    mode: "any",
+    enabled: true,
+    conditions: [{ field: "subtitle", operator: "contains", value: "Spielfilm" }],
+  }],
+  quality: { duration_tolerance_percent: 20, resolution_min_improvement_percent: 20, audio_accuracy: "medium" },
+  timer: {
+    max_open_timers_per_movie: 2,
+    pre_minutes: 2,
+    post_minutes: 2,
+    recording_folder: "Auto",
+    recording_format: 2,
+    priority: 50,
+    after_process: "avior_transcode",
+    reconciliation_interval_seconds: 300,
+    timezone: "Europe/Berlin",
+  },
+  llm: { enabled: false },
+};
+
+describe("configuration editor helpers", () => {
+  it("removes response-only and credential fields before YAML persistence", () => {
+    const source = structuredClone({
+      ...publicConfig,
+      server: { ...publicConfig.server, password: "do-not-save" },
+    });
+
+    const safe = sanitizePublicConfig(source);
+    const yaml = dumpConfig(source);
+
+    expect(safe.server).not.toHaveProperty("authenticated");
+    expect(safe.server).not.toHaveProperty("password");
+    expect(yaml).not.toContain("do-not-save");
+    expect(yaml).not.toContain("authenticated:");
+    expect(parseConfigYaml(yaml).server.base_url).toBe("http://dvbms:8089");
+  });
+
+  it("serializes reactive configuration state held by the editor", () => {
+    const yaml = dumpConfig(reactive(structuredClone(publicConfig)) as AppConfig);
+
+    expect(yaml).toContain("base_url: http://dvbms:8089");
+    expect(parseConfigYaml(yaml).timer.max_open_timers_per_movie).toBe(2);
+  });
+
+  it("rejects a YAML document whose root is not a mapping", () => {
+    expect(() => parseConfigYaml("- not-a-config\n- still-not-a-config\n")).toThrow(
+      "Configuration must be a YAML mapping.",
+    );
+  });
+
+  it("rejects malformed section shapes before applying YAML to the form", () => {
+    expect(() => parseConfigYaml("server: []\nquality: {}\ntimer: {}\n")).toThrow(
+      "Configuration section 'server' must be a mapping.",
+    );
+  });
+
+  it("adds Avior MongoDB defaults when YAML omits them", () => {
+    const parsed = parseConfigYaml("server:\n  base_url: http://dvbms:8089\nquality: {}\ntimer: {}\n");
+
+    expect(parsed.avior_go.mongo_url).toBeNull();
+    expect(parsed.avior_go.database).toBe("Avior");
+    expect(parsed.avior_go.timeout_seconds).toBe(10);
+  });
+});

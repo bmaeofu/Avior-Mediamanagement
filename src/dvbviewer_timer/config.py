@@ -1,0 +1,193 @@
+from __future__ import annotations
+
+from pathlib import Path, PurePosixPath
+from typing import Literal, Mapping
+from urllib.parse import urlsplit
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+import yaml
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
+from pydantic import SecretStr
+
+
+class ConfigError(ValueError):
+    """Raised when the application configuration is missing or unsafe."""
+
+
+class StrictModel(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+
+class ServerConfig(StrictModel):
+    base_url: str
+    username: str | None = None
+    password: SecretStr | None = None
+
+    @field_validator("base_url")
+    @classmethod
+    def validate_base_url(cls, value: str) -> str:
+        parsed = urlsplit(value)
+        if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+            raise ValueError("base_url must be an absolute HTTP(S) URL")
+        return value.rstrip("/")
+
+
+class AviorGoConfig(StrictModel):
+    mongo_url: str | None = None
+    database: str = "Avior"
+    timeout_seconds: int = Field(default=10, ge=1, le=60)
+
+    @field_validator("mongo_url")
+    @classmethod
+    def validate_mongo_url(cls, value: str | None) -> str | None:
+        if value is None or not value.strip():
+            return None
+        parsed = urlsplit(value.strip())
+        if parsed.scheme not in {"mongodb", "mongodb+srv"} or not parsed.netloc:
+            raise ValueError("mongo_url must be an absolute mongodb:// or mongodb+srv:// URL")
+        return value.strip()
+
+    @field_validator("database")
+    @classmethod
+    def validate_database(cls, value: str) -> str:
+        database = value.strip()
+        if not database:
+            raise ValueError("database must not be empty")
+        if any(character in database for character in '/\\."$*<>:|?'):
+            raise ValueError("database contains characters that MongoDB does not allow")
+        return database
+
+
+class MediaConfig(StrictModel):
+    search_paths: tuple[str, ...] = ("/media/tv", "/media/transcoded")
+
+    @field_validator("search_paths")
+    @classmethod
+    def validate_search_paths(cls, values: tuple[str, ...]) -> tuple[str, ...]:
+        if not values:
+            raise ValueError("at least one media search path is required")
+        for value in values:
+            path = PurePosixPath(value)
+            if not path.is_absolute() or ".." in path.parts or not path.is_relative_to("/media"):
+                raise ValueError(f"media search path must remain under /media: {value}")
+        if len(set(values)) != len(values):
+            raise ValueError("media search paths must be unique")
+        return values
+
+
+class ChannelConfig(StrictModel):
+    channel_id: str
+    epg_id: str
+    name: str
+
+
+class RuleCondition(StrictModel):
+    field: Literal["title", "subtitle", "description", "content_code", "channel_id", "start"]
+    operator: Literal["equals", "contains", "regex", "at_least", "at_most"]
+    value: str
+
+
+class FilmRuleConfig(StrictModel):
+    id: str
+    decision: Literal["include", "exclude"]
+    mode: Literal["all", "any"] = "any"
+    conditions: tuple[RuleCondition, ...]
+    enabled: bool = True
+
+    @field_validator("conditions")
+    @classmethod
+    def require_conditions(cls, value: tuple[RuleCondition, ...]) -> tuple[RuleCondition, ...]:
+        if not value:
+            raise ValueError("film rules require at least one condition")
+        return value
+
+
+class QualityConfig(StrictModel):
+    duration_tolerance_percent: int = Field(ge=0, le=100)
+    resolution_min_improvement_percent: int = Field(ge=0, le=100)
+    audio_accuracy: Literal["low", "medium", "high"]
+
+
+class TimerConfig(StrictModel):
+    max_open_timers_per_movie: int = Field(ge=1)
+    pre_minutes: int = Field(ge=0, le=1000)
+    post_minutes: int = Field(ge=0, le=1000)
+    recording_folder: str = "Auto"
+    recording_format: Literal[0, 1, 2] = 2
+    priority: int = Field(default=50, ge=0, le=100)
+    after_process: str | None = "avior_transcode"
+    reconciliation_interval_seconds: int = Field(default=300, ge=30)
+    timezone: str = "Europe/Berlin"
+
+    @field_validator("timezone")
+    @classmethod
+    def validate_timezone(cls, value: str) -> str:
+        try:
+            ZoneInfo(value)
+        except ZoneInfoNotFoundError as exc:
+            raise ValueError(f"unknown IANA timezone: {value}") from exc
+        return value
+
+
+class LlmConfig(StrictModel):
+    enabled: bool = False
+    base_url: str | None = None
+    model: str | None = None
+    minimum_confidence: float | None = Field(default=None, ge=0, le=1)
+
+    @model_validator(mode="after")
+    def validate_enabled_settings(self) -> "LlmConfig":
+        if self.enabled and (not self.base_url or not self.model or self.minimum_confidence is None):
+            raise ValueError("enabled LLM requires base_url, model, and minimum_confidence")
+        return self
+
+
+class AppConfig(StrictModel):
+    server: ServerConfig
+    media: MediaConfig = MediaConfig()
+    channels: tuple[ChannelConfig, ...] = ()
+    film_rules: tuple[FilmRuleConfig, ...] = ()
+    quality: QualityConfig
+    timer: TimerConfig
+    llm: LlmConfig = LlmConfig()
+    avior_go: AviorGoConfig = AviorGoConfig()
+
+    @field_validator("channels")
+    @classmethod
+    def unique_channel_ids(cls, values: tuple[ChannelConfig, ...]) -> tuple[ChannelConfig, ...]:
+        ids = [channel.channel_id for channel in values]
+        if len(ids) != len(set(ids)):
+            raise ValueError("duplicate channel ID")
+        return values
+
+    @field_validator("film_rules")
+    @classmethod
+    def unique_rule_ids(cls, values: tuple[FilmRuleConfig, ...]) -> tuple[FilmRuleConfig, ...]:
+        ids = [rule.id for rule in values]
+        if len(ids) != len(set(ids)):
+            raise ValueError("duplicate film rule ID")
+        return values
+
+
+def load_config(path: str | Path, environ: Mapping[str, str] | None = None) -> AppConfig:
+    """Load YAML, apply secret environment variables, then validate fail-closed."""
+    env = environ or {}
+    try:
+        raw = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
+    except (OSError, yaml.YAMLError) as exc:
+        raise ConfigError(f"cannot read config: {exc}") from exc
+    if not isinstance(raw, dict):
+        raise ConfigError("configuration root must be a YAML mapping")
+
+    data = dict(raw)
+    server = dict(data.get("server") or {})
+    if env.get("DVBMS_USER") is not None:
+        server["username"] = env["DVBMS_USER"]
+    if env.get("DVBMS_PASS") is not None:
+        server["password"] = env["DVBMS_PASS"]
+    data["server"] = server
+
+    try:
+        return AppConfig.model_validate(data)
+    except ValidationError as exc:
+        raise ConfigError(str(exc)) from exc

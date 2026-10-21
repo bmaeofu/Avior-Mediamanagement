@@ -1,0 +1,29 @@
+ZDF HD (AC3,deu) 05/09/2024
+\\192.168.178.75\recording_pool\recording\Alles gelogen_2024-09-05-20-13-04-ZDF HD (AC3,deu).ts
+Naming Scheme: %event_%year-%date-%time-%station
+Device: Tvheadend:9983 20d48b009f 5
+EventID: 12700, PDC: 0x2CD0F
+Timer Name: Alles gelogen - Familienkomödie
+Timer Start: 05/09/2024 20:13:00
+Timer Duration: 01:34:00 (94 min. incl. 2 min. lead time, 2 min. follow-up time)
+Timer Options: Teletext=0, Subtitles=0, All Audio Tracks=0, Adjust PAT/PMT=1, EIT EPG Data=0, Transponder Dump=0
+Timer Source: Search:*
+Monitoring Mode: Start/stop by running status
+
+20:13:04 / 00:00:00 (~ 0,00 MB) Start EPG Monitoring
+20:13:05 / 00:00:01 (~ 0,00 MB) Alles gelogen not running | EventID: 12700 PDC: 0x2CD0F
+20:15:36 / 00:00:00 (~ 0,00 MB) Start Recording
+20:15:37 / 00:00:00 (~ 0,75 MB) PID 6122: AC3 Audio Stereo, 48 khz, 448 kbps
+20:15:38 / 00:00:01 (~ 2,51 MB) PID 6110: H.264 Video, 16:9, 1280x720, 50 fps
+21:44:10 / 01:28:33 (~ 9186,96 MB) Stop
+
+Average Data Rate: 1,729 MB/s
+Total Size: 9188,7 MB (9635092684 Bytes)
+Removed Filler Data: 10,5 MB (0,1%)
+
+avior-go info
+avior-go - Thursday 2024-09-05 22:00:00 +0200 CEST
+OriginalPath: /recording_pool/recording/Alles gelogen.ts
+Recorded/Length: 88m/94m
+Audio: STEREO
+EncodeParams: []

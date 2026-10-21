@@ -1,0 +1,212 @@
+from __future__ import annotations
+
+import asyncio
+import json
+from dataclasses import replace
+from datetime import datetime
+
+from dvbviewer_timer.domain import Decision, EpgEvent, TimerOptions, TimerRecord
+from dvbviewer_timer.planner import DesiredTimerSet, TimerIntent
+from dvbviewer_timer.registry import TimerOperation, TimerRegistry
+from dvbviewer_timer.reconcile import reconcile_timers
+
+
+def event(event_id: str = "event-1", pdc: str = "pdc-1", start: datetime | None = None) -> EpgEvent:
+    start = start or datetime(2026, 10, 21, 20, 15)
+    return EpgEvent(
+        channel_id="channel-1",
+        epg_id="epg-1",
+        event_id=event_id,
+        pdc=pdc,
+        start=start,
+        stop=start.replace(hour=21, minute=45),
+        title="Alles gelogen",
+        subtitle="Familienkomödie",
+        description="",
+        content_code=16,
+        technical_tags=(),
+        channel_name="ZDF HD (AC3,deu)",
+    )
+
+
+def timer(event_value: EpgEvent, timer_id: str = "41", source: str | None = None) -> TimerRecord:
+    return TimerRecord(
+        timer_id=timer_id,
+        guid=f"{{guid-{timer_id}}}",
+        channel_id=event_value.channel_id,
+        event_id=event_value.event_id,
+        pdc=event_value.pdc,
+        start=event_value.start,
+        stop=event_value.stop,
+        title=event_value.title,
+        source=source,
+        recording=False,
+    )
+
+
+class StatefulDvbms:
+    def __init__(self, timers=()) -> None:
+        self.timers = list(timers)
+        self.add_calls = 0
+        self.edit_calls = 0
+        self.deleted_ids: list[str] = []
+
+    async def get_timers(self):
+        return list(self.timers)
+
+    async def add_timer(self, event_value, _options):
+        self.add_calls += 1
+        self.timers.append(timer(event_value, str(100 + self.add_calls)))
+
+    async def edit_timer(self, timer_id, event_value, _options):
+        self.edit_calls += 1
+        self.timers = [
+            timer(event_value, timer_id, current.source) if current.timer_id == timer_id else current
+            for current in self.timers
+        ]
+
+    async def delete_timer(self, timer_id):
+        self.deleted_ids.append(timer_id)
+        self.timers = [current for current in self.timers if current.timer_id != timer_id]
+
+
+def options() -> TimerOptions:
+    return TimerOptions(2, 2, "Auto", 2, 50, "avior_transcode")
+
+
+def add_intent(event_value: EpgEvent) -> TimerIntent:
+    return TimerIntent(
+        event_key=f"{event_value.channel_id}|{event_value.event_id}|{event_value.pdc}",
+        movie_key="allesgelogen:2024",
+        action="add",
+        event=event_value,
+        timer_id=None,
+        reason="rule match",
+    )
+
+
+def test_reconciliation_add_is_idempotent_and_does_not_duplicate(tmp_path) -> None:
+    registry = TimerRegistry(tmp_path / "timer-state.sqlite")
+    client = StatefulDvbms()
+    event_value = event()
+    desired = DesiredTimerSet((add_intent(event_value),), (Decision(event_value, "allesgelogen:2024", "include", "rule", 1.0),))
+
+    first = asyncio.run(reconcile_timers(client, registry, desired, options()))
+    second = asyncio.run(reconcile_timers(client, registry, desired, options()))
+
+    assert first.added == 1
+    assert second.added == 0
+    assert client.add_calls == 1
+    assert len(client.timers) == 1
+    assert len(registry.load_managed_timers()) == 1
+
+def test_pending_add_is_recovered_from_live_timer_list_without_duplicate(tmp_path) -> None:
+    registry = TimerRegistry(tmp_path / "timer-state.sqlite")
+    event_value = event()
+    current = timer(event_value, "41")
+    pending = TimerOperation(
+        "pending-add",
+        "channel-1|event-1|pdc-1",
+        "allesgelogen:2024",
+        "add",
+        json.dumps({"event_aliases": []}),
+    )
+    registry.record_pending(pending)
+    client = StatefulDvbms([current])
+    desired = DesiredTimerSet((add_intent(event_value),), ())
+
+    result = asyncio.run(reconcile_timers(client, registry, desired, options()))
+
+    assert result.added == 0
+    assert client.add_calls == 0
+    assert len(registry.load_managed_timers()) == 1
+    assert registry.load_pending_operations() == []
+
+
+def test_managed_timer_is_edited_when_epg_identity_and_schedule_change(tmp_path) -> None:
+    registry = TimerRegistry(tmp_path / "timer-state.sqlite")
+    old_event = event()
+    old_timer = timer(old_event)
+    operation = TimerOperation(
+        "seed",
+        "channel-1|event-1|pdc-1",
+        "allesgelogen:2024",
+        "add",
+        json.dumps({"event_aliases": []}),
+    )
+    registry.record_pending(operation)
+    registry.commit_operation("seed", old_timer)
+    client = StatefulDvbms([replace(old_timer, timer_id="88")])
+    new_event = event("event-2", "pdc-2", datetime(2026, 10, 21, 20, 45))
+    keep = TimerIntent(
+        "channel-1|event-2|pdc-2",
+        "allesgelogen:2024",
+        "keep",
+        new_event,
+        "88",
+        "same event after EPG update",
+    )
+    desired = DesiredTimerSet((keep,), ())
+
+    result = asyncio.run(reconcile_timers(client, registry, desired, options()))
+
+    assert result.edited == 1
+    assert result.added == 0
+    assert client.edit_calls == 1
+    assert client.add_calls == 0
+    assert client.timers[0].event_id == "event-2"
+
+
+def test_obsolete_managed_timer_is_deleted_but_manual_timer_is_preserved(tmp_path) -> None:
+    registry = TimerRegistry(tmp_path / "timer-state.sqlite")
+    managed_event = event()
+    managed = timer(managed_event, "41")
+    manual = timer(event("manual-event", "manual-pdc", datetime(2026, 10, 22, 20, 15)), "42", "Manual")
+    operation = TimerOperation("seed", "channel-1|event-1|pdc-1", "allesgelogen:2024", "add", "{}")
+    registry.record_pending(operation)
+    registry.commit_operation("seed", managed)
+    client = StatefulDvbms([managed, manual])
+
+    result = asyncio.run(reconcile_timers(client, registry, DesiredTimerSet((), ()), options()))
+
+    assert result.deleted == 1
+    assert client.deleted_ids == ["41"]
+    assert [current.timer_id for current in client.timers] == ["42"]
+    assert registry.load_managed_timers() == []
+
+def test_manual_timer_for_same_event_suppresses_add_without_adoption(tmp_path) -> None:
+    registry = TimerRegistry(tmp_path / "timer-state.sqlite")
+    event_value = event()
+    manual = timer(event_value, "55", "Manual")
+    client = StatefulDvbms([manual])
+    desired = DesiredTimerSet((add_intent(event_value),), ())
+
+    result = asyncio.run(reconcile_timers(client, registry, desired, options()))
+
+    assert result.added == 0
+    assert client.add_calls == 0
+    assert client.timers == [manual]
+    assert registry.load_managed_timers() == []
+
+def test_obsolete_timer_is_reused_for_new_airing_of_same_movie(tmp_path) -> None:
+    registry = TimerRegistry(tmp_path / "timer-state.sqlite")
+    old_event = event()
+    old_timer = timer(old_event, "41")
+    operation = TimerOperation("seed", "channel-1|event-1|pdc-1", "allesgelogen:2024", "add", "{}")
+    registry.record_pending(operation)
+    registry.commit_operation("seed", old_timer)
+    client = StatefulDvbms([old_timer])
+    replacement = event("event-23", "pdc-23", datetime(2026, 10, 23, 20, 15))
+    desired = DesiredTimerSet((add_intent(replacement),), ())
+
+    result = asyncio.run(reconcile_timers(client, registry, desired, options()))
+
+    assert result.edited == 1
+    assert result.added == 0
+    assert client.edit_calls == 1
+    assert client.add_calls == 0
+    assert len(client.timers) == 1
+    assert client.timers[0].event_id == "event-23"
+    assert [managed.event_key for managed in registry.load_managed_timers()] == [
+        "channel-1|event-23|pdc-23"
+    ]

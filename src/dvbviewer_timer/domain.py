@@ -1,0 +1,61 @@
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import datetime
+
+
+@dataclass(frozen=True)
+class Channel:
+    channel_id: str
+    epg_id: str
+    name: str
+
+
+@dataclass(frozen=True)
+class EpgEvent:
+    channel_id: str
+    epg_id: str
+    event_id: str | None
+    pdc: str | None
+    start: datetime
+    stop: datetime
+    title: str
+    subtitle: str
+    description: str
+    content_code: int | None
+    technical_tags: tuple[str, ...]
+    channel_name: str = ""
+
+
+@dataclass(frozen=True)
+class Decision:
+    event: EpgEvent
+    movie_key: str | None
+    action: str
+    reason: str
+    confidence: float | None = None
+    origin: str = "rules"
+
+
+@dataclass(frozen=True)
+class TimerRecord:
+    timer_id: str
+    guid: str | None
+    channel_id: str
+    event_id: str | None
+    pdc: str | None
+    start: datetime
+    stop: datetime
+    title: str
+    source: str | None
+    recording: bool
+
+
+@dataclass(frozen=True)
+class TimerOptions:
+    pre_minutes: int
+    post_minutes: int
+    folder: str
+    recording_format: int
+    priority: int
+    after_process: str | None

@@ -1,0 +1,148 @@
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+import yaml
+
+from dvbviewer_timer.config import ConfigError, load_config
+
+
+def valid_config() -> dict:
+    return {
+        "server": {"base_url": "http://dvbms:8089"},
+        "media": {"search_paths": ["/media/tv", "/media/transcoded"]},
+        "channels": [
+            {
+                "channel_id": "2359890582722193469",
+                "epg_id": "562954315180093",
+                "name": "Das Erste HD (AC3,deu)",
+            }
+        ],
+        "film_rules": [
+            {
+                "id": "example-film",
+                "decision": "include",
+                "mode": "any",
+                "conditions": [
+                    {"field": "title", "operator": "contains", "value": "Beispiel"}
+                ],
+            }
+        ],
+        "quality": {
+            "duration_tolerance_percent": 20,
+            "resolution_min_improvement_percent": 20,
+            "audio_accuracy": "medium",
+        },
+        "timer": {
+            "max_open_timers_per_movie": 2,
+            "pre_minutes": 2,
+            "post_minutes": 2,
+            "recording_folder": "Auto",
+            "recording_format": 2,
+            "reconciliation_interval_seconds": 300,
+        },
+        "llm": {"enabled": False},
+    }
+
+
+def write_config(tmp_path: Path, data: dict) -> Path:
+    path = tmp_path / "config.yaml"
+    path.write_text(yaml.safe_dump(data, allow_unicode=True), encoding="utf-8")
+    return path
+
+
+def test_loads_required_timer_and_library_settings(tmp_path: Path) -> None:
+    config = load_config(write_config(tmp_path, valid_config()), environ={})
+
+    assert config.server.base_url == "http://dvbms:8089"
+    assert config.media.search_paths == ("/media/tv", "/media/transcoded")
+    assert config.channels[0].epg_id == "562954315180093"
+    assert config.timer.max_open_timers_per_movie == 2
+    assert config.timer.timezone == "Europe/Berlin"
+    assert config.avior_go.mongo_url is None
+    assert config.avior_go.database == "Avior"
+    assert config.avior_go.timeout_seconds == 10
+    assert config.film_rules[0].id == "example-film"
+
+def test_avior_mongo_url_is_accepted(tmp_path: Path) -> None:
+    data = valid_config()
+    data["avior_go"] = {
+        "mongo_url": "mongodb://192.168.178.75:27017",
+        "database": "Avior",
+    }
+
+    config = load_config(write_config(tmp_path, data), environ={})
+
+    assert config.avior_go.mongo_url == "mongodb://192.168.178.75:27017"
+    assert config.avior_go.database == "Avior"
+
+
+def test_non_mongo_avior_url_is_rejected(tmp_path: Path) -> None:
+    data = valid_config()
+    data["avior_go"] = {"mongo_url": "http://192.168.178.75:27017"}
+
+    with pytest.raises(ConfigError, match="mongodb"):
+        load_config(write_config(tmp_path, data), environ={})
+
+
+def test_empty_avior_database_is_rejected(tmp_path: Path) -> None:
+    data = valid_config()
+    data["avior_go"] = {"mongo_url": "mongodb://192.168.178.75:27017", "database": ""}
+
+    with pytest.raises(ConfigError, match="database"):
+        load_config(write_config(tmp_path, data), environ={})
+
+
+
+def test_unknown_iana_timezone_is_rejected(tmp_path: Path) -> None:
+    data = valid_config()
+    data["timer"]["timezone"] = "Unknown/NoSuchZone"
+
+    with pytest.raises(ConfigError, match="unknown IANA timezone"):
+        load_config(write_config(tmp_path, data), environ={})
+
+
+@pytest.mark.parametrize(
+    "section,key",
+    [
+        ("timer", "max_open_timers_per_movie"),
+        ("quality", "duration_tolerance_percent"),
+        ("quality", "resolution_min_improvement_percent"),
+        ("quality", "audio_accuracy"),
+    ],
+)
+def test_missing_required_policy_fails_closed(
+    tmp_path: Path, section: str, key: str
+) -> None:
+    data = valid_config()
+    del data[section][key]
+
+    with pytest.raises(ConfigError):
+        load_config(write_config(tmp_path, data), environ={})
+
+
+def test_duplicate_channel_id_is_rejected(tmp_path: Path) -> None:
+    data = valid_config()
+    data["channels"].append(dict(data["channels"][0], name="duplicate"))
+
+    with pytest.raises(ConfigError, match="duplicate channel"):
+        load_config(write_config(tmp_path, data), environ={})
+
+
+@pytest.mark.parametrize("root", ["/mnt/disk1/media/tv", "/etc", "relative/path"])
+def test_search_roots_must_be_under_media_mount(tmp_path: Path, root: str) -> None:
+    data = valid_config()
+    data["media"]["search_paths"] = [root]
+
+    with pytest.raises(ConfigError, match="/media"):
+        load_config(write_config(tmp_path, data), environ={})
+
+
+def test_empty_film_rules_are_valid_but_produce_no_rule_candidates(tmp_path: Path) -> None:
+    data = valid_config()
+    data["film_rules"] = []
+
+    config = load_config(write_config(tmp_path, data), environ={})
+
+    assert config.film_rules == ()

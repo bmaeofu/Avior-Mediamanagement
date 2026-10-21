@@ -1,0 +1,431 @@
+from __future__ import annotations
+
+from dataclasses import replace
+from datetime import datetime
+from pathlib import Path
+
+import pytest
+
+from dvbviewer_timer.domain import Decision, EpgEvent, TimerRecord
+from dvbviewer_timer.library import LibraryIndex, MovieFile
+from dvbviewer_timer.log_metadata import RecordingMetadata
+from dvbviewer_timer.planner import plan_movie_timers
+from dvbviewer_timer.config import TimerConfig, QualityConfig
+from dvbviewer_timer.rules import canonical_movie_key
+
+NOW = datetime(2026, 10, 20, 12, 0)
+
+
+def epg_event(day: int, title: str = "Alles gelogen", *, channel_name: str = "ZDF HD (AC3,deu)", tags=()) -> EpgEvent:
+    return EpgEvent(
+        channel_id=f"channel-{day}",
+        epg_id=f"epg-{day}",
+        event_id=f"event-{day}",
+        pdc=f"pdc-{day}",
+        start=datetime(2026, 10, day, 20, 15),
+        stop=datetime(2026, 10, day, 21, 45),
+        title=title,
+        subtitle="Spielfilm Deutschland 2024",
+        description="",
+        content_code=16,
+        technical_tags=tuple(tags),
+        channel_name=channel_name,
+    )
+
+
+def decision(event: EpgEvent) -> Decision:
+    return Decision(event, canonical_movie_key(event), "include", "rule: feature-film", 1.0)
+
+def library_movie(
+    *,
+    errors: int = 0,
+    log_status: str = "current",
+    width: int | None = 1280,
+    height: int | None = 720,
+    audio_channels: tuple[int, ...] = (2,),
+    duration: float | None = 5280.0,
+    year: int | None = 2024,
+    info_line: str | None = "Spielfilm Deutschland 2024",
+    txt_duration_minutes: int | None = 90,
+) -> MovieFile:
+    metadata = None
+    if log_status == "current":
+        metadata = RecordingMetadata(
+            event_id="old-event",
+            pdc="old-pdc",
+            timer_name="Alles gelogen - Familienkomödie",
+            timer_duration_seconds=5640,
+            recorded_duration_seconds=5280,
+            errors=errors,
+            total_size_bytes=1234,
+            video_log_lines=(),
+            audio_log_lines=(),
+        )
+    return MovieFile(
+        path=Path("/media/tv/FilmeHD/Alles gelogen.mkv"),
+        canonical_key="allesgelogen",
+        aliases=("Alles gelogen",),
+        year=year,
+        log_status=log_status,
+        metadata=metadata,
+        duration_seconds=duration,
+        width=width,
+        height=height,
+        audio_codecs=("ac3",) if audio_channels else (),
+        audio_channels=audio_channels,
+        info_line=info_line,
+        txt_duration_minutes=txt_duration_minutes,
+    )
+
+
+def policy(max_open: int = 2) -> TimerConfig:
+    return TimerConfig(
+        max_open_timers_per_movie=max_open,
+        pre_minutes=2,
+        post_minutes=2,
+        recording_folder="Auto",
+        recording_format=2,
+        priority=50,
+        after_process="avior_transcode",
+        reconciliation_interval_seconds=300,
+    )
+
+
+def quality() -> QualityConfig:
+    return QualityConfig(
+        duration_tolerance_percent=20,
+        resolution_min_improvement_percent=20,
+        audio_accuracy="medium",
+    )
+
+
+def library(*movies: MovieFile) -> LibraryIndex:
+    grouped = {movie.canonical_key: tuple(m for m in movies if m.canonical_key == movie.canonical_key) for movie in movies}
+    return LibraryIndex(tuple(movies), grouped, ())
+
+
+def plan_identity_match(
+    event: EpgEvent,
+    movie: MovieFile,
+    *,
+    name_excludes: tuple[str, ...] = (),
+    subtitle_excludes: tuple[str, ...] = (),
+):
+    return plan_movie_timers(
+        [decision(event)],
+        library(movie),
+        timers=(),
+        channels=(),
+        policy=policy(1),
+        quality=quality(),
+        now=NOW,
+        name_excludes=name_excludes,
+        subtitle_excludes=subtitle_excludes,
+    )
+
+def test_erroring_duplicate_forces_up_to_two_airings_on_distinct_days() -> None:
+    events = [decision(epg_event(day)) for day in (21, 22, 23)]
+
+    desired = plan_movie_timers(
+        events,
+        library(library_movie(errors=2)),
+        timers=(),
+        channels=(),
+        policy=policy(2),
+        quality=quality(),
+        now=NOW,
+    )
+
+    adds = [intent for intent in desired.intents if intent.action == "add"]
+    assert len(adds) == 2
+    assert len({intent.event.start.date() for intent in adds if intent.event is not None}) == 2
+    assert all("error" in intent.reason.casefold() for intent in adds)
+
+
+def test_good_duplicate_suppresses_future_backup_timers() -> None:
+    events = [decision(epg_event(day)) for day in (21, 22)]
+
+    desired = plan_movie_timers(
+        events,
+        library(library_movie()),
+        timers=(),
+        channels=(),
+        policy=policy(2),
+        quality=quality(),
+        now=NOW,
+    )
+
+    assert not [intent for intent in desired.intents if intent.action == "add"]
+    assert any(intent.action == "skip" for intent in desired.intents)
+    assert any(
+        "title, info line, release year, and runtime" in intent.reason.casefold()
+        for intent in desired.intents
+        if intent.action == "skip"
+    )
+
+
+@pytest.mark.parametrize(
+    "identity_update",
+    [
+        {"info_line": None},
+        {"year": None},
+        {"txt_duration_minutes": None},
+        {"info_line": "Fernsehfilm Deutschland 2024"},
+        {"txt_duration_minutes": 120},
+    ],
+)
+def test_same_title_without_matching_info_year_and_runtime_is_unresolved(identity_update) -> None:
+    desired = plan_identity_match(epg_event(21), replace(library_movie(), **identity_update))
+
+    assert not [intent for intent in desired.intents if intent.action == "add"]
+    unresolved = [intent for intent in desired.intents if intent.action == "unresolved"]
+    assert len(unresolved) == 1
+
+
+def test_same_title_from_a_different_release_year_is_not_a_duplicate() -> None:
+    desired = plan_identity_match(
+        epg_event(21),
+        library_movie(year=1961, info_line="Spielfilm Deutschland 1961"),
+    )
+
+    assert [intent.action for intent in desired.intents] == ["add"]
+
+
+def test_avior_title_info_filename_without_metadata_is_not_treated_as_new_movie() -> None:
+    event = replace(epg_event(21, title="Ach Egon"), subtitle="Spielfilm Deutschland 1961")
+    filename = "Ach Egon - Spielfilm Deutschland 1961"
+    existing = replace(
+        library_movie(year=None, info_line=None, txt_duration_minutes=None),
+        path=Path(f"/media/tv/{filename}.mkv"),
+        canonical_key="achegonspielfilmdeutschland1961",
+        aliases=(filename,),
+    )
+
+    desired = plan_identity_match(event, existing)
+
+    assert [intent.action for intent in desired.intents] == ["unresolved"]
+    assert "identity" in desired.intents[0].reason
+
+
+
+def test_avior_year_collision_suffix_does_not_hide_incomplete_identity() -> None:
+    event = replace(epg_event(21, title="Ach Egon"), subtitle="Spielfilm Deutschland 1961")
+    filename = "Ach Egon (1961) - Spielfilm Deutschland 1961"
+    existing = replace(
+        library_movie(year=None, info_line=None, txt_duration_minutes=None),
+        path=Path(f"/media/tv/{filename}.mkv"),
+        canonical_key="achegon1961spielfilmdeutschland1961",
+        aliases=(filename, "Ach Egon - Spielfilm Deutschland 1961"),
+    )
+
+    desired = plan_identity_match(event, existing)
+
+    assert [intent.action for intent in desired.intents] == ["unresolved"]
+
+
+
+def test_configured_avior_exclusions_recreate_existing_filename() -> None:
+    event = replace(
+        epg_event(21, title="FSK 12 Ach Egon"),
+        subtitle="Spielfilm Deutschland 1961 - Trailer",
+    )
+    existing = replace(
+        library_movie(
+            year=1961,
+            info_line="Spielfilm Deutschland 1961 - Trailer",
+            txt_duration_minutes=90,
+        ),
+        path=Path("/media/tv/Ach Egon - Spielfilm Deutschland 1961.mkv"),
+        canonical_key="achegon",
+        aliases=("Ach Egon - Spielfilm Deutschland 1961", "Ach Egon"),
+    )
+
+    desired = plan_identity_match(
+        event,
+        existing,
+        name_excludes=("FSK 12",),
+        subtitle_excludes=("Trailer",),
+    )
+
+    assert [intent.action for intent in desired.intents] == ["skip"]
+    assert "identity confirmed" in desired.intents[0].reason
+def test_better_expected_video_quality_triggers_refresh() -> None:
+    desired = plan_movie_timers(
+        [decision(epg_event(21))],
+        library(library_movie(width=640, height=360)),
+        timers=(),
+        channels=(),
+        policy=policy(1),
+        quality=quality(),
+        now=NOW,
+    )
+
+    assert [intent.action for intent in desired.intents] == ["add"]
+    assert "quality improvement" in desired.intents[0].reason
+
+
+def test_better_expected_multichannel_audio_triggers_refresh() -> None:
+    event = epg_event(21, tags=("[5.1]",))
+    desired = plan_movie_timers(
+        [decision(event)],
+        library(library_movie(width=1280, height=720, audio_channels=(2,))),
+        timers=(),
+        channels=(),
+        policy=policy(1),
+        quality=quality(),
+        now=NOW,
+    )
+
+    assert [intent.action for intent in desired.intents] == ["add"]
+    assert "quality improvement" in desired.intents[0].reason
+
+def test_high_audio_accuracy_rejects_unconfirmed_epg_audio_hint() -> None:
+    event = epg_event(21, channel_name="ZDF HD (deu)", tags=("[5.1]",))
+    strict_quality = quality().model_copy(update={"audio_accuracy": "high"})
+
+    desired = plan_movie_timers(
+        [decision(event)],
+        library(library_movie(width=1280, height=720, audio_channels=(2,))),
+        timers=(),
+        channels=(),
+        policy=policy(1),
+        quality=strict_quality,
+        now=NOW,
+    )
+
+    assert not [intent for intent in desired.intents if intent.action == "add"]
+    assert any(intent.action == "skip" for intent in desired.intents)
+
+def test_multiple_good_library_copies_are_one_movie_not_ambiguous() -> None:
+    first = library_movie()
+    second = replace(first, path=Path("/media/transcoded/HD720/Alles gelogen.mkv"))
+
+    desired = plan_movie_timers(
+        [decision(epg_event(21))],
+        library(first, second),
+        timers=(),
+        channels=(),
+        policy=policy(2),
+        quality=quality(),
+        now=NOW,
+    )
+
+    assert not [intent for intent in desired.intents if intent.action == "add"]
+    assert any(intent.action == "skip" for intent in desired.intents)
+
+
+def test_missing_current_log_forces_refresh() -> None:
+    desired = plan_movie_timers(
+        [decision(epg_event(21))],
+        library(library_movie(log_status="missing")),
+        timers=(),
+        channels=(),
+        policy=policy(1),
+        quality=quality(),
+        now=NOW,
+    )
+
+    assert [intent.action for intent in desired.intents] == ["add"]
+    assert "log" in desired.intents[0].reason.casefold()
+
+
+def test_past_epg_events_never_create_timers() -> None:
+    desired = plan_movie_timers(
+        [decision(epg_event(19))],
+        library(),
+        timers=(),
+        channels=(),
+        policy=policy(2),
+        quality=quality(),
+        now=NOW,
+    )
+
+    assert not [intent for intent in desired.intents if intent.action == "add"]
+
+
+def test_existing_open_timer_counts_against_movie_cap() -> None:
+    first = epg_event(21)
+    existing_timer = TimerRecord(
+        timer_id="42",
+        guid="{GUID}",
+        channel_id=first.channel_id,
+        event_id=first.event_id,
+        pdc=first.pdc,
+        start=first.start,
+        stop=first.stop,
+        title=first.title,
+        source="Search:legacy",
+        recording=False,
+    )
+    desired = plan_movie_timers(
+        [decision(first), decision(epg_event(22)), decision(epg_event(23))],
+        library(library_movie(errors=1)),
+        timers=(existing_timer,),
+        channels=(),
+        policy=policy(2),
+        quality=quality(),
+        now=NOW,
+    )
+
+    adds = [intent for intent in desired.intents if intent.action == "add"]
+    assert len(adds) == 1
+    assert adds[0].event is not None and adds[0].event.start.date() != first.start.date()
+
+def test_changed_epg_ids_and_start_keep_matching_timer_for_edit() -> None:
+    old = epg_event(21)
+    moved = replace(old, event_id="updated-event", pdc="updated-pdc", start=datetime(2026, 10, 21, 20, 45), stop=datetime(2026, 10, 21, 22, 15))
+    timer = TimerRecord(
+        timer_id="42",
+        guid="{GUID}",
+        channel_id=old.channel_id,
+        event_id=old.event_id,
+        pdc=old.pdc,
+        start=old.start,
+        stop=old.stop,
+        title=old.title,
+        source="Search:legacy",
+        recording=False,
+    )
+
+    desired = plan_movie_timers(
+        [decision(moved)],
+        library(library_movie(errors=1)),
+        timers=(timer,),
+        channels=(),
+        policy=policy(1),
+        quality=quality(),
+        now=NOW,
+    )
+
+    assert not [intent for intent in desired.intents if intent.action == "add"]
+    assert any(intent.action == "keep" and intent.timer_id == "42" for intent in desired.intents)
+
+def test_stale_managed_timer_releases_slot_for_changed_epg_airing() -> None:
+    stale_event = epg_event(21)
+    stale_timer = TimerRecord(
+        timer_id="42",
+        guid="{GUID}",
+        channel_id=stale_event.channel_id,
+        event_id="obsolete-event",
+        pdc="obsolete-pdc",
+        start=stale_event.start,
+        stop=stale_event.stop,
+        title=stale_event.title,
+        source=None,
+        recording=False,
+    )
+
+    desired = plan_movie_timers(
+        [decision(epg_event(23))],
+        library(library_movie(errors=1)),
+        timers=(stale_timer,),
+        channels=(),
+        policy=policy(1),
+        quality=quality(),
+        now=NOW,
+        managed_timer_ids={"42"},
+    )
+
+    adds = [intent for intent in desired.intents if intent.action == "add"]
+    assert len(adds) == 1
+    assert adds[0].event is not None and adds[0].event.start.date().day == 23
