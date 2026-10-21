@@ -1,7 +1,10 @@
 # Copy this file to /mnt/user/appdata/dvbviewer_timer/config/config.yaml and edit it before use.
 # Leave credentials in the Komodo environment settings, not in this file.
 server:
-  base_url: "http://dvbms:8089"
+  # Reachable from inside the container. A bare hostname only works if that name
+  # resolves in the container's network; DVBMS usually runs outside Docker, so
+  # prefer its fixed IP address.
+  base_url: "http://192.168.178.103:8089"
   username: null
 
 # Read-only Avior MongoDB used to load name_exclude/sub_exclude at reconciliation time.

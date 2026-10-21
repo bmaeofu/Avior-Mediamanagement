@@ -11,8 +11,11 @@
 # Secrets stay in the Komodo stack environment, never in this file.
 
 server:
-  # Media Server as reachable from inside the container.
-  base_url: "http://dvbms:8089"
+  # DVBViewer Media Server runs on a Windows VM at a fixed LAN address. There is
+  # no "dvbms" DNS entry inside the container, only on other hosts, so the IP is
+  # used directly. Verified: /api/version.html reports 3.3.1.0 and
+  # /api/getchannelsxml.html returns the 22 HD channels.
+  base_url: "http://192.168.178.103:8089"
   username: null
 
 avior_go:
