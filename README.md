@@ -16,7 +16,7 @@ Timer creation and reconciliation are automatic. The GUI is for configuration an
 
    The container runs as UID/GID `99:100` by default. Set `PUID` and `PGID` in the stack if the appdata share uses different ownership. Do not access or mount `/mnt/disk*`.
 
-2. Set `GIT_TOKEN` in the Komodo stack environment for the build-only secret used to fetch private `movie_nfo_lib` (`movie-metadata` tag `v1.0.77`). Set `DVBMS_USER` and `DVBMS_PASS` if the Media Server requires authentication, and `LLM_API_KEY` only if the optional classifier is enabled. DVBMS/LLM credentials remain runtime environment secrets. Set `DVBVIEWER_TIMER_PORT` to change the host port (default `10014`).
+2. Set `GIT_TOKEN` in the Komodo stack environment. It is passed to the image build as a build argument to fetch the private `movie_nfo_lib` (`movie-metadata` tag `v1.0.77`); without it the Compose variable interpolation fails immediately. Set `DVBMS_USER` and `DVBMS_PASS` if the Media Server requires authentication, and `LLM_API_KEY` only if the optional classifier is enabled. DVBMS/LLM credentials remain runtime environment secrets. Set `DVBVIEWER_TIMER_PORT` to change the host port (default `10014`).
 
 3. Edit `/mnt/user/appdata/dvbviewer_timer/config/config.yaml` or use the GUI after the first start. Set `server.base_url` to a DVBMS URL reachable from this container. Set `avior_go.mongo_url` to `mongodb://192.168.178.75:27017`, keep `database: "Avior"`, and ensure the container can reach port `27017`. The app reads the `name_exclude` and `sub_exclude` collections directly (field `Name`) on every reconciliation; no Avior API or UI copy is involved. Add exact DVBMS channel IDs to `channels`; populate `film_rules`; confirm `/media/tv` and `/media/transcoded`; and review the quality, timer-cap, padding, recording, timezone, and reconciliation settings. Empty channel/rule lists or an unset Mongo URL disable automatic scheduling.
 
@@ -44,7 +44,7 @@ A positive error count in a matched movie's current-format `.log`, or a missing/
 
 ## Local development and verification
 
-Python 3.12+, Node 24+, npm, and ffprobe are required for a native run. The pinned shared library is private; local installation requires GitHub credentials configured for its clone URL. Docker/Compose passes `GIT_TOKEN` only as a BuildKit secret.
+Python 3.12+, Node 24+, npm, and ffprobe are required for a native run. The pinned shared library is private; local installation requires GitHub credentials configured for its clone URL. Docker/Compose passes `GIT_TOKEN` only as a build argument scoped to the install step.
 
 From the repository root:
 
@@ -62,8 +62,12 @@ npm run build
 Build the deployment image with the `GIT_TOKEN` environment variable set for the private shared library:
 
 ```sh
-docker build --secret id=movie_nfo_lib_token,env=GIT_TOKEN -t dvbviewer-timer .
+GIT_TOKEN=<github-pat> docker compose build
+# or, without Compose:
+docker build --build-arg GIT_TOKEN=<github-pat> -t dvbviewer-timer .
 ```
+
+The token is only present inside the single `pip install` layer; the git credential helper entry is removed before the layer is committed. Build arguments are still visible in `docker history` for that layer, so use a `repo`-scoped PAT dedicated to this stack.
 
 The container includes ffprobe from the `ffmpeg` package and serves the app on port `8080` internally. Compose defaults to host port `10014`.
 

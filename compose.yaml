@@ -3,8 +3,8 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
-      secrets:
-        - movie_nfo_lib_token
+      args:
+        GIT_TOKEN: ${GIT_TOKEN:?GIT_TOKEN is required to install movie_nfo_lib}
     restart: unless-stopped
     user: "${PUID:-99}:${PGID:-100}"
     environment:
@@ -27,7 +27,3 @@ services:
       timeout: 5s
       retries: 3
       start_period: 20s
-
-secrets:
-  movie_nfo_lib_token:
-    environment: GIT_TOKEN
