@@ -21,7 +21,7 @@ from .avior import AviorMongoError, AviorMongoRepository
 from .config import AppConfig, ConfigError, load_config
 from .domain import Channel, EpgEvent, TimerOptions, TimerRecord
 from .dvbms import DvbmsClient, DvbmsError
-from .library import LibraryIndex, MovieIndexCache, normalize_title, scan_library
+from .library import LibraryIndex, normalize_title, scan_library
 from .planner import DesiredTimerSet, plan_movie_timers
 from .reconcile import ReconcileReport, reconcile_timers
 from .registry import ManagedTimer, TimerRegistry, timer_signature
@@ -58,7 +58,6 @@ class TimerApplication:
         self.avior_go_status = "not-configured" if not self.config.avior_go.mongo_url else "checking"
         self.library_scanner = library_scanner
         self.registry = TimerRegistry(self.state_dir / "timer-registry.sqlite")
-        self.library_cache = MovieIndexCache(self.state_dir / "library-index.sqlite")
         self.llm: Classifier | None = self._make_llm(self.config)
         self._lock = asyncio.Lock()
         self.last_run_at: datetime | None = None
@@ -203,7 +202,7 @@ class TimerApplication:
 
                 roots = [Path(path) for path in config.media.search_paths]
                 library = await asyncio.to_thread(
-                    self.library_scanner, roots, self.library_cache,
+                    self.library_scanner, roots,
                     log_quality=config.media.log_quality,
                 )
                 self.last_scan_errors = library.scan_errors

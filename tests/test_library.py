@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from dvbviewer_timer.library import MediaProbe, MovieFile, MovieIndexCache, ProbeError, scan_library
+from dvbviewer_timer.library import MediaProbe, MovieFile, ProbeError, scan_library
 
 
 def probe_stub(_path: Path) -> MediaProbe:
@@ -35,8 +35,8 @@ def test_scans_nested_movies_and_uses_sidecar_aliases(tmp_path: Path) -> None:
     )
     (movie_dir / "ignore.mp4").write_bytes(b"not scanned")
 
-    with MovieIndexCache(tmp_path / "state.sqlite") as cache:
-        index = scan_library([tv], cache, probe=probe_stub)
+    if True:
+        index = scan_library([tv], probe=probe_stub)
 
     assert index.scanned_roots == (str(tv),)
     assert len(index.movies) == 1
@@ -70,8 +70,8 @@ def test_extracts_avior_title_info_release_year_and_runtime(tmp_path: Path) -> N
         encoding="utf-8",
     )
 
-    with MovieIndexCache(tmp_path / "state.sqlite") as cache:
-        index = scan_library([root], cache, probe=probe_stub)
+    if True:
+        index = scan_library([root], probe=probe_stub)
 
     result = index.movies[0]
     assert result.canonical_key == "achegon"
@@ -87,48 +87,10 @@ def test_year_collision_suffix_is_removed_from_avior_name_alias(tmp_path: Path) 
     movie = root / "Ach Egon (1961) - Spielfilm Deutschland 1961.mkv"
     movie.write_bytes(b"mkv")
 
-    with MovieIndexCache(tmp_path / "state.sqlite") as cache:
-        index = scan_library([root], cache, probe=probe_stub)
+    if True:
+        index = scan_library([root], probe=probe_stub)
 
     assert "Ach Egon - Spielfilm Deutschland 1961" in index.movies[0].aliases
-
-def test_pre_identity_cache_record_is_rebuilt_from_sidecars(tmp_path: Path) -> None:
-    root = tmp_path / "media" / "tv"
-    root.mkdir(parents=True)
-    movie = root / "Cache identity.mkv"
-    movie.write_bytes(b"mkv")
-    movie.with_suffix(".txt").write_text(
-        "[0]\nDuration=01:35:00\nTitle=Ach Egon\nInfo=Spielfilm Deutschland 1961\n",
-        encoding="utf-8",
-    )
-    sidecars = (movie, movie.with_suffix(".log"), movie.with_suffix(".txt"), movie.with_suffix(".nfo"))
-    old_fingerprint_parts = []
-    for sidecar in sidecars:
-        try:
-            stat = sidecar.stat()
-            old_fingerprint_parts.append(f"{sidecar}:{stat.st_size}:{stat.st_mtime_ns}")
-        except FileNotFoundError:
-            old_fingerprint_parts.append(f"{sidecar}:missing")
-    stale = MovieFile(
-        path=movie,
-        canonical_key="achegon",
-        aliases=("Ach Egon",),
-        year=1961,
-        log_status="missing",
-        metadata=None,
-        duration_seconds=5400,
-        width=1280,
-        height=720,
-        audio_codecs=("ac3",),
-        audio_channels=(2,),
-    )
-
-    with MovieIndexCache(tmp_path / "state.sqlite") as cache:
-        cache.put(movie, "\0".join(old_fingerprint_parts), stale)
-        index = scan_library([root], cache, probe=probe_stub)
-
-    assert index.movies[0].info_line == "Spielfilm Deutschland 1961"
-    assert index.movies[0].txt_duration_minutes == 95
 
 def test_missing_or_legacy_log_is_marked_for_refresh(tmp_path: Path) -> None:
     root = tmp_path / "media" / "transcoded" / "HD720"
@@ -142,61 +104,16 @@ def test_missing_or_legacy_log_is_marked_for_refresh(tmp_path: Path) -> None:
         encoding="utf-8",
     )
 
-    with MovieIndexCache(tmp_path / "state.sqlite") as cache:
-        index = scan_library([root], cache, probe=probe_stub)
+    if True:
+        index = scan_library([root], probe=probe_stub)
 
     statuses = {movie.path.name: movie.log_status for movie in index.movies}
     assert statuses == {"No log.mkv": "missing", "Old log.mkv": "outdated"}
 
 
-def test_movie_probe_cache_invalidates_when_sidecar_changes(tmp_path: Path) -> None:
-    root = tmp_path / "media" / "tv"
-    root.mkdir(parents=True)
-    movie = root / "Cached movie.mkv"
-    movie.write_bytes(b"mkv")
-    log = root / "Cached movie.log"
-    log.write_text("first", encoding="utf-8")
-    calls = 0
-
-    def counting_probe(path: Path) -> MediaProbe:
-        nonlocal calls
-        calls += 1
-        return probe_stub(path)
-
-    with MovieIndexCache(tmp_path / "state.sqlite") as cache:
-        scan_library([root], cache, probe=counting_probe)
-        scan_library([root], cache, probe=counting_probe)
-        assert calls == 1
-        log.write_text("second version with changed metadata", encoding="utf-8")
-        scan_library([root], cache, probe=counting_probe)
-
-    assert calls == 2
-
-def test_transient_probe_failure_is_not_cached(tmp_path: Path) -> None:
-    root = tmp_path / "media" / "tv"
-    root.mkdir(parents=True)
-    (root / "Movie.mkv").write_bytes(b"mkv")
-    calls = 0
-
-    def flaky_probe(path: Path) -> MediaProbe:
-        nonlocal calls
-        calls += 1
-        if calls == 1:
-            raise ProbeError("temporary ffprobe failure")
-        return probe_stub(path)
-
-    with MovieIndexCache(tmp_path / "state.sqlite") as cache:
-        first = scan_library([root], cache, probe=flaky_probe)
-        second = scan_library([root], cache, probe=flaky_probe)
-
-    assert first.movies[0].probe_error is not None
-    assert second.movies[0].probe_error is None
-    assert calls == 2
-
-
 def test_nonexistent_search_root_is_reported(tmp_path: Path) -> None:
-    with MovieIndexCache(tmp_path / "state.sqlite") as cache:
-        index = scan_library([tmp_path / "missing"], cache, probe=probe_stub)
+    if True:
+        index = scan_library([tmp_path / "missing"], probe=probe_stub)
 
     assert index.movies == ()
     assert len(index.scan_errors) == 1
@@ -258,8 +175,8 @@ def test_scan_survives_a_file_that_raises(tmp_path: Path) -> None:
             raise UnicodeDecodeError("utf-8", b"\xfc", 0, 1, "invalid start byte")
         return probe_stub(item)
 
-    with MovieIndexCache(tmp_path / "state.sqlite") as cache:
-        index = scan_library([root], cache, probe=probe)
+    if True:
+        index = scan_library([root], probe=probe)
 
     # The bad file is reported, the good one is still indexed.
     assert len(index.movies) == 1

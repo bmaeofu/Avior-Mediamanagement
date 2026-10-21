@@ -66,52 +66,6 @@ class LibraryIndex:
     by_name_key: dict[str, tuple[MovieFile, ...]] = field(default_factory=dict)
 
 
-class MovieIndexCache:
-    """Persistent ffprobe/metadata cache invalidated by media or sidecar changes."""
-
-    def __init__(self, path: str | Path) -> None:
-        self.path = str(path)
-        if self.path != ":memory:":
-            Path(self.path).parent.mkdir(parents=True, exist_ok=True)
-        with self._connect() as connection:
-            connection.execute(
-                "CREATE TABLE IF NOT EXISTS movie_index ("
-                "path TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, data TEXT NOT NULL)"
-            )
-
-    def _connect(self) -> sqlite3.Connection:
-        connection = sqlite3.connect(self.path, timeout=30)
-        connection.row_factory = sqlite3.Row
-        return connection
-
-    def __enter__(self) -> MovieIndexCache:
-        return self
-
-    def __exit__(self, *_: object) -> None:
-        return None
-
-    def get(self, path: Path, fingerprint: str) -> MovieFile | None:
-        with self._connect() as connection:
-            row = connection.execute(
-                "SELECT fingerprint, data FROM movie_index WHERE path = ?",
-                (str(path),),
-            ).fetchone()
-        if row is None or row["fingerprint"] != fingerprint:
-            return None
-        try:
-            return _movie_from_json(json.loads(row["data"]))
-        except (KeyError, TypeError, ValueError, json.JSONDecodeError):
-            return None
-
-    def put(self, path: Path, fingerprint: str, movie: MovieFile) -> None:
-        with self._connect() as connection:
-            connection.execute(
-                "INSERT INTO movie_index(path, fingerprint, data) VALUES (?, ?, ?) "
-                "ON CONFLICT(path) DO UPDATE SET fingerprint=excluded.fingerprint, data=excluded.data",
-                (str(path), fingerprint, json.dumps(_movie_to_json(movie), ensure_ascii=False)),
-            )
-
-
 def normalize_title(value: str) -> str:
     return "".join(character for character in value.casefold() if character.isalnum())
 
@@ -287,7 +241,6 @@ def inspect_movie(
 
 def scan_library(
     roots: Sequence[Path],
-    cache: MovieIndexCache,
     probe: Callable[[Path], MediaProbe] | None = None,
     log_quality: LogQualityConfig | None = None,
 ) -> LibraryIndex:
@@ -311,12 +264,7 @@ def scan_library(
                 if path.suffix.casefold() != ".mkv":
                     continue
                 try:
-                    fingerprint = _fingerprint(path)
-                    movie = cache.get(path, fingerprint)
-                    if movie is None:
-                        movie = inspect_movie(path, probe=probe, log_quality=log_quality)
-                    if movie.probe_error is None:
-                        cache.put(path, fingerprint, movie)
+                    movie = inspect_movie(path, probe=probe, log_quality=log_quality)
                     if movie.probe_error:
                         errors.append(movie.probe_error)
                     movies_by_path[str(path)] = movie
@@ -347,19 +295,6 @@ def scan_library(
         scanned_roots=tuple(scanned_roots),
         by_name_key=by_name,
     )
-
-
-def _fingerprint(path: Path) -> str:
-    values: list[str] = [f"movie-index-format:{_MOVIE_INDEX_FORMAT}"]
-    for file_path in (path, path.with_suffix(".log"), path.with_suffix(".txt"), path.with_suffix(".nfo")):
-        try:
-            stat = file_path.stat()
-            values.append(f"{file_path}:{stat.st_size}:{stat.st_mtime_ns}")
-        except FileNotFoundError:
-            values.append(f"{file_path}:missing")
-    return "\0".join(values)
-
-
 
 
 def _read_nfo_metadata(path: Path) -> tuple[str, str, int | None]:
@@ -393,70 +328,3 @@ def _metadata_int(value: object) -> int | None:
         except ValueError:
             return None
     return None
-
-
-
-
-def _movie_to_json(movie: MovieFile) -> dict[str, object]:
-    metadata = None
-    if movie.metadata is not None:
-        metadata = {
-            "event_id": movie.metadata.event_id,
-            "pdc": movie.metadata.pdc,
-            "timer_name": movie.metadata.timer_name,
-            "timer_duration_seconds": movie.metadata.timer_duration_seconds,
-            "recorded_duration_seconds": movie.metadata.recorded_duration_seconds,
-            "errors": movie.metadata.errors,
-            "total_size_bytes": movie.metadata.total_size_bytes,
-            "video_log_lines": movie.metadata.video_log_lines,
-            "audio_log_lines": movie.metadata.audio_log_lines,
-        }
-    return {
-        "path": str(movie.path),
-        "canonical_key": movie.canonical_key,
-        "aliases": movie.aliases,
-        "year": movie.year,
-        "log_status": movie.log_status,
-        "metadata": metadata,
-        "duration_seconds": movie.duration_seconds,
-        "width": movie.width,
-        "height": movie.height,
-        "audio_codecs": movie.audio_codecs,
-        "audio_channels": movie.audio_channels,
-        "probe_error": movie.probe_error,
-        "info_line": movie.info_line,
-        "txt_duration_minutes": movie.txt_duration_minutes,
-    }
-
-
-def _movie_from_json(data: dict[str, object]) -> MovieFile:
-    raw_metadata = data["metadata"]
-    metadata = None
-    if isinstance(raw_metadata, dict):
-        metadata = RecordingMetadata(
-            event_id=raw_metadata.get("event_id"),
-            pdc=raw_metadata.get("pdc"),
-            timer_name=str(raw_metadata["timer_name"]),
-            timer_duration_seconds=raw_metadata.get("timer_duration_seconds"),
-            recorded_duration_seconds=raw_metadata.get("recorded_duration_seconds"),
-            errors=int(raw_metadata.get("errors", 0)),
-            total_size_bytes=raw_metadata.get("total_size_bytes"),
-            video_log_lines=tuple(raw_metadata.get("video_log_lines", ())),
-            audio_log_lines=tuple(raw_metadata.get("audio_log_lines", ())),
-        )
-    return MovieFile(
-        path=Path(str(data["path"])),
-        canonical_key=str(data["canonical_key"]),
-        aliases=tuple(data["aliases"]),
-        year=int(data["year"]) if data.get("year") is not None else None,
-        log_status=str(data["log_status"]),
-        metadata=metadata,
-        duration_seconds=float(data["duration_seconds"]) if data.get("duration_seconds") is not None else None,
-        width=int(data["width"]) if data.get("width") is not None else None,
-        height=int(data["height"]) if data.get("height") is not None else None,
-        audio_codecs=tuple(data["audio_codecs"]),
-        audio_channels=tuple(int(value) for value in data["audio_channels"]),
-        probe_error=str(data["probe_error"]) if data.get("probe_error") else None,
-        info_line=str(data["info_line"]) if data.get("info_line") else None,
-        txt_duration_minutes=_metadata_int(data.get("txt_duration_minutes")),
-    )

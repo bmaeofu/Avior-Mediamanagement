@@ -150,7 +150,7 @@ def write_config(path: Path, film_rules=None) -> None:
     path.write_text(yaml.safe_dump(data, allow_unicode=True), encoding="utf-8")
 
 
-def empty_library(roots, _cache, **_kwargs):
+def empty_library(roots, **_kwargs):
     return LibraryIndex((), {}, (), tuple(str(root) for root in roots))
 
 
@@ -235,7 +235,7 @@ def test_reconcile_uses_mongo_exclusions_for_filename_match(tmp_path: Path) -> N
         config_path,
         tmp_path / "state",
         client=dvbms,
-        library_scanner=lambda _roots, _cache, **_kwargs: LibraryIndex(
+        library_scanner=lambda _roots, **_kwargs: LibraryIndex(
             (movie,), {"achegon": (movie,)}, (),
             by_name_key={
                 normalize_title(key): (movie,)
@@ -321,7 +321,7 @@ def test_library_scan_error_blocks_all_timer_mutations(tmp_path: Path) -> None:
     config_path = tmp_path / "config.yaml"
     write_config(config_path)
     dvbms = FakeDvbms()
-    bad_library = lambda _roots, _cache, **_kwargs: LibraryIndex((), {}, ("share unavailable",))
+    bad_library = lambda _roots, **_kwargs: LibraryIndex((), {}, ("share unavailable",))
     app = create_app(
         config_path,
         tmp_path / "state",
