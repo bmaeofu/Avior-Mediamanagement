@@ -459,3 +459,21 @@ def test_year_collision_appends_the_release_year() -> None:
     assert _year_suffixed_keys(index_2014, {existing_2014.canonical_key}, 1999) == {
         f"{existing_2014.canonical_key}1999"
     }
+
+
+def test_series_fallback_matches_a_recording_recorded_without_episode_title() -> None:
+    """A series recorded before its EPG entry had a subtitle sits on disk shorter."""
+    from dvbviewer_timer.library import index_entry, name_keys, series_name_without_episode
+    from dvbviewer_timer.planner import _matching_movie_copies
+
+    existing = index_entry(Path("/media/tv/KrimiHD/Morden im Norden (80).mkv"))
+    index = library(existing)
+
+    generated = "Morden im Norden (80) - Filmriss"
+    keys = set(name_keys(generated))
+    short = series_name_without_episode(generated)
+    assert short is not None
+    keys.update(name_keys(short))
+
+    matches, _ = _matching_movie_copies(index, generated, None, keys)
+    assert matches and matches[0].path.name == "Morden im Norden (80).mkv"

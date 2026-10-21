@@ -8,7 +8,14 @@ from typing import Iterable, Sequence
 
 from .config import QualityConfig, TimerConfig
 from .domain import Decision, EpgEvent, TimerRecord
-from .library import LibraryIndex, MovieFile, movie_year, name_keys, normalize_title
+from .library import (
+    LibraryIndex,
+    MovieFile,
+    movie_year,
+    name_keys,
+    normalize_title,
+    series_name_without_episode,
+)
 from .avior_filename import build_avior_output_name
 from .rules import canonical_movie_key, event_info_line_and_year
 
@@ -77,8 +84,14 @@ def plan_movie_timers(
                 )
                 if output_name:
                     # Avior-Go produced the file name with the same rules, so the
-                    # generated name is compared as-is, one key, no variants.
+                    # generated name is compared as-is.
                     full_name_keys.update(name_keys(output_name))
+                    # A series recorded when its EPG entry had no episode title
+                    # sits on disk as "Serie (80)". Only names that carry an
+                    # episode marker get this shorter form; films are unaffected.
+                    series_key = series_name_without_episode(output_name)
+                    if series_key:
+                        full_name_keys.update(name_keys(series_key))
         matches, ambiguity = _matching_movie_copies(
             library, base_key, event_year, full_name_keys
         )

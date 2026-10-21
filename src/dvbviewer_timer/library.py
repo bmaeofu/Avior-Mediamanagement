@@ -52,6 +52,23 @@ def normalize_title(value: str) -> str:
 _YEAR_SUFFIX = re.compile(r"\(((?:19|20)\d{2})\)")
 
 
+# An episode marker as Avior-Go writes it: "(74)", "(2/4)", "(31_52)".
+_EPISODE_MARKER = re.compile(r"\s*\(\s*\d{1,6}\s*(?:[/_]\s*\d{1,6}\s*)?\)")
+
+
+def series_name_without_episode(name: str) -> str | None:
+    """The series name up to and including its episode marker.
+
+    "Morden im Norden (80) - Filmriss" -> "Morden im Norden (80)". Returns None
+    when the name carries no episode marker, so films and one-offs are never
+    reduced to a shorter name.
+    """
+    match = _EPISODE_MARKER.search(name)
+    if match is None:
+        return None
+    return name[: match.end()].strip()
+
+
 def name_keys(stem: str) -> tuple[str, ...]:
     """The single match key for a recording name.
 
