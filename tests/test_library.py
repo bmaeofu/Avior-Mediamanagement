@@ -88,3 +88,18 @@ def test_scan_reports_a_count_per_root(tmp_path: Path) -> None:
     assert index.root_counts == {str(first): 2, str(second): 1}
     assert len(index.movies) == 3
     assert index.scanned_at is not None
+
+
+def test_name_keys_recognise_an_episode_marker_before_the_subtitle() -> None:
+    """Avior-Go writes "Serie (74) - Untertitel"; the marker is not at the end."""
+    keys = name_keys("Morden im Norden (74) - Jäger und Sammler")
+
+    # Full name, and the same name with the episode marker removed wherever it sits.
+    assert normalize_title("Morden im Norden (74) - Jäger und Sammler") in keys
+    assert normalize_title("Morden im Norden - Jäger und Sammler") in keys
+
+
+def test_name_keys_handle_underscore_episode_numbers() -> None:
+    keys = name_keys("Arthur und die Freunde (31_52) - Der sagenhafte Gral")
+
+    assert normalize_title("Arthur und die Freunde - Der sagenhafte Gral") in keys

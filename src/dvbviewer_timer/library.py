@@ -46,25 +46,30 @@ def normalize_title(value: str) -> str:
     return "".join(character for character in value.casefold() if character.isalnum())
 
 
-_EPISODE_SUFFIX_RE = re.compile(r"\s*\(\s*\d{1,6}\s*(?:/\s*\d{1,6}\s*)?\)\s*$")
-_YEAR_SUFFIX_RE = re.compile(r"\s*\((?:19|20)\d{2}\)\s*$")
+# The episode marker sits anywhere in an Avior-Go name: "Serie (74)" when the
+# EPG had no subtitle, "Serie (74) - Untertitel" when it had one.
+_EPISODE_RE = re.compile(r"\s*\(\s*\d{1,6}\s*(?:[/_]\s*\d{1,6}\s*)?\)\s*")
+_YEAR_SUFFIX_RE = re.compile(r"\s*\((?:19|20)\d{2}\)\s*$|\s*\((?:19|20)\d{2}\)\s*-\s*")
 
 
 def name_keys(stem: str) -> tuple[str, ...]:
     """Match keys for one recording file name.
 
     Avior-Go writes the episode marker differently per recording ("(74)",
-    "(2/4)", "(31_52)"), and the EPG may omit it entirely. The key set covers
-    the full name, the name without the episode marker and the name without a
-    trailing release year, so both sides of the comparison agree.
+    "(2/4)", "(31_52)"), and the EPG may omit it entirely. The keys cover the
+    full name, the name without the episode marker (wherever it sits) and the
+    name without a release year, so both sides of the comparison agree.
     """
     keys = [normalize_title(stem)]
-    stripped = _EPISODE_SUFFIX_RE.sub("", stem)
-    if stripped != stem:
-        keys.append(normalize_title(stripped))
-    yearless = _YEAR_SUFFIX_RE.sub("", stem)
-    if yearless != stem:
-        keys.append(normalize_title(yearless))
+    without_episode = _EPISODE_RE.sub(" ", stem).strip(" -")
+    if without_episode != stem:
+        keys.append(normalize_title(without_episode))
+    without_year = _YEAR_SUFFIX_RE.sub(" ", stem).strip(" -")
+    if without_year != stem:
+        keys.append(normalize_title(without_year))
+    both = _EPISODE_RE.sub(" ", _YEAR_SUFFIX_RE.sub(" ", stem)).strip(" -")
+    if both not in (stem, without_episode, without_year):
+        keys.append(normalize_title(both))
     return tuple(dict.fromkeys(key for key in keys if key))
 
 
@@ -82,7 +87,7 @@ def index_entry(path: Path) -> MovieFile:
         path=path,
         canonical_key=keys[0],
         aliases=keys[1:],
-        year=int(year_match.group(0).strip(" ()")) if year_match else None,
+        year=int(re.search(r"\((?:19|20)\d{2}\)", year_match.group(0)).group(0).strip("()")) if year_match else None,
         log_status="unknown",
         metadata=None,
         duration_seconds=None,

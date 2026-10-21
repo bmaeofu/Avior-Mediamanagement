@@ -8,7 +8,7 @@ from typing import Iterable, Sequence
 
 from .config import QualityConfig, TimerConfig
 from .domain import Decision, EpgEvent, TimerRecord
-from .library import LibraryIndex, MovieFile, normalize_title
+from .library import LibraryIndex, MovieFile, name_keys, normalize_title
 from .avior_filename import build_avior_output_name
 from .rules import canonical_movie_key, event_info_line_and_year
 
@@ -76,7 +76,10 @@ def plan_movie_timers(
                     subtitle_excludes=subtitle_excludes,
                 )
                 if output_name:
-                    full_name_keys.add(normalize_title(output_name))
+                    # The library index holds the file-name variants of the same
+                    # recording, so compare against all of them, not only the
+                    # full name.
+                    full_name_keys.update(name_keys(output_name))
         matches, ambiguity = _matching_movie_copies(
             library, base_key, event_year, full_name_keys
         )
