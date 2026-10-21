@@ -10,3 +10,6 @@ src/dvbviewer_timer/static/
 *.db
 build/
 *.egg-info/
+
+# Scratch analysis helpers
+.analyze_*.py
