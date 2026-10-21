@@ -5,6 +5,10 @@ services:
       dockerfile: Dockerfile
       args:
         GIT_TOKEN: ${GIT_TOKEN:?GIT_TOKEN is required to install movie_nfo_lib}
+    # Without this Docker derives "dvbviewer-timer-dvbviewer-timer-1" from the
+    # project and service name. The explicit name keeps docker exec and the
+    # stack tooling stable.
+    container_name: dvbviewer-timer
     restart: unless-stopped
     user: "${PUID:-99}:${PGID:-100}"
     environment:
