@@ -45,17 +45,6 @@ def test_scan_does_not_open_sidecars(tmp_path: Path) -> None:
     assert entry.duration_seconds is None
 
 
-def test_name_keys_cover_variants_of_the_episode_marker() -> None:
-    # Avior-Go writes the marker differently per recording; all must collide.
-    assert name_keys("Morden im Norden (74)")[0] == normalize_title("Morden im Norden (74)")
-    assert normalize_title("Morden im Norden") in name_keys("Morden im Norden (74)")
-    assert normalize_title("Arthur und die Freunde (31/52)") in name_keys(
-        "Arthur und die Freunde (31_52)"
-    )
-    # A trailing release year is also a separate key.
-    assert "interstellar" in name_keys("Interstellar (2014)")
-
-
 def test_name_index_maps_every_key_to_its_recording(tmp_path: Path) -> None:
     root = tmp_path / "media" / "tv"
     movie = make_recording(root, "Interstellar (2014)")
@@ -90,16 +79,13 @@ def test_scan_reports_a_count_per_root(tmp_path: Path) -> None:
     assert index.scanned_at is not None
 
 
-def test_name_keys_recognise_an_episode_marker_before_the_subtitle() -> None:
-    """Avior-Go writes "Serie (74) - Untertitel"; the marker is not at the end."""
-    keys = name_keys("Morden im Norden (74) - Jäger und Sammler")
+def test_name_keys_are_exact_names_only() -> None:
+    """Avior-Go and the EPG produce the same name, so the key is the name itself.
 
-    # Full name, and the same name with the episode marker removed wherever it sits.
-    assert normalize_title("Morden im Norden (74) - Jäger und Sammler") in keys
-    assert normalize_title("Morden im Norden - Jäger und Sammler") in keys
-
-
-def test_name_keys_handle_underscore_episode_numbers() -> None:
-    keys = name_keys("Arthur und die Freunde (31_52) - Der sagenhafte Gral")
-
-    assert normalize_title("Arthur und die Freunde - Der sagenhafte Gral") in keys
+    No marker stripping and no year variants: a variant would let a name match a
+    recording it does not describe.
+    """
+    assert name_keys("Morden im Norden (74) - Jäger und Sammler") == (
+        normalize_title("Morden im Norden (74) - Jäger und Sammler"),
+    )
+    assert name_keys("Interstellar") == (normalize_title("Interstellar"),)

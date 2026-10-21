@@ -7,6 +7,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Sequence
 
+from movie_metadata.metadata import extract_txt_metadata
+
 from .log_metadata import RecordingMetadata
 
 
@@ -46,31 +48,46 @@ def normalize_title(value: str) -> str:
     return "".join(character for character in value.casefold() if character.isalnum())
 
 
-# The episode marker sits anywhere in an Avior-Go name: "Serie (74)" when the
-# EPG had no subtitle, "Serie (74) - Untertitel" when it had one.
-_EPISODE_RE = re.compile(r"\s*\(\s*\d{1,6}\s*(?:[/_]\s*\d{1,6}\s*)?\)\s*")
-_YEAR_SUFFIX_RE = re.compile(r"\s*\((?:19|20)\d{2}\)\s*$|\s*\((?:19|20)\d{2}\)\s*-\s*")
+_YEAR_SUFFIX = re.compile(r"\(((?:19|20)\d{2})\)")
 
 
 def name_keys(stem: str) -> tuple[str, ...]:
-    """Match keys for one recording file name.
+    """The single match key for a recording name.
 
-    Avior-Go writes the episode marker differently per recording ("(74)",
-    "(2/4)", "(31_52)"), and the EPG may omit it entirely. The keys cover the
-    full name, the name without the episode marker (wherever it sits) and the
-    name without a release year, so both sides of the comparison agree.
+    Avior-Go and the EPG both produce the same name through the same rules, so
+    the comparison is a plain string equality after normalisation. Deliberately
+    no variants: stripping an episode marker here would make a name match a
+    recording it does not describe.
     """
-    keys = [normalize_title(stem)]
-    without_episode = _EPISODE_RE.sub(" ", stem).strip(" -")
-    if without_episode != stem:
-        keys.append(normalize_title(without_episode))
-    without_year = _YEAR_SUFFIX_RE.sub(" ", stem).strip(" -")
-    if without_year != stem:
-        keys.append(normalize_title(without_year))
-    both = _EPISODE_RE.sub(" ", _YEAR_SUFFIX_RE.sub(" ", stem)).strip(" -")
-    if both not in (stem, without_episode, without_year):
-        keys.append(normalize_title(both))
-    return tuple(dict.fromkeys(key for key in keys if key))
+    key = normalize_title(stem)
+    return (key,) if key else ()
+
+
+def movie_year(movie: MovieFile) -> int | None:
+    """Release year of one recording, as avior-go resolves it.
+
+    First the year suffix in the file name ("Name (2014)"), then the .txt
+    metadata. The scan does not read sidecars, so the metadata is read here,
+    once, for the entries that a collision check actually asks about.
+    """
+    suffix = _YEAR_SUFFIX.search(movie.path.stem)
+    if suffix is not None:
+        try:
+            return int(suffix.group(1))
+        except ValueError:
+            pass
+    if movie.year is not None:
+        return movie.year
+    base = movie.path.parent / movie.path.stem
+    try:
+        extracted = extract_txt_metadata(str(base)) or {}
+    except Exception:  # noqa: BLE001 - unreadable sidecar means unknown year
+        return None
+    raw = extracted.get("year")
+    try:
+        return int(str(raw).strip()) if raw else None
+    except ValueError:
+        return None
 
 
 def index_entry(path: Path) -> MovieFile:
@@ -81,13 +98,13 @@ def index_entry(path: Path) -> MovieFile:
     this name already exists, and reading them for 66,000 files dominated the
     scan on the shfs mount.
     """
-    keys = name_keys(path.stem)
-    year_match = _YEAR_SUFFIX_RE.search(path.stem)
+    key = normalize_title(path.stem)
+    year_match = re.search(r"\((?:19|20)\d{2}\)", path.stem)
     return MovieFile(
         path=path,
-        canonical_key=keys[0],
-        aliases=keys[1:],
-        year=int(re.search(r"\((?:19|20)\d{2}\)", year_match.group(0)).group(0).strip("()")) if year_match else None,
+        canonical_key=key,
+        aliases=(),
+        year=int(year_match.group(0).strip("()")) if year_match else None,
         log_status="unknown",
         metadata=None,
         duration_seconds=None,

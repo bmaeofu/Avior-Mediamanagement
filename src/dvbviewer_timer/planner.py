@@ -8,7 +8,7 @@ from typing import Iterable, Sequence
 
 from .config import QualityConfig, TimerConfig
 from .domain import Decision, EpgEvent, TimerRecord
-from .library import LibraryIndex, MovieFile, name_keys, normalize_title
+from .library import LibraryIndex, MovieFile, movie_year, name_keys, normalize_title
 from .avior_filename import build_avior_output_name
 from .rules import canonical_movie_key, event_info_line_and_year
 
@@ -76,13 +76,21 @@ def plan_movie_timers(
                     subtitle_excludes=subtitle_excludes,
                 )
                 if output_name:
-                    # The library index holds the file-name variants of the same
-                    # recording, so compare against all of them, not only the
-                    # full name.
+                    # Avior-Go produced the file name with the same rules, so the
+                    # generated name is compared as-is, one key, no variants.
                     full_name_keys.update(name_keys(output_name))
         matches, ambiguity = _matching_movie_copies(
             library, base_key, event_year, full_name_keys
         )
+        # Year collision, as avior-go resolves it: when the exact name exists but
+        # its release year differs from the airing, avior-go renames the new
+        # recording to "Name (YYYY)" and compares again.
+        if not matches and full_name_keys:
+            year_keys = _year_suffixed_keys(library, full_name_keys, event_year)
+            if year_keys:
+                matches, ambiguity = _matching_movie_copies(
+                    library, base_key, event_year, year_keys
+                )
         if ambiguity:
             for event in movie_events:
                 intents.append(
@@ -191,7 +199,36 @@ def _movie_matches(
     names = {normalize_title(movie.canonical_key), *(normalize_title(alias) for alias in movie.aliases)}
     if title_key not in names and not names.intersection(full_name_keys):
         return False
-    return year is None or movie.year is None or year == movie.year
+    if year is None:
+        return True
+    # The release year comes from the file name suffix first, then the .txt
+    # metadata, matching how avior-go resolves it for its collision check.
+    existing_year = movie_year(movie)
+    return existing_year is None or year == existing_year
+
+
+def _year_suffixed_keys(
+    library: LibraryIndex, name_keys_: Iterable[str], event_year: int | None
+) -> set[str]:
+    """Keys for "Name (YYYY)" when the bare name exists with a different year.
+
+    Mirrors avior-go: the existing recording's release year comes from its file
+    name suffix first, otherwise from its .txt metadata. Only a known, different
+    year is a collision; an unknown year leaves the generated name untouched.
+    """
+    if event_year is None:
+        return set()
+    suffixed: set[str] = set()
+    for key in name_keys_:
+        existing = library.by_name_key.get(key, ())
+        if not existing:
+            continue
+        for movie in existing:
+            existing_year = movie_year(movie)
+            if existing_year is not None and existing_year != event_year:
+                suffixed.add(f"{key}{event_year}")
+                break
+    return suffixed
 
 
 def _matching_movie_copies(

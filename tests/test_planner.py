@@ -439,3 +439,23 @@ def test_stale_managed_timer_releases_slot_for_changed_epg_airing() -> None:
     adds = [intent for intent in desired.intents if intent.action == "add"]
     assert len(adds) == 1
     assert adds[0].event is not None and adds[0].event.start.date().day == 23
+
+
+def test_year_collision_appends_the_release_year() -> None:
+    """avior-go renames to "Name (YYYY)" only when the existing year differs."""
+    from dvbviewer_timer.planner import _year_suffixed_keys
+
+    existing = library_movie(year=None)
+    index = library(existing)
+    keys = {existing.canonical_key}
+
+    # Same year or unknown year: no collision, the generated name stays.
+    assert _year_suffixed_keys(index, keys, None) == set()
+    assert _year_suffixed_keys(index, keys, 2024) == set()
+
+    # A known, different year is a collision.
+    existing_2014 = library_movie(year=2014)
+    index_2014 = library(existing_2014)
+    assert _year_suffixed_keys(index_2014, {existing_2014.canonical_key}, 1999) == {
+        f"{existing_2014.canonical_key}1999"
+    }
