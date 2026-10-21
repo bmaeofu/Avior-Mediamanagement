@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 import re
 from dataclasses import dataclass, field
+from functools import lru_cache
 from datetime import datetime
 from pathlib import Path
 from typing import Sequence
@@ -67,8 +68,9 @@ def movie_year(movie: MovieFile) -> int | None:
     """Release year of one recording, as avior-go resolves it.
 
     First the year suffix in the file name ("Name (2014)"), then the .txt
-    metadata. The scan does not read sidecars, so the metadata is read here,
-    once, for the entries that a collision check actually asks about.
+    metadata. The scan does not read sidecars, so the metadata is read here, for
+    the entries a collision check actually asks about, and cached per path
+    because the planner may ask about the same recording more than once.
     """
     suffix = _YEAR_SUFFIX.search(movie.path.stem)
     if suffix is not None:
@@ -76,11 +78,14 @@ def movie_year(movie: MovieFile) -> int | None:
             return int(suffix.group(1))
         except ValueError:
             pass
-    if movie.year is not None:
-        return movie.year
-    base = movie.path.parent / movie.path.stem
+    sidecar = _sidecar_year(str(movie.path.parent / movie.path.stem))
+    return sidecar if sidecar is not None else movie.year
+
+
+@lru_cache(maxsize=8192)
+def _sidecar_year(base: str) -> int | None:
     try:
-        extracted = extract_txt_metadata(str(base)) or {}
+        extracted = extract_txt_metadata(base) or {}
     except Exception:  # noqa: BLE001 - unreadable sidecar means unknown year
         return None
     raw = extracted.get("year")
