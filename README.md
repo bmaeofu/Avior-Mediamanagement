@@ -16,11 +16,11 @@ Timer creation and reconciliation are automatic. The GUI is for configuration an
 
    The container runs as UID/GID `99:100` by default. Set `PUID` and `PGID` in the stack if the appdata share uses different ownership. Do not access or mount `/mnt/disk*`.
 
-2. Set `GIT_TOKEN` in the Komodo stack environment. It is passed to the image build as a build argument to fetch the private `movie_nfo_lib` (`movie-metadata` tag `v1.0.77`); without it the Compose variable interpolation fails immediately. Set `DVBMS_USER` and `DVBMS_PASS` if the Media Server requires authentication, and `LLM_API_KEY` only if the optional classifier is enabled. DVBMS/LLM credentials remain runtime environment secrets. Set `DVBVIEWER_TIMER_PORT` to change the host port (default `10014`).
+2. Set `GIT_TOKEN` in the Komodo stack environment. It is passed to the image build as a build argument to fetch the private `movie_nfo_lib` (`movie-metadata` tag `v1.0.77`); without it the Compose variable interpolation fails immediately. Set `DVBMS_USER` and `DVBMS_PASS` if the Media Server requires authentication, and `LLM_API_KEY` only if the optional classifier is enabled. DVBMS/LLM credentials remain runtime environment secrets. Set `DVBVIEWER_TIMER_PORT` to change the host port (default `10015`).
 
 3. Edit `/mnt/user/appdata/dvbviewer_timer/config/config.yaml` or use the GUI after the first start. Set `server.base_url` to a DVBMS URL reachable from this container. Set `avior_go.mongo_url` to `mongodb://192.168.178.75:27017`, keep `database: "Avior"`, and ensure the container can reach port `27017`. The app reads the `name_exclude` and `sub_exclude` collections directly (field `Name`) on every reconciliation; no Avior API or UI copy is involved. Add exact DVBMS channel IDs to `channels`; populate `film_rules`; confirm `/media/tv` and `/media/transcoded`; and review the quality, timer-cap, padding, recording, timezone, and reconciliation settings. Empty channel/rule lists or an unset Mongo URL disable automatic scheduling.
 
-4. Deploy the stack. The container is named `dvbviewer-timer`; check it with `docker logs dvbviewer-timer` and `docker exec -it dvbviewer-timer sh`. Open `http://<unraid-host>:10014`. The service starts reconciliation immediately and repeats at the configured interval. A valid GUI save persists the full YAML configuration and immediately runs reconciliation. Review Overview for connection, scanned-root, API, and timer-operation status.
+4. Deploy the stack. The container is named `dvbviewer-timer`; check it with `docker logs dvbviewer-timer` and `docker exec -it dvbviewer-timer sh`. Open `http://<unraid-host>:10015`. The service starts reconciliation immediately and repeats at the configured interval. A valid GUI save persists the full YAML configuration and immediately runs reconciliation. Review Overview for connection, scanned-root, API, and timer-operation status.
 
 Compose mounts the user share `/mnt/user/media` at `/media` read-only. It mounts configuration at `/config` and SQLite state at `/state`; existing movies, logs, and sidecars are never modified. The application scans configured roots recursively and only considers `.mkv` files.
 
@@ -75,7 +75,7 @@ docker build --build-arg GIT_TOKEN=<github-pat> -t dvbviewer-timer .
 
 The token is only present inside the single `pip install` layer; the git credential helper entry is removed before the layer is committed. Build arguments are still visible in `docker history` for that layer, so use a `repo`-scoped PAT dedicated to this stack.
 
-The container includes ffprobe from the `ffmpeg` package and serves the app on port `8080` internally. Compose defaults to host port `10014`.
+The container includes ffprobe from the `ffmpeg` package and serves the app on port `8080` internally. Compose defaults to host port `10015`.
 
 ## Safety and troubleshooting
 

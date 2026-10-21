@@ -165,6 +165,20 @@ def probe_file(path: Path, ffprobe: str = "ffprobe", timeout_seconds: int = 30) 
     )
 
 
+def _read_sidecar_text(path: Path) -> str:
+    """Read a DVBMS sidecar.
+
+    DVBMS writes logs in the Windows ANSI code page (cp1252) on some systems and
+    in UTF-8 on others. Decoding strictly as UTF-8 aborted the whole library scan
+    on a single umlaut, so fall back to cp1252 instead of failing.
+    """
+    raw = path.read_bytes()
+    try:
+        return raw.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        return raw.decode("cp1252", errors="replace")
+
+
 def inspect_movie(
     path: Path,
     ffprobe: str = "ffprobe",
@@ -181,7 +195,7 @@ def inspect_movie(
     current_log: RecordingMetadata | None = None
     log_status = "missing"
     try:
-        log_text = log_path.read_text(encoding="utf-8-sig")
+        log_text = _read_sidecar_text(log_path)
     except FileNotFoundError:
         log_text = ""
     except OSError:
@@ -303,8 +317,8 @@ def scan_library(
                     if movie.probe_error:
                         errors.append(movie.probe_error)
                     movies_by_path[str(path)] = movie
-                except OSError as exc:
-                    errors.append(f"could not inspect {path}: {exc}")
+                except Exception as exc:  # noqa: BLE001 - one bad file must not abort the scan
+                    errors.append(f"could not inspect {path}: {type(exc).__name__}: {exc}")
         if not root_walk_errors:
             scanned_roots.append(str(root))
 

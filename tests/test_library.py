@@ -221,3 +221,47 @@ def test_sidecar_lookup_handles_filename_containing_dots(tmp_path: Path) -> None
 
     assert result.log_status == "current"
     assert calls == []
+
+
+def test_sidecar_log_in_cp1252_is_read_not_rejected(tmp_path: Path) -> None:
+    """DVBMS writes logs in the Windows ANSI code page on some systems.
+
+    A single umlaut in the header ("BR Süd HD") used to abort the whole scan with
+    UnicodeDecodeError, because only OSError was caught.
+    """
+    from dvbviewer_timer.library import inspect_movie
+
+    root = tmp_path / "media" / "tv"
+    root.mkdir(parents=True)
+    movie = root / "Biciklo.mkv"
+    movie.write_bytes(b"mkv")
+    log = (Path(__file__).parent / "fixtures" / "current_format.log").read_text(encoding="utf-8")
+    log = log.replace("hr-fernsehen HD (AC3,deu)", "BR Süd HD (AC3,deu)")
+    (root / "Biciklo.log").write_bytes(log.encode("cp1252"))
+
+    result = inspect_movie(movie, probe=probe_stub)
+
+    assert result.log_status == "current"
+    assert result.audio_channels == (2,)
+
+
+def test_scan_survives_a_file_that_raises(tmp_path: Path) -> None:
+    from dvbviewer_timer.library import scan_library
+
+    root = tmp_path / "media" / "tv"
+    root.mkdir(parents=True)
+    (root / "Gut.mkv").write_bytes(b"mkv")
+    (root / "Boese.mkv").write_bytes(b"mkv")
+
+    def probe(item: Path) -> MediaProbe:
+        if item.name == "Boese.mkv":
+            raise UnicodeDecodeError("utf-8", b"\xfc", 0, 1, "invalid start byte")
+        return probe_stub(item)
+
+    with MovieIndexCache(tmp_path / "state.sqlite") as cache:
+        index = scan_library([root], cache, probe=probe)
+
+    # The bad file is reported, the good one is still indexed.
+    assert len(index.movies) == 1
+    assert index.movies[0].path.name == "Gut.mkv"
+    assert any("Boese.mkv" in error for error in index.scan_errors)
