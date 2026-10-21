@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from dvbviewer_timer.domain import Decision, EpgEvent, TimerRecord
-from dvbviewer_timer.library import LibraryIndex, MovieFile
+from dvbviewer_timer.library import LibraryIndex, MovieFile, normalize_title
 from dvbviewer_timer.log_metadata import RecordingMetadata
 from dvbviewer_timer.planner import plan_movie_timers
 from dvbviewer_timer.config import TimerConfig, QualityConfig
@@ -101,7 +101,17 @@ def quality() -> QualityConfig:
 
 def library(*movies: MovieFile) -> LibraryIndex:
     grouped = {movie.canonical_key: tuple(m for m in movies if m.canonical_key == movie.canonical_key) for movie in movies}
-    return LibraryIndex(tuple(movies), grouped, ())
+    names: dict[str, list[MovieFile]] = {}
+    for movie in movies:
+        for key in (movie.canonical_key, *movie.aliases):
+            if key:
+                names.setdefault(normalize_title(key), []).append(movie)
+    return LibraryIndex(
+        tuple(movies),
+        grouped,
+        (),
+        by_name_key={key: tuple(values) for key, values in names.items()},
+    )
 
 
 def plan_identity_match(

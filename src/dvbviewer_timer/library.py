@@ -7,7 +7,7 @@ import sqlite3
 import subprocess
 import unicodedata
 import xml.etree.ElementTree as ET
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Sequence
 
@@ -61,6 +61,9 @@ class LibraryIndex:
     by_canonical_key: dict[str, tuple[MovieFile, ...]]
     scan_errors: tuple[str, ...]
     scanned_roots: tuple[str, ...] = ()
+    # Every normalised name key (canonical key and aliases) mapped to the entries
+    # that answer to it. Built once so a lookup does not scan the whole library.
+    by_name_key: dict[str, tuple[MovieFile, ...]] = field(default_factory=dict)
 
 
 class MovieIndexCache:
@@ -328,11 +331,21 @@ def scan_library(
         if movie.canonical_key:
             grouped.setdefault(movie.canonical_key, []).append(movie)
     by_key = {key: tuple(values) for key, values in grouped.items()}
+
+    # One pass over the library builds every lookup table the planner needs.
+    name_groups: dict[str, list[MovieFile]] = {}
+    for movie in movies:
+        for key in (movie.canonical_key, *movie.aliases):
+            if key:
+                name_groups.setdefault(normalize_title(key), []).append(movie)
+    by_name = {key: tuple(values) for key, values in name_groups.items()}
+
     return LibraryIndex(
         movies=movies,
         by_canonical_key=by_key,
         scan_errors=tuple(errors),
         scanned_roots=tuple(scanned_roots),
+        by_name_key=by_name,
     )
 
 

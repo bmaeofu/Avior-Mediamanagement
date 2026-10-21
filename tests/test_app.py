@@ -11,7 +11,7 @@ from dvbviewer_timer.registry import TimerOperation
 from dvbviewer_timer.avior import AviorMongoError
 
 from dvbviewer_timer.domain import Channel, EpgEvent, TimerRecord
-from dvbviewer_timer.library import LibraryIndex, MovieFile
+from dvbviewer_timer.library import LibraryIndex, MovieFile, normalize_title
 from dvbviewer_timer.log_metadata import RecordingMetadata
 from dvbviewer_timer.app import create_app as app_factory
 
@@ -235,7 +235,13 @@ def test_reconcile_uses_mongo_exclusions_for_filename_match(tmp_path: Path) -> N
         config_path,
         tmp_path / "state",
         client=dvbms,
-        library_scanner=lambda _roots, _cache, **_kwargs: LibraryIndex((movie,), {"achegon": (movie,)}, ()),
+        library_scanner=lambda _roots, _cache, **_kwargs: LibraryIndex(
+            (movie,), {"achegon": (movie,)}, (),
+            by_name_key={
+                normalize_title(key): (movie,)
+                for key in (movie.canonical_key, *movie.aliases) if key
+            },
+        ),
         avior_db=avior,
         start_scheduler=False,
     )

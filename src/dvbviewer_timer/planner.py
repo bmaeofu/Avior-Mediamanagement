@@ -78,7 +78,7 @@ def plan_movie_timers(
                 if output_name:
                     full_name_keys.add(normalize_title(output_name))
         matches, ambiguity = _matching_movie_copies(
-            library.movies, base_key, event_year, full_name_keys
+            library, base_key, event_year, full_name_keys
         )
         if ambiguity:
             for event in movie_events:
@@ -192,11 +192,20 @@ def _movie_matches(
 
 
 def _matching_movie_copies(
-    movies: Sequence[MovieFile],
+    library: LibraryIndex,
     title_key: str,
     year: int | None,
     full_name_keys: set[str],
 ) -> tuple[list[MovieFile], str | None]:
+    # Look the candidate names up in the prebuilt index instead of testing every
+    # recording in the library against every EPG title.
+    candidates: dict[str, MovieFile] = {}
+    for key in (title_key, *full_name_keys):
+        if not key:
+            continue
+        for movie in library.by_name_key.get(key, ()):
+            candidates[str(movie.path)] = movie
+    movies = tuple(candidates.values())
     matches = [movie for movie in movies if _movie_matches(movie, title_key, year, full_name_keys)]
     if year is not None:
         matches = [movie for movie in matches if movie.year is None or movie.year == year]
