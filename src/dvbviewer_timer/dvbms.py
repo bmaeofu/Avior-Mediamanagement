@@ -40,11 +40,13 @@ class DvbmsClient:
             response = await self._client.get(path, params=params)
             response.raise_for_status()
         except httpx.HTTPError as exc:
-            raise DvbmsError(f"DVBMS request failed for {path}: {exc}") from exc
+            # repr() keeps the exception type visible when str() is empty, which
+            # httpx timeout exceptions sometimes are.
+            raise DvbmsError(f"DVBMS request failed for {path}: {exc!r}") from exc
         try:
             return ET.fromstring(response.content)
         except ET.ParseError as exc:
-            raise DvbmsError(f"DVBMS returned invalid XML for {path}: {exc}") from exc
+            raise DvbmsError(f"DVBMS returned invalid XML for {path}: {exc!r}") from exc
 
     async def get_channels(self, group: str) -> list[Channel]:
         root = await self._get_xml("/api/getchannelsxml.html", {"group": group})

@@ -29,7 +29,6 @@ from .rules import Classifier, OpenAICompatibleClassifier, classify_event
 
 
 LibraryScanner = Callable[..., LibraryIndex]
-DECISION_BATCH = 250
 
 
 class ConfigUpdate(BaseModel):
@@ -185,9 +184,7 @@ class TimerApplication:
                 if self.avior_db is None:
                     raise AviorMongoError("Avior MongoDB repository is unavailable")
                 try:
-                    name_excludes, subtitle_excludes = await asyncio.to_thread(
-                        self.avior_db.get_filename_exclusions
-                    )
+                    name_excludes, subtitle_excludes = self.avior_db.get_filename_exclusions()
                 except AviorMongoError:
                     self.avior_go_status = "error"
                     raise
@@ -205,7 +202,7 @@ class TimerApplication:
                     epg_events.extend(await self.client.get_epg(channel))
 
                 roots = [Path(path) for path in config.media.search_paths]
-                library = await asyncio.to_thread(self.library_scanner, roots)
+                library = self.library_scanner(roots)
                 self.last_scan_errors = library.scan_errors
                 self.last_scanned_roots = tuple(Path(root).as_posix() for root in library.scanned_roots)
                 self.last_root_counts = {
@@ -217,20 +214,16 @@ class TimerApplication:
                     raise RuntimeError("library scan incomplete: " + "; ".join(library.scan_errors))
 
                 decisions = []
-                # Classification is CPU work in the loop. Yield between batches so
-                # /api/status keeps answering during a full EPG pass.
-                for start in range(0, len(epg_events), DECISION_BATCH):
-                    for event in epg_events[start : start + DECISION_BATCH]:
-                        decisions.append(
-                            await classify_event(
-                                event,
-                                config.film_rules,
-                                self.llm,
-                                config.llm.minimum_confidence or 0.0,
-                                config.series.episode_patterns,
-                            )
+                for event in epg_events:
+                    decisions.append(
+                        await classify_event(
+                            event,
+                            config.film_rules,
+                            self.llm,
+                            config.llm.minimum_confidence or 0.0,
+                            config.series.episode_patterns,
                         )
-                    await asyncio.sleep(0)
+                    )
                 self.last_decisions = decisions
 
                 timers = await self.client.get_timers()
