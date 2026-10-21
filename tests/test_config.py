@@ -146,3 +146,47 @@ def test_empty_film_rules_are_valid_but_produce_no_rule_candidates(tmp_path: Pat
     config = load_config(write_config(tmp_path, data), environ={})
 
     assert config.film_rules == ()
+
+
+def test_episode_pattern_rejects_invalid_regex(tmp_path: Path) -> None:
+    data = yaml.safe_load((Path(__file__).parent.parent / "config.example.yaml").read_text(encoding="utf-8"))
+    data["series"] = {"episode_patterns": [{"name": "broken", "pattern": "([unclosed"}]}
+    path = tmp_path / "config.yaml"
+    path.write_text(yaml.safe_dump(data), encoding="utf-8")
+
+    with pytest.raises(ConfigError, match="invalid regular expression"):
+        load_config(path)
+
+
+def test_episode_patterns_must_be_non_empty_and_unique(tmp_path: Path) -> None:
+    data = yaml.safe_load((Path(__file__).parent.parent / "config.example.yaml").read_text(encoding="utf-8"))
+
+    data["series"] = {"episode_patterns": []}
+    path = tmp_path / "config.yaml"
+    path.write_text(yaml.safe_dump(data), encoding="utf-8")
+    with pytest.raises(ConfigError, match="at least one episode pattern"):
+        load_config(path)
+
+    data["series"] = {
+        "episode_patterns": [
+            {"name": "dup", "pattern": r"\(1\)"},
+            {"name": "dup", "pattern": r"\(2\)"},
+        ]
+    }
+    path.write_text(yaml.safe_dump(data), encoding="utf-8")
+    with pytest.raises(ConfigError, match="duplicate episode pattern name"):
+        load_config(path)
+
+
+def test_default_episode_patterns_present_without_series_block(tmp_path: Path) -> None:
+    data = yaml.safe_load((Path(__file__).parent.parent / "config.example.yaml").read_text(encoding="utf-8"))
+    data.pop("series", None)
+    path = tmp_path / "config.yaml"
+    path.write_text(yaml.safe_dump(data), encoding="utf-8")
+
+    config = load_config(path)
+
+    names = [entry.name for entry in config.series.episode_patterns]
+    assert names == [
+        "sxxexx", "folge-gesamt", "folge", "staffel-folge", "nxn", "folge-textlich",
+    ]

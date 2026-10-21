@@ -209,9 +209,9 @@ def test_fake_dvbms_reconciles_error_copy_and_edits_changed_managed_event(tmp_pa
         encoding="utf-8",
     )
 
-    def scan_temp_media(_roots, cache):
+    def scan_temp_media(_roots, cache, **kwargs):
         probe = lambda _path: MediaProbe(5400, 1280, 720, ("ac3",), (2,))
-        return scan_library([media_root], cache, probe=probe)
+        return scan_library([media_root], cache, probe=probe, **kwargs)
 
     config_path = tmp_path / "config.yaml"
     _write_config(config_path)

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
 
@@ -78,3 +79,119 @@ def parse_current_log(text: str) -> RecordingMetadata | None:
         video_log_lines=tuple(match.group(0).strip() for match in _VIDEO_RE.finditer(text)),
         audio_log_lines=tuple(match.group(0).strip() for match in _AUDIO_RE.finditer(text)),
     )
+
+
+def log_video_resolution(
+    lines: Sequence[str], pattern: str
+) -> tuple[int, int] | None:
+    """Return the first width/height found in the recorded PID video lines."""
+    for line in lines:
+        match = re.search(pattern, line)
+        if match is None:
+            continue
+        width, _, height = match.group(1).partition("x")
+        try:
+            return int(width), int(height)
+        except ValueError:
+            continue
+    return None
+
+
+# ---------------------------------------------------------------------------
+# Multichannel / stereo classification
+#
+# Ported from avior-dedup's scanner (is_multichannel_from_log). That
+# implementation is proven in production, so the semantics are kept identical:
+# only the recording start window decides, and the LAST AC3 audio state line
+# within that window wins. The timer project must reach the same verdict as
+# avior-dedup, otherwise a refresh recording is planned against a file that
+# dedup then treats differently.
+# ---------------------------------------------------------------------------
+
+_SLASH_TIME_RE = re.compile(r"/\s*(\d+):(\d+):(\d+)")
+_PLAIN_TIME_RE = re.compile(r"^\s*(\d+):(\d+):(\d+)\b")
+
+
+def _elapsed_seconds_from_line(line: str, plain_start_seconds: int | None) -> int | None:
+    match = _SLASH_TIME_RE.search(line)
+    if match:
+        hours, minutes, seconds = (int(part) for part in match.groups())
+        return hours * 3600 + minutes * 60 + seconds
+
+    match = _PLAIN_TIME_RE.search(line)
+    if not match:
+        return None
+    hours, minutes, seconds = (int(part) for part in match.groups())
+    current = hours * 3600 + minutes * 60 + seconds
+    if plain_start_seconds is None:
+        return current
+    elapsed = current - plain_start_seconds
+    if elapsed < 0:
+        elapsed += 86400
+    return elapsed
+
+
+def recording_start_window(lines: Sequence[str], max_seconds: int = 25) -> list[str]:
+    """Return the log lines within ``max_seconds`` after "Start"/"Start Recording"."""
+    recording_started = False
+    plain_start_seconds: int | None = None
+    window: list[str] = []
+
+    for line in lines:
+        if not recording_started:
+            if line.strip().endswith("Start") or "Start Recording" in line:
+                recording_started = True
+                match = _PLAIN_TIME_RE.search(line)
+                if match:
+                    hours, minutes, seconds = (int(part) for part in match.groups())
+                    plain_start_seconds = hours * 3600 + minutes * 60 + seconds
+            continue
+
+        elapsed = _elapsed_seconds_from_line(line, plain_start_seconds)
+        if elapsed is None:
+            continue
+        if elapsed > max_seconds:
+            break
+        window.append(line)
+
+    return window
+
+
+def ac3_audio_state(line: str) -> bool | None:
+    """Classify one log line: True = multichannel, False = stereo, None = not audio state."""
+    lower = line.lower()
+    if "ac3" not in lower:
+        return None
+    if "audio" not in lower and not re.search(r"\bac3\s+\d\s*/\s*\d\b", lower):
+        return None
+    if "stereo" in lower:
+        return False
+    if re.search(r"\b([5-9])\.[01]\b", lower):
+        return True
+    match = re.search(r"\bac3(?:\s+audio)?\s+(\d)\s*/\s*(\d)\b", lower)
+    if match:
+        return int(match.group(1)) + int(match.group(2)) > 2
+    if re.search(r"\b([12])\.[01]\b", lower):
+        return False
+    return None
+
+
+def is_multichannel_log(lines: Sequence[str], max_seconds: int = 25) -> bool:
+    """Decide multichannel vs stereo from the recording start window.
+
+    The last AC3 audio-state line inside the window is authoritative. When the
+    log carries no Start/Stop markers, the whole log is scanned instead.
+    """
+    last_state: bool | None = None
+    for line in recording_start_window(lines, max_seconds=max_seconds):
+        state = ac3_audio_state(line)
+        if state is not None:
+            last_state = state
+
+    if last_state is None:
+        for line in lines:
+            state = ac3_audio_state(line)
+            if state is not None:
+                last_state = state
+
+    return bool(last_state)

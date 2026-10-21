@@ -28,7 +28,7 @@ from .registry import ManagedTimer, TimerRegistry, timer_signature
 from .rules import Classifier, OpenAICompatibleClassifier, classify_event
 
 
-LibraryScanner = Callable[[Sequence[Path], MovieIndexCache], LibraryIndex]
+LibraryScanner = Callable[..., LibraryIndex]
 
 
 class ConfigUpdate(BaseModel):
@@ -202,7 +202,10 @@ class TimerApplication:
                     epg_events.extend(await self.client.get_epg(channel))
 
                 roots = [Path(path) for path in config.media.search_paths]
-                library = await asyncio.to_thread(self.library_scanner, roots, self.library_cache)
+                library = await asyncio.to_thread(
+                    self.library_scanner, roots, self.library_cache,
+                    log_quality=config.media.log_quality,
+                )
                 self.last_scan_errors = library.scan_errors
                 self.last_scanned_roots = tuple(Path(root).as_posix() for root in library.scanned_roots)
                 if library.scan_errors:
@@ -216,6 +219,7 @@ class TimerApplication:
                             config.film_rules,
                             self.llm,
                             config.llm.minimum_confidence or 0.0,
+                            config.series.episode_patterns,
                         )
                     )
                 self.last_decisions = decisions

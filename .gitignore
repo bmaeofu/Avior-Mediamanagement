@@ -10,3 +10,6 @@ src/dvbviewer_timer/static/
 *.db
 build/
 *.egg-info/
+
+# Local deployment config with real channel IDs; use config.example.yaml as template
+config.yaml

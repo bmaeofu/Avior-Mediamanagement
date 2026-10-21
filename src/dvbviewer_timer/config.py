@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from pathlib import Path, PurePosixPath
 from typing import Literal, Mapping
 from urllib.parse import urlsplit
@@ -58,8 +59,35 @@ class AviorGoConfig(StrictModel):
         return database
 
 
+class LogQualityConfig(StrictModel):
+    """How to read resolution and audio layout from a DVBMS recording log.
+
+    The log prints one line per stream, e.g.
+        PID 5351: H.264 Video, 16:9, 1280x720, 50 fps
+        PID 5356: AC3 Audio 5.1, 48 khz, 448 kbps
+
+    Audio classification follows avior-dedup's proven rule set: only the
+    recording start window decides multichannel vs stereo, and the last AC3
+    audio state line inside that window wins.
+    """
+
+    resolution_pattern: str = r"\b(\d{3,4}x\d{3,4})\b"
+    audio_start_window_seconds: int = Field(default=25, ge=1)
+
+    @field_validator("resolution_pattern")
+    @classmethod
+    def validate_resolution_pattern(cls, value: str) -> str:
+        try:
+            if re.compile(value).groups < 1:
+                raise ValueError("pattern must contain at least one capture group")
+        except re.error as exc:
+            raise ValueError(f"invalid regular expression: {exc}") from exc
+        return value
+
+
 class MediaConfig(StrictModel):
     search_paths: tuple[str, ...] = ("/media/tv", "/media/transcoded")
+    log_quality: LogQualityConfig = LogQualityConfig()
 
     @field_validator("search_paths")
     @classmethod
@@ -81,8 +109,38 @@ class ChannelConfig(StrictModel):
     name: str
 
 
+class EpisodePattern(StrictModel):
+    """One marker that identifies an episode number inside an EPG title."""
+
+    name: str = Field(min_length=1)
+    pattern: str
+
+    @field_validator("pattern")
+    @classmethod
+    def validate_pattern(cls, value: str) -> str:
+        try:
+            re.compile(value)
+        except re.error as exc:
+            raise ValueError(f"invalid regular expression: {exc}") from exc
+        return value
+
+
+class SeriesConfig(StrictModel):
+    episode_patterns: tuple[EpisodePattern, ...]
+
+    @field_validator("episode_patterns")
+    @classmethod
+    def validate_patterns(cls, values: tuple[EpisodePattern, ...]) -> tuple[EpisodePattern, ...]:
+        if not values:
+            raise ValueError("at least one episode pattern is required")
+        names = [entry.name for entry in values]
+        if len(names) != len(set(names)):
+            raise ValueError("duplicate episode pattern name")
+        return values
+
+
 class RuleCondition(StrictModel):
-    field: Literal["title", "subtitle", "description", "content_code", "channel_id", "start"]
+    field: Literal["title", "subtitle", "description", "content_code", "channel_id", "start", "episode"]
     operator: Literal["equals", "contains", "regex", "at_least", "at_most"]
     value: str
 
@@ -147,6 +205,16 @@ class AppConfig(StrictModel):
     media: MediaConfig = MediaConfig()
     channels: tuple[ChannelConfig, ...] = ()
     film_rules: tuple[FilmRuleConfig, ...] = ()
+    series: SeriesConfig = SeriesConfig(
+        episode_patterns=(
+            EpisodePattern(name="sxxexx", pattern=r"(?:^|[\s(\-])[Ss]\d{1,2}[\s_]?[Ee]\d{1,2}(?:[\s)\-_]|$)"),
+            EpisodePattern(name="folge-gesamt", pattern=r"\s*\(\s*\d{1,6}\s*/\s*\d{1,6}\s*\)\s*$"),
+            EpisodePattern(name="folge", pattern=r"\s*\(\s*\d{1,6}\s*\)\s*$"),
+            EpisodePattern(name="staffel-folge", pattern=r"[Ss]taffel\s*\d+[^)]*[Ff]olge\s*\d+"),
+            EpisodePattern(name="nxn", pattern=r"\b\d{1,2}x\d{1,2}\b"),
+            EpisodePattern(name="folge-textlich", pattern=r"\b(?:[Ff]olge|[Ee]pisode|[Ee]p\.?|[Kk]apitel)\s+\d+"),
+        )
+    )
     quality: QualityConfig
     timer: TimerConfig
     llm: LlmConfig = LlmConfig()

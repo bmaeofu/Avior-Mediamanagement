@@ -9,7 +9,7 @@ import httpx
 
 import pytest
 
-from dvbviewer_timer.config import FilmRuleConfig, RuleCondition
+from dvbviewer_timer.config import AppConfig, FilmRuleConfig, RuleCondition
 from dvbviewer_timer.domain import EpgEvent
 from dvbviewer_timer.rules import (
     ClassificationError,
@@ -17,6 +17,7 @@ from dvbviewer_timer.rules import (
     OpenAICompatibleClassifier,
     canonical_movie_key,
     classify_event,
+    episode_marker,
 )
 
 
@@ -206,3 +207,101 @@ def test_openai_classifier_rejects_invalid_structured_output() -> None:
 
     with pytest.raises(ClassificationError):
         asyncio.run(run())
+
+
+def test_episode_marker_uses_configured_patterns() -> None:
+    patterns = AppConfig.model_fields["series"].default.episode_patterns
+
+    assert episode_marker("Morden im Norden (74)", patterns) == "folge"
+    assert episode_marker("Blood Cruise - Vampire an Bord (3/6)", patterns) == "folge-gesamt"
+    assert episode_marker("Rote Rosen (4402)", patterns) == "folge"
+    assert episode_marker("Hubert ohne Staller (184/18)", patterns) == "folge-gesamt"
+    assert episode_marker("Serie S02E07", patterns) == "sxxexx"
+    assert episode_marker("Krimi 2x07", patterns) == "nxn"
+    assert episode_marker("Staffel 3, Folge 12", patterns) == "staffel-folge"
+    assert episode_marker("Doku Folge 5", patterns) == "folge-textlich"
+
+
+def test_episode_marker_ignores_non_episode_titles() -> None:
+    patterns = AppConfig.model_fields["series"].default.episode_patterns
+
+    # A word in parentheses must never read as an episode counter.
+    assert episode_marker("Tierische (R)Evolution", patterns) is None
+    # A release year inside the summary is not the title suffix.
+    assert episode_marker("Interstellar", patterns) is None
+    assert episode_marker("Der Graf von Monte Christo", patterns) is None
+    # Year in a title fragment is not at the end of the title.
+    assert episode_marker("Zurück in die Zukunft 2", patterns) is None
+
+
+def test_episode_condition_matches_only_when_pattern_hits() -> None:
+    rule = FilmRuleConfig(
+        id="serie",
+        decision="include",
+        mode="all",
+        conditions=(
+            RuleCondition(field="title", operator="contains", value="Morden im Norden"),
+            RuleCondition(field="episode", operator="equals", value="true"),
+        ),
+    )
+
+    async def run(title: str):
+        config = AppConfig.model_fields["series"].default
+        return await classify_event(
+            event(title), [rule], None, 0.0, config.episode_patterns
+        )
+
+    assert asyncio.run(run("Morden im Norden (74)")).action == "include"
+    assert asyncio.run(run("Morden im Norden")).action == "unresolved"
+
+
+def test_episode_condition_false_when_no_pattern_matches() -> None:
+    rule = FilmRuleConfig(
+        id="zdf-krimi",
+        decision="include",
+        mode="all",
+        conditions=(
+            RuleCondition(field="title", operator="contains", value="SOKO"),
+            RuleCondition(field="episode", operator="equals", value="false"),
+        ),
+    )
+
+    async def run(title: str):
+        config = AppConfig.model_fields["series"].default
+        return await classify_event(
+            event(title), [rule], None, 0.0, config.episode_patterns
+        )
+
+    # ZDF crime series air without an episode counter in the title.
+    assert asyncio.run(run("SOKO Stuttgart")).action == "include"
+    assert asyncio.run(run("SOKO Wismar (12)")).action == "unresolved"
+
+
+def test_generic_crime_rule_matches_genre_header_not_body_text() -> None:
+    rules = [
+        FilmRuleConfig(
+            id="krimi-generic",
+            decision="include",
+            mode="any",
+            conditions=(
+                RuleCondition(field="description", operator="regex", value=r"^Krimi\w*,\s"),
+                RuleCondition(field="title", operator="regex", value=r"\bkrimi|\bkripo|detektiv|tatort"),
+            ),
+        )
+    ]
+
+    async def run(title: str, description: str) -> str:
+        return (await classify_event(event(title, description), rules)).action
+
+    # Genre header in the first description line, unknown series name.
+    assert asyncio.run(run("Ein Fall für zwei", "Krimireihe, Deutschland 2018\nPilot")) == "include"
+    assert asyncio.run(run("Jenseits der Spree", "Krimiserie, Deutschland 2026\nText")) == "include"
+    # The word inside body text must not match.
+    assert asyncio.run(
+        run("Report Mainz", "Themen u.a.:\n* Milliarden an Kriminelle?\n[PDC 20.10.]")
+    ) == "unresolved"
+    assert asyncio.run(
+        run("hallo deutschland", "Magazin, Deutschland 2026\nTrue Crime gehört ebenso dazu")
+    ) == "unresolved"
+    # Crime word in the title still matches without a header.
+    assert asyncio.run(run("Der Usedom-Krimi", "")) == "include"

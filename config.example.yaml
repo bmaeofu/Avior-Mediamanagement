@@ -11,15 +11,111 @@ avior_go:
   timeout_seconds: 10
 
 media:
+  # Only finished transcode roots. Do not add /media/transcoded itself: it also
+  # holds working directories (tobescraped, failed, check, Highrated, Lowrated)
+  # whose files are not finished library copies.
   search_paths:
     - "/media/tv"
-    - "/media/transcoded"
+    - "/media/transcoded/SD"
+    - "/media/transcoded/HD720"
+    - "/media/transcoded/HD1080"
+  # Resolution and audio layout are read from the current-format .log instead of
+  # running ffprobe on every file. Audio classification follows avior-dedup:
+  # only the first audio_start_window_seconds after "Start" decide multichannel
+  # vs stereo, and the last AC3 audio state line in that window wins.
+  log_quality:
+    resolution_pattern: '\b(\d{3,4}x\d{3,4})\b'
+    audio_start_window_seconds: 25
+
+# Episode markers as they appear in EPG titles. Order matters; first match wins.
+# These differ from movie_nfo_lib filename patterns on purpose: file names cannot
+# contain "/", so Avior-Go encodes "episode 2 of 4" as "(2_4)", while the EPG uses
+# "(2/4)" and also carries long-running daily-soap counters such as "(4402)".
+# Referenced from film rules with: field: "episode", operator: "equals", value: "true".
+series:
+  episode_patterns:
+    - name: "sxxexx"          # S01E02 / S01_E01
+      pattern: '(?:^|[\s(\-])[Ss]\d{1,2}[\s_]?[Ee]\d{1,2}(?:[\s)\-_]|$)'
+    - name: "folge-gesamt"    # (2/4) - episode 2 of 4
+      pattern: '\s*\(\s*\d{1,6}\s*/\s*\d{1,6}\s*\)\s*$'
+    - name: "folge"           # (74), (4402) - plain episode counter
+      pattern: '\s*\(\s*\d{1,6}\s*\)\s*$'
+    - name: "staffel-folge"   # Staffel 2, Folge 10
+      pattern: '[Ss]taffel\s*\d+[^)]*[Ff]olge\s*\d+'
+    - name: "nxn"             # 2x07
+      pattern: '\b\d{1,2}x\d{1,2}\b'
+    - name: "folge-textlich"  # Folge 5 / Episode 3 / Kapitel 16
+      pattern: '\b(?:[Ff]olge|[Ee]pisode|[Ee]p\.?|[Kk]apitel)\s+\d+'
 
 # Replace with explicit DVBMS channel IDs. Empty means automatic scheduling is disabled.
 channels: []
 
 # Add explicit include/exclude rules before enabling scheduling.
-film_rules: []
+# Excludes always win, regardless of order.
+#
+# Example: all feature films, plus keyword-driven series and documentaries.
+# Keyword lists follow move_transcoded title_genre_rules, so a series only needs
+# a new keyword instead of a new rule. `episode` is the synthetic field produced
+# by series.episode_patterns.
+film_rules:
+  # All feature and TV films (Media Server content code 16).
+  - id: "spielfilm-genre"
+    decision: "include"
+    mode: "all"
+    enabled: true
+    conditions:
+      - {field: "content_code", operator: "equals", value: "16"}
+
+  # Generic crime detection: the first description line carries a genre header
+  # ("Krimiserie, Deutschland 2023"). This catches series nobody listed by name.
+  - id: "krimi-generic"
+    decision: "include"
+    mode: "any"
+    enabled: true
+    conditions:
+      - {field: "description", operator: "regex", value: '^Krimi\w*,\s'}
+      - {field: "title", operator: "regex", value: '\bkrimi|\bkripo|detektiv|tatort'}
+      - {field: "subtitle", operator: "regex", value: '\bkrimi|\bkripo|detektiv|tatort'}
+
+  # Crime brands whose genre header does not contain the word "Krimi".
+  - id: "krimi-brand"
+    decision: "include"
+    mode: "any"
+    enabled: true
+    conditions:
+      - field: "title"
+        operator: "regex"
+        value: 'soko |polizeiruf|die rosenheim-cops|morden im norden|hubert (?:und|ohne) staller|wapo |watzmann ermittelt|maria wern|nord bei nordwest|ein starkes team|harter brocken|kommissar|rentnercops|mord mit aussicht|heiter bis tödlich|nordisch herb|fuchs und gans|die füchsin|harry wild|der letzte zeuge|miss marple|mord im mittsommer|mord auf shetland|inspector barnaby|inspector morse|sherlock|death in paradise|murdoch mysteries|brokenwood|adam dalgliesh|signora volpe|sister boniface|the bletchley circle|paris police 1900|professor t|copstories|tschugger|oxen|north shore|a good girl|zwischen den zeilen|dan sommerdahl|der tatortreiniger|the rookie|detektiv rockford|wataha|notruf hafenkante|der staatsanwalt|die chefin|letzte spur berlin|großstadtrevier|die straßen von berlin'
+
+  # ZDF crime series that air WITHOUT an episode counter in the title.
+  - id: "serie-krimi-zdf"
+    decision: "include"
+    mode: "all"
+    enabled: true
+    conditions:
+      - {field: "title", operator: "regex", value: 'SOKO \w+|Die Rosenheim-Cops|Notruf Hafenkante'}
+      - {field: "episode", operator: "equals", value: "false"}
+
+  # Documentary series: content codes 112/128, episode name in the subtitle.
+  - id: "doku-keywords"
+    decision: "include"
+    mode: "all"
+    enabled: true
+    conditions:
+      - field: "title"
+        operator: "regex"
+        value: 'terra x|quarks|planet e\.|scobel|leschs kosmos|wissen macht ah|alpha-centauri|total phänomenal|stadt land kunst|360° geo reportage|die nordstory|die nordreportage'
+      - {field: "episode", operator: "equals", value: "false"}
+
+  # Excludes beat every include above.
+  - id: "keine-kinder-und-quiz"
+    decision: "exclude"
+    mode: "any"
+    enabled: true
+    conditions:
+      - field: "title"
+        operator: "regex"
+        value: 'Tigerenten Club|Shaun das Schaf|Die Pfefferkörner|Rote Rosen|Sturm der Liebe|Wer weiß denn sowas|Gefragt - Gejagt|Meister des Alltags|Quizduell-Olymp'
 
 quality:
   duration_tolerance_percent: 20

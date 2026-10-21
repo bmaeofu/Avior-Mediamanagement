@@ -45,9 +45,13 @@ def test_scans_nested_movies_and_uses_sidecar_aliases(tmp_path: Path) -> None:
     assert "Alles gelogen" in result.aliases
     assert result.year == 2024
     assert result.log_status == "current"
+    # Resolution, audio level and duration come from the current-format log, so
+    # ffprobe is not consulted for them. The log records minutes, hence 88m.
     assert result.duration_seconds == 5280.0
     assert result.width == 1280 and result.height == 720
-    assert result.audio_codecs == ("ac3",)
+    assert result.audio_channels == (2,)
+    assert result.audio_codecs == ()
+    assert result.probe_error is None
 
 
 
@@ -197,3 +201,23 @@ def test_nonexistent_search_root_is_reported(tmp_path: Path) -> None:
     assert index.movies == ()
     assert len(index.scan_errors) == 1
     assert index.scanned_roots == ()
+
+
+def test_sidecar_lookup_handles_filename_containing_dots(tmp_path: Path) -> None:
+    from dvbviewer_timer.library import inspect_movie
+
+    root = tmp_path / "media" / "tv"
+    root.mkdir(parents=True)
+    # A dot inside the name must not be mistaken for the extension separator.
+    movie = root / "Reisen mit Kreta.de - Hotels.mkv"
+    movie.write_bytes(b"mkv")
+    (root / "Reisen mit Kreta.de - Hotels.log").write_text(
+        (Path(__file__).parent / "fixtures" / "current_format.log").read_text(encoding="utf-8"),
+        encoding="utf-8",
+    )
+
+    calls: list[Path] = []
+    result = inspect_movie(movie, probe=lambda item: (calls.append(item), probe_stub(item))[1])
+
+    assert result.log_status == "current"
+    assert calls == []

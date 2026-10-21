@@ -11,7 +11,7 @@ import httpx
 
 from movie_metadata.metadata import extract_txt_meta_year_and_countries
 
-from .config import FilmRuleConfig, RuleCondition
+from .config import EpisodePattern, FilmRuleConfig, RuleCondition
 from .domain import Decision, EpgEvent
 from .library import normalize_title
 
@@ -150,17 +150,26 @@ def canonical_movie_key(event: EpgEvent) -> str | None:
     return f"{title_key}:{year}" if year is not None else title_key
 
 
+def episode_marker(title: str, patterns: Sequence[EpisodePattern]) -> str | None:
+    """Return the name of the first configured pattern that marks ``title`` as an episode."""
+    for entry in patterns:
+        if re.search(entry.pattern, title, flags=re.IGNORECASE):
+            return entry.name
+    return None
+
+
 async def classify_event(
     event: EpgEvent,
     rules: Sequence[FilmRuleConfig],
     llm: Classifier | None = None,
     llm_min_confidence: float = 0.8,
+    episode_patterns: Sequence[EpisodePattern] = (),
 ) -> Decision:
     matched: list[tuple[FilmRuleConfig, tuple[str, ...]]] = []
     for rule in rules:
         if not rule.enabled:
             continue
-        matched_fields = _matched_fields(rule, event)
+        matched_fields = _matched_fields(rule, event, episode_patterns)
         if matched_fields:
             matched.append((rule, matched_fields))
 
@@ -227,16 +236,23 @@ async def classify_event(
     )
 
 
-def _matched_fields(rule: FilmRuleConfig, event: EpgEvent) -> tuple[str, ...]:
-    results = [(_condition_matches(condition, event), condition.field) for condition in rule.conditions]
+def _matched_fields(
+    rule: FilmRuleConfig, event: EpgEvent, episode_patterns: Sequence[EpisodePattern]
+) -> tuple[str, ...]:
+    results = [
+        (_condition_matches(condition, event, episode_patterns), condition.field)
+        for condition in rule.conditions
+    ]
     matched = [field for result, field in results if result]
     if rule.mode == "all":
         return tuple(dict.fromkeys(matched)) if len(matched) == len(results) else ()
     return tuple(dict.fromkeys(matched))
 
 
-def _condition_matches(condition: RuleCondition, event: EpgEvent) -> bool:
-    actual = _field_value(event, condition.field)
+def _condition_matches(
+    condition: RuleCondition, event: EpgEvent, episode_patterns: Sequence[EpisodePattern]
+) -> bool:
+    actual = _field_value(event, condition.field, episode_patterns)
     expected = condition.value
     if actual is None:
         return False
@@ -258,7 +274,9 @@ def _condition_matches(condition: RuleCondition, event: EpgEvent) -> bool:
     return False
 
 
-def _field_value(event: EpgEvent, field: str) -> str | None:
+def _field_value(
+    event: EpgEvent, field: str, episode_patterns: Sequence[EpisodePattern] = ()
+) -> str | None:
     if field == "title":
         return event.title
     if field == "subtitle":
@@ -271,6 +289,9 @@ def _field_value(event: EpgEvent, field: str) -> str | None:
         return event.channel_id
     if field == "start":
         return event.start.isoformat()
+    if field == "episode":
+        marker = episode_marker(event.title, episode_patterns)
+        return "true" if marker is not None else "false"
     return None
 
 

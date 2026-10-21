@@ -31,8 +31,14 @@ Compose mounts the user share `/mnt/user/media` at `/media` read-only. It mounts
 - `avior_go.database`: Avior database name, default `Avior`.
 - `avior_go.timeout_seconds`: MongoDB server-selection/connect timeout, default `10`.
 - `channels`: explicit whitelist records with `channel_id`, `epg_id`, and display `name`. The API refreshes names but does not add channels to this list automatically.
+- `series.episode_patterns`: ordered regexes that decide whether an EPG title carries an episode marker. Film rules reach the result through the synthetic field `episode` (`"true"`/`"false"`), so a series include rule needs both the title condition and `episode == true`. The defaults cover `S01E02`, `(2/4)`, `(74)`, `(4402)`, `Staffel 3, Folge 12`, `2x07`, and textual `Folge`/`Episode`/`Kapitel`. They intentionally differ from the `movie_nfo_lib` filename patterns: file names cannot contain `/`, so Avior-Go writes `(2_4)`, while EPG titles use `(2/4)` and long-running daily soaps use five-digit counters. Invalid regexes are rejected at config load.
 - `film_rules`: ordered include/exclude rules over supported EPG fields. The GUI can add rules and conditions; the validated YAML editor exposes all configuration fields.
 - `media.search_paths`: absolute paths under `/media`. An inaccessible or incomplete scan is an error and blocks timer mutations; it is never treated as an empty library.
+- `media.log_quality`: reads resolution and audio layout from the current-format `.log` instead of running ffprobe.
+  - `resolution_pattern`: regex with one capture group, applied to the `PID ... Video` lines.
+  - `audio_start_window_seconds`: only the first N seconds after `Start` decide multichannel vs stereo, and the **last** AC3 audio-state line in that window wins (`AC3 Audio 5.1` → multichannel, `AC3 Audio Stereo` → stereo, `AC3 3/2` → multichannel). This mirrors avior-dedup's `is_multichannel_from_log()` so both tools reach the same verdict for the same file; 629 library recordings were verified identical.
+  - Recording duration comes from `Recorded/Length` at minute precision, sufficient for the configured percentage tolerance.
+  - ffprobe only runs when the log is missing/outdated or a field cannot be read. Verified: zero ffprobe calls on 629 recordings with a current log.
 - `quality.duration_tolerance_percent`: maximum sidecar-runtime difference accepted as identity evidence and maximum recorded-duration shortfall accepted as complete. Resolution-improvement and audio-comparison thresholds are independent; missing metadata remains unknown.
 - `timer.max_open_timers_per_movie`: maximum simultaneous active/future timers for a canonical movie. Candidates are spread across service dates before a second airing on one date is selected.
 - `timer.timezone`: IANA timezone used to interpret DVBMS's local EPG times; initial example is `Europe/Berlin`.

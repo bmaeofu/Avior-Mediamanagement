@@ -13,7 +13,13 @@ from typing import Callable, Sequence
 
 from movie_metadata.metadata import extract_txt_metadata
 
-from .log_metadata import RecordingMetadata, parse_current_log
+from .config import LogQualityConfig
+from .log_metadata import (
+    RecordingMetadata,
+    is_multichannel_log,
+    log_video_resolution,
+    parse_current_log,
+)
 
 _MOVIE_INDEX_FORMAT = 2
 
@@ -164,10 +170,13 @@ def inspect_movie(
     ffprobe: str = "ffprobe",
     timeout_seconds: int = 30,
     probe: Callable[[Path], MediaProbe] | None = None,
+    log_quality: LogQualityConfig | None = None,
 ) -> MovieFile:
-    stem = path.with_suffix("")
-    log_path = stem.with_suffix(".log")
-    nfo_path = stem.with_suffix(".nfo")
+    # path.stem strips only the final extension. with_suffix() would split at the
+    # last dot and mangle names such as "Reisen mit Kreta.de - Hotels".
+    stem = path.parent / path.stem
+    log_path = path.with_name(path.stem + ".log")
+    nfo_path = path.with_name(path.stem + ".nfo")
 
     current_log: RecordingMetadata | None = None
     log_status = "missing"
@@ -203,13 +212,44 @@ def inspect_movie(
     canonical_key = normalize_title(txt_title or nfo_title or path.stem)
     year = txt_year or nfo_year
 
-    probe_fn = probe or (lambda item: probe_file(item, ffprobe, timeout_seconds))
-    try:
-        media_probe = probe_fn(path)
-        probe_error = None
-    except ProbeError as exc:
-        media_probe = MediaProbe(None, None, None, (), ())
-        probe_error = str(exc)
+    # The current-format log already names resolution and audio level, so ffprobe
+    # only runs for fields the log cannot supply. Files without a current log are
+    # forced to a refresh recording before any quality field is consulted.
+    settings = log_quality or LogQualityConfig()
+    width: int | None = None
+    height: int | None = None
+    audio_channels: tuple[int, ...] = ()
+    duration_seconds: float | None = None
+    probe_error: str | None = None
+    if current_log is not None:
+        resolution = log_video_resolution(current_log.video_log_lines, settings.resolution_pattern)
+        if resolution is not None:
+            width, height = resolution
+        # Same verdict as avior-dedup: the recording start window decides, and
+        # multichannel is reported as 6 channels so the existing comparison
+        # against EPG [5.1] tags keeps working.
+        if log_text.strip():
+            audio_channels = (6,) if is_multichannel_log(
+                log_text.splitlines(), settings.audio_start_window_seconds
+            ) else (2,)
+
+    needs_probe = current_log is None or width is None or not audio_channels
+    media_probe = MediaProbe(None, None, None, (), ())
+    if needs_probe:
+        probe_fn = probe or (lambda item: probe_file(item, ffprobe, timeout_seconds))
+        try:
+            media_probe = probe_fn(path)
+        except ProbeError as exc:
+            media_probe = MediaProbe(None, None, None, (), ())
+            probe_error = str(exc)
+        width = width or media_probe.width
+        height = height or media_probe.height
+        audio_channels = audio_channels or media_probe.audio_channels
+        duration_seconds = media_probe.duration_seconds
+    elif current_log.recorded_duration_seconds is not None:
+        # Log carries minute precision; exact seconds are not needed for the
+        # configured percentage tolerance.
+        duration_seconds = float(current_log.recorded_duration_seconds)
     return MovieFile(
         path=path,
         canonical_key=canonical_key,
@@ -217,11 +257,11 @@ def inspect_movie(
         year=year,
         log_status=log_status,
         metadata=current_log,
-        duration_seconds=media_probe.duration_seconds,
-        width=media_probe.width,
-        height=media_probe.height,
-        audio_codecs=media_probe.audio_codecs,
-        audio_channels=media_probe.audio_channels,
+        duration_seconds=duration_seconds,
+        width=width,
+        height=height,
+        audio_codecs=media_probe.audio_codecs if needs_probe else (),
+        audio_channels=audio_channels,
         probe_error=probe_error,
         info_line=info_line,
         txt_duration_minutes=txt_duration_minutes,
@@ -232,6 +272,7 @@ def scan_library(
     roots: Sequence[Path],
     cache: MovieIndexCache,
     probe: Callable[[Path], MediaProbe] | None = None,
+    log_quality: LogQualityConfig | None = None,
 ) -> LibraryIndex:
     movies_by_path: dict[str, MovieFile] = {}
     errors: list[str] = []
@@ -256,7 +297,7 @@ def scan_library(
                     fingerprint = _fingerprint(path)
                     movie = cache.get(path, fingerprint)
                     if movie is None:
-                        movie = inspect_movie(path, probe=probe) if probe else inspect_movie(path)
+                        movie = inspect_movie(path, probe=probe, log_quality=log_quality)
                     if movie.probe_error is None:
                         cache.put(path, fingerprint, movie)
                     if movie.probe_error:
