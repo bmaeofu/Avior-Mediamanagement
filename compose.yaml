@@ -12,7 +12,7 @@ services:
       DVBMS_PASS: ${DVBMS_PASS:-}
       LLM_API_KEY: ${LLM_API_KEY:-}
     ports:
-      - "${DVBVIEWER_TIMER_PORT:-10014}:8080"
+      - "${DVBVIEWER_TIMER_PORT:-10015}:8080"
     volumes:
       - /mnt/user/media:/media:ro
       - /mnt/user/appdata/dvbviewer_timer/config:/config:rw
