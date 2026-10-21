@@ -1,0 +1,264 @@
+# DVBViewer Timer configuration for the live UNRAID installation.
+#
+# This file is a versioned reference of a working deployment, kept so the
+# configuration survives a lost local copy. It is NOT deployed automatically:
+# Compose mounts the directory, it does not create the file. Copy it manually to
+#   \\UMS\appdata\dvbviewer_timer\config\config.yaml
+# (host path /mnt/user/appdata/dvbviewer_timer/config/config.yaml) and keep it
+# owned by PUID:PGID. Use config.example.yaml as the starting point for a new
+# installation; this file carries the channel IDs of one specific setup.
+#
+# Secrets stay in the Komodo stack environment, never in this file.
+
+server:
+  # Media Server as reachable from inside the container.
+  base_url: "http://dvbms:8089"
+  username: null
+
+avior_go:
+  mongo_url: "mongodb://192.168.178.75:27017"
+  database: "Avior"
+  timeout_seconds: 10
+
+media:
+  # Only the active transcode roots. `/media/transcoded` itself is excluded on
+  # purpose: it also contains working directories (tobescraped, failed, check,
+  # Highrated, Lowrated, zerorated) whose files are not finished library copies.
+  search_paths:
+    - "/media/tv"
+    - "/media/transcoded/SD"
+    - "/media/transcoded/HD720"
+    - "/media/transcoded/HD1080"
+  # Resolution and audio layout are read from the current-format .log instead of
+  # running ffprobe on every file. Audio classification follows avior-dedup:
+  # only the first audio_start_window_seconds after "Start" decide multichannel
+  # vs stereo, and the last AC3 audio state line in that window wins.
+  log_quality:
+    resolution_pattern: '\b(\d{3,4}x\d{3,4})\b'
+    audio_start_window_seconds: 25
+
+# Episode markers as they occur in the EPG title of this installation.
+# Deliberately not the filename patterns from movie_nfo_lib: file names cannot
+# contain "/", so Avior-Go encodes "episode 2 of 4" as "(2_4)". EPG titles use
+# "(2/4)" and also carry five-digit daily-soap counters such as "Rote Rosen (4402)".
+# Validated against 922 unique EPG titles: 370 numbered titles detected, no
+# false positives. Order matters; the first match wins.
+series:
+  episode_patterns:
+    - name: "sxxexx"          # S01E02 / S01_E01
+      pattern: '(?:^|[\s(\-])[Ss]\d{1,2}[\s_]?[Ee]\d{1,2}(?:[\s)\-_]|$)'
+    - name: "folge-gesamt"    # (2/4) - episode 2 of 4
+      pattern: '\s*\(\s*\d{1,6}\s*/\s*\d{1,6}\s*\)\s*$'
+    - name: "folge"           # (74), (4402) - plain episode counter
+      pattern: '\s*\(\s*\d{1,6}\s*\)\s*$'
+    - name: "staffel-folge"   # Staffel 2, Folge 10
+      pattern: '[Ss]taffel\s*\d+[^)]*[Ff]olge\s*\d+'
+    - name: "nxn"             # 2x07
+      pattern: '\b\d{1,2}x\d{1,2}\b'
+    - name: "folge-textlich"  # Folge 5 / Episode 3 / Kapitel 16
+      pattern: '\b(?:[Ff]olge|[Ee]pisode|[Ee]p\.?|[Kk]apitel)\s+\d+'
+
+# Explicit HD whitelist read from GET /api/getchannelsxml.html?group=HD.
+# NDR FS HH appears twice in the API (nr 10 and 13, same channel ID); the
+# duplicate is collapsed into one entry, as the design requires.
+channels:
+  - channel_id: "2359890582722193469"
+    epg_id: "562954315180093"
+    name: "Das Erste HD (AC3,deu)"
+  - channel_id: "2359890548429040486"
+    epg_id: "562954314656614"
+    name: "ZDF HD (AC3,deu)"
+  - channel_id: "2359890608498550869"
+    epg_id: "562954315573333"
+    name: "BR Fernsehen Süd HD (AC3,deu)"
+  - channel_id: "2359890544160287630"
+    epg_id: "562954314591118"
+    name: "3sat HD (AC3,deu)"
+  - channel_id: "2359890582722586686"
+    epg_id: "562954315180094"
+    name: "arte HD (deu)"
+  - channel_id: "2359890548442147706"
+    epg_id: "562954314656634"
+    name: "zdf_neo HD (AC3,deu)"
+  - channel_id: "2359890544173394850"
+    epg_id: "562954314591138"
+    name: "ZDFinfo HD (AC3,deu)"
+  - channel_id: "2359890668641855624"
+    epg_id: "562954316490888"
+    name: "ONE HD (AC3,deu)"
+  - channel_id: "2359890668642510985"
+    epg_id: "562954316490889"
+    name: "ARD alpha HD (AC3,deu)"
+  - channel_id: "2359890544166841240"
+    epg_id: "562954314591128"
+    name: "KiKA HD (AC3,deu)"
+  - channel_id: "2359890608499861593"
+    epg_id: "562954315573337"
+    name: "NDR FS HH HD (AC3,deu)"
+  - channel_id: "2359890582723504191"
+    epg_id: "562954315180095"
+    name: "SWR BW HD (AC3,deu)"
+  - channel_id: "2359890763127203955"
+    epg_id: "562954317932659"
+    name: "hr-fernsehen HD (AC3,deu)"
+  - channel_id: "2359890763124582511"
+    epg_id: "562954317932655"
+    name: "rbb Berlin HD (AC3,deu)"
+  - channel_id: "2359890590984466092"
+    epg_id: "562954315329196"
+    name: "WDR HD Köln (AC3,deu)"
+  - channel_id: "2359890763125893232"
+    epg_id: "562954317932656"
+    name: "MDR Sachsen HD (AC3,deu)"
+  - channel_id: "2359890668643166346"
+    epg_id: "562954316490890"
+    name: "SR Fernsehen HD (AC3,deu)"
+  - channel_id: "2359890531170652978"
+    epg_id: "562954314388274"
+    name: "ServusTV HD Deutschland (AC3,ger)"
+  - channel_id: "2359890608502220891"
+    epg_id: "562954315573339"
+    name: "phoenix HD (deu)"
+  - channel_id: "2359890728433439340"
+    epg_id: "562954317419116"
+    name: "ANIXE HD"
+  - channel_id: "2359890668641200263"
+    epg_id: "562954316490887"
+    name: "tagesschau24 HD (AC3,deu)"
+
+# Excludes are evaluated before includes and win regardless of order.
+# Validated against 2530 real EPG events from Das Erste/ZDF/arte (2026-10-20..11-18)
+# with the live image library. With `llm.enabled: false`, unmatched events stay
+# unresolved and produce no timer, so these rules alone decide scheduling.
+film_rules:
+  # Anything the Media Server tags as a feature film (content code 16).
+  - id: "spielfilm-genre"
+    decision: "include"
+    mode: "all"
+    enabled: true
+    conditions:
+      - field: "content_code"
+        operator: "equals"
+        value: "16"
+
+  # Series episodes carry an episode marker recognised by series.episode_patterns.
+  # The marker is per-series, so an "include when episode" rule must name the series.
+  # See the keyword-driven rules below; individual series rules are only needed when
+  # a series must be split out of its keyword group.
+
+  # --- Keyword-driven series, derived from move_transcoded title_genre_rules ---
+  # Keyword lists keep every known series in one place instead of one rule per
+  # name. `mode: all` means "keyword AND episode marker"; Magazin-Sonderausgaben
+  # without a marker are not recorded.
+  # Generic crime detection, independent of any series name.
+  # The ZDF/ARD EPG puts a genre header in the FIRST description line
+  # ("Krimiserie, Deutschland 2023", "Krimikomödie, ...", "Krimireihe, ...").
+  # Matching that header instead of the whole description avoids false hits from
+  # body text such as "* Milliarden an Kriminelle?" (Report Mainz) or
+  # "True Crime gehört ebenso zu ..." (hallo deutschland).
+  - id: "krimi-generic"
+    decision: "include"
+    mode: "any"
+    enabled: true
+    conditions:
+      - field: "description"
+        operator: "regex"
+        value: '^Krimi\w*,\s'
+      - field: "title"
+        operator: "regex"
+        value: '\bkrimi|\bkripo|detektiv|tatort'
+      - field: "subtitle"
+        operator: "regex"
+        value: '\bkrimi|\bkripo|detektiv|tatort'
+
+  # Additional crime brand names whose genre header does not use the word "Krimi".
+  - id: "krimi-brand"
+    decision: "include"
+    mode: "any"
+    enabled: true
+    conditions:
+      - field: "title"
+        operator: "regex"
+        value: 'soko |polizeiruf|die rosenheim-cops|morden im norden|hubert (?:und|ohne) staller|wapo |watzmann ermittelt|maria wern|nord bei nordwest|ein starkes team|harter brocken|kommissar|rentnercops|mord mit aussicht|heiter bis tödlich|nordisch herb|fuchs und gans|die füchsin|harry wild|der letzte zeuge|miss marple|mord im mittsommer|mord auf shetland|inspector barnaby|inspector morse|sherlock|death in paradise|murdoch mysteries|brokenwood|adam dalgliesh|signora volpe|sister boniface|the bletchley circle|paris police 1900|professor t|copstories|tschugger|oxen|north shore|a good girl|zwischen den zeilen|dan sommerdahl|der tatortreiniger|the rookie|detektiv rockford|wataha|notruf hafenkante|der staatsanwalt|die chefin|letzte spur berlin|großstadtrevier|die straßen von berlin'
+
+  - id: "serie-ard-keywords"
+    decision: "include"
+    mode: "all"
+    enabled: true
+    conditions:
+      - field: "title"
+        operator: "regex"
+        value: 'die bergretter|der bergdoktor|doktor ballouz|die eifelpraxis|frühling|der winzerkönig|weissensee|diese drombuschs|die kanzlei|marie fängt feuer|kreuzfahrt ins glück|charité|das traumschiff|das traumhotel|bettys diagnose|praxis mit meerblick|in aller freundschaft|tierärztin dr\. mertens|dr\. nice|inga lindström|der tatortreiniger|grantchester|die heiland'
+      - field: "episode"
+        operator: "equals"
+        value: "true"
+
+  # Public-broadcaster documentary series (Terra X, Quarks, planet e. …).
+  # These carry content codes 112/128 and never an episode counter in the title;
+  # the individual episode name lives in the subtitle. Requiring `episode == false`
+  # keeps anthology specials (e.g. "Terra X: 40 Jahre") out.
+  - id: "doku-keywords"
+    decision: "include"
+    mode: "all"
+    enabled: true
+    conditions:
+      - field: "title"
+        operator: "regex"
+        value: 'terra x|quarks|planet e\.|scobel|leschs kosmos|wissen macht ah|alpha-centauri|total phänomenal|gut zu wissen|42 - die antwort|stadt land kunst|360° geo reportage|die nordstory|die nordreportage|die grossen rätsel|die grossen mythen|mysterien des altertums|ancient apocalypse|criminal planet|im visier|täterjagd|aufgedeckt|rätselhafte phänomene'
+      - field: "episode"
+        operator: "equals"
+        value: "false"
+
+  # Children's and quiz programming that content code 16 does not separate.
+  - id: "keine-kinder-und-quiz"
+    decision: "exclude"
+    mode: "any"
+    enabled: true
+    conditions:
+      - field: "title"
+        operator: "regex"
+        value: 'Tigerenten Club|Shaun das Schaf|Arthur und die Freunde|Nils Holgersson|Die Pfefferkörner|Elefant, Tiger|Seelöwe|Tiere bis unters Dach|Nina und die wilden Tiere|Panda, Gorilla|Tierdetektive'
+      - field: "title"
+        operator: "regex"
+        value: 'Wer weiß denn sowas|Gefragt - Gejagt|Meister des Alltags|Quizduell-Olymp|Rote Rosen|Sturm der Liebe|hallo deutschland|Report Mainz'
+      - field: "title"
+        operator: "contains"
+        value: "Trickfilm"
+
+  # Genres Avior-Go already excludes from quality processing; recording them is wasted space.
+  - id: "keine-ausgeschlossenen-genres"
+    decision: "exclude"
+    mode: "any"
+    enabled: true
+    conditions:
+      - field: "subtitle"
+        operator: "contains"
+        value: "Dokumentarischer"
+
+quality:
+  # Sidecar runtime must agree within 20% for identity; same tolerance for completeness.
+  duration_tolerance_percent: 20
+  resolution_min_improvement_percent: 20
+  audio_accuracy: "medium"
+
+timer:
+  max_open_timers_per_movie: 2
+  pre_minutes: 2
+  post_minutes: 2
+  # "Auto" follows the DVBMS default recording folder; adjust to your AVIOR-Go path.
+  recording_folder: "Auto"
+  # 2 = TS (uncompressed, AVIOR-Go transcodes afterwards).
+  recording_format: 2
+  priority: 50
+  # Must match the DVBMS post-processing profile name; set null to disable.
+  after_process: "avior_transcode"
+  reconciliation_interval_seconds: 300
+  timezone: "Europe/Berlin"
+
+# Disabled: with no enabled rules that match, events stay unresolved instead of
+# being guessed. Enable only after configuring base_url, model and LLM_API_KEY.
+llm:
+  enabled: false
+  base_url: null
+  model: null
+  minimum_confidence: null
