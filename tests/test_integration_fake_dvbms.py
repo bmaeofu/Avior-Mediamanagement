@@ -12,7 +12,7 @@ from fastapi.responses import Response
 
 from dvbviewer_timer.app import TimerApplication
 from dvbviewer_timer.dvbms import DvbmsClient
-from dvbviewer_timer.library import MediaProbe, scan_library
+from dvbviewer_timer.library import scan_library
 
 
 class FakeDvbmsServer:
@@ -175,7 +175,7 @@ def _write_config(path: Path) -> None:
     path.write_text(yaml.safe_dump(payload, allow_unicode=True), encoding="utf-8")
 
 
-def test_fake_dvbms_reconciles_error_copy_and_edits_changed_managed_event(tmp_path: Path) -> None:
+def test_existing_recording_name_suppresses_timer_and_leaves_manual_timer_alone(tmp_path: Path) -> None:
     now = datetime.now().replace(tzinfo=None)
     first_day = now.date() + timedelta(days=2)
     first_start = datetime.combine(first_day, time(20, 15))
@@ -209,9 +209,8 @@ def test_fake_dvbms_reconciles_error_copy_and_edits_changed_managed_event(tmp_pa
         encoding="utf-8",
     )
 
-    def scan_temp_media(_roots, **kwargs):
-        probe = lambda _path: MediaProbe(5400, 1280, 720, ("ac3",), (2,))
-        return scan_library([media_root], probe=probe, **kwargs)
+    def scan_temp_media(_roots, **_kwargs):
+        return scan_library([media_root])
 
     config_path = tmp_path / "config.yaml"
     _write_config(config_path)
@@ -236,23 +235,19 @@ def test_fake_dvbms_reconciles_error_copy_and_edits_changed_managed_event(tmp_pa
     first_report, first_timers, second_report = asyncio.run(reconcile_twice())
 
     assert first_report["status"] == "ok"
-    assert first_report["timers_added"] == 1
-    assert len(first_timers) == 2
-    assert sum(timer["source"] == "Manual" for timer in first_timers) == 1
+    # The library index is name-only: an existing recording suppresses the timer
+    # regardless of what its log says about recording errors.
+    assert first_report["timers_added"] == 0
+    assert len(first_timers) == 1
     assert first_report["epg_events_seen"] == 3
+    # A changed EPG identity does not create a new timer for a name that the
+    # library already holds, and the manual timer is never touched.
     assert second_report["status"] == "ok"
     assert second_report["timers_added"] == 0
-    assert second_report["timers_edited"] == 1
-    assert fake.add_calls == 1
-    assert fake.edit_calls == 1
+    assert second_report["timers_edited"] == 0
+    assert fake.add_calls == 0
+    assert fake.edit_calls == 0
     assert fake.delete_calls == 0
-    assert len(fake.timers) == 2
-    assert len({timer["start"].date() for timer in fake.timers}) == 2
     assert next(timer for timer in fake.timers if timer["source"] == "Manual") == manual
-    updated = next(timer for timer in fake.timers if timer["source"] == "Application")
-    assert updated["event_id"] == "app-event-new"
-    assert updated["pdc"] == "app-pdc-new"
-    assert updated["start"] == second_start + timedelta(minutes=45)
-    history = service.registry.load_recent_operations()
-    assert {entry.action for entry in history} == {"add", "edit"}
-    assert all(entry.status == "committed" for entry in history)
+    # Nothing was written, so the journal stays empty.
+    assert service.registry.load_recent_operations() == []

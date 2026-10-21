@@ -1,40 +1,12 @@
 from __future__ import annotations
 
-import json
 import os
 import re
-import sqlite3
-import subprocess
-import unicodedata
-import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Callable, Sequence
+from typing import Sequence
 
-from movie_metadata.metadata import extract_txt_metadata
-
-from .config import LogQualityConfig
-from .log_metadata import (
-    RecordingMetadata,
-    is_multichannel_log,
-    log_video_resolution,
-    parse_current_log,
-)
-
-_MOVIE_INDEX_FORMAT = 2
-
-
-class ProbeError(RuntimeError):
-    """ffprobe failed or returned unusable media metadata."""
-
-
-@dataclass(frozen=True)
-class MediaProbe:
-    duration_seconds: float | None
-    width: int | None
-    height: int | None
-    audio_codecs: tuple[str, ...]
-    audio_channels: tuple[int, ...]
+from .log_metadata import RecordingMetadata
 
 
 @dataclass(frozen=True)
@@ -70,180 +42,54 @@ def normalize_title(value: str) -> str:
     return "".join(character for character in value.casefold() if character.isalnum())
 
 
-def probe_file(path: Path, ffprobe: str = "ffprobe", timeout_seconds: int = 30) -> MediaProbe:
-    command = [
-        ffprobe,
-        "-v",
-        "error",
-        "-show_entries",
-        "format=duration:stream=codec_type,codec_name,width,height,channels",
-        "-of",
-        "json",
-        str(path),
-    ]
-    try:
-        result = subprocess.run(
-            command,
-            check=True,
-            capture_output=True,
-            text=True,
-            timeout=timeout_seconds,
-        )
-        payload = json.loads(result.stdout)
-    except (OSError, subprocess.SubprocessError, json.JSONDecodeError) as exc:
-        raise ProbeError(f"ffprobe failed for {path}: {exc}") from exc
-
-    raw_duration = payload.get("format", {}).get("duration")
-    try:
-        duration = float(raw_duration) if raw_duration is not None else None
-    except (TypeError, ValueError):
-        duration = None
-
-    video_streams = [
-        stream for stream in payload.get("streams", []) if stream.get("codec_type") == "video"
-    ]
-    # Use the largest video stream when a container has multiple video tracks.
-    video = max(
-        video_streams,
-        key=lambda stream: int(stream.get("width") or 0) * int(stream.get("height") or 0),
-        default={},
-    )
-    audio_streams = [
-        stream for stream in payload.get("streams", []) if stream.get("codec_type") == "audio"
-    ]
-    codecs = tuple(dict.fromkeys(str(stream["codec_name"]) for stream in audio_streams if stream.get("codec_name")))
-    channels = tuple(int(stream["channels"]) for stream in audio_streams if stream.get("channels") is not None)
-    return MediaProbe(
-        duration_seconds=duration,
-        width=int(video["width"]) if video.get("width") is not None else None,
-        height=int(video["height"]) if video.get("height") is not None else None,
-        audio_codecs=codecs,
-        audio_channels=channels,
-    )
+_EPISODE_SUFFIX_RE = re.compile(r"\s*\(\s*\d{1,6}\s*(?:/\s*\d{1,6}\s*)?\)\s*$")
+_YEAR_SUFFIX_RE = re.compile(r"\s*\((?:19|20)\d{2}\)\s*$")
 
 
-def _read_sidecar_text(path: Path) -> str:
-    """Read a DVBMS sidecar.
+def name_keys(stem: str) -> tuple[str, ...]:
+    """Match keys for one recording file name.
 
-    DVBMS writes logs in the Windows ANSI code page (cp1252) on some systems and
-    in UTF-8 on others. Decoding strictly as UTF-8 aborted the whole library scan
-    on a single umlaut, so fall back to cp1252 instead of failing.
+    Avior-Go writes the episode marker differently per recording ("(74)",
+    "(2/4)", "(31_52)"), and the EPG may omit it entirely. The key set covers
+    the full name, the name without the episode marker and the name without a
+    trailing release year, so both sides of the comparison agree.
     """
-    raw = path.read_bytes()
-    try:
-        return raw.decode("utf-8-sig")
-    except UnicodeDecodeError:
-        return raw.decode("cp1252", errors="replace")
+    keys = [normalize_title(stem)]
+    stripped = _EPISODE_SUFFIX_RE.sub("", stem)
+    if stripped != stem:
+        keys.append(normalize_title(stripped))
+    yearless = _YEAR_SUFFIX_RE.sub("", stem)
+    if yearless != stem:
+        keys.append(normalize_title(yearless))
+    return tuple(dict.fromkeys(key for key in keys if key))
 
 
-def inspect_movie(
-    path: Path,
-    ffprobe: str = "ffprobe",
-    timeout_seconds: int = 30,
-    probe: Callable[[Path], MediaProbe] | None = None,
-    log_quality: LogQualityConfig | None = None,
-) -> MovieFile:
-    # path.stem strips only the final extension. with_suffix() would split at the
-    # last dot and mangle names such as "Reisen mit Kreta.de - Hotels".
-    stem = path.parent / path.stem
-    log_path = path.with_name(path.stem + ".log")
-    nfo_path = path.with_name(path.stem + ".nfo")
+def index_entry(path: Path) -> MovieFile:
+    """Library entry from the file name alone.
 
-    current_log: RecordingMetadata | None = None
-    log_status = "missing"
-    try:
-        log_text = _read_sidecar_text(log_path)
-    except FileNotFoundError:
-        log_text = ""
-    except OSError:
-        log_text = ""
-        log_status = "outdated"
-    else:
-        current_log = parse_current_log(log_text)
-        log_status = "current" if current_log is not None else "outdated"
-
-    extracted = extract_txt_metadata(str(stem)) or {}
-    raw_title = extracted.get("title")
-    txt_title = raw_title.strip() if isinstance(raw_title, str) else ""
-    raw_info_line = extracted.get("info_line") or extracted.get("description_meta_line")
-    info_line = raw_info_line.strip() if isinstance(raw_info_line, str) and raw_info_line.strip() else None
-    txt_year = _metadata_int(extracted.get("year"))
-    txt_duration_minutes = _metadata_int(extracted.get("duration"))
-    nfo_title, nfo_original_title, nfo_year = _read_nfo_metadata(nfo_path)
-    names = [path.stem]
-    yearless_name = re.sub(r"\s+\(((?:19|20)\d{2})\)(?=\s+-\s+)", "", path.stem, count=1)
-    if yearless_name != path.stem:
-        names.append(yearless_name)
-    names.extend([txt_title, nfo_title, nfo_original_title])
-    if txt_title and info_line:
-        names.append(f"{txt_title} - {info_line}")
-    if current_log is not None:
-        names.append(current_log.timer_name)
-    aliases = tuple(dict.fromkeys(name.strip() for name in names if name and name.strip()))
-    canonical_key = normalize_title(txt_title or nfo_title or path.stem)
-    year = txt_year or nfo_year
-
-    # The current-format log already names resolution and audio level, so ffprobe
-    # only runs for fields the log cannot supply. Files without a current log are
-    # forced to a refresh recording before any quality field is consulted.
-    settings = log_quality or LogQualityConfig()
-    width: int | None = None
-    height: int | None = None
-    audio_channels: tuple[int, ...] = ()
-    duration_seconds: float | None = None
-    probe_error: str | None = None
-    if current_log is not None:
-        resolution = log_video_resolution(current_log.video_log_lines, settings.resolution_pattern)
-        if resolution is not None:
-            width, height = resolution
-        # Same verdict as avior-dedup: the recording start window decides, and
-        # multichannel is reported as 6 channels so the existing comparison
-        # against EPG [5.1] tags keeps working.
-        if log_text.strip():
-            audio_channels = (6,) if is_multichannel_log(
-                log_text.splitlines(), settings.audio_start_window_seconds
-            ) else (2,)
-
-    needs_probe = current_log is None or width is None or not audio_channels
-    media_probe = MediaProbe(None, None, None, (), ())
-    if needs_probe:
-        probe_fn = probe or (lambda item: probe_file(item, ffprobe, timeout_seconds))
-        try:
-            media_probe = probe_fn(path)
-        except ProbeError as exc:
-            media_probe = MediaProbe(None, None, None, (), ())
-            probe_error = str(exc)
-        width = width or media_probe.width
-        height = height or media_probe.height
-        audio_channels = audio_channels or media_probe.audio_channels
-        duration_seconds = media_probe.duration_seconds
-    elif current_log.recorded_duration_seconds is not None:
-        # Log carries minute precision; exact seconds are not needed for the
-        # configured percentage tolerance.
-        duration_seconds = float(current_log.recorded_duration_seconds)
+    The library walk only reads names: no sidecar is opened and no ffprobe call
+    is made. Quality facts are not needed to decide whether a recording with
+    this name already exists, and reading them for 66,000 files dominated the
+    scan on the shfs mount.
+    """
+    keys = name_keys(path.stem)
+    year_match = _YEAR_SUFFIX_RE.search(path.stem)
     return MovieFile(
         path=path,
-        canonical_key=canonical_key,
-        aliases=aliases,
-        year=year,
-        log_status=log_status,
-        metadata=current_log,
-        duration_seconds=duration_seconds,
-        width=width,
-        height=height,
-        audio_codecs=media_probe.audio_codecs if needs_probe else (),
-        audio_channels=audio_channels,
-        probe_error=probe_error,
-        info_line=info_line,
-        txt_duration_minutes=txt_duration_minutes,
+        canonical_key=keys[0],
+        aliases=keys[1:],
+        year=int(year_match.group(0).strip(" ()")) if year_match else None,
+        log_status="unknown",
+        metadata=None,
+        duration_seconds=None,
+        width=None,
+        height=None,
+        audio_codecs=(),
+        audio_channels=(),
     )
 
 
-def scan_library(
-    roots: Sequence[Path],
-    probe: Callable[[Path], MediaProbe] | None = None,
-    log_quality: LogQualityConfig | None = None,
-) -> LibraryIndex:
+def scan_library(roots: Sequence[Path]) -> LibraryIndex:
     movies_by_path: dict[str, MovieFile] = {}
     errors: list[str] = []
     scanned_roots: list[str] = []
@@ -264,12 +110,9 @@ def scan_library(
                 if path.suffix.casefold() != ".mkv":
                     continue
                 try:
-                    movie = inspect_movie(path, probe=probe, log_quality=log_quality)
-                    if movie.probe_error:
-                        errors.append(movie.probe_error)
-                    movies_by_path[str(path)] = movie
+                    movies_by_path[str(path)] = index_entry(path)
                 except Exception as exc:  # noqa: BLE001 - one bad file must not abort the scan
-                    errors.append(f"could not inspect {path}: {type(exc).__name__}: {exc}")
+                    errors.append(f"could not index {path}: {type(exc).__name__}: {exc}")
         if not root_walk_errors:
             scanned_roots.append(str(root))
 
@@ -295,36 +138,3 @@ def scan_library(
         scanned_roots=tuple(scanned_roots),
         by_name_key=by_name,
     )
-
-
-def _read_nfo_metadata(path: Path) -> tuple[str, str, int | None]:
-    try:
-        root = ET.parse(path).getroot()
-    except (OSError, ET.ParseError):
-        return "", "", None
-    title = _xml_text(root, "title")
-    original_title = _xml_text(root, "originaltitle")
-    year_text = _xml_text(root, "year")
-    try:
-        year = int(year_text) if year_text else None
-    except ValueError:
-        year = None
-    return title, original_title, year
-
-
-def _xml_text(root: ET.Element, name: str) -> str:
-    node = root.find(name)
-    return node.text.strip() if node is not None and node.text else ""
-
-
-def _metadata_int(value: object) -> int | None:
-    if isinstance(value, bool):
-        return None
-    if isinstance(value, int):
-        return value
-    if isinstance(value, str):
-        try:
-            return int(value.strip())
-        except ValueError:
-            return None
-    return None

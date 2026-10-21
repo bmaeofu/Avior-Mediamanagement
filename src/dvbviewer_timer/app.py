@@ -201,10 +201,7 @@ class TimerApplication:
                     epg_events.extend(await self.client.get_epg(channel))
 
                 roots = [Path(path) for path in config.media.search_paths]
-                library = await asyncio.to_thread(
-                    self.library_scanner, roots,
-                    log_quality=config.media.log_quality,
-                )
+                library = await asyncio.to_thread(self.library_scanner, roots)
                 self.last_scan_errors = library.scan_errors
                 self.last_scanned_roots = tuple(Path(root).as_posix() for root in library.scanned_roots)
                 if library.scan_errors:
