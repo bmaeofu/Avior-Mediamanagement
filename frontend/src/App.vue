@@ -371,6 +371,11 @@ onBeforeUnmount(() => {
                 </div>
                 <v-alert v-for="conflict in status?.reconciliation_conflicts ?? []" :key="conflict" class="root-error" type="warning" variant="tonal" density="compact">{{ conflict }}</v-alert>
                 <p v-if="!status?.reconciliation_conflicts.length && !status?.last_error" class="muted small-note">Managed timers are reconciled against current EPG and library data.</p>
+                <div v-if="status?.phase_timings && Object.keys(status.phase_timings).length" class="phase-timings">
+                  <span v-for="(seconds, phase) in status.phase_timings" :key="phase" class="phase-item">
+                    {{ phase }} {{ seconds.toFixed(1) }}s
+                  </span>
+                </div>
               </v-card>
             </div>
           </v-window-item>
@@ -659,6 +664,8 @@ h3 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -.015em; }
 .root-pending { background: #a9b8b0; }
 .root-path { flex: 1; font-size: 13px; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; overflow-wrap: anywhere; }
 .root-state { font-size: 11px; color: #6b7d73; white-space: nowrap; }
+.phase-timings { display: flex; flex-wrap: wrap; gap: 6px 14px; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--border, #e3e9e4); }
+.phase-item { font-size: 11px; color: #6b7d73; font-variant-numeric: tabular-nums; }
 .root-error { margin-top: 10px; }
 .run-counts { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin: 6px 0 16px; }
 .run-counts div { display: grid; gap: 3px; padding: 12px 9px; border-radius: 12px; background: #f4f7f4; }

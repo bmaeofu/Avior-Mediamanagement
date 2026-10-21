@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import os
 import tempfile
+import time
 from contextlib import asynccontextmanager
 from datetime import datetime
 from pathlib import Path
@@ -70,6 +71,9 @@ class TimerApplication:
         self.last_root_counts: dict[str, int] = {}
         self.last_library_count: int = 0
         self.last_library_scanned_at: datetime | None = None
+        # Wall-clock seconds per reconciliation stage, so a slow run points at the
+        # stage that took the time instead of requiring a profiler.
+        self.last_phase_timings: dict[str, float] = {}
         self._closed = False
 
     @staticmethod
@@ -190,6 +194,9 @@ class TimerApplication:
                     raise
                 self.avior_go_status = "connected"
 
+                timings: dict[str, float] = {}
+
+                started = time.perf_counter()
                 live_channels = await self.client.get_channels("HD")
                 channel_by_id = {channel.channel_id: channel for channel in live_channels}
                 missing = [channel.channel_id for channel in config.channels if channel.channel_id not in channel_by_id]
@@ -197,12 +204,18 @@ class TimerApplication:
                     raise DvbmsError(f"configured HD channels are unavailable: {', '.join(missing)}")
                 channels = [channel_by_id[channel.channel_id] for channel in config.channels]
 
+                timings["channels"] = time.perf_counter() - started
+
+                started = time.perf_counter()
                 epg_events: list[EpgEvent] = []
                 for channel in channels:
                     epg_events.extend(await self.client.get_epg(channel))
+                timings["epg"] = time.perf_counter() - started
 
+                started = time.perf_counter()
                 roots = [Path(path) for path in config.media.search_paths]
                 library = self.library_scanner(roots)
+                timings["scan"] = time.perf_counter() - started
                 self.last_scan_errors = library.scan_errors
                 self.last_scanned_roots = tuple(Path(root).as_posix() for root in library.scanned_roots)
                 self.last_root_counts = {
@@ -213,6 +226,7 @@ class TimerApplication:
                 if library.scan_errors:
                     raise RuntimeError("library scan incomplete: " + "; ".join(library.scan_errors))
 
+                started = time.perf_counter()
                 decisions = []
                 for event in epg_events:
                     decisions.append(
@@ -224,10 +238,15 @@ class TimerApplication:
                             config.series.episode_patterns,
                         )
                     )
+                timings["classify"] = time.perf_counter() - started
                 self.last_decisions = decisions
 
+                started = time.perf_counter()
                 timers = await self.client.get_timers()
+                timings["timers"] = time.perf_counter() - started
                 managed_ids = self.registry.managed_timer_ids_for(timers)
+
+                started = time.perf_counter()
                 desired = plan_movie_timers(
                     decisions,
                     library,
@@ -240,6 +259,9 @@ class TimerApplication:
                     name_excludes=name_excludes,
                     subtitle_excludes=subtitle_excludes,
                 )
+                timings["plan"] = time.perf_counter() - started
+                self.last_phase_timings = timings
+
                 intent_by_event = {
                     id(intent.event): intent
                     for intent in desired.intents
@@ -299,6 +321,7 @@ class TimerApplication:
             "root_counts": self.last_root_counts,
             "library_movies": self.last_library_count,
             "library_scanned_at": self.last_library_scanned_at,
+            "phase_timings": self.last_phase_timings,
             "epg_events_seen": len(self.last_decisions),
             "timers_added": self.last_report.added,
             "timers_edited": self.last_report.edited,
