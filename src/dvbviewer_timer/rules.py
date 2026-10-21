@@ -4,6 +4,7 @@ import json
 import math
 import re
 from dataclasses import dataclass
+from functools import lru_cache
 from datetime import datetime
 from typing import Protocol, Sequence
 
@@ -125,11 +126,22 @@ class OpenAICompatibleClassifier:
 
 
 def event_info_line_and_year(event: EpgEvent) -> tuple[str | None, int | None]:
+    return _info_line_and_year(event.subtitle, event.description)
+
+
+@lru_cache(maxsize=16384)
+def _info_line_and_year(subtitle: str, description: str) -> tuple[str | None, int | None]:
+    """Parse the Info line and release year, memoised per distinct input.
+
+    An EPG pass covers ~18,000 events but only a few thousand distinct Info
+    lines, because an episode repeats across its airings. Parsing is pure and
+    the arguments are immutable, so the cache is safe and makes the pass cheap.
+    """
     lines = []
-    if event.subtitle.strip():
-        lines.append(f"Info={event.subtitle.strip()}")
-    if event.description.strip():
-        lines.append(f"Description={event.description.strip()}")
+    if subtitle.strip():
+        lines.append(f"Info={subtitle.strip()}")
+    if description.strip():
+        lines.append(f"Description={description.strip()}")
     year_value, _countries, _country_keys, info_line, description_meta = (
         extract_txt_meta_year_and_countries(lines, strict=True, unmatched_container=None)
     )

@@ -29,6 +29,7 @@ from .rules import Classifier, OpenAICompatibleClassifier, classify_event
 
 
 LibraryScanner = Callable[..., LibraryIndex]
+DECISION_BATCH = 250
 
 
 class ConfigUpdate(BaseModel):
@@ -216,16 +217,20 @@ class TimerApplication:
                     raise RuntimeError("library scan incomplete: " + "; ".join(library.scan_errors))
 
                 decisions = []
-                for event in epg_events:
-                    decisions.append(
-                        await classify_event(
-                            event,
-                            config.film_rules,
-                            self.llm,
-                            config.llm.minimum_confidence or 0.0,
-                            config.series.episode_patterns,
+                # Classification is CPU work in the loop. Yield between batches so
+                # /api/status keeps answering during a full EPG pass.
+                for start in range(0, len(epg_events), DECISION_BATCH):
+                    for event in epg_events[start : start + DECISION_BATCH]:
+                        decisions.append(
+                            await classify_event(
+                                event,
+                                config.film_rules,
+                                self.llm,
+                                config.llm.minimum_confidence or 0.0,
+                                config.series.episode_patterns,
+                            )
                         )
-                    )
+                    await asyncio.sleep(0)
                 self.last_decisions = decisions
 
                 timers = await self.client.get_timers()
