@@ -7,6 +7,9 @@ export interface StatusResponse {
   last_error: string | null;
   scan_errors: string[];
   scanned_roots: string[];
+  root_counts: Record<string, number>;
+  library_movies: number;
+  library_scanned_at: string | null;
   epg_events_seen: number;
   timers_added: number;
   timers_edited: number;

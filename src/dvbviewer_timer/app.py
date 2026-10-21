@@ -67,6 +67,9 @@ class TimerApplication:
         self.last_decisions = []
         self.last_scan_errors: tuple[str, ...] = ()
         self.last_scanned_roots: tuple[str, ...] = ()
+        self.last_root_counts: dict[str, int] = {}
+        self.last_library_count: int = 0
+        self.last_library_scanned_at: datetime | None = None
         self._closed = False
 
     @staticmethod
@@ -204,6 +207,11 @@ class TimerApplication:
                 library = await asyncio.to_thread(self.library_scanner, roots)
                 self.last_scan_errors = library.scan_errors
                 self.last_scanned_roots = tuple(Path(root).as_posix() for root in library.scanned_roots)
+                self.last_root_counts = {
+                    Path(root).as_posix(): count for root, count in library.root_counts.items()
+                }
+                self.last_library_count = len(library.movies)
+                self.last_library_scanned_at = library.scanned_at
                 if library.scan_errors:
                     raise RuntimeError("library scan incomplete: " + "; ".join(library.scan_errors))
 
@@ -290,6 +298,9 @@ class TimerApplication:
             "last_error": self.last_error,
             "scan_errors": self.last_scan_errors,
             "scanned_roots": self.last_scanned_roots,
+            "root_counts": self.last_root_counts,
+            "library_movies": self.last_library_count,
+            "library_scanned_at": self.last_library_scanned_at,
             "epg_events_seen": len(self.last_decisions),
             "timers_added": self.last_report.added,
             "timers_edited": self.last_report.edited,

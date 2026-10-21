@@ -74,3 +74,17 @@ def test_nonexistent_search_root_is_reported(tmp_path: Path) -> None:
     assert index.movies == ()
     assert any("not accessible" in error for error in index.scan_errors)
     assert index.scanned_roots == ()
+
+
+def test_scan_reports_a_count_per_root(tmp_path: Path) -> None:
+    first = tmp_path / "media" / "tv"
+    second = tmp_path / "media" / "transcoded" / "SD"
+    make_recording(first, "Eins")
+    make_recording(first, "Zwei")
+    make_recording(second, "Drei")
+
+    index = scan_library([first, second])
+
+    assert index.root_counts == {str(first): 2, str(second): 1}
+    assert len(index.movies) == 3
+    assert index.scanned_at is not None

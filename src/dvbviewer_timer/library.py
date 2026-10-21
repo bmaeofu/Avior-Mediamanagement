@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 import re
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
 from typing import Sequence
 
@@ -33,6 +34,9 @@ class LibraryIndex:
     by_canonical_key: dict[str, tuple[MovieFile, ...]]
     scan_errors: tuple[str, ...]
     scanned_roots: tuple[str, ...] = ()
+    # Recording count per root, so the GUI can show where a scan is stuck.
+    root_counts: dict[str, int] = field(default_factory=dict)
+    scanned_at: datetime | None = None
     # Every normalised name key (canonical key and aliases) mapped to the entries
     # that answer to it. Built once so a lookup does not scan the whole library.
     by_name_key: dict[str, tuple[MovieFile, ...]] = field(default_factory=dict)
@@ -93,6 +97,7 @@ def scan_library(roots: Sequence[Path]) -> LibraryIndex:
     movies_by_path: dict[str, MovieFile] = {}
     errors: list[str] = []
     scanned_roots: list[str] = []
+    root_counts: dict[str, int] = {}
     for root in roots:
         if not root.is_dir():
             errors.append(f"library root is not accessible: {root}")
@@ -103,6 +108,7 @@ def scan_library(roots: Sequence[Path]) -> LibraryIndex:
             errors.append(message)
             root_walk_errors.append(message)
 
+        before = len(movies_by_path)
         for directory, dirnames, filenames in os.walk(root, onerror=record_walk_error):
             dirnames.sort(key=str.casefold)
             for filename in filenames:
@@ -115,6 +121,7 @@ def scan_library(roots: Sequence[Path]) -> LibraryIndex:
                     errors.append(f"could not index {path}: {type(exc).__name__}: {exc}")
         if not root_walk_errors:
             scanned_roots.append(str(root))
+            root_counts[str(root)] = len(movies_by_path) - before
 
     movies = tuple(movies_by_path.values())
     grouped: dict[str, list[MovieFile]] = {}
@@ -136,5 +143,7 @@ def scan_library(roots: Sequence[Path]) -> LibraryIndex:
         by_canonical_key=by_key,
         scan_errors=tuple(errors),
         scanned_roots=tuple(scanned_roots),
+        root_counts=root_counts,
+        scanned_at=datetime.now().astimezone(),
         by_name_key=by_name,
     )

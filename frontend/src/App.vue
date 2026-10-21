@@ -339,14 +339,19 @@ onBeforeUnmount(() => {
                 <div class="card-heading">
                   <div><p class="eyebrow">LIBRARY</p><h3>Configured movie roots</h3></div>
                   <v-chip size="small" :color="status?.scan_errors.length ? 'warning' : 'success'" variant="tonal">
-                    {{ status?.scan_errors.length ? "Needs attention" : status?.last_run_at ? "Scan complete" : "Waiting for scan" }}
+                    {{ status?.scan_errors.length ? "Needs attention" : status?.library_scanned_at ? `${(status?.library_movies ?? 0).toLocaleString("de-DE")} recordings` : "Waiting for scan" }}
                   </v-chip>
                 </div>
                 <div v-if="config?.media.search_paths.length" class="root-list">
                   <div v-for="root in config.media.search_paths" :key="root" class="root-row">
                     <span class="root-indicator" :class="scannedRootSet.has(root) ? 'root-ok' : 'root-pending'" />
                     <span class="root-path">{{ root }}</span>
-                    <span class="root-state">{{ scannedRootSet.has(root) ? "Inspected" : status?.last_run_at ? "Not inspected" : "Not scanned" }}</span>
+                    <span class="root-state">
+                      <template v-if="scannedRootSet.has(root)">
+                        {{ (status?.root_counts?.[root] ?? 0).toLocaleString("de-DE") }} files
+                      </template>
+                      <template v-else>{{ status?.last_run_at ? "Not scanned yet" : "Not scanned" }}</template>
+                    </span>
                   </div>
                 </div>
                 <div v-else class="empty-state">Configure at least one movie root.</div>
