@@ -21,6 +21,27 @@ class ReconcileReport:
     conflicts: list[str] = field(default_factory=list)
 
 
+class _TimerCache:
+    """One timer-list snapshot per mutation, not per intent.
+
+    Every intent used to re-fetch the list: with ~600 intents and a 3 MB
+    response that took minutes. The list is re-read after a write, because that
+    is when it can have changed, and reused while nothing is written.
+    """
+
+    def __init__(self, client) -> None:
+        self._client = client
+        self._value: list | None = None
+
+    async def get(self) -> list:
+        if self._value is None:
+            self._value = await self._client.get_timers()
+        return self._value
+
+    def invalidate(self) -> None:
+        self._value = None
+
+
 async def reconcile_timers(
     client,
     registry: TimerRegistry,
@@ -29,7 +50,8 @@ async def reconcile_timers(
 ) -> ReconcileReport:
     """Converge the app-owned timers to the current desired event set."""
     report = ReconcileReport()
-    live_timers = await client.get_timers()
+    cache = _TimerCache(client)
+    live_timers = await cache.get()
     pending_before = registry.load_pending_operations()
     blocked_event_keys = _recover_pending_operations(registry, live_timers)
     assigned_event_keys: set[str] = set()
@@ -52,7 +74,7 @@ async def reconcile_timers(
             blocked_movie_keys.add(intent.movie_key)
             continue
 
-        live_timers = await client.get_timers()
+        live_timers = await cache.get()
         managed_records = registry.load_managed_timers()
         current = _timer_for_intent(intent, live_timers)
         if current is not None:
@@ -64,6 +86,7 @@ async def reconcile_timers(
             assigned_event_keys.add(owner.event_key)
             if _timer_needs_update(current, event) or owner.event_key != event_key:
                 if await _edit_owned_timer(client, registry, owner, event, intent.movie_key, options):
+                    cache.invalidate()
                     report.edited += 1
                     assigned_event_keys.add(event_key)
                 else:
@@ -82,6 +105,7 @@ async def reconcile_timers(
         if owner_and_timer is not None and not owner_and_timer[1].recording:
             owner, existing = owner_and_timer
             if await _edit_owned_timer(client, registry, owner, event, intent.movie_key, options):
+                cache.invalidate()
                 report.edited += 1
                 assigned_event_keys.update((owner.event_key, event_key))
             else:
@@ -91,7 +115,8 @@ async def reconcile_timers(
 
         # Refresh immediately before add so an external/manual timer created
         # concurrently cannot produce a duplicate.
-        baseline = await client.get_timers()
+        cache.invalidate()
+        baseline = await cache.get()
         if _timer_for_event(event, baseline) is not None:
             report.skipped += 1
             continue
@@ -100,6 +125,7 @@ async def reconcile_timers(
             report.conflicts.append(f"timer add was not confirmed for {event.title}")
             blocked_movie_keys.add(intent.movie_key)
         else:
+            cache.invalidate()
             report.added += 1
             assigned_event_keys.add(event_key)
 
