@@ -461,21 +461,22 @@ def test_year_collision_appends_the_release_year() -> None:
     }
 
 
-@pytest.mark.parametrize(
-    "on_disk",
-    ["Morden im Norden (80).mkv", "Morden im Norden - Filmriss.mkv"],
-)
-def test_series_fallback_matches_both_older_recording_shapes(on_disk: str) -> None:
-    """Older series recordings lack either the marker or the episode title."""
-    from dvbviewer_timer.library import index_entry, name_keys, series_fallback_names
+def test_series_fallback_matches_a_recording_without_the_episode_marker() -> None:
+    """A series recorded with an episode title but no marker sits on disk shorter."""
+    from dvbviewer_timer.library import (
+        index_entry,
+        name_keys,
+        series_episode_title_only,
+    )
     from dvbviewer_timer.planner import _matching_movie_copies
 
-    index = library(index_entry(Path("/media/tv/KrimiHD") / on_disk))
+    index = library(index_entry(Path("/media/tv/KrimiHD/Morden im Norden - Filmriss.mkv")))
 
     generated = "Morden im Norden (80) - Filmriss"
     keys = set(name_keys(generated))
-    for fallback in series_fallback_names(generated):
-        keys.update(name_keys(fallback))
+    shorter = series_episode_title_only(generated)
+    assert shorter is not None
+    keys.update(name_keys(shorter))
 
     matches, _ = _matching_movie_copies(index, generated, None, keys)
-    assert matches and matches[0].path.name == on_disk
+    assert matches and matches[0].path.name == "Morden im Norden - Filmriss.mkv"

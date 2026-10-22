@@ -14,7 +14,7 @@ from .library import (
     movie_year,
     name_keys,
     normalize_title,
-    series_fallback_names,
+    series_episode_title_only,
 )
 from .avior_filename import build_avior_output_name
 from .rules import canonical_movie_key, event_info_line_and_year
@@ -86,11 +86,12 @@ def plan_movie_timers(
                     # Avior-Go produced the file name with the same rules, so the
                     # generated name is compared as-is.
                     full_name_keys.update(name_keys(output_name))
-                    # Older series recordings carry either the marker without
-                    # the episode title or the episode title without the marker.
-                    # Only names with an episode marker get these fallbacks.
-                    for fallback in series_fallback_names(output_name):
-                        full_name_keys.update(name_keys(fallback))
+                    # A series recorded when the EPG supplied an episode title
+                    # but no episode marker sits on disk without the marker.
+                    # Names without a marker are never reduced.
+                    episode_only = series_episode_title_only(output_name)
+                    if episode_only:
+                        full_name_keys.update(name_keys(episode_only))
         matches, ambiguity = _matching_movie_copies(
             library, base_key, event_year, full_name_keys
         )
