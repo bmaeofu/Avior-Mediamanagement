@@ -404,6 +404,7 @@ class TimerApplication:
             "timers_deleted": self.last_report.deleted,
             "timers_skipped": self.last_report.skipped,
             "reconciliation_conflicts": self.last_report.conflicts,
+            "reconciliation_sections": self.last_report.sections,
         }
 
     def public_config(self) -> dict[str, object]:

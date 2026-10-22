@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import time
 import uuid
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -19,6 +20,9 @@ class ReconcileReport:
     deleted: int = 0
     skipped: int = 0
     conflicts: list[str] = field(default_factory=list)
+    # Wall-clock seconds per section, so a slow cycle can be attributed without
+    # attaching a profiler to the running container.
+    sections: dict[str, float] = field(default_factory=dict)
 
 
 class _TimerCache:
@@ -62,10 +66,19 @@ async def reconcile_timers(
 ) -> ReconcileReport:
     """Converge the app-owned timers to the current desired event set."""
     report = ReconcileReport()
+
+    def mark(name: str, started: float) -> float:
+        now = time.perf_counter()
+        report.sections[name] = report.sections.get(name, 0.0) + (now - started)
+        return now
+
+    clock = time.perf_counter()
     cache = _TimerCache(client)
     live_timers = await cache.get()
+    clock = mark("open", clock)
     pending_before = registry.load_pending_operations()
     blocked_event_keys = _recover_pending_operations(registry, live_timers)
+    clock = mark("recover", clock)
     assigned_event_keys: set[str] = set()
     blocked_movie_keys = {
         operation.movie_key for operation in pending_before if operation.event_key in blocked_event_keys
@@ -149,6 +162,7 @@ async def reconcile_timers(
             )
         )
 
+    clock = mark("intent_loop", clock)
     if pending_adds:
         confirmed = await _verify_pending_adds(client, registry, pending_adds)
         cache.invalidate()
@@ -163,6 +177,7 @@ async def reconcile_timers(
                 )
                 blocked_movie_keys.add(operation.movie_key)
 
+    clock = mark("verify_adds", clock)
     desired_event_keys = {
         intent.event_key for intent in desired.intents if intent.action in {"add", "keep", "edit"}
     }
@@ -189,6 +204,7 @@ async def reconcile_timers(
             cache.invalidate()
             report.deleted += 1
 
+    mark("cleanup", clock)
     return report
 
 
