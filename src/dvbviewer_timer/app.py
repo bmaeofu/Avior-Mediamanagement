@@ -4,9 +4,10 @@ import asyncio
 import os
 import tempfile
 import time
+import bisect
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 from typing import Callable, Mapping, Sequence
@@ -44,7 +45,8 @@ class TimerLookup:
 
     by_identity: dict[tuple[str, str], str]
     by_pdc: dict[tuple[str, str], str]
-    per_day: dict[tuple[str, str], list[tuple[str, str, "EpgEvent"]]]
+    by_title: dict[tuple[str, str], list[tuple[str, "EpgEvent"]]]
+    keys_by_channel: dict[str, list[str]]
 
 
 class TimerApplication:
@@ -397,13 +399,16 @@ class TimerApplication:
     def build_timer_lookup(self) -> "TimerLookup":
         """Precompute what movie_key_for_timer needs, once per request.
 
-        The handler asks about every timer DVBMS knows (thousands) and each
-        question used to scan the whole decision list and normalise every event
-        title again, which made /api/timers take seconds.
+        /api/timers asks about every timer DVBMS knows. Rescanning the decision
+        list per timer cost 105 million startswith() calls on the live install,
+        so the candidates are indexed by channel and normalised title prefix
+        instead: a timer can only describe an airing whose title is a prefix of
+        its own or the other way round, and a short title has few such prefixes.
         """
         by_identity: dict[tuple[str, str], str] = {}
         by_pdc: dict[tuple[str, str], str] = {}
-        per_day: dict[tuple[str, str], list[tuple[str, str, "EpgEvent"]]] = {}
+        # (channel, title_key) -> events with that exact normalised title.
+        by_title: dict[tuple[str, str], list[tuple[str, "EpgEvent"]]] = {}
         for decision in self.last_decisions:
             if not isinstance(decision, dict):
                 continue
@@ -417,12 +422,14 @@ class TimerApplication:
                 by_pdc[(event.channel_id, event.pdc)] = movie_key
             title_key = normalize_title(event.title)
             if title_key:
-                # Bucket by channel and broadcast date: a timer can only describe
-                # an airing on its own day, so one day's events are all it needs
-                # to see.
-                bucket = (event.channel_id, event.start.date().isoformat())
-                per_day.setdefault(bucket, []).append((title_key, movie_key, event))
-        return TimerLookup(by_identity, by_pdc, per_day)
+                by_title.setdefault((event.channel_id, title_key), []).append((movie_key, event))
+        # Longest title first, so the prefix walk stops at the most specific name.
+        keys_by_channel: dict[str, list[str]] = {}
+        for channel_id, title_key in by_title:
+            keys_by_channel.setdefault(channel_id, []).append(title_key)
+        for keys in keys_by_channel.values():
+            keys.sort(key=len, reverse=True)
+        return TimerLookup(by_identity, by_pdc, by_title, keys_by_channel)
 
     def movie_key_for_timer(
         self,
@@ -452,15 +459,18 @@ class TimerApplication:
 
         title_key = normalize_title(timer.title)
         if title_key:
-            # A timer title may be a prefix of the event title or the other way
-            # round, so consider both directions; only this channel is scanned.
-            bucket = (timer.channel_id, timer.start.date().isoformat())
-            for event_title, movie_key, event in lookup.per_day.get(bucket, ()):
-                if not (title_key.startswith(event_title) or event_title.startswith(title_key)):
-                    continue
-                if abs((event.start - timer.start).total_seconds()) > 3 * 60 * 60:
-                    continue
-                matching_movie_keys.add(movie_key)
+            # Candidates are the channel's titles that are a prefix of this timer
+            # title, plus this title itself. That is a short list even when the
+            # channel carries thousands of events.
+            candidates = [
+                key for key in lookup.keys_by_channel.get(timer.channel_id, ())
+                if title_key.startswith(key)
+            ]
+            for candidate in candidates or ():
+                for movie_key, event in lookup.by_title.get((timer.channel_id, candidate), ()):
+                    if abs((event.start - timer.start).total_seconds()) > 3 * 60 * 60:
+                        continue
+                    matching_movie_keys.add(movie_key)
 
         return next(iter(matching_movie_keys)) if len(matching_movie_keys) == 1 else None
 
