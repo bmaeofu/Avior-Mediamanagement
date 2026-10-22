@@ -13,3 +13,11 @@ build/
 
 # Scratch analysis helpers
 .analyze_*.py
+
+# Local verification scaffolding
+.localapp/
+.localbuild/
+.localmedia/
+.localrun/
+Dockerfile.local
+.localtest.yaml

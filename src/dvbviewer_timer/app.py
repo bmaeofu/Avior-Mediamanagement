@@ -5,6 +5,7 @@ import os
 import tempfile
 import time
 from contextlib import asynccontextmanager
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -35,6 +36,15 @@ LibraryScanner = Callable[..., LibraryIndex]
 
 class ConfigUpdate(BaseModel):
     yaml: str
+
+
+@dataclass(frozen=True)
+class TimerLookup:
+    """Titles pre-indexed for movie_key_for_timer."""
+
+    by_identity: dict[tuple[str, str], str]
+    by_pdc: dict[tuple[str, str], str]
+    per_day: dict[tuple[str, str], list[tuple[str, str, "EpgEvent"]]]
 
 
 class TimerApplication:
@@ -384,8 +394,41 @@ class TimerApplication:
             server["authenticated"] = bool(self.config.server.username and self.config.server.password)
         return data
 
+    def build_timer_lookup(self) -> "TimerLookup":
+        """Precompute what movie_key_for_timer needs, once per request.
+
+        The handler asks about every timer DVBMS knows (thousands) and each
+        question used to scan the whole decision list and normalise every event
+        title again, which made /api/timers take seconds.
+        """
+        by_identity: dict[tuple[str, str], str] = {}
+        by_pdc: dict[tuple[str, str], str] = {}
+        per_day: dict[tuple[str, str], list[tuple[str, str, "EpgEvent"]]] = {}
+        for decision in self.last_decisions:
+            if not isinstance(decision, dict):
+                continue
+            event = decision.get("event")
+            movie_key = decision.get("movie_key")
+            if not isinstance(event, EpgEvent) or not isinstance(movie_key, str):
+                continue
+            if event.event_id:
+                by_identity[(event.channel_id, event.event_id)] = movie_key
+            if event.pdc:
+                by_pdc[(event.channel_id, event.pdc)] = movie_key
+            title_key = normalize_title(event.title)
+            if title_key:
+                # Bucket by channel and broadcast date: a timer can only describe
+                # an airing on its own day, so one day's events are all it needs
+                # to see.
+                bucket = (event.channel_id, event.start.date().isoformat())
+                per_day.setdefault(bucket, []).append((title_key, movie_key, event))
+        return TimerLookup(by_identity, by_pdc, per_day)
+
     def movie_key_for_timer(
-        self, timer: TimerRecord, owners: Sequence[ManagedTimer]
+        self,
+        timer: TimerRecord,
+        owners: Sequence[ManagedTimer],
+        lookup: "TimerLookup | None" = None,
     ) -> str | None:
         owned_matches = [
             owner for owner in owners
@@ -398,30 +441,27 @@ class TimerApplication:
         if owned_matches:
             return None
 
-        title_key = normalize_title(timer.title)
+        lookup = lookup or self.build_timer_lookup()
         matching_movie_keys: set[str] = set()
-        for decision in self.last_decisions:
-            if not isinstance(decision, dict):
-                continue
-            event = decision.get("event")
-            movie_key = decision.get("movie_key")
-            if not isinstance(event, EpgEvent) or not isinstance(movie_key, str):
-                continue
-            identity_matches = timer.channel_id == event.channel_id and (
-                bool(timer.event_id and timer.event_id == event.event_id)
-                or bool(timer.pdc and timer.pdc == event.pdc)
-            )
-            event_title = normalize_title(event.title)
-            schedule_matches = bool(
-                event.channel_id == timer.channel_id
-                and title_key
-                and event_title
-                and (title_key == event_title or title_key.startswith(event_title))
-                and event.start.date() == timer.start.date()
-                and abs((event.start - timer.start).total_seconds()) <= 3 * 60 * 60
-            )
-            if identity_matches or schedule_matches:
+
+        for table, value in ((lookup.by_identity, timer.event_id), (lookup.by_pdc, timer.pdc)):
+            if value:
+                found = table.get((timer.channel_id, value))
+                if found is not None:
+                    matching_movie_keys.add(found)
+
+        title_key = normalize_title(timer.title)
+        if title_key:
+            # A timer title may be a prefix of the event title or the other way
+            # round, so consider both directions; only this channel is scanned.
+            bucket = (timer.channel_id, timer.start.date().isoformat())
+            for event_title, movie_key, event in lookup.per_day.get(bucket, ()):
+                if not (title_key.startswith(event_title) or event_title.startswith(title_key)):
+                    continue
+                if abs((event.start - timer.start).total_seconds()) > 3 * 60 * 60:
+                    continue
                 matching_movie_keys.add(movie_key)
+
         return next(iter(matching_movie_keys)) if len(matching_movie_keys) == 1 else None
 
 
@@ -487,10 +527,11 @@ def create_app(
         owners = service.registry.load_managed_timers()
         managed_ids = service.registry.managed_timer_ids_for(timers)
         now = datetime.now(ZoneInfo(service.config.timer.timezone)).replace(tzinfo=None)
+        lookup = service.build_timer_lookup()
 
         def timer_view(timer: TimerRecord) -> dict[str, object]:
             value = jsonable_encoder(timer)
-            value["movie_key"] = service.movie_key_for_timer(timer, owners)
+            value["movie_key"] = service.movie_key_for_timer(timer, owners, lookup)
             value["open"] = timer.recording or timer.start > now
             return value
 
