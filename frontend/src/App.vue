@@ -319,6 +319,9 @@ onBeforeUnmount(() => {
               </v-card>
               <v-card class="metric-card">
                 <div class="metric-top"><span>EPG events reviewed</span><v-icon icon="mdi-calendar-search" /></div>
+                <div v-if="status?.status === 'running'" class="phase-live">
+                  {{ status?.phase }}<span v-if="status?.phase_detail"> · {{ status.phase_detail }}</span>
+                </div>
                 <div class="metric-value">{{ status?.epg_events_seen ?? 0 }}</div>
                 <div class="metric-foot">
                   {{ status?.epg_refreshed_at
@@ -670,6 +673,7 @@ h3 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -.015em; }
 .root-state { font-size: 11px; color: #6b7d73; white-space: nowrap; }
 .phase-timings { display: flex; flex-wrap: wrap; gap: 6px 14px; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--border, #e3e9e4); }
 .phase-item { font-size: 11px; color: #6b7d73; font-variant-numeric: tabular-nums; }
+.phase-live { margin-top: 6px; font-size: 12px; color: #3f7d58; }
 .root-error { margin-top: 10px; }
 .run-counts { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin: 6px 0 16px; }
 .run-counts div { display: grid; gap: 3px; padding: 12px 9px; border-radius: 12px; background: #f4f7f4; }
