@@ -56,17 +56,34 @@ _YEAR_SUFFIX = re.compile(r"\(((?:19|20)\d{2})\)")
 _EPISODE_MARKER = re.compile(r"\s*\(\s*\d{1,6}\s*(?:[/_]\s*\d{1,6}\s*)?\)")
 
 
-def series_name_without_episode(name: str) -> str | None:
-    """The series name up to and including its episode marker.
+def series_fallback_names(name: str) -> tuple[str, ...]:
+    """Shorter names a series recording may carry on disk.
 
-    "Morden im Norden (80) - Filmriss" -> "Morden im Norden (80)". Returns None
-    when the name carries no episode marker, so films and one-offs are never
-    reduced to a shorter name.
+    Avior-Go has written series names in three shapes over time, depending on
+    what the EPG supplied when the recording ran:
+
+        "Morden im Norden (80) - Filmriss"   full: marker and episode title
+        "Morden im Norden (80)"              marker only, no episode title
+        "Morden im Norden - Filmriss"        episode title only, no marker
+
+    Given the full form, the last two are returned. An empty tuple is returned
+    when the name carries no episode marker, so films and one-offs such as
+    "Interstellar - Spielfilm USA 2014" are never reduced to a shorter name.
     """
     match = _EPISODE_MARKER.search(name)
     if match is None:
-        return None
-    return name[: match.end()].strip()
+        return ()
+    before = name[: match.start()].rstrip()
+    after = name[match.end() :].strip()
+    without_title = before + name[match.start() : match.end()]
+    candidates = [without_title]
+    if after:
+        separator = after[0] if after[0] in "-:" else ""
+        if separator:
+            after = after[1:].strip()
+        if after:
+            candidates.append(f"{before} - {after}".strip())
+    return tuple(dict.fromkeys(c.strip() for c in candidates if c.strip() and c.strip() != name))
 
 
 def name_keys(stem: str) -> tuple[str, ...]:
