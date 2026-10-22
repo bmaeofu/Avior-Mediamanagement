@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 from dataclasses import replace
+from datetime import timedelta
 from datetime import datetime
 
 from dvbviewer_timer.domain import Decision, EpgEvent, TimerOptions, TimerRecord
@@ -276,3 +277,40 @@ def test_many_adds_confirm_against_one_timer_pull(tmp_path) -> None:
     assert client.add_calls == 5
     # One pull to open the cycle plus one to confirm the whole batch.
     assert client.get_calls == 2
+
+
+def test_the_registry_is_not_read_once_per_intent(tmp_path) -> None:
+    """A cycle reads the managed timers once, not per intent.
+
+    The registry lives on the state volume and every read opens the SQLite
+    file. Reading it inside the intent loop made a cycle with hundreds of
+    keeps spend its time on I/O that never changed.
+    """
+    registry = TimerRegistry(tmp_path / "timer-state.sqlite")
+    client = StatefulDvbms()
+    intents = []
+    decisions = []
+    for index in range(20):
+        airing = replace(
+            event(event_id=f"event-{index}", pdc=f"pdc-{index}"),
+            title=f"Film {index}",
+            start=datetime(2026, 10, 21, 20, 15) + timedelta(days=index),
+        )
+        key = f"film-{index}:2024"
+        intents.append(replace(add_intent(airing), movie_key=key))
+        decisions.append(Decision(airing, key, "include", "rule", 1.0))
+
+    reads = {"count": 0}
+    original = registry.load_managed_timers
+
+    def counting_read():
+        reads["count"] += 1
+        return original()
+
+    registry.load_managed_timers = counting_read  # type: ignore[method-assign]
+    asyncio.run(
+        reconcile_timers(client, registry, DesiredTimerSet(tuple(intents), tuple(decisions)), options())
+    )
+
+    assert client.add_calls == 20
+    assert reads["count"] <= 5

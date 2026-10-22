@@ -72,6 +72,19 @@ async def reconcile_timers(
     }
     intents = sorted(commit_intents(desired), key=lambda item: _COMMIT_ORDER[item.action])
     pending_adds: list[tuple[TimerOperation, dict[str, object]]] = []
+    # The registry is read once per pass. Every write below changes it, so the
+    # snapshot is dropped then and rebuilt on the next use.
+    managed_snapshot: list[ManagedTimer] | None = None
+
+    def managed_timers() -> list[ManagedTimer]:
+        nonlocal managed_snapshot
+        if managed_snapshot is None:
+            managed_snapshot = registry.load_managed_timers()
+        return managed_snapshot
+
+    def forget_managed() -> None:
+        nonlocal managed_snapshot
+        managed_snapshot = None
 
     for intent in intents:
         event = intent.event
@@ -84,10 +97,9 @@ async def reconcile_timers(
             continue
 
         live_timers = await cache.get()
-        managed_records = registry.load_managed_timers()
         current = _timer_for_intent(intent, live_timers)
         if current is not None:
-            owner = _managed_record_for_timer(current, managed_records)
+            owner = _managed_record_for_timer(current, managed_timers())
             if owner is None:
                 # An external timer suppresses a duplicate but is never adopted.
                 report.skipped += 1
@@ -96,6 +108,7 @@ async def reconcile_timers(
             if _timer_needs_update(current, event) or owner.event_key != event_key:
                 if await _edit_owned_timer(client, registry, owner, event, intent.movie_key, options):
                     cache.invalidate()
+                    forget_managed()
                     report.edited += 1
                     assigned_event_keys.add(event_key)
                 else:
@@ -109,12 +122,13 @@ async def reconcile_timers(
         # Reuse an obsolete app-owned timer for the same movie before adding a
         # replacement; this avoids a temporary duplicate and preserves the cap.
         owner_and_timer = _reusable_managed_timer(
-            intent.movie_key, managed_records, live_timers, assigned_event_keys
+            intent.movie_key, managed_timers(), live_timers, assigned_event_keys
         )
         if owner_and_timer is not None and not owner_and_timer[1].recording:
             owner, existing = owner_and_timer
             if await _edit_owned_timer(client, registry, owner, event, intent.movie_key, options):
                 cache.invalidate()
+                forget_managed()
                 report.edited += 1
                 assigned_event_keys.update((owner.event_key, event_key))
             else:
@@ -138,6 +152,7 @@ async def reconcile_timers(
     if pending_adds:
         confirmed = await _verify_pending_adds(client, registry, pending_adds)
         cache.invalidate()
+        forget_managed()
         for operation, _payload in pending_adds:
             if operation.event_key in confirmed:
                 report.added += 1
