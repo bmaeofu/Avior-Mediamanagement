@@ -120,7 +120,7 @@ async def reconcile_timers(
             continue
 
         live_timers = await cache.get()
-        current = _timer_for_intent(intent, live_timers)
+        current = _timer_for_intent(intent, live_timers, cache.index())
         if current is not None:
             owner = _managed_record_for_timer(current, managed_timers())
             if owner is None:
@@ -146,7 +146,7 @@ async def reconcile_timers(
         # Reuse an obsolete app-owned timer for the same movie before adding a
         # replacement; this avoids a temporary duplicate and preserves the cap.
         owner_and_timer = _reusable_managed_timer(
-            intent.movie_key, managed_timers(), live_timers, assigned_event_keys
+            intent.movie_key, managed_timers(), cache.index(), assigned_event_keys
         )
         if owner_and_timer is not None and not owner_and_timer[1].recording:
             owner, existing = owner_and_timer
@@ -214,8 +214,8 @@ async def reconcile_timers(
             continue
         # One list for the whole cleanup pass. It is refreshed after a deletion
         # because the list can only change when this loop writes to it.
-        live_timers = await cache.get()
-        current = _timer_for_owner(owner, live_timers)
+        await cache.get()
+        current = cache.index().find_owner(owner)
         if current is None:
             _commit_delete(registry, owner)
             continue
@@ -422,14 +422,22 @@ def _rekey_without_api(
     registry.commit_operation(operation.operation_id, current)
 
 
-def _timer_for_intent(intent: TimerIntent, timers: Sequence[TimerRecord]) -> TimerRecord | None:
+def _timer_for_intent(
+    intent: TimerIntent,
+    timers: Sequence[TimerRecord],
+    index: "_TimerIndex | None" = None,
+) -> TimerRecord | None:
     if intent.timer_id:
-        exact = next((timer for timer in timers if timer.timer_id == intent.timer_id), None)
+        exact = (
+            index.find_by_timer_id(intent.timer_id)
+            if index is not None
+            else next((timer for timer in timers if timer.timer_id == intent.timer_id), None)
+        )
         if exact is not None:
             return exact
     if intent.event is None:
         return None
-    return _timer_for_event(intent.event, timers)
+    return index.find(intent.event) if index is not None else _timer_for_event(intent.event, timers)
 
 
 class _TimerIndex:
@@ -445,6 +453,9 @@ class _TimerIndex:
         self._by_event_id: dict[str, TimerRecord] = {}
         self._by_pdc: dict[str, TimerRecord] = {}
         self._by_title: dict[tuple[str, object, str], list[TimerRecord]] = {}
+        self._by_guid: dict[str, list[TimerRecord]] = {}
+        self._by_id: dict[str, list[TimerRecord]] = {}
+        self._by_signature: dict[str, list[TimerRecord]] = {}
         for timer in timers:
             if timer.event_id:
                 self._by_event_id.setdefault(timer.event_id, timer)
@@ -454,27 +465,36 @@ class _TimerIndex:
             if title:
                 key = (timer.channel_id, timer.start.date(), title)
                 self._by_title.setdefault(key, []).append(timer)
+            if timer.guid:
+                self._by_guid.setdefault(timer.guid, []).append(timer)
+            if timer.timer_id:
+                self._by_id.setdefault(timer.timer_id, []).append(timer)
+            signature = timer_signature(timer)
+            if signature:
+                self._by_signature.setdefault(signature, []).append(timer)
 
     def find_by_timer_id(self, timer_id: str) -> TimerRecord | None:
-        for timer in self._timers:
-            if timer.timer_id == timer_id:
-                return timer
-        return None
+        matches = self._by_id.get(timer_id)
+        return matches[0] if matches else None
 
     def find_owner(self, owner: ManagedTimer) -> TimerRecord | None:
-        """The live timer a managed owner refers to."""
+        """The live timer a managed owner refers to.
+
+        A match must be unique, because guessing between two candidates would
+        risk editing the wrong recording.
+        """
         if owner.timer_guid:
-            for timer in self._timers:
-                if timer.guid == owner.timer_guid:
-                    return timer
+            matches = self._by_guid.get(owner.timer_guid)
+            if matches and len(matches) == 1:
+                return matches[0]
         if owner.timer_id:
-            match = self.find_by_timer_id(owner.timer_id)
-            if match is not None:
-                return match
+            matches = self._by_id.get(owner.timer_id)
+            if matches and len(matches) == 1:
+                return matches[0]
         if owner.timer_signature:
-            for timer in self._timers:
-                if timer_signature(timer) == owner.timer_signature:
-                    return timer
+            matches = self._by_signature.get(owner.timer_signature)
+            if matches and len(matches) == 1:
+                return matches[0]
         return None
 
     def find(self, event: EpgEvent) -> TimerRecord | None:
@@ -591,13 +611,13 @@ def _managed_record_for_timer(timer: TimerRecord, owners: Sequence[ManagedTimer]
 def _reusable_managed_timer(
     movie_key: str,
     owners: Sequence[ManagedTimer],
-    timers: Sequence[TimerRecord],
+    index: "_TimerIndex",
     assigned_event_keys: set[str],
 ) -> tuple[ManagedTimer, TimerRecord] | None:
     for owner in owners:
         if owner.movie_key != movie_key or owner.event_key in assigned_event_keys:
             continue
-        current = _timer_for_owner(owner, timers)
+        current = index.find_owner(owner)
         if current is not None:
             return owner, current
     return None
