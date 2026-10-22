@@ -304,7 +304,6 @@ class TimerApplication:
                     subtitle_excludes=subtitle_excludes,
                 )
                 timings["plan"] = time.perf_counter() - started
-                self.last_phase_timings = timings
 
                 intent_by_event = {
                     id(intent.event): intent
@@ -340,9 +339,13 @@ class TimerApplication:
                     priority=config.timer.priority,
                     after_process=config.timer.after_process,
                 )
+                self._phase("commit", f"{len(desired.intents)} intents")
+                started = time.perf_counter()
                 self.last_report = await reconcile_timers(
                     self.client, self.registry, desired, timer_options
                 )
+                timings["commit"] = time.perf_counter() - started
+                self.last_phase_timings = timings
                 self.last_status = "ok"
             except Exception as exc:
                 self.last_status = "error"
