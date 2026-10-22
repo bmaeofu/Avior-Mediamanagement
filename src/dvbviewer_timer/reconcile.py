@@ -4,7 +4,7 @@ import json
 import time
 import uuid
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Sequence
 
 from .domain import EpgEvent, TimerOptions, TimerRecord
@@ -128,7 +128,10 @@ async def reconcile_timers(
                 report.skipped += 1
                 continue
             assigned_event_keys.add(owner.event_key)
-            if _timer_needs_update(current, event) or owner.event_key != event_key:
+            if (
+                _timer_needs_update(current, event, options)
+                or owner.event_key != event_key
+            ):
                 edit = await _submit_timer_edit(
                     client, registry, cache, owner, event, intent.movie_key, options
                 )
@@ -623,13 +626,23 @@ def _reusable_managed_timer(
     return None
 
 
-def _timer_needs_update(timer: TimerRecord, event: EpgEvent) -> bool:
+def _timer_needs_update(
+    timer: TimerRecord, event: EpgEvent, options: TimerOptions
+) -> bool:
+    """Whether the recorded timer already describes this airing.
+
+    DVBMS stores the padded window: the request sends pre/post minutes, and the
+    timer comes back with them already applied. Comparing the raw event times
+    marked every timer as stale, so each cycle rewrote the same set again.
+    """
+    expected_start = event.start - timedelta(minutes=options.pre_minutes)
+    expected_stop = event.stop + timedelta(minutes=options.post_minutes)
     return (
         timer.channel_id != event.channel_id
         or timer.event_id != event.event_id
         or timer.pdc != event.pdc
-        or timer.start != event.start
-        or timer.stop != event.stop
+        or timer.start != expected_start
+        or timer.stop != expected_stop
         or normalize_title(timer.title) != normalize_title(event.title)
     )
 

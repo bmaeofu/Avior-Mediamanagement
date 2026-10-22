@@ -314,3 +314,42 @@ def test_the_registry_is_not_read_once_per_intent(tmp_path) -> None:
 
     assert client.add_calls == 20
     assert reads["count"] <= 5
+
+
+def test_a_correctly_padded_timer_is_not_rewritten(tmp_path) -> None:
+    """A managed timer that already matches the airing must stay untouched.
+
+    DVBMS records the padded window: the request sends pre/post minutes and the
+    timer comes back with them applied. Comparing the raw event times marked
+    every timer stale, so each cycle rewrote the whole managed set again -- 341
+    edits every run on the live install.
+    """
+    registry = TimerRegistry(tmp_path / "timer-state.sqlite")
+    airing = event()
+    padded = replace(
+        timer(airing, "60"),
+        start=airing.start - timedelta(minutes=2),
+        stop=airing.stop + timedelta(minutes=2),
+    )
+    operation = TimerOperation(
+        "seed",
+        "channel-1|event-1|pdc-1",
+        "allesgelogen:2024",
+        "add",
+        json.dumps({"event_aliases": []}),
+    )
+    registry.record_pending(operation)
+    registry.commit_operation("seed", padded)
+
+    client = StatefulDvbms([padded])
+    intent = replace(add_intent(airing), action="keep")
+    desired = DesiredTimerSet(
+        (intent,),
+        (Decision(airing, "allesgelogen:2024", "include", "rule", 1.0),),
+    )
+
+    report = asyncio.run(reconcile_timers(client, registry, desired, options()))
+
+    assert report.edited == 0
+    assert report.skipped == 1
+    assert client.edit_calls == 0
