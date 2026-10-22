@@ -122,6 +122,31 @@ def _sidecar_year(base: str) -> int | None:
         return None
 
 
+def series_prefix_alias(stem: str) -> str | None:
+    """The name without a leading series banner, as a second match key.
+
+    "Heiter bis toedlich - Morden im Norden (3) - Mann am Spiess"
+      -> "Morden im Norden (3) - Mann am Spiess"
+
+    Some broadcasters air a series under an umbrella brand and Avior-Go keeps
+    that brand in the file name while the EPG omits it, so the plain keys can
+    never meet. Only a suffix that still carries an episode marker is offered:
+    without one the split would strip a real title part ("Der Film - Teil 2")
+    and could make two unrelated recordings collide. The shortest qualifying
+    suffix wins, so "Tatort - Ein Fall (3) - Titel" reduces to the part from
+    "(3)" onwards only when that part still names an episode.
+    """
+    parts = stem.split(" - ")
+    for index in range(len(parts) - 1, 0, -1):
+        remainder = " - ".join(parts[index:]).strip()
+        if _EPISODE_MARKER.search(remainder) is None:
+            continue
+        alias = normalize_title(remainder)
+        if alias:
+            return alias
+    return None
+
+
 def index_entry(path: Path) -> MovieFile:
     """Library entry from the file name alone.
 
@@ -131,11 +156,12 @@ def index_entry(path: Path) -> MovieFile:
     scan on the shfs mount.
     """
     key = normalize_title(path.stem)
+    alias = series_prefix_alias(path.stem)
     year_match = re.search(r"\((?:19|20)\d{2}\)", path.stem)
     return MovieFile(
         path=path,
         canonical_key=key,
-        aliases=(),
+        aliases=(alias,) if alias and alias != key else (),
         year=int(year_match.group(0).strip("()")) if year_match else None,
         log_status="unknown",
         metadata=None,
