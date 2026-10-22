@@ -16,6 +16,11 @@ function timer(id: string, movieKey: string | null, start: string, open: boolean
     recording: false,
     movie_key: movieKey,
     open,
+    channel_name: "Das Erste HD (AC3,deu)",
+    subtitle: "",
+    epg_start: start,
+    epg_stop: start,
+    reason: "rule match",
   };
 }
 

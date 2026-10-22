@@ -595,18 +595,57 @@ def create_app(
             raise HTTPException(status_code=502, detail=str(exc)) from exc
         owners = service.registry.load_managed_timers()
         managed_ids = service.registry.managed_timer_ids_for(timers)
+        payloads = service.registry.load_operation_payloads()
         now = datetime.now(ZoneInfo(service.config.timer.timezone)).replace(tzinfo=None)
         lookup = service.build_timer_lookup()
+        channel_names = {
+            channel.channel_id: channel.name for channel in service.config.channels
+        }
+        # Map a live timer back to the registry entry that owns it, so the
+        # overview can explain timers the current cycle did not touch.
+        by_guid = {timer.guid: timer for timer in timers if timer.guid}
+        by_timer_id = {timer.timer_id: timer for timer in timers}
+        event_key_by_timer: dict[str, str] = {}
+        for owner in owners:
+            matched = by_guid.get(owner.timer_guid or "") or by_timer_id.get(
+                owner.timer_id or ""
+            )
+            if matched is not None:
+                event_key_by_timer[matched.timer_id] = owner.event_key
 
         def timer_view(timer: TimerRecord) -> dict[str, object]:
             value = jsonable_encoder(timer)
             value["movie_key"] = service.movie_key_for_timer(timer, owners, lookup)
             value["open"] = timer.recording or timer.start > now
+            value["channel_name"] = channel_names.get(timer.channel_id, timer.channel_id)
+            payload = payloads.get(event_key_by_timer.get(timer.timer_id, ""), {})
+            value["subtitle"] = payload.get("subtitle") or ""
+            # The journal keeps the unpadded EPG slot; the timer itself stores
+            # the padded window.
+            value["epg_start"] = payload.get("start")
+            value["epg_stop"] = payload.get("stop")
+            if value["epg_start"] is None:
+                value["epg_start"] = (
+                    timer.start - timedelta(minutes=service.config.timer.pre_minutes)
+                ).isoformat()
+                value["epg_stop"] = (
+                    timer.stop + timedelta(minutes=service.config.timer.post_minutes)
+                ).isoformat()
+            reason = payload.get("reason")
+            if not reason:
+                reason = (
+                    "external timer, not created by this service"
+                    if timer.timer_id not in managed_ids
+                    else "reason not recorded for this timer"
+                )
+            value["reason"] = reason
             return value
 
         return {
             "managed": [timer_view(timer) for timer in timers if timer.timer_id in managed_ids],
-            "external": [timer_view(timer) for timer in timers if timer.timer_id not in managed_ids],
+            "external": [
+                timer_view(timer) for timer in timers if timer.timer_id not in managed_ids
+            ],
         }
 
     @app.get("/api/history")

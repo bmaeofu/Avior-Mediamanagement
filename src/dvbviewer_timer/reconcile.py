@@ -133,7 +133,14 @@ async def reconcile_timers(
                 or owner.event_key != event_key
             ):
                 edit = await _submit_timer_edit(
-                    client, registry, cache, owner, event, intent.movie_key, options
+                    client,
+                    registry,
+                    cache,
+                    owner,
+                    event,
+                    intent.movie_key,
+                    options,
+                    intent.reason,
                 )
                 if edit is None:
                     report.conflicts.append(f"could not safely update timer for {event.title}")
@@ -154,7 +161,14 @@ async def reconcile_timers(
         if owner_and_timer is not None and not owner_and_timer[1].recording:
             owner, existing = owner_and_timer
             edit = await _submit_timer_edit(
-                client, registry, cache, owner, event, intent.movie_key, options
+                client,
+                registry,
+                cache,
+                owner,
+                event,
+                intent.movie_key,
+                options,
+                intent.reason,
             )
             if edit is None:
                 report.conflicts.append(f"could not safely replace timer for {event.title}")
@@ -174,7 +188,13 @@ async def reconcile_timers(
             continue
         pending_adds.append(
             await _submit_timer_add(
-                client, registry, event, intent.movie_key, options, baseline
+                client,
+                registry,
+                event,
+                intent.movie_key,
+                options,
+                baseline,
+                intent.reason,
             )
         )
 
@@ -265,6 +285,7 @@ async def _submit_timer_add(
     movie_key: str,
     options: TimerOptions,
     baseline: Sequence[TimerRecord],
+    reason: str = "",
 ) -> tuple[TimerOperation, dict[str, object]]:
     """Record the intent and send the add, without confirming the result.
 
@@ -275,7 +296,7 @@ async def _submit_timer_add(
     in between leaves for the next start.
     """
     event_key = _event_key(event)
-    payload = _event_payload(event, movie_key)
+    payload = _event_payload(event, movie_key, reason)
     payload["preexisting_timer_refs"] = [
         {"timer_id": timer.timer_id, "timer_guid": timer.guid} for timer in baseline
     ]
@@ -320,6 +341,7 @@ async def _submit_timer_edit(
     event: EpgEvent,
     movie_key: str,
     options: TimerOptions,
+    reason: str = "",
 ) -> tuple[TimerOperation, dict[str, object], EpgEvent, str] | None:
     """Record and send one edit, without confirming the result.
 
@@ -331,7 +353,7 @@ async def _submit_timer_edit(
     if current is None or current.recording:
         return None
     event_key = _event_key(event)
-    payload = _event_payload(event, movie_key)
+    payload = _event_payload(event, movie_key, reason)
     payload["replace_event_key"] = owner.event_key
     payload["event_aliases"] = list(dict.fromkeys((*owner.event_aliases, owner.event_key)))
     operation = TimerOperation(uuid.uuid4().hex, event_key, movie_key, "edit", json.dumps(payload))
@@ -653,9 +675,12 @@ def _event_key(event: EpgEvent) -> str:
     return f"{event.channel_id}|{normalize_title(event.title)}|{event.start.isoformat()}"
 
 
-def _event_payload(event: EpgEvent, movie_key: str) -> dict[str, object]:
+def _event_payload(event: EpgEvent, movie_key: str, reason: str = "") -> dict[str, object]:
     return {
         "movie_key": movie_key,
+        # Kept in the journal so the timer overview can explain an existing
+        # timer long after the cycle that created it.
+        "reason": reason,
         "event_aliases": [],
         "channel_id": event.channel_id,
         "event_id": event.event_id,

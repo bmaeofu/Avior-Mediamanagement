@@ -70,6 +70,11 @@ export interface TimerRecord {
   recording: boolean;
   movie_key: string | null;
   open: boolean;
+  channel_name: string;
+  subtitle: string;
+  epg_start: string;
+  epg_stop: string;
+  reason: string;
 }
 
 export interface TimerResponse {

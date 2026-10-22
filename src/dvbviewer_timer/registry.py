@@ -135,6 +135,32 @@ class TimerRegistry:
             or timer_signature(timer) in owner_signatures
         }
 
+    def load_operation_payloads(self) -> dict[str, dict[str, object]]:
+        """Newest committed add/edit payload per event key.
+
+        The payload carries the EPG fields and the reason the timer was
+        programmed, which is what the timer overview shows for timers that the
+        current cycle did not touch.
+        """
+        with self._connect() as connection:
+            rows = connection.execute(
+                "SELECT event_key, payload_json FROM timer_operations "
+                "WHERE status = 'committed' AND action IN ('add', 'edit') "
+                "ORDER BY updated_at DESC"
+            ).fetchall()
+        payloads: dict[str, dict[str, object]] = {}
+        for row in rows:
+            key = row["event_key"]
+            if key in payloads:
+                continue
+            try:
+                payload = json.loads(row["payload_json"])
+            except (TypeError, ValueError):
+                continue
+            if isinstance(payload, dict):
+                payloads[key] = payload
+        return payloads
+
     def load_pending_operations(self) -> list[TimerOperation]:
         with self._connect() as connection:
             rows = connection.execute(
