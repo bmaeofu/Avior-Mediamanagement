@@ -121,9 +121,9 @@ async def reconcile_timers(
                 blocked_movie_keys.add(intent.movie_key)
             continue
 
-        # Refresh immediately before add so an external/manual timer created
-        # concurrently cannot produce a duplicate.
-        cache.invalidate()
+        # The cached list is fresh: it was loaded at the start of this cycle or
+        # reloaded after the last write. Re-reading it here cost one full timer
+        # transfer per add, which dominated a cycle with many new episodes.
         baseline = await cache.get()
         if _timer_for_event(event, baseline) is not None:
             report.skipped += 1

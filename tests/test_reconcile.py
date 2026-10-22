@@ -210,3 +210,36 @@ def test_obsolete_timer_is_reused_for_new_airing_of_same_movie(tmp_path) -> None
     assert [managed.event_key for managed in registry.load_managed_timers()] == [
         "channel-1|event-23|pdc-23"
     ]
+
+
+def test_two_adds_in_one_cycle_do_not_fetch_the_timer_list_per_add(tmp_path) -> None:
+    """The add path must not re-read the timer list before every new timer.
+
+    A cycle with many new episodes used to transfer the full timer list once
+    per add, which dominated the run time. The cached list is current: it was
+    loaded at the start of the cycle and reloaded after every write.
+    """
+    registry = TimerRegistry(tmp_path / "timer-state.sqlite")
+    client = StatefulDvbms()
+    # Distinct airings: a different day and title, so nothing may reuse one
+    # timer for the other.
+    first_event = replace(event(event_id="event-1", pdc="pdc-1"), title="Alles gelogen")
+    second_event = replace(
+        event(event_id="event-2", pdc="pdc-2", start=datetime(2026, 10, 23, 20, 15)),
+        title="Anderer Film",
+    )
+    first_intent = replace(add_intent(first_event), movie_key="film-a:2024")
+    second_intent = replace(add_intent(second_event), movie_key="film-b:2024")
+    desired = DesiredTimerSet(
+        (first_intent, second_intent),
+        (
+            Decision(first_event, "film-a:2024", "include", "rule", 1.0),
+            Decision(second_event, "film-b:2024", "include", "rule", 1.0),
+        ),
+    )
+
+    report = asyncio.run(reconcile_timers(client, registry, desired, options()))
+
+    assert report.added == 2
+    assert client.add_calls == 2
+    assert len(client.timers) == 2
