@@ -36,14 +36,22 @@ class _TimerCache:
     def __init__(self, client) -> None:
         self._client = client
         self._value: list | None = None
+        self._index: "_TimerIndex | None" = None
 
     async def get(self) -> list:
         if self._value is None:
             self._value = await self._client.get_timers()
+            self._index = None
         return self._value
+
+    def index(self) -> "_TimerIndex":
+        if self._index is None:
+            self._index = _TimerIndex(self._value or ())
+        return self._index
 
     def invalidate(self) -> None:
         self._value = None
+        self._index = None
 
 
 _COMMIT_ORDER = {"keep": 0, "edit": 0, "add": 1}
@@ -85,6 +93,8 @@ async def reconcile_timers(
     }
     intents = sorted(commit_intents(desired), key=lambda item: _COMMIT_ORDER[item.action])
     pending_adds: list[tuple[TimerOperation, dict[str, object]]] = []
+    pending_edits: list[tuple[TimerOperation, dict[str, object], EpgEvent, str]] = []
+    edit_event_keys: list[tuple[TimerOperation, str]] = []
     # The registry is read once per pass. Every write below changes it, so the
     # snapshot is dropped then and rebuilt on the next use.
     managed_snapshot: list[ManagedTimer] | None = None
@@ -119,14 +129,15 @@ async def reconcile_timers(
                 continue
             assigned_event_keys.add(owner.event_key)
             if _timer_needs_update(current, event) or owner.event_key != event_key:
-                if await _edit_owned_timer(client, registry, owner, event, intent.movie_key, options):
-                    cache.invalidate()
-                    forget_managed()
-                    report.edited += 1
-                    assigned_event_keys.add(event_key)
-                else:
+                edit = await _submit_timer_edit(
+                    client, registry, cache, owner, event, intent.movie_key, options
+                )
+                if edit is None:
                     report.conflicts.append(f"could not safely update timer for {event.title}")
                     blocked_movie_keys.add(intent.movie_key)
+                else:
+                    pending_edits.append(edit)
+                    edit_event_keys.append((edit[0], event_key))
             else:
                 assigned_event_keys.add(event_key)
                 report.skipped += 1
@@ -139,14 +150,16 @@ async def reconcile_timers(
         )
         if owner_and_timer is not None and not owner_and_timer[1].recording:
             owner, existing = owner_and_timer
-            if await _edit_owned_timer(client, registry, owner, event, intent.movie_key, options):
-                cache.invalidate()
-                forget_managed()
-                report.edited += 1
-                assigned_event_keys.update((owner.event_key, event_key))
-            else:
+            edit = await _submit_timer_edit(
+                client, registry, cache, owner, event, intent.movie_key, options
+            )
+            if edit is None:
                 report.conflicts.append(f"could not safely replace timer for {event.title}")
                 blocked_movie_keys.add(intent.movie_key)
+            else:
+                pending_edits.append(edit)
+                edit_event_keys.append((edit[0], event_key))
+                assigned_event_keys.update((owner.event_key, event_key))
             continue
 
         # The cached list is fresh: it was loaded at the start of this cycle or
@@ -163,6 +176,17 @@ async def reconcile_timers(
         )
 
     clock = mark("intent_loop", clock)
+    if pending_edits:
+        confirmed_edits = await _verify_pending_edits(client, registry, pending_edits)
+        cache.invalidate()
+        forget_managed()
+        for operation, event_key in edit_event_keys:
+            if operation.event_key in confirmed_edits:
+                report.edited += 1
+                assigned_event_keys.add(event_key)
+            else:
+                report.conflicts.append(f"could not safely update timer for {event_key}")
+                blocked_movie_keys.add(operation.movie_key)
     if pending_adds:
         confirmed = await _verify_pending_adds(client, registry, pending_adds)
         cache.invalidate()
@@ -285,18 +309,24 @@ async def _verify_pending_adds(
     return confirmed
 
 
-async def _edit_owned_timer(
+async def _submit_timer_edit(
     client,
     registry: TimerRegistry,
+    cache: "_TimerCache",
     owner: ManagedTimer,
     event: EpgEvent,
     movie_key: str,
     options: TimerOptions,
-) -> bool:
-    live_timers = await client.get_timers()
-    current = _timer_for_owner(owner, live_timers)
+) -> tuple[TimerOperation, dict[str, object], EpgEvent, str] | None:
+    """Record and send one edit, without confirming the result.
+
+    Confirmation needs the refreshed timer list, which costs a full transfer.
+    The caller submits every edit and confirms them together, the same shape
+    the add path uses.
+    """
+    current = cache.index().find_owner(owner)
     if current is None or current.recording:
-        return False
+        return None
     event_key = _event_key(event)
     payload = _event_payload(event, movie_key)
     payload["replace_event_key"] = owner.event_key
@@ -306,21 +336,32 @@ async def _edit_owned_timer(
     try:
         await client.edit_timer(current.timer_id, event, options)
     except Exception as exc:
-        refreshed = await client.get_timers()
-        updated = _timer_for_event(event, refreshed)
-        if updated is None:
-            registry.fail_operation(operation.operation_id, str(exc))
-            return False
-        current = updated
-    else:
-        refreshed = await client.get_timers()
-        updated = _timer_for_event(event, refreshed)
-        if updated is None:
-            registry.fail_operation(operation.operation_id, "edited timer not present in refreshed timer list")
-            return False
-        current = updated
-    registry.commit_operation(operation.operation_id, current)
-    return True
+        registry.fail_operation(operation.operation_id, str(exc))
+    return operation, payload, event, current.timer_id
+
+
+async def _verify_pending_edits(
+    client,
+    registry: TimerRegistry,
+    submitted: Sequence[tuple[TimerOperation, dict[str, object], EpgEvent, str]],
+) -> set[str]:
+    """Resolve submitted edits against one refreshed timer list."""
+    if not submitted:
+        return set()
+    index = _TimerIndex(await client.get_timers())
+    confirmed: set[str] = set()
+    for operation, payload, event, previous_id in submitted:
+        current = index.find(event)
+        if current is None:
+            current = index.find_by_timer_id(previous_id)
+        if current is None:
+            registry.fail_operation(
+                operation.operation_id, "edited timer not present in refreshed timer list"
+            )
+            continue
+        registry.commit_operation(operation.operation_id, current)
+        confirmed.add(operation.event_key)
+    return confirmed
 
 
 async def _delete_owned_timer(
@@ -391,9 +432,73 @@ def _timer_for_intent(intent: TimerIntent, timers: Sequence[TimerRecord]) -> Tim
     return _timer_for_event(intent.event, timers)
 
 
+class _TimerIndex:
+    """Lookup by identity instead of scanning the whole timer list.
+
+    _same_event normalises two titles per comparison, so searching a 3103-timer
+    list once per intent cost more than every DVBMS request together. The
+    identity fields and the fallback title are indexed once per list.
+    """
+
+    def __init__(self, timers: Sequence[TimerRecord]) -> None:
+        self._timers = timers
+        self._by_event_id: dict[str, TimerRecord] = {}
+        self._by_pdc: dict[str, TimerRecord] = {}
+        self._by_title: dict[tuple[str, object, str], list[TimerRecord]] = {}
+        for timer in timers:
+            if timer.event_id:
+                self._by_event_id.setdefault(timer.event_id, timer)
+            if timer.pdc:
+                self._by_pdc.setdefault(timer.pdc, timer)
+            title = normalize_title(timer.title)
+            if title:
+                key = (timer.channel_id, timer.start.date(), title)
+                self._by_title.setdefault(key, []).append(timer)
+
+    def find_by_timer_id(self, timer_id: str) -> TimerRecord | None:
+        for timer in self._timers:
+            if timer.timer_id == timer_id:
+                return timer
+        return None
+
+    def find_owner(self, owner: ManagedTimer) -> TimerRecord | None:
+        """The live timer a managed owner refers to."""
+        if owner.timer_guid:
+            for timer in self._timers:
+                if timer.guid == owner.timer_guid:
+                    return timer
+        if owner.timer_id:
+            match = self.find_by_timer_id(owner.timer_id)
+            if match is not None:
+                return match
+        if owner.timer_signature:
+            for timer in self._timers:
+                if timer_signature(timer) == owner.timer_signature:
+                    return timer
+        return None
+
+    def find(self, event: EpgEvent) -> TimerRecord | None:
+        if event.event_id:
+            candidate = self._by_event_id.get(event.event_id)
+            if candidate is not None and candidate.channel_id == event.channel_id:
+                return candidate
+        if event.pdc:
+            candidate = self._by_pdc.get(event.pdc)
+            if candidate is not None and candidate.channel_id == event.channel_id:
+                return candidate
+        wanted = normalize_title(event.title)
+        if not wanted:
+            return None
+        for timer in self._by_title.get((event.channel_id, event.start.date()), ()):
+            actual = normalize_title(timer.title)
+            if actual == wanted or actual.startswith(wanted):
+                if abs((timer.start - event.start).total_seconds()) <= 3 * 60 * 60:
+                    return timer
+        return None
+
+
 def _timer_for_event(event: EpgEvent, timers: Sequence[TimerRecord]) -> TimerRecord | None:
-    matches = [timer for timer in timers if _same_event(event, timer)]
-    return matches[0] if matches else None
+    return _TimerIndex(timers).find(event)
 
 
 def _timer_for_operation(
