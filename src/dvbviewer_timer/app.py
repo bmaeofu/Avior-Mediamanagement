@@ -5,7 +5,7 @@ import os
 import tempfile
 import time
 from contextlib import asynccontextmanager
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 from typing import Callable, Mapping, Sequence
@@ -78,6 +78,11 @@ class TimerApplication:
         # Wall-clock seconds per reconciliation stage, so a slow run points at the
         # stage that took the time instead of requiring a profiler.
         self.last_phase_timings: dict[str, float] = {}
+        # What the current cycle is doing. Written before each stage so a run
+        # that appears stuck says where it is instead of a bare "running".
+        self.phase: str = "idle"
+        self.phase_detail: str = ""
+        self.phase_since: datetime | None = None
         self._closed = False
 
     @staticmethod
@@ -200,6 +205,7 @@ class TimerApplication:
 
                 timings: dict[str, float] = {}
 
+                self._phase("channels", "reading channel list")
                 started = time.perf_counter()
                 live_channels = await self.client.get_channels("HD")
                 channel_by_id = {channel.channel_id: channel for channel in live_channels}
@@ -211,6 +217,7 @@ class TimerApplication:
 
                 timings["channels"] = time.perf_counter() - started
 
+                self._phase("epg", "stored snapshot")
                 started = time.perf_counter()
                 now = datetime.now(ZoneInfo(config.timer.timezone)).replace(tzinfo=None)
                 interval = config.epg.refresh_interval_seconds
@@ -233,6 +240,7 @@ class TimerApplication:
                 epg_events = [e for e in stored if e.channel_id in channel_ids]
                 timings["epg"] = time.perf_counter() - started
 
+                self._phase("scan", f"{len(config.media.search_paths)} roots")
                 started = time.perf_counter()
                 roots = [Path(path) for path in config.media.search_paths]
                 library = self.library_scanner(roots)
@@ -247,6 +255,7 @@ class TimerApplication:
                 if library.scan_errors:
                     raise RuntimeError("library scan incomplete: " + "; ".join(library.scan_errors))
 
+                self._phase("classify", f"{len(epg_events)} events")
                 started = time.perf_counter()
                 decisions = []
                 for event in epg_events:
@@ -262,11 +271,13 @@ class TimerApplication:
                 timings["classify"] = time.perf_counter() - started
                 self.last_decisions = decisions
 
+                self._phase("timers", "reading timer list")
                 started = time.perf_counter()
                 timers = await self.client.get_timers()
                 timings["timers"] = time.perf_counter() - started
                 managed_ids = self.registry.managed_timer_ids_for(timers)
 
+                self._phase("plan", f"{len(decisions)} decisions")
                 started = time.perf_counter()
                 desired = plan_movie_timers(
                     decisions,
@@ -323,13 +334,22 @@ class TimerApplication:
                 self.last_status = "ok"
             except Exception as exc:
                 self.last_status = "error"
-                self.last_error = str(exc)
+                self.last_error = f"{type(exc).__name__}: {exc}"
+            finally:
+                self._phase("idle", "")
             return self.status()
 
     async def run_scheduler(self) -> None:
         while True:
             await self.reconcile_once()
             await asyncio.sleep(self.config.timer.reconciliation_interval_seconds)
+
+    def _phase(self, phase: str, detail: str = "") -> None:
+        """Record the current stage and when it started."""
+        if phase != self.phase:
+            self.phase_since = datetime.now(timezone.utc)
+        self.phase = phase
+        self.phase_detail = detail
 
     def status(self) -> dict[str, object]:
         return {
@@ -344,6 +364,9 @@ class TimerApplication:
             "library_scanned_at": self.last_library_scanned_at,
             "epg_refreshed_at": self.epg_refreshed_at,
             "epg_stored_events": self.epg_event_count,
+            "phase": self.phase,
+            "phase_since": self.phase_since,
+            "phase_detail": self.phase_detail,
             "phase_timings": self.last_phase_timings,
             "epg_events_seen": len(self.last_decisions),
             "timers_added": self.last_report.added,
