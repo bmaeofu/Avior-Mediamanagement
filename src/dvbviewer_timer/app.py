@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import re
 import tempfile
 import time
 import bisect
@@ -250,6 +251,9 @@ class TimerApplication:
                         "EPG store is empty and no refresh produced events"
                     )
                 epg_events = [e for e in stored if e.channel_id in channel_ids]
+                if config.epg.title_filter:
+                    title_filter = re.compile(config.epg.title_filter, re.IGNORECASE)
+                    epg_events = [e for e in epg_events if title_filter.search(e.title)]
                 timings["epg"] = time.perf_counter() - started
 
                 self._phase("scan", f"{len(config.media.search_paths)} roots")

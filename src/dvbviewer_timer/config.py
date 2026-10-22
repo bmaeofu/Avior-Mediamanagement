@@ -129,6 +129,21 @@ class EpgConfig(StrictModel):
     """
 
     refresh_interval_seconds: int = Field(default=12 * 3600, ge=60)
+    # Keep only EPG events whose title matches this regex, before any film rule
+    # runs. Intended for narrowing a test to one series without rewriting the
+    # rule set. Empty means every stored event is classified.
+    title_filter: str | None = None
+
+    @field_validator("title_filter")
+    @classmethod
+    def validate_title_filter(cls, value: str | None) -> str | None:
+        if value is None or not value.strip():
+            return None
+        try:
+            re.compile(value)
+        except re.error as exc:
+            raise ValueError(f"epg.title_filter is not a valid regex: {exc}") from exc
+        return value
 
 
 class ChannelConfig(StrictModel):
