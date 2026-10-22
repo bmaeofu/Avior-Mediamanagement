@@ -125,3 +125,40 @@ def test_a_configured_banner_without_an_episode_marker_is_not_reduced(tmp_path: 
     index = scan_library([root], series_prefixes=("Der Film",))
 
     assert "teil2" not in index.by_name_key
+
+
+def test_a_banner_matches_the_plain_recording_without_an_episode_marker(
+    tmp_path: Path,
+) -> None:
+    """Both copies of a marker-free episode must answer to the same name.
+
+    The library holds "Heiter bis tödlich - Morden im Norden - Ausgekocht" and
+    "Morden im Norden - Ausgekocht". The plain file proves the operator treats
+    the shortened name as its own recording, so the bannered copy is the same
+    episode and must be found under both names.
+    """
+    root = tmp_path / "media" / "tv"
+    bannered = make_recording(
+        root, "Heiter bis tödlich - Morden im Norden - Ausgekocht"
+    )
+    plain = make_recording(root, "Morden im Norden - Ausgekocht")
+
+    index = scan_library([root], series_prefixes=("Heiter bis tödlich",))
+
+    assert bannered in {entry.path for entry in index.by_name_key["mordenimnordenausgekocht"]}
+    assert plain in {entry.path for entry in index.by_name_key["mordenimnordenausgekocht"]}
+    assert bannered in {
+        entry.path
+        for entry in index.by_name_key["heiterbistödlichmordenimnordenausgekocht"]
+    }
+
+
+def test_a_banner_without_a_counterpart_keeps_its_own_name_only(tmp_path: Path) -> None:
+    """No marker and no plain twin: the shortened name would be a guess."""
+    root = tmp_path / "media" / "tv"
+    bannered = make_recording(root, "Heiter bis tödlich - Morden im Norden - Neu")
+
+    index = scan_library([root], series_prefixes=("Heiter bis tödlich",))
+
+    assert "mordenimnordenneu" not in index.by_name_key
+    assert bannered in {entry.path for entry in index.by_name_key["heiterbistödlichmordenimnordenneu"]}

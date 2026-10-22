@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import os
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import lru_cache
 from datetime import datetime
 from pathlib import Path
@@ -122,31 +122,24 @@ def _sidecar_year(base: str) -> int | None:
         return None
 
 
-def series_prefix_alias(stem: str, prefixes: Sequence[str] = ()) -> str | None:
-    """The name with a configured series banner removed, as a second match key.
+def strip_series_prefix(stem: str, prefixes: Sequence[str]) -> str | None:
+    """The name with a configured series banner removed.
 
     "Heiter bis toedlich - Morden im Norden (3) - Mann am Spiess" with the
-    configured prefix "Heiter bis toedlich"
+    configured banner "Heiter bis toedlich"
       -> "Morden im Norden (3) - Mann am Spiess"
 
-    Broadcasters air a series under an umbrella brand and Avior-Go keeps that
-    brand in the file name while the EPG omits it, so the plain keys can never
-    meet. Only banners from the configuration are removed, and only when the
-    remainder still carries an episode marker: guessing at arbitrary dash parts
-    would strip a real title part ("Der Film - Teil 2") and could make two
-    unrelated recordings collide.
+    Only banners from the configuration are removed, so the split never has to
+    guess where a title ends. Whether the result becomes a match key is decided
+    by scan_library, which can see the rest of the library.
     """
     folded = stem.casefold()
     for prefix in prefixes:
-        banner = prefix.casefold()
-        if not folded.startswith(banner):
+        if not folded.startswith(prefix.casefold()):
             continue
-        remainder = stem[len(prefix) :].lstrip(" -")
-        if not remainder or _EPISODE_MARKER.search(remainder) is None:
-            continue
-        alias = normalize_title(remainder)
-        if alias:
-            return alias
+        remainder = stem[len(prefix) :].lstrip(" -").strip()
+        if remainder:
+            return remainder
     return None
 
 
@@ -159,12 +152,16 @@ def index_entry(path: Path, prefixes: Sequence[str] = ()) -> MovieFile:
     scan on the shfs mount.
     """
     key = normalize_title(path.stem)
-    alias = series_prefix_alias(path.stem, prefixes)
+    stripped = strip_series_prefix(path.stem, prefixes)
     year_match = re.search(r"\((?:19|20)\d{2}\)", path.stem)
     return MovieFile(
         path=path,
         canonical_key=key,
-        aliases=(alias,) if alias and alias != key else (),
+        # Filled by scan_library, which alone can tell whether the shortened
+        # form is safe. Holds the stripped name, already normalised.
+        # The raw stripped name; scan_library decides whether it is safe and
+        # normalises it into the lookup table.
+        aliases=(stripped,) if stripped else (),
         year=int(year_match.group(0).strip("()")) if year_match else None,
         log_status="unknown",
         metadata=None,
@@ -174,6 +171,31 @@ def index_entry(path: Path, prefixes: Sequence[str] = ()) -> MovieFile:
         audio_codecs=(),
         audio_channels=(),
     )
+
+
+def _confirm_aliases(movies: Sequence[MovieFile]) -> tuple[MovieFile, ...]:
+    """Keep only the shortened names that cannot merge unrelated recordings.
+
+    A shortened name is safe when it still carries an episode marker, or when
+    the library holds the same name without a banner: the operator already
+    treats "Morden im Norden - Ausgekocht" as its own recording, so the
+    bannered copy describes the same one. Without either signal the shortened
+    form is dropped, because "Der Film - Teil 2" would otherwise collapse into
+    a title that matches anything called "Teil 2".
+    """
+    plain = {movie.canonical_key for movie in movies}
+    confirmed: list[MovieFile] = []
+    for movie in movies:
+        if not movie.aliases:
+            confirmed.append(movie)
+            continue
+        kept = tuple(
+            alias
+            for alias in movie.aliases
+            if _EPISODE_MARKER.search(alias) is not None or normalize_title(alias) in plain
+        )
+        confirmed.append(replace(movie, aliases=kept) if kept != movie.aliases else movie)
+    return tuple(confirmed)
 
 
 def scan_library(
@@ -208,7 +230,7 @@ def scan_library(
             scanned_roots.append(str(root))
             root_counts[str(root)] = len(movies_by_path) - before
 
-    movies = tuple(movies_by_path.values())
+    movies = _confirm_aliases(tuple(movies_by_path.values()))
     grouped: dict[str, list[MovieFile]] = {}
     for movie in movies:
         if movie.canonical_key:
