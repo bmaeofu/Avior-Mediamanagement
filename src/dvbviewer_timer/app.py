@@ -27,7 +27,7 @@ from .dvbms import DvbmsClient, DvbmsError
 from .epg_store import EpgStore
 from .library import LibraryIndex, normalize_title, scan_library
 from .planner import DesiredTimerSet, plan_movie_timers
-from .reconcile import ReconcileReport, reconcile_timers
+from .reconcile import ReconcileReport, commit_intents, reconcile_timers
 from .registry import ManagedTimer, TimerRegistry, timer_signature
 from .rules import Classifier, OpenAICompatibleClassifier, classify_event
 
@@ -339,7 +339,7 @@ class TimerApplication:
                     priority=config.timer.priority,
                     after_process=config.timer.after_process,
                 )
-                self._phase("commit", f"{len(desired.intents)} intents")
+                self._phase("commit", f"{len(commit_intents(desired))} intents")
                 started = time.perf_counter()
                 self.last_report = await reconcile_timers(
                     self.client, self.registry, desired, timer_options

@@ -42,6 +42,18 @@ class _TimerCache:
         self._value = None
 
 
+_COMMIT_ORDER = {"keep": 0, "edit": 0, "add": 1}
+
+
+def commit_intents(desired: DesiredTimerSet) -> list[TimerIntent]:
+    """Return the intents reconciliation will act on, keep and edit first."""
+    return [
+        item
+        for item in desired.intents
+        if item.action in _COMMIT_ORDER and item.event is not None
+    ]
+
+
 async def reconcile_timers(
     client,
     registry: TimerRegistry,
@@ -58,11 +70,7 @@ async def reconcile_timers(
     blocked_movie_keys = {
         operation.movie_key for operation in pending_before if operation.event_key in blocked_event_keys
     }
-    priority = {"keep": 0, "edit": 0, "add": 1}
-    intents = sorted(
-        (item for item in desired.intents if item.action in priority and item.event is not None),
-        key=lambda item: priority[item.action],
-    )
+    intents = sorted(commit_intents(desired), key=lambda item: _COMMIT_ORDER[item.action])
 
     for intent in intents:
         event = intent.event
