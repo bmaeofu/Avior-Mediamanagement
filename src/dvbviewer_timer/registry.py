@@ -113,17 +113,26 @@ class TimerRegistry:
         ]
 
     def managed_timer_ids_for(self, timers: Sequence[TimerRecord]) -> set[str]:
-        """Map persisted app ownership to the live DVBMS IDs for this process."""
+        """Map persisted app ownership to the live DVBMS IDs for this process.
+
+        The comparison used to compute timer_signature(timer) inside the owner
+        loop, so a 3103-timer list against 351 owners meant 1.09 million
+        signature builds -- each formatting a title and two datetimes. The live
+        install spent most of the "reading timer list" phase on that. Both sides
+        are now prepared once and compared through sets.
+        """
         owners = self.load_managed_timers()
+        if not owners:
+            return set()
+        owner_guids = {owner.timer_guid for owner in owners if owner.timer_guid}
+        owner_ids = {owner.timer_id for owner in owners if owner.timer_id}
+        owner_signatures = {owner.timer_signature for owner in owners if owner.timer_signature}
         return {
             timer.timer_id
             for timer in timers
-            if any(
-                (owner.timer_guid and owner.timer_guid == timer.guid)
-                or (owner.timer_id and owner.timer_id == timer.timer_id)
-                or owner.timer_signature == timer_signature(timer)
-                for owner in owners
-            )
+            if (timer.guid and timer.guid in owner_guids)
+            or (timer.timer_id and timer.timer_id in owner_ids)
+            or timer_signature(timer) in owner_signatures
         }
 
     def load_pending_operations(self) -> list[TimerOperation]:
