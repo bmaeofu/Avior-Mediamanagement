@@ -11,6 +11,8 @@ export interface StatusResponse {
   library_movies: number;
   library_scanned_at: string | null;
   phase_timings: Record<string, number>;
+  epg_refreshed_at: string | null;
+  epg_stored_events: number;
   epg_events_seen: number;
   timers_added: number;
   timers_edited: number;

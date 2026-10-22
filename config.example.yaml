@@ -8,6 +8,12 @@ server:
   username: null
 
 # Read-only Avior MongoDB used to load name_exclude/sub_exclude at reconciliation time.
+# DVBMS refreshes its own EPG every twelve hours, so a full fetch per
+# reconciliation only costs time. Events are stored in /state/epg.sqlite and
+# reused until this interval has elapsed; a restart reads the stored copy.
+epg:
+  refresh_interval_seconds: 43200
+
 avior_go:
   mongo_url: "mongodb://192.168.178.75:27017"
   database: "Avior"

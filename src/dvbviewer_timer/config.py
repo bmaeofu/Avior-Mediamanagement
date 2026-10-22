@@ -103,6 +103,16 @@ class MediaConfig(StrictModel):
         return values
 
 
+class EpgConfig(StrictModel):
+    """How often the full EPG is fetched from the media server.
+
+    DVBMS refreshes its own EPG every twelve hours, so a shorter interval only
+    spends time without gaining information.
+    """
+
+    refresh_interval_seconds: int = Field(default=12 * 3600, ge=60)
+
+
 class ChannelConfig(StrictModel):
     channel_id: str
     epg_id: str
@@ -203,6 +213,7 @@ class LlmConfig(StrictModel):
 class AppConfig(StrictModel):
     server: ServerConfig
     media: MediaConfig = MediaConfig()
+    epg: EpgConfig = EpgConfig()
     channels: tuple[ChannelConfig, ...] = ()
     film_rules: tuple[FilmRuleConfig, ...] = ()
     series: SeriesConfig = SeriesConfig(

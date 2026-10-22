@@ -18,6 +18,12 @@ server:
   base_url: "http://192.168.178.103:8089"
   username: null
 
+# DVBMS refreshes its own EPG every twelve hours, so a full fetch per
+# reconciliation only costs time. Events are stored in /state/epg.sqlite and
+# reused until this interval has elapsed; a restart reads the stored copy.
+epg:
+  refresh_interval_seconds: 43200
+
 avior_go:
   mongo_url: "mongodb://192.168.178.75:27017"
   database: "Avior"

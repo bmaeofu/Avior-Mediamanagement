@@ -320,7 +320,11 @@ onBeforeUnmount(() => {
               <v-card class="metric-card">
                 <div class="metric-top"><span>EPG events reviewed</span><v-icon icon="mdi-calendar-search" /></div>
                 <div class="metric-value">{{ status?.epg_events_seen ?? 0 }}</div>
-                <div class="metric-foot">Across configured HD channels</div>
+                <div class="metric-foot">
+                  {{ status?.epg_refreshed_at
+                     ? `EPG fetched ${new Date(status.epg_refreshed_at).toLocaleString("de-DE")}`
+                     : "EPG not fetched yet" }}
+                </div>
               </v-card>
               <v-card class="metric-card">
                 <div class="metric-top"><span>Managed timers</span><v-icon icon="mdi-timer-check-outline" /></div>

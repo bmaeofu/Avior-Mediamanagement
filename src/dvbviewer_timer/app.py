@@ -22,6 +22,7 @@ from .avior import AviorMongoError, AviorMongoRepository
 from .config import AppConfig, ConfigError, load_config
 from .domain import Channel, EpgEvent, TimerOptions, TimerRecord
 from .dvbms import DvbmsClient, DvbmsError
+from .epg_store import EpgStore
 from .library import LibraryIndex, normalize_title, scan_library
 from .planner import DesiredTimerSet, plan_movie_timers
 from .reconcile import ReconcileReport, reconcile_timers
@@ -59,6 +60,9 @@ class TimerApplication:
         self.avior_go_status = "not-configured" if not self.config.avior_go.mongo_url else "checking"
         self.library_scanner = library_scanner
         self.registry = TimerRegistry(self.state_dir / "timer-registry.sqlite")
+        self.epg_store = EpgStore(self.state_dir / "epg.sqlite")
+        self.epg_refreshed_at: datetime | None = self.epg_store.last_refresh()
+        self.epg_event_count: int = self.epg_store.count()
         self.llm: Classifier | None = self._make_llm(self.config)
         self._lock = asyncio.Lock()
         self.last_run_at: datetime | None = None
@@ -202,14 +206,31 @@ class TimerApplication:
                 missing = [channel.channel_id for channel in config.channels if channel.channel_id not in channel_by_id]
                 if missing:
                     raise DvbmsError(f"configured HD channels are unavailable: {', '.join(missing)}")
+                channel_ids = {channel.channel_id for channel in config.channels}
                 channels = [channel_by_id[channel.channel_id] for channel in config.channels]
 
                 timings["channels"] = time.perf_counter() - started
 
                 started = time.perf_counter()
-                epg_events: list[EpgEvent] = []
-                for channel in channels:
-                    epg_events.extend(await self.client.get_epg(channel))
+                now = datetime.now(ZoneInfo(config.timer.timezone)).replace(tzinfo=None)
+                interval = config.epg.refresh_interval_seconds
+                stale = (
+                    self.epg_refreshed_at is None
+                    or (now - self.epg_refreshed_at).total_seconds() >= interval
+                )
+                if stale:
+                    fetched_events: list[EpgEvent] = []
+                    for channel in channels:
+                        fetched_events.extend(await self.client.get_epg(channel))
+                    self.epg_store.replace(fetched_events, now)
+                    self.epg_refreshed_at = now
+                    self.epg_event_count = len(fetched_events)
+                stored = self.epg_store.events(now)
+                if not stored:
+                    raise DvbmsError(
+                        "EPG store is empty and no refresh produced events"
+                    )
+                epg_events = [e for e in stored if e.channel_id in channel_ids]
                 timings["epg"] = time.perf_counter() - started
 
                 started = time.perf_counter()
@@ -321,6 +342,8 @@ class TimerApplication:
             "root_counts": self.last_root_counts,
             "library_movies": self.last_library_count,
             "library_scanned_at": self.last_library_scanned_at,
+            "epg_refreshed_at": self.epg_refreshed_at,
+            "epg_stored_events": self.epg_event_count,
             "phase_timings": self.last_phase_timings,
             "epg_events_seen": len(self.last_decisions),
             "timers_added": self.last_report.added,

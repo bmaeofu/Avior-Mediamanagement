@@ -27,6 +27,7 @@ Compose mounts the user share `/mnt/user/media` at `/media` read-only. It mounts
 ## Configuration notes
 
 - `server.base_url`: HTTP(S) base URL for DVBViewer Media Server.
+- `epg.refresh_interval_seconds`: how often the full EPG is fetched from DVBMS. Default 43200 (12 h), matching DVBMS's own EPG update cycle. Between refreshes the stored snapshot in `/state/epg.sqlite` is used, so a container restart needs no fetch. Events that have already ended are never returned from the store.
 - `avior_go.mongo_url`: MongoDB connection URL, e.g. `mongodb://192.168.178.75:27017`. The app reads `Avior.name_exclude` and `Avior.sub_exclude` directly each reconciliation; it does not use the Avior HTTP API or a copied UI list.
 - `avior_go.database`: Avior database name, default `Avior`.
 - `avior_go.timeout_seconds`: MongoDB server-selection/connect timeout, default `10`.
