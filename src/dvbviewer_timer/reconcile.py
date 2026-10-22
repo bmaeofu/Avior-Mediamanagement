@@ -158,7 +158,9 @@ async def reconcile_timers(
             continue
         if owner.movie_key in blocked_movie_keys:
             continue
-        live_timers = await client.get_timers()
+        # One list for the whole cleanup pass. It is refreshed after a deletion
+        # because the list can only change when this loop writes to it.
+        live_timers = await cache.get()
         current = _timer_for_owner(owner, live_timers)
         if current is None:
             _commit_delete(registry, owner)
@@ -169,6 +171,7 @@ async def reconcile_timers(
         if not await _delete_owned_timer(client, registry, owner):
             report.conflicts.append(f"could not safely remove obsolete timer for {owner.movie_key}")
         else:
+            cache.invalidate()
             report.deleted += 1
 
     return report
