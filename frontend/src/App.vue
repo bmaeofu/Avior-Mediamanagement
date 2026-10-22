@@ -48,6 +48,7 @@ const pathToAdd = ref("");
 const configError = ref("");
 const channelApiAvailable = ref(false);
 let refreshTimer: ReturnType<typeof setInterval> | undefined;
+let statusTimer: ReturnType<typeof setInterval> | undefined;
 
 const uniqueChannels = computed(() => {
   const seen = new Set<string>();
@@ -58,6 +59,16 @@ const uniqueChannels = computed(() => {
   });
 });
 const scannedRootSet = computed(() => new Set(status.value?.scanned_roots ?? []));
+
+// Ticks every second so the band shows how long the current stage has run.
+const nowTick = ref(Date.now());
+setInterval(() => { nowTick.value = Date.now(); }, 1000);
+const phaseElapsed = computed(() => {
+  const since = status.value?.phase_since;
+  if (!since) return "";
+  const seconds = Math.max(0, (nowTick.value - new Date(since).getTime()) / 1000);
+  return seconds < 60 ? `${seconds.toFixed(0)} s` : `${(seconds / 60).toFixed(1)} min`;
+});
 const timerGroups = computed(() => groupOpenTimersByMovie(
   [...timers.value.managed, ...timers.value.external],
   config.value?.timer.max_open_timers_per_movie ?? null,
@@ -131,8 +142,13 @@ async function refreshAll(): Promise<void> {
   refreshing.value = true;
   successMessage.value = "";
   try {
+    // Status drives the progress display, so it is fetched on its own and
+    // applied as soon as it arrives. Waiting for the slow timer list would make
+    // the panel up to ten seconds stale, which is why an active stage looked
+    // like a frozen "running".
+    const statusTask = loadResource("status", getStatus, (value) => { status.value = value; });
     await Promise.all([
-      loadResource("status", getStatus, (value) => { status.value = value; }),
+      statusTask,
       loadResource("channels", getChannels, (value) => {
         channels.value = value;
         channelApiAvailable.value = true;
@@ -257,10 +273,16 @@ function actionColor(action: string): string {
 onMounted(() => {
   void refreshAll();
   refreshTimer = setInterval(() => { void refreshAll(); }, 30_000);
+  // Status is cheap and carries the stage. Polling it on its own keeps the
+  // progress band current instead of waiting for the slow timer list.
+  statusTimer = setInterval(() => {
+    void loadResource("status", getStatus, (value) => { status.value = value; });
+  }, 3_000);
 });
 
 onBeforeUnmount(() => {
   if (refreshTimer) clearInterval(refreshTimer);
+  if (statusTimer) clearInterval(statusTimer);
 });
 </script>
 
@@ -283,6 +305,15 @@ onBeforeUnmount(() => {
             <v-btn icon="mdi-refresh" variant="text" :loading="refreshing" aria-label="Refresh all data" @click="refreshAll" />
           </div>
         </header>
+
+        <div v-if="status?.status === 'running'" class="run-band">
+          <v-progress-linear indeterminate color="primary" height="3" />
+          <div class="run-band-body">
+            <span class="run-band-stage">{{ status?.phase || "starting" }}</span>
+            <span v-if="status?.phase_detail" class="run-band-detail">{{ status.phase_detail }}</span>
+            <span v-if="status?.phase_since" class="run-band-since">{{ phaseElapsed }}</span>
+          </div>
+        </div>
 
         <v-alert v-if="problemList.length" class="message-alert" type="warning" variant="tonal" density="comfortable">
           <div class="alert-title">Some service data could not be refreshed.</div>
@@ -674,6 +705,11 @@ h3 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -.015em; }
 .root-state { font-size: 11px; color: #6b7d73; white-space: nowrap; }
 .phase-timings { display: flex; flex-wrap: wrap; gap: 6px 14px; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--border, #e3e9e4); }
 .phase-item { font-size: 11px; color: #6b7d73; font-variant-numeric: tabular-nums; }
+.run-band { margin: 0 0 18px; border-radius: 10px; overflow: hidden; background: #eef6f1; border: 1px solid #cfe3d8; }
+.run-band-body { display: flex; align-items: baseline; gap: 10px; padding: 10px 14px; flex-wrap: wrap; }
+.run-band-stage { font-size: 12px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: #2f7d57; }
+.run-band-detail { font-size: 13px; color: #44614f; }
+.run-band-since { margin-left: auto; font-size: 12px; color: #6b7d73; font-variant-numeric: tabular-nums; }
 .phase-live { margin: 8px 0 4px; font-size: 13px; color: #2f7d57; }
 .phase-live strong { font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; font-size: 11px; }
 .root-error { margin-top: 10px; }
