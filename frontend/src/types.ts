@@ -6,6 +6,7 @@ export interface StatusResponse {
   last_run_at: string | null;
   last_error: string | null;
   last_error_detail: string | null;
+  unavailable_channels: string[];
   scan_errors: string[];
   scanned_roots: string[];
   root_counts: Record<string, number>;

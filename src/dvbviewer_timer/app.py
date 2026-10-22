@@ -83,6 +83,7 @@ class TimerApplication:
         self.last_status = "not-run"
         self.last_error: str | None = None
         self.last_error_detail: str | None = None
+        self.unavailable_channels: list[str] = []
         self.last_report = ReconcileReport()
         self.last_decisions = []
         self.last_scan_errors: tuple[str, ...] = ()
@@ -225,11 +226,28 @@ class TimerApplication:
                 started = time.perf_counter()
                 live_channels = await self.client.get_channels("HD")
                 channel_by_id = {channel.channel_id: channel for channel in live_channels}
-                missing = [channel.channel_id for channel in config.channels if channel.channel_id not in channel_by_id]
-                if missing:
-                    raise DvbmsError(f"configured HD channels are unavailable: {', '.join(missing)}")
-                channel_ids = {channel.channel_id for channel in config.channels}
-                channels = [channel_by_id[channel.channel_id] for channel in config.channels]
+                # A channel can be re-scanned and receive a new ID, which used to
+                # stop every cycle. The remaining channels are still usable, so a
+                # missing one is reported and skipped instead.
+                missing = [
+                    configured
+                    for configured in config.channels
+                    if configured.channel_id not in channel_by_id
+                ]
+                self.unavailable_channels = [
+                    f"{configured.name} ({configured.channel_id})" for configured in missing
+                ]
+                channel_ids = {
+                    configured.channel_id
+                    for configured in config.channels
+                    if configured.channel_id in channel_by_id
+                }
+                channels = [channel_by_id[cid] for cid in channel_ids]
+                if not channels:
+                    raise DvbmsError(
+                        "no configured HD channel is available: "
+                        + ", ".join(self.unavailable_channels)
+                    )
 
                 timings["channels"] = time.perf_counter() - started
 
@@ -394,6 +412,7 @@ class TimerApplication:
             "last_run_at": self.last_run_at,
             "last_error": self.last_error,
             "last_error_detail": self.last_error_detail,
+            "unavailable_channels": self.unavailable_channels,
             "scan_errors": self.last_scan_errors,
             "scanned_roots": self.last_scanned_roots,
             "root_counts": self.last_root_counts,

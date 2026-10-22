@@ -353,6 +353,19 @@ onBeforeUnmount(() => {
               </v-expansion-panels>
             </v-alert>
 
+            <v-alert
+              v-if="status?.unavailable_channels?.length"
+              type="warning"
+              variant="tonal"
+              class="run-error"
+              density="compact"
+            >
+              <div class="run-error-title">Configured channels are not in the Media Server</div>
+              <ul class="channel-list">
+                <li v-for="name in status.unavailable_channels" :key="name">{{ name }}</li>
+              </ul>
+            </v-alert>
+
             <div class="metric-grid">
               <v-card class="metric-card">
                 <div class="metric-top"><span>Media Server</span><v-icon icon="mdi-server-network" /></div>
@@ -716,6 +729,7 @@ h3 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -.015em; }
 .root-state { font-size: 11px; color: #6b7d73; white-space: nowrap; }
 .run-error { margin-bottom: 18px; }
 .run-error-title { font-weight: 600; overflow-wrap: anywhere; }
+.channel-list { margin: 6px 0 0; padding-left: 20px; font-size: 13px; }
 .error-detail { margin-top: 6px; background: transparent; }
 .error-trace { margin: 0; font-size: 12px; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--muted, #5b6b60); }
 .phase-timings { display: flex; flex-wrap: wrap; gap: 6px 14px; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--border, #e3e9e4); }

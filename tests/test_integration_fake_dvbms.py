@@ -251,3 +251,46 @@ def test_existing_recording_name_suppresses_timer_and_leaves_manual_timer_alone(
     assert next(timer for timer in fake.timers if timer["source"] == "Manual") == manual
     # Nothing was written, so the journal stays empty.
     assert service.registry.load_recent_operations() == []
+
+
+def test_a_missing_channel_is_reported_and_the_rest_still_runs(tmp_path: Path) -> None:
+    """One re-scanned channel must not stop the whole cycle.
+
+    DVBMS hands out a new channel ID when a transponder is re-read, and the
+    configured list then points at an ID that no longer exists. Aborting on
+    that turned a single stale entry into a total outage.
+    """
+    media_root = tmp_path / "media" / "tv"
+    media_root.mkdir(parents=True)
+
+    def scan_temp_media(_roots, **_kwargs):
+        return scan_library([media_root])
+
+    config_path = tmp_path / "config.yaml"
+    _write_config(config_path)
+    payload = yaml.safe_load(config_path.read_text(encoding="utf-8"))
+    payload["channels"].append(
+        {"channel_id": "999", "epg_id": "999", "name": "MDR Sachsen HD (AC3,deu)"}
+    )
+    config_path.write_text(yaml.safe_dump(payload, allow_unicode=True), encoding="utf-8")
+
+    # One event so the cycle has an EPG snapshot; the channel question is
+    # independent of what the event contains.
+    now = datetime.now().replace(tzinfo=None)
+    start = datetime.combine(now.date() + timedelta(days=1), time(20, 15))
+    fake = FakeDvbmsServer([_epg_event(start, "ev-1", "pdc-1")], [])
+    client = DvbmsClient("http://fake-dvbms", transport=httpx.ASGITransport(app=fake.app))
+    service = TimerApplication(
+        config_path,
+        tmp_path / "state",
+        client=client,
+        avior_db=FakeAviorDb(),
+        library_scanner=scan_temp_media,
+        environment={},
+    )
+
+    status = asyncio.run(service.reconcile_once())
+    asyncio.run(service.close())
+
+    assert status["status"] == "ok", status["last_error_detail"] or status["last_error"]
+    assert status["unavailable_channels"] == ["MDR Sachsen HD (AC3,deu) (999)"]
