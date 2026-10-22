@@ -461,36 +461,3 @@ def test_external_matching_timer_counts_toward_movie_cap(tmp_path: Path) -> None
     assert response.json()["external"][0]["movie_key"] == "allesgelogen:2024"
     assert response.json()["external"][0]["open"] is True
     assert dvbms.add_calls == 0
-
-
-def test_handlers_do_not_share_the_reconcile_client(tmp_path: Path) -> None:
-    """httpx.AsyncClient is bound to one loop; the handlers must not reuse it.
-
-    The reconcile runs on its own loop in a worker thread (see run_scheduler),
-    so touching that client from a handler raises "bound to a different event
-    loop". Handlers go through admin_client().
-    """
-    config_path = tmp_path / "config.yaml"
-    write_config(config_path)
-    dvbms = FakeDvbms()
-    app = create_app(
-        config_path,
-        tmp_path / "state",
-        client=dvbms,
-        library_scanner=empty_library,
-        start_scheduler=False,
-    )
-
-    async def run():
-        async with app.router.lifespan_context(app):
-            service = app.state.timer_service
-            # Without injection the accessor builds a separate client.
-            service._injected_client = False
-            service._admin_client = None
-            admin = service.admin_client()
-            assert admin is not service.client
-            assert service.admin_client() is admin, "admin client is reused, not rebuilt"
-            await admin.close()
-            service._admin_client = None
-
-    asyncio.run(run())

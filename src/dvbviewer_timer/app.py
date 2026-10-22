@@ -82,9 +82,6 @@ class TimerApplication:
         self.phase: str = "idle"
         self.phase_detail: str = ""
         self._stopping = False
-        self._admin_client: DvbmsClient | None = None
-        self._rebuild_client = False
-        self._rebuild_llm = False
         self._closed = False
 
     @staticmethod
@@ -122,11 +119,8 @@ class TimerApplication:
         self._closed = True
         if self.llm is not None and hasattr(self.llm, "close"):
             await self.llm.close()
-        # The worker client belongs to the reconcile thread's loop, which is
-        # closed by now; aclose() there would fail. Only the admin client lives
-        # on this loop.
-        if self._admin_client is not None:
-            await self._admin_client.close()
+        if hasattr(self.client, "close"):
+            await self.client.close()
         if self.avior_db is not None:
             self.avior_db.close()
 
@@ -147,19 +141,18 @@ class TimerApplication:
                 temporary_path.unlink(missing_ok=True)
             raise ConfigError(str(exc)) from exc
 
-        # The DVBMS client and the LLM belong to the reconcile thread's event
-        # loop. Closing them here would raise "bound to a different event loop",
-        # so the config is stored and the worker rebuilds its own objects on the
-        # next cycle, where the correct loop is running.
-        if new_config.server != self.config.server:
-            self._rebuild_client = True
-        self.avior_go_status = "not-configured" if not new_config.avior_go.mongo_url else "checking"
-        if new_config.avior_go != self.config.avior_go:
+        if not self._injected_client and new_config.server != self.config.server:
+            await self.client.close()
+            self.client = self._make_client(new_config)
+        if not self._injected_avior_db and new_config.avior_go != self.config.avior_go:
             if self.avior_db is not None:
                 self.avior_db.close()
             self.avior_db = self._make_avior_db(new_config)
+        self.avior_go_status = "not-configured" if not new_config.avior_go.mongo_url else "checking"
+        if self.llm is not None and hasattr(self.llm, "close"):
+            await self.llm.close()
         self.config = new_config
-        self._rebuild_llm = True
+        self.llm = self._make_llm(new_config)
         return new_config
 
     async def reconcile_once(self) -> dict[str, object]:
@@ -174,16 +167,6 @@ class TimerApplication:
             self.avior_go_status = "not-configured" if not self.config.avior_go.mongo_url else "checking"
             try:
                 config = load_config(self.config_path, self.environment)
-                if self._rebuild_client or self._rebuild_llm:
-                    if self._rebuild_client and not self._injected_client:
-                        await self.client.close()
-                        self.client = self._make_client(self.config)
-                    if self._rebuild_llm:
-                        if self.llm is not None and hasattr(self.llm, "close"):
-                            await self.llm.close()
-                        self.llm = self._make_llm(self.config)
-                    self._rebuild_client = False
-                    self._rebuild_llm = False
                 if config != self.config:
                     previous_config = self.config
                     self.config = config
@@ -380,26 +363,7 @@ class TimerApplication:
                     asyncio.sleep(self.config.timer.reconciliation_interval_seconds)
                 )
         finally:
-            # The client belongs to this loop; close it here, before the loop goes.
-            try:
-                loop.run_until_complete(self.client.close())
-            except Exception:  # noqa: BLE001 - shutdown must not raise
-                pass
             loop.close()
-
-    def admin_client(self) -> DvbmsClient:
-        """Client for the HTTP handlers, created on uvicorn's loop.
-
-        httpx.AsyncClient binds its connection pool to the loop that first used
-        it. The reconcile runs on its own loop in a worker thread, so the
-        handlers must not touch that client. They get a separate one here,
-        created lazily because only a running loop can build it.
-        """
-        if self._admin_client is None:
-            # An injected client (tests, or a caller that owns the loop) is
-            # shared deliberately; never build a second one behind its back.
-            self._admin_client = self.client if self._injected_client else self._make_client(self.config)
-        return self._admin_client
 
     def stop(self) -> None:
         self._stopping = True
@@ -532,7 +496,7 @@ def create_app(
     @app.get("/api/channels")
     async def get_channels():
         try:
-            channels = await service.admin_client().get_channels("HD")
+            channels = await service.client.get_channels("HD")
         except DvbmsError as exc:
             raise HTTPException(status_code=502, detail=str(exc)) from exc
         allowed = {channel.channel_id for channel in service.config.channels}
@@ -545,7 +509,7 @@ def create_app(
     @app.get("/api/timers")
     async def get_timers():
         try:
-            timers = await service.admin_client().get_timers()
+            timers = await service.client.get_timers()
         except DvbmsError as exc:
             raise HTTPException(status_code=502, detail=str(exc)) from exc
         owners = service.registry.load_managed_timers()
