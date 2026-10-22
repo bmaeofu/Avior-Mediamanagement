@@ -106,3 +106,62 @@ def test_recent_operations_expose_failure_state_without_payload(tmp_path) -> Non
     assert history[0].error == "DVBMS timeout"
     assert history[0].updated_at
     assert not hasattr(history[0], "payload_json")
+
+
+def test_operation_journal_is_pruned_on_startup(tmp_path: Path) -> None:
+    """The journal is history; unbounded growth reached 100 MB in a day."""
+    import sqlite3
+
+    path = tmp_path / "reg.sqlite"
+    connection = sqlite3.connect(str(path))
+    connection.execute(
+        "CREATE TABLE timer_operations (operation_id TEXT PRIMARY KEY, event_key TEXT NOT NULL,"
+        " movie_key TEXT NOT NULL, action TEXT NOT NULL, payload_json TEXT NOT NULL,"
+        " status TEXT NOT NULL, error TEXT, updated_at TEXT NOT NULL)"
+    )
+    connection.executemany(
+        "INSERT INTO timer_operations VALUES (?,?,?,?,?,?,?,?)",
+        [
+            (f"op{i}", "k", "m", "add", "{}", "committed", None, f"2026-10-{(i % 28) + 1:02d}T10:00:00")
+            for i in range(TimerRegistry.OPERATION_RETENTION + 500)
+        ],
+    )
+    connection.commit()
+    connection.close()
+
+    TimerRegistry(path)
+
+    connection = sqlite3.connect(str(path))
+    remaining = connection.execute("SELECT COUNT(*) FROM timer_operations").fetchone()[0]
+    connection.close()
+    assert remaining == TimerRegistry.OPERATION_RETENTION
+
+
+def test_pruning_never_drops_a_pending_operation(tmp_path: Path) -> None:
+    """A pending write-ahead entry must survive, or the recovery is lost."""
+    import sqlite3
+
+    path = tmp_path / "reg.sqlite"
+    registry = TimerRegistry(path)
+    connection = sqlite3.connect(str(path))
+    connection.execute(
+        "INSERT INTO timer_operations VALUES ('pending-op','k','m','add','{}','pending',NULL,'2000-01-01T00:00:00')"
+    )
+    connection.executemany(
+        "INSERT INTO timer_operations VALUES (?,?,?,?,?,?,?,?)",
+        [
+            (f"new{i}", "k", "m", "add", "{}", "committed", None, f"2026-10-22T10:{i % 60:02d}:00")
+            for i in range(TimerRegistry.OPERATION_RETENTION + 10)
+        ],
+    )
+    connection.commit()
+    connection.close()
+
+    TimerRegistry(path)
+
+    connection = sqlite3.connect(str(path))
+    pending = connection.execute(
+        "SELECT COUNT(*) FROM timer_operations WHERE status = 'pending'"
+    ).fetchone()[0]
+    connection.close()
+    assert pending == 1

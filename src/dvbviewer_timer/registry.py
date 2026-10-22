@@ -46,6 +46,9 @@ class TimerOperationHistory:
 class TimerRegistry:
     """Durable ownership and write-ahead journal for DVBMS timer mutations."""
 
+    # Rows kept in the operations journal. The GUI reads at most 200.
+    OPERATION_RETENTION = 2000
+
     def __init__(self, path: str | Path) -> None:
         self.path = str(path)
         if self.path != ":memory:":
@@ -74,6 +77,15 @@ class TimerRegistry:
                     updated_at TEXT NOT NULL
                 );
                 """
+            )
+            # The journal is history only: the GUI shows the newest 50 entries.
+            # Without a bound the table grows by one row per managed timer per
+            # cycle and reached 20,000 rows (100 MB) within a day.
+            connection.execute(
+                "DELETE FROM timer_operations WHERE status != 'pending' AND operation_id NOT IN ("
+                "SELECT operation_id FROM timer_operations ORDER BY updated_at DESC, rowid DESC LIMIT ?"
+                ")",
+                (self.OPERATION_RETENTION,),
             )
 
     def _connect(self) -> sqlite3.Connection:
