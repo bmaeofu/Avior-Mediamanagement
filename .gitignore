@@ -21,3 +21,7 @@ build/
 .localrun/
 Dockerfile.local
 .localtest.yaml
+
+# Local test helpers
+.verify.py
+.unraidtest.sh
