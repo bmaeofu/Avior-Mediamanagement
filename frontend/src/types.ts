@@ -5,6 +5,7 @@ export interface StatusResponse {
   avior_go_status: "not-configured" | "checking" | "connected" | "error";
   last_run_at: string | null;
   last_error: string | null;
+  last_error_detail: string | null;
   scan_errors: string[];
   scanned_roots: string[];
   root_counts: Record<string, number>;

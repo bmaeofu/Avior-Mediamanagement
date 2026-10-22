@@ -4,6 +4,7 @@ import asyncio
 import os
 import re
 import tempfile
+import traceback
 import time
 import bisect
 from contextlib import asynccontextmanager
@@ -81,6 +82,7 @@ class TimerApplication:
         self.last_run_at: datetime | None = None
         self.last_status = "not-run"
         self.last_error: str | None = None
+        self.last_error_detail: str | None = None
         self.last_report = ReconcileReport()
         self.last_decisions = []
         self.last_scan_errors: tuple[str, ...] = ()
@@ -174,6 +176,7 @@ class TimerApplication:
             self.last_run_at = datetime.now(ZoneInfo(self.config.timer.timezone))
             self.last_status = "running"
             self.last_error = None
+            self.last_error_detail = None
             self.last_scan_errors = ()
             self.last_scanned_roots = ()
             self.last_decisions = []
@@ -365,6 +368,9 @@ class TimerApplication:
             except Exception as exc:
                 self.last_status = "error"
                 self.last_error = f"{type(exc).__name__}: {exc}"
+                # The traceback is what makes a failure actionable; the message
+                # alone often names only the outermost frame.
+                self.last_error_detail = traceback.format_exc()
             finally:
                 self._phase("idle", "")
             return self.status()
@@ -387,6 +393,7 @@ class TimerApplication:
             "avior_go_status": self.avior_go_status,
             "last_run_at": self.last_run_at,
             "last_error": self.last_error,
+            "last_error_detail": self.last_error_detail,
             "scan_errors": self.last_scan_errors,
             "scanned_roots": self.last_scanned_roots,
             "root_counts": self.last_root_counts,
