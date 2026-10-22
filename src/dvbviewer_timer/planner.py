@@ -4,17 +4,20 @@ import re
 from collections import defaultdict
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Iterable, Sequence
+from typing import Callable, Iterable, Mapping, Sequence
 
-from .config import QualityConfig, TimerConfig
+from .config import LogQualityConfig, QualityConfig, TimerConfig
 from .domain import Decision, EpgEvent, TimerRecord
+from .log_metadata import LogFacts
 from .library import (
     LibraryIndex,
     MovieFile,
+    log_facts,
     movie_year,
     name_keys,
     normalize_title,
     series_episode_title_only,
+    with_sidecar_identity,
 )
 from .avior_filename import build_avior_output_name
 from .rules import canonical_movie_key, event_info_line_and_year
@@ -48,12 +51,28 @@ def plan_movie_timers(
     *,
     name_excludes: Sequence[str] = (),
     subtitle_excludes: Sequence[str] = (),
+    log_quality: LogQualityConfig | None = None,
+    log_include: Sequence[str] = (),
+    channel_resolutions: Mapping[str, int | None] | None = None,
+    log_reader: Callable[[MovieFile], LogFacts | None] | None = None,
 ) -> DesiredTimerSet:
     """Plan a capped, date-spread set of future timers for included movie events."""
     channel_names = {
         getattr(channel, "channel_id"): getattr(channel, "name", "")
         for channel in channels
     }
+    quality_config = log_quality or LogQualityConfig()
+    channel_resolutions = channel_resolutions or {}
+    if log_reader is None:
+        include_terms = tuple(log_include)
+
+        def log_reader(movie: MovieFile) -> LogFacts | None:
+            return log_facts(
+                movie,
+                resolution_pattern=quality_config.resolution_pattern,
+                audio_window_seconds=quality_config.audio_start_window_seconds,
+                include_terms=include_terms,
+            )
     included: dict[str, list[EpgEvent]] = defaultdict(list)
     intents: list[TimerIntent] = []
     decisions: list[Decision] = list(events)
@@ -113,6 +132,8 @@ def plan_movie_timers(
                     )
                 )
             continue
+        # The scan is name-only; the identity gate needs the sidecar fields.
+        matches = [with_sidecar_identity(movie) for movie in matches]
         identity_evidence: str | None = None
         if matches:
             identity_confirmed: list[EpgEvent] = []
@@ -132,22 +153,33 @@ def plan_movie_timers(
                 continue
             identity_evidence = "identity confirmed by title, Info line, release year, and runtime"
 
-        force_refresh, accepted, refresh_reason, existing = _existing_copies_status(matches, quality)
+        (
+            force_refresh,
+            accepted,
+            refresh_reason,
+            existing,
+            triggering_keys,
+        ) = _existing_copies_status(
+            matches,
+            movie_events,
+            channel_resolutions,
+            log_reader,
+        )
         if identity_evidence and refresh_reason:
             refresh_reason = f"{identity_evidence}; {refresh_reason}"
-        if existing is not None and accepted and not force_refresh:
-            better = [
-                event for event in movie_events
-                if _epg_quality_improves(event, channel_names.get(event.channel_id, event.channel_name), existing, quality)
+        if triggering_keys is not None:
+            # Only the airings that are actually better than the recording.
+            movie_events = [
+                event for event in movie_events if _event_key(event) in triggering_keys
             ]
-            if not better:
-                for event in movie_events:
-                    reason = f"{identity_evidence}; acceptable existing movie" if identity_evidence else "acceptable existing movie"
-                    intents.append(TimerIntent(_event_key(event), movie_key, "skip", event, None, reason))
+            if not movie_events:
                 continue
-            movie_events = better
-            refresh_reason = f"{identity_evidence}; configured EPG/channel quality improvement" if identity_evidence else "configured EPG/channel quality improvement"
-        elif existing is not None and not force_refresh:
+        if existing is not None and accepted and not force_refresh:
+            for event in movie_events:
+                reason = f"{identity_evidence}; acceptable existing movie" if identity_evidence else "acceptable existing movie"
+                intents.append(TimerIntent(_event_key(event), movie_key, "skip", event, None, reason))
+            continue
+        if existing is not None and not force_refresh:
             for event in movie_events:
                 reason = f"{identity_evidence}; existing copy quality is unknown" if identity_evidence else "existing copy quality is unknown"
                 intents.append(TimerIntent(_event_key(event), movie_key, "unresolved", event, None, reason))
@@ -316,60 +348,78 @@ def _best_movie(movies: Sequence[MovieFile]) -> MovieFile | None:
     )
 
 
-def _existing_copy_status(movie: MovieFile | None, quality: QualityConfig) -> tuple[bool, bool, str]:
-    if movie is None:
-        return False, False, "new matching movie"
-    if movie.log_status != "current" or movie.metadata is None:
-        return True, False, "existing movie has missing or outdated log"
-    if movie.metadata.errors > 0:
-        return True, False, f"existing movie log reports {movie.metadata.errors} error(s)"
-    if movie.probe_error or movie.duration_seconds is None or not movie.width or not movie.height or not movie.audio_channels:
-        return False, False, "existing movie quality is unknown"
-    expected_duration = movie.metadata.recorded_duration_seconds or movie.metadata.timer_duration_seconds
-    if expected_duration is None or expected_duration <= 0:
-        return False, False, "existing movie reference duration is unknown"
-    difference = max(0.0, (expected_duration - movie.duration_seconds) / expected_duration * 100)
-    if difference > quality.duration_tolerance_percent:
-        return True, False, f"existing movie is {difference:.1f}% shorter than recorded duration"
-    return False, True, "existing movie passes configured quality policy"
+def _epg_promises_surround(event: EpgEvent) -> bool:
+    """The EPG advertises 5.0 or 5.1 audio for this airing."""
+    channels = _expected_audio_channels(event.technical_tags)
+    return channels is not None and channels >= 5
+
+
+def _channel_is_1080(channel_id: str, resolutions: Mapping[str, int | None]) -> bool:
+    return resolutions.get(channel_id) in {1080, 1088}
+
+
+def _existing_copy_status(
+    movie: MovieFile,
+    events: Sequence[EpgEvent],
+    channel_resolutions: Mapping[str, int | None],
+    read_log: Callable[[MovieFile], LogFacts | None],
+) -> tuple[bool, bool, str, frozenset[str] | None]:
+    """Decide whether one existing recording makes a refresh recording necessary.
+
+    The last two rules are per airing: only an airing that is actually better
+    than the recording justifies a new timer. They return the keys of those
+    airings so the caller never schedules a worse one.
+    """
+    facts = read_log(movie)
+    if facts is None:
+        return True, False, "existing movie has no recording log", None
+    if not facts.usable:
+        return True, False, "existing movie has an outdated log", None
+    if facts.errors > 0:
+        return True, False, f"existing movie log reports {facts.errors} error(s)", None
+    if facts.include_hits:
+        return True, False, f"existing movie log contains {facts.include_hits[0]!r}", None
+
+    triggering: list[str] = []
+    resolution_reason: str | None = None
+    audio_reason: str | None = None
+    for event in events:
+        if (
+            _channel_is_1080(event.channel_id, channel_resolutions)
+            and facts.width == 1280
+            and facts.height == 720
+        ):
+            triggering.append(_event_key(event))
+            resolution_reason = "existing movie is 1280x720 while the channel is 1080"
+        if _epg_promises_surround(event) and facts.multichannel is False:
+            triggering.append(_event_key(event))
+            audio_reason = "existing movie is stereo while the EPG offers 5.1"
+    if triggering:
+        detail = "; ".join(reason for reason in (resolution_reason, audio_reason) if reason)
+        return True, False, detail, frozenset(triggering)
+    return False, True, "existing movie passes configured quality policy", None
 
 
 def _existing_copies_status(
-    movies: Sequence[MovieFile], quality: QualityConfig
-) -> tuple[bool, bool, str, MovieFile | None]:
+    movies: Sequence[MovieFile],
+    events: Sequence[EpgEvent],
+    channel_resolutions: Mapping[str, int | None],
+    read_log: Callable[[MovieFile], LogFacts | None],
+) -> tuple[bool, bool, str, MovieFile | None, frozenset[str] | None]:
     if not movies:
-        return False, False, "new matching movie", None
-    checks = [(movie, *_existing_copy_status(movie, quality)) for movie in movies]
+        return False, False, "new matching movie", None, None
+    checks = [
+        (movie, *_existing_copy_status(movie, events, channel_resolutions, read_log))
+        for movie in movies
+    ]
     error_match = next((entry for entry in checks if entry[3] and "error" in entry[3]), None)
     forced = error_match or next((entry for entry in checks if entry[1]), None)
     if forced is not None:
-        return True, False, forced[3], _best_movie(movies)
-    acceptable = [movie for movie, _force, accepted, _reason in checks if accepted]
+        return True, False, forced[3], _best_movie(movies), forced[4]
+    acceptable = [movie for movie, _force, accepted, _reason, _keys in checks if accepted]
     if acceptable:
-        return False, True, "acceptable existing movie copy", _best_movie(acceptable)
-    return False, False, "existing movie quality is unknown", _best_movie(movies)
-
-
-def _epg_quality_improves(
-    event: EpgEvent, channel_name: str, movie: MovieFile, quality: QualityConfig
-) -> bool:
-    expected_resolution = _expected_resolution(channel_name, event.technical_tags)
-    if expected_resolution is not None and movie.width and movie.height:
-        old_pixels = movie.width * movie.height
-        new_pixels = expected_resolution[0] * expected_resolution[1]
-        improvement = (new_pixels / old_pixels - 1) * 100 if old_pixels else 0
-        if improvement >= quality.resolution_min_improvement_percent:
-            return True
-
-    expected_channels = _expected_audio_channels(event.technical_tags)
-    if expected_channels is not None and movie.audio_channels:
-        confidence = 2 if expected_channels >= 2 else 0
-        if re.search(r"\b(?:ac3|eac3|aac|mp2|dts)\b", channel_name, flags=re.IGNORECASE):
-            confidence += 1
-        minimum_confidence = {"low": 1, "medium": 2, "high": 3}[quality.audio_accuracy]
-        if confidence >= minimum_confidence and expected_channels > max(movie.audio_channels):
-            return True
-    return False
+        return False, True, "acceptable existing movie copy", _best_movie(acceptable), None
+    return False, False, "existing movie quality is unknown", _best_movie(movies), None
 
 
 def _expected_resolution(channel_name: str, tags: Sequence[str]) -> tuple[int, int] | None:

@@ -12,7 +12,7 @@ from dvbviewer_timer.avior import AviorMongoError
 
 from dvbviewer_timer.domain import Channel, EpgEvent, TimerRecord
 from dvbviewer_timer.library import LibraryIndex, MovieFile, normalize_title
-from dvbviewer_timer.log_metadata import RecordingMetadata
+from dvbviewer_timer.log_metadata import LogFacts, RecordingMetadata
 from dvbviewer_timer.app import create_app as app_factory
 
 
@@ -91,9 +91,16 @@ class FakeDvbms:
 
 
 class FakeAviorDb:
-    def __init__(self, name_excludes=(), subtitle_excludes=(), error: Exception | None = None) -> None:
+    def __init__(
+        self,
+        name_excludes=(),
+        subtitle_excludes=(),
+        log_includes=(),
+        error: Exception | None = None,
+    ) -> None:
         self.name_excludes = tuple(name_excludes)
         self.subtitle_excludes = tuple(subtitle_excludes)
+        self.log_includes = tuple(log_includes)
         self.error = error
         self.calls = 0
         self.closed = False
@@ -104,12 +111,32 @@ class FakeAviorDb:
             raise self.error
         return self.name_excludes, self.subtitle_excludes
 
+    def get_log_includes(self):
+        if self.error:
+            raise self.error
+        return self.log_includes
+
     def close(self):
         self.closed = True
 
 
+GOOD_LOG = LogFacts(
+    current_format=True,
+    complete=True,
+    errors=0,
+    width=1280,
+    height=720,
+    duration_seconds=5280,
+    multichannel=False,
+    include_hits=(),
+)
+
+
 def create_app(*args, **kwargs):
     kwargs.setdefault("avior_db", FakeAviorDb())
+    # The scan is name-only; tests that do not care about the recording log get
+    # a healthy one so the quality rules stay out of the way.
+    kwargs.setdefault("log_reader", lambda movie: GOOD_LOG)
     return app_factory(*args, **kwargs)
 
 

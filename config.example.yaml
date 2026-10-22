@@ -64,6 +64,12 @@ series:
 
 # Replace with explicit DVBMS channel IDs. Empty means automatic scheduling is disabled.
 channels: []
+# Each channel record may carry the resolution it broadcasts in, which the
+# refresh rule needs because the EPG has no resolution tag:
+#  - channel_id: "2359890763125237872"
+#    epg_id: "562954317932656"
+#    name: "MDR Sachsen HD (AC3,deu)"
+#    resolution: 1080
 
 # Add explicit include/exclude rules before enabling scheduling.
 # Excludes always win, regardless of order.

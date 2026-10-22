@@ -13,6 +13,7 @@ from fastapi.responses import Response
 from dvbviewer_timer.app import TimerApplication
 from dvbviewer_timer.dvbms import DvbmsClient
 from dvbviewer_timer.library import scan_library
+from dvbviewer_timer.log_metadata import LogFacts
 
 
 class FakeDvbmsServer:
@@ -132,11 +133,29 @@ def _epg_event(start: datetime, event_id: str, pdc: str) -> dict[str, str]:
 
 
 class FakeAviorDb:
+    def __init__(self, log_includes=()):
+        self.log_includes = tuple(log_includes)
+
     def get_filename_exclusions(self):
         return (), ()
 
+    def get_log_includes(self):
+        return self.log_includes
+
     def close(self) -> None:
         pass
+
+
+GOOD_LOG = LogFacts(
+    current_format=True,
+    complete=True,
+    errors=0,
+    width=1280,
+    height=720,
+    duration_seconds=5280,
+    multichannel=False,
+    include_hits=(),
+)
 
 
 def _write_config(path: Path) -> None:
@@ -221,6 +240,7 @@ def test_existing_recording_name_suppresses_timer_and_leaves_manual_timer_alone(
         client=client,
         avior_db=FakeAviorDb(),
         library_scanner=scan_temp_media,
+        log_reader=lambda movie: GOOD_LOG,
         environment={},
     )
 
@@ -286,6 +306,7 @@ def test_a_missing_channel_is_reported_and_the_rest_still_runs(tmp_path: Path) -
         client=client,
         avior_db=FakeAviorDb(),
         library_scanner=scan_temp_media,
+        log_reader=lambda movie: GOOD_LOG,
         environment={},
     )
 

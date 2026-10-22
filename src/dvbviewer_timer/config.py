@@ -150,6 +150,19 @@ class ChannelConfig(StrictModel):
     channel_id: str
     epg_id: str
     name: str
+    # Vertical resolution the channel broadcasts in. The EPG carries no
+    # resolution tag, so this is the only way to know that a 1080 channel
+    # exists. Unset means the resolution rule never fires for this channel.
+    resolution: int | None = None
+
+    @field_validator("resolution")
+    @classmethod
+    def validate_resolution(cls, value: int | None) -> int | None:
+        if value is not None and value not in {576, 720, 1080, 1088, 2160}:
+            raise ValueError(
+                f"channel resolution must be one of 576, 720, 1080, 1088, 2160: {value}"
+            )
+        return value
 
 
 class EpisodePattern(StrictModel):

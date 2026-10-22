@@ -10,7 +10,7 @@ from typing import Sequence
 
 from movie_metadata.metadata import extract_txt_metadata
 
-from .log_metadata import RecordingMetadata
+from .log_metadata import LogFacts, RecordingMetadata, parse_log_facts
 
 
 @dataclass(frozen=True)
@@ -110,16 +110,109 @@ def movie_year(movie: MovieFile) -> int | None:
 
 
 @lru_cache(maxsize=8192)
-def _sidecar_year(base: str) -> int | None:
+def _sidecar_fields(base: str, modified: float) -> tuple[int | None, str | None, int | None]:
+    """Release year, Info line and runtime from the .txt sidecar.
+
+    The scan does not open sidecars; this runs for the few files that reach an
+    identity or quality decision. ``modified`` keeps the cache honest when a
+    sidecar is rewritten.
+    """
     try:
         extracted = extract_txt_metadata(base) or {}
-    except Exception:  # noqa: BLE001 - unreadable sidecar means unknown year
-        return None
-    raw = extracted.get("year")
+    except Exception:  # noqa: BLE001 - an unreadable sidecar means unknown fields
+        return None, None, None
+    raw_year = extracted.get("year")
     try:
-        return int(str(raw).strip()) if raw else None
+        year = int(str(raw_year).strip()) if raw_year else None
     except ValueError:
+        year = None
+    info_line = extracted.get("info_line") or None
+    raw_duration = extracted.get("duration")
+    try:
+        duration = int(str(raw_duration)) if raw_duration else None
+    except ValueError:
+        duration = None
+    return year, info_line, duration
+
+
+def _sidecar_year(base: str) -> int | None:
+    txt_path = Path(base + ".txt")
+    try:
+        modified = txt_path.stat().st_mtime
+    except OSError:
+        modified = 0.0
+    return _sidecar_fields(base, modified)[0]
+
+
+def with_sidecar_identity(movie: MovieFile) -> MovieFile:
+    """Fill the identity fields the planner checks from the .txt sidecar.
+
+    index_entry reads names only, so a matched recording has no Info line and
+    no runtime. Without them every match fails the identity gate and never
+    reaches a quality decision.
+    """
+    if movie.info_line and movie.txt_duration_minutes:
+        return movie
+    base = str(movie.path.with_suffix(""))
+    txt_path = Path(base + ".txt")
+    try:
+        modified = txt_path.stat().st_mtime
+    except OSError:
+        modified = 0.0
+    year, info_line, duration = _sidecar_fields(base, modified)
+    return replace(
+        movie,
+        year=movie.year if movie.year is not None else year,
+        info_line=movie.info_line or info_line,
+        txt_duration_minutes=movie.txt_duration_minutes or duration,
+    )
+
+
+@lru_cache(maxsize=4096)
+def _log_facts_cached(
+    path: str,
+    modified: float,
+    resolution_pattern: str,
+    audio_window_seconds: int,
+    include_terms: tuple[str, ...],
+) -> LogFacts | None:
+    try:
+        text = Path(path).read_text(encoding="utf-8", errors="replace")
+    except OSError:
         return None
+    return parse_log_facts(
+        text,
+        resolution_pattern=resolution_pattern,
+        audio_window_seconds=audio_window_seconds,
+        include_terms=include_terms,
+    )
+
+
+def log_facts(
+    movie: MovieFile,
+    *,
+    resolution_pattern: str,
+    audio_window_seconds: int,
+    include_terms: Sequence[str] = (),
+) -> LogFacts | None:
+    """Read the recording log beside one movie, cached per file version.
+
+    The scan stays name-only; this is called for the few files that actually
+    reach a quality decision. The modification time is part of the cache key so
+    a rewritten log is read again.
+    """
+    log_path = movie.path.with_suffix(".log")
+    try:
+        modified = log_path.stat().st_mtime
+    except OSError:
+        return None
+    return _log_facts_cached(
+        str(log_path),
+        modified,
+        resolution_pattern,
+        audio_window_seconds,
+        tuple(include_terms),
+    )
 
 
 def strip_series_prefix(stem: str, prefixes: Sequence[str]) -> str | None:

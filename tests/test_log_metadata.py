@@ -7,6 +7,7 @@ from dvbviewer_timer.log_metadata import (
     is_multichannel_log,
     log_video_resolution,
     parse_current_log,
+    parse_log_facts,
 )
 
 CURRENT_LOG = (Path(__file__).parent / "fixtures" / "current_format.log").read_text(encoding="utf-8")
@@ -90,3 +91,83 @@ def test_multichannel_supports_channel_pair_notation() -> None:
 def test_multichannel_falls_back_to_whole_log_without_markers() -> None:
     assert is_multichannel_log(["PID 1: AC3 Audio 5.1, 48 khz, 448 kbps"]) is True
     assert is_multichannel_log(["PID 1: AC3 Audio Stereo, 48 khz, 448 kbps"]) is False
+
+
+TVHEADEND_LOG = (Path(__file__).parent / "fixtures" / "tvheadend_current.log").read_text(encoding="utf-8")
+
+
+def facts(text: str, include_terms=()):
+    return parse_log_facts(
+        text,
+        resolution_pattern=r"\b(\d{3,4}x\d{3,4})\b",
+        include_terms=include_terms,
+    )
+
+
+def test_tvheadend_log_is_recognised_by_the_timer_name_marker() -> None:
+    """The live install writes DVBMS logs; one header line identifies them."""
+    parsed = facts(TVHEADEND_LOG)
+
+    assert parsed.current_format is True
+    assert parsed.complete is True
+    assert parsed.usable is True
+
+
+def test_tvheadend_log_exposes_quality_facts() -> None:
+    parsed = facts(TVHEADEND_LOG)
+
+    assert parsed.errors == 0
+    assert (parsed.width, parsed.height) == (1280, 720)
+    assert parsed.multichannel is False
+    assert parsed.duration_seconds == 47 * 60 + 39
+
+
+def test_errors_are_summed_wherever_they_appear() -> None:
+    """avior-dedup counts every "Errors: <n>", not only a dedicated line."""
+    log = TVHEADEND_LOG.replace(
+        "Average Data Rate:",
+        "02:18:00 Errors: 1 @5889,6 MB\n14:29:00 Errors: 2\nAverage Data Rate:",
+    )
+
+    assert facts(log).errors == 3
+
+
+def test_completeness_is_reported_but_does_not_decide_the_format() -> None:
+    """Only the header marker decides the format; completeness is informational."""
+    truncated = TVHEADEND_LOG.split("Average Data Rate:", 1)[0]
+
+    parsed = facts(truncated)
+
+    assert parsed.current_format is True
+    assert parsed.complete is False
+    assert parsed.usable is True
+
+
+def test_a_log_without_the_header_is_not_the_current_format() -> None:
+    old = "ZDF HD 05/09/2024\nOriginalPath: old.ts\nRecorded/Length: 88m/94m\n"
+
+    parsed = facts(old)
+
+    assert parsed.current_format is False
+    assert parsed.usable is False
+
+
+def test_log_include_terms_are_reported_when_present() -> None:
+    parsed = facts(
+        TVHEADEND_LOG,
+        include_terms=("Morden im Norden", "nicht vorhanden"),
+    )
+
+    assert parsed.include_hits == ("Morden im Norden",)
+
+
+def test_an_audio_line_without_ac3_state_is_unknown_not_stereo() -> None:
+    """AAC/MP2-only logs say nothing about surround; that must not read as stereo."""
+    log = TVHEADEND_LOG.replace(
+        "PID 5316: AC3 Audio Stereo, 48 khz, 384 kbps",
+        "PID 5316: AAC Audio, 48 khz, 192 kbps",
+    )
+
+    parsed = facts(log)
+
+    assert parsed.multichannel is None

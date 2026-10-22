@@ -15,6 +15,7 @@ class AviorMongoRepository:
 
     NAME_COLLECTION = "name_exclude"
     SUBTITLE_COLLECTION = "sub_exclude"
+    LOG_INCLUDE_COLLECTION = "log_include"
 
     def __init__(
         self,
@@ -39,6 +40,10 @@ class AviorMongoRepository:
             self._load_exclusions(self.NAME_COLLECTION),
             self._load_exclusions(self.SUBTITLE_COLLECTION),
         )
+
+    def get_log_includes(self) -> tuple[str, ...]:
+        """Terms whose presence in a recording log makes a refresh worthwhile."""
+        return self._load_exclusions(self.LOG_INCLUDE_COLLECTION)
 
     def _load_exclusions(self, collection: str) -> tuple[str, ...]:
         try:

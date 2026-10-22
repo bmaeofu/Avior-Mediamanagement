@@ -25,9 +25,10 @@ from .avior import AviorMongoError, AviorMongoRepository
 
 from .config import AppConfig, ConfigError, load_config
 from .domain import Channel, EpgEvent, TimerOptions, TimerRecord
+from .log_metadata import LogFacts
 from .dvbms import DvbmsClient, DvbmsError
 from .epg_store import EpgStore
-from .library import LibraryIndex, normalize_title, scan_library
+from .library import LibraryIndex, MovieFile, log_facts, normalize_title, scan_library
 from .planner import DesiredTimerSet, plan_movie_timers
 from .reconcile import ReconcileReport, commit_intents, reconcile_timers
 from .registry import ManagedTimer, TimerRegistry, timer_signature
@@ -35,6 +36,7 @@ from .rules import Classifier, OpenAICompatibleClassifier, classify_event
 
 
 LibraryScanner = Callable[..., LibraryIndex]
+LogFactsReader = Callable[[MovieFile], LogFacts | None]
 
 
 class ConfigUpdate(BaseModel):
@@ -60,6 +62,7 @@ class TimerApplication:
         client: DvbmsClient | None = None,
         avior_db: AviorMongoRepository | None = None,
         library_scanner: LibraryScanner = scan_library,
+        log_reader: LogFactsReader | None = None,
         environment: Mapping[str, str] | None = None,
     ) -> None:
         self.config_path = Path(config_path)
@@ -73,6 +76,7 @@ class TimerApplication:
         self.avior_db = avior_db or self._make_avior_db(self.config)
         self.avior_go_status = "not-configured" if not self.config.avior_go.mongo_url else "checking"
         self.library_scanner = library_scanner
+        self.log_reader = log_reader
         self.registry = TimerRegistry(self.state_dir / "timer-registry.sqlite")
         self.epg_store = EpgStore(self.state_dir / "epg.sqlite")
         self.epg_refreshed_at: datetime | None = self.epg_store.last_refresh()
@@ -215,6 +219,7 @@ class TimerApplication:
                     raise AviorMongoError("Avior MongoDB repository is unavailable")
                 try:
                     name_excludes, subtitle_excludes = self.avior_db.get_filename_exclusions()
+                    log_includes = self.avior_db.get_log_includes()
                 except AviorMongoError:
                     self.avior_go_status = "error"
                     raise
@@ -329,6 +334,13 @@ class TimerApplication:
                     managed_timer_ids=managed_ids,
                     name_excludes=name_excludes,
                     subtitle_excludes=subtitle_excludes,
+                    log_quality=config.media.log_quality,
+                    log_include=log_includes,
+                    channel_resolutions={
+                        channel.channel_id: channel.resolution
+                        for channel in config.channels
+                    },
+                    log_reader=self.log_reader,
                 )
                 timings["plan"] = time.perf_counter() - started
 
@@ -527,6 +539,7 @@ def create_app(
     client: DvbmsClient | None = None,
     avior_db: AviorMongoRepository | None = None,
     library_scanner: LibraryScanner = scan_library,
+    log_reader: LogFactsReader | None = None,
     environment: Mapping[str, str] | None = None,
     start_scheduler: bool = True,
 ) -> FastAPI:
@@ -536,6 +549,7 @@ def create_app(
         client=client,
         avior_db=avior_db,
         library_scanner=library_scanner,
+        log_reader=log_reader,
         environment=environment,
     )
 

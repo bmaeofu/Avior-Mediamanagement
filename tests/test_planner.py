@@ -8,12 +8,28 @@ import pytest
 
 from dvbviewer_timer.domain import Decision, EpgEvent, TimerRecord
 from dvbviewer_timer.library import LibraryIndex, MovieFile, normalize_title
-from dvbviewer_timer.log_metadata import RecordingMetadata
+from dvbviewer_timer.log_metadata import LogFacts, RecordingMetadata
 from dvbviewer_timer.planner import plan_movie_timers
 from dvbviewer_timer.config import TimerConfig, QualityConfig
 from dvbviewer_timer.rules import canonical_movie_key
 
 NOW = datetime(2026, 10, 20, 12, 0)
+
+GOOD_LOG = LogFacts(
+    current_format=True,
+    complete=True,
+    errors=0,
+    width=1280,
+    height=720,
+    duration_seconds=5280,
+    multichannel=False,
+    include_hits=(),
+)
+
+
+def reader(facts: LogFacts = GOOD_LOG):
+    """Stand-in for the on-disk log reader, so planner tests stay filesystem-free."""
+    return lambda movie: facts
 
 
 def epg_event(day: int, title: str = "Alles gelogen", *, channel_name: str = "ZDF HD (AC3,deu)", tags=()) -> EpgEvent:
@@ -120,6 +136,7 @@ def plan_identity_match(
     *,
     name_excludes: tuple[str, ...] = (),
     subtitle_excludes: tuple[str, ...] = (),
+    log: LogFacts = GOOD_LOG,
 ):
     return plan_movie_timers(
         [decision(event)],
@@ -131,6 +148,7 @@ def plan_identity_match(
         now=NOW,
         name_excludes=name_excludes,
         subtitle_excludes=subtitle_excludes,
+        log_reader=reader(log),
     )
 
 def test_erroring_duplicate_forces_up_to_two_airings_on_distinct_days() -> None:
@@ -144,6 +162,7 @@ def test_erroring_duplicate_forces_up_to_two_airings_on_distinct_days() -> None:
         policy=policy(2),
         quality=quality(),
         now=NOW,
+        log_reader=reader(replace(GOOD_LOG, errors=2)),
     )
 
     adds = [intent for intent in desired.intents if intent.action == "add"]
@@ -163,6 +182,7 @@ def test_good_duplicate_suppresses_future_backup_timers() -> None:
         policy=policy(2),
         quality=quality(),
         now=NOW,
+        log_reader=reader(),
     )
 
     assert not [intent for intent in desired.intents if intent.action == "add"]
@@ -259,52 +279,39 @@ def test_configured_avior_exclusions_recreate_existing_filename() -> None:
 
     assert [intent.action for intent in desired.intents] == ["skip"]
     assert "identity confirmed" in desired.intents[0].reason
-def test_better_expected_video_quality_triggers_refresh() -> None:
+def test_a_1080_channel_refreshes_a_1280x720_recording() -> None:
     desired = plan_movie_timers(
         [decision(epg_event(21))],
-        library(library_movie(width=640, height=360)),
+        library(library_movie()),
         timers=(),
         channels=(),
         policy=policy(1),
         quality=quality(),
         now=NOW,
+        channel_resolutions={"channel-21": 1080},
+        log_reader=reader(),
     )
 
     assert [intent.action for intent in desired.intents] == ["add"]
-    assert "quality improvement" in desired.intents[0].reason
+    assert "1280x720" in desired.intents[0].reason
+    assert "1080" in desired.intents[0].reason
 
 
-def test_better_expected_multichannel_audio_triggers_refresh() -> None:
+def test_an_epg_51_airing_refreshes_a_stereo_recording() -> None:
     event = epg_event(21, tags=("[5.1]",))
     desired = plan_movie_timers(
         [decision(event)],
-        library(library_movie(width=1280, height=720, audio_channels=(2,))),
+        library(library_movie()),
         timers=(),
         channels=(),
         policy=policy(1),
         quality=quality(),
         now=NOW,
+        log_reader=reader(),
     )
 
     assert [intent.action for intent in desired.intents] == ["add"]
-    assert "quality improvement" in desired.intents[0].reason
-
-def test_high_audio_accuracy_rejects_unconfirmed_epg_audio_hint() -> None:
-    event = epg_event(21, channel_name="ZDF HD (deu)", tags=("[5.1]",))
-    strict_quality = quality().model_copy(update={"audio_accuracy": "high"})
-
-    desired = plan_movie_timers(
-        [decision(event)],
-        library(library_movie(width=1280, height=720, audio_channels=(2,))),
-        timers=(),
-        channels=(),
-        policy=policy(1),
-        quality=strict_quality,
-        now=NOW,
-    )
-
-    assert not [intent for intent in desired.intents if intent.action == "add"]
-    assert any(intent.action == "skip" for intent in desired.intents)
+    assert "stereo" in desired.intents[0].reason
 
 def test_multiple_good_library_copies_are_one_movie_not_ambiguous() -> None:
     first = library_movie()
@@ -318,6 +325,7 @@ def test_multiple_good_library_copies_are_one_movie_not_ambiguous() -> None:
         policy=policy(2),
         quality=quality(),
         now=NOW,
+        log_reader=reader(),
     )
 
     assert not [intent for intent in desired.intents if intent.action == "add"]
@@ -480,3 +488,136 @@ def test_series_fallback_matches_a_recording_without_the_episode_marker() -> Non
 
     matches, _ = _matching_movie_copies(index, generated, None, keys)
     assert matches and matches[0].path.name == "Morden im Norden - Filmriss.mkv"
+
+
+def test_an_outdated_log_format_forces_refresh() -> None:
+    desired = plan_movie_timers(
+        [decision(epg_event(21))],
+        library(library_movie()),
+        timers=(),
+        channels=(),
+        policy=policy(1),
+        quality=quality(),
+        now=NOW,
+        log_reader=reader(replace(GOOD_LOG, current_format=False)),
+    )
+
+    assert [intent.action for intent in desired.intents] == ["add"]
+    assert "outdated log" in desired.intents[0].reason
+
+
+def test_a_log_include_hit_forces_refresh() -> None:
+    desired = plan_movie_timers(
+        [decision(epg_event(21))],
+        library(library_movie()),
+        timers=(),
+        channels=(),
+        policy=policy(1),
+        quality=quality(),
+        now=NOW,
+        log_reader=reader(replace(GOOD_LOG, include_hits=("Sender ohne Ton",))),
+    )
+
+    assert [intent.action for intent in desired.intents] == ["add"]
+    assert "Sender ohne Ton" in desired.intents[0].reason
+
+
+def test_a_matching_1080_recording_is_not_refreshed() -> None:
+    """The resolution rule must not fire when the recording is already 1080."""
+    desired = plan_movie_timers(
+        [decision(epg_event(21))],
+        library(library_movie()),
+        timers=(),
+        channels=(),
+        policy=policy(1),
+        quality=quality(),
+        now=NOW,
+        channel_resolutions={"channel-21": 1080},
+        log_reader=reader(replace(GOOD_LOG, width=1920, height=1080)),
+    )
+
+    assert [intent.action for intent in desired.intents] == ["skip"]
+
+
+def test_a_multichannel_recording_is_not_refreshed_for_a_51_airing() -> None:
+    event = epg_event(21, tags=("[5.1]",))
+    desired = plan_movie_timers(
+        [decision(event)],
+        library(library_movie()),
+        timers=(),
+        channels=(),
+        policy=policy(1),
+        quality=quality(),
+        now=NOW,
+        log_reader=reader(replace(GOOD_LOG, multichannel=True)),
+    )
+
+    assert [intent.action for intent in desired.intents] == ["skip"]
+
+
+def test_an_unknown_channel_resolution_never_triggers_the_resolution_rule() -> None:
+    desired = plan_movie_timers(
+        [decision(epg_event(21))],
+        library(library_movie()),
+        timers=(),
+        channels=(),
+        policy=policy(1),
+        quality=quality(),
+        now=NOW,
+        log_reader=reader(),
+    )
+
+    assert [intent.action for intent in desired.intents] == ["skip"]
+
+
+def test_a_stereo_log_without_a_surround_promise_is_not_refreshed() -> None:
+    desired = plan_movie_timers(
+        [decision(epg_event(21))],
+        library(library_movie()),
+        timers=(),
+        channels=(),
+        policy=policy(1),
+        quality=quality(),
+        now=NOW,
+        log_reader=reader(replace(GOOD_LOG, multichannel=False)),
+    )
+
+    assert [intent.action for intent in desired.intents] == ["skip"]
+
+
+def test_an_unknown_audio_verdict_does_not_refresh_for_a_51_airing() -> None:
+    event = epg_event(21, tags=("[5.1]",))
+    desired = plan_movie_timers(
+        [decision(event)],
+        library(library_movie()),
+        timers=(),
+        channels=(),
+        policy=policy(1),
+        quality=quality(),
+        now=NOW,
+        log_reader=reader(replace(GOOD_LOG, multichannel=None)),
+    )
+
+    assert [intent.action for intent in desired.intents] == ["skip"]
+
+
+def test_only_the_better_airing_is_scheduled_when_one_channel_is_1080() -> None:
+    """A 720 airing must never be recorded just because another channel is 1080."""
+    events = [decision(epg_event(day)) for day in (21, 22)]
+
+    desired = plan_movie_timers(
+        events,
+        library(library_movie()),
+        timers=(),
+        channels=(),
+        policy=policy(2),
+        quality=quality(),
+        now=NOW,
+        channel_resolutions={"channel-21": 1080, "channel-22": 720},
+        log_reader=reader(),
+    )
+
+    adds = [intent for intent in desired.intents if intent.action == "add"]
+    assert len(adds) == 1
+    assert adds[0].event is not None
+    assert adds[0].event.channel_id == "channel-21"

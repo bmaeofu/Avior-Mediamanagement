@@ -31,12 +31,12 @@ Compose mounts the user share `/mnt/user/media` at `/media` read-only. It mounts
 - `avior_go.mongo_url`: MongoDB connection URL, e.g. `mongodb://192.168.178.75:27017`. The app reads `Avior.name_exclude` and `Avior.sub_exclude` directly each reconciliation; it does not use the Avior HTTP API or a copied UI list.
 - `avior_go.database`: Avior database name, default `Avior`.
 - `avior_go.timeout_seconds`: MongoDB server-selection/connect timeout, default `10`.
-- `channels`: explicit whitelist records with `channel_id`, `epg_id`, and display `name`. The API refreshes names but does not add channels to this list automatically.
+- `channels`: explicit whitelist records with `channel_id`, `epg_id`, display `name`, and the optional `resolution` the channel broadcasts in (576, 720, 1080, 1088, 2160). DVBMS reissues `channel_id` when it re-reads a transponder; a channel that is configured but missing is reported in `unavailable_channels` and skipped instead of stopping the cycle. The API refreshes names but does not add channels to this list automatically.
 - `series.episode_patterns`: ordered regexes that decide whether an EPG title carries an episode marker. Film rules reach the result through the synthetic field `episode` (`"true"`/`"false"`), so a series include rule needs both the title condition and `episode == true`. The defaults cover `S01E02`, `(2/4)`, `(74)`, `(4402)`, `Staffel 3, Folge 12`, `2x07`, and textual `Folge`/`Episode`/`Kapitel`. They intentionally differ from the `movie_nfo_lib` filename patterns: file names cannot contain `/`, so Avior-Go writes `(2_4)`, while EPG titles use `(2/4)` and long-running daily soaps use five-digit counters. Invalid regexes are rejected at config load.
 - `film_rules`: ordered include/exclude rules over supported EPG fields. The GUI can add rules and conditions; the validated YAML editor exposes all configuration fields.
 - `media.search_paths`: absolute paths under `/media`. An inaccessible or incomplete scan is an error and blocks timer mutations; it is never treated as an empty library.
 - `media.series_prefixes`: series banners a broadcaster prepends to a recording name while the EPG omits it, for example `Heiter bis tödlich` in `Heiter bis tödlich - Morden im Norden (3)`. A recording whose name starts with a configured banner is also indexed without it, so the plain EPG name finds it. Only the configured list is stripped, and only when the remainder still carries an episode marker; empty disables the second key.
-- `media.log_quality`: reads resolution and audio layout from the current-format `.log` instead of running ffprobe.
+- `media.log_quality`: reads the recording `.log` beside a matched `.mkv`. The format is identified by the `Timer Name:` header line; the log supplies the encoding-error count (every `Errors: <n>` is summed, as avior-dedup does), the video resolution from the `PID ... Video` lines, and the audio verdict from the recording start window (`AC3 Audio 5.1` is multichannel, `AC3 Audio Stereo` is stereo, no AC3 state is unknown). `resolution_pattern` and `audio_start_window_seconds` control the last two.
   - `resolution_pattern`: regex with one capture group, applied to the `PID ... Video` lines.
   - `audio_start_window_seconds`: only the first N seconds after `Start` decide multichannel vs stereo, and the **last** AC3 audio-state line in that window wins (`AC3 Audio 5.1` → multichannel, `AC3 Audio Stereo` → stereo, `AC3 3/2` → multichannel). This mirrors avior-dedup's `is_multichannel_from_log()` so both tools reach the same verdict for the same file; 629 library recordings were verified identical.
   - Recording duration comes from `Recorded/Length` at minute precision, sufficient for the configured percentage tolerance.
@@ -48,7 +48,17 @@ Compose mounts the user share `/mnt/user/media` at `/media` read-only. It mounts
 - The Timers view summarizes active/future managed and external entries by known movie identity, cap, and service dates. Unresolved identities remain explicit and do not receive a guessed cap assignment. EPG decisions distinguish deterministic rules from LLM-derived classifications.
 - Existing-film identity uses `movie_metadata.metadata.extract_txt_metadata()` on same-stem `.txt`/`.log` sidecars. Title, Info line, release year, and runtime must corroborate a match. Its legacy `.log` fallback contributes identity only; recording-quality decisions still require the current-format `.log`. Missing or conflicting identity metadata is unresolved; no title-only match is confirmed.
 
-A positive error count in a matched movie's current-format `.log`, or a missing/outdated current-format log, can force a refresh recording. AVIOR-Go remains responsible for post-recording quality analysis and transcoding.
+A matched recording forces a refresh timer when any of these holds:
+
+- its `.log` is missing, or does not carry the `Timer Name:` header;
+- the summed `Errors:` count in that log is greater than zero;
+- the log contains one of the `Avior.log_include` terms;
+- the airing is on a channel configured with `resolution: 1080` or `1088` while the log says the recording is `1280x720`;
+- the airing advertises `[5.1]` or `[5.0]` audio while the log says the recording is stereo.
+
+The last two are decided per airing, so only the better airing is scheduled; a 720 airing is never recorded because another channel is 1080. AVIOR-Go remains responsible for post-recording quality analysis and transcoding.
+
+The identity gate still runs first: an airing whose EPG Info line carries no release year, or whose `.txt` sidecar does not corroborate title, year and runtime, stays `unresolved` and produces no timer.
 
 ## Local development and verification
 

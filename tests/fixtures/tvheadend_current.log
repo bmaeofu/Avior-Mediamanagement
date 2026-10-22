@@ -1,0 +1,31 @@
+rbb Berlin HD (AC3,deu) 05/10/2026
+\\192.168.178.75\recording_pool\recording\Morden im Norden (118)_2026-10-05-13-38-00-rbb Berlin HD (AC3,deu).ts
+Naming Scheme: %event_%year-%date-%time-%station
+Device: Tvheadend:9983 20d48b009f 7
+EventID: 16411, PDC: 0x2D368
+Timer Name: Morden im Norden (118) - Schweres Erbe
+Timer Start: 05/10/2026 13:38:00
+Timer Duration: 00:54:00 (54 min. incl. 2 min. lead time, 2 min. follow-up time)
+Timer Options: Teletext=0, Subtitles=0, All Audio Tracks=0, Adjust PAT/PMT=1, EIT EPG Data=0, Transponder Dump=0
+Timer Source: Search:Morden im Norden
+Monitoring Mode: Start/stop by running status
+
+13:38:00 / 00:00:00 (~ 0,00 MB) Start EPG Monitoring
+13:38:00 / 00:00:00 (~ 0,00 MB) So schmecken Berlin & Brandenburg running | EventID: 16410 PDC: 0x2D337
+13:38:01 / 00:00:00 (~ 0,00 MB) Morden im Norden (118) not running | EventID: 16411 PDC: 0x2D368
+13:39:01 / 00:01:00 (~ 0,00 MB) So schmecken Berlin & Brandenburg not running | EventID: 16410 PDC: 0x2D337
+13:39:01 / 00:01:01 (~ 0,00 MB) Morden im Norden (118) starts in a few seconds | EventID: 16411 PDC: 0x2D368
+13:41:02 / 00:03:02 (~ 0,00 MB) Morden im Norden (118) running | EventID: 16411 PDC: 0x2D368
+
+13:41:02 / 00:00:00 (~ 0,00 MB) Start Recording
+13:41:03 / 00:00:00 (~ 0,00 MB) Aus lauter Liebe zu Dir not running | EventID: 16412 PDC: 0x2D39E
+13:41:04 / 00:00:01 (~ 0,55 MB) PID 5311: H.264 Video, 16:9, 1280x720, 50 fps
+13:41:04 / 00:00:01 (~ 0,55 MB) PID 5316: AC3 Audio Stereo, 48 khz, 384 kbps
+14:28:00 / 00:46:57 (~ 2784,28 MB) Aus lauter Liebe zu Dir not running | EventID: 16412 PDC: 0x2D39E
+14:28:00 / 00:46:57 (~ 2784,28 MB) Morden im Norden (118) running | EventID: 16411 PDC: 0x2D368
+14:28:42 / 00:47:39 (~ 2813,74 MB) Morden im Norden (118) not running | EventID: 16411 PDC: 0x2D368
+14:28:42 / 00:47:39 (~ 2814,02 MB) Stop
+
+Average Data Rate: 0,984 MB/s
+Total Size: 2814,0 MB (2950714896 Bytes)
+Removed Filler Data: 26,1 MB (1,0%)
