@@ -170,3 +170,17 @@ def test_a_banner_without_a_counterpart_keeps_its_own_name_only(tmp_path: Path) 
 
     assert "mordenimnordenneu" not in index.by_name_key
     assert bannered in {entry.path for entry in index.by_name_key["heiterbistödlichmordenimnordenneu"]}
+
+
+def test_irregular_spacing_does_not_split_one_episode_into_two(tmp_path: Path) -> None:
+    """Hand-edited names differ in spacing; the episode must still be one."""
+    root = tmp_path / "media" / "tv"
+    spaced = make_recording(root, "Heiter bis tödlich - Morden im Norden  (46) - Ausgekocht")
+    plain = make_recording(root, "Morden im Norden (46) - Ausgekocht")
+
+    index = scan_library([root], series_prefixes=("Heiter bis tödlich",))
+
+    found = {entry.path for entry in index.by_name_key[normalize_title(
+        "Morden im Norden (46) - Ausgekocht"
+    )]}
+    assert found == {spaced, plain}
