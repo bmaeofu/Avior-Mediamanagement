@@ -47,11 +47,13 @@ def timer(event_value: EpgEvent, timer_id: str = "41", source: str | None = None
 class StatefulDvbms:
     def __init__(self, timers=()) -> None:
         self.timers = list(timers)
+        self.get_calls = 0
         self.add_calls = 0
         self.edit_calls = 0
         self.deleted_ids: list[str] = []
 
     async def get_timers(self):
+        self.get_calls += 1
         return list(self.timers)
 
     async def add_timer(self, event_value, _options):
@@ -243,3 +245,34 @@ def test_two_adds_in_one_cycle_do_not_fetch_the_timer_list_per_add(tmp_path) -> 
     assert report.added == 2
     assert client.add_calls == 2
     assert len(client.timers) == 2
+
+
+def test_many_adds_confirm_against_one_timer_pull(tmp_path) -> None:
+    """Adding N episodes must not cost N timer transfers.
+
+    Confirming an add needs the refreshed timer list. Doing that per add made a
+    cycle with new episodes spend minutes in transfers alone, so the adds are
+    submitted first and confirmed together.
+    """
+    registry = TimerRegistry(tmp_path / "timer-state.sqlite")
+    client = StatefulDvbms()
+    intents = []
+    decisions = []
+    for index in range(5):
+        airing = replace(
+            event(event_id=f"event-{index}", pdc=f"pdc-{index}"),
+            title=f"Film {index}",
+            start=datetime(2026, 10, 21 + index, 20, 15),
+        )
+        key = f"film-{index}:2024"
+        intents.append(replace(add_intent(airing), movie_key=key))
+        decisions.append(Decision(airing, key, "include", "rule", 1.0))
+
+    report = asyncio.run(
+        reconcile_timers(client, registry, DesiredTimerSet(tuple(intents), tuple(decisions)), options())
+    )
+
+    assert report.added == 5
+    assert client.add_calls == 5
+    # One pull to open the cycle plus one to confirm the whole batch.
+    assert client.get_calls == 2

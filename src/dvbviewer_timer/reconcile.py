@@ -71,6 +71,7 @@ async def reconcile_timers(
         operation.movie_key for operation in pending_before if operation.event_key in blocked_event_keys
     }
     intents = sorted(commit_intents(desired), key=lambda item: _COMMIT_ORDER[item.action])
+    pending_adds: list[tuple[TimerOperation, dict[str, object]]] = []
 
     for intent in intents:
         event = intent.event
@@ -128,14 +129,24 @@ async def reconcile_timers(
         if _timer_for_event(event, baseline) is not None:
             report.skipped += 1
             continue
-        added = await _add_owned_timer(client, registry, event, intent.movie_key, options, baseline)
-        if added is None:
-            report.conflicts.append(f"timer add was not confirmed for {event.title}")
-            blocked_movie_keys.add(intent.movie_key)
-        else:
-            cache.invalidate()
-            report.added += 1
-            assigned_event_keys.add(event_key)
+        pending_adds.append(
+            await _submit_timer_add(
+                client, registry, event, intent.movie_key, options, baseline
+            )
+        )
+
+    if pending_adds:
+        confirmed = await _verify_pending_adds(client, registry, pending_adds)
+        cache.invalidate()
+        for operation, _payload in pending_adds:
+            if operation.event_key in confirmed:
+                report.added += 1
+                assigned_event_keys.add(operation.event_key)
+            else:
+                report.conflicts.append(
+                    f"timer add was not confirmed for {operation.event_key}"
+                )
+                blocked_movie_keys.add(operation.movie_key)
 
     desired_event_keys = {
         intent.event_key for intent in desired.intents if intent.action in {"add", "keep", "edit"}
@@ -186,14 +197,22 @@ def _recover_pending_operations(
     return blocked
 
 
-async def _add_owned_timer(
+async def _submit_timer_add(
     client,
     registry: TimerRegistry,
     event: EpgEvent,
     movie_key: str,
     options: TimerOptions,
     baseline: Sequence[TimerRecord],
-) -> TimerRecord | None:
+) -> tuple[TimerOperation, dict[str, object]]:
+    """Record the intent and send the add, without confirming the result.
+
+    Confirmation needs the refreshed timer list, which costs one full transfer.
+    Doing that per add dominated a cycle with many new episodes, so the caller
+    submits every add first and confirms them together against one list. The
+    journal entry stays pending until then, which is exactly the state a crash
+    in between leaves for the next start.
+    """
     event_key = _event_key(event)
     payload = _event_payload(event, movie_key)
     payload["preexisting_timer_refs"] = [
@@ -204,19 +223,32 @@ async def _add_owned_timer(
     try:
         await client.add_timer(event, options)
     except Exception as exc:
-        # The request may have reached DVBMS before the connection failed.
-        current = _timer_for_operation(operation, payload, await client.get_timers(), exclude_baseline=True)
-        if current is not None:
-            registry.commit_operation(operation.operation_id, current)
-            return current
+        # The request may have reached DVBMS before the connection failed, so
+        # the entry is left for the confirmation pass to resolve.
         registry.fail_operation(operation.operation_id, str(exc))
-        return None
-    current = _timer_for_operation(operation, payload, await client.get_timers(), exclude_baseline=True)
-    if current is None:
-        registry.fail_operation(operation.operation_id, "added timer not present in refreshed timer list")
-        return None
-    registry.commit_operation(operation.operation_id, current)
-    return current
+    return operation, payload
+
+
+async def _verify_pending_adds(
+    client,
+    registry: TimerRegistry,
+    submitted: Sequence[tuple[TimerOperation, dict[str, object]]],
+) -> dict[str, TimerRecord]:
+    """Resolve submitted adds against one refreshed timer list."""
+    if not submitted:
+        return {}
+    refreshed = await client.get_timers()
+    confirmed: dict[str, TimerRecord] = {}
+    for operation, payload in submitted:
+        current = _timer_for_operation(operation, payload, refreshed, exclude_baseline=True)
+        if current is None:
+            registry.fail_operation(
+                operation.operation_id, "added timer not present in refreshed timer list"
+            )
+            continue
+        registry.commit_operation(operation.operation_id, current)
+        confirmed[operation.event_key] = current
+    return confirmed
 
 
 async def _edit_owned_timer(
