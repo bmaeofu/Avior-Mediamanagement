@@ -342,6 +342,17 @@ onBeforeUnmount(() => {
               <v-btn color="primary" prepend-icon="mdi-sync" :loading="reconciling" @click="runReconciliation">Reconcile now</v-btn>
             </section>
 
+            <v-alert v-if="status?.last_error" type="error" variant="tonal" class="run-error" density="compact">
+              <div class="run-error-title">{{ status.last_error }}</div>
+              <v-expansion-panels v-if="status.last_error_detail" variant="accordion" class="error-detail">
+                <v-expansion-panel title="Details" elevation="0">
+                  <v-expansion-panel-text>
+                    <pre class="error-trace">{{ status.last_error_detail }}</pre>
+                  </v-expansion-panel-text>
+                </v-expansion-panel>
+              </v-expansion-panels>
+            </v-alert>
+
             <div class="metric-grid">
               <v-card class="metric-card">
                 <div class="metric-top"><span>Media Server</span><v-icon icon="mdi-server-network" /></div>
@@ -366,17 +377,6 @@ onBeforeUnmount(() => {
                 <div class="metric-top"><span>Last reconciliation</span><v-icon icon="mdi-clock-outline" /></div>
                 <div class="metric-value metric-date">{{ formatDate(status?.last_run_at) }}</div>
                 <div class="metric-foot">{{ status?.last_error ?? "Latest service result" }}</div>
-                <v-expansion-panels
-                  v-if="status?.last_error_detail"
-                  variant="accordion"
-                  class="error-detail"
-                >
-                  <v-expansion-panel title="Details" elevation="0">
-                    <v-expansion-panel-text>
-                      <pre class="error-trace">{{ status.last_error_detail }}</pre>
-                    </v-expansion-panel-text>
-                  </v-expansion-panel>
-                </v-expansion-panels>
               </v-card>
             </div>
 
@@ -714,7 +714,9 @@ h3 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -.015em; }
 .root-pending { background: #a9b8b0; }
 .root-path { flex: 1; font-size: 13px; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; overflow-wrap: anywhere; }
 .root-state { font-size: 11px; color: #6b7d73; white-space: nowrap; }
-.error-detail { margin-top: 8px; }
+.run-error { margin-bottom: 18px; }
+.run-error-title { font-weight: 600; overflow-wrap: anywhere; }
+.error-detail { margin-top: 6px; background: transparent; }
 .error-trace { margin: 0; font-size: 12px; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--muted, #5b6b60); }
 .phase-timings { display: flex; flex-wrap: wrap; gap: 6px 14px; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--border, #e3e9e4); }
 .phase-item { font-size: 11px; color: #6b7d73; font-variant-numeric: tabular-nums; }
