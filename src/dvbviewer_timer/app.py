@@ -3,7 +3,6 @@ from __future__ import annotations
 import asyncio
 import os
 import tempfile
-import threading
 import time
 from contextlib import asynccontextmanager
 from datetime import datetime
@@ -79,9 +78,6 @@ class TimerApplication:
         # Wall-clock seconds per reconciliation stage, so a slow run points at the
         # stage that took the time instead of requiring a profiler.
         self.last_phase_timings: dict[str, float] = {}
-        self.phase: str = "idle"
-        self.phase_detail: str = ""
-        self._stopping = False
         self._closed = False
 
     @staticmethod
@@ -203,7 +199,6 @@ class TimerApplication:
                 self.avior_go_status = "connected"
 
                 timings: dict[str, float] = {}
-                self._set_phase("channels", "reading channel list")
 
                 started = time.perf_counter()
                 live_channels = await self.client.get_channels("HD")
@@ -216,7 +211,6 @@ class TimerApplication:
 
                 timings["channels"] = time.perf_counter() - started
 
-                self._set_phase("epg", "selecting from stored snapshot")
                 started = time.perf_counter()
                 now = datetime.now(ZoneInfo(config.timer.timezone)).replace(tzinfo=None)
                 interval = config.epg.refresh_interval_seconds
@@ -239,7 +233,6 @@ class TimerApplication:
                 epg_events = [e for e in stored if e.channel_id in channel_ids]
                 timings["epg"] = time.perf_counter() - started
 
-                self._set_phase("scan", f"{len(config.media.search_paths)} roots")
                 started = time.perf_counter()
                 roots = [Path(path) for path in config.media.search_paths]
                 library = self.library_scanner(roots)
@@ -254,7 +247,6 @@ class TimerApplication:
                 if library.scan_errors:
                     raise RuntimeError("library scan incomplete: " + "; ".join(library.scan_errors))
 
-                self._set_phase("classify", f"{len(epg_events)} events")
                 started = time.perf_counter()
                 decisions = []
                 for event in epg_events:
@@ -270,13 +262,11 @@ class TimerApplication:
                 timings["classify"] = time.perf_counter() - started
                 self.last_decisions = decisions
 
-                self._set_phase("timers", "reading timer list")
                 started = time.perf_counter()
                 timers = await self.client.get_timers()
                 timings["timers"] = time.perf_counter() - started
                 managed_ids = self.registry.managed_timer_ids_for(timers)
 
-                self._set_phase("plan", f"{len(decisions)} decisions")
                 started = time.perf_counter()
                 desired = plan_movie_timers(
                     decisions,
@@ -331,52 +321,15 @@ class TimerApplication:
                     self.client, self.registry, desired, timer_options
                 )
                 self.last_status = "ok"
-                self._set_phase("idle")
             except Exception as exc:
                 self.last_status = "error"
                 self.last_error = str(exc)
-                self._set_phase("idle")
             return self.status()
 
-    def run_scheduler(self) -> None:
-        """Run every cycle on a private event loop in this thread.
-
-        The HTTP handlers live on uvicorn's loop. Reconciling there meant every
-        request waited for the current phase to finish, which is why /api/status
-        never answered during the ~30 s cycle. Running the work here keeps the
-        handlers responsive; they only read the fields this thread writes.
-        """
-        loop = asyncio.new_event_loop()
-        asyncio.set_event_loop(loop)
-        try:
-            while not self._stopping:
-                try:
-                    loop.run_until_complete(self.reconcile_once())
-                except asyncio.CancelledError:
-                    raise
-                except Exception as exc:  # noqa: BLE001 - the scheduler must survive
-                    self.last_status = "error"
-                    self.last_error = f"{type(exc).__name__}: {exc}"
-                if self._stopping:
-                    break
-                loop.run_until_complete(
-                    asyncio.sleep(self.config.timer.reconciliation_interval_seconds)
-                )
-        finally:
-            loop.close()
-
-    def stop(self) -> None:
-        self._stopping = True
-
-    def _set_phase(self, phase: str, detail: str = "") -> None:
-        """Record what the cycle is doing right now.
-
-        Written from the reconcile thread, read by the HTTP handlers on the
-        uvicorn loop. Plain attribute assignment, so no lock is needed for a
-        reader that only needs a plausible value.
-        """
-        self.phase = phase
-        self.phase_detail = detail
+    async def run_scheduler(self) -> None:
+        while True:
+            await self.reconcile_once()
+            await asyncio.sleep(self.config.timer.reconciliation_interval_seconds)
 
     def status(self) -> dict[str, object]:
         return {
@@ -391,8 +344,6 @@ class TimerApplication:
             "library_scanned_at": self.last_library_scanned_at,
             "epg_refreshed_at": self.epg_refreshed_at,
             "epg_stored_events": self.epg_event_count,
-            "phase": self.phase,
-            "phase_detail": self.phase_detail,
             "phase_timings": self.last_phase_timings,
             "epg_events_seen": len(self.last_decisions),
             "timers_added": self.last_report.added,
@@ -472,18 +423,16 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
-        scheduler: threading.Thread | None = None
-        if start_scheduler:
-            scheduler = threading.Thread(
-                target=service.run_scheduler, name="reconcile", daemon=True
-            )
-            scheduler.start()
+        scheduler = asyncio.create_task(service.run_scheduler()) if start_scheduler else None
         try:
             yield
         finally:
-            service.stop()
             if scheduler is not None:
-                scheduler.join(timeout=10)
+                scheduler.cancel()
+                try:
+                    await scheduler
+                except asyncio.CancelledError:
+                    pass
             await service.close()
 
     app = FastAPI(title="DVBViewer Timer", lifespan=lifespan)
