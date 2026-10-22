@@ -127,34 +127,42 @@ def test_a_configured_banner_without_an_episode_marker_is_not_reduced(tmp_path: 
     assert "teil2" not in index.by_name_key
 
 
-def test_a_banner_matches_the_plain_recording_without_an_episode_marker(
-    tmp_path: Path,
-) -> None:
-    """Both copies of a marker-free episode must answer to the same name.
+def test_one_episode_answers_under_every_name_it_is_stored_as(tmp_path: Path) -> None:
+    """Both valid file names of one episode must answer to a timer for either.
 
-    The library holds "Heiter bis tödlich - Morden im Norden - Ausgekocht" and
-    "Morden im Norden - Ausgekocht". The plain file proves the operator treats
-    the shortened name as its own recording, so the bannered copy is the same
-    episode and must be found under both names.
+    The library holds the same episode bannered and numbered. A timer is built
+    from one specific name, and that name has to find both recordings or the
+    service would record an episode it already owns.
     """
     root = tmp_path / "media" / "tv"
-    bannered = make_recording(
-        root, "Heiter bis tödlich - Morden im Norden - Ausgekocht"
-    )
-    plain = make_recording(root, "Morden im Norden - Ausgekocht")
+    bannered = make_recording(root, "Heiter bis tödlich - Morden im Norden - Ausgekocht")
+    numbered = make_recording(root, "Morden im Norden (46) - Ausgekocht")
 
     index = scan_library([root], series_prefixes=("Heiter bis tödlich",))
 
-    assert bannered in {entry.path for entry in index.by_name_key["mordenimnordenausgekocht"]}
-    assert plain in {entry.path for entry in index.by_name_key["mordenimnordenausgekocht"]}
-    assert bannered in {
-        entry.path
-        for entry in index.by_name_key["heiterbistödlichmordenimnordenausgekocht"]
-    }
+    # The numbered name is the one a timer is built from, so it must reach both.
+    numbered_lookup = {entry.path for entry in index.by_name_key[normalize_title(
+        "Morden im Norden (46) - Ausgekocht"
+    )]}
+    assert numbered_lookup == {bannered, numbered}
+    for name in ("Morden im Norden - Ausgekocht", "Heiter bis tödlich - Morden im Norden - Ausgekocht"):
+        assert bannered in {entry.path for entry in index.by_name_key[normalize_title(name)]}, name
+
+
+def test_different_episodes_are_never_merged(tmp_path: Path) -> None:
+    """Sharing a series banner must not make two episodes answer for one."""
+    root = tmp_path / "media" / "tv"
+    make_recording(root, "Heiter bis tödlich - Morden im Norden - Ausgekocht")
+    make_recording(root, "Morden im Norden (46) - Anders")
+
+    index = scan_library([root], series_prefixes=("Heiter bis tödlich",))
+
+    assert "mordenimnordenausgekocht" not in index.by_name_key
+    assert "mordenimnordenanders" not in index.by_name_key
 
 
 def test_a_banner_without_a_counterpart_keeps_its_own_name_only(tmp_path: Path) -> None:
-    """No marker and no plain twin: the shortened name would be a guess."""
+    """No marker and no counterpart: the shortened name would be a guess."""
     root = tmp_path / "media" / "tv"
     bannered = make_recording(root, "Heiter bis tödlich - Morden im Norden - Neu")
 

@@ -173,28 +173,70 @@ def index_entry(path: Path, prefixes: Sequence[str] = ()) -> MovieFile:
     )
 
 
-def _confirm_aliases(movies: Sequence[MovieFile]) -> tuple[MovieFile, ...]:
-    """Keep only the shortened names that cannot merge unrelated recordings.
+def split_episode_message(name: str) -> tuple[str, str] | None:
+    """Series part and episode title, ignoring any episode marker.
 
-    A shortened name is safe when it still carries an episode marker, or when
-    the library holds the same name without a banner: the operator already
-    treats "Morden im Norden - Ausgekocht" as its own recording, so the
-    bannered copy describes the same one. Without either signal the shortened
-    form is dropped, because "Der Film - Teil 2" would otherwise collapse into
-    a title that matches anything called "Teil 2".
+    "Morden im Norden (46) - Ausgekocht" -> ("Morden im Norden", "Ausgekocht")
+    "Morden im Norden - Ausgekocht"      -> ("Morden im Norden", "Ausgekocht")
+
+    Returns None when the name carries no " - " separator or an empty part.
+    """
+    parts = [part.strip() for part in name.split(" - ")]
+    if len(parts) < 2:
+        return None
+    series = _EPISODE_MARKER.sub("", parts[0]).strip()
+    message = parts[-1]
+    if not series or not message:
+        return None
+    return series, message
+
+
+def _confirm_aliases(movies: Sequence[MovieFile]) -> tuple[MovieFile, ...]:
+    """Expand shortened names into every name the library uses for an episode.
+
+    A library may hold the same episode under more than one valid name:
+
+      Heiter bis toedlich - Morden im Norden - Ausgekocht
+      Morden im Norden (46) - Ausgekocht
+
+    A timer is built from one of them, so both files have to answer to every
+    name the episode is known by. A shortened name is accepted when it still
+    carries an episode marker, when the library holds that exact name without a
+    banner, or when it names a known episode of the same series. Without any
+    signal it is dropped, because "Der Film - Teil 2" would otherwise collapse
+    into a title that matches anything called "Teil 2".
     """
     plain = {movie.canonical_key for movie in movies}
+    episode_names: dict[tuple[str, str], set[str]] = {}
+    for movie in movies:
+        parsed = split_episode_message(movie.path.stem)
+        if parsed is None or not movie.canonical_key:
+            continue
+        episode_names.setdefault((parsed[0].casefold(), parsed[1].casefold()), set()).add(
+            movie.canonical_key
+        )
+
     confirmed: list[MovieFile] = []
     for movie in movies:
         if not movie.aliases:
             confirmed.append(movie)
             continue
-        kept = tuple(
-            alias
-            for alias in movie.aliases
-            if _EPISODE_MARKER.search(alias) is not None or normalize_title(alias) in plain
-        )
-        confirmed.append(replace(movie, aliases=kept) if kept != movie.aliases else movie)
+        kept: list[str] = []
+        own = {movie.canonical_key, *(normalize_title(alias) for alias in movie.aliases)}
+        for alias in movie.aliases:
+            marked = _EPISODE_MARKER.search(alias) is not None
+            if marked or normalize_title(alias) in plain:
+                kept.append(alias)
+                continue
+            parsed = split_episode_message(alias)
+            if parsed is None:
+                continue
+            siblings = episode_names.get((parsed[0].casefold(), parsed[1].casefold()))
+            if not siblings:
+                continue
+            kept.append(alias)
+            kept.extend(sorted(siblings - own))
+        confirmed.append(replace(movie, aliases=tuple(dict.fromkeys(kept))))
     return tuple(confirmed)
 
 
