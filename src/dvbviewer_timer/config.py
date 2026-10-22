@@ -88,6 +88,24 @@ class LogQualityConfig(StrictModel):
 class MediaConfig(StrictModel):
     search_paths: tuple[str, ...] = ("/media/tv", "/media/transcoded")
     log_quality: LogQualityConfig = LogQualityConfig()
+    # Series banners that broadcasters prepend and the EPG omits, e.g.
+    # "Heiter bis toedlich - Morden im Norden (3)". The planner also tries the
+    # name with the matching banner removed, so the recording is not booked
+    # again. Empty disables the second key entirely.
+    series_prefixes: tuple[str, ...] = ()
+
+    @field_validator("series_prefixes")
+    @classmethod
+    def validate_series_prefixes(cls, values: tuple[str, ...]) -> tuple[str, ...]:
+        cleaned: list[str] = []
+        for value in values:
+            banner = value.strip().rstrip("-").strip()
+            if not banner:
+                raise ValueError("a series prefix must not be empty")
+            cleaned.append(banner)
+        if len({banner.casefold() for banner in cleaned}) != len(cleaned):
+            raise ValueError("series prefixes must be unique")
+        return tuple(cleaned)
 
     @field_validator("search_paths")
     @classmethod

@@ -122,24 +122,27 @@ def _sidecar_year(base: str) -> int | None:
         return None
 
 
-def series_prefix_alias(stem: str) -> str | None:
-    """The name without a leading series banner, as a second match key.
+def series_prefix_alias(stem: str, prefixes: Sequence[str] = ()) -> str | None:
+    """The name with a configured series banner removed, as a second match key.
 
-    "Heiter bis toedlich - Morden im Norden (3) - Mann am Spiess"
+    "Heiter bis toedlich - Morden im Norden (3) - Mann am Spiess" with the
+    configured prefix "Heiter bis toedlich"
       -> "Morden im Norden (3) - Mann am Spiess"
 
-    Some broadcasters air a series under an umbrella brand and Avior-Go keeps
-    that brand in the file name while the EPG omits it, so the plain keys can
-    never meet. Only a suffix that still carries an episode marker is offered:
-    without one the split would strip a real title part ("Der Film - Teil 2")
-    and could make two unrelated recordings collide. The shortest qualifying
-    suffix wins, so "Tatort - Ein Fall (3) - Titel" reduces to the part from
-    "(3)" onwards only when that part still names an episode.
+    Broadcasters air a series under an umbrella brand and Avior-Go keeps that
+    brand in the file name while the EPG omits it, so the plain keys can never
+    meet. Only banners from the configuration are removed, and only when the
+    remainder still carries an episode marker: guessing at arbitrary dash parts
+    would strip a real title part ("Der Film - Teil 2") and could make two
+    unrelated recordings collide.
     """
-    parts = stem.split(" - ")
-    for index in range(len(parts) - 1, 0, -1):
-        remainder = " - ".join(parts[index:]).strip()
-        if _EPISODE_MARKER.search(remainder) is None:
+    folded = stem.casefold()
+    for prefix in prefixes:
+        banner = prefix.casefold()
+        if not folded.startswith(banner):
+            continue
+        remainder = stem[len(prefix) :].lstrip(" -")
+        if not remainder or _EPISODE_MARKER.search(remainder) is None:
             continue
         alias = normalize_title(remainder)
         if alias:
@@ -147,7 +150,7 @@ def series_prefix_alias(stem: str) -> str | None:
     return None
 
 
-def index_entry(path: Path) -> MovieFile:
+def index_entry(path: Path, prefixes: Sequence[str] = ()) -> MovieFile:
     """Library entry from the file name alone.
 
     The library walk only reads names: no sidecar is opened and no ffprobe call
@@ -156,7 +159,7 @@ def index_entry(path: Path) -> MovieFile:
     scan on the shfs mount.
     """
     key = normalize_title(path.stem)
-    alias = series_prefix_alias(path.stem)
+    alias = series_prefix_alias(path.stem, prefixes)
     year_match = re.search(r"\((?:19|20)\d{2}\)", path.stem)
     return MovieFile(
         path=path,
@@ -173,7 +176,9 @@ def index_entry(path: Path) -> MovieFile:
     )
 
 
-def scan_library(roots: Sequence[Path]) -> LibraryIndex:
+def scan_library(
+    roots: Sequence[Path], *, series_prefixes: Sequence[str] = ()
+) -> LibraryIndex:
     movies_by_path: dict[str, MovieFile] = {}
     errors: list[str] = []
     scanned_roots: list[str] = []
@@ -196,7 +201,7 @@ def scan_library(roots: Sequence[Path]) -> LibraryIndex:
                 if path.suffix.casefold() != ".mkv":
                     continue
                 try:
-                    movies_by_path[str(path)] = index_entry(path)
+                    movies_by_path[str(path)] = index_entry(path, series_prefixes)
                 except Exception as exc:  # noqa: BLE001 - one bad file must not abort the scan
                     errors.append(f"could not index {path}: {type(exc).__name__}: {exc}")
         if not root_walk_errors:

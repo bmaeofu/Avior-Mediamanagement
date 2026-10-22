@@ -91,8 +91,8 @@ def test_name_keys_are_exact_names_only() -> None:
     assert name_keys("Interstellar") == (normalize_title("Interstellar"),)
 
 
-def test_series_banner_does_not_hide_an_episode(tmp_path: Path) -> None:
-    """A broadcaster banner in the file name must not defeat the EPG name.
+def test_configured_series_banner_does_not_hide_an_episode(tmp_path: Path) -> None:
+    """A configured banner in the file name must not defeat the EPG name.
 
     The EPG airs "Morden im Norden (3)" while Avior-Go kept the umbrella brand
     in the file name. Without the alias the recording would be planned again.
@@ -102,16 +102,26 @@ def test_series_banner_does_not_hide_an_episode(tmp_path: Path) -> None:
         root, "Heiter bis toedlich - Morden im Norden (3) - Mann am Spiess"
     )
 
-    index = scan_library([root])
+    index = scan_library([root], series_prefixes=("Heiter bis toedlich",))
 
     assert movie in {entry.path for entry in index.by_name_key["mordenimnorden3mannamspiess"]}
 
 
-def test_a_title_without_an_episode_marker_is_not_reduced(tmp_path: Path) -> None:
-    """Stripping a dash part without an episode marker would invent a match."""
+def test_an_unconfigured_banner_is_left_alone(tmp_path: Path) -> None:
+    """Only configured banners are removed; nothing is guessed from a dash."""
+    root = tmp_path / "media" / "tv"
+    make_recording(root, "Heiter bis toedlich - Morden im Norden (3) - Mann am Spiess")
+
+    index = scan_library([root])
+
+    assert "mordenimnorden3mannamspiess" not in index.by_name_key
+
+
+def test_a_configured_banner_without_an_episode_marker_is_not_reduced(tmp_path: Path) -> None:
+    """Stripping a banner without an episode marker would invent a match."""
     root = tmp_path / "media" / "tv"
     make_recording(root, "Der Film - Teil 2")
 
-    index = scan_library([root])
+    index = scan_library([root], series_prefixes=("Der Film",))
 
     assert "teil2" not in index.by_name_key

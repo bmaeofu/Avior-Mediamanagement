@@ -255,7 +255,9 @@ class TimerApplication:
                 self._phase("scan", f"{len(config.media.search_paths)} roots")
                 started = time.perf_counter()
                 roots = [Path(path) for path in config.media.search_paths]
-                library = self.library_scanner(roots)
+                library = self.library_scanner(
+                    roots, series_prefixes=config.media.series_prefixes
+                )
                 timings["scan"] = time.perf_counter() - started
                 self.last_scan_errors = library.scan_errors
                 self.last_scanned_roots = tuple(Path(root).as_posix() for root in library.scanned_roots)

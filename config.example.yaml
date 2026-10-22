@@ -28,6 +28,12 @@ media:
     - "/media/transcoded/SD"
     - "/media/transcoded/HD720"
     - "/media/transcoded/HD1080"
+  # Series banners a broadcaster prepends and the EPG omits. A recording whose
+  # name starts with one of these is also matched without it, so
+  # "Heiter bis tödlich - Morden im Norden (3)" satisfies "Morden im Norden (3)".
+  # Only the configured list is stripped; empty disables the second key.
+  series_prefixes: []
+  #  - "Heiter bis tödlich"
   # Resolution and audio layout are read from the current-format .log instead of
   # running ffprobe on every file. Audio classification follows avior-dedup:
   # only the first audio_start_window_seconds after "Start" decide multichannel
