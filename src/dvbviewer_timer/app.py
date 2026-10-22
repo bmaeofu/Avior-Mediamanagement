@@ -345,11 +345,20 @@ class TimerApplication:
                     priority=config.timer.priority,
                     after_process=config.timer.after_process,
                 )
-                self._phase("commit", f"{len(commit_intents(desired))} intents")
-                started = time.perf_counter()
-                self.last_report = await reconcile_timers(
-                    self.client, self.registry, desired, timer_options
-                )
+                intent_count = len(commit_intents(desired))
+                if intent_count:
+                    self._phase("commit", f"{intent_count} intents")
+                    started = time.perf_counter()
+                    self.last_report = await reconcile_timers(
+                        self.client, self.registry, desired, timer_options
+                    )
+                else:
+                    # No action to take, so the timer list is not read at all.
+                    # Without this guard an idle cycle still paid for the full
+                    # timer pull and reported it as a commit in progress.
+                    self._phase("commit", "nothing to reconcile")
+                    started = time.perf_counter()
+                    self.last_report = ReconcileReport()
                 timings["commit"] = time.perf_counter() - started
                 self.last_phase_timings = timings
                 self.last_status = "ok"
