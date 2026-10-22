@@ -140,6 +140,8 @@ film_rules:
 
 quality:
   duration_tolerance_percent: 20
+  # Deprecated: kept so existing configurations stay valid. A refresh is decided
+  # by the recording log against the EPG, not by these thresholds.
   resolution_min_improvement_percent: 20
   audio_accuracy: "medium"
 

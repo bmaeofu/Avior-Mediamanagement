@@ -108,7 +108,6 @@ const conditionFields = ["title", "subtitle", "description", "content_code", "ch
 const conditionOperators = ["equals", "contains", "regex", "at_least", "at_most"];
 const ruleDecisions = ["include", "exclude"];
 const ruleModes = ["any", "all"];
-const audioAccuracy = ["low", "medium", "high"];
 const timerFormats = [0, 1, 2];
 
 watch(config, (current) => {
@@ -531,10 +530,8 @@ onBeforeUnmount(() => {
                   <div class="card-heading"><div><p class="eyebrow">QUALITY POLICY</p><h3>Duplicate and quality thresholds</h3></div><v-icon icon="mdi-shield-check-outline" /></div>
                   <div class="field-grid">
                     <v-text-field v-model.number="config.quality.duration_tolerance_percent" type="number" min="0" max="100" label="Runtime identity / completeness tolerance (%)" />
-                    <v-text-field v-model.number="config.quality.resolution_min_improvement_percent" type="number" min="0" max="100" label="Minimum resolution improvement (%)" />
-                    <v-select v-model="config.quality.audio_accuracy" :items="audioAccuracy" label="Audio comparison accuracy" />
                   </div>
-                  <p class="muted small-note">The same tolerance gates sidecar-runtime identity and recorded-duration completeness. Unknown metadata remains unknown.</p>
+                  <p class="muted small-note">The tolerance gates sidecar-runtime identity and recorded-duration completeness. Unknown metadata remains unknown. Resolution and audio refreshes are decided by the recording log against the EPG, not by a threshold.</p>
                 </v-card>
 
                 <v-card class="content-card">
