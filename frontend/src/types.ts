@@ -10,6 +10,9 @@ export interface StatusResponse {
   root_counts: Record<string, number>;
   library_movies: number;
   library_scanned_at: string | null;
+  phase: string;
+  phase_detail: string;
+  phase_since: string | null;
   phase_timings: Record<string, number>;
   epg_refreshed_at: string | null;
   epg_stored_events: number;

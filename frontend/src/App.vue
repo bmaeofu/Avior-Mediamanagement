@@ -367,6 +367,10 @@ onBeforeUnmount(() => {
                   <div><p class="eyebrow">LATEST RUN</p><h3>Reconciliation result</h3></div>
                   <v-chip size="small" :color="statusColor" variant="tonal">{{ status?.status ?? "not-run" }}</v-chip>
                 </div>
+                <div v-if="status?.status === 'running'" class="phase-live">
+                  <strong>{{ status?.phase || "working" }}</strong>
+                  <span v-if="status?.phase_detail"> · {{ status.phase_detail }}</span>
+                </div>
                 <div class="run-counts">
                   <div><strong>{{ status?.timers_added ?? 0 }}</strong><span>added</span></div>
                   <div><strong>{{ status?.timers_edited ?? 0 }}</strong><span>edited</span></div>
@@ -670,6 +674,8 @@ h3 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -.015em; }
 .root-state { font-size: 11px; color: #6b7d73; white-space: nowrap; }
 .phase-timings { display: flex; flex-wrap: wrap; gap: 6px 14px; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--border, #e3e9e4); }
 .phase-item { font-size: 11px; color: #6b7d73; font-variant-numeric: tabular-nums; }
+.phase-live { margin: 8px 0 4px; font-size: 13px; color: #2f7d57; }
+.phase-live strong { font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; font-size: 11px; }
 .root-error { margin-top: 10px; }
 .run-counts { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin: 6px 0 16px; }
 .run-counts div { display: grid; gap: 3px; padding: 12px 9px; border-radius: 12px; background: #f4f7f4; }
