@@ -117,27 +117,23 @@ def plan_movie_timers(
                     episode_only = series_episode_title_only(output_name)
                     if episode_only:
                         full_name_keys.update(name_keys(episode_only))
-        matches, ambiguity = _matching_movie_copies(
-            library, base_key, event_year, full_name_keys
-        )
-        # Year collision, as avior-go resolves it: when the exact name exists but
-        # its release year differs from the airing, avior-go renames the new
-        # recording to "Name (YYYY)" and compares again.
-        if not matches and full_name_keys:
-            year_keys = _year_suffixed_keys(library, full_name_keys, event_year)
-            if year_keys:
-                matches, ambiguity = _matching_movie_copies(
-                    library, base_key, event_year, year_keys
-                )
-        if ambiguity:
-            for event in movie_events:
-                intents.append(
-                    TimerIntent(
-                        _event_key(event), movie_key, "unresolved", event, None,
-                        f"ambiguous library identity: {ambiguity}",
-                    )
-                )
-            continue
+        # Step 1: the name without a year. Avior-Go only appends "(YYYY)" once
+        # another film already owns the bare name, so a recorded airing is looked
+        # up by the bare name first.
+        matches = _movies_by_name(library, base_key, full_name_keys)
+        if event_year is not None:
+            same_year = [movie for movie in matches if movie_year(movie) in (None, event_year)]
+            if same_year:
+                matches = same_year
+            else:
+                # Step 2: the bare name belongs to a film from another year, so
+                # this airing would be written as "Name (YYYY)". Look for that.
+                suffixed = _year_suffixed_keys(full_name_keys or {base_key}, event_year)
+                matches = [
+                    movie
+                    for movie in _movies_by_name(library, base_key, suffixed)
+                    if movie_year(movie) in (None, event_year)
+                ]
         # The file name is the identity. The only refinement is the release year
         # of a film, and that comparison already happened while matching: a file
         # with a conflicting year never reaches `matches`. The Info line is not
@@ -225,68 +221,24 @@ def _split_movie_key(value: str) -> tuple[str, int | None]:
     return value, None
 
 
-def _movie_matches(
-    movie: MovieFile,
-    title_key: str,
-    year: int | None,
-    full_name_keys: set[str],
-) -> bool:
-    names = {normalize_title(movie.canonical_key), *(normalize_title(alias) for alias in movie.aliases)}
-    if title_key not in names and not names.intersection(full_name_keys):
-        return False
-    if year is None:
-        return True
-    # The release year comes from the file name suffix first, then the .txt
-    # metadata, matching how avior-go resolves it for its collision check.
-    existing_year = movie_year(movie)
-    return existing_year is None or year == existing_year
-
-
-def _year_suffixed_keys(
-    library: LibraryIndex, name_keys_: Iterable[str], event_year: int | None
-) -> set[str]:
-    """Keys for "Name (YYYY)" when the bare name exists with a different year.
-
-    Mirrors avior-go: the existing recording's release year comes from its file
-    name suffix first, otherwise from its .txt metadata. Only a known, different
-    year is a collision; an unknown year leaves the generated name untouched.
-    """
-    if event_year is None:
-        return set()
-    suffixed: set[str] = set()
-    for key in name_keys_:
-        existing = library.by_name_key.get(key, ())
-        if not existing:
-            continue
-        for movie in existing:
-            existing_year = movie_year(movie)
-            if existing_year is not None and existing_year != event_year:
-                suffixed.add(f"{key}{event_year}")
-                break
-    return suffixed
-
-
-def _matching_movie_copies(
-    library: LibraryIndex,
-    title_key: str,
-    year: int | None,
-    full_name_keys: set[str],
-) -> tuple[list[MovieFile], str | None]:
-    # Look the candidate names up in the prebuilt index instead of testing every
-    # recording in the library against every EPG title.
-    candidates: dict[str, MovieFile] = {}
-    for key in (title_key, *full_name_keys):
+def _movies_by_name(
+    library: LibraryIndex, title_key: str, keys: Iterable[str]
+) -> list[MovieFile]:
+    """Recordings stored under the given names, year aside."""
+    found: dict[str, MovieFile] = {}
+    for key in (title_key, *keys):
         if not key:
             continue
         for movie in library.by_name_key.get(key, ()):
-            candidates[str(movie.path)] = movie
-    movies = tuple(candidates.values())
-    matches = [movie for movie in movies if _movie_matches(movie, title_key, year, full_name_keys)]
-    if year is not None:
-        matches = [movie for movie in matches if movie.year is None or movie.year == year]
-        return matches, None
-    known_years = {movie.year for movie in matches if movie.year is not None}
-    return (matches, "multiple release years share this title") if len(known_years) > 1 else (matches, None)
+            found[str(movie.path)] = movie
+    return list(found.values())
+
+
+def _year_suffixed_keys(keys: Iterable[str], event_year: int | None) -> set[str]:
+    """The names Avior-Go writes once another film owns the bare name."""
+    if event_year is None:
+        return set()
+    return {f"{key}{event_year}" for key in keys if key}
 
 
 def _best_movie(movies: Sequence[MovieFile]) -> MovieFile | None:

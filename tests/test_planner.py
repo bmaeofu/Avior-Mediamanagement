@@ -450,23 +450,11 @@ def test_stale_managed_timer_releases_slot_for_changed_epg_airing() -> None:
 
 
 def test_year_collision_appends_the_release_year() -> None:
-    """avior-go renames to "Name (YYYY)" only when the existing year differs."""
+    """avior-go writes "Name (YYYY)" only when another film owns the bare name."""
     from dvbviewer_timer.planner import _year_suffixed_keys
 
-    existing = library_movie(year=None)
-    index = library(existing)
-    keys = {existing.canonical_key}
-
-    # Same year or unknown year: no collision, the generated name stays.
-    assert _year_suffixed_keys(index, keys, None) == set()
-    assert _year_suffixed_keys(index, keys, 2024) == set()
-
-    # A known, different year is a collision.
-    existing_2014 = library_movie(year=2014)
-    index_2014 = library(existing_2014)
-    assert _year_suffixed_keys(index_2014, {existing_2014.canonical_key}, 1999) == {
-        f"{existing_2014.canonical_key}1999"
-    }
+    assert _year_suffixed_keys({"film"}, None) == set()
+    assert _year_suffixed_keys({"film"}, 1999) == {"film1999"}
 
 
 def test_series_fallback_matches_a_recording_without_the_episode_marker() -> None:
@@ -476,7 +464,7 @@ def test_series_fallback_matches_a_recording_without_the_episode_marker() -> Non
         name_keys,
         series_episode_title_only,
     )
-    from dvbviewer_timer.planner import _matching_movie_copies
+    from dvbviewer_timer.planner import _movies_by_name
 
     index = library(index_entry(Path("/media/tv/KrimiHD/Morden im Norden - Filmriss.mkv")))
 
@@ -486,7 +474,7 @@ def test_series_fallback_matches_a_recording_without_the_episode_marker() -> Non
     assert shorter is not None
     keys.update(name_keys(shorter))
 
-    matches, _ = _matching_movie_copies(index, generated, None, keys)
+    matches = _movies_by_name(index, generated, keys)
     assert matches and matches[0].path.name == "Morden im Norden - Filmriss.mkv"
 
 
@@ -669,5 +657,47 @@ def test_a_film_with_a_different_release_year_is_a_different_recording() -> None
         "Schweres Erbe",
         Path("/media/tv/Schweres Erbe - Deutschland 2019.mkv"),
     )
+
+    assert [intent.action for intent in desired.intents] == ["add"]
+
+
+def _year_collision_plan(*extra_movies):
+    """A 2024 film airing while a 2019 film already owns the bare name."""
+    airing = replace(epg_event(21, title="Schweres Erbe"), subtitle="Deutschland 2024")
+    taken = replace(
+        library_movie(year=2019, info_line="Deutschland 2019"),
+        path=Path("/media/tv/Schweres Erbe (2019).mkv"),
+        canonical_key="schwereserbe2019",
+        aliases=("Schweres Erbe (2019)",),
+    )
+    return plan_movie_timers(
+        [decision(airing)],
+        library(taken, *extra_movies),
+        timers=(),
+        channels=(),
+        policy=policy(1),
+        quality=quality(),
+        now=NOW,
+        log_reader=reader(),
+        subtitle_excludes=("Deutschland",),
+    )
+
+
+def test_the_year_suffixed_name_is_found_after_the_bare_name_collides() -> None:
+    """Step 2: the bare name is taken, so "Name (YYYY)" decides."""
+    same_year = replace(
+        library_movie(year=2024, info_line="Deutschland 2024"),
+        path=Path("/media/tv/Schweres Erbe (2024).mkv"),
+        canonical_key="schwereserbe2024",
+        aliases=("Schweres Erbe (2024)",),
+    )
+
+    desired = _year_collision_plan(same_year)
+
+    assert [intent.action for intent in desired.intents] == ["skip"]
+
+
+def test_a_year_without_its_own_recording_is_planned() -> None:
+    desired = _year_collision_plan()
 
     assert [intent.action for intent in desired.intents] == ["add"]
