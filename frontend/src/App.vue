@@ -103,6 +103,9 @@ const filterChannel = ref<string | null>(null);
 const filterTitle = ref<string>("");
 const filterFrom = ref<string>("");
 const filterTo = ref<string>("");
+// Same runtime filter the timer overview uses, on the EPG start and stop.
+const filterMinMinutes = ref<string>("");
+const filterMaxMinutes = ref<string>("");
 const decisionTypeFilter = ref<"all" | "series" | "films">("all");
 const filterRuleAction = ref<string>("all");
 const filterTimerPlan = ref<string>("all");
@@ -167,6 +170,14 @@ const filteredDecisions = computed(() => {
     if (title && !item.event.title.toLowerCase().includes(title)) return false;
     if (from && day < from) return false;
     if (to && day > to) return false;
+    const minimum = filterMinMinutes.value.trim();
+    const maximum = filterMaxMinutes.value.trim();
+    if (minimum || maximum) {
+      const minutes = programmeMinutes(item.event.start, item.event.stop);
+      if (minutes === null) return false;
+      if (minimum && minutes < Number(minimum)) return false;
+      if (maximum && minutes > Number(maximum)) return false;
+    }
     return true;
   });
 });
@@ -933,10 +944,12 @@ onBeforeUnmount(() => {
                 <v-combobox v-model="filterTitle" :items="decisionTitles" label="Title" clearable density="compact" hide-details />
                 <v-text-field v-model="filterFrom" type="date" label="From" density="compact" hide-details />
                 <v-text-field v-model="filterTo" type="date" label="To" density="compact" hide-details />
+                <v-text-field v-model="filterMinMinutes" type="number" min="0" label="Duration from (min)" density="compact" hide-details />
+                <v-text-field v-model="filterMaxMinutes" type="number" min="0" label="Duration to (min)" density="compact" hide-details />
                 <v-select v-model="decisionTypeFilter" :items="typeOptions" item-title="title" item-value="value" label="Type" density="compact" hide-details />
                 <v-select v-model="filterRuleAction" :items="ruleActionOptions" item-title="title" item-value="value" label="Rule decision" density="compact" hide-details />
                 <v-select v-model="filterTimerPlan" :items="timerPlanOptions" item-title="title" item-value="value" label="Timer plan" density="compact" hide-details />
-                <v-btn variant="text" @click="filterChannel = null; filterTitle = ''; filterFrom = ''; filterTo = ''; decisionTypeFilter = 'all'; filterRuleAction = 'all'; filterTimerPlan = 'all'">Clear</v-btn>
+                <v-btn variant="text" @click="filterChannel = null; filterTitle = ''; filterFrom = ''; filterTo = ''; filterMinMinutes = ''; filterMaxMinutes = ''; decisionTypeFilter = 'all'; filterRuleAction = 'all'; filterTimerPlan = 'all'">Clear</v-btn>
                 <v-btn color="primary" :disabled="!selectedIncludable.length" @click="onIncludeSelected">
                   Include {{ selectedIncludable.length || "" }} selected
                 </v-btn>
