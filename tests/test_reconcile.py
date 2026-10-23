@@ -386,3 +386,33 @@ def test_a_dead_add_endpoint_stops_the_cycle(tmp_path):
 
     assert client.add_calls == 8
     assert "rejected 8 timer additions in a row" in str(error.value)
+
+
+def test_obsolete_timers_are_deleted_with_two_list_reads(tmp_path) -> None:
+    """One snapshot before and one after the batch, not three per timer.
+
+    Seven hundred obsolete timers used to cost two thousand transfers of the
+    full timer list.
+    """
+    registry = TimerRegistry(tmp_path / "registry.sqlite")
+    airings = [replace(event(event_id=f"event-{index}"), title=f"Film {index}") for index in range(3)]
+    client = StatefulDvbms([timer(value, timer_id=str(100 + index)) for index, value in enumerate(airings)])
+
+    for index, value in enumerate(airings):
+        operation = TimerOperation(
+            operation_id=f"seed-{index}",
+            event_key=f"{value.channel_id}|{value.event_id}|{value.pdc}",
+            movie_key=f"film-{index}",
+            action="add",
+            payload_json=json.dumps({"reason": "rule"}),
+        )
+        registry.record_pending(operation)
+        registry.commit_operation(operation.operation_id, timer(value, timer_id=str(100 + index)))
+
+    before = client.get_calls
+    report = asyncio.run(reconcile_timers(client, registry, DesiredTimerSet((), ()), options()))
+
+    assert report.deleted == 3
+    # One read in reconcile_timers' open phase plus the two of the batch.
+    assert client.get_calls - before <= 3
+    assert registry.load_managed_timers() == []

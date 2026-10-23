@@ -246,6 +246,7 @@ async def reconcile_timers(
     desired_event_keys = {
         intent.event_key for intent in desired.intents if intent.action in {"add", "keep", "edit"}
     }
+    obsolete: list[ManagedTimer] = []
     for owner in registry.load_managed_timers():
         if owner.event_key in blocked_event_keys:
             continue
@@ -253,21 +254,17 @@ async def reconcile_timers(
             continue
         if owner.movie_key in blocked_movie_keys:
             continue
-        # One list for the whole cleanup pass. It is refreshed after a deletion
-        # because the list can only change when this loop writes to it.
-        await cache.get()
         current = cache.index().find_owner(owner)
-        if current is None:
-            _commit_delete(registry, owner)
-            continue
-        if current.recording:
+        if current is not None and current.recording:
             report.skipped += 1
             continue
-        if not await _delete_owned_timer(client, registry, owner):
-            report.conflicts.append(f"could not safely remove obsolete timer for {owner.movie_key}")
-        else:
+        obsolete.append(owner)
+    if obsolete:
+        deleted, _failed, conflicts = await _delete_owned_timers(client, registry, obsolete)
+        report.deleted += deleted
+        report.conflicts.extend(conflicts)
+        if deleted:
             cache.invalidate()
-            report.deleted += 1
 
     mark("cleanup", clock)
     return report
@@ -442,6 +439,64 @@ async def _delete_owned_timer(
         return False
     registry.commit_operation(operation.operation_id, None)
     return True
+
+
+async def _delete_owned_timers(
+    client,
+    registry: TimerRegistry,
+    owners: Sequence[ManagedTimer],
+) -> tuple[int, list[ManagedTimer], list[str]]:
+    """Delete every obsolete timer with two list reads in total.
+
+    Deleting one at a time read the full timer list three times per timer: once
+    before, once after the delete and once more when it failed. Seven hundred
+    obsolete timers meant two thousand transfers of several megabytes. One
+    snapshot before and one after the batch decide the same thing.
+    """
+    if not owners:
+        return 0, [], []
+    live = await client.get_timers()
+    deleted = 0
+    failed: list[ManagedTimer] = []
+    conflicts: list[str] = []
+    pending: list[tuple[TimerOperation, ManagedTimer]] = []
+    for owner in owners:
+        current = _timer_for_owner(owner, live)
+        if current is None:
+            _commit_delete(registry, owner)
+            deleted += 1
+            continue
+        if current.recording:
+            failed.append(owner)
+            conflicts.append(f"timer is recording: {owner.movie_key}")
+            continue
+        payload = json.dumps({"timer_id": current.timer_id, "timer_guid": current.guid})
+        operation = TimerOperation(
+            uuid.uuid4().hex, owner.event_key, owner.movie_key, "delete", payload
+        )
+        registry.record_pending(operation)
+        try:
+            await client.delete_timer(current.timer_id)
+        except Exception as exc:  # noqa: BLE001 - the verification below decides
+            registry.fail_operation(operation.operation_id, str(exc))
+            failed.append(owner)
+            conflicts.append(f"could not delete timer for {owner.movie_key}: {exc}")
+            continue
+        pending.append((operation, owner))
+
+    if pending:
+        refreshed = await client.get_timers()
+        for operation, owner in pending:
+            if _timer_for_owner(owner, refreshed) is not None:
+                registry.fail_operation(
+                    operation.operation_id, "deleted timer still present in refreshed timer list"
+                )
+                failed.append(owner)
+                conflicts.append(f"could not safely remove obsolete timer for {owner.movie_key}")
+            else:
+                registry.commit_operation(operation.operation_id, None)
+                deleted += 1
+    return deleted, failed, conflicts
 
 
 def _commit_delete(registry: TimerRegistry, owner: ManagedTimer) -> None:
