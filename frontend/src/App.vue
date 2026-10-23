@@ -138,8 +138,8 @@ const includeChips = computed(() => {
   }));
 });
 const includeNotice = ref("");
-// Short confirmation for the two row actions. A full cycle takes minutes, so
-// the click is acknowledged immediately and the list follows when it is done.
+// Short confirmation for the row actions. They only store the decision, so the
+// click is acknowledged at once and the list changes with the next cycle.
 const actionSnackbar = ref(false);
 const actionMessage = ref("");
 const actionError = ref(false);
@@ -1119,9 +1119,9 @@ onBeforeUnmount(() => {
                 <v-card>
                   <v-card-title>Delete {{ unreportedCount }} timer(s) without a reason?</v-card-title>
                   <v-card-text>
-                    Each managed timer is removed through the journaled delete path, then one
-                    reconciliation runs immediately. Airings that are still wanted are planned
-                    again with their reason.
+                    Each managed timer is removed through the journaled delete path. Nothing runs
+                    after this click: the next scheduled cycle plans the airings that are still
+                    wanted again, this time with their reason.
                   </v-card-text>
                   <v-card-actions>
                     <v-spacer />
