@@ -79,8 +79,12 @@ const timerGroups = computed(() => groupOpenTimersByMovie(
 const TIMER_PAGE_SIZE = 50;
 const timerList = ref<"managed" | "external">("managed");
 const timerPage = ref(0);
+// The overview is for timers that are still ahead or running; completed ones
+// would only make the lists longer.
+const openManaged = computed(() => timers.value.managed.filter((timer) => timer.open));
+const openExternal = computed(() => timers.value.external.filter((timer) => timer.open));
 const selectedTimers = computed(() =>
-  timerList.value === "managed" ? timers.value.managed : timers.value.external,
+  timerList.value === "managed" ? openManaged.value : openExternal.value,
 );
 const timerPageCount = computed(() =>
   Math.max(1, Math.ceil(selectedTimers.value.length / TIMER_PAGE_SIZE)),
@@ -656,12 +660,12 @@ onBeforeUnmount(() => {
             <v-card class="content-card table-card">
               <div class="card-heading timer-list-heading">
                 <div>
-                  <p class="eyebrow">TIMER LISTS</p>
+                  <p class="eyebrow">OPEN TIMER LISTS</p>
                   <h3>{{ timerList === "managed" ? "Application owned" : "Read only" }}</h3>
                 </div>
                 <v-btn-toggle v-model="timerList" mandatory divided density="comfortable" variant="outlined">
-                  <v-btn value="managed">Managed · {{ timers.managed.length }}</v-btn>
-                  <v-btn value="external">External · {{ timers.external.length }}</v-btn>
+                  <v-btn value="managed">Managed · {{ openManaged.length }}</v-btn>
+                  <v-btn value="external">External · {{ openExternal.length }}</v-btn>
                 </v-btn-toggle>
               </div>
               <TimerTable :items="timerPageRows" :timezone="config?.timer.timezone ?? 'Europe/Berlin'" />
