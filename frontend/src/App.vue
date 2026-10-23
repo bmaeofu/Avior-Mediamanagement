@@ -77,15 +77,20 @@ const timerGroups = computed(() => groupOpenTimersByMovie(
 // Both lists are long on a live install, so only one is rendered at a time and
 // the rows are paged instead of put in the DOM all at once.
 const TIMER_PAGE_SIZE = 50;
-const timerList = ref<"managed" | "external">("managed");
+const timerList = ref<"managed" | "external" | "caps">("managed");
 const timerPage = ref(0);
 // The overview is for timers that are still ahead or running; completed ones
 // would only make the lists longer.
 const openManaged = computed(() => timers.value.managed.filter((timer) => timer.open));
 const openExternal = computed(() => timers.value.external.filter((timer) => timer.open));
 const selectedTimers = computed(() =>
-  timerList.value === "managed" ? openManaged.value : openExternal.value,
+  timerList.value === "external" ? openExternal.value : openManaged.value,
 );
+const timerListTitle = computed(() => {
+  if (timerList.value === "managed") return "Application owned";
+  if (timerList.value === "external") return "Read only";
+  return "Per-movie cap and date coverage";
+});
 const timerPageCount = computed(() =>
   Math.max(1, Math.ceil(selectedTimers.value.length / TIMER_PAGE_SIZE)),
 );
@@ -100,7 +105,6 @@ const timerPageLabel = computed(() => {
   return `${first}–${last} of ${selectedTimers.value.length}`;
 });
 const CAP_PAGE_SIZE = 50;
-const capOpen = ref(false);
 const capPage = ref(0);
 const capPageCount = computed(() =>
   Math.max(1, Math.ceil(timerGroups.value.length / CAP_PAGE_SIZE)),
@@ -114,7 +118,7 @@ const capPageLabel = computed(() => {
   return `${first}–${first + capPageRows.value.length - 1} of ${timerGroups.value.length}`;
 });
 watch(capPageCount, (count) => { if (capPage.value >= count) capPage.value = count - 1; });
-watch(timerList, () => { timerPage.value = 0; });
+watch(timerList, () => { timerPage.value = 0; capPage.value = 0; });
 watch(timerPageCount, (count) => { if (timerPage.value >= count) timerPage.value = count - 1; });
 const problemList = computed(() => Object.entries(apiErrors.value).map(([area, message]) => ({ area, message })));
 const connectionLabel = computed(() => {
@@ -650,35 +654,29 @@ onBeforeUnmount(() => {
             <v-card class="content-card table-card">
               <div class="card-heading timer-list-heading">
                 <div>
-                  <p class="eyebrow">OPEN TIMER LISTS</p>
-                  <h3>{{ timerList === "managed" ? "Application owned" : "Read only" }}</h3>
+                  <p class="eyebrow">TIMER OVERVIEW</p>
+                  <h3>{{ timerListTitle }}</h3>
                 </div>
                 <v-btn-toggle v-model="timerList" mandatory divided density="comfortable" variant="outlined">
                   <v-btn value="managed">Managed · {{ openManaged.length }}</v-btn>
                   <v-btn value="external">External · {{ openExternal.length }}</v-btn>
+                  <v-btn value="caps">Caps · {{ timerGroups.length }}</v-btn>
                 </v-btn-toggle>
               </div>
-              <TimerTable :items="timerPageRows" :timezone="config?.timer.timezone ?? 'Europe/Berlin'" />
-              <div v-if="selectedTimers.length > TIMER_PAGE_SIZE" class="table-pager">
-                <span class="muted small-note">{{ timerPageLabel }}</span>
-                <div class="pager-buttons">
-                  <v-btn size="small" variant="text" :disabled="timerPage === 0" @click="timerPage--">Previous</v-btn>
-                  <v-btn size="small" variant="text" :disabled="timerPage >= timerPageCount - 1" @click="timerPage++">Next</v-btn>
+
+              <template v-if="timerList !== 'caps'">
+                <TimerTable :items="timerPageRows" :timezone="config?.timer.timezone ?? 'Europe/Berlin'" />
+                <div v-if="selectedTimers.length > TIMER_PAGE_SIZE" class="table-pager">
+                  <span class="muted small-note">{{ timerPageLabel }}</span>
+                  <div class="pager-buttons">
+                    <v-btn size="small" variant="text" :disabled="timerPage === 0" @click="timerPage--">Previous</v-btn>
+                    <v-btn size="small" variant="text" :disabled="timerPage >= timerPageCount - 1" @click="timerPage++">Next</v-btn>
+                  </div>
                 </div>
-              </div>
-            </v-card>
-            <v-card class="content-card cap-summary-card">
-              <div class="card-heading">
-                <div><p class="eyebrow">ACTIVE AND FUTURE ENTRIES</p><h3>Per-movie cap and date coverage</h3></div>
-                <div class="cap-heading-actions">
-                  <v-chip v-if="config" size="small" variant="tonal">{{ config.timer.max_open_timers_per_movie }} per movie</v-chip>
-                  <v-btn size="small" variant="text" :append-icon="capOpen ? 'mdi-chevron-up' : 'mdi-chevron-down'" @click="capOpen = !capOpen">
-                    {{ capOpen ? "Hide" : `Show ${timerGroups.length}` }}
-                  </v-btn>
-                </div>
-              </div>
-              <p class="muted small-note">Managed and external timers count toward the cap. Date coverage uses DVBMS service dates; unresolved movie identities are shown as unknown.</p>
-              <template v-if="capOpen">
+              </template>
+
+              <template v-else>
+                <p class="muted small-note">Managed and external timers count toward the cap. Date coverage uses DVBMS service dates; unresolved movie identities are shown as unknown.</p>
                 <div v-if="!timerGroups.length" class="empty-state">No active or future timers.</div>
                 <div v-else class="table-scroll">
                   <table class="data-table">
@@ -796,7 +794,6 @@ h3 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -.015em; }
 .channel-list { margin: 6px 0 0; padding-left: 20px; font-size: 13px; }
 .error-detail { margin-top: 6px; background: transparent; }
 .error-trace { margin: 0; font-size: 12px; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--muted, #5b6b60); }
-.cap-heading-actions { display: flex; align-items: center; gap: 8px; }
 .timer-list-heading { align-items: center; gap: 12px; flex-wrap: wrap; }
 .table-pager { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding-top: 10px; border-top: 1px solid var(--border, #e3e9e4); margin-top: 10px; }
 .pager-buttons { display: flex; gap: 4px; }
