@@ -20,6 +20,7 @@ function timer(id: string, movieKey: string | null, start: string, open: boolean
     subtitle: "",
     epg_start: start,
     epg_stop: start,
+    epg_source: "journal",
     reason: "rule match",
   };
 }

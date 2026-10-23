@@ -16,6 +16,12 @@ function formatSlot(timer: TimerRecord): string {
   return `${start}–${stop}`;
 }
 
+// Only the journal holds the exact EPG slot. Anything else is the stored timer
+// window, which includes the padding and may be wider than the programme.
+function slotNote(timer: TimerRecord): string {
+  return timer.epg_source === "journal" ? "" : "timer window";
+}
+
 </script>
 
 <template>
@@ -40,7 +46,10 @@ function formatSlot(timer: TimerRecord): string {
           <td>
             {{ timer.channel_name }}
             <span class="table-subtitle">{{ formatDate(timer.epg_start) }}</span>
-            <span class="table-subtitle">{{ formatSlot(timer) }}</span>
+            <span class="table-subtitle">
+              {{ formatSlot(timer) }}
+              <template v-if="slotNote(timer)"> · {{ slotNote(timer) }}</template>
+            </span>
           </td>
           <td class="reason-cell">{{ timer.reason || "—" }}</td>
           <td>

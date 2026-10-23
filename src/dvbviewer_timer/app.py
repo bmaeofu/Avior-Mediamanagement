@@ -620,17 +620,27 @@ def create_app(
             value["channel_name"] = channel_names.get(timer.channel_id, timer.channel_id)
             payload = payloads.get(event_key_by_timer.get(timer.timer_id, ""), {})
             value["subtitle"] = payload.get("subtitle") or ""
-            # The journal keeps the unpadded EPG slot; the timer itself stores
-            # the padded window.
-            value["epg_start"] = payload.get("start")
-            value["epg_stop"] = payload.get("stop")
-            if value["epg_start"] is None:
+            # The journal keeps the exact EPG slot. A timer itself stores the
+            # padded window, and a foreign timer's padding is unknown.
+            journal_start = payload.get("start")
+            journal_stop = payload.get("stop")
+            if journal_start and journal_stop:
+                value["epg_start"] = journal_start
+                value["epg_stop"] = journal_stop
+                value["epg_source"] = "journal"
+            elif timer.timer_id in managed_ids:
+                # Created from event.start - pre / event.stop + post.
                 value["epg_start"] = (
-                    timer.start - timedelta(minutes=service.config.timer.pre_minutes)
+                    timer.start + timedelta(minutes=service.config.timer.pre_minutes)
                 ).isoformat()
                 value["epg_stop"] = (
-                    timer.stop + timedelta(minutes=service.config.timer.post_minutes)
+                    timer.stop - timedelta(minutes=service.config.timer.post_minutes)
                 ).isoformat()
+                value["epg_source"] = "derived"
+            else:
+                value["epg_start"] = timer.start.isoformat()
+                value["epg_stop"] = timer.stop.isoformat()
+                value["epg_source"] = "timer"
             reason = payload.get("reason")
             if not reason:
                 reason = (

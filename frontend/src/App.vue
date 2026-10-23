@@ -73,6 +73,30 @@ const timerGroups = computed(() => groupOpenTimersByMovie(
   [...timers.value.managed, ...timers.value.external],
   config.value?.timer.max_open_timers_per_movie ?? null,
 ));
+
+// Both lists are long on a live install, so only one is rendered at a time and
+// the rows are paged instead of put in the DOM all at once.
+const TIMER_PAGE_SIZE = 50;
+const timerList = ref<"managed" | "external">("managed");
+const timerPage = ref(0);
+const selectedTimers = computed(() =>
+  timerList.value === "managed" ? timers.value.managed : timers.value.external,
+);
+const timerPageCount = computed(() =>
+  Math.max(1, Math.ceil(selectedTimers.value.length / TIMER_PAGE_SIZE)),
+);
+const timerPageRows = computed(() => {
+  const start = Math.min(timerPage.value, timerPageCount.value - 1) * TIMER_PAGE_SIZE;
+  return selectedTimers.value.slice(start, start + TIMER_PAGE_SIZE);
+});
+const timerPageLabel = computed(() => {
+  if (!selectedTimers.value.length) return "No entries";
+  const first = Math.min(timerPage.value, timerPageCount.value - 1) * TIMER_PAGE_SIZE + 1;
+  const last = first + timerPageRows.value.length - 1;
+  return `${first}–${last} of ${selectedTimers.value.length}`;
+});
+watch(timerList, () => { timerPage.value = 0; });
+watch(timerPageCount, (count) => { if (timerPage.value >= count) timerPage.value = count - 1; });
 const problemList = computed(() => Object.entries(apiErrors.value).map(([area, message]) => ({ area, message })));
 const connectionLabel = computed(() => {
   if (apiErrors.value.channels) return "Unavailable";
@@ -629,16 +653,26 @@ onBeforeUnmount(() => {
                 </table>
               </div>
             </v-card>
-            <div class="timer-columns">
-              <v-card class="content-card table-card">
-                <div class="card-heading"><div><p class="eyebrow">APPLICATION OWNED</p><h3>Managed timers</h3></div><v-chip size="small" color="success" variant="tonal">{{ timers.managed.length }}</v-chip></div>
-                <TimerTable :items="timers.managed" :timezone="config?.timer.timezone ?? 'Europe/Berlin'" />
-              </v-card>
-              <v-card class="content-card table-card">
-                <div class="card-heading"><div><p class="eyebrow">READ ONLY</p><h3>External timers</h3></div><v-chip size="small" variant="tonal">{{ timers.external.length }}</v-chip></div>
-                <TimerTable :items="timers.external" :timezone="config?.timer.timezone ?? 'Europe/Berlin'" />
-              </v-card>
-            </div>
+            <v-card class="content-card table-card">
+              <div class="card-heading timer-list-heading">
+                <div>
+                  <p class="eyebrow">TIMER LISTS</p>
+                  <h3>{{ timerList === "managed" ? "Application owned" : "Read only" }}</h3>
+                </div>
+                <v-btn-toggle v-model="timerList" mandatory divided density="comfortable" variant="outlined">
+                  <v-btn value="managed">Managed · {{ timers.managed.length }}</v-btn>
+                  <v-btn value="external">External · {{ timers.external.length }}</v-btn>
+                </v-btn-toggle>
+              </div>
+              <TimerTable :items="timerPageRows" :timezone="config?.timer.timezone ?? 'Europe/Berlin'" />
+              <div v-if="selectedTimers.length > TIMER_PAGE_SIZE" class="table-pager">
+                <span class="muted small-note">{{ timerPageLabel }}</span>
+                <div class="pager-buttons">
+                  <v-btn size="small" variant="text" :disabled="timerPage === 0" @click="timerPage--">Previous</v-btn>
+                  <v-btn size="small" variant="text" :disabled="timerPage >= timerPageCount - 1" @click="timerPage++">Next</v-btn>
+                </div>
+              </div>
+            </v-card>
           </v-window-item>
 
           <v-window-item value="history">
@@ -729,6 +763,9 @@ h3 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -.015em; }
 .channel-list { margin: 6px 0 0; padding-left: 20px; font-size: 13px; }
 .error-detail { margin-top: 6px; background: transparent; }
 .error-trace { margin: 0; font-size: 12px; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--muted, #5b6b60); }
+.timer-list-heading { align-items: center; gap: 12px; flex-wrap: wrap; }
+.table-pager { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding-top: 10px; border-top: 1px solid var(--border, #e3e9e4); margin-top: 10px; }
+.pager-buttons { display: flex; gap: 4px; }
 .phase-timings { display: flex; flex-wrap: wrap; gap: 6px 14px; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--border, #e3e9e4); }
 .phase-item { font-size: 11px; color: #6b7d73; font-variant-numeric: tabular-nums; }
 .run-band { margin: 0 0 18px; border-radius: 10px; overflow: hidden; background: #eef6f1; border: 1px solid #cfe3d8; }

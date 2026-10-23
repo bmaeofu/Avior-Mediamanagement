@@ -74,6 +74,7 @@ export interface TimerRecord {
   subtitle: string;
   epg_start: string;
   epg_stop: string;
+  epg_source: "journal" | "derived" | "timer";
   reason: string;
 }
 

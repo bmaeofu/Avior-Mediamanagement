@@ -213,6 +213,14 @@ def test_full_scan_automatically_creates_timer_and_exposes_reason(tmp_path: Path
     assert decisions.json()[0]["timer_action"] == "add"
     assert decisions.json()[0]["timer_reason"] == "new matching movie"
     assert status.json()["scanned_roots"] == ["/media/tv", "/media/transcoded"]
+
+    managed = timers.json()["managed"][0]
+    assert managed["reason"] == "new matching movie"
+    assert managed["subtitle"] == "Spielfilm Deutschland 2024"
+    assert managed["channel_name"] == "ZDF HD (AC3,deu)"
+    assert managed["epg_source"] == "journal"
+    assert managed["epg_start"] == dvbms.event.start.isoformat()
+    assert managed["epg_stop"] == dvbms.event.stop.isoformat()
     assert datetime.fromisoformat(status.json()["last_run_at"]).utcoffset() is not None
     assert status.json()["avior_go_status"] == "connected"
     assert timers.status_code == 200
@@ -487,4 +495,68 @@ def test_external_matching_timer_counts_toward_movie_cap(tmp_path: Path) -> None
     assert response.json()["managed"] == []
     assert response.json()["external"][0]["movie_key"] == "allesgelogen:2024"
     assert response.json()["external"][0]["open"] is True
+    assert response.json()["external"][0]["reason"] == (
+        "external timer, not created by this service"
+    )
+    assert response.json()["external"][0]["channel_name"] == "ZDF HD (AC3,deu)"
+    # A foreign timer's padding is unknown, so the stored window is shown as is.
+    assert response.json()["external"][0]["epg_source"] == "timer"
+    assert response.json()["external"][0]["epg_start"] == dvbms.event.start.isoformat()
     assert dvbms.add_calls == 0
+
+
+def test_a_managed_timer_without_journal_slot_derives_the_unpadded_time(tmp_path: Path) -> None:
+    """The timer stores the padded window, so the EPG slot must be recovered.
+
+    start is event.start - pre and stop is event.stop + post; showing the
+    stored window as if it were the broadcast slot widens it by both paddings.
+    """
+    config_path = tmp_path / "config.yaml"
+    write_config(config_path)
+    dvbms = FakeDvbms()
+    padded = TimerRecord(
+        timer_id="managed-9",
+        guid="{managed-guid}",
+        channel_id=dvbms.event.channel_id,
+        event_id=dvbms.event.event_id,
+        pdc=dvbms.event.pdc,
+        start=dvbms.event.start - timedelta(minutes=2),
+        stop=dvbms.event.stop + timedelta(minutes=2),
+        title=dvbms.event.title,
+        source="API",
+        recording=False,
+    )
+    dvbms.timers.append(padded)
+
+    app = create_app(
+        config_path,
+        tmp_path / "state",
+        client=dvbms,
+        library_scanner=empty_library,
+        start_scheduler=False,
+    )
+    service = app.state.timer_service
+    operation = TimerOperation(
+        "seed",
+        "channel-1|event-1|pdc-1",
+        "allesgelogen:2024",
+        "add",
+        "{}",
+    )
+    service.registry.record_pending(operation)
+    service.registry.commit_operation("seed", padded)
+
+    async def run():
+        async with app.router.lifespan_context(app):
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app), base_url="http://test"
+            ) as web:
+                return await web.get("/api/timers")
+
+    response = asyncio.run(run())
+
+    entry = response.json()["managed"][0]
+    assert entry["epg_source"] == "derived"
+    assert entry["epg_start"] == dvbms.event.start.isoformat()
+    assert entry["epg_stop"] == dvbms.event.stop.isoformat()
+    assert entry["reason"] == "reason not recorded for this timer"
