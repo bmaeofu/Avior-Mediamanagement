@@ -346,12 +346,18 @@ class TimerApplication:
         self.epg_event_count: int = self.epg_store.count()
         self.llm: Classifier | None = self._make_llm(self.config)
         self._lock = asyncio.Lock()
+        # The outcome of the last cycle survives a restart, so the overview
+        # shows when it ran and how it ended instead of starting at "not-run".
+        # A state directory without that record has never reconciled, and the
+        # scheduler starts right away because the timer state is unknown.
+        self.run_state_path = self.state_dir / "last-run.json"
         self.last_run_at: datetime | None = None
         self.last_status = "not-run"
         self.last_error: str | None = None
         self.last_error_detail: str | None = None
         self.unavailable_channels: list[str] = []
         self.last_report = ReconcileReport()
+        self._load_run_state()
         # The last cycle's decisions survive a restart: a container update no
         # longer leaves the overview and the candidate list empty until the
         # first scheduled cycle.
@@ -723,6 +729,7 @@ class TimerApplication:
         finally:
             self.forget_timers()
             self._phase("idle", "")
+            await self._save_run_state()
         return self.status()
 
     async def purge_timers_without_reason(self) -> dict[str, int]:
@@ -769,11 +776,16 @@ class TimerApplication:
         """Reconcile on the configured clock, never on process start.
 
         A restart used to run a full cycle immediately, so every deploy and
-        every container update reconciled against DVBMS unasked. The first
-        cycle now waits one interval like every later one; an operator starts
-        it from the GUI or through POST /api/reconcile.
+        every container update reconciled against DVBMS unasked. With a
+        recorded run the first cycle waits one interval like every later one.
+        Without one - a fresh state directory - the timer state is unknown, so
+        it reconciles at once.
         """
-        delay = float(self.config.timer.reconciliation_interval_seconds)
+        delay = (
+            0.0
+            if self.last_run_at is None
+            else float(self.config.timer.reconciliation_interval_seconds)
+        )
         while True:
             await asyncio.sleep(delay)
             await self.reconcile_once()
@@ -838,6 +850,54 @@ class TimerApplication:
             server.pop("password", None)
             server["authenticated"] = bool(self.config.server.username and self.config.server.password)
         return data
+
+    def _load_run_state(self) -> None:
+        try:
+            raw = json.loads(self.run_state_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return
+        if not isinstance(raw, dict):
+            return
+        run_at = raw.get("last_run_at")
+        if isinstance(run_at, str):
+            try:
+                self.last_run_at = datetime.fromisoformat(run_at)
+            except ValueError:
+                self.last_run_at = None
+        status = raw.get("status")
+        if isinstance(status, str) and status:
+            self.last_status = status
+        error = raw.get("last_error")
+        if isinstance(error, str):
+            self.last_error = error
+        report = raw.get("report")
+        if isinstance(report, dict):
+            self.last_report = ReconcileReport(
+                added=int(report.get("added") or 0),
+                edited=int(report.get("edited") or 0),
+                deleted=int(report.get("deleted") or 0),
+                skipped=int(report.get("skipped") or 0),
+            )
+
+    async def _save_run_state(self) -> None:
+        payload = {
+            "last_run_at": self.last_run_at.isoformat() if self.last_run_at else None,
+            "status": self.last_status,
+            "last_error": self.last_error,
+            "report": {
+                "added": self.last_report.added,
+                "edited": self.last_report.edited,
+                "deleted": self.last_report.deleted,
+                "skipped": self.last_report.skipped,
+            },
+        }
+        await asyncio.to_thread(self._write_json, self.run_state_path, payload)
+
+    @staticmethod
+    def _write_json(path: Path, payload: object) -> None:
+        temporary = path.with_suffix(path.suffix + ".tmp")
+        temporary.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+        temporary.replace(path)
 
     def _load_decisions(self) -> list[dict[str, object]]:
         try:

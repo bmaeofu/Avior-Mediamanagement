@@ -1168,6 +1168,7 @@ def test_the_scheduler_does_not_reconcile_on_startup() -> None:
 
     class Fake:
         config = SimpleNamespace(timer=SimpleNamespace(reconciliation_interval_seconds=0.4))
+        last_run_at = datetime.now(ZoneInfo("Europe/Berlin"))
 
         async def reconcile_once(self):
             calls.append("reconciled")
@@ -1489,3 +1490,76 @@ def test_saving_the_config_does_not_start_a_reconcile(tmp_path: Path) -> None:
     assert saved.json()["reconcile"] == "next-scheduled"
     assert dvbms.add_calls == 0
     assert timers.json()["managed"] == []
+
+
+def test_a_state_without_a_recorded_run_reconciles_at_once() -> None:
+    """A fresh state directory means the timer state is unknown."""
+    from types import SimpleNamespace
+
+    calls: list[str] = []
+
+    class Fake:
+        config = SimpleNamespace(timer=SimpleNamespace(reconciliation_interval_seconds=30.0))
+        last_run_at = None
+
+        async def reconcile_once(self):
+            calls.append("reconciled")
+            return {}
+
+        def next_run_delay(self) -> float:
+            return 30.0
+
+    async def run():
+        task = asyncio.create_task(TimerApplication.run_scheduler(Fake()))
+        await asyncio.sleep(0.05)
+        calls_now = list(calls)
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
+        return calls_now
+
+    assert asyncio.run(run()) == ["reconciled"]
+
+
+def test_the_last_run_survives_a_restart(tmp_path: Path) -> None:
+    """The overview must not fall back to "not run yet" after an update."""
+    config_path = tmp_path / "config.yaml"
+    write_config(config_path)
+    state = tmp_path / "state"
+
+    first = create_app(
+        config_path,
+        state,
+        client=FakeDvbms(),
+        library_scanner=empty_library,
+        start_scheduler=False,
+    )
+
+    async def cycle():
+        async with first.router.lifespan_context(first):
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=first), base_url="http://test") as web:
+                await web.post("/api/reconcile")
+
+    asyncio.run(cycle())
+    assert (state / "last-run.json").is_file()
+
+    second = create_app(
+        config_path,
+        state,
+        client=FakeDvbms(),
+        library_scanner=empty_library,
+        start_scheduler=False,
+    )
+
+    async def read():
+        async with second.router.lifespan_context(second):
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=second), base_url="http://test") as web:
+                return await web.get("/api/status")
+
+    payload = asyncio.run(read()).json()
+
+    assert payload["last_run_at"] is not None
+    assert payload["status"] != "not-run"
+    assert payload["timers_added"] == 1
