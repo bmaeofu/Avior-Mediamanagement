@@ -8,12 +8,13 @@ from zoneinfo import ZoneInfo
 
 import httpx
 import yaml
-from dvbviewer_timer.registry import TimerOperation
+from dvbviewer_timer.registry import ManagedTimer, TimerOperation, timer_signature
 from dvbviewer_timer.avior import AviorMongoError
 
 from dvbviewer_timer.domain import Channel, EpgEvent, TimerRecord
 from dvbviewer_timer.library import LibraryIndex, MovieFile, normalize_title
 from dvbviewer_timer.log_metadata import LogFacts, RecordingMetadata
+from dvbviewer_timer.app import TimerApplication
 from dvbviewer_timer.app import create_app as app_factory
 
 
@@ -969,3 +970,75 @@ def test_purging_removes_managed_timers_without_a_recorded_reason(tmp_path: Path
     assert purged.json()["deleted"] == 1
     assert all(t["reason_recorded"] for t in after.json()["managed"])
     assert all(t["timer_id"] != "legacy-1" for t in after.json()["managed"] + after.json()["external"])
+
+
+def _owned(event: EpgEvent, movie_key: str, *, timer_guid: str | None, timer_id: str | None) -> ManagedTimer:
+    signature = timer_signature(
+        TimerRecord(
+            timer_id=timer_id or "0",
+            guid=timer_guid,
+            channel_id=event.channel_id,
+            event_id=event.event_id,
+            pdc=event.pdc,
+            start=event.start,
+            stop=event.stop,
+            title=event.title,
+            source=None,
+            recording=False,
+        )
+    )
+    return ManagedTimer(
+        event_key=f"key-{movie_key}",
+        movie_key=movie_key,
+        timer_signature=signature,
+        timer_guid=timer_guid,
+        timer_id=timer_id,
+        event_aliases=(),
+        status="active",
+    )
+
+
+def test_an_owner_is_found_by_signature_when_ids_changed() -> None:
+    """DVBMS renumbers timers, so the signature is the only stable link."""
+    dvbms = FakeDvbms()
+    event = dvbms.event
+    timer = TimerRecord(
+        timer_id="99",
+        guid="{renumbered}",
+        channel_id=event.channel_id,
+        event_id=event.event_id,
+        pdc=event.pdc,
+        start=event.start,
+        stop=event.stop,
+        title=event.title,
+        source=None,
+        recording=False,
+    )
+    owner = _owned(event, "allesgelogen:2024", timer_guid="{stale}", timer_id="1")
+    service = type("Service", (), {"last_decisions": [{"event": event, "movie_key": "allesgelogen:2024"}]})()
+
+    lookup = TimerApplication.build_timer_lookup(service, [owner])
+    assert TimerApplication.movie_key_for_timer(service, timer, [owner], lookup) == "allesgelogen:2024"
+
+
+def test_two_owners_matching_one_timer_leave_the_movie_key_unknown() -> None:
+    dvbms = FakeDvbms()
+    event = dvbms.event
+    timer = TimerRecord(
+        timer_id="99",
+        guid="{renumbered}",
+        channel_id=event.channel_id,
+        event_id=event.event_id,
+        pdc=event.pdc,
+        start=event.start,
+        stop=event.stop,
+        title=event.title,
+        source=None,
+        recording=False,
+    )
+    first = _owned(event, "allesgelogen:2024", timer_guid="{a}", timer_id="1")
+    second = _owned(event, "allesgelogen:2025", timer_guid="{b}", timer_id="2")
+    service = type("Service", (), {"last_decisions": []})()
+
+    lookup = TimerApplication.build_timer_lookup(service, [first, second])
+    assert TimerApplication.movie_key_for_timer(service, timer, [first, second], lookup) is None
