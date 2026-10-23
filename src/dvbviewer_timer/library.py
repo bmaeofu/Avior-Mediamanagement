@@ -202,11 +202,16 @@ def strip_series_prefix(stem: str, prefixes: Sequence[str]) -> str | None:
     guess where a title ends. Whether the result becomes a match key is decided
     by scan_library, which can see the rest of the library.
     """
-    folded = stem.casefold()
     for prefix in prefixes:
-        if not folded.startswith(prefix.casefold()):
+        # A prefix is a regular expression, so banners that differ in spacing or
+        # spelling ("Terra X - ", "Erlebnis Erde - ") need one entry each.
+        try:
+            match = re.match(prefix, stem, flags=re.IGNORECASE)
+        except re.error:
+            match = None
+        if match is None or match.end() == 0:
             continue
-        remainder = stem[len(prefix) :].lstrip(" -").strip()
+        remainder = stem[match.end() :].lstrip(" -").strip()
         if remainder:
             return remainder
     return None

@@ -99,9 +99,15 @@ class MediaConfig(StrictModel):
     def validate_series_prefixes(cls, values: tuple[str, ...]) -> tuple[str, ...]:
         cleaned: list[str] = []
         for value in values:
-            banner = value.strip().rstrip("-").strip()
+            # A prefix is a regular expression; only surrounding whitespace is
+            # dropped so a trailing "-?\s*" keeps its meaning.
+            banner = value.strip()
             if not banner:
                 raise ValueError("a series prefix must not be empty")
+            try:
+                re.compile(banner)
+            except re.error as exc:
+                raise ValueError(f"invalid series prefix pattern {banner!r}: {exc}") from exc
             cleaned.append(banner)
         if len({banner.casefold() for banner in cleaned}) != len(cleaned):
             raise ValueError("series prefixes must be unique")

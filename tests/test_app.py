@@ -1363,3 +1363,38 @@ def test_an_episode_of_a_recorded_series_is_included_without_a_rule() -> None:
     assert result[0].action == "include"
     assert result[0].origin == "library"
     assert result[1].action == "unresolved"
+
+
+def test_a_release_year_does_not_make_a_film_a_series() -> None:
+    """Library names end with "(2024)" for the release year, not an episode."""
+    from dvbviewer_timer.app import _library_series_keys
+    from dvbviewer_timer.library import LibraryIndex
+
+    def movie(name: str) -> MovieFile:
+        return MovieFile(
+            path=Path("/media/tv/FilmeHD") / name,
+            canonical_key=normalize_title(name),
+            aliases=(),
+            year=None,
+            log_status="unknown",
+            metadata=None,
+            duration_seconds=None,
+            width=None,
+            height=None,
+            audio_codecs=(),
+            audio_channels=(),
+        )
+
+    library = LibraryIndex(
+        movies=(
+            movie("Alles gelogen (2024).mkv"),
+            movie("Morden im Norden (3) - Mann am Spieß.mkv"),
+        ),
+        by_canonical_key={},
+        scan_errors=(),
+    )
+
+    keys = _library_series_keys(library, ())
+
+    assert not any("allesgelogen" in key for key in keys)
+    assert any(key == "mordenimnorden" for key in keys)

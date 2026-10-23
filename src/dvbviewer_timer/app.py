@@ -125,6 +125,11 @@ def _library_series_keys(library: LibraryIndex, patterns: Sequence[object]) -> s
         stem = movie.path.stem
         match = _LIBRARY_EPISODE_MARKER.search(stem)
         if match is not None:
+            # "Alles gelogen (2024).mkv" carries a release year, not an episode
+            # counter. Treating it as one turned every film into a series.
+            inner = match.group(0).strip("() ").strip()
+            if inner.isdigit() and 1900 <= int(inner) <= 2100:
+                continue
             prefix = normalize_title(stem[: match.start()])
             if len(prefix) >= 8:
                 keys.add(prefix)
