@@ -1183,3 +1183,59 @@ def test_the_scheduler_does_not_reconcile_on_startup() -> None:
 
     assert before == []
     assert after == ["reconciled"]
+
+
+def test_the_decisions_survive_a_restart_without_a_new_cycle(tmp_path: Path) -> None:
+    """A container update must not blank the candidate list.
+
+    The first cycle waits one interval now, so the last cycle's decisions are
+    read back from the state directory instead of starting empty.
+    """
+    config_path = tmp_path / "config.yaml"
+    write_config(config_path)
+    state = tmp_path / "state"
+
+    first = create_app(
+        config_path,
+        state,
+        client=FakeDvbms(),
+        library_scanner=empty_library,
+        start_scheduler=False,
+    )
+
+    async def reconcile():
+        async with first.router.lifespan_context(first):
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=first), base_url="http://test") as web:
+                await web.post("/api/reconcile")
+
+    asyncio.run(reconcile())
+    assert (state / "decisions.json").is_file()
+
+    restart_client = FakeDvbms()
+    reads = 0
+    original = restart_client.get_epg
+
+    async def counted(channel):
+        nonlocal reads
+        reads += 1
+        return await original(channel)
+
+    restart_client.get_epg = counted
+    second = create_app(
+        config_path,
+        state,
+        client=restart_client,
+        library_scanner=empty_library,
+        start_scheduler=False,
+    )
+
+    async def read():
+        async with second.router.lifespan_context(second):
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=second), base_url="http://test") as web:
+                return await web.get("/api/decisions")
+
+    decisions = asyncio.run(read())
+
+    assert decisions.status_code == 200
+    assert decisions.json()[0]["event"]["title"] == "Alles gelogen"
+    assert reads == 0

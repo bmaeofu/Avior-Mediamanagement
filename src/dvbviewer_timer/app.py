@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import os
 import re
@@ -198,7 +199,11 @@ class TimerApplication:
         self.last_error_detail: str | None = None
         self.unavailable_channels: list[str] = []
         self.last_report = ReconcileReport()
-        self.last_decisions = []
+        # The last cycle's decisions survive a restart: a container update no
+        # longer leaves the overview and the candidate list empty until the
+        # first scheduled cycle.
+        self.decisions_path = self.state_dir / "decisions.json"
+        self.last_decisions = self._load_decisions()
         self.last_scan_errors: tuple[str, ...] = ()
         self.last_scanned_roots: tuple[str, ...] = ()
         self.last_root_counts: dict[str, int] = {}
@@ -518,6 +523,7 @@ class TimerApplication:
                 }
                 for decision in decisions
             ]
+            await self._save_decisions()
             timer_options = TimerOptions(
                 pre_minutes=config.timer.pre_minutes,
                 post_minutes=config.timer.post_minutes,
@@ -671,6 +677,32 @@ class TimerApplication:
             server["authenticated"] = bool(self.config.server.username and self.config.server.password)
         return data
 
+    def _load_decisions(self) -> list[dict[str, object]]:
+        try:
+            raw = json.loads(self.decisions_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return []
+        decisions: list[dict[str, object]] = []
+        for entry in raw if isinstance(raw, list) else ():
+            if not isinstance(entry, dict):
+                continue
+            event = _event_from_json(entry.get("event"))
+            if event is None:
+                continue
+            stored = dict(entry)
+            stored["event"] = event
+            decisions.append(stored)
+        return decisions
+
+    async def _save_decisions(self) -> None:
+        payload = jsonable_encoder(self.last_decisions)
+        await asyncio.to_thread(self._write_decisions, payload)
+
+    def _write_decisions(self, payload: object) -> None:
+        temporary = self.decisions_path.with_suffix(".json.tmp")
+        temporary.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+        temporary.replace(self.decisions_path)
+
     async def cached_timers(self) -> Sequence[TimerRecord]:
         """Read the DVBMS timer list, reusing it for a few seconds."""
         now = time.monotonic()
@@ -777,6 +809,32 @@ class TimerApplication:
                     matching_movie_keys.add(movie_key)
 
         return next(iter(matching_movie_keys)) if len(matching_movie_keys) == 1 else None
+
+
+def _event_from_json(value: object) -> EpgEvent | None:
+    """Rebuild a stored event so the views work on it after a restart."""
+    if not isinstance(value, dict):
+        return None
+    try:
+        start = datetime.fromisoformat(str(value["start"]))
+        stop = datetime.fromisoformat(str(value["stop"]))
+    except (KeyError, TypeError, ValueError):
+        return None
+    tags = value.get("technical_tags") or ()
+    return EpgEvent(
+        channel_id=str(value.get("channel_id", "")),
+        epg_id=str(value.get("epg_id", "")),
+        event_id=value.get("event_id"),
+        pdc=value.get("pdc"),
+        start=start,
+        stop=stop,
+        title=str(value.get("title", "")),
+        subtitle=str(value.get("subtitle", "")),
+        description=str(value.get("description", "")),
+        content_code=value.get("content_code"),
+        technical_tags=tuple(tags) if isinstance(tags, (list, tuple)) else (),
+        channel_name=str(value.get("channel_name", "")),
+    )
 
 
 def _decision_view(entry: object) -> dict[str, object]:
