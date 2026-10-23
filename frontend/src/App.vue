@@ -213,6 +213,8 @@ const exclusionNotice = ref("");
 const exclusionError = ref("");
 // Managed timers whose journal entry kept no reason: they predate the field and
 // nothing explains why they exist.
+// A failed timer fetch must not look like an empty timer list.
+const timersAvailable = computed(() => !apiErrors.value.timers);
 const unreportedCount = computed(
   () => timers.value.managed.filter((timer) => !timer.reason_recorded).length,
 );
@@ -917,12 +919,18 @@ onBeforeUnmount(() => {
                   class="type-filter"
                 />
                 <v-btn-toggle v-model="timerList" mandatory divided density="comfortable" variant="outlined">
-                  <v-btn value="managed">Managed · {{ openManaged.length }}</v-btn>
-                  <v-btn value="external">External · {{ openExternal.length }}</v-btn>
-                  <v-btn value="caps">Caps · {{ timerGroups.length }}</v-btn>
+                  <v-btn value="managed">Managed · {{ timersAvailable ? openManaged.length : "?" }}</v-btn>
+                  <v-btn value="external">External · {{ timersAvailable ? openExternal.length : "?" }}</v-btn>
+                  <v-btn value="caps">Caps · {{ timersAvailable ? timerGroups.length : "?" }}</v-btn>
                   <v-btn value="excluded">Excluded · {{ exclusions.length }}</v-btn>
                 </v-btn-toggle>
               </div>
+
+              <v-alert v-if="!timersAvailable" type="warning" variant="tonal" density="compact" class="run-error">
+                <div class="run-error-title">The timer list could not be read</div>
+                <div class="muted small-note">{{ apiErrors.timers }}</div>
+                <div class="muted small-note">The counts above show "?" until a refresh succeeds. Reload once the running cycle has finished.</div>
+              </v-alert>
 
               <v-alert v-if="unreportedCount" type="warning" variant="tonal" density="compact" class="run-error">
                 <div class="run-error-title">{{ unreportedCount }} managed timer(s) carry no recorded reason</div>
