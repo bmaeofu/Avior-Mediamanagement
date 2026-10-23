@@ -10,7 +10,7 @@ from dvbviewer_timer.domain import Decision, EpgEvent, TimerRecord
 from dvbviewer_timer.library import LibraryIndex, MovieFile, normalize_title
 from dvbviewer_timer.log_metadata import LogFacts, RecordingMetadata
 from dvbviewer_timer.planner import plan_movie_timers
-from dvbviewer_timer.config import TimerConfig, QualityConfig
+from dvbviewer_timer.config import EpisodePattern, TimerConfig, QualityConfig
 from dvbviewer_timer.rules import canonical_movie_key
 
 NOW = datetime(2026, 10, 20, 12, 0)
@@ -188,7 +188,7 @@ def test_good_duplicate_suppresses_future_backup_timers() -> None:
     assert not [intent for intent in desired.intents if intent.action == "add"]
     assert any(intent.action == "skip" for intent in desired.intents)
     assert any(
-        "title, info line, release year, and runtime" in intent.reason.casefold()
+        intent.reason == "acceptable existing movie"
         for intent in desired.intents
         if intent.action == "skip"
     )
@@ -204,17 +204,15 @@ def test_good_duplicate_suppresses_future_backup_timers() -> None:
         {"txt_duration_minutes": 120},
     ],
 )
-def test_same_title_with_unconfirmed_identity_is_recorded_as_new(identity_update) -> None:
-    """A file that shares the name does not prove the airing is already recorded.
+def test_a_file_with_the_same_name_is_the_same_recording(identity_update) -> None:
+    """The file name is the identity; the Info line is not examined separately.
 
-    The planner records it again and says why, because a duplicate is
-    recoverable while a silently skipped recording is not.
+    Missing metadata on either side says nothing against the match, so the
+    airing counts as present instead of being planned again.
     """
     desired = plan_identity_match(epg_event(21), replace(library_movie(), **identity_update))
 
-    actions = [intent.action for intent in desired.intents]
-    assert actions == ["add"]
-    assert "identity is unconfirmed" in desired.intents[0].reason
+    assert [intent.action for intent in desired.intents] == ["skip"]
 
 
 def test_same_title_from_a_different_release_year_is_not_a_duplicate() -> None:
@@ -226,7 +224,7 @@ def test_same_title_from_a_different_release_year_is_not_a_duplicate() -> None:
     assert [intent.action for intent in desired.intents] == ["add"]
 
 
-def test_avior_title_info_filename_without_metadata_is_recorded_as_new() -> None:
+def test_avior_title_info_filename_without_metadata_is_the_same_recording() -> None:
     event = replace(epg_event(21, title="Ach Egon"), subtitle="Spielfilm Deutschland 1961")
     filename = "Ach Egon - Spielfilm Deutschland 1961"
     existing = replace(
@@ -238,9 +236,7 @@ def test_avior_title_info_filename_without_metadata_is_recorded_as_new() -> None
 
     desired = plan_identity_match(event, existing)
 
-    assert [intent.action for intent in desired.intents] == ["add"]
-    assert "identity is unconfirmed" in desired.intents[0].reason
-
+    assert [intent.action for intent in desired.intents] == ["skip"]
 
 
 def test_avior_year_collision_suffix_does_not_hide_incomplete_identity() -> None:
@@ -255,8 +251,7 @@ def test_avior_year_collision_suffix_does_not_hide_incomplete_identity() -> None
 
     desired = plan_identity_match(event, existing)
 
-    assert [intent.action for intent in desired.intents] == ["add"]
-    assert "identity is unconfirmed" in desired.intents[0].reason
+    assert [intent.action for intent in desired.intents] == ["skip"]
 
 
 def test_configured_avior_exclusions_recreate_existing_filename() -> None:
@@ -283,7 +278,7 @@ def test_configured_avior_exclusions_recreate_existing_filename() -> None:
     )
 
     assert [intent.action for intent in desired.intents] == ["skip"]
-    assert "identity confirmed" in desired.intents[0].reason
+    assert desired.intents[0].reason == "acceptable existing movie"
 def test_a_1080_channel_refreshes_a_1280x720_recording() -> None:
     desired = plan_movie_timers(
         [decision(epg_event(21))],
@@ -626,3 +621,53 @@ def test_only_the_better_airing_is_scheduled_when_one_channel_is_1080() -> None:
     assert len(adds) == 1
     assert adds[0].event is not None
     assert adds[0].event.channel_id == "channel-21"
+
+
+PATTERNS = (EpisodePattern(name="folge", pattern=r"\s*\(\s*\d{1,6}\s*\)\s*$"),)
+
+
+def _year_conflict(title: str, path: Path):
+    """Plan one airing whose file states a different release year."""
+    airing = replace(epg_event(21, title=title), subtitle="Schweres Erbe Deutschland 2024")
+    existing = replace(
+        library_movie(year=2019, info_line="Deutschland 2019"),
+        path=path,
+        canonical_key=normalize_title(path.stem),
+        aliases=(path.stem,),
+    )
+    return plan_movie_timers(
+        [decision(airing)],
+        library(existing),
+        timers=(),
+        channels=(),
+        policy=policy(1),
+        quality=quality(),
+        now=NOW,
+        log_reader=reader(),
+        subtitle_excludes=("Deutschland",),
+        episode_patterns=PATTERNS,
+    )
+
+
+def test_a_series_ignores_the_release_year_when_matching() -> None:
+    """A series Info line carries the episode name plus a production year.
+
+    That year says nothing about the episode identity, so a recording whose
+    metadata states a different year is still the same episode.
+    """
+    desired = _year_conflict(
+        "Morden im Norden (118)",
+        Path("/media/tv/Morden im Norden (118) - Schweres Erbe.mkv"),
+    )
+
+    assert [intent.action for intent in desired.intents] == ["skip"]
+
+
+def test_a_film_with_a_different_release_year_is_a_different_recording() -> None:
+    """For a film the year is part of the identity, so a conflict means new."""
+    desired = _year_conflict(
+        "Schweres Erbe",
+        Path("/media/tv/Schweres Erbe - Deutschland 2019.mkv"),
+    )
+
+    assert [intent.action for intent in desired.intents] == ["add"]

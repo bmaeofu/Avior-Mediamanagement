@@ -17,10 +17,9 @@ from .library import (
     name_keys,
     normalize_title,
     series_episode_title_only,
-    with_sidecar_identity,
 )
 from .avior_filename import build_avior_output_name
-from .rules import canonical_movie_key, event_info_line_and_year
+from .rules import canonical_movie_key, episode_marker, event_info_line_and_year
 
 
 @dataclass(frozen=True)
@@ -51,6 +50,7 @@ def plan_movie_timers(
     *,
     name_excludes: Sequence[str] = (),
     subtitle_excludes: Sequence[str] = (),
+    episode_patterns: Sequence[object] = (),
     log_quality: LogQualityConfig | None = None,
     log_include: Sequence[str] = (),
     channel_resolutions: Mapping[str, int | None] | None = None,
@@ -91,6 +91,12 @@ def plan_movie_timers(
 
     for movie_key, movie_events in included.items():
         base_key, event_year = _split_movie_key(movie_key)
+        # A series carries the episode name in its Info line, and the year there
+        # is the production year, not part of the episode identity. Comparing it
+        # against the archive would reject correct matches, so series are
+        # identified by name alone.
+        if any(episode_marker(event.title, episode_patterns) for event in movie_events):
+            event_year = None
         full_name_keys: set[str] = set()
         for event in movie_events:
             info_line, _year = event_info_line_and_year(event)
@@ -132,31 +138,12 @@ def plan_movie_timers(
                     )
                 )
             continue
-        # The scan is name-only; the identity gate needs the sidecar fields.
-        matches = [with_sidecar_identity(movie) for movie in matches]
-        identity_evidence: str | None = None
-        if matches:
-            identity_confirmed: list[EpgEvent] = []
-            identity_note: str | None = None
-            for event in movie_events:
-                identity_reason = _movie_identity_mismatch(event, matches, event_year, quality)
-                if identity_reason:
-                    identity_note = identity_note or identity_reason
-                else:
-                    identity_confirmed.append(event)
-            if identity_confirmed:
-                movie_events = identity_confirmed
-                identity_evidence = "identity confirmed by title, Info line, release year, and runtime"
-            else:
-                # A file shares the name but nothing ties it to this airing, so
-                # the recording is not proven to exist. Plan it as new instead of
-                # dropping it: a duplicate is recoverable, a missing recording is
-                # not.
-                matches = []
-                identity_evidence = (
-                    "library name matches but identity is unconfirmed "
-                    f"({identity_note}); recorded as new"
-                )
+        # The file name is the identity. The only refinement is the release year
+        # of a film, and that comparison already happened while matching: a file
+        # with a conflicting year never reaches `matches`. The Info line is not
+        # examined separately - for a series it holds the episode name, which is
+        # part of the name, and for a film the library already extracted country
+        # and year from it.
 
         (
             force_refresh,
@@ -170,8 +157,6 @@ def plan_movie_timers(
             channel_resolutions,
             log_reader,
         )
-        if identity_evidence and refresh_reason:
-            refresh_reason = f"{identity_evidence}; {refresh_reason}"
         if triggering_keys is not None:
             # Only the airings that are actually better than the recording.
             movie_events = [
@@ -181,12 +166,12 @@ def plan_movie_timers(
                 continue
         if existing is not None and accepted and not force_refresh:
             for event in movie_events:
-                reason = f"{identity_evidence}; acceptable existing movie" if identity_evidence else "acceptable existing movie"
+                reason = "acceptable existing movie"
                 intents.append(TimerIntent(_event_key(event), movie_key, "skip", event, None, reason))
             continue
         if existing is not None and not force_refresh:
             for event in movie_events:
-                reason = f"{identity_evidence}; existing copy quality is unknown" if identity_evidence else "existing copy quality is unknown"
+                reason = "existing copy quality is unknown"
                 intents.append(TimerIntent(_event_key(event), movie_key, "unresolved", event, None, reason))
             continue
 
@@ -222,12 +207,12 @@ def plan_movie_timers(
             intents.append(TimerIntent(_event_key(event), movie_key, "add", event, None, refresh_reason or "new matching movie"))
         for event in candidates:
             if _event_key(event) not in selected_keys:
-                reason = f"{identity_evidence}; max_open_timers_per_movie reached" if identity_evidence else "max_open_timers_per_movie reached"
+                reason = "max_open_timers_per_movie reached"
                 intents.append(TimerIntent(_event_key(event), movie_key, "skip", event, None, reason))
         for event in movie_events:
             matched_timer = matched_timers.get(_event_key(event))
             if matched_timer is not None:
-                reason = f"{identity_evidence}; timer already scheduled; refresh by current EPG identity" if identity_evidence else "timer already scheduled; refresh by current EPG identity"
+                reason = "timer already scheduled; refresh by current EPG identity"
                 intents.append(TimerIntent(_event_key(event), movie_key, "keep", event, matched_timer.timer_id, reason))
 
     return DesiredTimerSet(tuple(intents), tuple(decisions))
@@ -302,41 +287,6 @@ def _matching_movie_copies(
         return matches, None
     known_years = {movie.year for movie in matches if movie.year is not None}
     return (matches, "multiple release years share this title") if len(known_years) > 1 else (matches, None)
-
-
-def _movie_identity_mismatch(
-    event: EpgEvent,
-    movies: Sequence[MovieFile],
-    event_year: int | None,
-    quality: QualityConfig,
-) -> str | None:
-    info_line, parsed_year = event_info_line_and_year(event)
-    info_key = normalize_title(info_line or "")
-    if not info_key:
-        return "EPG Info line is missing"
-    if event_year is None or parsed_year is None:
-        return "EPG Info line has no release year"
-    if parsed_year != event_year:
-        return "EPG release year conflicts with the selected movie identity"
-    event_duration = (event.stop - event.start).total_seconds() / 60
-    if event_duration <= 0:
-        return "EPG runtime is invalid"
-
-    for movie in movies:
-        if movie.year is None:
-            return "library release year is unknown"
-        if movie.year != event_year:
-            return "release year differs"
-        if not movie.info_line:
-            return "library Info line is missing"
-        if normalize_title(movie.info_line) != info_key:
-            return "Info line differs"
-        if movie.txt_duration_minutes is None or movie.txt_duration_minutes <= 0:
-            return "library runtime is unknown"
-        difference = abs(movie.txt_duration_minutes - event_duration) / event_duration * 100
-        if difference > quality.duration_tolerance_percent:
-            return f"runtime differs by {difference:.1f}%"
-    return None
 
 
 def _best_movie(movies: Sequence[MovieFile]) -> MovieFile | None:

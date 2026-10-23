@@ -426,6 +426,7 @@ class TimerApplication:
                     managed_timer_ids=managed_ids,
                     name_excludes=name_excludes,
                     subtitle_excludes=subtitle_excludes,
+                    episode_patterns=config.series.episode_patterns,
                     log_quality=config.media.log_quality,
                     log_include=log_includes,
                     channel_resolutions={

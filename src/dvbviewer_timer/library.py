@@ -144,30 +144,6 @@ def _sidecar_year(base: str) -> int | None:
     return _sidecar_fields(base, modified)[0]
 
 
-def with_sidecar_identity(movie: MovieFile) -> MovieFile:
-    """Fill the identity fields the planner checks from the .txt sidecar.
-
-    index_entry reads names only, so a matched recording has no Info line and
-    no runtime. Without them every match fails the identity gate and never
-    reaches a quality decision.
-    """
-    if movie.info_line and movie.txt_duration_minutes:
-        return movie
-    base = str(movie.path.with_suffix(""))
-    txt_path = Path(base + ".txt")
-    try:
-        modified = txt_path.stat().st_mtime
-    except OSError:
-        modified = 0.0
-    year, info_line, duration = _sidecar_fields(base, modified)
-    return replace(
-        movie,
-        year=movie.year if movie.year is not None else year,
-        info_line=movie.info_line or info_line,
-        txt_duration_minutes=movie.txt_duration_minutes or duration,
-    )
-
-
 @lru_cache(maxsize=4096)
 def _log_facts_cached(
     path: str,
@@ -197,9 +173,9 @@ def log_facts(
 ) -> LogFacts | None:
     """Read the recording log beside one movie, cached per file version.
 
-    The scan stays name-only; this is called for the few files that actually
-    reach a quality decision. The modification time is part of the cache key so
-    a rewritten log is read again.
+    The scan stays name-only; this is called for the few files that reach a
+    quality decision. The modification time is part of the cache key so a
+    rewritten log is read again.
     """
     log_path = movie.path.with_suffix(".log")
     try:

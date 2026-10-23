@@ -293,7 +293,7 @@ def test_reconcile_uses_mongo_exclusions_for_filename_match(tmp_path: Path) -> N
 
     assert result.json()["timers_added"] == 0
     assert decisions.json()[0]["timer_action"] == "skip"
-    assert "identity confirmed" in decisions.json()[0]["timer_reason"]
+    assert decisions.json()[0]["timer_reason"] == "acceptable existing movie"
     assert avior.calls == 1
     assert dvbms.add_calls == 0
     assert avior.closed
