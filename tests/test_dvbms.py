@@ -181,3 +181,40 @@ def test_delete_timer_never_requests_recording_file_deletion() -> None:
 
     params = dict(seen[0].url.params)
     assert params == {"id": "401"}
+
+
+def test_add_timer_accepts_the_empty_body_dvbms_sends_on_success() -> None:
+    """DVBMS 3.3.1.0 answers timeradd with HTTP 200 and no body.
+
+    Six such calls created six timers, so an empty response is success. Parsing
+    it raised "invalid XML" and made a healthy server look broken; the reconciler
+    then aborted after eight consecutive adds.
+    """
+    client, seen = make_client({"/api/timeradd.html": "", "/api/timerdelete.html": ""})
+    event = EpgEvent(
+        channel_id="2359890582722193469",
+        epg_id="562954315180093",
+        event_id="13560",
+        pdc="709903",
+        start=datetime(2026, 10, 21, 20, 15),
+        stop=datetime(2026, 10, 21, 21, 45),
+        title="Sommer auf Asphalt",
+        subtitle="Spielfilm Deutschland 2026",
+        description="",
+        content_code=16,
+        technical_tags=(),
+    )
+    options = TimerOptions(2, 2, "Auto", 2, 50, "avior_transcode")
+
+    async def run():
+        try:
+            await client.add_timer(event, options)
+            await client.delete_timer("401")
+        finally:
+            await client.close()
+
+    asyncio.run(run())
+    assert [request.url.path for request in seen] == [
+        "/api/timeradd.html",
+        "/api/timerdelete.html",
+    ]

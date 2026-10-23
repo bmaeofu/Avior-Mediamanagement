@@ -35,7 +35,21 @@ class DvbmsClient:
     async def close(self) -> None:
         await self._client.aclose()
 
-    async def _get_xml(self, path: str, params: dict[str, str] | None = None) -> ET.Element:
+    async def _get_xml(
+        self,
+        path: str,
+        params: dict[str, str] | None = None,
+        *,
+        empty_on_success: bool = False,
+    ) -> ET.Element:
+        """Read one DVBMS endpoint.
+
+        The write endpoints answer HTTP 200 with an empty body when they accept
+        the change - verified against 3.3.1.0: six timeradd calls returned no
+        body and all six timers appeared in the list. Parsing that body made
+        every successful write look like "invalid XML", which also tripped the
+        abort-after-eight-failures guard on a healthy server.
+        """
         try:
             response = await self._client.get(path, params=params)
             response.raise_for_status()
@@ -43,6 +57,9 @@ class DvbmsClient:
             # repr() keeps the exception type visible when str() is empty, which
             # httpx timeout exceptions sometimes are.
             raise DvbmsError(f"DVBMS request failed for {path}: {exc!r}") from exc
+        if empty_on_success and not response.content.strip():
+            # Nothing to parse; the caller verifies the change against the list.
+            return ET.Element("empty")
         try:
             return ET.fromstring(response.content)
         except ET.ParseError as exc:
@@ -151,17 +168,19 @@ class DvbmsClient:
         return timers
 
     async def add_timer(self, event: EpgEvent, options: TimerOptions) -> None:
-        await self._get_xml("/api/timeradd.html", self._timer_params(event, options))
+        await self._get_xml(
+            "/api/timeradd.html", self._timer_params(event, options), empty_on_success=True
+        )
 
     async def edit_timer(
         self, timer_id: str, event: EpgEvent, options: TimerOptions
     ) -> None:
         params = self._timer_params(event, options)
         params["id"] = timer_id
-        await self._get_xml("/api/timeredit.html", params)
+        await self._get_xml("/api/timeredit.html", params, empty_on_success=True)
 
     async def delete_timer(self, timer_id: str) -> None:
-        await self._get_xml("/api/timerdelete.html", {"id": timer_id})
+        await self._get_xml("/api/timerdelete.html", {"id": timer_id}, empty_on_success=True)
 
     @staticmethod
     def _timer_params(event: EpgEvent, options: TimerOptions) -> dict[str, str]:

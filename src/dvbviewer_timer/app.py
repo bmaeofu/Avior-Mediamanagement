@@ -598,9 +598,18 @@ class TimerApplication:
             }
 
     async def run_scheduler(self) -> None:
+        """Reconcile on the configured clock, never on process start.
+
+        A restart used to run a full cycle immediately, so every deploy and
+        every container update reconciled against DVBMS unasked. The first
+        cycle now waits one interval like every later one; an operator starts
+        it from the GUI or through POST /api/reconcile.
+        """
+        delay = float(self.config.timer.reconciliation_interval_seconds)
         while True:
+            await asyncio.sleep(delay)
             await self.reconcile_once()
-            await asyncio.sleep(self.next_run_delay())
+            delay = self.next_run_delay()
 
     def next_run_delay(self) -> float:
         """Seconds until the next automatic cycle.

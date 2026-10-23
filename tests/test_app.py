@@ -1144,3 +1144,42 @@ def test_the_timer_list_is_not_read_from_dvbms_on_every_request(tmp_path: Path) 
         return reads
 
     assert asyncio.run(run()) == 1
+
+
+def test_the_scheduler_does_not_reconcile_on_startup() -> None:
+    """A restart must not turn into an unrequested run against DVBMS.
+
+    The first cycle waits one interval; the GUI and POST /api/reconcile remain
+    the manual ways to start one.
+    """
+    from types import SimpleNamespace
+
+    calls: list[str] = []
+
+    class Fake:
+        config = SimpleNamespace(timer=SimpleNamespace(reconciliation_interval_seconds=0.4))
+
+        async def reconcile_once(self):
+            calls.append("reconciled")
+            return {}
+
+        def next_run_delay(self) -> float:
+            return 0.4
+
+    async def run():
+        task = asyncio.create_task(TimerApplication.run_scheduler(Fake()))
+        await asyncio.sleep(0.15)
+        before = list(calls)
+        await asyncio.sleep(0.35)
+        after = list(calls)
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
+        return before, after
+
+    before, after = asyncio.run(run())
+
+    assert before == []
+    assert after == ["reconciled"]
