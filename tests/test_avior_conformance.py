@@ -9,13 +9,14 @@ against the library whenever a checkout is available.
 from __future__ import annotations
 
 import os
+import re
 import sys
 from pathlib import Path
 
 import pytest
 
 from dvbviewer_timer.log_metadata import (
-    ac3_audio_state,
+    audio_state_from_line,
     count_log_errors,
     is_multichannel_log,
 )
@@ -61,11 +62,20 @@ LINES = [
 FIXTURES = sorted((Path(__file__).parent / "fixtures").glob("*.log"))
 
 
-def test_audio_state_matches_the_library() -> None:
+def test_audio_state_matches_the_library_except_for_mp2() -> None:
+    """MP2 is the one deliberate divergence: DVB defines it as two channels.
+
+    The library reports None for a bare MP2 line and collapses that to stereo
+    through bool(None); here the stereo verdict is explicit.
+    """
     library_state, _count_errors, _is_multi = LIBRARY
 
     for line in LINES:
-        assert ac3_audio_state(line) == library_state(line), line
+        expected = library_state(line)
+        if expected is None and re.search(r"\bmp[23]\b", line, re.IGNORECASE):
+            assert audio_state_from_line(line) is False, line
+        else:
+            assert audio_state_from_line(line) == expected, line
 
 
 def test_multichannel_verdict_matches_the_library() -> None:

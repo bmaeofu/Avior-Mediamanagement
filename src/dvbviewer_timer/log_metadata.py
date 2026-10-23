@@ -183,18 +183,32 @@ def log_video_resolution(
 
 
 # ---------------------------------------------------------------------------
-# Multichannel / stereo classification
+# Audio layout classification
 #
-# Ported from avior-dedup's scanner (is_multichannel_from_log). That
-# implementation is proven in production, so the semantics are kept identical:
-# only the recording start window decides, and the LAST AC3 audio state line
-# within that window wins. The timer project must reach the same verdict as
-# avior-dedup, otherwise a refresh recording is planned against a file that
-# dedup then treats differently.
+# One implementation for every format the logs carry. The rules are ordered by
+# how explicit the evidence is: a named layout wins over a format default, and
+# a format that states no layout is unknown rather than a guess.
+#
+# Ported from avior-dedup's is_multichannel_from_log and extended: MP2 and MPEG
+# audio are DVB's two-channel formats, so a bare MP2 line states stereo without
+# naming a layout. avior-dedup collapses that case to stereo by returning
+# bool(None); here the distinction is explicit.
 # ---------------------------------------------------------------------------
 
 _SLASH_TIME_RE = re.compile(r"/\s*(\d+):(\d+):(\d+)")
 _PLAIN_TIME_RE = re.compile(r"^\s*(\d+):(\d+):(\d+)\b")
+
+# A line only counts when it names an audio format; channel and programme
+# headers mention "AC3" without describing the recording.
+_AUDIO_FORMAT = re.compile(r"\b(e-?ac3|ac3|aac|mp2|mp3|dts|pcm)\b", re.IGNORECASE)
+_EXPLICIT_SURROUND = re.compile(r"\b(?:[5-9]\.[01]|atmos)\b", re.IGNORECASE)
+_EXPLICIT_STEREO = re.compile(r"\b(?:[12]\.[01]|stereo)\b", re.IGNORECASE)
+_CHANNEL_PAIR = re.compile(
+    r"\b(?:e-?ac3|ac3|aac|dts)(?:\s+audio)?\s+(\d)\s*/\s*(\d)\b",
+    re.IGNORECASE,
+)
+# DVB defines these as two-channel formats.
+_ALWAYS_STEREO = frozenset({"mp2", "mp3"})
 
 
 def _elapsed_seconds_from_line(line: str, plain_start_seconds: int | None) -> int | None:
@@ -202,25 +216,22 @@ def _elapsed_seconds_from_line(line: str, plain_start_seconds: int | None) -> in
     if match:
         hours, minutes, seconds = (int(part) for part in match.groups())
         return hours * 3600 + minutes * 60 + seconds
-
     match = _PLAIN_TIME_RE.search(line)
-    if not match:
+    if match is None:
         return None
     hours, minutes, seconds = (int(part) for part in match.groups())
     current = hours * 3600 + minutes * 60 + seconds
     if plain_start_seconds is None:
         return current
     elapsed = current - plain_start_seconds
-    if elapsed < 0:
-        elapsed += 86400
-    return elapsed
+    return elapsed + 86400 if elapsed < 0 else elapsed
 
 
 def recording_start_window(lines: Sequence[str], max_seconds: int = 25) -> list[str]:
     """Return the log lines within ``max_seconds`` after "Start"/"Start Recording"."""
+    window: list[str] = []
     recording_started = False
     plain_start_seconds: int | None = None
-    window: list[str] = []
 
     for line in lines:
         if not recording_started:
@@ -242,60 +253,52 @@ def recording_start_window(lines: Sequence[str], max_seconds: int = 25) -> list[
     return window
 
 
-def ac3_audio_state(line: str) -> bool | None:
-    """Classify one log line: True = multichannel, False = stereo, None = not audio state."""
-    lower = line.lower()
-    if "ac3" not in lower:
+def audio_state_from_line(line: str) -> bool | None:
+    """Layout of one log line: True surround, False stereo, None not decidable.
+
+    A named layout beats the format default, so "AC3 Audio 5.1" is surround even
+    if another marker suggests stereo. A format that never carries a layout is
+    decided by the format itself.
+    """
+    if "audio" not in line.casefold() and not _CHANNEL_PAIR.search(line):
         return None
-    if "audio" not in lower and not re.search(r"\bac3\s+\d\s*/\s*\d\b", lower):
+    format_match = _AUDIO_FORMAT.search(line)
+    if format_match is None:
         return None
-    if "stereo" in lower:
+    if _EXPLICIT_STEREO.search(line):
         return False
-    if re.search(r"\b([5-9])\.[01]\b", lower):
+    if _EXPLICIT_SURROUND.search(line):
         return True
-    match = re.search(r"\bac3(?:\s+audio)?\s+(\d)\s*/\s*(\d)\b", lower)
-    if match:
-        return int(match.group(1)) + int(match.group(2)) > 2
-    if re.search(r"\b([12])\.[01]\b", lower):
-        return False
-    return None
+    pair = _CHANNEL_PAIR.search(line)
+    if pair is not None:
+        return int(pair.group(1)) + int(pair.group(2)) > 2
+    return False if format_match.group(1).casefold() in _ALWAYS_STEREO else None
 
 
 def multichannel_state(lines: Sequence[str], max_seconds: int = 25) -> bool | None:
-    """The log's audio verdict: True multichannel, False stereo, None unknown.
+    """The log's audio verdict: True surround, False stereo, None unknown.
 
-    A log can carry an audio line without any AC3 state (AAC or MP2 only). That
-    is unknown, not stereo, and must not justify a refresh.
+    Unknown means no line in the log states a layout: a log without audio
+    information must not be read as stereo. Detecting that through the
+    classifier itself keeps every readable notation in scope, including the
+    channel-pair form ("AC3 3/2") which never spells "audio".
     """
-    last_state: bool | None = None
+    last_in_window: bool | None = None
     for line in recording_start_window(lines, max_seconds=max_seconds):
-        state = ac3_audio_state(line)
+        state = audio_state_from_line(line)
         if state is not None:
-            last_state = state
-    if last_state is None:
-        for line in lines:
-            state = ac3_audio_state(line)
-            if state is not None:
-                last_state = state
-    return last_state
+            last_in_window = state
+    if last_in_window is not None:
+        return last_in_window
+
+    last_anywhere: bool | None = None
+    for line in lines:
+        state = audio_state_from_line(line)
+        if state is not None:
+            last_anywhere = state
+    return last_anywhere
 
 
 def is_multichannel_log(lines: Sequence[str], max_seconds: int = 25) -> bool:
-    """Decide multichannel vs stereo from the recording start window.
-
-    The last AC3 audio-state line inside the window is authoritative. When the
-    log carries no Start/Stop markers, the whole log is scanned instead.
-    """
-    last_state: bool | None = None
-    for line in recording_start_window(lines, max_seconds=max_seconds):
-        state = ac3_audio_state(line)
-        if state is not None:
-            last_state = state
-
-    if last_state is None:
-        for line in lines:
-            state = ac3_audio_state(line)
-            if state is not None:
-                last_state = state
-
-    return bool(last_state)
+    """The plain yes/no verdict used where an unknown must count as stereo."""
+    return bool(multichannel_state(lines, max_seconds=max_seconds))
