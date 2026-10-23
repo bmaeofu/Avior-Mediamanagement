@@ -257,249 +257,253 @@ class TimerApplication:
 
     async def reconcile_once(self) -> dict[str, object]:
         async with self._lock:
-            self.last_run_at = datetime.now(ZoneInfo(self.config.timer.timezone))
-            self.last_status = "running"
-            self.last_error = None
-            self.last_error_detail = None
-            self.last_scan_errors = ()
-            self.last_scanned_roots = ()
-            self.last_decisions = []
-            self.last_report = ReconcileReport()
-            self.avior_go_status = "not-configured" if not self.config.avior_go.mongo_url else "checking"
+            return await self._reconcile_locked()
+
+    async def _reconcile_locked(self) -> dict[str, object]:
+        """Run one reconciliation. The caller holds self._lock."""
+        self.last_run_at = datetime.now(ZoneInfo(self.config.timer.timezone))
+        self.last_status = "running"
+        self.last_error = None
+        self.last_error_detail = None
+        self.last_scan_errors = ()
+        self.last_scanned_roots = ()
+        self.last_decisions = []
+        self.last_report = ReconcileReport()
+        self.avior_go_status = "not-configured" if not self.config.avior_go.mongo_url else "checking"
+        try:
+            config = load_config(self.config_path, self.environment)
+            if config != self.config:
+                previous_config = self.config
+                self.config = config
+                if not self._injected_client and config.server != previous_config.server:
+                    await self.client.close()
+                    self.client = self._make_client(config)
+                if not self._injected_avior_db and config.avior_go != previous_config.avior_go:
+                    if self.avior_db is not None:
+                        self.avior_db.close()
+                    self.avior_db = self._make_avior_db(config)
+                if self.llm is not None and hasattr(self.llm, "close"):
+                    await self.llm.close()
+                self.llm = self._make_llm(config)
+            if not config.channels:
+                self.last_status = "configuration-required"
+                self.last_error = "Configure at least one allowed HD channel before automatic scheduling."
+                return self.status()
+            if not config.film_rules:
+                self.last_status = "configuration-required"
+                self.last_error = "Configure at least one film rule before automatic scheduling."
+                return self.status()
+            if not config.avior_go.mongo_url:
+                self.avior_go_status = "not-configured"
+                self.last_status = "configuration-required"
+                self.last_error = "Configure the Avior MongoDB URL to load name_exclude/sub_exclude collections."
+                return self.status()
+            if self.avior_db is None:
+                raise AviorMongoError("Avior MongoDB repository is unavailable")
             try:
-                config = load_config(self.config_path, self.environment)
-                if config != self.config:
-                    previous_config = self.config
-                    self.config = config
-                    if not self._injected_client and config.server != previous_config.server:
-                        await self.client.close()
-                        self.client = self._make_client(config)
-                    if not self._injected_avior_db and config.avior_go != previous_config.avior_go:
-                        if self.avior_db is not None:
-                            self.avior_db.close()
-                        self.avior_db = self._make_avior_db(config)
-                    if self.llm is not None and hasattr(self.llm, "close"):
-                        await self.llm.close()
-                    self.llm = self._make_llm(config)
-                if not config.channels:
-                    self.last_status = "configuration-required"
-                    self.last_error = "Configure at least one allowed HD channel before automatic scheduling."
-                    return self.status()
-                if not config.film_rules:
-                    self.last_status = "configuration-required"
-                    self.last_error = "Configure at least one film rule before automatic scheduling."
-                    return self.status()
-                if not config.avior_go.mongo_url:
-                    self.avior_go_status = "not-configured"
-                    self.last_status = "configuration-required"
-                    self.last_error = "Configure the Avior MongoDB URL to load name_exclude/sub_exclude collections."
-                    return self.status()
-                if self.avior_db is None:
-                    raise AviorMongoError("Avior MongoDB repository is unavailable")
-                try:
-                    name_excludes, subtitle_excludes = self.avior_db.get_filename_exclusions()
-                    log_includes = self.avior_db.get_log_includes()
-                except AviorMongoError:
-                    self.avior_go_status = "error"
-                    raise
-                self.avior_go_status = "connected"
+                name_excludes, subtitle_excludes = self.avior_db.get_filename_exclusions()
+                log_includes = self.avior_db.get_log_includes()
+            except AviorMongoError:
+                self.avior_go_status = "error"
+                raise
+            self.avior_go_status = "connected"
 
-                timings: dict[str, float] = {}
+            timings: dict[str, float] = {}
 
-                self._phase("channels", "reading channel list")
-                started = time.perf_counter()
-                live_channels = await self.client.get_channels("HD")
-                channel_by_id = {channel.channel_id: channel for channel in live_channels}
-                # A channel can be re-scanned and receive a new ID, which used to
-                # stop every cycle. The remaining channels are still usable, so a
-                # missing one is reported and skipped instead.
-                missing = [
-                    configured
-                    for configured in config.channels
-                    if configured.channel_id not in channel_by_id
-                ]
-                self.unavailable_channels = [
-                    f"{configured.name} ({configured.channel_id})" for configured in missing
-                ]
-                channel_ids = {
-                    configured.channel_id
-                    for configured in config.channels
-                    if configured.channel_id in channel_by_id
-                }
-                channels = [channel_by_id[cid] for cid in channel_ids]
-                if not channels:
-                    raise DvbmsError(
-                        "no configured HD channel is available: "
-                        + ", ".join(self.unavailable_channels)
-                    )
-
-                timings["channels"] = time.perf_counter() - started
-
-                self._phase("epg", "stored snapshot")
-                started = time.perf_counter()
-                now = datetime.now(ZoneInfo(config.timer.timezone)).replace(tzinfo=None)
-                interval = config.epg.refresh_interval_seconds
-                stale = (
-                    self.epg_refreshed_at is None
-                    or (now - self.epg_refreshed_at).total_seconds() >= interval
+            self._phase("channels", "reading channel list")
+            started = time.perf_counter()
+            live_channels = await self.client.get_channels("HD")
+            channel_by_id = {channel.channel_id: channel for channel in live_channels}
+            # A channel can be re-scanned and receive a new ID, which used to
+            # stop every cycle. The remaining channels are still usable, so a
+            # missing one is reported and skipped instead.
+            missing = [
+                configured
+                for configured in config.channels
+                if configured.channel_id not in channel_by_id
+            ]
+            self.unavailable_channels = [
+                f"{configured.name} ({configured.channel_id})" for configured in missing
+            ]
+            channel_ids = {
+                configured.channel_id
+                for configured in config.channels
+                if configured.channel_id in channel_by_id
+            }
+            channels = [channel_by_id[cid] for cid in channel_ids]
+            if not channels:
+                raise DvbmsError(
+                    "no configured HD channel is available: "
+                    + ", ".join(self.unavailable_channels)
                 )
-                if stale:
-                    fetched_events: list[EpgEvent] = []
-                    for channel in channels:
-                        fetched_events.extend(await self.client.get_epg(channel))
-                    self.epg_store.replace(fetched_events, now)
-                    self.epg_refreshed_at = now
-                    self.epg_event_count = len(fetched_events)
-                stored = self.epg_store.events(now)
-                if not stored:
-                    raise DvbmsError(
-                        "EPG store is empty and no refresh produced events"
-                    )
-                epg_events = [e for e in stored if e.channel_id in channel_ids]
-                if config.epg.title_filter:
-                    title_filter = re.compile(config.epg.title_filter, re.IGNORECASE)
-                    epg_events = [e for e in epg_events if title_filter.search(e.title)]
-                timings["epg"] = time.perf_counter() - started
 
-                self._phase("scan", f"{len(config.media.search_paths)} roots")
-                started = time.perf_counter()
-                roots = [Path(path) for path in config.media.search_paths]
-                library = self.library_scanner(
-                    roots, series_prefixes=config.media.series_prefixes
+            timings["channels"] = time.perf_counter() - started
+
+            self._phase("epg", "stored snapshot")
+            started = time.perf_counter()
+            now = datetime.now(ZoneInfo(config.timer.timezone)).replace(tzinfo=None)
+            interval = config.epg.refresh_interval_seconds
+            stale = (
+                self.epg_refreshed_at is None
+                or (now - self.epg_refreshed_at).total_seconds() >= interval
+            )
+            if stale:
+                fetched_events: list[EpgEvent] = []
+                for channel in channels:
+                    fetched_events.extend(await self.client.get_epg(channel))
+                self.epg_store.replace(fetched_events, now)
+                self.epg_refreshed_at = now
+                self.epg_event_count = len(fetched_events)
+            stored = self.epg_store.events(now)
+            if not stored:
+                raise DvbmsError(
+                    "EPG store is empty and no refresh produced events"
                 )
-                timings["scan"] = time.perf_counter() - started
-                self.last_scan_errors = library.scan_errors
-                self.last_scanned_roots = tuple(Path(root).as_posix() for root in library.scanned_roots)
-                self.last_root_counts = {
-                    Path(root).as_posix(): count for root, count in library.root_counts.items()
-                }
-                self.last_library_count = len(library.movies)
-                self.last_library_scanned_at = library.scanned_at
-                if library.scan_errors:
-                    raise RuntimeError("library scan incomplete: " + "; ".join(library.scan_errors))
+            epg_events = [e for e in stored if e.channel_id in channel_ids]
+            if config.epg.title_filter:
+                title_filter = re.compile(config.epg.title_filter, re.IGNORECASE)
+                epg_events = [e for e in epg_events if title_filter.search(e.title)]
+            timings["epg"] = time.perf_counter() - started
 
-                self._phase("classify", f"{len(epg_events)} events")
-                started = time.perf_counter()
-                decisions = []
-                for event in epg_events:
-                    decisions.append(
-                        await classify_event(
-                            event,
-                            config.film_rules,
-                            self.llm,
-                            config.llm.minimum_confidence or 0.0,
-                            config.series.episode_patterns,
-                        )
+            self._phase("scan", f"{len(config.media.search_paths)} roots")
+            started = time.perf_counter()
+            roots = [Path(path) for path in config.media.search_paths]
+            library = self.library_scanner(
+                roots, series_prefixes=config.media.series_prefixes
+            )
+            timings["scan"] = time.perf_counter() - started
+            self.last_scan_errors = library.scan_errors
+            self.last_scanned_roots = tuple(Path(root).as_posix() for root in library.scanned_roots)
+            self.last_root_counts = {
+                Path(root).as_posix(): count for root, count in library.root_counts.items()
+            }
+            self.last_library_count = len(library.movies)
+            self.last_library_scanned_at = library.scanned_at
+            if library.scan_errors:
+                raise RuntimeError("library scan incomplete: " + "; ".join(library.scan_errors))
+
+            self._phase("classify", f"{len(epg_events)} events")
+            started = time.perf_counter()
+            decisions = []
+            for event in epg_events:
+                decisions.append(
+                    await classify_event(
+                        event,
+                        config.film_rules,
+                        self.llm,
+                        config.llm.minimum_confidence or 0.0,
+                        config.series.episode_patterns,
                     )
-                excluded_series = self.registry.series_exclusion_keys()
-                included_movies = self.registry.movie_include_keys()
-                patterns = config.series.episode_patterns
-                if excluded_series:
-                    decisions = [
-                        _apply_series_exclusion(decision, excluded_series, patterns)
-                        for decision in decisions
-                    ]
-                if included_movies:
-                    decisions = [
-                        _apply_movie_include(decision, included_movies, patterns)
-                        for decision in decisions
-                    ]
-                timings["classify"] = time.perf_counter() - started
-                self.last_decisions = decisions
-
-                self._phase("timers", "reading timer list")
-                started = time.perf_counter()
-                timers = await self.client.get_timers()
-                timings["timers"] = time.perf_counter() - started
-                managed_ids = self.registry.managed_timer_ids_for(timers)
-
-                self._phase("plan", f"{len(decisions)} decisions")
-                started = time.perf_counter()
-                desired = plan_movie_timers(
-                    decisions,
-                    library,
-                    timers,
-                    channels,
-                    config.timer,
-                    config.quality,
-                    datetime.now(ZoneInfo(config.timer.timezone)).replace(tzinfo=None),
-                    managed_timer_ids=managed_ids,
-                    name_excludes=name_excludes,
-                    subtitle_excludes=subtitle_excludes,
-                    episode_patterns=config.series.episode_patterns,
-                    log_quality=config.media.log_quality,
-                    log_include=log_includes,
-                    channel_resolutions={
-                        channel.channel_id: channel.resolution
-                        for channel in config.channels
-                    },
-                    log_reader=self.log_reader,
                 )
-                timings["plan"] = time.perf_counter() - started
-
-                intent_by_event = {
-                    id(intent.event): intent
-                    for intent in desired.intents
-                    if intent.event is not None
-                }
-                self.last_decisions = [
-                    {
-                        "event": decision.event,
-                        "movie_key": decision.movie_key,
-                        "action": decision.action,
-                        "reason": decision.reason,
-                        "confidence": decision.confidence,
-                        "origin": decision.origin,
-                        "timer_action": (
-                            intent_by_event[id(decision.event)].action
-                            if id(decision.event) in intent_by_event
-                            else "not-applicable" if decision.action == "exclude" else "unresolved"
-                        ),
-                        "timer_reason": (
-                            intent_by_event[id(decision.event)].reason
-                            if id(decision.event) in intent_by_event
-                            else "excluded by film rules" if decision.action == "exclude" else decision.reason
-                        ),
-                    }
+            excluded_series = self.registry.series_exclusion_keys()
+            included_movies = self.registry.movie_include_keys()
+            patterns = config.series.episode_patterns
+            if excluded_series:
+                decisions = [
+                    _apply_series_exclusion(decision, excluded_series, patterns)
                     for decision in decisions
                 ]
-                timer_options = TimerOptions(
-                    pre_minutes=config.timer.pre_minutes,
-                    post_minutes=config.timer.post_minutes,
-                    folder=config.timer.recording_folder,
-                    recording_format=config.timer.recording_format,
-                    priority=config.timer.priority,
-                    after_process=config.timer.after_process,
+            if included_movies:
+                decisions = [
+                    _apply_movie_include(decision, included_movies, patterns)
+                    for decision in decisions
+                ]
+            timings["classify"] = time.perf_counter() - started
+            self.last_decisions = decisions
+
+            self._phase("timers", "reading timer list")
+            started = time.perf_counter()
+            timers = await self.client.get_timers()
+            timings["timers"] = time.perf_counter() - started
+            managed_ids = self.registry.managed_timer_ids_for(timers)
+
+            self._phase("plan", f"{len(decisions)} decisions")
+            started = time.perf_counter()
+            desired = plan_movie_timers(
+                decisions,
+                library,
+                timers,
+                channels,
+                config.timer,
+                config.quality,
+                datetime.now(ZoneInfo(config.timer.timezone)).replace(tzinfo=None),
+                managed_timer_ids=managed_ids,
+                name_excludes=name_excludes,
+                subtitle_excludes=subtitle_excludes,
+                episode_patterns=config.series.episode_patterns,
+                log_quality=config.media.log_quality,
+                log_include=log_includes,
+                channel_resolutions={
+                    channel.channel_id: channel.resolution
+                    for channel in config.channels
+                },
+                log_reader=self.log_reader,
+            )
+            timings["plan"] = time.perf_counter() - started
+
+            intent_by_event = {
+                id(intent.event): intent
+                for intent in desired.intents
+                if intent.event is not None
+            }
+            self.last_decisions = [
+                {
+                    "event": decision.event,
+                    "movie_key": decision.movie_key,
+                    "action": decision.action,
+                    "reason": decision.reason,
+                    "confidence": decision.confidence,
+                    "origin": decision.origin,
+                    "timer_action": (
+                        intent_by_event[id(decision.event)].action
+                        if id(decision.event) in intent_by_event
+                        else "not-applicable" if decision.action == "exclude" else "unresolved"
+                    ),
+                    "timer_reason": (
+                        intent_by_event[id(decision.event)].reason
+                        if id(decision.event) in intent_by_event
+                        else "excluded by film rules" if decision.action == "exclude" else decision.reason
+                    ),
+                }
+                for decision in decisions
+            ]
+            timer_options = TimerOptions(
+                pre_minutes=config.timer.pre_minutes,
+                post_minutes=config.timer.post_minutes,
+                folder=config.timer.recording_folder,
+                recording_format=config.timer.recording_format,
+                priority=config.timer.priority,
+                after_process=config.timer.after_process,
+            )
+            intent_count = len(commit_intents(desired))
+            # Cleanup still has work when nothing is added or kept: an
+            # excluded series leaves a managed timer that must be removed.
+            has_managed = bool(self.registry.load_managed_timers())
+            if intent_count or has_managed:
+                self._phase("commit", f"{intent_count} intents")
+                started = time.perf_counter()
+                self.last_report = await reconcile_timers(
+                    self.client, self.registry, desired, timer_options
                 )
-                intent_count = len(commit_intents(desired))
-                # Cleanup still has work when nothing is added or kept: an
-                # excluded series leaves a managed timer that must be removed.
-                has_managed = bool(self.registry.load_managed_timers())
-                if intent_count or has_managed:
-                    self._phase("commit", f"{intent_count} intents")
-                    started = time.perf_counter()
-                    self.last_report = await reconcile_timers(
-                        self.client, self.registry, desired, timer_options
-                    )
-                else:
-                    # No action to take, so the timer list is not read at all.
-                    # Without this guard an idle cycle still paid for the full
-                    # timer pull and reported it as a commit in progress.
-                    self._phase("commit", "nothing to reconcile")
-                    started = time.perf_counter()
-                    self.last_report = ReconcileReport()
-                timings["commit"] = time.perf_counter() - started
-                self.last_phase_timings = timings
-                self.last_status = "ok"
-            except Exception as exc:
-                self.last_status = "error"
-                self.last_error = f"{type(exc).__name__}: {exc}"
-                # The traceback is what makes a failure actionable; the message
-                # alone often names only the outermost frame.
-                self.last_error_detail = traceback.format_exc()
-            finally:
-                self._phase("idle", "")
-            return self.status()
+            else:
+                # No action to take, so the timer list is not read at all.
+                # Without this guard an idle cycle still paid for the full
+                # timer pull and reported it as a commit in progress.
+                self._phase("commit", "nothing to reconcile")
+                started = time.perf_counter()
+                self.last_report = ReconcileReport()
+            timings["commit"] = time.perf_counter() - started
+            self.last_phase_timings = timings
+            self.last_status = "ok"
+        except Exception as exc:
+            self.last_status = "error"
+            self.last_error = f"{type(exc).__name__}: {exc}"
+            # The traceback is what makes a failure actionable; the message
+            # alone often names only the outermost frame.
+            self.last_error_detail = traceback.format_exc()
+        finally:
+            self._phase("idle", "")
+        return self.status()
 
     async def purge_timers_without_reason(self) -> dict[str, int]:
         """Delete managed timers whose journal entry kept no reason.
@@ -507,39 +511,39 @@ class TimerApplication:
         They predate the journal field, so nothing explains why they exist. The
         removal goes through the same journaled delete path as a normal cycle,
         and the immediate reconciliation recreates every airing that is still
-        wanted - this time with its reason.
+        wanted - this time with its reason. The whole run holds the cycle lock,
+        so it cannot interleave with a reconciliation that is committing.
         """
-        timers = await self.client.get_timers()
-        managed_ids = self.registry.managed_timer_ids_for(timers)
-        payloads = self.registry.load_operation_payloads()
-        by_guid = {timer.guid: timer for timer in timers if timer.guid}
-        by_timer_id = {timer.timer_id: timer for timer in timers}
-
-        deleted = 0
-        failed = 0
-        candidates = 0
-        for owner in self.registry.load_managed_timers():
-            payload = payloads.get(owner.event_key) or {}
-            if payload.get("reason"):
-                continue
-            live = by_guid.get(owner.timer_guid or "") or by_timer_id.get(owner.timer_id or "")
-            if live is None or live.timer_id not in managed_ids:
-                continue
-            if live.recording:
-                continue
-            candidates += 1
-            if await _delete_owned_timer(self.client, self.registry, owner):
-                deleted += 1
-            else:
-                failed += 1
-
-        report = await self.reconcile_once()
-        return {
-            "candidates": candidates,
-            "deleted": deleted,
-            "failed": failed,
-            "recreated": int(report.get("timers_added") or 0),
-        }
+        async with self._lock:
+            timers = await self.client.get_timers()
+            managed_ids = self.registry.managed_timer_ids_for(timers)
+            payloads = self.registry.load_operation_payloads()
+            by_guid = {timer.guid: timer for timer in timers if timer.guid}
+            by_timer_id = {timer.timer_id: timer for timer in timers}
+            deleted = 0
+            failed = 0
+            candidates = 0
+            for owner in self.registry.load_managed_timers():
+                payload = payloads.get(owner.event_key) or {}
+                if payload.get("reason"):
+                    continue
+                live = by_guid.get(owner.timer_guid or "") or by_timer_id.get(owner.timer_id or "")
+                if live is None or live.timer_id not in managed_ids:
+                    continue
+                if live.recording:
+                    continue
+                candidates += 1
+                if await _delete_owned_timer(self.client, self.registry, owner):
+                    deleted += 1
+                else:
+                    failed += 1
+            report = await self._reconcile_locked()
+            return {
+                "candidates": candidates,
+                "deleted": deleted,
+                "failed": failed,
+                "recreated": int(report.get("timers_added") or 0),
+            }
 
     async def run_scheduler(self) -> None:
         while True:

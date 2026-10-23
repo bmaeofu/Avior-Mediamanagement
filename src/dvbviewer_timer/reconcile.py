@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Sequence
 
+from .dvbms import DvbmsError
 from .domain import EpgEvent, TimerOptions, TimerRecord
 from .planner import DesiredTimerSet, TimerIntent
 from .registry import ManagedTimer, TimerOperation, TimerRegistry, timer_signature
@@ -53,6 +54,11 @@ class _TimerCache:
         self._value = None
         self._index = None
 
+
+# A broken write endpoint must end the cycle, not repeat the failure for every
+# remaining intent: one add costs a DVBMS round trip, so 3000 failing adds keep
+# the service busy for a long time without creating a single timer.
+_ADD_FAILURE_LIMIT = 8
 
 _COMMIT_ORDER = {"keep": 0, "edit": 0, "add": 1}
 
@@ -109,6 +115,8 @@ async def reconcile_timers(
         nonlocal managed_snapshot
         managed_snapshot = None
 
+    consecutive_add_failures = 0
+    last_add_error = ""
     for intent in intents:
         event = intent.event
         if event is None:
@@ -186,17 +194,27 @@ async def reconcile_timers(
         if _timer_for_event(event, baseline) is not None:
             report.skipped += 1
             continue
-        pending_adds.append(
-            await _submit_timer_add(
-                client,
-                registry,
-                event,
-                intent.movie_key,
-                options,
-                baseline,
-                intent.reason,
-            )
+        operation, payload, delivered, error = await _submit_timer_add(
+            client,
+            registry,
+            event,
+            intent.movie_key,
+            options,
+            baseline,
+            intent.reason,
         )
+        pending_adds.append((operation, payload))
+        if delivered:
+            consecutive_add_failures = 0
+        else:
+            consecutive_add_failures += 1
+            last_add_error = error
+            if consecutive_add_failures >= _ADD_FAILURE_LIMIT:
+                cache.invalidate()
+                raise DvbmsError(
+                    f"DVBMS rejected {consecutive_add_failures} timer additions in a row; "
+                    f"this cycle stopped before the remaining intents. Last error: {last_add_error}"
+                )
 
     clock = mark("intent_loop", clock)
     if pending_edits:
@@ -286,7 +304,7 @@ async def _submit_timer_add(
     options: TimerOptions,
     baseline: Sequence[TimerRecord],
     reason: str = "",
-) -> tuple[TimerOperation, dict[str, object]]:
+) -> tuple[TimerOperation, dict[str, object], bool, str]:
     """Record the intent and send the add, without confirming the result.
 
     Confirmation needs the refreshed timer list, which costs one full transfer.
@@ -306,9 +324,11 @@ async def _submit_timer_add(
         await client.add_timer(event, options)
     except Exception as exc:
         # The request may have reached DVBMS before the connection failed, so
-        # the entry is left for the confirmation pass to resolve.
+        # the entry is left for the confirmation pass to resolve. The caller
+        # counts consecutive failures to stop a cycle against a dead endpoint.
         registry.fail_operation(operation.operation_id, str(exc))
-    return operation, payload
+        return operation, payload, False, str(exc)
+    return operation, payload, True, ""
 
 
 async def _verify_pending_adds(

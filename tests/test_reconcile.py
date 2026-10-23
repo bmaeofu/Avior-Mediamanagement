@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import pytest
+
 import asyncio
 import json
 from dataclasses import replace
@@ -8,6 +10,7 @@ from datetime import datetime
 
 from dvbviewer_timer.domain import Decision, EpgEvent, TimerOptions, TimerRecord
 from dvbviewer_timer.planner import DesiredTimerSet, TimerIntent
+from dvbviewer_timer.dvbms import DvbmsError
 from dvbviewer_timer.registry import TimerOperation, TimerRegistry
 from dvbviewer_timer.reconcile import reconcile_timers
 
@@ -353,3 +356,33 @@ def test_a_correctly_padded_timer_is_not_rewritten(tmp_path) -> None:
     assert report.edited == 0
     assert report.skipped == 1
     assert client.edit_calls == 0
+
+
+class RejectingAdds(StatefulDvbms):
+    """Every timeradd fails the way an empty DVBMS response does."""
+
+    async def add_timer(self, event_value, _options):
+        self.add_calls += 1
+        raise DvbmsError(
+            "DVBMS returned invalid XML for /api/timeradd.html: "
+            "ParseError('no element found: line 1, column 0')"
+        )
+
+
+def test_a_dead_add_endpoint_stops_the_cycle(tmp_path):
+    """A broken write endpoint must not be retried for every remaining intent."""
+    registry = TimerRegistry(tmp_path / "registry.sqlite")
+    airings = [event(event_id=f"event-{index}") for index in range(20)]
+    intents = tuple(add_intent(value) for value in airings)
+    desired = DesiredTimerSet(
+        intents,
+        tuple(Decision(value, f"film-{index}", "include", "rule", 1.0) for index, value in enumerate(airings)),
+    )
+
+    client = RejectingAdds([])
+
+    with pytest.raises(DvbmsError) as error:
+        asyncio.run(reconcile_timers(client, registry, desired, options()))
+
+    assert client.add_calls == 8
+    assert "rejected 8 timer additions in a row" in str(error.value)
