@@ -99,6 +99,21 @@ const timerPageLabel = computed(() => {
   const last = first + timerPageRows.value.length - 1;
   return `${first}–${last} of ${selectedTimers.value.length}`;
 });
+const CAP_PAGE_SIZE = 50;
+const capOpen = ref(false);
+const capPage = ref(0);
+const capPageCount = computed(() =>
+  Math.max(1, Math.ceil(timerGroups.value.length / CAP_PAGE_SIZE)),
+);
+const capPageRows = computed(() => {
+  const start = Math.min(capPage.value, capPageCount.value - 1) * CAP_PAGE_SIZE;
+  return timerGroups.value.slice(start, start + CAP_PAGE_SIZE);
+});
+const capPageLabel = computed(() => {
+  const first = Math.min(capPage.value, capPageCount.value - 1) * CAP_PAGE_SIZE + 1;
+  return `${first}–${first + capPageRows.value.length - 1} of ${timerGroups.value.length}`;
+});
+watch(capPageCount, (count) => { if (capPage.value >= count) capPage.value = count - 1; });
 watch(timerList, () => { timerPage.value = 0; });
 watch(timerPageCount, (count) => { if (timerPage.value >= count) timerPage.value = count - 1; });
 const problemList = computed(() => Object.entries(apiErrors.value).map(([area, message]) => ({ area, message })));
@@ -632,31 +647,6 @@ onBeforeUnmount(() => {
               <div><p class="eyebrow">LIVE DVBMS TIMER LIST</p><h2>Scheduled timers</h2><p class="muted">Only confirmed app-managed timers are reconciled. Manual and legacy timers remain untouched.</p></div>
               <v-chip variant="tonal">{{ timers.managed.length }} managed · {{ timers.external.length }} external</v-chip>
             </section>
-            <v-card class="content-card cap-summary-card">
-              <div class="card-heading">
-                <div><p class="eyebrow">ACTIVE AND FUTURE ENTRIES</p><h3>Per-movie cap and date coverage</h3></div>
-                <v-chip v-if="config" size="small" variant="tonal">{{ config.timer.max_open_timers_per_movie }} per movie</v-chip>
-              </div>
-              <p class="muted small-note">Managed and external timers count toward the cap. Date coverage uses DVBMS service dates; unresolved movie identities are shown as unknown.</p>
-              <div v-if="!timerGroups.length" class="empty-state">No active or future timers.</div>
-              <div v-else class="table-scroll">
-                <table class="data-table">
-                  <thead><tr><th>Movie identity</th><th>Open timers / cap</th><th>Service dates</th><th>Policy state</th></tr></thead>
-                  <tbody>
-                    <tr v-for="group in timerGroups" :key="group.id">
-                      <td><strong>{{ group.label }}</strong></td>
-                      <td>
-                        <v-chip size="small" :color="!group.identityKnown ? 'warning' : group.cap !== null && group.openCount > group.cap ? 'error' : 'success'" variant="tonal">
-                          {{ group.openCount }} / {{ group.identityKnown ? group.cap ?? "unknown" : "unknown" }}
-                        </v-chip>
-                      </td>
-                      <td>{{ group.serviceDates.join(", ") }}</td>
-                      <td>{{ !group.identityKnown ? "Identity unresolved" : group.cap === null ? "Cap unavailable" : group.openCount > group.cap ? "Over cap" : group.openCount === group.cap ? "At cap" : "Within cap" }}</td>
-                    </tr>
-                  </tbody>
-                </table>
-              </div>
-            </v-card>
             <v-card class="content-card table-card">
               <div class="card-heading timer-list-heading">
                 <div>
@@ -676,6 +666,45 @@ onBeforeUnmount(() => {
                   <v-btn size="small" variant="text" :disabled="timerPage >= timerPageCount - 1" @click="timerPage++">Next</v-btn>
                 </div>
               </div>
+            </v-card>
+            <v-card class="content-card cap-summary-card">
+              <div class="card-heading">
+                <div><p class="eyebrow">ACTIVE AND FUTURE ENTRIES</p><h3>Per-movie cap and date coverage</h3></div>
+                <div class="cap-heading-actions">
+                  <v-chip v-if="config" size="small" variant="tonal">{{ config.timer.max_open_timers_per_movie }} per movie</v-chip>
+                  <v-btn size="small" variant="text" :append-icon="capOpen ? 'mdi-chevron-up' : 'mdi-chevron-down'" @click="capOpen = !capOpen">
+                    {{ capOpen ? "Hide" : `Show ${timerGroups.length}` }}
+                  </v-btn>
+                </div>
+              </div>
+              <p class="muted small-note">Managed and external timers count toward the cap. Date coverage uses DVBMS service dates; unresolved movie identities are shown as unknown.</p>
+              <template v-if="capOpen">
+                <div v-if="!timerGroups.length" class="empty-state">No active or future timers.</div>
+                <div v-else class="table-scroll">
+                  <table class="data-table">
+                    <thead><tr><th>Movie identity</th><th>Open timers / cap</th><th>Service dates</th><th>Policy state</th></tr></thead>
+                    <tbody>
+                      <tr v-for="group in capPageRows" :key="group.id">
+                        <td><strong>{{ group.label }}</strong></td>
+                        <td>
+                          <v-chip size="small" :color="!group.identityKnown ? 'warning' : group.cap !== null && group.openCount > group.cap ? 'error' : 'success'" variant="tonal">
+                            {{ group.openCount }} / {{ group.identityKnown ? group.cap ?? "unknown" : "unknown" }}
+                          </v-chip>
+                        </td>
+                        <td>{{ group.serviceDates.join(", ") }}</td>
+                        <td>{{ !group.identityKnown ? "Identity unresolved" : group.cap === null ? "Cap unavailable" : group.openCount > group.cap ? "Over cap" : group.openCount === group.cap ? "At cap" : "Within cap" }}</td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+                <div v-if="timerGroups.length > CAP_PAGE_SIZE" class="table-pager">
+                  <span class="muted small-note">{{ capPageLabel }}</span>
+                  <div class="pager-buttons">
+                    <v-btn size="small" variant="text" :disabled="capPage === 0" @click="capPage--">Previous</v-btn>
+                    <v-btn size="small" variant="text" :disabled="capPage >= capPageCount - 1" @click="capPage++">Next</v-btn>
+                  </div>
+                </div>
+              </template>
             </v-card>
           </v-window-item>
 
@@ -767,6 +796,7 @@ h3 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -.015em; }
 .channel-list { margin: 6px 0 0; padding-left: 20px; font-size: 13px; }
 .error-detail { margin-top: 6px; background: transparent; }
 .error-trace { margin: 0; font-size: 12px; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--muted, #5b6b60); }
+.cap-heading-actions { display: flex; align-items: center; gap: 8px; }
 .timer-list-heading { align-items: center; gap: 12px; flex-wrap: wrap; }
 .table-pager { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding-top: 10px; border-top: 1px solid var(--border, #e3e9e4); margin-top: 10px; }
 .pager-buttons { display: flex; gap: 4px; }
