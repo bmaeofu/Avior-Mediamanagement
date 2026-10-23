@@ -56,6 +56,7 @@ export interface DecisionResult {
   timer_action: string;
   timer_reason: string;
   is_series: boolean;
+  included: boolean;
 }
 
 export interface TimerRecord {

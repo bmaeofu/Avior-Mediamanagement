@@ -108,6 +108,56 @@ class TimerLookup:
     owners_by_signature: dict[str, list["ManagedTimer"]]
 
 
+def _apply_series_inclusion(
+    decisions: Sequence[Decision],
+    patterns: Sequence[object],
+) -> list[Decision]:
+    """Record every part of a series once a rule includes one of them.
+
+    The EPG advertises two parts of the same documentary with two different
+    descriptions; the keyword rules look at that prose, so part 1 matched and
+    part 2 stayed unresolved although no operator would want half a series.
+    Only titles with an episode marker take part: a film title without a marker
+    belongs to exactly one broadcast and must not pull in a remake.
+
+    An explicit exclusion is left alone and an operator exclusion still wins,
+    because that pass runs after this one.
+    """
+    included: dict[str, str] = {}
+    for decision in decisions:
+        if decision.action != "include":
+            continue
+        if episode_marker(decision.event.title, patterns) is None:
+            continue
+        included.setdefault(series_key(decision.event.title, patterns), decision.event.title)
+
+    if not included:
+        return list(decisions)
+
+    result: list[Decision] = []
+    for decision in decisions:
+        if decision.action != "unresolved":
+            result.append(decision)
+            continue
+        if episode_marker(decision.event.title, patterns) is None:
+            result.append(decision)
+            continue
+        trigger = included.get(series_key(decision.event.title, patterns))
+        if trigger is None:
+            result.append(decision)
+            continue
+        result.append(
+            replace(
+                decision,
+                action="include",
+                reason=f"series {series_label(trigger, patterns)!r} is recorded because another episode matched a rule",
+                confidence=None,
+                origin="series",
+            )
+        )
+    return result
+
+
 def _apply_series_exclusion(
     decision: Decision,
     excluded: set[str],
@@ -447,6 +497,7 @@ class TimerApplication:
                         fallback_description=fallback,
                     )
                 )
+            decisions = _apply_series_inclusion(decisions, config.series.episode_patterns)
             excluded_series = self.registry.series_exclusion_keys()
             included_movies = self.registry.movie_include_keys()
             patterns = config.series.episode_patterns
@@ -506,6 +557,10 @@ class TimerApplication:
                     "reason": decision.reason,
                     "confidence": decision.confidence,
                     "origin": decision.origin,
+                    # The include list marks the decision origin; the overview
+                    # shows it so an operator sees which broadcasts are planned
+                    # regardless of the rules.
+                    "included": decision.origin == "operator",
                     "timer_action": (
                         intent_by_event[id(decision.event)].action
                         if id(decision.event) in intent_by_event

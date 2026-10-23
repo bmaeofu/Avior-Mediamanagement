@@ -174,6 +174,19 @@ function toggleDecision(key: string | null) {
     : [...selectedDecisionKeys.value, key];
 }
 
+async function onIncludeBroadcast(item: DecisionResult) {
+  if (!item.movie_key) return;
+  includeError.value = "";
+  includeNotice.value = "";
+  try {
+    await includeBroadcasts([{ key: item.movie_key, label: item.event.title }]);
+    await refreshAll();
+    includeNotice.value = `${item.event.title} is recorded regardless of the rules.`;
+  } catch (error) {
+    includeError.value = errorMessage(error);
+  }
+}
+
 async function onIncludeSelected() {
   includeError.value = "";
   includeNotice.value = "";
@@ -952,9 +965,24 @@ onBeforeUnmount(() => {
                       <td>{{ item.event.channel_name || item.event.channel_id }}</td>
                       <td>
                         <v-chip size="small" :color="actionColor(item.action)" variant="tonal">{{ item.action }}</v-chip>
-                        <span class="table-subtitle">{{ item.origin === "llm" ? "LLM-derived" : item.origin === "rules" ? "Deterministic rule" : item.origin === "operator" ? "Operator override" : "Unresolved" }}
+                        <span class="table-subtitle">{{ item.origin === "llm" ? "LLM-derived" : item.origin === "rules" ? "Deterministic rule" : item.origin === "operator" ? "Operator override" : item.origin === "series" ? "Same series as an included episode" : "Unresolved" }}
                           <span v-if='item.origin === "llm" && item.confidence !== null'> · Confidence {{ Math.round(item.confidence * 100) }}%</span>
                         </span>
+                        <v-btn
+                          v-if="item.included"
+                          size="small"
+                          variant="text"
+                          prepend-icon="mdi-check"
+                          disabled
+                        >Included</v-btn>
+                        <v-btn
+                          v-else
+                          size="small"
+                          variant="text"
+                          prepend-icon="mdi-plus"
+                          :disabled="!item.movie_key"
+                          @click="onIncludeBroadcast(item)"
+                        >Include</v-btn>
                       </td>
                       <td><v-chip size="small" :color="actionColor(item.timer_action)" variant="tonal">{{ item.timer_action }}</v-chip><span class="table-subtitle">{{ item.movie_key ?? "No canonical identity" }}</span></td>
                       <td><strong>{{ item.reason }}</strong><span class="table-subtitle">{{ item.timer_reason }}</span></td>

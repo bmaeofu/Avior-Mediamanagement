@@ -14,8 +14,10 @@ from dvbviewer_timer.avior import AviorMongoError
 from dvbviewer_timer.domain import Channel, Decision, EpgEvent, TimerRecord
 from dvbviewer_timer.dvbms import DvbmsError
 from dvbviewer_timer.library import LibraryIndex, MovieFile, normalize_title
+from dvbviewer_timer.rules import canonical_movie_key
 from dvbviewer_timer.log_metadata import LogFacts, RecordingMetadata
 from dvbviewer_timer.app import TimerApplication
+from dvbviewer_timer.app import _apply_series_inclusion
 from dvbviewer_timer.app import create_app as app_factory
 
 
@@ -1239,3 +1241,51 @@ def test_the_decisions_survive_a_restart_without_a_new_cycle(tmp_path: Path) -> 
     assert decisions.status_code == 200
     assert decisions.json()[0]["event"]["title"] == "Alles gelogen"
     assert reads == 0
+
+
+def test_one_included_part_records_every_part_of_the_series() -> None:
+    """Two parts carry different prose, so only one of them matches a keyword.
+
+    An operator wants the series, not part one, so an unresolved part of an
+    included series is recorded too.
+    """
+    from dvbviewer_timer.config import EpisodePattern
+
+    patterns = (EpisodePattern(name="folge-gesamt", pattern=r"\s*\(\s*\d{1,6}\s*/\s*\d{1,6}\s*\)\s*$"),)
+    base = FakeDvbms().event
+
+    def part(title: str, action: str):
+        event = replace(base, title=title)
+        return Decision(event, canonical_movie_key(event), action, "rule doku-keywords matched", 1.0)
+
+    decisions = [
+        part("Unbekanntes Madagaskar (1/2)", "include"),
+        part("Unbekanntes Madagaskar (2/2)", "unresolved"),
+        part("Ein Film", "unresolved"),
+    ]
+
+    result = _apply_series_inclusion(decisions, patterns)
+
+    assert [decision.action for decision in result] == ["include", "include", "unresolved"]
+    assert result[1].origin == "series"
+    assert "another episode" in result[1].reason
+
+
+def test_a_series_include_never_overrides_an_explicit_exclusion() -> None:
+    from dvbviewer_timer.config import EpisodePattern
+
+    patterns = (EpisodePattern(name="folge-gesamt", pattern=r"\s*\(\s*\d{1,6}\s*/\s*\d{1,6}\s*\)\s*$"),)
+    base = FakeDvbms().event
+
+    def part(title: str, action: str):
+        event = replace(base, title=title)
+        return Decision(event, canonical_movie_key(event), action, "rule", 1.0)
+
+    decisions = [
+        part("Unbekanntes Madagaskar (1/2)", "include"),
+        part("Unbekanntes Madagaskar (2/2)", "exclude"),
+    ]
+
+    result = _apply_series_inclusion(decisions, patterns)
+
+    assert [decision.action for decision in result] == ["include", "exclude"]
