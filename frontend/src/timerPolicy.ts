@@ -97,7 +97,10 @@ function numberOrNull(value: string): number | null {
 }
 
 export function matchesTimerFilters(timer: TimerRecord, filters: TimerFilters): boolean {
-  if (filters.channel && timer.channel_name !== filters.channel) return false;
+  // The channel field also accepts typed text, so a partial name narrows the
+  // list instead of matching nothing when the entry was never picked.
+  const channel = filters.channel?.trim().toLowerCase();
+  if (channel && !timer.channel_name.toLowerCase().includes(channel)) return false;
 
   const text = filters.text.trim().toLowerCase();
   if (text && !`${timer.title} ${timer.subtitle}`.toLowerCase().includes(text)) return false;

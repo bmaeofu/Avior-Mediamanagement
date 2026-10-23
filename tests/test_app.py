@@ -12,6 +12,7 @@ from dvbviewer_timer.registry import ManagedTimer, TimerOperation, timer_signatu
 from dvbviewer_timer.avior import AviorMongoError
 
 from dvbviewer_timer.domain import Channel, EpgEvent, TimerRecord
+from dvbviewer_timer.dvbms import DvbmsError
 from dvbviewer_timer.library import LibraryIndex, MovieFile, normalize_title
 from dvbviewer_timer.log_metadata import LogFacts, RecordingMetadata
 from dvbviewer_timer.app import TimerApplication
@@ -1042,3 +1043,39 @@ def test_two_owners_matching_one_timer_leave_the_movie_key_unknown() -> None:
 
     lookup = TimerApplication.build_timer_lookup(service, [first, second])
     assert TimerApplication.movie_key_for_timer(service, timer, [first, second], lookup) is None
+
+
+def test_decisions_stay_readable_when_the_cycle_fails_after_classifying(tmp_path: Path) -> None:
+    """The classifications are published before the plan phase runs.
+
+    They were published as Decision objects, so a failure in the plan left the
+    endpoint failing on every request with "'Decision' object is not
+    subscriptable" instead of returning the decisions it already had.
+    """
+    config_path = tmp_path / "config.yaml"
+    write_config(config_path)
+    dvbms = FakeDvbms()
+
+    async def broken_timers():
+        raise DvbmsError("DVBMS is unavailable")
+
+    dvbms.get_timers = broken_timers
+    app = create_app(
+        config_path,
+        tmp_path / "state",
+        client=dvbms,
+        library_scanner=empty_library,
+        start_scheduler=False,
+    )
+
+    async def run():
+        async with app.router.lifespan_context(app):
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as web:
+                await web.post("/api/reconcile")
+                return await web.get("/api/decisions")
+
+    decisions = asyncio.run(run())
+
+    assert decisions.status_code == 200
+    assert decisions.json()[0]["event"]["title"]
+    assert decisions.json()[0]["timer_reason"] == "the plan did not run in this cycle"

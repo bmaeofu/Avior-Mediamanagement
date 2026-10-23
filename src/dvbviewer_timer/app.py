@@ -726,6 +726,29 @@ class TimerApplication:
         return next(iter(matching_movie_keys)) if len(matching_movie_keys) == 1 else None
 
 
+def _decision_view(entry: object) -> dict[str, object]:
+    """Encode one decision for the GUI.
+
+    A cycle publishes the classified decisions before it plans, so the overview
+    still has data when the plan phase fails. Those entries are Decision objects,
+    not the dict view, and reading them as a mapping turned every later request
+    into a 500.
+    """
+    if isinstance(entry, dict):
+        return entry
+    decision = entry  # Decision
+    return {
+        "event": decision.event,
+        "movie_key": decision.movie_key,
+        "action": decision.action,
+        "reason": decision.reason,
+        "confidence": decision.confidence,
+        "origin": decision.origin,
+        "timer_action": "unresolved",
+        "timer_reason": "the plan did not run in this cycle",
+    }
+
+
 def create_app(
     config_path: str | Path = "/config/config.yaml",
     state_dir: str | Path = "/state",
@@ -782,8 +805,9 @@ def create_app(
         patterns = service.config.series.episode_patterns
         result = []
         for entry in service.last_decisions:
-            encoded = dict(jsonable_encoder(entry))
-            event = entry["event"]
+            view = _decision_view(entry)
+            encoded = dict(jsonable_encoder(view))
+            event = view["event"]
             # Decided here with the same patterns the rules use, so the UI never
             # re-implements episode detection in another regex engine.
             encoded["is_series"] = episode_marker(event.title, patterns) is not None

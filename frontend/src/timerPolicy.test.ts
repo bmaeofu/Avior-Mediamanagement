@@ -87,6 +87,7 @@ describe("timer overview filters", () => {
 
   it("filters by channel and by the programmed reason as free text", () => {
     expect(matchesTimerFilters(base, { ...emptyTimerFilters, channel: "ZDF HD (AC3,deu)" })).toBe(true);
+    expect(matchesTimerFilters(base, { ...emptyTimerFilters, channel: "zdf" })).toBe(true);
     expect(matchesTimerFilters(base, { ...emptyTimerFilters, channel: "Das Erste HD" })).toBe(false);
     expect(matchesTimerFilters(base, { ...emptyTimerFilters, reason: "matching" })).toBe(true);
     expect(matchesTimerFilters(base, { ...emptyTimerFilters, reason: "quality" })).toBe(false);

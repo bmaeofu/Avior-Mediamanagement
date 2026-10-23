@@ -968,7 +968,7 @@ onBeforeUnmount(() => {
             </section>
             <v-card v-if="timerList === 'managed' || timerList === 'external'" class="content-card decision-filters">
               <div class="filter-grid">
-                <v-autocomplete
+                <v-combobox
                   v-model="timerChannelFilter"
                   :items="timerChannels"
                   label="Channel"
@@ -1001,7 +1001,7 @@ onBeforeUnmount(() => {
               <p class="muted small-note">
                 {{ selectedTimers.length }} of {{ timerBaseCount }} open timers match.
                 <template v-if="timerFilterActive"> The counts on the list switch above follow the filters.</template>
-                Channel, title and reason offer the values in use; every field accepts your own text.
+                Channel, title and reason offer the values in use and also accept typed text.
               </p>
             </v-card>
 
