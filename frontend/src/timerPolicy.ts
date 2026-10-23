@@ -83,10 +83,14 @@ export function hasTimerFilters(filters: TimerFilters): boolean {
 // from the padded timer window otherwise, so the duration is what the overview
 // already shows rather than a second measurement of the timer record.
 export function timerDurationMinutes(timer: TimerRecord): number | null {
-  const start = Date.parse(timer.epg_start);
-  const stop = Date.parse(timer.epg_stop);
-  if (!Number.isFinite(start) || !Number.isFinite(stop) || stop < start) return null;
-  return Math.round((stop - start) / 60000);
+  return programmeMinutes(timer.epg_start, timer.epg_stop);
+}
+
+export function programmeMinutes(start: string, stop: string): number | null {
+  const from = Date.parse(start);
+  const to = Date.parse(stop);
+  if (!Number.isFinite(from) || !Number.isFinite(to) || to < from) return null;
+  return Math.round((to - from) / 60000);
 }
 
 function numberOrNull(value: string): number | null {

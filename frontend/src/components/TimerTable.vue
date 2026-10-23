@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { TimerRecord } from "../types";
 import { formatServiceTime, formatServiceTimeOnly } from "../time";
+import { timerDurationMinutes } from "../timerPolicy";
 
 const props = withDefaults(defineProps<{ items: TimerRecord[]; timezone?: string }>(), {
   timezone: "Europe/Berlin",
@@ -22,6 +23,12 @@ function formatSlot(timer: TimerRecord): string {
 // window, which includes the padding and may be wider than the programme.
 function slotNote(timer: TimerRecord): string {
   return timer.epg_source === "journal" ? "" : "timer window";
+}
+
+// The runtime the EPG announced, in the same window the overview shows.
+function runtime(timer: TimerRecord): string {
+  const minutes = timerDurationMinutes(timer);
+  return minutes === null ? "" : `${minutes} min`;
 }
 
 </script>
@@ -51,6 +58,7 @@ function slotNote(timer: TimerRecord): string {
             <span class="table-subtitle">{{ formatDate(timer.epg_start) }}</span>
             <span class="table-subtitle">
               {{ formatSlot(timer) }}
+              <template v-if="runtime(timer)"> · {{ runtime(timer) }}</template>
               <template v-if="slotNote(timer)"> · {{ slotNote(timer) }}</template>
             </span>
           </td>

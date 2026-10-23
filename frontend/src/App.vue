@@ -33,6 +33,7 @@ import {
   groupOpenTimersByMovie,
   hasTimerFilters,
   matchesTimerFilters,
+  programmeMinutes,
   type TimerFilters,
 } from "./timerPolicy";
 
@@ -160,6 +161,11 @@ const filteredDecisions = computed(() => {
   });
 });
 const visibleDecisions = computed(() => filteredDecisions.value.slice(0, DECISION_LIMIT));
+// The runtime the EPG announces for a reviewed broadcast.
+function decisionRuntime(item: DecisionResult): string {
+  const minutes = programmeMinutes(item.event.start, item.event.stop);
+  return minutes === null ? "—" : `${minutes} min`;
+}
 const includableKeys = computed(() =>
   visibleDecisions.value.map((item) => item.movie_key).filter((key): key is string => !!key),
 );
@@ -945,7 +951,7 @@ onBeforeUnmount(() => {
               <div v-if="!filteredDecisions.length" class="empty-state">No decisions match these filters.</div>
               <div v-else class="table-scroll">
                 <table class="data-table">
-                  <thead><tr><th></th><th>Event</th><th>Channel</th><th>Rule decision</th><th>Timer plan</th><th>Explanation</th></tr></thead>
+                  <thead><tr><th></th><th>Event</th><th>Channel</th><th>Runtime</th><th>Rule decision</th><th>Timer plan</th><th>Explanation</th></tr></thead>
                   <tbody>
                     <tr v-for="item in visibleDecisions" :key="`${item.event.channel_id}-${item.event.event_id}-${item.event.pdc}-${item.event.start}`">
                       <td>
@@ -963,6 +969,7 @@ onBeforeUnmount(() => {
                         <span class="table-subtitle">{{ formatDate(item.event.start) }}</span>
                       </td>
                       <td>{{ item.event.channel_name || item.event.channel_id }}</td>
+                      <td class="runtime-cell">{{ decisionRuntime(item) }}</td>
                       <td>
                         <v-chip size="small" :color="actionColor(item.action)" variant="tonal">{{ item.action }}</v-chip>
                         <span class="table-subtitle">{{ item.origin === "llm" ? "LLM-derived" : item.origin === "rules" ? "Deterministic rule" : item.origin === "operator" ? "Operator override" : item.origin === "series" ? "Same series as an included episode" : item.origin === "library" ? "Series already in the library" : "Unresolved" }}
@@ -1249,6 +1256,7 @@ h3 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -.015em; }
 .filter-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; align-items: center; }
 .include-list { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; }
 .type-filter { max-width: 170px; }
+.runtime-cell { white-space: nowrap; font-variant-numeric: tabular-nums; }
 .decision-description { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .purge-button { margin-top: 4px; }
 .timer-list-heading { align-items: center; gap: 12px; flex-wrap: wrap; }

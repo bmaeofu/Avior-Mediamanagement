@@ -4,6 +4,7 @@ import {
   groupOpenTimersByMovie,
   hasTimerFilters,
   matchesTimerFilters,
+  programmeMinutes,
   timerDurationMinutes,
 } from "./timerPolicy";
 import type { TimerRecord } from "./types";
@@ -117,5 +118,17 @@ describe("timer overview filters", () => {
     expect(hasTimerFilters(emptyTimerFilters)).toBe(false);
     expect(hasTimerFilters({ ...emptyTimerFilters, text: "   " })).toBe(false);
     expect(hasTimerFilters({ ...emptyTimerFilters, minMinutes: "30" })).toBe(true);
+  });
+});
+
+describe("programme runtime", () => {
+  it("reports whole minutes between the announced start and stop", () => {
+    expect(programmeMinutes("2026-10-21T20:15:00", "2026-10-21T21:45:00")).toBe(90);
+    expect(programmeMinutes("2026-10-21T20:15:00", "2026-10-21T21:45:30")).toBe(91);
+  });
+
+  it("returns null when the window is unreadable or inverted", () => {
+    expect(programmeMinutes("", "2026-10-21T21:45:00")).toBe(null);
+    expect(programmeMinutes("2026-10-21T21:45:00", "2026-10-21T20:15:00")).toBe(null);
   });
 });
