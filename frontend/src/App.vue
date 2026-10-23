@@ -76,13 +76,42 @@ const phaseElapsed = computed(() => {
   const seconds = Math.max(0, (nowTick.value - new Date(since).getTime()) / 1000);
   return seconds < 60 ? `${seconds.toFixed(0)} s` : `${(seconds / 60).toFixed(1)} min`;
 });
+// A title counts as a series when any configured episode pattern matches it,
+// which is the same rule the planner and the rules use.
+const episodePatterns = computed<RegExp[]>(() => {
+  const patterns = config.value?.series?.episode_patterns ?? [];
+  return patterns
+    .map((entry: { pattern: string }) => {
+      try {
+        return new RegExp(entry.pattern, "i");
+      } catch {
+        return null;
+      }
+    })
+    .filter((value: RegExp | null): value is RegExp => value !== null);
+});
+function isSeriesTitle(title: string): boolean {
+  return episodePatterns.value.some((pattern) => pattern.test(title));
+}
+function matchesTypeFilter(title: string, filter: "all" | "series" | "films"): boolean {
+  if (filter === "all") return true;
+  const series = isSeriesTitle(title);
+  return filter === "series" ? series : !series;
+}
+
 // EPG filters: the decisions list carries every reviewed event, so it is
 // narrowed before rendering.
+const typeOptions = [
+  { title: "All types", value: "all" },
+  { title: "Series only", value: "series" },
+  { title: "Films only", value: "films" },
+];
 const DECISION_LIMIT = 200;
 const filterChannel = ref<string | null>(null);
 const filterTitle = ref<string>("");
 const filterFrom = ref<string>("");
 const filterTo = ref<string>("");
+const decisionTypeFilter = ref<"all" | "series" | "films">("all");
 const selectedDecisionKeys = ref<string[]>([]);
 const includes = ref<ExcludedSeries[]>([]);
 // Several included broadcasts can share a title (a series airing twice), so the
@@ -113,6 +142,7 @@ const filteredDecisions = computed(() => {
   const to = filterTo.value;
   return decisions.value.filter((item) => {
     const day = (item.event.start || "").slice(0, 10);
+    if (!matchesTypeFilter(item.event.title, decisionTypeFilter.value)) return false;
     if (channel && (item.event.channel_name || item.event.channel_id) !== channel) return false;
     if (title && !item.event.title.toLowerCase().includes(title)) return false;
     if (from && day < from) return false;
@@ -181,8 +211,17 @@ const exclusionError = ref("");
 const timerPage = ref(0);
 // The overview is for timers that are still ahead or running; completed ones
 // would only make the lists longer.
-const openManaged = computed(() => timers.value.managed.filter((timer) => timer.open));
-const openExternal = computed(() => timers.value.external.filter((timer) => timer.open));
+const timerTypeFilter = ref<"all" | "series" | "films">("all");
+const openManaged = computed(() =>
+  timers.value.managed.filter(
+    (timer) => timer.open && matchesTypeFilter(timer.title, timerTypeFilter.value),
+  ),
+);
+const openExternal = computed(() =>
+  timers.value.external.filter(
+    (timer) => timer.open && matchesTypeFilter(timer.title, timerTypeFilter.value),
+  ),
+);
 const selectedTimers = computed(() =>
   timerList.value === "external" ? openExternal.value : openManaged.value,
 );
@@ -220,6 +259,8 @@ const capPageLabel = computed(() => {
 });
 watch(capPageCount, (count) => { if (capPage.value >= count) capPage.value = count - 1; });
 watch(timerList, () => { timerPage.value = 0; capPage.value = 0; });
+watch(timerTypeFilter, () => { timerPage.value = 0; });
+watch(decisionTypeFilter, () => { /* filter is reactive through the computed */ });
 watch(timerPageCount, (count) => { if (timerPage.value >= count) timerPage.value = count - 1; });
 const problemList = computed(() => Object.entries(apiErrors.value).map(([area, message]) => ({ area, message })));
 const connectionLabel = computed(() => {
@@ -758,6 +799,7 @@ onBeforeUnmount(() => {
                 <v-combobox v-model="filterTitle" :items="decisionTitles" label="Title" clearable density="compact" hide-details />
                 <v-text-field v-model="filterFrom" type="date" label="From" density="compact" hide-details />
                 <v-text-field v-model="filterTo" type="date" label="To" density="compact" hide-details />
+                <v-select v-model="decisionTypeFilter" :items="typeOptions" item-title="title" item-value="value" label="Type" density="compact" hide-details />
                 <v-btn variant="text" @click="filterChannel = null; filterTitle = ''; filterFrom = ''; filterTo = ''">Clear</v-btn>
                 <v-btn color="primary" :disabled="!selectedIncludable.length" @click="onIncludeSelected">
                   Include {{ selectedIncludable.length || "" }} selected
@@ -826,6 +868,16 @@ onBeforeUnmount(() => {
                   <p class="eyebrow">TIMER OVERVIEW</p>
                   <h3>{{ timerListTitle }}</h3>
                 </div>
+                <v-select
+                  v-model="timerTypeFilter"
+                  :items="typeOptions"
+                  item-title="title"
+                  item-value="value"
+                  label="Type"
+                  density="compact"
+                  hide-details
+                  class="type-filter"
+                />
                 <v-btn-toggle v-model="timerList" mandatory divided density="comfortable" variant="outlined">
                   <v-btn value="managed">Managed · {{ openManaged.length }}</v-btn>
                   <v-btn value="external">External · {{ openExternal.length }}</v-btn>
@@ -989,6 +1041,7 @@ h3 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -.015em; }
 .decision-filters { margin-bottom: 14px; }
 .filter-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; align-items: center; }
 .include-list { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; }
+.type-filter { max-width: 170px; }
 .timer-list-heading { align-items: center; gap: 12px; flex-wrap: wrap; }
 .table-pager { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding-top: 10px; border-top: 1px solid var(--border, #e3e9e4); margin-top: 10px; }
 .pager-buttons { display: flex; gap: 4px; }
