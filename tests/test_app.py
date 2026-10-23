@@ -608,7 +608,7 @@ def test_excluding_a_timer_deletes_it_and_blocks_every_rule(tmp_path: Path) -> N
     assert excluded.json()["key"] == "mordenimnorden"
     assert excluded.json()["label"] == "Morden im Norden"
     assert excluded.json()["timer_was_managed"] is True
-    assert excluded.json()["cycle"] == "scheduled"
+    assert excluded.json()["cycle"] == "next-scheduled"
 
     assert listing.json() == [{"key": "mordenimnorden", "label": "Morden im Norden"}]
     assert after.json()["managed"] == []
@@ -691,7 +691,7 @@ def test_an_included_broadcast_is_recorded_without_any_rule(tmp_path: Path) -> N
     assert plain.json()["timers_added"] == 0, "no rule should have matched"
     assert added.status_code == 200
     assert added.json()["added"] == 1
-    assert added.json()["cycle"] == "scheduled"
+    assert added.json()["cycle"] == "next-scheduled"
     assert cycle.json()["timers_added"] == 1
     assert listing.json() == [
         {"key": "movie:allesgelogen", "label": "Alles gelogen"}
@@ -800,7 +800,7 @@ def test_including_one_episode_covers_the_whole_series(tmp_path: Path) -> None:
 
     assert plain.json()["timers_added"] == 0
     assert included.status_code == 200
-    assert included.json()["cycle"] == "scheduled"
+    assert included.json()["cycle"] == "next-scheduled"
     assert listing.json() == [
         {"key": "series:mordenimnorden", "label": "Morden im Norden"}
     ]

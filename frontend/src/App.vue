@@ -207,7 +207,7 @@ async function onIncludeBroadcast(item: DecisionResult) {
   includeNotice.value = "";
   try {
     await includeBroadcasts([{ key: item.movie_key, label: item.event.title }]);
-    confirmAction(`"${item.event.title}" is on the include list; the running cycle records it.`);
+    confirmAction(`"${item.event.title}" is on the include list; the next scheduled cycle records it.`);
     void refreshAll();
   } catch (error) {
     confirmAction(`Include failed: ${errorMessage(error)}`, true);
@@ -227,7 +227,7 @@ async function onIncludeSelected() {
     const result = await includeBroadcasts(items);
     selectedDecisionKeys.value = [];
     confirmAction(
-      `${result.added} broadcast${result.added === 1 ? "" : "s"} added to the include list; the running cycle records them.`,
+      `${result.added} broadcast${result.added === 1 ? "" : "s"} added to the include list; the next scheduled cycle records them.`,
     );
     void refreshAll();
   } catch (error) {
@@ -476,7 +476,7 @@ async function onExcludeTimer(timer: { timer_id: string }) {
     const result = await excludeTimer(timer.timer_id);
     confirmAction(
       result.timer_was_managed
-        ? `"${result.label}" is excluded; the running cycle removes its timer.`
+        ? `"${result.label}" is excluded; the next scheduled cycle removes its timer.`
         : `"${result.label}" is excluded. The manual timer stays, because this service never deletes timers it does not own.`,
     );
     void refreshAll();
@@ -495,7 +495,7 @@ async function onPurgeUnreported() {
     confirmPurge.value = false;
     const failed = result.failed ? `, ${result.failed} could not be removed` : "";
     confirmAction(
-      `${result.deleted} timer(s) without a reason deleted${failed}. The running cycle recreates the airings that are still wanted.`,
+      `${result.deleted} timer(s) without a reason deleted${failed}. The next scheduled cycle recreates the airings that are still wanted.`,
       result.failed > 0,
     );
     void refreshAll();
