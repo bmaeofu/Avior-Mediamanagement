@@ -750,12 +750,12 @@ class TimerApplication:
                     deleted += 1
                 else:
                     failed += 1
-            report = await self._reconcile_locked()
+            # The caller acknowledges the deletion; the recreation is a normal
+            # cycle and does not have to keep the request waiting for minutes.
             return {
                 "candidates": candidates,
                 "deleted": deleted,
                 "failed": failed,
-                "recreated": int(report.get("timers_added") or 0),
             }
 
     async def run_scheduler(self) -> None:
@@ -1240,6 +1240,8 @@ def create_app(
     @app.post("/api/timers/purge-unreported")
     async def purge_unreported():
         result = await service.purge_timers_without_reason()
+        service.forget_timers()
+        _schedule_cycle(service)
         return result
 
     @app.get("/api/includes")

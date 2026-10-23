@@ -482,9 +482,14 @@ async function onPurgeUnreported() {
   try {
     const result = await purgeUnreportedTimers();
     confirmPurge.value = false;
-    await refreshAll();
-    exclusionNotice.value = `${result.deleted} timer(s) without a reason deleted, ${result.recreated} recreated with one.`;
+    const failed = result.failed ? `, ${result.failed} could not be removed` : "";
+    confirmAction(
+      `${result.deleted} timer(s) without a reason deleted${failed}. The running cycle recreates the airings that are still wanted.`,
+      result.failed > 0,
+    );
+    void refreshAll();
   } catch (error) {
+    confirmAction(`Cleanup failed: ${errorMessage(error)}`, true);
     exclusionError.value = errorMessage(error);
   } finally {
     purging.value = false;
@@ -1089,7 +1094,11 @@ onBeforeUnmount(() => {
 
               <v-alert v-if="unreportedCount" type="warning" variant="tonal" density="compact" class="run-error">
                 <div class="run-error-title">{{ unreportedCount }} managed timer(s) carry no recorded reason</div>
-                <div class="muted small-note">They were created before the journal kept it. Deleting them lets the next cycle recreate the airings that are still wanted, with their reason.</div>
+                <div class="muted small-note">
+                  They were created before the reason was stored with the timer, and the journal that held it has since been trimmed, so the reason cannot be recovered.
+                  Deleting them lets the next cycle recreate every airing that is still wanted, this time with its reason.
+                  Timers created since the change carry one.
+                </div>
                 <v-btn size="small" variant="text" class="purge-button" @click="confirmPurge = true">Delete and recreate</v-btn>
               </v-alert>
 
