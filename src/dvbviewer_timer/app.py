@@ -650,10 +650,12 @@ class TimerApplication:
         # (channel, title_key) -> events with that exact normalised title.
         by_title: dict[tuple[str, str], list[tuple[str, "EpgEvent"]]] = {}
         for decision in self.last_decisions:
-            if not isinstance(decision, dict):
-                continue
-            event = decision.get("event")
-            movie_key = decision.get("movie_key")
+            # Same two shapes as /api/decisions: a cycle publishes the classified
+            # Decision objects before it plans, and skipping them left every
+            # timer without a movie identity for the length of the plan.
+            view = _decision_view(decision)
+            event = view.get("event")
+            movie_key = view.get("movie_key")
             if not isinstance(event, EpgEvent) or not isinstance(movie_key, str):
                 continue
             if event.event_id:

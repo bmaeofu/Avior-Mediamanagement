@@ -11,7 +11,7 @@ import yaml
 from dvbviewer_timer.registry import ManagedTimer, TimerOperation, timer_signature
 from dvbviewer_timer.avior import AviorMongoError
 
-from dvbviewer_timer.domain import Channel, EpgEvent, TimerRecord
+from dvbviewer_timer.domain import Channel, Decision, EpgEvent, TimerRecord
 from dvbviewer_timer.dvbms import DvbmsError
 from dvbviewer_timer.library import LibraryIndex, MovieFile, normalize_title
 from dvbviewer_timer.log_metadata import LogFacts, RecordingMetadata
@@ -1079,3 +1079,32 @@ def test_decisions_stay_readable_when_the_cycle_fails_after_classifying(tmp_path
     assert decisions.status_code == 200
     assert decisions.json()[0]["event"]["title"]
     assert decisions.json()[0]["timer_reason"] == "the plan did not run in this cycle"
+
+
+def test_the_lookup_reads_decisions_that_are_not_encoded_yet() -> None:
+    """During the plan phase last_decisions holds Decision objects.
+
+    They were skipped, so every timer lost its movie identity for the length of
+    a cycle - the overview showed "Movie identity unresolved" for all of them.
+    """
+    dvbms = FakeDvbms()
+    event = dvbms.event
+    timer = TimerRecord(
+        timer_id="99",
+        guid="{live}",
+        channel_id=event.channel_id,
+        event_id=event.event_id,
+        pdc=event.pdc,
+        start=event.start,
+        stop=event.stop,
+        title=event.title,
+        source=None,
+        recording=False,
+    )
+    decision = Decision(event, "allesgelogen:2024", "include", "rule: feature-film", 1.0)
+    service = type("Service", (), {"last_decisions": [decision]})()
+
+    lookup = TimerApplication.build_timer_lookup(service, [])
+    found = TimerApplication.movie_key_for_timer(service, timer, [], lookup)
+
+    assert found == "allesgelogen:2024"
