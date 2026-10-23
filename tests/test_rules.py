@@ -359,3 +359,30 @@ def test_an_exclude_rule_still_outranks_the_content_code() -> None:
     decision = asyncio.run(classify_event(quiz, [_doku_rule(), exclude]))
 
     assert decision.action == "exclude"
+
+
+def test_a_slot_without_a_description_uses_the_earlier_airing_text() -> None:
+    """DVBMS sends no description for some slots of the same movie.
+
+    Matching falls back to the text of a sibling airing, while the decision keeps
+    the original event, so the movie identity does not change.
+    """
+    rules = [
+        FilmRuleConfig(
+            id="doku-keywords",
+            decision="include",
+            mode="any",
+            conditions=(RuleCondition(field="description", operator="contains", value="Doku"),),
+        )
+    ]
+    slot = event("Ecuador, Hotspot der Artenvielfalt (1/2)", "[16:9] [SUB]   [PDC 01.11. 05:45]")
+
+    without = asyncio.run(classify_event(slot, rules))
+    with_fallback = asyncio.run(
+        classify_event(slot, rules, fallback_description="Die zweiteilige Doku stellt die Biotope vor.")
+    )
+
+    assert without.action == "unresolved"
+    assert with_fallback.action == "include"
+    assert with_fallback.event.description == slot.description
+    assert with_fallback.movie_key == canonical_movie_key(slot)

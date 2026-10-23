@@ -701,3 +701,58 @@ def test_a_year_without_its_own_recording_is_planned() -> None:
     desired = _year_collision_plan()
 
     assert [intent.action for intent in desired.intents] == ["add"]
+
+
+def test_an_airing_that_already_started_is_skipped_with_a_reason() -> None:
+    """The plan cannot schedule a finished airing; it must say so.
+
+    Without an intent the overview had to guess, and reported the event as
+    unresolved although the rule had included it.
+    """
+    started = replace(epg_event(20), start=datetime(2026, 10, 20, 9, 0), stop=datetime(2026, 10, 20, 10, 30))
+
+    desired = plan_movie_timers(
+        [decision(started)],
+        library(),
+        timers=(),
+        channels=(),
+        policy=policy(1),
+        quality=quality(),
+        now=NOW,
+        log_reader=reader(),
+    )
+
+    assert [(intent.action, intent.reason) for intent in desired.intents] == [
+        ("skip", "airing started before this plan")
+    ]
+
+
+def test_a_worse_airing_is_skipped_when_the_better_one_is_recorded() -> None:
+    """Only the triggering airing is scheduled; the others say why they are not."""
+    hd = epg_event(21, channel_name="Das Erste HD (AC3,deu)")
+    sd = replace(epg_event(22), channel_name="Das Erste (AC3,deu)")
+
+    desired = plan_movie_timers(
+        [decision(hd), decision(sd)],
+        library(library_movie(width=1280, height=720)),
+        timers=(),
+        channels=(),
+        policy=policy(1),
+        quality=quality(),
+        now=NOW,
+        log_reader=reader(LogFacts(
+            current_format=True,
+            complete=True,
+            errors=0,
+            width=1280,
+            height=720,
+            duration_seconds=5280,
+            multichannel=False,
+            include_hits=(),
+        )),
+        channel_resolutions={"channel-21": 1080, "channel-22": 576},
+    )
+
+    actions = sorted((intent.action, intent.reason) for intent in desired.intents)
+    assert ("add", "existing movie is 1280x720 while the channel is 1080") in actions
+    assert ("skip", "another airing of this movie is the better recording") in actions

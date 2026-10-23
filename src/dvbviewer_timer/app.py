@@ -41,7 +41,9 @@ from .registry import ManagedTimer, TimerRegistry, timer_signature
 from .rules import (
     Classifier,
     OpenAICompatibleClassifier,
+    canonical_movie_key,
     classify_event,
+    description_has_prose,
     MOVIE_INCLUDE_PREFIX,
     SERIES_INCLUDE_PREFIX,
     episode_marker,
@@ -386,8 +388,24 @@ class TimerApplication:
 
             self._phase("classify", f"{len(epg_events)} events")
             started = time.perf_counter()
+            # DVBMS sends the description for some slots and only the technical
+            # tag line for others, so the same documentary was included on one
+            # date and unresolved on another. The first real description of a
+            # movie stands in for the slots that carry none.
+            description_by_movie: dict[str, str] = {}
+            for event in epg_events:
+                if not description_has_prose(event.description):
+                    continue
+                movie = canonical_movie_key(event)
+                if movie:
+                    description_by_movie.setdefault(movie, event.description)
             decisions = []
             for event in epg_events:
+                fallback = (
+                    None
+                    if description_has_prose(event.description)
+                    else description_by_movie.get(canonical_movie_key(event) or "")
+                )
                 decisions.append(
                     await classify_event(
                         event,
@@ -395,6 +413,7 @@ class TimerApplication:
                         self.llm,
                         config.llm.minimum_confidence or 0.0,
                         config.series.episode_patterns,
+                        fallback_description=fallback,
                     )
                 )
             excluded_series = self.registry.series_exclusion_keys()
@@ -464,7 +483,11 @@ class TimerApplication:
                     "timer_reason": (
                         intent_by_event[id(decision.event)].reason
                         if id(decision.event) in intent_by_event
-                        else "excluded by film rules" if decision.action == "exclude" else decision.reason
+                        else (
+                            "excluded by film rules"
+                            if decision.action == "exclude"
+                            else "the plan did not reach this airing"
+                        )
                     ),
                 }
                 for decision in decisions

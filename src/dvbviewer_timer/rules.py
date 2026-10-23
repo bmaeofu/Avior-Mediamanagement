@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from dataclasses import replace
+
 import json
 import math
 import re
@@ -231,18 +233,39 @@ def include_key(
     )
 
 
+_TECHNICAL_TAG = re.compile(r"\[[^\]]*\]")
+
+
+def description_has_prose(description: str) -> bool:
+    """An EPG description of "only technical tags" carries no text to match."""
+    return bool(_TECHNICAL_TAG.sub(" ", description or "").strip())
+
+
 async def classify_event(
     event: EpgEvent,
     rules: Sequence[FilmRuleConfig],
     llm: Classifier | None = None,
     llm_min_confidence: float = 0.8,
     episode_patterns: Sequence[EpisodePattern] = (),
+    *,
+    fallback_description: str | None = None,
 ) -> Decision:
+    """Decide one airing.
+
+    DVBMS omits the description for some slots while an earlier airing of the
+    same movie carries the text, which made the same documentary include on one
+    date and stay unresolved on another. The fallback is used for matching only:
+    the decision keeps the original event, so the movie identity is unchanged.
+    """
+    matching_event = event
+    if fallback_description and not description_has_prose(event.description):
+        matching_event = replace(event, description=fallback_description)
+
     matched: list[tuple[FilmRuleConfig, tuple[str, ...]]] = []
     for rule in rules:
         if not rule.enabled:
             continue
-        matched_fields = _matched_fields(rule, event, episode_patterns)
+        matched_fields = _matched_fields(rule, matching_event, episode_patterns)
         if matched_fields:
             matched.append((rule, matched_fields))
 
@@ -278,7 +301,7 @@ async def classify_event(
         )
 
     try:
-        result = await llm.classify(event, rules)
+        result = await llm.classify(matching_event, rules)
     except ClassificationError as exc:
         return Decision(
             event=event,

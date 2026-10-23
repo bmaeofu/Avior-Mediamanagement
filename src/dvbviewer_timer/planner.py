@@ -82,6 +82,19 @@ def plan_movie_timers(
         if decision.action != "include":
             continue
         if event.start <= now:
+            # A finished or running airing cannot be scheduled any more. It gets
+            # an explicit skip so the overview explains it instead of reporting a
+            # plan that never reached the event.
+            intents.append(
+                TimerIntent(
+                    _event_key(event),
+                    decision.movie_key or canonical_movie_key(event) or "",
+                    "skip",
+                    event,
+                    None,
+                    "airing started before this plan",
+                )
+            )
             continue
         movie_key = decision.movie_key or canonical_movie_key(event)
         if not movie_key:
@@ -155,9 +168,20 @@ def plan_movie_timers(
         )
         if triggering_keys is not None:
             # Only the airings that are actually better than the recording.
-            movie_events = [
-                event for event in movie_events if _event_key(event) in triggering_keys
-            ]
+            better = [event for event in movie_events if _event_key(event) in triggering_keys]
+            for event in movie_events:
+                if _event_key(event) not in triggering_keys:
+                    intents.append(
+                        TimerIntent(
+                            _event_key(event),
+                            movie_key,
+                            "skip",
+                            event,
+                            None,
+                            "another airing of this movie is the better recording",
+                        )
+                    )
+            movie_events = better
             if not movie_events:
                 continue
         if existing is not None and accepted and not force_refresh:
