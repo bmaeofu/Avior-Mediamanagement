@@ -35,9 +35,6 @@ export interface AppConfig {
     timeout_seconds: number;
   };
   media: { search_paths: string[] };
-  // Episode markers decide whether a title is a series; the timers and the EPG
-  // list filter on exactly this.
-  series?: { episode_patterns: { name: string; pattern: string }[] };
   channels: ChannelConfig[];
   film_rules: FilmRule[];
   quality: {

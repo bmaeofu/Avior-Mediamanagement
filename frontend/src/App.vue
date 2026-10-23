@@ -76,27 +76,11 @@ const phaseElapsed = computed(() => {
   const seconds = Math.max(0, (nowTick.value - new Date(since).getTime()) / 1000);
   return seconds < 60 ? `${seconds.toFixed(0)} s` : `${(seconds / 60).toFixed(1)} min`;
 });
-// A title counts as a series when any configured episode pattern matches it,
-// which is the same rule the planner and the rules use.
-const episodePatterns = computed<RegExp[]>(() => {
-  const patterns = config.value?.series?.episode_patterns ?? [];
-  return patterns
-    .map((entry: { pattern: string }) => {
-      try {
-        return new RegExp(entry.pattern, "i");
-      } catch {
-        return null;
-      }
-    })
-    .filter((value: RegExp | null): value is RegExp => value !== null);
-});
-function isSeriesTitle(title: string): boolean {
-  return episodePatterns.value.some((pattern) => pattern.test(title));
-}
-function matchesTypeFilter(title: string, filter: "all" | "series" | "films"): boolean {
+// The server decides "series" with the configured episode patterns and sends
+// it per row, so this filter cannot disagree with the rules.
+function matchesTypeFilter(isSeries: boolean, filter: "all" | "series" | "films"): boolean {
   if (filter === "all") return true;
-  const series = isSeriesTitle(title);
-  return filter === "series" ? series : !series;
+  return filter === "series" ? isSeries : !isSeries;
 }
 
 // EPG filters: the decisions list carries every reviewed event, so it is
@@ -142,7 +126,7 @@ const filteredDecisions = computed(() => {
   const to = filterTo.value;
   return decisions.value.filter((item) => {
     const day = (item.event.start || "").slice(0, 10);
-    if (!matchesTypeFilter(item.event.title, decisionTypeFilter.value)) return false;
+    if (!matchesTypeFilter(item.is_series, decisionTypeFilter.value)) return false;
     if (channel && (item.event.channel_name || item.event.channel_id) !== channel) return false;
     if (title && !item.event.title.toLowerCase().includes(title)) return false;
     if (from && day < from) return false;
@@ -214,12 +198,12 @@ const timerPage = ref(0);
 const timerTypeFilter = ref<"all" | "series" | "films">("all");
 const openManaged = computed(() =>
   timers.value.managed.filter(
-    (timer) => timer.open && matchesTypeFilter(timer.title, timerTypeFilter.value),
+    (timer) => timer.open && matchesTypeFilter(timer.is_series, timerTypeFilter.value),
   ),
 );
 const openExternal = computed(() =>
   timers.value.external.filter(
-    (timer) => timer.open && matchesTypeFilter(timer.title, timerTypeFilter.value),
+    (timer) => timer.open && matchesTypeFilter(timer.is_series, timerTypeFilter.value),
   ),
 );
 const selectedTimers = computed(() =>

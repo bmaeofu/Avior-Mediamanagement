@@ -826,3 +826,35 @@ def test_including_a_one_off_does_not_cover_a_different_film(tmp_path: Path) -> 
     other = asyncio.run(run())
 
     assert other.json()["timers_added"] == 0
+
+
+def test_series_flag_is_decided_by_the_server_for_both_lists(tmp_path: Path) -> None:
+    """The UI must not re-implement episode detection in another regex engine."""
+    config_path = tmp_path / "config.yaml"
+    write_config(config_path)
+    dvbms = FakeDvbms()
+    dvbms.event = replace(
+        dvbms.event, title="Morden im Norden (118)", subtitle="Spielfilm Deutschland 2024"
+    )
+    app = create_app(
+        config_path,
+        tmp_path / "state",
+        client=dvbms,
+        library_scanner=empty_library,
+        start_scheduler=False,
+    )
+
+    async def run():
+        async with app.router.lifespan_context(app):
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app), base_url="http://test"
+            ) as web:
+                await web.post("/api/reconcile")
+                decisions = await web.get("/api/decisions")
+                timers = await web.get("/api/timers")
+        return decisions, timers
+
+    decisions, timers = asyncio.run(run())
+
+    assert decisions.json()[0]["is_series"] is True
+    assert timers.json()["managed"][0]["is_series"] is True

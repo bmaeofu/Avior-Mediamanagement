@@ -55,6 +55,7 @@ export interface DecisionResult {
   origin: string;
   timer_action: string;
   timer_reason: string;
+  is_series: boolean;
 }
 
 export interface TimerRecord {
@@ -76,6 +77,7 @@ export interface TimerRecord {
   epg_stop: string;
   epg_source: "journal" | "derived" | "timer";
   reason: string;
+  is_series: boolean;
 }
 
 export interface TimerResponse {

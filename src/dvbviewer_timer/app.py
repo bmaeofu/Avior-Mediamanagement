@@ -39,6 +39,7 @@ from .rules import (
     classify_event,
     MOVIE_INCLUDE_PREFIX,
     SERIES_INCLUDE_PREFIX,
+    episode_marker,
     include_key,
     series_key,
     series_label,
@@ -674,7 +675,16 @@ def create_app(
 
     @app.get("/api/decisions")
     async def get_decisions():
-        return jsonable_encoder(service.last_decisions)
+        patterns = service.config.series.episode_patterns
+        result = []
+        for entry in service.last_decisions:
+            encoded = dict(jsonable_encoder(entry))
+            event = entry["event"]
+            # Decided here with the same patterns the rules use, so the UI never
+            # re-implements episode detection in another regex engine.
+            encoded["is_series"] = episode_marker(event.title, patterns) is not None
+            result.append(encoded)
+        return result
 
     @app.get("/api/timers")
     async def get_timers():
@@ -702,8 +712,11 @@ def create_app(
             if matched is not None:
                 event_key_by_timer[matched.timer_id] = owner.event_key
 
+        patterns = service.config.series.episode_patterns
+
         def timer_view(timer: TimerRecord) -> dict[str, object]:
             value = jsonable_encoder(timer)
+            value["is_series"] = episode_marker(timer.title, patterns) is not None
             value["movie_key"] = service.movie_key_for_timer(timer, owners, lookup)
             value["open"] = timer.recording or timer.start > now
             value["channel_name"] = channel_names.get(timer.channel_id, timer.channel_id)
