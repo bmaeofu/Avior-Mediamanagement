@@ -1289,11 +1289,21 @@ def create_app(
                 event_key_by_timer[matched.timer_id] = owner.event_key
 
         patterns = service.config.series.episode_patterns
+        name_excludes, subtitle_excludes = service.filename_exclusions()
 
         def timer_view(timer: TimerRecord) -> dict[str, object]:
             value = jsonable_encoder(timer)
             value["is_series"] = episode_marker(timer.title, patterns) is not None
             value["movie_key"] = service.movie_key_for_timer(timer, owners, lookup)
+            # The cap counts the recording, not the series: the name Avior-Go
+            # writes carries the episode ("Abenteuer Wildnis - ..."), the movie
+            # key carries only the title.
+            matched_event = service.event_for_timer(timer, lookup)
+            value["file_name"] = (
+                _generated_file_name(matched_event, name_excludes, subtitle_excludes)
+                if matched_event is not None
+                else None
+            )
             value["open"] = timer.recording or timer.start > now
             value["channel_name"] = channel_names.get(timer.channel_id, timer.channel_id)
             payload = payloads.get(event_key_by_timer.get(timer.timer_id, ""), {})

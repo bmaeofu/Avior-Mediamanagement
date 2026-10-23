@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { assert, describe, expect, it } from "vitest";
 import {
   emptyTimerFilters,
   groupOpenTimersByMovie,
@@ -22,6 +22,7 @@ function timer(id: string, movieKey: string | null, start: string, open: boolean
     source: null,
     recording: false,
     movie_key: movieKey,
+    file_name: null,
     open,
     channel_name: "Das Erste HD (AC3,deu)",
     subtitle: "",
@@ -130,5 +131,33 @@ describe("programme runtime", () => {
   it("returns null when the window is unreadable or inverted", () => {
     expect(programmeMinutes("", "2026-10-21T21:45:00")).toBe(null);
     expect(programmeMinutes("2026-10-21T21:45:00", "2026-10-21T20:15:00")).toBe(null);
+  });
+});
+
+describe("per-movie timer cap", () => {
+  function entry(id: string, movieKey: string | null, fileName: string | null): TimerRecord {
+    return { ...timer(id, movieKey, "2026-10-21T20:15:00", true), file_name: fileName };
+  }
+
+  it("counts the recorded episode, not the series title", () => {
+    const groups = groupOpenTimersByMovie(
+      [
+        entry("a", "abenteuerwildnis", "Abenteuer Wildnis - Island"),
+        entry("b", "abenteuerwildnis", "Abenteuer Wildnis - Norwegen"),
+        entry("c", "abenteuerwildnis", "Abenteuer Wildnis - Norwegen"),
+      ],
+      2,
+    );
+
+    const byLabel = new Map(groups.map((group) => [group.label, group.openCount]));
+    assert.deepEqual([...byLabel.entries()].sort(), [
+      ["Abenteuer Wildnis - Island", 1],
+      ["Abenteuer Wildnis - Norwegen", 2],
+    ]);
+  });
+
+  it("falls back to the movie key when the airing is unknown", () => {
+    const groups = groupOpenTimersByMovie([entry("a", "abenteuerwildnis", null)], 2);
+    assert.deepEqual(groups.map((group) => group.label), ["abenteuerwildnis"]);
   });
 });

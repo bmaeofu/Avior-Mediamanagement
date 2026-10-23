@@ -15,13 +15,17 @@ export function groupOpenTimersByMovie(timers: TimerRecord[], cap: number | null
   const unresolved: TimerRecord[] = [];
   for (const timer of timers) {
     if (!timer.open) continue;
-    if (!timer.movie_key) {
+    // The cap counts one recording, not one series: use the name Avior-Go
+    // writes, which carries the episode, and fall back to the movie key for a
+    // timer whose airing left the snapshot.
+    const key = timer.file_name || timer.movie_key;
+    if (!key) {
       unresolved.push(timer);
       continue;
     }
-    const entries = byMovie.get(timer.movie_key) ?? [];
+    const entries = byMovie.get(key) ?? [];
     entries.push(timer);
-    byMovie.set(timer.movie_key, entries);
+    byMovie.set(key, entries);
   }
 
   const groups: TimerMovieGroup[] = [...byMovie].map(([movieKey, entries]) => ({
