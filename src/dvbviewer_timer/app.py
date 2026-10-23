@@ -72,6 +72,7 @@ from .rules import (
     include_key,
     series_key,
     series_label,
+    part_of_total,
 )
 
 
@@ -112,24 +113,28 @@ def _apply_series_inclusion(
     decisions: Sequence[Decision],
     patterns: Sequence[object],
 ) -> list[Decision]:
-    """Record every part of a series once a rule includes one of them.
+    """Record the other parts of a multi-part broadcast once one part is included.
 
     The EPG advertises two parts of the same documentary with two different
     descriptions; the keyword rules look at that prose, so part 1 matched and
-    part 2 stayed unresolved although no operator would want half a series.
-    Only titles with an episode marker take part: a film title without a marker
-    belongs to exactly one broadcast and must not pull in a remake.
+    part 2 stayed unresolved although no operator would want half of it.
+
+    Only "(1/2)" style markers take part. Grouping by a plain episode counter
+    would turn one matched episode of a daily series into every airing of the
+    next three weeks - five hundred airings on this installation - and each
+    episode has its own movie identity, so the per-movie cap would not stop it.
 
     An explicit exclusion is left alone and an operator exclusion still wins,
     because that pass runs after this one.
     """
-    included: dict[str, str] = {}
+    included: dict[tuple[str, int], str] = {}
     for decision in decisions:
         if decision.action != "include":
             continue
-        if episode_marker(decision.event.title, patterns) is None:
+        part = part_of_total(decision.event.title, patterns)
+        if part is None:
             continue
-        included.setdefault(series_key(decision.event.title, patterns), decision.event.title)
+        included.setdefault(part, decision.event.title)
 
     if not included:
         return list(decisions)
@@ -139,10 +144,11 @@ def _apply_series_inclusion(
         if decision.action != "unresolved":
             result.append(decision)
             continue
-        if episode_marker(decision.event.title, patterns) is None:
+        part = part_of_total(decision.event.title, patterns)
+        if part is None:
             result.append(decision)
             continue
-        trigger = included.get(series_key(decision.event.title, patterns))
+        trigger = included.get(part)
         if trigger is None:
             result.append(decision)
             continue
@@ -150,7 +156,7 @@ def _apply_series_inclusion(
             replace(
                 decision,
                 action="include",
-                reason=f"series {series_label(trigger, patterns)!r} is recorded because another episode matched a rule",
+                reason=f"same multi-part broadcast as {trigger!r}, which a rule included",
                 confidence=None,
                 origin="series",
             )

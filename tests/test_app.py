@@ -1243,7 +1243,7 @@ def test_the_decisions_survive_a_restart_without_a_new_cycle(tmp_path: Path) -> 
     assert reads == 0
 
 
-def test_one_included_part_records_every_part_of_the_series() -> None:
+def test_one_included_part_records_the_other_parts_of_the_broadcast() -> None:
     """Two parts carry different prose, so only one of them matches a keyword.
 
     An operator wants the series, not part one, so an unresolved part of an
@@ -1268,7 +1268,7 @@ def test_one_included_part_records_every_part_of_the_series() -> None:
 
     assert [decision.action for decision in result] == ["include", "include", "unresolved"]
     assert result[1].origin == "series"
-    assert "another episode" in result[1].reason
+    assert "multi-part broadcast" in result[1].reason
 
 
 def test_a_series_include_never_overrides_an_explicit_exclusion() -> None:
@@ -1289,3 +1289,38 @@ def test_a_series_include_never_overrides_an_explicit_exclusion() -> None:
     result = _apply_series_inclusion(decisions, patterns)
 
     assert [decision.action for decision in result] == ["include", "exclude"]
+
+
+def test_a_plain_episode_counter_does_not_pull_in_the_whole_series() -> None:
+    """Grouping by "(4402)" would schedule three weeks of a daily series.
+
+    Only "(1/2)" marks the parts of one broadcast; a plain counter names
+    episodes that are each their own recording.
+    """
+    from dvbviewer_timer.config import EpisodePattern
+
+    patterns = (
+        EpisodePattern(name="folge-gesamt", pattern=r"\s*\(\s*\d{1,6}\s*/\s*\d{1,6}\s*\)\s*$"),
+        EpisodePattern(name="folge", pattern=r"\s*\(\s*\d{1,6}\s*\)\s*$"),
+    )
+    base = FakeDvbms().event
+
+    def part(title: str, action: str):
+        event = replace(base, title=title)
+        return Decision(event, canonical_movie_key(event), action, "rule", 1.0)
+
+    decisions = [
+        part("Dahoam is Dahoam (4401)", "include"),
+        part("Dahoam is Dahoam (4402)", "unresolved"),
+        part("Unbekanntes Madagaskar (1/2)", "include"),
+        part("Unbekanntes Madagaskar (2/2)", "unresolved"),
+    ]
+
+    result = _apply_series_inclusion(decisions, patterns)
+
+    assert [decision.action for decision in result] == [
+        "include",
+        "unresolved",
+        "include",
+        "include",
+    ]

@@ -180,6 +180,29 @@ def _marker_match(title: str, patterns: Sequence[EpisodePattern]):
     return None
 
 
+_PART_OF_TOTAL = re.compile(r"\(\s*(\d{1,2})\s*/\s*(\d{1,2})\s*\)\s*$")
+
+
+def part_of_total(title: str, patterns: Sequence[EpisodePattern]) -> tuple[str, int] | None:
+    """Multi-part broadcast this airing belongs to, or None.
+
+    Only "(1/2)" style markers group an airing with its siblings: those are the
+    parts of one broadcast. A plain episode counter such as "(4402)" or
+    "S01E02" names a distinct episode, and grouping a daily series by it would
+    turn one matched episode into every airing of the next three weeks.
+    """
+    match = _marker_match(title, patterns)
+    if match is None:
+        return None
+    parts = _PART_OF_TOTAL.search(match.group(0))
+    if parts is None:
+        return None
+    key = normalize_title(title[: match.start()])
+    if not key:
+        return None
+    return key, int(parts.group(2))
+
+
 def series_key(title: str, patterns: Sequence[EpisodePattern]) -> str:
     """Series identity of a title, ignoring the episode marker.
 
