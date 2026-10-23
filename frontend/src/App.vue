@@ -587,9 +587,9 @@ async function applyConfig(): Promise<void> {
   try {
     const parsed = sanitizePublicConfig(parseConfigYaml(configYaml.value));
     const result = await saveConfig(dumpConfig(parsed));
-    status.value = result;
+    status.value = result.status;
     await refreshAll();
-    successMessage.value = "Configuration saved; automatic timer reconciliation completed.";
+    successMessage.value = "Configuration saved. The next scheduled cycle applies it to the timers.";
     activeTab.value = "overview";
   } catch (error) {
     configError.value = errorMessage(error);
@@ -816,7 +816,7 @@ onBeforeUnmount(() => {
 
             <v-alert v-if="configError" class="config-alert" type="error" variant="tonal">{{ configError }}</v-alert>
             <v-alert class="config-alert" type="info" variant="tonal" density="compact">
-              Server credentials remain in environment secrets. A valid save applies the configuration and immediately reconciles timers.
+              Server credentials remain in environment secrets. A valid save stores the configuration; the next scheduled cycle applies it.
             </v-alert>
 
             <div v-if="config" class="config-layout">
@@ -1229,7 +1229,7 @@ onBeforeUnmount(() => {
       <v-dialog v-model="saveConfirmation" max-width="520">
         <v-card class="confirm-card">
           <v-card-title>Apply automatic scheduling configuration?</v-card-title>
-          <v-card-text>Saving validates and persists this policy, then immediately reconciles DVBMS timers. Only timers confirmed as app-managed can be edited or removed.</v-card-text>
+          <v-card-text>Saving validates and persists this policy. No run starts; the next scheduled cycle applies it. Only timers confirmed as app-managed can be edited or removed.</v-card-text>
           <v-card-actions>
             <v-spacer />
             <v-btn variant="text" @click="saveConfirmation = false">Cancel</v-btn>

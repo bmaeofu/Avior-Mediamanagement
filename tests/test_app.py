@@ -1458,3 +1458,34 @@ def test_a_series_without_a_marker_is_not_completed_automatically() -> None:
     )
 
     assert [decision.action for decision in result] == ["unresolved", "unresolved"]
+
+
+def test_saving_the_config_does_not_start_a_reconcile(tmp_path: Path) -> None:
+    """A save stores the file; the next scheduled cycle applies it."""
+    config_path = tmp_path / "config.yaml"
+    write_config(config_path)
+    dvbms = FakeDvbms()
+    app = create_app(
+        config_path,
+        tmp_path / "state",
+        client=dvbms,
+        library_scanner=empty_library,
+        start_scheduler=False,
+    )
+
+    async def run():
+        async with app.router.lifespan_context(app):
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app), base_url="http://test"
+            ) as web:
+                saved = await web.put("/api/config", json={"yaml": config_path.read_text(encoding="utf-8")})
+                timers = await web.get("/api/timers")
+        return saved, timers
+
+    saved, timers = asyncio.run(run())
+
+    assert saved.status_code == 200
+    assert saved.json()["saved"] is True
+    assert saved.json()["reconcile"] == "next-scheduled"
+    assert dvbms.add_calls == 0
+    assert timers.json()["managed"] == []

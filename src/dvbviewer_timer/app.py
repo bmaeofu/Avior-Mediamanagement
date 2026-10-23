@@ -1273,7 +1273,14 @@ def create_app(
             await service.update_config(update.yaml)
         except ConfigError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
-        return await service.reconcile_once()
+        # The file is saved and the service picks it up at once, but no cycle
+        # starts: the next scheduled run applies it to the timers.
+        return {
+            "saved": True,
+            "reconcile": "next-scheduled",
+            "status": service.status(),
+            "config": service.public_config(),
+        }
 
     @app.post("/api/reconcile")
     async def post_reconcile():

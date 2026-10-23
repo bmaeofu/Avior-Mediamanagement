@@ -61,7 +61,13 @@ export function getConfig(): Promise<AppConfig> {
   return request("/api/config");
 }
 
-export function saveConfig(yaml: string): Promise<StatusResponse> {
+export interface SaveConfigResult {
+  saved: boolean;
+  reconcile: string;
+  status: StatusResponse;
+}
+
+export function saveConfig(yaml: string): Promise<SaveConfigResult> {
   return request("/api/config", {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
