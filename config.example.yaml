@@ -130,9 +130,9 @@ film_rules:
 
   # Excludes beat every include above.
   # Documentaries, culture and factual programming by DVB content code. A
-  # documentary series carries an episode marker and its title varies, so a
-  # keyword list always misses some; the code is the reliable signal.
-  # 96 music/dance, 112 arts/culture, 128 social/political, 144 education.
+  # documentary series carries an episode marker and its title varies, so the
+  # code is more reliable than any keyword list. 96 music/dance, 112
+  # arts/culture, 128 social/political, 144 education/science.
   - id: "doku-und-kultur-generic"
     decision: "include"
     mode: "any"
@@ -143,15 +143,64 @@ film_rules:
       - {field: "content_code", operator: "equals", value: "128"}
       - {field: "content_code", operator: "equals", value: "144"}
 
-  # Concerts by title, for broadcasts that carry no content code.
-  - id: "musik-und-konzert"
+  # The keyword lists below come from move_transcoded's genre configuration and
+  # cover documentaries, music, crime and film genres in title and description.
+  # They are plain substrings, because German compounds would fail any word
+  # boundary test.
+  # Documentary series names and genre words.
+  - id: "doku-keywords-generic"
     decision: "include"
     mode: "any"
     enabled: true
     conditions:
       - field: "title"
         operator: "regex"
-        value: '\bkonzert|philharmon|symphon|sinfonie|\bopern?\b|\boperette|\brecital\b|\bunplugged\b|\bjazz\b|rockpalast|\bwacken\b|hurricane|southside'
+        value: '(?:dokumentation|doku|reportage|film\ von|dokumentarfilm|documentary|mit\ offenen\ karten|wissen\ aktuell|thomas\ junker|unentdeckt|wanderparadies|konquistadoren|kesslers\ exp|frontmen|the\ day\ the\ rock\ star\ died|irischer\ kompass|stille\ wasser|spiele\ der\ welt|schnittgut|naturparadiese|momente\ der\ geschichte|viens\ jouer\ avec\ nous|traumhäuser|trauminseln|traumrouten|traumorte|traumseen|traumstrände|traumgärten|total\ phänomenal|puls\ reportage|schätze\ der|die\ pioniere\ amerikas|verrückt\ nach\ camping|jung\ \&\ hungrig|mein\ darm|meilensteine|mein\ körper|gut\ zu\ wissen|gernstl|erlebnisreisen|die\ entstehung\ der\ erde|down\ the\ road|das\ war\ dann\ mal\ weg|criminal\ planet|aufgedeckt|rätselhafte\ phänomene|zahlen\ schreiben\ geschichte|totally\ phenomenal|taylors\ welt\ der\ tiere|wissen\ macht\ ah|planet\ schule|scobel|österreichs\ bergdörfer|länder\-menschen\-abenteuer|die\ nordstory|afrika\ von\ oben|geo\ reportage|360°\ geo\ reportage|erlebnis\ erde|die\ ernährungs\-docs|die\ sieben\ grossten|die\ alpen|campus\ talks|der\ untergang\ antiker\ völker|der\ blaue\ planet|aus\ dem\ feuer\ geboren|verschwörungen|von\ wurzeln\ und\ stämmen|the\ true\ story\ of|im\ visier\ \-\ wahre\ verbrechen|handwerkskunst!|dinge\ erklärt|die\ nordreportage|die\ glorreichen\ 10|die\ grossen\ rätsel|die\ grossen\ mythen|die\ gesundmacher|das\ universum|berühmt\ und\ berüchtigt|ancient\ apocalypse|aktiv\ und\ gesund|alpha\-centauri|zu\ tisch|welt\ der\ tiere|wasserparadiese\ in\ europa|into\ the\ blue|traumorouten|traumziele|telekolleg|täterjagd|streetphilosophy|space\ night|schätze\ der\ welt|sagenhaft|quarks|planet\ e\.|plan\ b:|naturwunder|mythos|mysterien\ des\ altertums|mit\ offenen\ augen|mit\ dem\ zug|mit\ dem\ rad|medizin\ in\ fernen\ ländern|leschs\ kosmos|länder\ \-\ menschen\ \-\ abenteuer|terra\ x|stadt\ land\ kunst|cirque\ du\ soleil|da\ will\ ich\ hin|welt\-städte|die\ antwort\ auf\ fast\ alles|zora\ kocht''s\ einfach|das\ schaffst\ du\ nie|vertreibung\ \-\ odsun|dokureihe|doku\-reihe|dokuserie|doku\-serie|dokumentarreihe|terra|geo|planet|universum|natur|wildnis|ozean|traum|garten|abenteuer|expedition|wissen|welt\ der|erlebnis|schätze|nordstory|mythen|faszination|wunder|puls|kesslers|geschichte\ der|arktis|eisige\ welten)'
+      - field: "description"
+        operator: "regex"
+        value: '(?:dokumentation|doku|reportage|film\ von|dokumentarfilm|documentary|mit\ offenen\ karten|wissen\ aktuell|thomas\ junker|unentdeckt|wanderparadies|konquistadoren|kesslers\ exp|frontmen|the\ day\ the\ rock\ star\ died|irischer\ kompass|stille\ wasser|spiele\ der\ welt|schnittgut|naturparadiese|momente\ der\ geschichte|viens\ jouer\ avec\ nous|traumhäuser|trauminseln|traumrouten|traumorte|traumseen|traumstrände|traumgärten|total\ phänomenal|puls\ reportage|schätze\ der|die\ pioniere\ amerikas|verrückt\ nach\ camping|jung\ \&\ hungrig|mein\ darm|meilensteine|mein\ körper|gut\ zu\ wissen|gernstl|erlebnisreisen|die\ entstehung\ der\ erde|down\ the\ road|das\ war\ dann\ mal\ weg|criminal\ planet|aufgedeckt|rätselhafte\ phänomene|zahlen\ schreiben\ geschichte|totally\ phenomenal|taylors\ welt\ der\ tiere|wissen\ macht\ ah|planet\ schule|scobel|österreichs\ bergdörfer|länder\-menschen\-abenteuer|die\ nordstory|afrika\ von\ oben|geo\ reportage|360°\ geo\ reportage|erlebnis\ erde|die\ ernährungs\-docs|die\ sieben\ grossten|die\ alpen|campus\ talks|der\ untergang\ antiker\ völker|der\ blaue\ planet|aus\ dem\ feuer\ geboren|verschwörungen|von\ wurzeln\ und\ stämmen|the\ true\ story\ of|im\ visier\ \-\ wahre\ verbrechen|handwerkskunst!|dinge\ erklärt|die\ nordreportage|die\ glorreichen\ 10|die\ grossen\ rätsel|die\ grossen\ mythen|die\ gesundmacher|das\ universum|berühmt\ und\ berüchtigt|ancient\ apocalypse|aktiv\ und\ gesund|alpha\-centauri|zu\ tisch|welt\ der\ tiere|wasserparadiese\ in\ europa|into\ the\ blue|traumorouten|traumziele|telekolleg|täterjagd|streetphilosophy|space\ night|schätze\ der\ welt|sagenhaft|quarks|planet\ e\.|plan\ b:|naturwunder|mythos|mysterien\ des\ altertums|mit\ offenen\ augen|mit\ dem\ zug|mit\ dem\ rad|medizin\ in\ fernen\ ländern|leschs\ kosmos|länder\ \-\ menschen\ \-\ abenteuer|terra\ x|stadt\ land\ kunst|cirque\ du\ soleil|da\ will\ ich\ hin|welt\-städte|die\ antwort\ auf\ fast\ alles|zora\ kocht''s\ einfach|das\ schaffst\ du\ nie|vertreibung\ \-\ odsun|dokureihe|doku\-reihe|dokuserie|doku\-serie|dokumentarreihe|terra|geo|planet|universum|natur|wildnis|ozean|traum|garten|abenteuer|expedition|wissen|welt\ der|erlebnis|schätze|nordstory|mythen|faszination|wunder|puls|kesslers|geschichte\ der|arktis|eisige\ welten)'
+
+  # Music formats, series names and composer names.
+  - id: "musik-keywords"
+    decision: "include"
+    mode: "any"
+    enabled: true
+    conditions:
+      - field: "title"
+        operator: "regex"
+        value: '(?:musik|konzert|livekonzert|opern|bigband|jazztage|gesangswettbewerb|musical|sinfonie|symphonie|philharmoni|liveübertragung|rockpalast|dirigiert|br\-klassik|in\ concert|last\ night\ of\ the\ proms|new\ pop\ festival|musik\ festival|crossroads|jazzline|schönsten\ hits\ der|aufzeichnung\ aus|back\ on\ stage|br\ retro\ back\ on\ stage|heimatsound\ concerts|oper|crossroads\ festival|jazz|orchester|orchestra|philharmon|bach|beethoven|monteverdi|mozart|schubert|chopin|brahms|haydn|schumann|liszt|debussy|ravel|tschaikowsky|händel|vivaldi|mendelssohn|wagner|mahler|bruckner|strawinsky|bartok|rachmaninow|scarlatti|telemann|purcell|grieg|goldberg|variationen)'
+      - field: "description"
+        operator: "regex"
+        value: '(?:musik|konzert|livekonzert|opern|bigband|jazztage|gesangswettbewerb|musical|sinfonie|symphonie|philharmoni|liveübertragung|rockpalast|dirigiert|br\-klassik|in\ concert|last\ night\ of\ the\ proms|new\ pop\ festival|musik\ festival|crossroads|jazzline|schönsten\ hits\ der|aufzeichnung\ aus|back\ on\ stage|br\ retro\ back\ on\ stage|heimatsound\ concerts|oper|crossroads\ festival|jazz|orchester|orchestra|philharmon|bach|beethoven|monteverdi|mozart|schubert|chopin|brahms|haydn|schumann|liszt|debussy|ravel|tschaikowsky|händel|vivaldi|mendelssohn|wagner|mahler|bruckner|strawinsky|bartok|rachmaninow|scarlatti|telemann|purcell|grieg|goldberg|variationen)'
+
+  # Crime keywords, independent of the description header.
+  - id: "krimi-keywords"
+    decision: "include"
+    mode: "any"
+    enabled: true
+    conditions:
+      - field: "title"
+        operator: "regex"
+        value: '(?:krimi|krimiserie|polizeiserie|mordkommission|kriminalfilm|crime|tatort|soko|polizeiruf\ 110|the\ rookie|inspector\ barnaby|heiter\ bis\ tödlich|die\ rosenheim\-cops|mord\ mit\ aussicht|der\ kommissar\ und\ die\ alpen|der\ dicke|sherlock|dan\ sommerdahl|die\ füchsin|harry\ wild|harter\ brocken|ein\ starkes\ team|death\ in\ paradise|murdoch\ mysteries|detektiv\ rockford|mord\ auf\ shetland|kommissar|der\ kommissar|kommissar\ wisting|kommissar\ bäckström|der\ letzte\ zeuge|nord\ bei\ nordwest|brokenwood|adam\ dalgliesh|signora\ volpe|morden\ im\ norden|hubert\ und\ staller|agatha\ christie|nordisch\ herb|rentnercops|wapo\ elbe|wapo\ duisburg|wapo\ berlin|wapo\ bodensee|watzmann\ ermittelt|mord\ im\ mittsommer|miss\ marple|fuchs\ und\ gans|maria\ wern|miss\ fishers|sister\ boniface\ mysteries|the\ bletchley\ circle|wataha|paris\ police\ 1900|zwischen\ den\ zeilen|tschugger|professor\ t|mord\ in\ bester\ gesellschaft|a\ good\ girl''s\ guide\ to\ murder|oxen|north\ shore|copstories|polizeiruf|mord|detektiv|ermittler|verbrechen|inspector|police)'
+      - field: "description"
+        operator: "regex"
+        value: '(?:krimi|krimiserie|polizeiserie|mordkommission|kriminalfilm|crime|tatort|soko|polizeiruf\ 110|the\ rookie|inspector\ barnaby|heiter\ bis\ tödlich|die\ rosenheim\-cops|mord\ mit\ aussicht|der\ kommissar\ und\ die\ alpen|der\ dicke|sherlock|dan\ sommerdahl|die\ füchsin|harry\ wild|harter\ brocken|ein\ starkes\ team|death\ in\ paradise|murdoch\ mysteries|detektiv\ rockford|mord\ auf\ shetland|kommissar|der\ kommissar|kommissar\ wisting|kommissar\ bäckström|der\ letzte\ zeuge|nord\ bei\ nordwest|brokenwood|adam\ dalgliesh|signora\ volpe|morden\ im\ norden|hubert\ und\ staller|agatha\ christie|nordisch\ herb|rentnercops|wapo\ elbe|wapo\ duisburg|wapo\ berlin|wapo\ bodensee|watzmann\ ermittelt|mord\ im\ mittsommer|miss\ marple|fuchs\ und\ gans|maria\ wern|miss\ fishers|sister\ boniface\ mysteries|the\ bletchley\ circle|wataha|paris\ police\ 1900|zwischen\ den\ zeilen|tschugger|professor\ t|mord\ in\ bester\ gesellschaft|a\ good\ girl''s\ guide\ to\ murder|oxen|north\ shore|copstories|polizeiruf|mord|detektiv|ermittler|verbrechen|inspector|police)'
+
+  # Film genres as the EPG Info line names them.
+  - id: "film-keywords"
+    decision: "include"
+    mode: "any"
+    enabled: true
+    conditions:
+      - field: "title"
+        operator: "regex"
+        value: '(?:spielfilm|fernsehfilm|liebesfilm|kinofilm|animationsfilm|zeichentrickfilm|abenteuerfilm|melodram|klassixs\ \-\ die\ grossen\ dramen\ in\ jungen\ kurzfilmen)'
+      - field: "subtitle"
+        operator: "regex"
+        value: '(?:spielfilm|fernsehfilm|liebesfilm|kinofilm|animationsfilm|zeichentrickfilm|abenteuerfilm|melodram|klassixs\ \-\ die\ grossen\ dramen\ in\ jungen\ kurzfilmen)'
+      - field: "description"
+        operator: "regex"
+        value: '(?:spielfilm|fernsehfilm|liebesfilm|kinofilm|animationsfilm|zeichentrickfilm|abenteuerfilm|melodram|klassixs\ \-\ die\ grossen\ dramen\ in\ jungen\ kurzfilmen)'
 
   - id: "keine-kinder-und-quiz"
     decision: "exclude"
