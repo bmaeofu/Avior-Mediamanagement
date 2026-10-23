@@ -73,7 +73,12 @@ def plan_movie_timers(
                 audio_window_seconds=quality_config.audio_start_window_seconds,
                 include_terms=include_terms,
             )
-    included: dict[str, list[EpgEvent]] = defaultdict(list)
+    # Grouped by (movie identity, recorded episode name). The movie identity
+    # stays the title so the Include list, exclusions and the registry keep
+    # working; the episode is what the file name carries, and it is the unit the
+    # per-movie cap has to count. Without it every episode of a series shared
+    # one cap and only two of fifteen were scheduled.
+    included: dict[tuple[str, str], list[EpgEvent]] = defaultdict(list)
     intents: list[TimerIntent] = []
     decisions: list[Decision] = list(events)
 
@@ -100,9 +105,9 @@ def plan_movie_timers(
         if not movie_key:
             intents.append(TimerIntent("", "", "unresolved", event, None, "missing movie identity"))
             continue
-        included[movie_key].append(event)
+        included[(movie_key, _episode_group_key(event, episode_patterns, name_excludes, subtitle_excludes))].append(event)
 
-    for movie_key, movie_events in included.items():
+    for (movie_key, group_key), movie_events in included.items():
         base_key, event_year = _split_movie_key(movie_key)
         # A series carries the episode name in its Info line, and the year there
         # is the production year, not part of the episode identity. Comparing it
@@ -220,6 +225,13 @@ def plan_movie_timers(
             and timer.timer_id not in matched_timer_ids
             and not timer.recording
         }
+        if group_key:
+            # A series episode owns its cap. Counting every timer of the series
+            # would let one episode consume the slots of all others; timers of
+            # other episodes belong to their own group, and a timer whose airing
+            # left the EPG is removed by the cleanup pass instead.
+            open_timers = list(matched_timers.values())
+            obsolete_managed_ids = set()
         slots = max(0, policy.max_open_timers_per_movie - len(open_timers) + len(obsolete_managed_ids))
         selected = _select_spread(candidates, slots, channel_names)
         selected_keys = {_event_key(event) for event in selected}
@@ -236,6 +248,33 @@ def plan_movie_timers(
                 intents.append(TimerIntent(_event_key(event), movie_key, "keep", event, matched_timer.timer_id, reason))
 
     return DesiredTimerSet(tuple(intents), tuple(decisions))
+
+
+def _episode_group_key(
+    event: EpgEvent,
+    patterns: Sequence[object],
+    name_excludes: Sequence[str],
+    subtitle_excludes: Sequence[str],
+) -> str:
+    """Episode identity inside one movie: the name the recording will carry.
+
+    A title with an episode marker already identifies the episode. Otherwise the
+    generated file name decides: it keeps the subtitle for a series
+    ("Küchen der Welt - Elsass Baeckeoffe") and drops it for a film, whose Info
+    line the exclusion lists remove. An empty key therefore means "the title is
+    the whole identity".
+    """
+    if episode_marker(event.title, patterns) is not None:
+        return ""
+    info_line, _year = event_info_line_and_year(event)
+    generated = build_avior_output_name(
+        event.title,
+        info_line or "",
+        name_excludes=name_excludes,
+        subtitle_excludes=subtitle_excludes,
+    )
+    generated_key = normalize_title(generated)
+    return "" if not generated_key or generated_key == normalize_title(event.title) else generated_key
 
 
 def _split_movie_key(value: str) -> tuple[str, int | None]:

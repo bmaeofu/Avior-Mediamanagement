@@ -756,3 +756,59 @@ def test_a_worse_airing_is_skipped_when_the_better_one_is_recorded() -> None:
     actions = sorted((intent.action, intent.reason) for intent in desired.intents)
     assert ("add", "existing movie is 1280x720 while the channel is 1080") in actions
     assert ("skip", "another airing of this movie is the better recording") in actions
+
+
+def test_a_series_without_a_marker_gets_one_cap_per_episode() -> None:
+    """The recorded name carries the episode, so the cap has to count it.
+
+    "Küchen der Welt" has no episode counter in the title; the episode lives in
+    the Info line and in the file name. Grouped by title alone, the cap of two
+    let two of fifteen episodes through and marked the rest as reached.
+    """
+    first = replace(epg_event(21), title="Küchen der Welt", subtitle="Elsass: Baeckeoffe")
+    second = replace(epg_event(22), title="Küchen der Welt", subtitle="Mumbai: Bombay Duck")
+    third = replace(epg_event(23), title="Küchen der Welt", subtitle="Taiwan: Cinavu")
+
+    desired = plan_movie_timers(
+        [decision(value) for value in (first, second, third)],
+        library(),
+        timers=(),
+        channels=(),
+        policy=policy(1),
+        quality=quality(),
+        now=NOW,
+        log_reader=reader(),
+    )
+
+    actions = [intent.action for intent in desired.intents]
+    assert actions.count("add") == 3, actions
+    assert "max_open_timers_per_movie reached" not in [
+        intent.reason for intent in desired.intents
+    ]
+
+
+def test_a_film_keeps_one_cap_across_its_airings() -> None:
+    """The Info line is removed from the name, so the title stays the unit.
+
+    Both airings state a different Info line for the same release year; with
+    sub_exclude the generated name collapses to the title for both, exactly as
+    avior-go writes it. A different year stays a different movie, as before.
+    """
+    first = replace(epg_event(21), subtitle="Spielfilm Deutschland 2024")
+    second = replace(epg_event(22), subtitle="Spielfilm Österreich 2024")
+
+    desired = plan_movie_timers(
+        [decision(first), decision(second)],
+        library(),
+        timers=(),
+        channels=(),
+        policy=policy(1),
+        quality=quality(),
+        now=NOW,
+        subtitle_excludes=("Spielfilm",),
+        log_reader=reader(),
+    )
+
+    actions = [intent.action for intent in desired.intents]
+    assert actions.count("add") == 1
+    assert actions.count("skip") == 1
