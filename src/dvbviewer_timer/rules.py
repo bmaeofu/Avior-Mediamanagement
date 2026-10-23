@@ -170,6 +170,38 @@ def episode_marker(title: str, patterns: Sequence[EpisodePattern]) -> str | None
     return None
 
 
+def _marker_match(title: str, patterns: Sequence[EpisodePattern]):
+    for entry in patterns:
+        match = re.search(entry.pattern, title, flags=re.IGNORECASE)
+        if match is not None:
+            return match
+    return None
+
+
+def series_key(title: str, patterns: Sequence[EpisodePattern]) -> str:
+    """Series identity of a title, ignoring the episode marker.
+
+    "Morden im Norden (118)" -> "mordenimnorden". A title without a marker is its
+    own key, so excluding it affects exactly that one recording.
+    """
+    match = _marker_match(title, patterns)
+    if match is not None:
+        key = normalize_title(title[: match.start()])
+        if key:
+            return key
+    return normalize_title(title)
+
+
+def series_label(title: str, patterns: Sequence[EpisodePattern]) -> str:
+    """The series name as it should be shown in the exclusion list."""
+    match = _marker_match(title, patterns)
+    if match is not None:
+        label = title[: match.start()].strip(" -:")
+        if label:
+            return label
+    return title.strip()
+
+
 async def classify_event(
     event: EpgEvent,
     rules: Sequence[FilmRuleConfig],

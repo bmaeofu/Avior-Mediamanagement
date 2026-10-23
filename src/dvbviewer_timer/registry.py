@@ -66,6 +66,11 @@ class TimerRegistry:
                     status TEXT NOT NULL,
                     updated_at TEXT NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS series_exclusions (
+                    exclusion_key TEXT PRIMARY KEY,
+                    label TEXT NOT NULL,
+                    created_at TEXT NOT NULL
+                );
                 CREATE TABLE IF NOT EXISTS timer_operations (
                     operation_id TEXT PRIMARY KEY,
                     event_key TEXT NOT NULL,
@@ -160,6 +165,32 @@ class TimerRegistry:
             if isinstance(payload, dict):
                 payloads[key] = payload
         return payloads
+
+    def add_series_exclusion(self, exclusion_key: str, label: str) -> None:
+        """Remember that a series must never be recorded, whatever a rule says."""
+        with self._connect() as connection:
+            connection.execute(
+                "INSERT INTO series_exclusions(exclusion_key, label, created_at) VALUES (?, ?, ?) "
+                "ON CONFLICT(exclusion_key) DO UPDATE SET label = excluded.label",
+                (exclusion_key, label, datetime.now(timezone.utc).isoformat()),
+            )
+
+    def remove_series_exclusion(self, exclusion_key: str) -> bool:
+        with self._connect() as connection:
+            cursor = connection.execute(
+                "DELETE FROM series_exclusions WHERE exclusion_key = ?", (exclusion_key,)
+            )
+            return cursor.rowcount > 0
+
+    def load_series_exclusions(self) -> list[tuple[str, str]]:
+        with self._connect() as connection:
+            rows = connection.execute(
+                "SELECT exclusion_key, label FROM series_exclusions ORDER BY label"
+            ).fetchall()
+        return [(row["exclusion_key"], row["label"]) for row in rows]
+
+    def series_exclusion_keys(self) -> set[str]:
+        return {key for key, _label in self.load_series_exclusions()}
 
     def load_pending_operations(self) -> list[TimerOperation]:
         with self._connect() as connection:

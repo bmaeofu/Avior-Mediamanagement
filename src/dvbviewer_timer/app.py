@@ -5,6 +5,7 @@ import os
 import re
 import tempfile
 import traceback
+from dataclasses import replace
 import time
 import bisect
 from contextlib import asynccontextmanager
@@ -24,7 +25,7 @@ from pydantic import BaseModel
 from .avior import AviorMongoError, AviorMongoRepository
 
 from .config import AppConfig, ConfigError, load_config
-from .domain import Channel, EpgEvent, TimerOptions, TimerRecord
+from .domain import Channel, Decision, EpgEvent, TimerOptions, TimerRecord
 from .log_metadata import LogFacts
 from .dvbms import DvbmsClient, DvbmsError
 from .epg_store import EpgStore
@@ -32,7 +33,13 @@ from .library import LibraryIndex, MovieFile, log_facts, normalize_title, scan_l
 from .planner import DesiredTimerSet, plan_movie_timers
 from .reconcile import ReconcileReport, commit_intents, reconcile_timers
 from .registry import ManagedTimer, TimerRegistry, timer_signature
-from .rules import Classifier, OpenAICompatibleClassifier, classify_event
+from .rules import (
+    Classifier,
+    OpenAICompatibleClassifier,
+    classify_event,
+    series_key,
+    series_label,
+)
 
 
 LibraryScanner = Callable[..., LibraryIndex]
@@ -43,6 +50,10 @@ class ConfigUpdate(BaseModel):
     yaml: str
 
 
+class ExclusionRequest(BaseModel):
+    timer_id: str
+
+
 @dataclass(frozen=True)
 class TimerLookup:
     """Titles pre-indexed for movie_key_for_timer."""
@@ -51,6 +62,29 @@ class TimerLookup:
     by_pdc: dict[tuple[str, str], str]
     by_title: dict[tuple[str, str], list[tuple[str, "EpgEvent"]]]
     keys_by_channel: dict[str, list[str]]
+
+
+def _apply_series_exclusion(
+    decision: Decision,
+    excluded: set[str],
+    patterns: Sequence[object],
+) -> Decision:
+    """Override a rule decision when the operator excluded that series.
+
+    The exclusion is applied after the rules, so no rule can bring the series
+    back. It only downgrades an include; everything else keeps its reason.
+    """
+    if decision.action != "include":
+        return decision
+    if series_key(decision.event.title, patterns) not in excluded:
+        return decision
+    return replace(
+        decision,
+        action="exclude",
+        reason="series excluded by operator",
+        confidence=None,
+        origin="operator",
+    )
 
 
 class TimerApplication:
@@ -312,6 +346,13 @@ class TimerApplication:
                             config.series.episode_patterns,
                         )
                     )
+                excluded_series = self.registry.series_exclusion_keys()
+                if excluded_series:
+                    patterns = config.series.episode_patterns
+                    decisions = [
+                        _apply_series_exclusion(decision, excluded_series, patterns)
+                        for decision in decisions
+                    ]
                 timings["classify"] = time.perf_counter() - started
                 self.last_decisions = decisions
 
@@ -379,7 +420,10 @@ class TimerApplication:
                     after_process=config.timer.after_process,
                 )
                 intent_count = len(commit_intents(desired))
-                if intent_count:
+                # Cleanup still has work when nothing is added or kept: an
+                # excluded series leaves a managed timer that must be removed.
+                has_managed = bool(self.registry.load_managed_timers())
+                if intent_count or has_managed:
                     self._phase("commit", f"{intent_count} intents")
                     started = time.perf_counter()
                     self.last_report = await reconcile_timers(
@@ -657,6 +701,55 @@ def create_app(
                 timer_view(timer) for timer in timers if timer.timer_id not in managed_ids
             ],
         }
+
+    @app.get("/api/exclusions")
+    async def get_exclusions():
+        return [
+            {"key": key, "label": label}
+            for key, label in service.registry.load_series_exclusions()
+        ]
+
+    @app.post("/api/exclusions")
+    async def post_exclusion(request: ExclusionRequest):
+        """Exclude the series behind one timer and drop that timer.
+
+        The exclusion is stored before the cycle runs, so the same cycle no
+        longer plans the series and the cleanup pass removes the managed timer
+        through the normal journaled path.
+        """
+        try:
+            timers = await service.client.get_timers()
+        except DvbmsError as exc:
+            raise HTTPException(status_code=502, detail=str(exc)) from exc
+        timer = next(
+            (item for item in timers if item.timer_id == request.timer_id), None
+        )
+        if timer is None:
+            raise HTTPException(
+                status_code=404, detail=f"unknown timer: {request.timer_id}"
+            )
+        patterns = service.config.series.episode_patterns
+        key = series_key(timer.title, patterns)
+        if not key:
+            raise HTTPException(
+                status_code=422, detail="timer title has no usable series identity"
+            )
+        managed = timer.timer_id in service.registry.managed_timer_ids_for(timers)
+        label = series_label(timer.title, patterns)
+        service.registry.add_series_exclusion(key, label)
+        status = await service.reconcile_once()
+        return {
+            "key": key,
+            "label": label,
+            "timer_was_managed": managed,
+            "status": status,
+        }
+
+    @app.delete("/api/exclusions/{key}")
+    async def delete_exclusion(key: str):
+        if not service.registry.remove_series_exclusion(key):
+            raise HTTPException(status_code=404, detail=f"unknown exclusion: {key}")
+        return {"removed": key}
 
     @app.get("/api/history")
     async def get_history():

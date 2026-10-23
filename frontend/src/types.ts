@@ -92,3 +92,8 @@ export interface HistoryEntry {
   error: string | null;
   updated_at: string;
 }
+
+export interface ExcludedSeries {
+  key: string;
+  label: string;
+}

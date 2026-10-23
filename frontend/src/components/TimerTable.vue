@@ -6,6 +6,8 @@ const props = withDefaults(defineProps<{ items: TimerRecord[]; timezone?: string
   timezone: "Europe/Berlin",
 });
 
+const emit = defineEmits<{ exclude: [timer: TimerRecord] }>();
+
 function formatDate(value: string): string {
   return formatServiceTime(value, props.timezone);
 }
@@ -34,6 +36,7 @@ function slotNote(timer: TimerRecord): string {
           <th>Channel and slot</th>
           <th>Programmed because</th>
           <th>State</th>
+          <th></th>
         </tr>
       </thead>
       <tbody>
@@ -56,6 +59,9 @@ function slotNote(timer: TimerRecord): string {
             <v-chip size="small" :color="timer.recording ? 'warning' : timer.open ? 'success' : 'secondary'" variant="tonal">
               {{ timer.recording ? "Recording" : timer.open ? "Scheduled" : "Completed" }}
             </v-chip>
+          </td>
+          <td>
+            <v-btn size="small" variant="text" @click="emit('exclude', timer)">Exclude</v-btn>
           </td>
         </tr>
       </tbody>

@@ -560,3 +560,84 @@ def test_a_managed_timer_without_journal_slot_derives_the_unpadded_time(tmp_path
     assert entry["epg_start"] == dvbms.event.start.isoformat()
     assert entry["epg_stop"] == dvbms.event.stop.isoformat()
     assert entry["reason"] == "reason not recorded for this timer"
+
+
+def test_excluding_a_timer_deletes_it_and_blocks_every_rule(tmp_path: Path) -> None:
+    """An operator exclusion outranks the rules and removes the managed timer.
+
+    The exclusion is stored before the cycle runs, so the same cycle stops
+    planning the series and the cleanup pass deletes the timer it created.
+    """
+    config_path = tmp_path / "config.yaml"
+    write_config(config_path)
+    dvbms = FakeDvbms()
+    dvbms.event = replace(dvbms.event, title="Morden im Norden (118)", subtitle="Spielfilm Deutschland 2024")
+    app = create_app(
+        config_path,
+        tmp_path / "state",
+        client=dvbms,
+        library_scanner=empty_library,
+        start_scheduler=False,
+    )
+
+    async def run():
+        async with app.router.lifespan_context(app):
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app), base_url="http://test"
+            ) as web:
+                first = await web.post("/api/reconcile")
+                timers = await web.get("/api/timers")
+                timer_id = timers.json()["managed"][0]["timer_id"]
+                excluded = await web.post("/api/exclusions", json={"timer_id": timer_id})
+                listing = await web.get("/api/exclusions")
+                after = await web.get("/api/timers")
+                again = await web.post("/api/reconcile")
+        return first, excluded, listing, after, again
+
+    first, excluded, listing, after, again = asyncio.run(run())
+
+    assert first.json()["timers_added"] == 1
+    assert excluded.status_code == 200
+    assert excluded.json()["key"] == "mordenimnorden"
+    assert excluded.json()["label"] == "Morden im Norden"
+    assert excluded.json()["timer_was_managed"] is True
+
+    assert listing.json() == [{"key": "mordenimnorden", "label": "Morden im Norden"}]
+    assert after.json()["managed"] == []
+    assert after.json()["external"] == []
+    assert again.json()["timers_added"] == 0
+
+
+def test_an_excluded_series_stays_out_after_removing_the_exclusion_entry(tmp_path: Path) -> None:
+    """Removing the entry re-allows the series; nothing is deleted implicitly."""
+    config_path = tmp_path / "config.yaml"
+    write_config(config_path)
+    dvbms = FakeDvbms()
+    dvbms.event = replace(
+        dvbms.event, title="Morden im Norden (118)", subtitle="Spielfilm Deutschland 2024"
+    )
+    app = create_app(
+        config_path,
+        tmp_path / "state",
+        client=dvbms,
+        library_scanner=empty_library,
+        start_scheduler=False,
+    )
+    service = app.state.timer_service
+    service.registry.add_series_exclusion("mordenimnorden", "Morden im Norden")
+
+    async def run():
+        async with app.router.lifespan_context(app):
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app), base_url="http://test"
+            ) as web:
+                blocked = await web.post("/api/reconcile")
+                removed = await web.delete("/api/exclusions/mordenimnorden")
+                allowed = await web.post("/api/reconcile")
+        return blocked, removed, allowed
+
+    blocked, removed, allowed = asyncio.run(run())
+
+    assert blocked.json()["timers_added"] == 0
+    assert removed.status_code == 200
+    assert allowed.json()["timers_added"] == 1

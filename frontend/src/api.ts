@@ -2,6 +2,7 @@ import type { AppConfig } from "./config";
 import type {
   ChannelAvailability,
   DecisionResult,
+  ExcludedSeries,
   HistoryEntry,
   StatusResponse,
   TimerResponse,
@@ -70,4 +71,26 @@ export function saveConfig(yaml: string): Promise<StatusResponse> {
 
 export function reconcileNow(): Promise<StatusResponse> {
   return request("/api/reconcile", { method: "POST" });
+}
+
+export function getExclusions(): Promise<ExcludedSeries[]> {
+  return request("/api/exclusions");
+}
+
+export interface ExclusionResult {
+  key: string;
+  label: string;
+  timer_was_managed: boolean;
+}
+
+export function excludeTimer(timerId: string): Promise<ExclusionResult> {
+  return request("/api/exclusions", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ timer_id: timerId }),
+  });
+}
+
+export function removeExclusion(key: string): Promise<{ removed: string }> {
+  return request(`/api/exclusions/${encodeURIComponent(key)}`, { method: "DELETE" });
 }

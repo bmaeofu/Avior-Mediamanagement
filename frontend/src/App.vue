@@ -1,19 +1,23 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import {
+  excludeTimer,
   getChannels,
   getConfig,
   getDecisions,
+  getExclusions,
   getHistory,
   getStatus,
   getTimers,
   reconcileNow,
+  removeExclusion,
   saveConfig,
 } from "./api";
 import { dumpConfig, parseConfigYaml, sanitizePublicConfig, type AppConfig, type FilmRule } from "./config";
 import type {
   ChannelAvailability,
   DecisionResult,
+  ExcludedSeries,
   HistoryEntry,
   StatusResponse,
   TimerResponse,
@@ -77,7 +81,10 @@ const timerGroups = computed(() => groupOpenTimersByMovie(
 // Both lists are long on a live install, so only one is rendered at a time and
 // the rows are paged instead of put in the DOM all at once.
 const TIMER_PAGE_SIZE = 50;
-const timerList = ref<"managed" | "external" | "caps">("managed");
+const timerList = ref<"managed" | "external" | "caps" | "excluded">("managed");
+const exclusions = ref<ExcludedSeries[]>([]);
+const exclusionNotice = ref("");
+const exclusionError = ref("");
 const timerPage = ref(0);
 // The overview is for timers that are still ahead or running; completed ones
 // would only make the lists longer.
@@ -89,7 +96,8 @@ const selectedTimers = computed(() =>
 const timerListTitle = computed(() => {
   if (timerList.value === "managed") return "Application owned";
   if (timerList.value === "external") return "Read only";
-  return "Per-movie cap and date coverage";
+  if (timerList.value === "caps") return "Per-movie cap and date coverage";
+  return "Excluded series";
 });
 const timerPageCount = computed(() =>
   Math.max(1, Math.ceil(selectedTimers.value.length / TIMER_PAGE_SIZE)),
@@ -206,9 +214,36 @@ async function refreshAll(): Promise<void> {
       loadResource("decisions", getDecisions, (value) => { decisions.value = value; }),
       loadResource("timers", getTimers, (value) => { timers.value = value; }),
       loadResource("history", getHistory, (value) => { history.value = value; }),
+      loadResource("exclusions", getExclusions, (value) => { exclusions.value = value; }),
     ]);
   } finally {
     refreshing.value = false;
+  }
+}
+
+async function onExcludeTimer(timer: { timer_id: string }) {
+  exclusionError.value = "";
+  exclusionNotice.value = "";
+  try {
+    const result = await excludeTimer(timer.timer_id);
+    await refreshAll();
+    exclusionNotice.value = result.timer_was_managed
+      ? `"${result.label}" is excluded and its managed timer was removed.`
+      : `"${result.label}" is excluded. The manual timer stays, because this service never deletes timers it does not own.`;
+  } catch (error) {
+    exclusionError.value = errorMessage(error);
+  }
+}
+
+async function onRemoveExclusion(key: string) {
+  exclusionError.value = "";
+  exclusionNotice.value = "";
+  try {
+    await removeExclusion(key);
+    await refreshAll();
+    exclusionNotice.value = `Exclusion "${key}" removed. The series may be scheduled again.`;
+  } catch (error) {
+    exclusionError.value = errorMessage(error);
   }
 }
 
@@ -661,11 +696,34 @@ onBeforeUnmount(() => {
                   <v-btn value="managed">Managed · {{ openManaged.length }}</v-btn>
                   <v-btn value="external">External · {{ openExternal.length }}</v-btn>
                   <v-btn value="caps">Caps · {{ timerGroups.length }}</v-btn>
+                  <v-btn value="excluded">Excluded · {{ exclusions.length }}</v-btn>
                 </v-btn-toggle>
               </div>
 
-              <template v-if="timerList !== 'caps'">
-                <TimerTable :items="timerPageRows" :timezone="config?.timer.timezone ?? 'Europe/Berlin'" />
+              <v-alert v-if="exclusionError" type="error" variant="tonal" density="compact" class="run-error">{{ exclusionError }}</v-alert>
+              <v-alert v-if="exclusionNotice" type="info" variant="tonal" density="compact" class="run-error">{{ exclusionNotice }}</v-alert>
+
+              <template v-if="timerList === 'excluded'">
+                <p class="muted small-note">Excluded series are never scheduled, whichever rule would match. A deleted exclusion makes the series eligible again on the next cycle.</p>
+                <div v-if="!exclusions.length" class="empty-state">No series excluded.</div>
+                <div v-else class="table-scroll">
+                  <table class="data-table">
+                    <thead><tr><th>Series</th><th>Identity</th><th></th></tr></thead>
+                    <tbody>
+                      <tr v-for="entry in exclusions" :key="entry.key">
+                        <td><strong>{{ entry.label }}</strong></td>
+                        <td class="muted small-note">{{ entry.key }}</td>
+                        <td>
+                          <v-btn size="small" variant="text" prepend-icon="mdi-close" @click="onRemoveExclusion(entry.key)">Remove</v-btn>
+                        </td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+              </template>
+
+              <template v-else-if="timerList !== 'caps'">
+                <TimerTable :items="timerPageRows" :timezone="config?.timer.timezone ?? 'Europe/Berlin'" @exclude="onExcludeTimer" />
                 <div v-if="selectedTimers.length > TIMER_PAGE_SIZE" class="table-pager">
                   <span class="muted small-note">{{ timerPageLabel }}</span>
                   <div class="pager-buttons">
