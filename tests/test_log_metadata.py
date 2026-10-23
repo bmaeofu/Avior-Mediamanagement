@@ -206,3 +206,15 @@ def test_a_log_without_any_audio_line_stays_unknown() -> None:
     parsed = facts(log)
 
     assert parsed.multichannel is None
+
+
+def test_mpeg_audio_without_a_layout_counts_as_stereo() -> None:
+    """Logs write "MPEG Audio" as well; it is the same two-channel format."""
+    log = TVHEADEND_LOG.replace(
+        "PID 5316: AC3 Audio Stereo, 48 khz, 384 kbps",
+        "PID 5316: MPEG Audio, 48 khz, 192 kbps",
+    )
+
+    parsed = facts(log)
+
+    assert parsed.multichannel is False

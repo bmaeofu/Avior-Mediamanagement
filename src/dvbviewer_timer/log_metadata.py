@@ -200,15 +200,15 @@ _PLAIN_TIME_RE = re.compile(r"^\s*(\d+):(\d+):(\d+)\b")
 
 # A line only counts when it names an audio format; channel and programme
 # headers mention "AC3" without describing the recording.
-_AUDIO_FORMAT = re.compile(r"\b(e-?ac3|ac3|aac|mp2|mp3|dts|pcm)\b", re.IGNORECASE)
+_AUDIO_FORMAT = re.compile(r"\b(e-?ac3|ac3|aac|mp2|mp3|mpeg|dts|pcm)\b", re.IGNORECASE)
 _EXPLICIT_SURROUND = re.compile(r"\b(?:[5-9]\.[01]|atmos)\b", re.IGNORECASE)
 _EXPLICIT_STEREO = re.compile(r"\b(?:[12]\.[01]|stereo)\b", re.IGNORECASE)
 _CHANNEL_PAIR = re.compile(
     r"\b(?:e-?ac3|ac3|aac|dts)(?:\s+audio)?\s+(\d)\s*/\s*(\d)\b",
     re.IGNORECASE,
 )
-# DVB defines these as two-channel formats.
-_ALWAYS_STEREO = frozenset({"mp2", "mp3"})
+# DVB defines these as two-channel formats. "MPEG Audio" is MP2 written out.
+_ALWAYS_STEREO = frozenset({"mp2", "mp3", "mpeg"})
 
 
 def _elapsed_seconds_from_line(line: str, plain_start_seconds: int | None) -> int | None:
