@@ -135,3 +135,22 @@ export interface PurgeResult {
 export function purgeUnreportedTimers(): Promise<PurgeResult> {
   return request("/api/timers/purge-unreported", { method: "POST" });
 }
+
+export interface RedundantExternal {
+  count: number;
+  examples: {
+    timer_id: string;
+    title: string;
+    channel_id: string;
+    start: string;
+    reason: string;
+  }[];
+}
+
+export function getRedundantExternal(): Promise<RedundantExternal> {
+  return request("/api/timers/redundant-external");
+}
+
+export function deleteRedundantExternal(): Promise<{ candidates: number; deleted: number; failed: string[] }> {
+  return request("/api/timers/delete-redundant-external", { method: "POST" });
+}

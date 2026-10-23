@@ -53,7 +53,7 @@ from .log_metadata import LogFacts
 from .dvbms import DvbmsClient, DvbmsError
 from .epg_store import EpgStore
 from .library import LibraryIndex, MovieFile, log_facts, normalize_title, scan_library
-from .planner import DesiredTimerSet, plan_movie_timers
+from .planner import DesiredTimerSet, _existing_copies_status, plan_movie_timers
 from .reconcile import (
     ReconcileReport,
     _delete_owned_timer,
@@ -106,6 +106,8 @@ class TimerLookup:
     by_identity: dict[tuple[str, str], str]
     by_pdc: dict[tuple[str, str], str]
     by_title: dict[tuple[str, str], list[tuple[str, "EpgEvent"]]]
+    event_by_identity: dict[tuple[str, str], "EpgEvent"]
+    event_by_pdc: dict[tuple[str, str], "EpgEvent"]
     owners_by_guid: dict[str, list["ManagedTimer"]]
     owners_by_id: dict[str, list["ManagedTimer"]]
     owners_by_signature: dict[str, list["ManagedTimer"]]
@@ -368,6 +370,10 @@ class TimerApplication:
         self.last_scan_errors: tuple[str, ...] = ()
         self.last_scanned_roots: tuple[str, ...] = ()
         self.last_root_counts: dict[str, int] = {}
+        # The last scanned library and the exclusion lists that shaped it, kept
+        # so the overview can judge foreign timers without a Mongo round trip.
+        self.last_library: LibraryIndex | None = None
+        self._filename_exclusions: tuple[tuple[str, ...], tuple[str, ...]] = ((), ())
         self.last_library_count: int = 0
         self.last_library_scanned_at: datetime | None = None
         # Wall-clock seconds per reconciliation stage, so a slow run points at the
@@ -498,6 +504,7 @@ class TimerApplication:
                 raise AviorMongoError("Avior MongoDB repository is unavailable")
             try:
                 name_excludes, subtitle_excludes = self.avior_db.get_filename_exclusions()
+                self._filename_exclusions = (tuple(name_excludes), tuple(subtitle_excludes))
                 log_includes = self.avior_db.get_log_includes()
             except AviorMongoError:
                 self.avior_go_status = "error"
@@ -575,6 +582,7 @@ class TimerApplication:
             self.last_root_counts = {
                 Path(root).as_posix(): count for root, count in library.root_counts.items()
             }
+            self.last_library = library
             self.last_library_count = len(library.movies)
             self.last_library_scanned_at = library.scanned_at
             if library.scan_errors:
@@ -859,6 +867,10 @@ class TimerApplication:
             server["authenticated"] = bool(self.config.server.username and self.config.server.password)
         return data
 
+    def filename_exclusions(self) -> tuple[tuple[str, ...], tuple[str, ...]]:
+        """Name and Info-line exclusions the last cycle used."""
+        return self._filename_exclusions
+
     def _load_run_state(self) -> None:
         try:
             raw = json.loads(self.run_state_path.read_text(encoding="utf-8"))
@@ -948,6 +960,60 @@ class TimerApplication:
         """Drop the cached list after anything changed it."""
         self._timer_cache = None
 
+    def event_for_timer(
+        self, timer: TimerRecord, lookup: "TimerLookup"
+    ) -> EpgEvent | None:
+        """The EPG airing a live timer belongs to, if the snapshot still has it."""
+        for table, value in ((lookup.event_by_identity, timer.event_id), (lookup.event_by_pdc, timer.pdc)):
+            if value:
+                found = table.get((timer.channel_id, value))
+                if found is not None:
+                    return found
+        title_key = normalize_title(timer.title)
+        if not title_key:
+            return None
+        for end in range(1, len(title_key) + 1):
+            for _movie_key, event in lookup.by_title.get((timer.channel_id, title_key[:end]), ()):
+                if abs((event.start - timer.start).total_seconds()) <= 3 * 60 * 60:
+                    return event
+        return None
+
+    def redundant_external_timers(
+        self,
+        timers: Sequence[TimerRecord],
+        library: LibraryIndex,
+        managed_ids: set[str],
+        lookup: "TimerLookup",
+        name_excludes: Sequence[str],
+        subtitle_excludes: Sequence[str],
+    ) -> list[tuple[TimerRecord, str]]:
+        """Foreign timers whose recording already exists in acceptable quality.
+
+        Nothing here is deleted: the caller decides. A timer counts only when
+        the snapshot still carries its airing, the library holds that recording
+        and the copy passes the same quality policy the planner applies.
+        """
+        resolutions = {
+            channel.channel_id: channel.resolution for channel in self.config.channels
+        }
+        redundant: list[tuple[TimerRecord, str]] = []
+        for timer in timers:
+            if timer.timer_id in managed_ids or timer.recording:
+                continue
+            event = self.event_for_timer(timer, lookup)
+            if event is None:
+                continue
+            name = _generated_file_name(event, name_excludes, subtitle_excludes)
+            movies = library.by_name_key.get(normalize_title(name), ())
+            if not movies:
+                continue
+            _force, accepted, reason, _best, _keys = _existing_copies_status(
+                movies, [event], resolutions, self.log_reader
+            )
+            if accepted:
+                redundant.append((timer, reason))
+        return redundant
+
     def build_timer_lookup(self, owners: Sequence[ManagedTimer] = ()) -> "TimerLookup":
         """Precompute what movie_key_for_timer needs, once per request.
 
@@ -960,6 +1026,8 @@ class TimerApplication:
         """
         by_identity: dict[tuple[str, str], str] = {}
         by_pdc: dict[tuple[str, str], str] = {}
+        event_by_identity: dict[tuple[str, str], EpgEvent] = {}
+        event_by_pdc: dict[tuple[str, str], EpgEvent] = {}
         # (channel, title_key) -> events with that exact normalised title.
         by_title: dict[tuple[str, str], list[tuple[str, "EpgEvent"]]] = {}
         for decision in self.last_decisions:
@@ -973,8 +1041,10 @@ class TimerApplication:
                 continue
             if event.event_id:
                 by_identity[(event.channel_id, event.event_id)] = movie_key
+                event_by_identity[(event.channel_id, event.event_id)] = event
             if event.pdc:
                 by_pdc[(event.channel_id, event.pdc)] = movie_key
+                event_by_pdc[(event.channel_id, event.pdc)] = event
             title_key = normalize_title(event.title)
             if title_key:
                 by_title.setdefault((event.channel_id, title_key), []).append((movie_key, event))
@@ -991,6 +1061,8 @@ class TimerApplication:
             by_identity,
             by_pdc,
             by_title,
+            event_by_identity,
+            event_by_pdc,
             owners_by_guid,
             owners_by_id,
             owners_by_signature,
@@ -1311,6 +1383,66 @@ def create_app(
         if not service.registry.remove_series_exclusion(key):
             raise HTTPException(status_code=404, detail=f"unknown exclusion: {key}")
         return {"removed": key}
+
+    @app.get("/api/timers/redundant-external")
+    async def get_redundant_external():
+        """Foreign timers that would record something already in the library."""
+        library = service.last_library
+        if library is None:
+            raise HTTPException(status_code=409, detail="no library scan yet")
+        name_excludes, subtitle_excludes = service.filename_exclusions()
+        try:
+            timers = await service.cached_timers()
+        except DvbmsError as exc:
+            raise HTTPException(status_code=502, detail=str(exc)) from exc
+        owners = service.registry.load_managed_timers()
+        managed_ids = service.registry.managed_timer_ids_for(timers)
+        lookup = service.build_timer_lookup(owners)
+        redundant = service.redundant_external_timers(
+            timers, library, managed_ids, lookup, name_excludes, subtitle_excludes
+        )
+        return {
+            "count": len(redundant),
+            "examples": [
+                {
+                    "timer_id": timer.timer_id,
+                    "title": timer.title,
+                    "channel_id": timer.channel_id,
+                    "start": timer.start.isoformat(),
+                    "reason": reason,
+                }
+                for timer, reason in redundant[:20]
+            ],
+        }
+
+    @app.post("/api/timers/delete-redundant-external")
+    async def delete_redundant_external():
+        """Remove the foreign timers the overview lists as redundant."""
+        library = service.last_library
+        if library is None:
+            raise HTTPException(status_code=409, detail="no library scan yet")
+        name_excludes, subtitle_excludes = service.filename_exclusions()
+        try:
+            timers = await service.cached_timers()
+        except DvbmsError as exc:
+            raise HTTPException(status_code=502, detail=str(exc)) from exc
+        owners = service.registry.load_managed_timers()
+        managed_ids = service.registry.managed_timer_ids_for(timers)
+        lookup = service.build_timer_lookup(owners)
+        redundant = service.redundant_external_timers(
+            timers, library, managed_ids, lookup, name_excludes, subtitle_excludes
+        )
+        deleted = 0
+        failed: list[str] = []
+        for timer, _reason in redundant:
+            try:
+                await service.client.delete_timer(timer.timer_id)
+            except Exception as exc:  # noqa: BLE001 - report, keep going
+                failed.append(f"{timer.title}: {exc}")
+                continue
+            deleted += 1
+        service.forget_timers()
+        return {"candidates": len(redundant), "deleted": deleted, "failed": failed[:10]}
 
     @app.post("/api/timers/purge-unreported")
     async def purge_unreported():

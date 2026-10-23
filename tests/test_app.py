@@ -1593,3 +1593,82 @@ def test_the_decision_carries_the_name_avior_go_writes(tmp_path: Path) -> None:
     # Without an Avior connection there are no exclusion lists, so the Info line
     # stays part of the name.
     assert payload[0]["file_name"] == "Alles gelogen - Spielfilm Deutschland 2024"
+
+
+def test_a_foreign_timer_is_reported_when_the_recording_is_good(tmp_path: Path) -> None:
+    """Capacity is the reason: a foreign timer for a recorded film is waste.
+
+    Nothing is deleted by the check itself; the endpoint reports the timer and
+    its reason.
+    """
+    config_path = tmp_path / "config.yaml"
+    write_config(config_path)
+    dvbms = FakeDvbms()
+    recorded = MovieFile(
+        path=Path("/media/tv/FilmeHD/Alles gelogen.mkv"),
+        canonical_key="allesgelogen",
+        aliases=(),
+        year=2024,
+        log_status="current",
+        metadata=None,
+        duration_seconds=5280.0,
+        width=1920,
+        height=1080,
+        audio_codecs=("ac3",),
+        audio_channels=(6,),
+        info_line="Spielfilm Deutschland 2024",
+    )
+    library = LibraryIndex(
+        movies=(recorded,),
+        by_canonical_key={"allesgelogen": (recorded,)},
+        scan_errors=(),
+        by_name_key={"allesgelogen": (recorded,)},
+    )
+    good_log = LogFacts(
+        current_format=True,
+        complete=True,
+        errors=0,
+        width=1920,
+        height=1080,
+        duration_seconds=5280,
+        multichannel=True,
+        include_hits=(),
+    )
+    foreign = TimerRecord(
+        timer_id="77",
+        guid="{foreign}",
+        channel_id=dvbms.event.channel_id,
+        event_id=dvbms.event.event_id,
+        pdc=dvbms.event.pdc,
+        start=dvbms.event.start,
+        stop=dvbms.event.stop,
+        title=dvbms.event.title,
+        source="Search:Alles",
+        recording=False,
+    )
+    dvbms.timers = [foreign]
+
+    app = create_app(
+        config_path,
+        tmp_path / "state",
+        client=dvbms,
+        # The Info line is what avior-go strips from a film name.
+        avior_db=FakeAviorDb(subtitle_excludes=("Spielfilm",)),
+        library_scanner=lambda roots, cache=None, **_kwargs: library,
+        log_reader=lambda movie: good_log,
+        start_scheduler=False,
+    )
+
+    async def run():
+        async with app.router.lifespan_context(app):
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as web:
+                cycle = await web.post("/api/reconcile")
+                status = await web.get("/api/status")
+                return await web.get("/api/timers/redundant-external"), cycle, status
+
+    response, cycle, status = asyncio.run(run())
+    payload = response.json()
+
+    assert response.status_code == 200, (payload, cycle.json(), status.json().get("last_error"))
+    assert payload["count"] >= 1
+    assert payload["examples"][0]["timer_id"] == "77"

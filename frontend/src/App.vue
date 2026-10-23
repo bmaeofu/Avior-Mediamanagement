@@ -2,6 +2,8 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import {
   excludeTimer,
+  deleteRedundantExternal,
+  getRedundantExternal,
   purgeUnreportedTimers,
   getChannels,
   getConfig,
@@ -267,6 +269,36 @@ const unreportedCount = computed(
   () => timers.value.managed.filter((timer) => !timer.reason_recorded).length,
 );
 const confirmPurge = ref(false);
+// Foreign timers that would record something the library already holds.
+const redundantExternal = ref<{ count: number; examples: any[] } | null>(null);
+const checkingRedundant = ref(false);
+const deletingRedundant = ref(false);
+
+async function onCheckRedundant() {
+  checkingRedundant.value = true;
+  try {
+    redundantExternal.value = await getRedundantExternal();
+  } catch (error) {
+    confirmAction(`Check failed: ${errorMessage(error)}`, true);
+  } finally {
+    checkingRedundant.value = false;
+  }
+}
+
+async function onDeleteRedundant() {
+  deletingRedundant.value = true;
+  try {
+    const result = await deleteRedundantExternal();
+    const failed = result.failed.length ? `, ${result.failed.length} failed` : "";
+    confirmAction(`${result.deleted} redundant external timer(s) deleted${failed}.`);
+    redundantExternal.value = null;
+    void refreshAll();
+  } catch (error) {
+    confirmAction(`Delete failed: ${errorMessage(error)}`, true);
+  } finally {
+    deletingRedundant.value = false;
+  }
+}
 const purging = ref(false);
 const timerPage = ref(0);
 // The overview is for timers that are still ahead or running; completed ones
@@ -1107,6 +1139,43 @@ onBeforeUnmount(() => {
                 <div class="muted small-note">{{ apiErrors.timers }}</div>
                 <div class="muted small-note">The counts above show "?" until a refresh succeeds. Reload once the running cycle has finished.</div>
               </v-alert>
+
+              <v-card v-if="timerList === 'external'" class="content-card decision-filters">
+                <div class="card-heading">
+                  <div>
+                    <p class="eyebrow">CAPACITY</p>
+                    <h3>Foreign timers whose recording already exists</h3>
+                  </div>
+                  <v-btn size="small" variant="text" :loading="checkingRedundant" @click="onCheckRedundant">Check</v-btn>
+                </div>
+                <p class="muted small-note">
+                  Compares every foreign timer with the library using the quality policy.
+                  Only a recording that passes it makes its timer redundant.
+                </p>
+                <template v-if="redundantExternal">
+                  <p v-if="!redundantExternal.count" class="muted small-note">No redundant foreign timer found.</p>
+                  <template v-else>
+                    <p class="muted small-note">
+                      <strong>{{ redundantExternal.count }}</strong> foreign timer(s) would record something that is already there.
+                    </p>
+                    <div class="table-scroll">
+                      <table class="data-table">
+                        <thead><tr><th>Timer</th><th>Start</th><th>Why it is redundant</th></tr></thead>
+                        <tbody>
+                          <tr v-for="entry in redundantExternal.examples" :key="entry.timer_id">
+                            <td>{{ entry.title }}</td>
+                            <td class="runtime-cell">{{ formatDate(entry.start) }}</td>
+                            <td class="muted small-note">{{ entry.reason }}</td>
+                          </tr>
+                        </tbody>
+                      </table>
+                    </div>
+                    <v-btn color="warning" variant="tonal" size="small" :loading="deletingRedundant" @click="onDeleteRedundant">
+                      Delete {{ redundantExternal.count }} timer(s)
+                    </v-btn>
+                  </template>
+                </template>
+              </v-card>
 
               <v-alert v-if="unreportedCount" type="warning" variant="tonal" density="compact" class="run-error">
                 <div class="run-error-title">{{ unreportedCount }} managed timer(s) carry no recorded reason</div>
