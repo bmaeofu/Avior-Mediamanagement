@@ -129,6 +129,30 @@ film_rules:
       - {field: "episode", operator: "equals", value: "false"}
 
   # Excludes beat every include above.
+  # Documentaries, culture and factual programming by DVB content code. A
+  # documentary series carries an episode marker and its title varies, so a
+  # keyword list always misses some; the code is the reliable signal.
+  # 96 music/dance, 112 arts/culture, 128 social/political, 144 education.
+  - id: "doku-und-kultur-generic"
+    decision: "include"
+    mode: "any"
+    enabled: true
+    conditions:
+      - {field: "content_code", operator: "equals", value: "96"}
+      - {field: "content_code", operator: "equals", value: "112"}
+      - {field: "content_code", operator: "equals", value: "128"}
+      - {field: "content_code", operator: "equals", value: "144"}
+
+  # Concerts by title, for broadcasts that carry no content code.
+  - id: "musik-und-konzert"
+    decision: "include"
+    mode: "any"
+    enabled: true
+    conditions:
+      - field: "title"
+        operator: "regex"
+        value: '\bkonzert|philharmon|symphon|sinfonie|\bopern?\b|\boperette|\brecital\b|\bunplugged\b|\bjazz\b|rockpalast|\bwacken\b|hurricane|southside'
+
   - id: "keine-kinder-und-quiz"
     decision: "exclude"
     mode: "any"

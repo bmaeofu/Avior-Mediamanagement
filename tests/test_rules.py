@@ -305,3 +305,57 @@ def test_generic_crime_rule_matches_genre_header_not_body_text() -> None:
     ) == "unresolved"
     # Crime word in the title still matches without a header.
     assert asyncio.run(run("Der Usedom-Krimi", "")) == "include"
+
+
+def _doku_rule() -> FilmRuleConfig:
+    return FilmRuleConfig(
+        id="doku-und-kultur-generic",
+        decision="include",
+        mode="any",
+        conditions=(
+            RuleCondition(field="content_code", operator="equals", value="96"),
+            RuleCondition(field="content_code", operator="equals", value="112"),
+            RuleCondition(field="content_code", operator="equals", value="128"),
+            RuleCondition(field="content_code", operator="equals", value="144"),
+        ),
+    )
+
+
+def test_a_documentary_series_is_included_by_its_content_code() -> None:
+    """A documentary series carries an episode marker, so a keyword list misses it.
+
+    The content code is the reliable signal: "Europa. Kontinent im Umbruch (3)"
+    is an episode by the marker and a documentary by the code.
+    """
+    docu = event("Europa. Kontinent im Umbruch (3)", subtitle="Dokumentation")
+    docu = EpgEvent(**{**docu.__dict__, "content_code": 112})
+
+    decision = asyncio.run(classify_event(docu, [_doku_rule()]))
+
+    assert decision.action == "include"
+    assert "content_code" in decision.reason
+
+
+def test_music_and_concerts_are_included_by_their_content_code() -> None:
+    concert = event("Wiener Philharmoniker: Neujahrskonzert")
+    concert = EpgEvent(**{**concert.__dict__, "content_code": 96})
+
+    decision = asyncio.run(classify_event(concert, [_doku_rule()]))
+
+    assert decision.action == "include"
+
+
+def test_an_exclude_rule_still_outranks_the_content_code() -> None:
+    """The exclusion list keeps working, whatever code the broadcast carries."""
+    quiz = event("Wer weiß denn sowas?", subtitle="Quiz")
+    quiz = EpgEvent(**{**quiz.__dict__, "content_code": 144})
+    exclude = FilmRuleConfig(
+        id="keine-quiz",
+        decision="exclude",
+        mode="any",
+        conditions=(RuleCondition(field="title", operator="contains", value="Wer weiß denn sowas"),),
+    )
+
+    decision = asyncio.run(classify_event(quiz, [_doku_rule(), exclude]))
+
+    assert decision.action == "exclude"
