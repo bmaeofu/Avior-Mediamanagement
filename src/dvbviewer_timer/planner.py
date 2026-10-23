@@ -137,21 +137,26 @@ def plan_movie_timers(
         identity_evidence: str | None = None
         if matches:
             identity_confirmed: list[EpgEvent] = []
+            identity_note: str | None = None
             for event in movie_events:
                 identity_reason = _movie_identity_mismatch(event, matches, event_year, quality)
                 if identity_reason:
-                    intents.append(
-                        TimerIntent(
-                            _event_key(event), movie_key, "unresolved", event, None,
-                            f"ambiguous library identity: {identity_reason}",
-                        )
-                    )
+                    identity_note = identity_note or identity_reason
                 else:
                     identity_confirmed.append(event)
-            movie_events = identity_confirmed
-            if not movie_events:
-                continue
-            identity_evidence = "identity confirmed by title, Info line, release year, and runtime"
+            if identity_confirmed:
+                movie_events = identity_confirmed
+                identity_evidence = "identity confirmed by title, Info line, release year, and runtime"
+            else:
+                # A file shares the name but nothing ties it to this airing, so
+                # the recording is not proven to exist. Plan it as new instead of
+                # dropping it: a duplicate is recoverable, a missing recording is
+                # not.
+                matches = []
+                identity_evidence = (
+                    "library name matches but identity is unconfirmed "
+                    f"({identity_note}); recorded as new"
+                )
 
         (
             force_refresh,

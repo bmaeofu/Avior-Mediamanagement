@@ -204,12 +204,17 @@ def test_good_duplicate_suppresses_future_backup_timers() -> None:
         {"txt_duration_minutes": 120},
     ],
 )
-def test_same_title_without_matching_info_year_and_runtime_is_unresolved(identity_update) -> None:
+def test_same_title_with_unconfirmed_identity_is_recorded_as_new(identity_update) -> None:
+    """A file that shares the name does not prove the airing is already recorded.
+
+    The planner records it again and says why, because a duplicate is
+    recoverable while a silently skipped recording is not.
+    """
     desired = plan_identity_match(epg_event(21), replace(library_movie(), **identity_update))
 
-    assert not [intent for intent in desired.intents if intent.action == "add"]
-    unresolved = [intent for intent in desired.intents if intent.action == "unresolved"]
-    assert len(unresolved) == 1
+    actions = [intent.action for intent in desired.intents]
+    assert actions == ["add"]
+    assert "identity is unconfirmed" in desired.intents[0].reason
 
 
 def test_same_title_from_a_different_release_year_is_not_a_duplicate() -> None:
@@ -221,7 +226,7 @@ def test_same_title_from_a_different_release_year_is_not_a_duplicate() -> None:
     assert [intent.action for intent in desired.intents] == ["add"]
 
 
-def test_avior_title_info_filename_without_metadata_is_not_treated_as_new_movie() -> None:
+def test_avior_title_info_filename_without_metadata_is_recorded_as_new() -> None:
     event = replace(epg_event(21, title="Ach Egon"), subtitle="Spielfilm Deutschland 1961")
     filename = "Ach Egon - Spielfilm Deutschland 1961"
     existing = replace(
@@ -233,8 +238,8 @@ def test_avior_title_info_filename_without_metadata_is_not_treated_as_new_movie(
 
     desired = plan_identity_match(event, existing)
 
-    assert [intent.action for intent in desired.intents] == ["unresolved"]
-    assert "identity" in desired.intents[0].reason
+    assert [intent.action for intent in desired.intents] == ["add"]
+    assert "identity is unconfirmed" in desired.intents[0].reason
 
 
 
@@ -250,8 +255,8 @@ def test_avior_year_collision_suffix_does_not_hide_incomplete_identity() -> None
 
     desired = plan_identity_match(event, existing)
 
-    assert [intent.action for intent in desired.intents] == ["unresolved"]
-
+    assert [intent.action for intent in desired.intents] == ["add"]
+    assert "identity is unconfirmed" in desired.intents[0].reason
 
 
 def test_configured_avior_exclusions_recreate_existing_filename() -> None:

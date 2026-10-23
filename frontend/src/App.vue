@@ -96,6 +96,22 @@ const filterTitle = ref<string>("");
 const filterFrom = ref<string>("");
 const filterTo = ref<string>("");
 const decisionTypeFilter = ref<"all" | "series" | "films">("all");
+const filterRuleAction = ref<string>("all");
+const filterTimerPlan = ref<string>("all");
+const ruleActionOptions = computed(() => [
+  { title: "Any decision", value: "all" },
+  ...[...new Set(decisions.value.map((item) => item.action))].sort().map((value) => ({
+    title: value,
+    value,
+  })),
+]);
+const timerPlanOptions = computed(() => [
+  { title: "Any plan", value: "all" },
+  ...[...new Set(decisions.value.map((item) => item.timer_action))].sort().map((value) => ({
+    title: value,
+    value,
+  })),
+]);
 const selectedDecisionKeys = ref<string[]>([]);
 const includes = ref<ExcludedSeries[]>([]);
 // Several included broadcasts can share a title (a series airing twice), so the
@@ -127,6 +143,8 @@ const filteredDecisions = computed(() => {
   return decisions.value.filter((item) => {
     const day = (item.event.start || "").slice(0, 10);
     if (!matchesTypeFilter(item.is_series, decisionTypeFilter.value)) return false;
+    if (filterRuleAction.value !== "all" && item.action !== filterRuleAction.value) return false;
+    if (filterTimerPlan.value !== "all" && item.timer_action !== filterTimerPlan.value) return false;
     if (channel && (item.event.channel_name || item.event.channel_id) !== channel) return false;
     if (title && !item.event.title.toLowerCase().includes(title)) return false;
     if (from && day < from) return false;
@@ -794,7 +812,9 @@ onBeforeUnmount(() => {
                 <v-text-field v-model="filterFrom" type="date" label="From" density="compact" hide-details />
                 <v-text-field v-model="filterTo" type="date" label="To" density="compact" hide-details />
                 <v-select v-model="decisionTypeFilter" :items="typeOptions" item-title="title" item-value="value" label="Type" density="compact" hide-details />
-                <v-btn variant="text" @click="filterChannel = null; filterTitle = ''; filterFrom = ''; filterTo = ''">Clear</v-btn>
+                <v-select v-model="filterRuleAction" :items="ruleActionOptions" item-title="title" item-value="value" label="Rule decision" density="compact" hide-details />
+                <v-select v-model="filterTimerPlan" :items="timerPlanOptions" item-title="title" item-value="value" label="Timer plan" density="compact" hide-details />
+                <v-btn variant="text" @click="filterChannel = null; filterTitle = ''; filterFrom = ''; filterTo = ''; decisionTypeFilter = 'all'; filterRuleAction = 'all'; filterTimerPlan = 'all'">Clear</v-btn>
                 <v-btn color="primary" :disabled="!selectedIncludable.length" @click="onIncludeSelected">
                   Include {{ selectedIncludable.length || "" }} selected
                 </v-btn>

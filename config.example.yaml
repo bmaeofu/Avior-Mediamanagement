@@ -202,6 +202,22 @@ film_rules:
         operator: "regex"
         value: '(?:spielfilm|fernsehfilm|liebesfilm|kinofilm|animationsfilm|zeichentrickfilm|abenteuerfilm|melodram|klassixs\ \-\ die\ grossen\ dramen\ in\ jungen\ kurzfilmen)'
 
+  # Travel and shopping filler on ANIXE. Its titles match the documentary
+  # keywords ("Reisen", "Reportage"), so the code alone would record hours of
+  # hotel advertising. Restricted to that channel so a real travel documentary
+  # elsewhere is untouched.
+  - id: "keine-reise-und-verkaufsformate"
+    decision: "exclude"
+    mode: "all"
+    enabled: true
+    conditions:
+      - field: "channel_id"
+        operator: "equals"
+        value: "2359890728433439340"
+      - field: "title"
+        operator: "regex"
+        value: 'reisen mit|anixe auf reisen|infomercial|teleshopping|kreta\.de'
+
   - id: "keine-kinder-und-quiz"
     decision: "exclude"
     mode: "any"
