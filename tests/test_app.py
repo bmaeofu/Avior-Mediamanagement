@@ -1401,7 +1401,60 @@ def test_a_release_year_does_not_make_a_film_a_series() -> None:
         scan_errors=(),
     )
 
-    keys = _library_series_keys(library, ())
+    from_episodes, from_folders = _library_series_keys(library, ())
 
-    assert not any("allesgelogen" in key for key in keys)
-    assert any(key == "mordenimnorden" for key in keys)
+    assert not any("allesgelogen" in key for key in from_episodes)
+    assert any(key == "mordenimnorden" for key in from_episodes)
+    # One file per folder is a film, not a series worth completing.
+    assert not from_folders
+
+
+def test_a_series_without_a_marker_is_not_completed_automatically() -> None:
+    """A folder alone cannot tell a documentary series from a daily magazine.
+
+    "Tracks East" carries its episode in the subtitle, but so does "Hamburg
+    Journal" - 773 airings would follow the folder signal in one snapshot. Those
+    series are recorded with the Include button, which covers every airing of
+    the title.
+    """
+    from dvbviewer_timer.config import EpisodePattern
+    from dvbviewer_timer.library import LibraryIndex
+
+    patterns = (EpisodePattern(name="folge", pattern=r"\s*\(\s*\d{1,6}\s*\)\s*$"),)
+    base = FakeDvbms().event
+
+    def decision_for(title: str):
+        event = replace(base, title=title, subtitle="Nordkorea - Unterschätzte Macht?")
+        return Decision(event, canonical_movie_key(event), "unresolved", "no rule", None, "unresolved")
+
+    def episode(name: str) -> MovieFile:
+        return MovieFile(
+            path=Path("/media/tv/DokHD/Tracks East") / name,
+            canonical_key=normalize_title(name),
+            aliases=(),
+            year=None,
+            log_status="unknown",
+            metadata=None,
+            duration_seconds=None,
+            width=None,
+            height=None,
+            audio_codecs=(),
+            audio_channels=(),
+        )
+
+    library = LibraryIndex(
+        movies=(
+            episode("Tracks East - Die.mkv"),
+            episode("Tracks East - Parallelwelten im Krieg.mkv"),
+        ),
+        by_canonical_key={},
+        scan_errors=(),
+    )
+
+    result = _apply_library_series(
+        [decision_for("Tracks East"), decision_for("Tracks")],
+        patterns,
+        library,
+    )
+
+    assert [decision.action for decision in result] == ["unresolved", "unresolved"]

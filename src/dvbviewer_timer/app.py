@@ -112,31 +112,45 @@ class TimerLookup:
 _LIBRARY_EPISODE_MARKER = re.compile(r"\(\s*\d{1,6}(?:[_\s/]\d{1,6})?\s*\)")
 
 
-def _library_series_keys(library: LibraryIndex, patterns: Sequence[object]) -> set[str]:
+def _library_series_keys(
+    library: LibraryIndex, patterns: Sequence[object]
+) -> tuple[set[str], set[str]]:
     """Series names the library already holds at least one episode of.
 
-    A recorded series is named "<series> (3) - <episode>" or "(3_5)" for a part
-    of a multi-part broadcast, and the folder usually repeats the series name.
-    Both are collected, because the operator's question is whether this series
-    is one he records, not whether one specific file exists.
+    Two shapes occur. A marked file carries the counter in its name
+    ("Morden im Norden (3) - ..."), so the text before it is the series. An
+    unmarked one relies on its folder ("Tracks East/"), which only counts as a
+    series when the folder holds more than one episode - a film folder holds a
+    single recording and must not turn a title into a series.
     """
-    keys: set[str] = set()
+    from_episodes: set[str] = set()
+    # A folder only names a series when its files actually carry that name:
+    # "Tracks East - Die", "Tracks East - Jetzt erst recht". A flat folder of
+    # unrelated films ("FilmeHD") never does.
+    named_in_folder: dict[Path, int] = {}
     for movie in library.movies:
+        folder = normalize_title(movie.path.parent.name)
+        if folder and normalize_title(movie.path.stem).startswith(folder):
+            named_in_folder[movie.path.parent] = named_in_folder.get(movie.path.parent, 0) + 1
         stem = movie.path.stem
         match = _LIBRARY_EPISODE_MARKER.search(stem)
-        if match is not None:
-            # "Alles gelogen (2024).mkv" carries a release year, not an episode
-            # counter. Treating it as one turned every film into a series.
-            inner = match.group(0).strip("() ").strip()
-            if inner.isdigit() and 1900 <= int(inner) <= 2100:
-                continue
-            prefix = normalize_title(stem[: match.start()])
-            if len(prefix) >= 8:
-                keys.add(prefix)
-            folder = normalize_title(movie.path.parent.name)
-            if len(folder) >= 4:
-                keys.add(folder)
-    return keys
+        if match is None:
+            continue
+        # "Alles gelogen (2024).mkv" carries a release year, not an episode
+        # counter. Treating it as one turned every film into a series.
+        inner = match.group(0).strip("() ").strip()
+        if inner.isdigit() and 1900 <= int(inner) <= 2100:
+            continue
+        prefix = normalize_title(stem[: match.start()])
+        if len(prefix) >= 8:
+            from_episodes.add(prefix)
+
+    from_folders = {
+        normalize_title(folder.name)
+        for folder, count in named_in_folder.items()
+        if count >= 2 and len(normalize_title(folder.name)) >= 4
+    }
+    return from_episodes, from_folders
 
 
 def _apply_library_series(
@@ -147,44 +161,37 @@ def _apply_library_series(
     """Record missing episodes of a series the library already holds.
 
     The operator keeps these series by hand; a rule that does not mention them
-    must not stop the next episode. Only titles with an episode marker take
-    part, and a recorded episode still goes through the normal name match, so
-    an episode that is already in the library stays a skip.
+    must not stop the next episode. A recorded episode still goes through the
+    normal name match, so one that is already in the library stays a skip.
     """
-    wanted: set[str] = set()
+    from_episodes, from_folders = _library_series_keys(library, patterns)
+    if not from_episodes and not from_folders:
+        return list(decisions)
+
+    # Only titles with an episode marker take part. A title without one cannot
+    # be told apart from a daily magazine that simply has a folder of its own:
+    # "Hamburg Journal" and "Landesschau" match the same signal as a documentary
+    # series, and the snapshot holds 773 such airings. Those series are recorded
+    # with the Include button instead, which covers every airing of that title.
+    matched: set[str] = set()
     for decision in decisions:
         if decision.action != "unresolved":
             continue
-        if episode_marker(decision.event.title, patterns) is None:
+        title = decision.event.title
+        if episode_marker(title, patterns) is None:
             continue
-        wanted.add(series_key(decision.event.title, patterns))
+        key = series_key(title, patterns)
+        if len(key) < 8:
+            continue
+        if key in from_folders or any(recorded.endswith(key) for recorded in from_episodes):
+            matched.add(title)
 
-    if not wanted:
-        return list(decisions)
-
-    known = {key for key in wanted if len(key) >= 8}
-    if not known:
-        return list(decisions)
-    library_keys = _library_series_keys(library, patterns)
-    if not library_keys:
-        return list(decisions)
-    matched = {
-        key for key in known
-        if any(recorded.endswith(key) for recorded in library_keys)
-    }
     if not matched:
         return list(decisions)
 
     result: list[Decision] = []
     for decision in decisions:
-        if decision.action != "unresolved":
-            result.append(decision)
-            continue
-        if episode_marker(decision.event.title, patterns) is None:
-            result.append(decision)
-            continue
-        key = series_key(decision.event.title, patterns)
-        if key not in matched:
+        if decision.action != "unresolved" or decision.event.title not in matched:
             result.append(decision)
             continue
         result.append(
