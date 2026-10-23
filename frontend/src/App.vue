@@ -28,7 +28,13 @@ import type {
 } from "./types";
 import TimerTable from "./components/TimerTable.vue";
 import { formatServiceTime } from "./time";
-import { groupOpenTimersByMovie } from "./timerPolicy";
+import {
+  emptyTimerFilters,
+  groupOpenTimersByMovie,
+  hasTimerFilters,
+  matchesTimerFilters,
+  type TimerFilters,
+} from "./timerPolicy";
 
 const tabs = [
   { value: "overview", title: "Overview", icon: "mdi-view-dashboard-outline" },
@@ -224,15 +230,67 @@ const timerPage = ref(0);
 // The overview is for timers that are still ahead or running; completed ones
 // would only make the lists longer.
 const timerTypeFilter = ref<"all" | "series" | "films">("all");
-const openManaged = computed(() =>
+// Free-text fields stay strings; a cleared combobox hands back null.
+const timerChannelFilter = ref<string | null>(null);
+const timerTextFilter = ref<string>("");
+const timerFrom = ref<string>("");
+const timerTo = ref<string>("");
+const timerMinMinutes = ref<string>("");
+const timerMaxMinutes = ref<string>("");
+const timerReasonFilter = ref<string>("");
+const timerFilters = computed<TimerFilters>(() => ({
+  channel: timerChannelFilter.value,
+  text: timerTextFilter.value ?? "",
+  from: timerFrom.value ?? "",
+  to: timerTo.value ?? "",
+  minMinutes: timerMinMinutes.value ?? "",
+  maxMinutes: timerMaxMinutes.value ?? "",
+  reason: timerReasonFilter.value ?? "",
+}));
+const timerFilterActive = computed(() => hasTimerFilters(timerFilters.value));
+const allTimers = computed(() => [...timers.value.managed, ...timers.value.external]);
+const timerChannels = computed(() =>
+  [...new Set(allTimers.value.map((timer) => timer.channel_name).filter(Boolean))].sort(),
+);
+// Both fields feed the same search box, so both are offered as suggestions.
+const timerTextSuggestions = computed(() => {
+  const values = new Set<string>();
+  for (const timer of allTimers.value) {
+    if (timer.title) values.add(timer.title);
+    if (timer.subtitle) values.add(timer.subtitle);
+  }
+  return [...values].sort().slice(0, 5000);
+});
+const timerReasons = computed(() =>
+  [...new Set(allTimers.value.map((timer) => timer.reason).filter(Boolean))].sort(),
+);
+function clearTimerFilters() {
+  timerChannelFilter.value = emptyTimerFilters.channel;
+  timerTextFilter.value = emptyTimerFilters.text;
+  timerFrom.value = emptyTimerFilters.from;
+  timerTo.value = emptyTimerFilters.to;
+  timerMinMinutes.value = emptyTimerFilters.minMinutes;
+  timerMaxMinutes.value = emptyTimerFilters.maxMinutes;
+  timerReasonFilter.value = emptyTimerFilters.reason;
+}
+const openManagedAll = computed(() =>
   timers.value.managed.filter(
     (timer) => timer.open && matchesTypeFilter(timer.is_series, timerTypeFilter.value),
   ),
 );
-const openExternal = computed(() =>
+const openExternalAll = computed(() =>
   timers.value.external.filter(
     (timer) => timer.open && matchesTypeFilter(timer.is_series, timerTypeFilter.value),
   ),
+);
+const openManaged = computed(() =>
+  openManagedAll.value.filter((timer) => matchesTimerFilters(timer, timerFilters.value)),
+);
+const openExternal = computed(() =>
+  openExternalAll.value.filter((timer) => matchesTimerFilters(timer, timerFilters.value)),
+);
+const timerBaseCount = computed(() =>
+  timerList.value === "external" ? openExternalAll.value.length : openManagedAll.value.length,
 );
 const selectedTimers = computed(() =>
   timerList.value === "external" ? openExternal.value : openManaged.value,
@@ -272,6 +330,7 @@ const capPageLabel = computed(() => {
 watch(capPageCount, (count) => { if (capPage.value >= count) capPage.value = count - 1; });
 watch(timerList, () => { timerPage.value = 0; capPage.value = 0; });
 watch(timerTypeFilter, () => { timerPage.value = 0; });
+watch(timerFilters, () => { timerPage.value = 0; });
 watch(decisionTypeFilter, () => { /* filter is reactive through the computed */ });
 watch(timerPageCount, (count) => { if (timerPage.value >= count) timerPage.value = count - 1; });
 const problemList = computed(() => Object.entries(apiErrors.value).map(([area, message]) => ({ area, message })));
@@ -880,7 +939,12 @@ onBeforeUnmount(() => {
                           @update:model-value="toggleDecision(item.movie_key)"
                         />
                       </td>
-                      <td><strong>{{ item.event.title }}</strong><span class="table-subtitle">{{ item.event.subtitle || item.event.description }}</span><span class="table-subtitle">{{ formatDate(item.event.start) }}</span></td>
+                      <td>
+                        <strong>{{ item.event.title }}</strong>
+                        <span v-if="item.event.subtitle" class="table-subtitle">{{ item.event.subtitle }}</span>
+                        <span v-if="item.event.description" class="table-subtitle decision-description" :title="item.event.description">{{ item.event.description }}</span>
+                        <span class="table-subtitle">{{ formatDate(item.event.start) }}</span>
+                      </td>
                       <td>{{ item.event.channel_name || item.event.channel_id }}</td>
                       <td>
                         <v-chip size="small" :color="actionColor(item.action)" variant="tonal">{{ item.action }}</v-chip>
@@ -902,6 +966,45 @@ onBeforeUnmount(() => {
               <div><p class="eyebrow">LIVE DVBMS TIMER LIST</p><h2>Scheduled timers</h2><p class="muted">Only confirmed app-managed timers are reconciled. Manual and legacy timers remain untouched.</p></div>
               <v-chip variant="tonal">{{ timers.managed.length }} managed · {{ timers.external.length }} external</v-chip>
             </section>
+            <v-card v-if="timerList === 'managed' || timerList === 'external'" class="content-card decision-filters">
+              <div class="filter-grid">
+                <v-autocomplete
+                  v-model="timerChannelFilter"
+                  :items="timerChannels"
+                  label="Channel"
+                  clearable
+                  density="compact"
+                  hide-details
+                />
+                <v-combobox
+                  v-model="timerTextFilter"
+                  :items="timerTextSuggestions"
+                  label="Title or subtitle"
+                  clearable
+                  density="compact"
+                  hide-details
+                />
+                <v-text-field v-model="timerFrom" type="date" label="From" density="compact" hide-details />
+                <v-text-field v-model="timerTo" type="date" label="To" density="compact" hide-details />
+                <v-text-field v-model="timerMinMinutes" type="number" min="0" label="Duration from (min)" density="compact" hide-details />
+                <v-text-field v-model="timerMaxMinutes" type="number" min="0" label="Duration to (min)" density="compact" hide-details />
+                <v-combobox
+                  v-model="timerReasonFilter"
+                  :items="timerReasons"
+                  label="Programmed because"
+                  clearable
+                  density="compact"
+                  hide-details
+                />
+                <v-btn variant="text" :disabled="!timerFilterActive" @click="clearTimerFilters">Clear</v-btn>
+              </div>
+              <p class="muted small-note">
+                {{ selectedTimers.length }} of {{ timerBaseCount }} open timers match.
+                <template v-if="timerFilterActive"> The counts on the list switch above follow the filters.</template>
+                Channel, title and reason offer the values in use; every field accepts your own text.
+              </p>
+            </v-card>
+
             <v-card class="content-card table-card">
               <div class="card-heading timer-list-heading">
                 <div>
@@ -1110,6 +1213,7 @@ h3 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -.015em; }
 .filter-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; align-items: center; }
 .include-list { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; }
 .type-filter { max-width: 170px; }
+.decision-description { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .purge-button { margin-top: 4px; }
 .timer-list-heading { align-items: center; gap: 12px; flex-wrap: wrap; }
 .table-pager { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding-top: 10px; border-top: 1px solid var(--border, #e3e9e4); margin-top: 10px; }

@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { groupOpenTimersByMovie } from "./timerPolicy";
+import {
+  emptyTimerFilters,
+  groupOpenTimersByMovie,
+  hasTimerFilters,
+  matchesTimerFilters,
+  timerDurationMinutes,
+} from "./timerPolicy";
 import type { TimerRecord } from "./types";
 
 function timer(id: string, movieKey: string | null, start: string, open: boolean): TimerRecord {
@@ -55,5 +61,60 @@ describe("per-movie timer summary", () => {
         identityKnown: false,
       },
     ]);
+  });
+});
+
+describe("timer overview filters", () => {
+  function entry(overrides: Partial<TimerRecord>): TimerRecord {
+    return { ...timer("f", "film:2024", "2026-10-21T20:15:00", true), ...overrides };
+  }
+
+  const base: TimerRecord = entry({
+    title: "Catastrophe (4)",
+    subtitle: "Serie Großbritannien 2016",
+    channel_name: "ZDF HD (AC3,deu)",
+    epg_start: "2026-10-21T20:15:00",
+    epg_stop: "2026-10-21T21:45:00",
+    reason: "new matching movie",
+  });
+
+  it("matches title and subtitle with one free-text search", () => {
+    const filters = { ...emptyTimerFilters, text: "großbritannien" };
+    expect(matchesTimerFilters(base, filters)).toBe(true);
+    expect(matchesTimerFilters(base, { ...emptyTimerFilters, text: "catastrophe" })).toBe(true);
+    expect(matchesTimerFilters(base, { ...emptyTimerFilters, text: "irgendwas" })).toBe(false);
+  });
+
+  it("filters by channel and by the programmed reason as free text", () => {
+    expect(matchesTimerFilters(base, { ...emptyTimerFilters, channel: "ZDF HD (AC3,deu)" })).toBe(true);
+    expect(matchesTimerFilters(base, { ...emptyTimerFilters, channel: "Das Erste HD" })).toBe(false);
+    expect(matchesTimerFilters(base, { ...emptyTimerFilters, reason: "matching" })).toBe(true);
+    expect(matchesTimerFilters(base, { ...emptyTimerFilters, reason: "quality" })).toBe(false);
+  });
+
+  it("keeps entries inside the chosen service-time range", () => {
+    expect(matchesTimerFilters(base, { ...emptyTimerFilters, from: "2026-10-21", to: "2026-10-21" })).toBe(true);
+    expect(matchesTimerFilters(base, { ...emptyTimerFilters, from: "2026-10-22" })).toBe(false);
+    expect(matchesTimerFilters(base, { ...emptyTimerFilters, to: "2026-10-20" })).toBe(false);
+  });
+
+  it("measures the duration from the shown programme window", () => {
+    expect(timerDurationMinutes(base)).toBe(90);
+    expect(matchesTimerFilters(base, { ...emptyTimerFilters, minMinutes: "90", maxMinutes: "120" })).toBe(true);
+    expect(matchesTimerFilters(base, { ...emptyTimerFilters, minMinutes: "100" })).toBe(false);
+    expect(matchesTimerFilters(base, { ...emptyTimerFilters, maxMinutes: "60" })).toBe(false);
+  });
+
+  it("rejects a timer whose programmed window is unreadable when a duration is set", () => {
+    const broken = entry({ epg_start: "", epg_stop: "" });
+    expect(timerDurationMinutes(broken)).toBe(null);
+    expect(matchesTimerFilters(broken, { ...emptyTimerFilters, minMinutes: "10" })).toBe(false);
+    expect(matchesTimerFilters(broken, emptyTimerFilters)).toBe(true);
+  });
+
+  it("reports whether anything is filtered", () => {
+    expect(hasTimerFilters(emptyTimerFilters)).toBe(false);
+    expect(hasTimerFilters({ ...emptyTimerFilters, text: "   " })).toBe(false);
+    expect(hasTimerFilters({ ...emptyTimerFilters, minMinutes: "30" })).toBe(true);
   });
 });

@@ -46,3 +46,78 @@ export function groupOpenTimersByMovie(timers: TimerRecord[], cap: number | null
   }
   return groups.sort((left, right) => left.label.localeCompare(right.label));
 }
+
+export interface TimerFilters {
+  channel: string | null;
+  text: string;
+  from: string;
+  to: string;
+  minMinutes: string;
+  maxMinutes: string;
+  reason: string;
+}
+
+export const emptyTimerFilters: TimerFilters = {
+  channel: null,
+  text: "",
+  from: "",
+  to: "",
+  minMinutes: "",
+  maxMinutes: "",
+  reason: "",
+};
+
+export function hasTimerFilters(filters: TimerFilters): boolean {
+  return (
+    !!filters.channel ||
+    !!filters.text.trim() ||
+    !!filters.from ||
+    !!filters.to ||
+    !!filters.minMinutes ||
+    !!filters.maxMinutes ||
+    !!filters.reason.trim()
+  );
+}
+
+// The programmed window comes from the EPG slot when the journal knows it and
+// from the padded timer window otherwise, so the duration is what the overview
+// already shows rather than a second measurement of the timer record.
+export function timerDurationMinutes(timer: TimerRecord): number | null {
+  const start = Date.parse(timer.epg_start);
+  const stop = Date.parse(timer.epg_stop);
+  if (!Number.isFinite(start) || !Number.isFinite(stop) || stop < start) return null;
+  return Math.round((stop - start) / 60000);
+}
+
+function numberOrNull(value: string): number | null {
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  const parsed = Number(trimmed);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+export function matchesTimerFilters(timer: TimerRecord, filters: TimerFilters): boolean {
+  if (filters.channel && timer.channel_name !== filters.channel) return false;
+
+  const text = filters.text.trim().toLowerCase();
+  if (text && !`${timer.title} ${timer.subtitle}`.toLowerCase().includes(text)) return false;
+
+  // DVBMS dates are naive local service time, which is what the overview shows.
+  const day = (timer.epg_start || "").slice(0, 10);
+  if (filters.from && day < filters.from) return false;
+  if (filters.to && day > filters.to) return false;
+
+  const minimum = numberOrNull(filters.minMinutes);
+  const maximum = numberOrNull(filters.maxMinutes);
+  if (minimum !== null || maximum !== null) {
+    const minutes = timerDurationMinutes(timer);
+    if (minutes === null) return false;
+    if (minimum !== null && minutes < minimum) return false;
+    if (maximum !== null && minutes > maximum) return false;
+  }
+
+  const reason = filters.reason.trim().toLowerCase();
+  if (reason && !(timer.reason || "").toLowerCase().includes(reason)) return false;
+
+  return true;
+}
