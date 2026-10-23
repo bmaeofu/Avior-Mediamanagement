@@ -498,7 +498,24 @@ class TimerApplication:
     async def run_scheduler(self) -> None:
         while True:
             await self.reconcile_once()
-            await asyncio.sleep(self.config.timer.reconciliation_interval_seconds)
+            await asyncio.sleep(self.next_run_delay())
+
+    def next_run_delay(self) -> float:
+        """Seconds until the next automatic cycle.
+
+        The plan only changes when the EPG snapshot changes, so a cycle waits
+        for the next EPG refresh instead of repeating an identical plan on a
+        fixed timer. ``timer.reconciliation_interval_seconds`` is the floor and
+        the retry delay: a failed cycle must not wait a full EPG interval.
+        """
+        retry = float(self.config.timer.reconciliation_interval_seconds)
+        if self.last_status == "error" or self.epg_refreshed_at is None:
+            return retry
+        due = self.epg_refreshed_at + timedelta(
+            seconds=self.config.epg.refresh_interval_seconds
+        )
+        now = datetime.now(ZoneInfo(self.config.timer.timezone)).replace(tzinfo=None)
+        return max(retry, (due - now).total_seconds())
 
     def _phase(self, phase: str, detail: str = "") -> None:
         """Record the current stage and when it started."""

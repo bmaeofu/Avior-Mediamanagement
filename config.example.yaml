@@ -153,6 +153,8 @@ timer:
   recording_format: 2
   priority: 50
   after_process: "avior_transcode"
+  # Automatic cycles follow the EPG refresh; this is the floor between two
+  # cycles and the retry delay after a failed one.
   reconciliation_interval_seconds: 300
   timezone: "Europe/Berlin"
 

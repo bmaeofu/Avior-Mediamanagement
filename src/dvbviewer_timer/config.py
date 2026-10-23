@@ -230,6 +230,9 @@ class TimerConfig(StrictModel):
     recording_format: Literal[0, 1, 2] = 2
     priority: int = Field(default=50, ge=0, le=100)
     after_process: str | None = "avior_transcode"
+    # Automatic cycles follow the EPG refresh, because the plan cannot change
+    # while the EPG snapshot is unchanged. This value is the floor between two
+    # cycles and the retry delay after a failed one.
     reconciliation_interval_seconds: int = Field(default=300, ge=30)
     timezone: str = "Europe/Berlin"
 

@@ -4,6 +4,7 @@ import asyncio
 from dataclasses import replace
 from datetime import datetime, timedelta
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import httpx
 import yaml
@@ -858,3 +859,53 @@ def test_series_flag_is_decided_by_the_server_for_both_lists(tmp_path: Path) -> 
 
     assert decisions.json()[0]["is_series"] is True
     assert timers.json()["managed"][0]["is_series"] is True
+
+
+def test_the_scheduler_waits_for_the_next_epg_refresh(tmp_path: Path) -> None:
+    """A cycle follows an EPG refresh instead of repeating an identical plan."""
+    config_path = tmp_path / "config.yaml"
+    write_config(config_path)
+    app = create_app(
+        config_path,
+        tmp_path / "state",
+        client=FakeDvbms(),
+        library_scanner=empty_library,
+        start_scheduler=False,
+    )
+    service = app.state.timer_service
+    epg_interval = service.config.epg.refresh_interval_seconds
+    retry = service.config.timer.reconciliation_interval_seconds
+    now = datetime.now(ZoneInfo(service.config.timer.timezone)).replace(tzinfo=None)
+
+    service.last_status = "ok"
+    service.epg_refreshed_at = now
+    assert service.next_run_delay() > epg_interval - 5
+
+    service.epg_refreshed_at = now - timedelta(seconds=epg_interval - 600)
+    assert 500 < service.next_run_delay() <= 600
+
+    # A stale snapshot is due now, so the floor decides.
+    service.epg_refreshed_at = now - timedelta(seconds=epg_interval + 60)
+    assert service.next_run_delay() == retry
+
+    # A failed cycle retries instead of waiting a whole EPG interval.
+    service.last_status = "error"
+    service.epg_refreshed_at = now
+    assert service.next_run_delay() == retry
+
+
+def test_a_missing_epg_snapshot_uses_the_retry_delay(tmp_path: Path) -> None:
+    config_path = tmp_path / "config.yaml"
+    write_config(config_path)
+    app = create_app(
+        config_path,
+        tmp_path / "state",
+        client=FakeDvbms(),
+        library_scanner=empty_library,
+        start_scheduler=False,
+    )
+    service = app.state.timer_service
+    service.last_status = "ok"
+    service.epg_refreshed_at = None
+
+    assert service.next_run_delay() == service.config.timer.reconciliation_interval_seconds
