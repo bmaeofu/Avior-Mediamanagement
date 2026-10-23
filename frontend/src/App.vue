@@ -585,7 +585,10 @@ function actionColor(action: string): string {
 
 onMounted(() => {
   void refreshAll();
-  refreshTimer = setInterval(() => { void refreshAll(); }, 30_000);
+  // The full refresh pulls the timer list and every decision. Thirty seconds
+  // kept DVBMS busy enough to time out on its own timer list, so the heavy
+  // resources refresh on a slower clock; the status poll below stays fast.
+  refreshTimer = setInterval(() => { void refreshAll(); }, 120_000);
   // Status is cheap and carries the stage. Polling it on its own keeps the
   // progress band current instead of waiting for the slow timer list.
   statusTimer = setInterval(() => {
@@ -640,6 +643,17 @@ onBeforeUnmount(() => {
           {{ successMessage }}
         </v-alert>
 
+        <v-alert v-if="status?.last_error" type="error" variant="tonal" class="run-error" density="compact">
+          <div class="run-error-title">{{ status.last_error }}</div>
+          <v-expansion-panels v-if="status.last_error_detail" variant="accordion" class="error-detail">
+            <v-expansion-panel title="Details" elevation="0">
+              <v-expansion-panel-text>
+                <pre class="error-trace">{{ status.last_error_detail }}</pre>
+              </v-expansion-panel-text>
+            </v-expansion-panel>
+          </v-expansion-panels>
+        </v-alert>
+
         <v-tabs v-model="activeTab" class="section-tabs" color="primary" align-tabs="start" show-arrows>
           <v-tab v-for="tab in tabs" :key="tab.value" :value="tab.value" :prepend-icon="tab.icon">{{ tab.title }}</v-tab>
         </v-tabs>
@@ -655,16 +669,6 @@ onBeforeUnmount(() => {
               <v-btn color="primary" prepend-icon="mdi-sync" :loading="reconciling" @click="runReconciliation">Reconcile now</v-btn>
             </section>
 
-            <v-alert v-if="status?.last_error" type="error" variant="tonal" class="run-error" density="compact">
-              <div class="run-error-title">{{ status.last_error }}</div>
-              <v-expansion-panels v-if="status.last_error_detail" variant="accordion" class="error-detail">
-                <v-expansion-panel title="Details" elevation="0">
-                  <v-expansion-panel-text>
-                    <pre class="error-trace">{{ status.last_error_detail }}</pre>
-                  </v-expansion-panel-text>
-                </v-expansion-panel>
-              </v-expansion-panels>
-            </v-alert>
 
             <v-alert
               v-if="status?.unavailable_channels?.length"
@@ -1000,7 +1004,7 @@ onBeforeUnmount(() => {
               </div>
               <p class="muted small-note">
                 {{ selectedTimers.length }} of {{ timerBaseCount }} open timers match.
-                <template v-if="timerFilterActive"> The counts on the list switch above follow the filters.</template>
+                <template v-if="timerFilterActive"> The switch above shows matching / total.</template>
                 Channel, title and reason offer the values in use and also accept typed text.
               </p>
             </v-card>
@@ -1022,8 +1026,12 @@ onBeforeUnmount(() => {
                   class="type-filter"
                 />
                 <v-btn-toggle v-model="timerList" mandatory divided density="comfortable" variant="outlined">
-                  <v-btn value="managed">Managed · {{ timersAvailable ? openManaged.length : "?" }}</v-btn>
-                  <v-btn value="external">External · {{ timersAvailable ? openExternal.length : "?" }}</v-btn>
+                  <v-btn value="managed">
+                    Managed · {{ timersAvailable ? openManaged.length : "?" }}<template v-if="timersAvailable && timerFilterActive"> / {{ openManagedAll.length }}</template>
+                  </v-btn>
+                  <v-btn value="external">
+                    External · {{ timersAvailable ? openExternal.length : "?" }}<template v-if="timersAvailable && timerFilterActive"> / {{ openExternalAll.length }}</template>
+                  </v-btn>
                   <v-btn value="caps">Caps · {{ timersAvailable ? timerGroups.length : "?" }}</v-btn>
                   <v-btn value="excluded">Excluded · {{ exclusions.length }}</v-btn>
                 </v-btn-toggle>

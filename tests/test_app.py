@@ -1108,3 +1108,39 @@ def test_the_lookup_reads_decisions_that_are_not_encoded_yet() -> None:
     found = TimerApplication.movie_key_for_timer(service, timer, [], lookup)
 
     assert found == "allesgelogen:2024"
+
+
+def test_the_timer_list_is_not_read_from_dvbms_on_every_request(tmp_path: Path) -> None:
+    """The overview reloads on a timer; each read costs DVBMS 4.4 MB.
+
+    The browser alone was enough to saturate the Media Server, whose own timer
+    list requests then timed out.
+    """
+    config_path = tmp_path / "config.yaml"
+    write_config(config_path)
+    dvbms = FakeDvbms()
+    reads = 0
+    original = dvbms.get_timers
+
+    async def counted():
+        nonlocal reads
+        reads += 1
+        return await original()
+
+    dvbms.get_timers = counted
+    app = create_app(
+        config_path,
+        tmp_path / "state",
+        client=dvbms,
+        library_scanner=empty_library,
+        start_scheduler=False,
+    )
+
+    async def run():
+        async with app.router.lifespan_context(app):
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as web:
+                for _ in range(3):
+                    await web.get("/api/timers")
+        return reads
+
+    assert asyncio.run(run()) == 1

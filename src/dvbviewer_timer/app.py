@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import os
 import re
 import tempfile
@@ -21,6 +22,26 @@ from fastapi.encoders import jsonable_encoder
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
+
+_LOG_FORMAT = "%(asctime)s %(levelname)-8s %(name)s: %(message)s"
+_LOG_DATEFORMAT = "%Y-%m-%d %H:%M:%S"
+
+
+def configure_logging() -> None:
+    """Give the container log a timestamp on every line.
+
+    Uvicorn's default format has none, so a failure that happened overnight
+    could not be placed in time. Uvicorn configures its loggers before it
+    imports this module, so replacing the formatters here sticks.
+    """
+    formatter = logging.Formatter(_LOG_FORMAT, _LOG_DATEFORMAT)
+    for name in ("uvicorn", "uvicorn.error", "uvicorn.access", ""):
+        for handler in logging.getLogger(name).handlers:
+            handler.setFormatter(formatter)
+
+
+configure_logging()
+
 
 from .avior import AviorMongoError, AviorMongoRepository
 
@@ -161,6 +182,11 @@ class TimerApplication:
         self.library_scanner = library_scanner
         self.log_reader = log_reader
         self.registry = TimerRegistry(self.state_dir / "timer-registry.sqlite")
+        # The overview reloads every thirty seconds and DVBMS sends 4.4 MB per
+        # read. Without a short cache the browser alone kept the Media Server
+        # busy enough that its own timer list requests timed out.
+        self._timer_cache: tuple[float, list[TimerRecord]] | None = None
+        self._timer_cache_seconds = 10.0
         self.epg_store = EpgStore(self.state_dir / "epg.sqlite")
         self.epg_refreshed_at: datetime | None = self.epg_store.last_refresh()
         self.epg_event_count: int = self.epg_store.count()
@@ -527,6 +553,7 @@ class TimerApplication:
             # alone often names only the outermost frame.
             self.last_error_detail = traceback.format_exc()
         finally:
+            self.forget_timers()
             self._phase("idle", "")
         return self.status()
 
@@ -634,6 +661,21 @@ class TimerApplication:
             server.pop("password", None)
             server["authenticated"] = bool(self.config.server.username and self.config.server.password)
         return data
+
+    async def cached_timers(self) -> Sequence[TimerRecord]:
+        """Read the DVBMS timer list, reusing it for a few seconds."""
+        now = time.monotonic()
+        if self._timer_cache is not None:
+            cached_at, timers = self._timer_cache
+            if now - cached_at < self._timer_cache_seconds:
+                return timers
+        timers = list(await self.client.get_timers())
+        self._timer_cache = (now, timers)
+        return timers
+
+    def forget_timers(self) -> None:
+        """Drop the cached list after anything changed it."""
+        self._timer_cache = None
 
     def build_timer_lookup(self, owners: Sequence[ManagedTimer] = ()) -> "TimerLookup":
         """Precompute what movie_key_for_timer needs, once per request.
@@ -819,7 +861,7 @@ def create_app(
     @app.get("/api/timers")
     async def get_timers():
         try:
-            timers = await service.client.get_timers()
+            timers = await service.cached_timers()
         except DvbmsError as exc:
             raise HTTPException(status_code=502, detail=str(exc)) from exc
         owners = service.registry.load_managed_timers()
