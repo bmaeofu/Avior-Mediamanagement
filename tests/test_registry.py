@@ -165,3 +165,38 @@ def test_pruning_never_drops_a_pending_operation(tmp_path: Path) -> None:
     ).fetchone()[0]
     connection.close()
     assert pending == 1
+
+
+def test_a_reason_survives_the_journal_retention(tmp_path) -> None:
+    """The newest payload per timer may not live in the prunable journal.
+
+    It did, so every cycle deleted the reason of every timer older than the
+    last 2000 operations and the overview reported ever more unexplained
+    timers although none of them had changed.
+    """
+
+    class ShortRetention(TimerRegistry):
+        OPERATION_RETENTION = 2
+
+    path = tmp_path / "timer-state.sqlite"
+    registry = ShortRetention(path)
+    for index in range(5):
+        operation = TimerOperation(
+            operation_id=f"op-{index}",
+            event_key=f"channel-1|event-{index}|pdc-{index}",
+            movie_key=f"film-{index}",
+            action="add",
+            payload_json=json.dumps({"reason": f"rule {index}"}),
+        )
+        registry.record_pending(operation)
+        registry.commit_operation(
+            f"op-{index}",
+            replace(timer(), timer_id=str(index), guid="{guid-%d}" % index),
+        )
+
+    # Reopening prunes the journal down to two rows.
+    reopened = ShortRetention(path)
+    payloads = reopened.load_operation_payloads()
+
+    assert set(payloads) == {f"channel-1|event-{index}|pdc-{index}" for index in range(5)}
+    assert payloads["channel-1|event-0|pdc-0"]["reason"] == "rule 0"

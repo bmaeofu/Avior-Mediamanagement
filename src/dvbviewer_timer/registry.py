@@ -76,6 +76,11 @@ class TimerRegistry:
                     label TEXT NOT NULL,
                     created_at TEXT NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS timer_payloads (
+                    event_key TEXT PRIMARY KEY,
+                    payload_json TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
                 CREATE TABLE IF NOT EXISTS timer_operations (
                     operation_id TEXT PRIMARY KEY,
                     event_key TEXT NOT NULL,
@@ -96,6 +101,21 @@ class TimerRegistry:
                 "SELECT operation_id FROM timer_operations ORDER BY updated_at DESC, rowid DESC LIMIT ?"
                 ")",
                 (self.OPERATION_RETENTION,),
+            )
+            # The newest payload per timer used to live only in the journal, so
+            # the retention above deleted the reason of every timer older than
+            # the last 2000 operations: the overview reported more unexplained
+            # timers after every cycle. Carry them in their own table, and fill
+            # it once from the journal that is still there.
+            connection.execute(
+                "INSERT OR IGNORE INTO timer_payloads(event_key, payload_json, updated_at) "
+                "SELECT event_key, payload_json, updated_at FROM timer_operations "
+                "WHERE status = 'committed' AND action IN ('add', 'edit') "
+                "AND rowid IN ("
+                "SELECT MAX(rowid) FROM timer_operations "
+                "WHERE status = 'committed' AND action IN ('add', 'edit') "
+                "GROUP BY event_key"
+                ")"
             )
 
     def _connect(self) -> sqlite3.Connection:
@@ -154,9 +174,7 @@ class TimerRegistry:
         """
         with self._connect() as connection:
             rows = connection.execute(
-                "SELECT event_key, payload_json FROM timer_operations "
-                "WHERE status = 'committed' AND action IN ('add', 'edit') "
-                "ORDER BY updated_at DESC"
+                "SELECT event_key, payload_json FROM timer_payloads"
             ).fetchall()
         payloads: dict[str, dict[str, object]] = {}
         for row in rows:
@@ -272,6 +290,10 @@ class TimerRegistry:
                     "DELETE FROM managed_timers WHERE event_key = ?",
                     (operation["event_key"],),
                 )
+                connection.execute(
+                    "DELETE FROM timer_payloads WHERE event_key = ?",
+                    (operation["event_key"],),
+                )
             else:
                 if timer is None:
                     raise ValueError("add/edit operation cannot commit without a verified timer")
@@ -283,6 +305,13 @@ class TimerRegistry:
                     aliases.append(replaced_key)
                 aliases = tuple(dict.fromkeys(aliases))
                 signature = timer_signature(timer)
+                connection.execute(
+                    "INSERT INTO timer_payloads(event_key, payload_json, updated_at) "
+                    "VALUES (?, ?, ?) "
+                    "ON CONFLICT(event_key) DO UPDATE SET "
+                    "payload_json=excluded.payload_json, updated_at=excluded.updated_at",
+                    (operation["event_key"], operation["payload_json"], now),
+                )
                 connection.execute(
                     "INSERT INTO managed_timers(event_key, movie_key, timer_signature, timer_guid, timer_id, event_aliases, status, updated_at) "
                     "VALUES (?, ?, ?, ?, ?, ?, 'active', ?) "
