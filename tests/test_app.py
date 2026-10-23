@@ -1756,3 +1756,53 @@ def test_a_timer_without_a_matching_airing_still_gets_its_recorded_name() -> Non
     assert _generated_file_name_from_parts(
         "Alles gelogen", "Spielfilm Deutschland 2024", (), ("Spielfilm",)
     ) == "Alles gelogen"
+
+
+def test_a_foreign_timer_duplicating_a_managed_broadcast_is_redundant(tmp_path: Path) -> None:
+    """Two channels of one broadcaster air the same film at the same time.
+
+    The managed timer records it; the foreign one would write the same file
+    again. A different programme at the same time must stay.
+    """
+    config_path = tmp_path / "config.yaml"
+    write_config(config_path)
+    dvbms = FakeDvbms()
+    app = app_factory(
+        config_path,
+        tmp_path / "state",
+        client=dvbms,
+        avior_db=FakeAviorDb(),
+        library_scanner=empty_library,
+        log_reader=lambda movie: None,
+        start_scheduler=False,
+    )
+
+    async def run():
+        async with app.router.lifespan_context(app):
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as web:
+                await web.post("/api/reconcile")
+                created = (await web.get("/api/timers")).json()["managed"]
+                original = created[0]
+                twin = TimerRecord(
+                    timer_id="900",
+                    guid="{twin}",
+                    channel_id="other-channel",
+                    event_id=None,
+                    pdc=None,
+                    start=datetime.fromisoformat(original["start"]),
+                    stop=datetime.fromisoformat(original["stop"]),
+                    title=original["title"],
+                    source="Search:alt",
+                    recording=False,
+                )
+                stranger = replace(twin, timer_id="901", guid="{stranger}", title="Ein anderer Film")
+                dvbms.timers.extend([twin, stranger])
+                # The endpoint reads the cached list; a cycle refreshes it.
+                await web.post("/api/reconcile")
+                return await web.get("/api/timers/redundant-external")
+
+    payload = asyncio.run(run()).json()
+
+    flagged = {entry["timer_id"] for entry in payload["examples"]}
+    assert "900" in flagged, payload
+    assert "901" not in flagged, payload

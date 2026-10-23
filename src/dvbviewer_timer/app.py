@@ -1014,9 +1014,35 @@ class TimerApplication:
             channel.channel_id: channel.resolution for channel in self.config.channels
         }
         read_log = self.log_reader or self._default_log_reader()
+        # A foreign timer can duplicate a broadcast this service already
+        # records: a saved search from before the whitelist, or the same
+        # programme on a second channel of the same broadcaster. Two timers for
+        # one recording cost the same space twice.
+        managed_open = [
+            timer
+            for timer in timers
+            if timer.timer_id in managed_ids and (timer.recording or timer.start > datetime.now())
+        ]
         redundant: list[tuple[TimerRecord, str]] = []
         for timer in timers:
             if timer.timer_id in managed_ids or timer.recording:
+                continue
+            twin = next(
+                (
+                    candidate
+                    for candidate in managed_open
+                    # Same programme at the same time: SR Fernsehen and SWR BW
+                    # air the same film together. A different title at the same
+                    # time is a different recording and must stay.
+                    if normalize_title(candidate.title) == normalize_title(timer.title)
+                    and abs((candidate.start - timer.start).total_seconds()) <= 30 * 60
+                ),
+                None,
+            )
+            if twin is not None:
+                redundant.append(
+                    (timer, f"a managed timer records the same broadcast ({twin.channel_id})")
+                )
                 continue
             event = self.event_for_timer(timer, lookup)
             if event is None:

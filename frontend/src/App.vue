@@ -1144,13 +1144,14 @@ onBeforeUnmount(() => {
                 <div class="card-heading">
                   <div>
                     <p class="eyebrow">CAPACITY</p>
-                    <h3>Foreign timers whose recording already exists</h3>
+                    <h3>Redundant foreign timers</h3>
                   </div>
                   <v-btn size="small" variant="text" :loading="checkingRedundant" @click="onCheckRedundant">Check</v-btn>
                 </div>
                 <p class="muted small-note">
-                  Compares every foreign timer with the library using the quality policy.
-                  Only a recording that passes it makes its timer redundant.
+                  A foreign timer is redundant when a managed timer already records the same
+                  broadcast, or when the library holds that recording in a quality that passes
+                  the policy.
                 </p>
                 <template v-if="redundantExternal">
                   <p v-if="!redundantExternal.count" class="muted small-note">No redundant foreign timer found.</p>
