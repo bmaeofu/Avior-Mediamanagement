@@ -31,7 +31,12 @@ from .dvbms import DvbmsClient, DvbmsError
 from .epg_store import EpgStore
 from .library import LibraryIndex, MovieFile, log_facts, normalize_title, scan_library
 from .planner import DesiredTimerSet, plan_movie_timers
-from .reconcile import ReconcileReport, commit_intents, reconcile_timers
+from .reconcile import (
+    ReconcileReport,
+    _delete_owned_timer,
+    commit_intents,
+    reconcile_timers,
+)
 from .registry import ManagedTimer, TimerRegistry, timer_signature
 from .rules import (
     Classifier,
@@ -495,6 +500,46 @@ class TimerApplication:
                 self._phase("idle", "")
             return self.status()
 
+    async def purge_timers_without_reason(self) -> dict[str, int]:
+        """Delete managed timers whose journal entry kept no reason.
+
+        They predate the journal field, so nothing explains why they exist. The
+        removal goes through the same journaled delete path as a normal cycle,
+        and the immediate reconciliation recreates every airing that is still
+        wanted - this time with its reason.
+        """
+        timers = await self.client.get_timers()
+        managed_ids = self.registry.managed_timer_ids_for(timers)
+        payloads = self.registry.load_operation_payloads()
+        by_guid = {timer.guid: timer for timer in timers if timer.guid}
+        by_timer_id = {timer.timer_id: timer for timer in timers}
+
+        deleted = 0
+        failed = 0
+        candidates = 0
+        for owner in self.registry.load_managed_timers():
+            payload = payloads.get(owner.event_key) or {}
+            if payload.get("reason"):
+                continue
+            live = by_guid.get(owner.timer_guid or "") or by_timer_id.get(owner.timer_id or "")
+            if live is None or live.timer_id not in managed_ids:
+                continue
+            if live.recording:
+                continue
+            candidates += 1
+            if await _delete_owned_timer(self.client, self.registry, owner):
+                deleted += 1
+            else:
+                failed += 1
+
+        report = await self.reconcile_once()
+        return {
+            "candidates": candidates,
+            "deleted": deleted,
+            "failed": failed,
+            "recreated": int(report.get("timers_added") or 0),
+        }
+
     async def run_scheduler(self) -> None:
         while True:
             await self.reconcile_once()
@@ -768,6 +813,9 @@ def create_app(
                     else "reason not recorded for this timer"
                 )
             value["reason"] = reason
+            # True when the journal entry for this timer carried a reason, which
+            # only timers created after the journal kept it can say.
+            value["reason_recorded"] = bool(payload.get("reason"))
             return value
 
         return {
@@ -839,6 +887,11 @@ def create_app(
         if not service.registry.remove_series_exclusion(key):
             raise HTTPException(status_code=404, detail=f"unknown exclusion: {key}")
         return {"removed": key}
+
+    @app.post("/api/timers/purge-unreported")
+    async def purge_unreported():
+        result = await service.purge_timers_without_reason()
+        return result
 
     @app.get("/api/includes")
     async def get_includes():

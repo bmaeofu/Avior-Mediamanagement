@@ -118,3 +118,14 @@ export function includeBroadcasts(
 export function removeInclude(key: string): Promise<{ removed: string }> {
   return request(`/api/includes/${encodeURIComponent(key)}`, { method: "DELETE" });
 }
+
+export interface PurgeResult {
+  candidates: number;
+  deleted: number;
+  failed: number;
+  recreated: number;
+}
+
+export function purgeUnreportedTimers(): Promise<PurgeResult> {
+  return request("/api/timers/purge-unreported", { method: "POST" });
+}

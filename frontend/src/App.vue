@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import {
   excludeTimer,
+  purgeUnreportedTimers,
   getChannels,
   getConfig,
   getDecisions,
@@ -210,6 +211,13 @@ const timerList = ref<"managed" | "external" | "caps" | "excluded">("managed");
 const exclusions = ref<ExcludedSeries[]>([]);
 const exclusionNotice = ref("");
 const exclusionError = ref("");
+// Managed timers whose journal entry kept no reason: they predate the field and
+// nothing explains why they exist.
+const unreportedCount = computed(
+  () => timers.value.managed.filter((timer) => !timer.reason_recorded).length,
+);
+const confirmPurge = ref(false);
+const purging = ref(false);
 const timerPage = ref(0);
 // The overview is for timers that are still ahead or running; completed ones
 // would only make the lists longer.
@@ -379,6 +387,22 @@ async function onExcludeTimer(timer: { timer_id: string }) {
     }
   } catch (error) {
     exclusionError.value = errorMessage(error);
+  }
+}
+
+async function onPurgeUnreported() {
+  purging.value = true;
+  exclusionError.value = "";
+  exclusionNotice.value = "";
+  try {
+    const result = await purgeUnreportedTimers();
+    confirmPurge.value = false;
+    await refreshAll();
+    exclusionNotice.value = `${result.deleted} timer(s) without a reason deleted, ${result.recreated} recreated with one.`;
+  } catch (error) {
+    exclusionError.value = errorMessage(error);
+  } finally {
+    purging.value = false;
   }
 }
 
@@ -900,6 +924,28 @@ onBeforeUnmount(() => {
                 </v-btn-toggle>
               </div>
 
+              <v-alert v-if="unreportedCount" type="warning" variant="tonal" density="compact" class="run-error">
+                <div class="run-error-title">{{ unreportedCount }} managed timer(s) carry no recorded reason</div>
+                <div class="muted small-note">They were created before the journal kept it. Deleting them lets the next cycle recreate the airings that are still wanted, with their reason.</div>
+                <v-btn size="small" variant="text" class="purge-button" @click="confirmPurge = true">Delete and recreate</v-btn>
+              </v-alert>
+
+              <v-dialog v-model="confirmPurge" max-width="460">
+                <v-card>
+                  <v-card-title>Delete {{ unreportedCount }} timer(s) without a reason?</v-card-title>
+                  <v-card-text>
+                    Each managed timer is removed through the journaled delete path, then one
+                    reconciliation runs immediately. Airings that are still wanted are planned
+                    again with their reason.
+                  </v-card-text>
+                  <v-card-actions>
+                    <v-spacer />
+                    <v-btn variant="text" @click="confirmPurge = false">Cancel</v-btn>
+                    <v-btn color="warning" :loading="purging" @click="onPurgeUnreported">Delete</v-btn>
+                  </v-card-actions>
+                </v-card>
+              </v-dialog>
+
               <v-alert v-if="exclusionError" type="error" variant="tonal" density="compact" class="run-error">{{ exclusionError }}</v-alert>
               <v-alert v-if="exclusionNotice" type="info" variant="tonal" density="compact" class="run-error">{{ exclusionNotice }}</v-alert>
 
@@ -1056,6 +1102,7 @@ h3 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -.015em; }
 .filter-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; align-items: center; }
 .include-list { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; }
 .type-filter { max-width: 170px; }
+.purge-button { margin-top: 4px; }
 .timer-list-heading { align-items: center; gap: 12px; flex-wrap: wrap; }
 .table-pager { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding-top: 10px; border-top: 1px solid var(--border, #e3e9e4); margin-top: 10px; }
 .pager-buttons { display: flex; gap: 4px; }

@@ -909,3 +909,63 @@ def test_a_missing_epg_snapshot_uses_the_retry_delay(tmp_path: Path) -> None:
     service.epg_refreshed_at = None
 
     assert service.next_run_delay() == service.config.timer.reconciliation_interval_seconds
+
+
+def test_purging_removes_managed_timers_without_a_recorded_reason(tmp_path: Path) -> None:
+    """Timers created before the journal kept a reason are removed and recreated.
+
+    The point is that no managed timer is left without an explanation, so the
+    purge deletes the unexplained ones and the cycle that follows plans the
+    airings that are still wanted - this time with their reason.
+    """
+    config_path = tmp_path / "config.yaml"
+    write_config(config_path)
+    dvbms = FakeDvbms()
+    app = create_app(
+        config_path,
+        tmp_path / "state",
+        client=dvbms,
+        library_scanner=empty_library,
+        start_scheduler=False,
+    )
+    service = app.state.timer_service
+
+    legacy = TimerRecord(
+        timer_id="legacy-1",
+        guid="{legacy-guid}",
+        channel_id="channel-9",
+        event_id="legacy-event",
+        pdc="legacy-pdc",
+        start=datetime.now() + timedelta(days=3),
+        stop=datetime.now() + timedelta(days=3, minutes=45),
+        title="Ein alter Timer",
+        source="API",
+        recording=False,
+    )
+    async def run():
+        async with app.router.lifespan_context(app):
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app), base_url="http://test"
+            ) as web:
+                await web.post("/api/reconcile")
+                # Seeded after the cycle: a managed timer that no longer matches
+                # any airing is otherwise removed as obsolete before we can look
+                # at it.
+                dvbms.timers.append(legacy)
+                operation = TimerOperation(
+                    "legacy", "channel-9|legacy-event|legacy-pdc", "altertimer:2020", "add", "{}"
+                )
+                service.registry.record_pending(operation)
+                service.registry.commit_operation("legacy", legacy)
+                before = await web.get("/api/timers")
+                purged = await web.post("/api/timers/purge-unreported")
+                after = await web.get("/api/timers")
+        return before, purged, after
+
+    before, purged, after = asyncio.run(run())
+
+    assert any(not t["reason_recorded"] for t in before.json()["managed"])
+    assert purged.status_code == 200
+    assert purged.json()["deleted"] == 1
+    assert all(t["reason_recorded"] for t in after.json()["managed"])
+    assert all(t["timer_id"] != "legacy-1" for t in after.json()["managed"] + after.json()["external"])
