@@ -183,6 +183,10 @@ class EpisodePattern(StrictModel):
 
 class SeriesConfig(StrictModel):
     episode_patterns: tuple[EpisodePattern, ...]
+    # Record the episodes of a series the library already holds, even when no
+    # rule mentions it. On this installation that adds 246 airings over three
+    # weeks of EPG, dominated by daily series, so it stays switchable.
+    record_missing_episodes: bool = True
 
     @field_validator("episode_patterns")
     @classmethod

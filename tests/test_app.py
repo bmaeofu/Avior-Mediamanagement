@@ -17,6 +17,7 @@ from dvbviewer_timer.library import LibraryIndex, MovieFile, normalize_title
 from dvbviewer_timer.rules import canonical_movie_key
 from dvbviewer_timer.log_metadata import LogFacts, RecordingMetadata
 from dvbviewer_timer.app import TimerApplication
+from dvbviewer_timer.app import _apply_library_series
 from dvbviewer_timer.app import _apply_series_inclusion
 from dvbviewer_timer.app import create_app as app_factory
 
@@ -1324,3 +1325,41 @@ def test_a_plain_episode_counter_does_not_pull_in_the_whole_series() -> None:
         "include",
         "include",
     ]
+
+
+def test_an_episode_of_a_recorded_series_is_included_without_a_rule() -> None:
+    """The library already holds the series, so the next episode is wanted."""
+    from dvbviewer_timer.config import EpisodePattern
+    from dvbviewer_timer.library import LibraryIndex
+
+    patterns = (EpisodePattern(name="folge", pattern=r"\s*\(\s*\d{1,6}\s*\)\s*$"),)
+    base = FakeDvbms().event
+
+    def part(title: str):
+        event = replace(base, title=title)
+        return Decision(event, canonical_movie_key(event), "unresolved", "no rule", None, "unresolved")
+
+    recorded = MovieFile(
+        path=Path("/media/tv/KrimiHD/Morden im Norden/Heiter bis tödlich - Morden im Norden (3) - Mann am Spieß.mkv"),
+        canonical_key="heiterbistödlichmordenimnorden3mannamspieß",
+        aliases=(),
+        year=None,
+        log_status="missing",
+        metadata=None,
+        duration_seconds=None,
+        width=None,
+        height=None,
+        audio_codecs=(),
+        audio_channels=(),
+    )
+    library = LibraryIndex(movies=(recorded,), by_canonical_key={}, scan_errors=())
+
+    result = _apply_library_series(
+        [part("Morden im Norden (118)"), part("Ein Film ohne Zähler")],
+        patterns,
+        library,
+    )
+
+    assert result[0].action == "include"
+    assert result[0].origin == "library"
+    assert result[1].action == "unresolved"

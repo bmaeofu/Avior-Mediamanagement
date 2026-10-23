@@ -965,7 +965,7 @@ onBeforeUnmount(() => {
                       <td>{{ item.event.channel_name || item.event.channel_id }}</td>
                       <td>
                         <v-chip size="small" :color="actionColor(item.action)" variant="tonal">{{ item.action }}</v-chip>
-                        <span class="table-subtitle">{{ item.origin === "llm" ? "LLM-derived" : item.origin === "rules" ? "Deterministic rule" : item.origin === "operator" ? "Operator override" : item.origin === "series" ? "Same series as an included episode" : "Unresolved" }}
+                        <span class="table-subtitle">{{ item.origin === "llm" ? "LLM-derived" : item.origin === "rules" ? "Deterministic rule" : item.origin === "operator" ? "Operator override" : item.origin === "series" ? "Same series as an included episode" : item.origin === "library" ? "Series already in the library" : "Unresolved" }}
                           <span v-if='item.origin === "llm" && item.confidence !== null'> · Confidence {{ Math.round(item.confidence * 100) }}%</span>
                         </span>
                         <v-btn

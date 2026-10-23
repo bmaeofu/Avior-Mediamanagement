@@ -48,6 +48,9 @@ class TimerRegistry:
 
     # Rows kept in the operations journal. The GUI reads at most 200.
     OPERATION_RETENTION = 2000
+    # Payload rows written before this version carry the complete timer list of
+    # the cycle as preexisting_timer_refs. They are rewritten once, below.
+    PAYLOAD_VERSION = 1
 
     def __init__(self, path: str | Path) -> None:
         self.path = str(path)
@@ -107,6 +110,7 @@ class TimerRegistry:
             # the last 2000 operations: the overview reported more unexplained
             # timers after every cycle. Carry them in their own table, and fill
             # it once from the journal that is still there.
+            rewritten = self._shrink_payloads(connection)
             connection.execute(
                 "INSERT OR IGNORE INTO timer_payloads(event_key, payload_json, updated_at) "
                 "SELECT event_key, payload_json, updated_at FROM timer_operations "
@@ -117,6 +121,47 @@ class TimerRegistry:
                 "GROUP BY event_key"
                 ")"
             )
+        if rewritten and self.path != ":memory:":
+            # VACUUM runs outside a transaction; the deleted blobs otherwise
+            # stay in the file as free pages.
+            vacuum = sqlite3.connect(self.path, timeout=30)
+            vacuum.isolation_level = None
+            vacuum.execute("VACUUM")
+            vacuum.close()
+
+    def _shrink_payloads(self, connection: sqlite3.Connection) -> int:
+        """Drop the stored baseline from payloads written by older versions.
+
+        Every add stored the whole timer list (about 260 KB) as
+        preexisting_timer_refs, so the registry reached 507 MB and reading the
+        payloads for the overview parsed hundreds of megabytes per request.
+        """
+        if connection.execute("PRAGMA user_version").fetchone()[0] >= self.PAYLOAD_VERSION:
+            return 0
+        rewritten = 0
+        for table in ("timer_operations", "timer_payloads"):
+            rows = connection.execute(
+                f"SELECT rowid AS rid, payload_json FROM {table} "
+                "WHERE payload_json LIKE '%preexisting_timer_refs%'"
+            ).fetchall()
+            updates = []
+            for row in rows:
+                try:
+                    payload = json.loads(row["payload_json"])
+                except (TypeError, ValueError):
+                    continue
+                if not isinstance(payload, dict):
+                    continue
+                if payload.pop("preexisting_timer_refs", None) is None:
+                    continue
+                updates.append((json.dumps(payload), row["rid"]))
+            if updates:
+                connection.executemany(
+                    f"UPDATE {table} SET payload_json = ? WHERE rowid = ?", updates
+                )
+                rewritten += len(updates)
+        connection.execute(f"PRAGMA user_version = {self.PAYLOAD_VERSION}")
+        return rewritten
 
     def _connect(self) -> sqlite3.Connection:
         connection = sqlite3.connect(self.path, timeout=30)

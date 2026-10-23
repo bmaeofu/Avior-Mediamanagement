@@ -200,3 +200,37 @@ def test_a_reason_survives_the_journal_retention(tmp_path) -> None:
 
     assert set(payloads) == {f"channel-1|event-{index}|pdc-{index}" for index in range(5)}
     assert payloads["channel-1|event-0|pdc-0"]["reason"] == "rule 0"
+
+
+def test_a_stored_baseline_is_dropped_from_old_payloads(tmp_path) -> None:
+    """Every add stored the full timer list as preexisting_timer_refs.
+
+    That made the registry 507 MB and every overview request parse hundreds of
+    megabytes. Reopening rewrites the rows once and leaves the reason intact.
+    """
+    path = tmp_path / "timer-state.sqlite"
+    registry = TimerRegistry(path)
+    operation = TimerOperation(
+        operation_id="op-1",
+        event_key="channel-1|event-1|pdc-1",
+        movie_key="allesgelogen:2024",
+        action="add",
+        payload_json=json.dumps(
+            {
+                "reason": "rule match",
+                "preexisting_timer_refs": [{"timer_id": str(i), "timer_guid": None} for i in range(200)],
+            }
+        ),
+    )
+    registry.record_pending(operation)
+    registry.commit_operation("op-1", timer())
+
+    # Simulate a database written by the previous version.
+    with registry._connect() as connection:
+        connection.execute(f"PRAGMA user_version = {TimerRegistry.PAYLOAD_VERSION - 1}")
+
+    reopened = TimerRegistry(path)
+    payload = reopened.load_operation_payloads()["channel-1|event-1|pdc-1"]
+
+    assert "preexisting_timer_refs" not in payload
+    assert payload["reason"] == "rule match"

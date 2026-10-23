@@ -315,7 +315,12 @@ async def _submit_timer_add(
     """
     event_key = _event_key(event)
     payload = _event_payload(event, movie_key, reason)
-    payload["preexisting_timer_refs"] = [
+    # The baseline is used once, by the confirmation pass of this cycle. Storing
+    # it with every add put the complete timer list into each journal row: 1300
+    # adds made the registry 507 MB and every payload read parse hundreds of
+    # megabytes. It is kept in memory only.
+    verification = dict(payload)
+    verification["preexisting_timer_refs"] = [
         {"timer_id": timer.timer_id, "timer_guid": timer.guid} for timer in baseline
     ]
     operation = TimerOperation(uuid.uuid4().hex, event_key, movie_key, "add", json.dumps(payload))
@@ -327,8 +332,8 @@ async def _submit_timer_add(
         # the entry is left for the confirmation pass to resolve. The caller
         # counts consecutive failures to stop a cycle against a dead endpoint.
         registry.fail_operation(operation.operation_id, str(exc))
-        return operation, payload, False, str(exc)
-    return operation, payload, True, ""
+        return operation, verification, False, str(exc)
+    return operation, verification, True, ""
 
 
 async def _verify_pending_adds(

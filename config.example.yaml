@@ -48,6 +48,10 @@ media:
 # "(2/4)" and also carries long-running daily-soap counters such as "(4402)".
 # Referenced from film rules with: field: "episode", operator: "equals", value: "true".
 series:
+  # Record the missing episodes of a series the library already holds, even
+  # when no film rule mentions it. Measured on a 4100-series library: 246
+  # airings over three weeks, so set this to false to keep rules in charge.
+  record_missing_episodes: true
   episode_patterns:
     - name: "sxxexx"          # S01E02 / S01_E01
       pattern: '(?:^|[\s(\-])[Ss]\d{1,2}[\s_]?[Ee]\d{1,2}(?:[\s)\-_]|$)'

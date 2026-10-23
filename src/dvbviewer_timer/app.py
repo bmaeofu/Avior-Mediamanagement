@@ -109,6 +109,91 @@ class TimerLookup:
     owners_by_signature: dict[str, list["ManagedTimer"]]
 
 
+_LIBRARY_EPISODE_MARKER = re.compile(r"\(\s*\d{1,6}(?:[_\s/]\d{1,6})?\s*\)")
+
+
+def _library_series_keys(library: LibraryIndex, patterns: Sequence[object]) -> set[str]:
+    """Series names the library already holds at least one episode of.
+
+    A recorded series is named "<series> (3) - <episode>" or "(3_5)" for a part
+    of a multi-part broadcast, and the folder usually repeats the series name.
+    Both are collected, because the operator's question is whether this series
+    is one he records, not whether one specific file exists.
+    """
+    keys: set[str] = set()
+    for movie in library.movies:
+        stem = movie.path.stem
+        match = _LIBRARY_EPISODE_MARKER.search(stem)
+        if match is not None:
+            prefix = normalize_title(stem[: match.start()])
+            if len(prefix) >= 8:
+                keys.add(prefix)
+            folder = normalize_title(movie.path.parent.name)
+            if len(folder) >= 4:
+                keys.add(folder)
+    return keys
+
+
+def _apply_library_series(
+    decisions: Sequence[Decision],
+    patterns: Sequence[object],
+    library: LibraryIndex,
+) -> list[Decision]:
+    """Record missing episodes of a series the library already holds.
+
+    The operator keeps these series by hand; a rule that does not mention them
+    must not stop the next episode. Only titles with an episode marker take
+    part, and a recorded episode still goes through the normal name match, so
+    an episode that is already in the library stays a skip.
+    """
+    wanted: set[str] = set()
+    for decision in decisions:
+        if decision.action != "unresolved":
+            continue
+        if episode_marker(decision.event.title, patterns) is None:
+            continue
+        wanted.add(series_key(decision.event.title, patterns))
+
+    if not wanted:
+        return list(decisions)
+
+    known = {key for key in wanted if len(key) >= 8}
+    if not known:
+        return list(decisions)
+    library_keys = _library_series_keys(library, patterns)
+    if not library_keys:
+        return list(decisions)
+    matched = {
+        key for key in known
+        if any(recorded.endswith(key) for recorded in library_keys)
+    }
+    if not matched:
+        return list(decisions)
+
+    result: list[Decision] = []
+    for decision in decisions:
+        if decision.action != "unresolved":
+            result.append(decision)
+            continue
+        if episode_marker(decision.event.title, patterns) is None:
+            result.append(decision)
+            continue
+        key = series_key(decision.event.title, patterns)
+        if key not in matched:
+            result.append(decision)
+            continue
+        result.append(
+            replace(
+                decision,
+                action="include",
+                reason="series is already in the library; this episode is missing",
+                confidence=None,
+                origin="library",
+            )
+        )
+    return result
+
+
 def _apply_series_inclusion(
     decisions: Sequence[Decision],
     patterns: Sequence[object],
@@ -503,6 +588,8 @@ class TimerApplication:
                         fallback_description=fallback,
                     )
                 )
+            if config.series.record_missing_episodes:
+                decisions = _apply_library_series(decisions, config.series.episode_patterns, library)
             decisions = _apply_series_inclusion(decisions, config.series.episode_patterns)
             excluded_series = self.registry.series_exclusion_keys()
             included_movies = self.registry.movie_include_keys()
