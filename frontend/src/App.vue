@@ -346,9 +346,19 @@ async function onExcludeTimer(timer: { timer_id: string }) {
   try {
     const result = await excludeTimer(timer.timer_id);
     await refreshAll();
-    exclusionNotice.value = result.timer_was_managed
-      ? `"${result.label}" is excluded and its managed timer was removed.`
-      : `"${result.label}" is excluded. The manual timer stays, because this service never deletes timers it does not own.`;
+    // Report what the cycle actually did, not what it was asked to do: the
+    // removal happens inside the reconciliation this request triggers.
+    const removed = result.status?.timers_deleted ?? 0;
+    const conflicts = result.status?.reconciliation_conflicts ?? [];
+    if (!result.timer_was_managed) {
+      exclusionNotice.value = `"${result.label}" is excluded. The manual timer stays, because this service never deletes timers it does not own.`;
+    } else if (removed > 0) {
+      exclusionNotice.value = `"${result.label}" is excluded and its managed timer was removed.`;
+    } else if (conflicts.length) {
+      exclusionNotice.value = `"${result.label}" is excluded, but the timer could not be removed: ${conflicts[0]}`;
+    } else {
+      exclusionNotice.value = `"${result.label}" is excluded. No timer for it is active any more.`;
+    }
   } catch (error) {
     exclusionError.value = errorMessage(error);
   }

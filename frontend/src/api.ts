@@ -81,6 +81,7 @@ export interface ExclusionResult {
   key: string;
   label: string;
   timer_was_managed: boolean;
+  status: StatusResponse;
 }
 
 export function excludeTimer(timerId: string): Promise<ExclusionResult> {
