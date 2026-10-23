@@ -1133,6 +1133,21 @@ class TimerApplication:
         return next(iter(matching_movie_keys)) if len(matching_movie_keys) == 1 else None
 
 
+def _generated_file_name_from_parts(
+    title: str,
+    subtitle: str,
+    name_excludes: Sequence[str],
+    subtitle_excludes: Sequence[str],
+) -> str:
+    """The recorded name when no EPG event is left to ask."""
+    return build_avior_output_name(
+        title,
+        subtitle,
+        name_excludes=name_excludes,
+        subtitle_excludes=subtitle_excludes,
+    )
+
+
 def _generated_file_name(
     event: EpgEvent,
     name_excludes: Sequence[str],
@@ -1299,11 +1314,23 @@ def create_app(
             # writes carries the episode ("Abenteuer Wildnis - ..."), the movie
             # key carries only the title.
             matched_event = service.event_for_timer(timer, lookup)
-            value["file_name"] = (
-                _generated_file_name(matched_event, name_excludes, subtitle_excludes)
-                if matched_event is not None
-                else None
-            )
+            if matched_event is not None:
+                value["file_name"] = _generated_file_name(
+                    matched_event, name_excludes, subtitle_excludes
+                )
+            else:
+                # The airing left the snapshot. Our own timers still know their
+                # Info line from the journal; a foreign one usually carries the
+                # full programme name in its own title.
+                payload_subtitle = payloads.get(event_key_by_timer.get(timer.timer_id, ""), {}).get(
+                    "subtitle"
+                )
+                value["file_name"] = _generated_file_name_from_parts(
+                    timer.title,
+                    payload_subtitle if isinstance(payload_subtitle, str) else "",
+                    name_excludes,
+                    subtitle_excludes,
+                )
             value["open"] = timer.recording or timer.start > now
             value["channel_name"] = channel_names.get(timer.channel_id, timer.channel_id)
             payload = payloads.get(event_key_by_timer.get(timer.timer_id, ""), {})

@@ -1739,3 +1739,20 @@ def test_the_redundancy_check_works_without_an_injected_reader(tmp_path: Path) -
     assert response.status_code == 200, response.json()
     # No .log beside the file, so its quality is unknown and the timer stays.
     assert response.json()["count"] == 0, response.json()["examples"]
+
+
+def test_a_timer_without_a_matching_airing_still_gets_its_recorded_name() -> None:
+    """The episode survives in the journal after the EPG dropped the airing.
+
+    Falling back to the movie key would collapse every episode of a series into
+    one cap entry, which is the bug this replaces.
+    """
+    from dvbviewer_timer.app import _generated_file_name_from_parts
+
+    assert _generated_file_name_from_parts(
+        "Abenteuer Wildnis", "Island", (), ()
+    ) == "Abenteuer Wildnis - Island"
+    # A film keeps its bare title because the Info line is excluded.
+    assert _generated_file_name_from_parts(
+        "Alles gelogen", "Spielfilm Deutschland 2024", (), ("Spielfilm",)
+    ) == "Alles gelogen"

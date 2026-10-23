@@ -22,7 +22,7 @@ function timer(id: string, movieKey: string | null, start: string, open: boolean
     source: null,
     recording: false,
     movie_key: movieKey,
-    file_name: null,
+    file_name: "",
     open,
     channel_name: "Das Erste HD (AC3,deu)",
     subtitle: "",
@@ -135,7 +135,7 @@ describe("programme runtime", () => {
 });
 
 describe("per-movie timer cap", () => {
-  function entry(id: string, movieKey: string | null, fileName: string | null): TimerRecord {
+  function entry(id: string, movieKey: string | null, fileName: string): TimerRecord {
     return { ...timer(id, movieKey, "2026-10-21T20:15:00", true), file_name: fileName };
   }
 
@@ -157,7 +157,7 @@ describe("per-movie timer cap", () => {
   });
 
   it("falls back to the movie key when the airing is unknown", () => {
-    const groups = groupOpenTimersByMovie([entry("a", "abenteuerwildnis", null)], 2);
+    const groups = groupOpenTimersByMovie([entry("a", "abenteuerwildnis", "")], 2);
     assert.deepEqual(groups.map((group) => group.label), ["abenteuerwildnis"]);
   });
 });

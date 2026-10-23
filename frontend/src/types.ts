@@ -72,7 +72,7 @@ export interface TimerRecord {
   source: string | null;
   recording: boolean;
   movie_key: string | null;
-  file_name: string | null;
+  file_name: string;
   open: boolean;
   channel_name: string;
   subtitle: string;
