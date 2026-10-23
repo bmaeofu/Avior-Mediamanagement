@@ -1018,7 +1018,10 @@ onBeforeUnmount(() => {
                           @click="onIncludeBroadcast(item)"
                         >Include</v-btn>
                       </td>
-                      <td><v-chip size="small" :color="actionColor(item.timer_action)" variant="tonal">{{ item.timer_action }}</v-chip><span class="table-subtitle">{{ item.movie_key ?? "No canonical identity" }}</span></td>
+                      <td>
+                        <v-chip size="small" :color="actionColor(item.timer_action)" variant="tonal">{{ item.timer_action }}</v-chip>
+                        <span class="table-subtitle">{{ item.file_name || item.movie_key || "No canonical identity" }}</span>
+                      </td>
                       <td><strong>{{ item.reason }}</strong><span class="table-subtitle">{{ item.timer_reason }}</span></td>
                     </tr>
                   </tbody>

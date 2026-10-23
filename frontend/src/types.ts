@@ -49,6 +49,7 @@ export interface EpgEvent {
 export interface DecisionResult {
   event: EpgEvent;
   movie_key: string | null;
+  file_name: string;
   action: string;
   reason: string;
   confidence: number | null;

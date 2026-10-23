@@ -45,6 +45,7 @@ configure_logging()
 
 
 from .avior import AviorMongoError, AviorMongoRepository
+from .avior_filename import build_avior_output_name
 
 from .config import AppConfig, ConfigError, load_config
 from .domain import Channel, Decision, EpgEvent, TimerOptions, TimerRecord
@@ -69,6 +70,7 @@ from .rules import (
     MOVIE_INCLUDE_PREFIX,
     SERIES_INCLUDE_PREFIX,
     episode_marker,
+    event_info_line_and_year,
     include_key,
     series_key,
     series_label,
@@ -666,6 +668,12 @@ class TimerApplication:
                 {
                     "event": decision.event,
                     "movie_key": decision.movie_key,
+                    # The name Avior-Go writes for this airing, which is what the
+                    # plan groups by: one episode of a series, the bare title for
+                    # a film whose Info line the exclusions remove.
+                    "file_name": _generated_file_name(
+                        decision.event, name_excludes, subtitle_excludes
+                    ),
                     "action": decision.action,
                     "reason": decision.reason,
                     "confidence": decision.confidence,
@@ -1031,6 +1039,21 @@ class TimerApplication:
                     matching_movie_keys.add(movie_key)
 
         return next(iter(matching_movie_keys)) if len(matching_movie_keys) == 1 else None
+
+
+def _generated_file_name(
+    event: EpgEvent,
+    name_excludes: Sequence[str],
+    subtitle_excludes: Sequence[str],
+) -> str:
+    """The file name Avior-Go writes for this airing, without extension."""
+    info_line, _year = event_info_line_and_year(event)
+    return build_avior_output_name(
+        event.title,
+        info_line or "",
+        name_excludes=name_excludes,
+        subtitle_excludes=subtitle_excludes,
+    )
 
 
 def _event_from_json(value: object) -> EpgEvent | None:

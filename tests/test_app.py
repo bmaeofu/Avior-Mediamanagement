@@ -1563,3 +1563,33 @@ def test_the_last_run_survives_a_restart(tmp_path: Path) -> None:
     assert payload["last_run_at"] is not None
     assert payload["status"] != "not-run"
     assert payload["timers_added"] == 1
+
+
+def test_the_decision_carries_the_name_avior_go_writes(tmp_path: Path) -> None:
+    """The plan groups by the recorded name, so the list has to show it.
+
+    A film whose Info line the exclusions remove keeps the bare title; a series
+    episode keeps its subtitle and is therefore its own plan unit.
+    """
+    config_path = tmp_path / "config.yaml"
+    write_config(config_path)
+    dvbms = FakeDvbms()
+    app = create_app(
+        config_path,
+        tmp_path / "state",
+        client=dvbms,
+        library_scanner=empty_library,
+        start_scheduler=False,
+    )
+
+    async def run():
+        async with app.router.lifespan_context(app):
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as web:
+                await web.post("/api/reconcile")
+                return await web.get("/api/decisions")
+
+    payload = asyncio.run(run()).json()
+
+    # Without an Avior connection there are no exclusion lists, so the Info line
+    # stays part of the name.
+    assert payload[0]["file_name"] == "Alles gelogen - Spielfilm Deutschland 2024"
