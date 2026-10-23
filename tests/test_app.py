@@ -596,8 +596,9 @@ def test_excluding_a_timer_deletes_it_and_blocks_every_rule(tmp_path: Path) -> N
                 timer_id = timers.json()["managed"][0]["timer_id"]
                 excluded = await web.post("/api/exclusions", json={"timer_id": timer_id})
                 listing = await web.get("/api/exclusions")
-                after = await web.get("/api/timers")
+                # The request schedules the cycle; run it before reading the list.
                 again = await web.post("/api/reconcile")
+                after = await web.get("/api/timers")
         return first, excluded, listing, after, again
 
     first, excluded, listing, after, again = asyncio.run(run())
@@ -607,6 +608,7 @@ def test_excluding_a_timer_deletes_it_and_blocks_every_rule(tmp_path: Path) -> N
     assert excluded.json()["key"] == "mordenimnorden"
     assert excluded.json()["label"] == "Morden im Norden"
     assert excluded.json()["timer_was_managed"] is True
+    assert excluded.json()["cycle"] == "scheduled"
 
     assert listing.json() == [{"key": "mordenimnorden", "label": "Morden im Norden"}]
     assert after.json()["managed"] == []
@@ -678,16 +680,19 @@ def test_an_included_broadcast_is_recorded_without_any_rule(tmp_path: Path) -> N
                     "/api/includes",
                     json={"items": [{"key": "allesgelogen", "label": "Alles gelogen"}]},
                 )
+                # The request only schedules the cycle now, so run it here.
+                cycle = await web.post("/api/reconcile")
                 listing = await web.get("/api/includes")
                 decisions = await web.get("/api/decisions")
-        return plain, added, listing, decisions
+        return plain, added, cycle, listing, decisions
 
-    plain, added, listing, decisions = asyncio.run(run())
+    plain, added, cycle, listing, decisions = asyncio.run(run())
 
     assert plain.json()["timers_added"] == 0, "no rule should have matched"
     assert added.status_code == 200
     assert added.json()["added"] == 1
-    assert added.json()["status"]["timers_added"] == 1
+    assert added.json()["cycle"] == "scheduled"
+    assert cycle.json()["timers_added"] == 1
     assert listing.json() == [
         {"key": "movie:allesgelogen", "label": "Alles gelogen"}
     ], "a one-off is included under its own identity"
@@ -787,18 +792,20 @@ def test_including_one_episode_covers_the_whole_series(tmp_path: Path) -> None:
                         ]
                     },
                 )
+                cycle = await web.post("/api/reconcile")
                 listing = await web.get("/api/includes")
-        return plain, included, listing
+        return plain, included, cycle, listing
 
-    plain, included, listing = asyncio.run(run())
+    plain, included, cycle, listing = asyncio.run(run())
 
     assert plain.json()["timers_added"] == 0
     assert included.status_code == 200
+    assert included.json()["cycle"] == "scheduled"
     assert listing.json() == [
         {"key": "series:mordenimnorden", "label": "Morden im Norden"}
     ]
     # Both episodes of the series are now scheduled.
-    assert included.json()["status"]["timers_added"] == 2
+    assert cycle.json()["timers_added"] == 2
 
 
 def test_including_a_one_off_does_not_cover_a_different_film(tmp_path: Path) -> None:

@@ -135,6 +135,16 @@ const includeChips = computed(() => {
   }));
 });
 const includeNotice = ref("");
+// Short confirmation for the two row actions. A full cycle takes minutes, so
+// the click is acknowledged immediately and the list follows when it is done.
+const actionSnackbar = ref(false);
+const actionMessage = ref("");
+const actionError = ref(false);
+function confirmAction(message: string, failed = false) {
+  actionMessage.value = message;
+  actionError.value = failed;
+  actionSnackbar.value = true;
+}
 const includeError = ref("");
 
 const decisionChannels = computed(() =>
@@ -186,10 +196,10 @@ async function onIncludeBroadcast(item: DecisionResult) {
   includeNotice.value = "";
   try {
     await includeBroadcasts([{ key: item.movie_key, label: item.event.title }]);
-    await refreshAll();
-    includeNotice.value = `${item.event.title} is recorded regardless of the rules.`;
+    confirmAction(`"${item.event.title}" is on the include list; the running cycle records it.`);
+    void refreshAll();
   } catch (error) {
-    includeError.value = errorMessage(error);
+    confirmAction(`Include failed: ${errorMessage(error)}`, true);
   }
 }
 
@@ -205,10 +215,12 @@ async function onIncludeSelected() {
   try {
     const result = await includeBroadcasts(items);
     selectedDecisionKeys.value = [];
-    await refreshAll();
-    includeNotice.value = `${result.added} broadcast${result.added === 1 ? "" : "s"} added to the include list.`;
+    confirmAction(
+      `${result.added} broadcast${result.added === 1 ? "" : "s"} added to the include list; the running cycle records them.`,
+    );
+    void refreshAll();
   } catch (error) {
-    includeError.value = errorMessage(error);
+    confirmAction(`Include failed: ${errorMessage(error)}`, true);
   }
 }
 
@@ -451,21 +463,14 @@ async function onExcludeTimer(timer: { timer_id: string }) {
   exclusionNotice.value = "";
   try {
     const result = await excludeTimer(timer.timer_id);
-    await refreshAll();
-    // Report what the cycle actually did, not what it was asked to do: the
-    // removal happens inside the reconciliation this request triggers.
-    const removed = result.status?.timers_deleted ?? 0;
-    const conflicts = result.status?.reconciliation_conflicts ?? [];
-    if (!result.timer_was_managed) {
-      exclusionNotice.value = `"${result.label}" is excluded. The manual timer stays, because this service never deletes timers it does not own.`;
-    } else if (removed > 0) {
-      exclusionNotice.value = `"${result.label}" is excluded and its managed timer was removed.`;
-    } else if (conflicts.length) {
-      exclusionNotice.value = `"${result.label}" is excluded, but the timer could not be removed: ${conflicts[0]}`;
-    } else {
-      exclusionNotice.value = `"${result.label}" is excluded. No timer for it is active any more.`;
-    }
+    confirmAction(
+      result.timer_was_managed
+        ? `"${result.label}" is excluded; the running cycle removes its timer.`
+        : `"${result.label}" is excluded. The manual timer stays, because this service never deletes timers it does not own.`,
+    );
+    void refreshAll();
   } catch (error) {
+    confirmAction(`Exclude failed: ${errorMessage(error)}`, true);
     exclusionError.value = errorMessage(error);
   }
 }
@@ -658,6 +663,10 @@ onBeforeUnmount(() => {
             <span v-else> No successful response yet.</span>
           </div>
         </v-alert>
+        <v-snackbar v-model="actionSnackbar" :color="actionError ? 'error' : 'success'" :timeout="6000" location="top">
+          {{ actionMessage }}
+        </v-snackbar>
+
         <v-alert v-if="successMessage" class="message-alert" type="success" variant="tonal" closable @click:close="successMessage = ''">
           {{ successMessage }}
         </v-alert>

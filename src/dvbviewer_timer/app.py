@@ -990,6 +990,22 @@ def _event_from_json(value: object) -> EpgEvent | None:
     )
 
 
+def _schedule_cycle(service: "TimerApplication") -> None:
+    """Run one reconciliation without holding the request.
+
+    A cycle takes minutes on a large installation. Awaiting it kept the Include
+    and Exclude buttons pending for that long, so the GUI could not even confirm
+    that the click had arrived. The cycle lock serialises the runs.
+    """
+    async def run() -> None:
+        try:
+            await service.reconcile_once()
+        except Exception:  # noqa: BLE001 - the cycle records its own failure
+            logging.getLogger(__name__).exception("scheduled reconciliation failed")
+
+    asyncio.create_task(run())
+
+
 def _decision_view(entry: object) -> dict[str, object]:
     """Encode one decision for the GUI.
 
@@ -1204,12 +1220,13 @@ def create_app(
         managed = timer.timer_id in service.registry.managed_timer_ids_for(timers)
         label = series_label(subject_title, patterns)
         service.registry.add_series_exclusion(key, label)
-        status = await service.reconcile_once()
+        service.forget_timers()
+        _schedule_cycle(service)
         return {
             "key": key,
             "label": label,
             "timer_was_managed": managed,
-            "status": status,
+            "cycle": "scheduled",
         }
 
     @app.delete("/api/exclusions/{key}")
@@ -1239,8 +1256,8 @@ def create_app(
         for item in request.items:
             key, label = include_key(item.label or item.key, item.key, patterns)
             service.registry.add_movie_include(key, label)
-        status = await service.reconcile_once()
-        return {"added": len(request.items), "status": status}
+        _schedule_cycle(service)
+        return {"added": len(request.items), "cycle": "scheduled"}
 
     @app.delete("/api/includes/{key}")
     async def delete_include(key: str):
