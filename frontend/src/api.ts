@@ -94,3 +94,26 @@ export function excludeTimer(timerId: string): Promise<ExclusionResult> {
 export function removeExclusion(key: string): Promise<{ removed: string }> {
   return request(`/api/exclusions/${encodeURIComponent(key)}`, { method: "DELETE" });
 }
+
+export function getIncludes(): Promise<ExcludedSeries[]> {
+  return request("/api/includes");
+}
+
+export interface IncludeItem {
+  key: string;
+  label: string;
+}
+
+export function includeBroadcasts(
+  items: IncludeItem[],
+): Promise<{ added: number; status: StatusResponse }> {
+  return request("/api/includes", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ items }),
+  });
+}
+
+export function removeInclude(key: string): Promise<{ removed: string }> {
+  return request(`/api/includes/${encodeURIComponent(key)}`, { method: "DELETE" });
+}

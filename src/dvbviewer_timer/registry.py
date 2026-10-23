@@ -66,6 +66,11 @@ class TimerRegistry:
                     status TEXT NOT NULL,
                     updated_at TEXT NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS movie_includes (
+                    include_key TEXT PRIMARY KEY,
+                    label TEXT NOT NULL,
+                    created_at TEXT NOT NULL
+                );
                 CREATE TABLE IF NOT EXISTS series_exclusions (
                     exclusion_key TEXT PRIMARY KEY,
                     label TEXT NOT NULL,
@@ -191,6 +196,32 @@ class TimerRegistry:
 
     def series_exclusion_keys(self) -> set[str]:
         return {key for key, _label in self.load_series_exclusions()}
+
+    def add_movie_include(self, include_key: str, label: str) -> None:
+        """Remember a broadcast the operator wants recorded regardless of rules."""
+        with self._connect() as connection:
+            connection.execute(
+                "INSERT INTO movie_includes(include_key, label, created_at) VALUES (?, ?, ?) "
+                "ON CONFLICT(include_key) DO UPDATE SET label = excluded.label",
+                (include_key, label, datetime.now(timezone.utc).isoformat()),
+            )
+
+    def remove_movie_include(self, include_key: str) -> bool:
+        with self._connect() as connection:
+            cursor = connection.execute(
+                "DELETE FROM movie_includes WHERE include_key = ?", (include_key,)
+            )
+            return cursor.rowcount > 0
+
+    def load_movie_includes(self) -> list[tuple[str, str]]:
+        with self._connect() as connection:
+            rows = connection.execute(
+                "SELECT include_key, label FROM movie_includes ORDER BY label"
+            ).fetchall()
+        return [(row["include_key"], row["label"]) for row in rows]
+
+    def movie_include_keys(self) -> set[str]:
+        return {key for key, _label in self.load_movie_includes()}
 
     def load_pending_operations(self) -> list[TimerOperation]:
         with self._connect() as connection:

@@ -641,3 +641,88 @@ def test_an_excluded_series_stays_out_after_removing_the_exclusion_entry(tmp_pat
     assert blocked.json()["timers_added"] == 0
     assert removed.status_code == 200
     assert allowed.json()["timers_added"] == 1
+
+
+def test_an_included_broadcast_is_recorded_without_any_rule(tmp_path: Path) -> None:
+    """A broadcast the operator picked is recorded even when no rule wants it."""
+    config_path = tmp_path / "config.yaml"
+    write_config(config_path)
+    dvbms = FakeDvbms()
+    dvbms.event = replace(
+        dvbms.event,
+        title="Alles gelogen",
+        subtitle="Dokumentation",
+        content_code=None,
+    )
+    app = create_app(
+        config_path,
+        tmp_path / "state",
+        client=dvbms,
+        library_scanner=empty_library,
+        start_scheduler=False,
+    )
+
+    async def run():
+        async with app.router.lifespan_context(app):
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app), base_url="http://test"
+            ) as web:
+                plain = await web.post("/api/reconcile")
+                added = await web.post(
+                    "/api/includes",
+                    json={"items": [{"key": "allesgelogen", "label": "Alles gelogen"}]},
+                )
+                listing = await web.get("/api/includes")
+                decisions = await web.get("/api/decisions")
+        return plain, added, listing, decisions
+
+    plain, added, listing, decisions = asyncio.run(run())
+
+    assert plain.json()["timers_added"] == 0, "no rule should have matched"
+    assert added.status_code == 200
+    assert added.json()["added"] == 1
+    assert added.json()["status"]["timers_added"] == 1
+    assert listing.json() == [{"key": "allesgelogen", "label": "Alles gelogen"}]
+
+    entry = decisions.json()[0]
+    assert entry["action"] == "include"
+    assert entry["origin"] == "operator"
+    assert entry["reason"] == "selected by operator"
+
+
+def test_an_operator_exclusion_outranks_an_operator_include(tmp_path: Path) -> None:
+    """The exclusion is the stronger statement and must win."""
+    config_path = tmp_path / "config.yaml"
+    write_config(config_path)
+    dvbms = FakeDvbms()
+    dvbms.event = replace(
+        dvbms.event,
+        title="Morden im Norden (118)",
+        subtitle="Dokumentation",
+        content_code=None,
+    )
+    app = create_app(
+        config_path,
+        tmp_path / "state",
+        client=dvbms,
+        library_scanner=empty_library,
+        start_scheduler=False,
+    )
+    service = app.state.timer_service
+    service.registry.add_series_exclusion("mordenimnorden", "Morden im Norden")
+    service.registry.add_movie_include("mordenimnorden118", "Morden im Norden (118)")
+
+    async def run():
+        async with app.router.lifespan_context(app):
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app), base_url="http://test"
+            ) as web:
+                result = await web.post("/api/reconcile")
+                decisions = await web.get("/api/decisions")
+        return result, decisions
+
+    result, decisions = asyncio.run(run())
+
+    assert result.json()["timers_added"] == 0
+    assert decisions.json()[0]["action"] == "exclude"
+    assert decisions.json()[0]["reason"] == "series excluded by operator"

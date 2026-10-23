@@ -54,6 +54,15 @@ class ExclusionRequest(BaseModel):
     timer_id: str
 
 
+class IncludeItem(BaseModel):
+    key: str
+    label: str = ""
+
+
+class IncludeRequest(BaseModel):
+    items: list[IncludeItem]
+
+
 @dataclass(frozen=True)
 class TimerLookup:
     """Titles pre-indexed for movie_key_for_timer."""
@@ -71,10 +80,11 @@ def _apply_series_exclusion(
 ) -> Decision:
     """Override a rule decision when the operator excluded that series.
 
-    The exclusion is applied after the rules, so no rule can bring the series
-    back. It only downgrades an include; everything else keeps its reason.
+    The exclusion is applied after the rules, so nothing can bring the series
+    back: an include is downgraded, and an unresolved broadcast is blocked too.
+    A decision a rule already excluded keeps its own reason.
     """
-    if decision.action != "include":
+    if decision.action == "exclude":
         return decision
     if series_key(decision.event.title, patterns) not in excluded:
         return decision
@@ -82,6 +92,25 @@ def _apply_series_exclusion(
         decision,
         action="exclude",
         reason="series excluded by operator",
+        confidence=None,
+        origin="operator",
+    )
+
+
+def _apply_movie_include(decision: Decision, included: set[str]) -> Decision:
+    """Record an operator-selected broadcast even when no rule wanted it.
+
+    Runs after the exclusions, so a deliberate exclusion still wins. Rules are
+    overridden on purpose: the operator picked this broadcast explicitly.
+    """
+    if decision.action == "include" or decision.origin == "operator" or not decision.movie_key:
+        return decision
+    if decision.movie_key not in included:
+        return decision
+    return replace(
+        decision,
+        action="include",
+        reason="selected by operator",
         confidence=None,
         origin="operator",
     )
@@ -347,10 +376,16 @@ class TimerApplication:
                         )
                     )
                 excluded_series = self.registry.series_exclusion_keys()
+                included_movies = self.registry.movie_include_keys()
+                patterns = config.series.episode_patterns
                 if excluded_series:
-                    patterns = config.series.episode_patterns
                     decisions = [
                         _apply_series_exclusion(decision, excluded_series, patterns)
+                        for decision in decisions
+                    ]
+                if included_movies:
+                    decisions = [
+                        _apply_movie_include(decision, included_movies)
                         for decision in decisions
                     ]
                 timings["classify"] = time.perf_counter() - started
@@ -729,13 +764,27 @@ def create_app(
                 status_code=404, detail=f"unknown timer: {request.timer_id}"
             )
         patterns = service.config.series.episode_patterns
-        key = series_key(timer.title, patterns)
+        # DVBMS may store "title - subtitle" for timers created elsewhere, which
+        # would bake the episode into the key. The journal keeps the EPG title
+        # this service planned, so it is preferred when available.
+        payloads = service.registry.load_operation_payloads()
+        by_guid = {item.guid: item for item in timers if item.guid}
+        by_timer_id = {item.timer_id: item for item in timers}
+        event_key = ""
+        for owner in service.registry.load_managed_timers():
+            matched = by_guid.get(owner.timer_guid or "") or by_timer_id.get(owner.timer_id or "")
+            if matched is not None and matched.timer_id == timer.timer_id:
+                event_key = owner.event_key
+                break
+        payload_title = (payloads.get(event_key) or {}).get("title")
+        subject_title = payload_title if isinstance(payload_title, str) and payload_title else timer.title
+        key = series_key(subject_title, patterns)
         if not key:
             raise HTTPException(
                 status_code=422, detail="timer title has no usable series identity"
             )
         managed = timer.timer_id in service.registry.managed_timer_ids_for(timers)
-        label = series_label(timer.title, patterns)
+        label = series_label(subject_title, patterns)
         service.registry.add_series_exclusion(key, label)
         status = await service.reconcile_once()
         return {
@@ -749,6 +798,29 @@ def create_app(
     async def delete_exclusion(key: str):
         if not service.registry.remove_series_exclusion(key):
             raise HTTPException(status_code=404, detail=f"unknown exclusion: {key}")
+        return {"removed": key}
+
+    @app.get("/api/includes")
+    async def get_includes():
+        return [
+            {"key": key, "label": label}
+            for key, label in service.registry.load_movie_includes()
+        ]
+
+    @app.post("/api/includes")
+    async def post_includes(request: IncludeRequest):
+        """Record operator-selected broadcasts and plan them immediately."""
+        if not request.items:
+            raise HTTPException(status_code=422, detail="no broadcasts selected")
+        for item in request.items:
+            service.registry.add_movie_include(item.key, item.label or item.key)
+        status = await service.reconcile_once()
+        return {"added": len(request.items), "status": status}
+
+    @app.delete("/api/includes/{key}")
+    async def delete_include(key: str):
+        if not service.registry.remove_movie_include(key):
+            raise HTTPException(status_code=404, detail=f"unknown include: {key}")
         return {"removed": key}
 
     @app.get("/api/history")

@@ -7,6 +7,9 @@ import {
   getDecisions,
   getExclusions,
   getHistory,
+  getIncludes,
+  includeBroadcasts,
+  removeInclude,
   getStatus,
   getTimers,
   reconcileNow,
@@ -73,6 +76,96 @@ const phaseElapsed = computed(() => {
   const seconds = Math.max(0, (nowTick.value - new Date(since).getTime()) / 1000);
   return seconds < 60 ? `${seconds.toFixed(0)} s` : `${(seconds / 60).toFixed(1)} min`;
 });
+// EPG filters: the decisions list carries every reviewed event, so it is
+// narrowed before rendering.
+const DECISION_LIMIT = 200;
+const filterChannel = ref<string | null>(null);
+const filterTitle = ref<string>("");
+const filterFrom = ref<string>("");
+const filterTo = ref<string>("");
+const selectedDecisionKeys = ref<string[]>([]);
+const includes = ref<ExcludedSeries[]>([]);
+// Several included broadcasts can share a title (a series airing twice), so the
+// chip carries the identity whenever the label alone is ambiguous.
+const includeChips = computed(() => {
+  const counts = new Map<string, number>();
+  for (const entry of includes.value) {
+    counts.set(entry.label, (counts.get(entry.label) ?? 0) + 1);
+  }
+  return includes.value.map((entry) => ({
+    ...entry,
+    text: (counts.get(entry.label) ?? 0) > 1 ? `${entry.label} · ${entry.key}` : entry.label,
+  }));
+});
+const includeNotice = ref("");
+const includeError = ref("");
+
+const decisionChannels = computed(() =>
+  [...new Set(decisions.value.map((item) => item.event.channel_name || item.event.channel_id))].sort(),
+);
+const decisionTitles = computed(() =>
+  [...new Set(decisions.value.map((item) => item.event.title))].sort(),
+);
+const filteredDecisions = computed(() => {
+  const channel = filterChannel.value;
+  const title = filterTitle.value.trim().toLowerCase();
+  const from = filterFrom.value;
+  const to = filterTo.value;
+  return decisions.value.filter((item) => {
+    const day = (item.event.start || "").slice(0, 10);
+    if (channel && (item.event.channel_name || item.event.channel_id) !== channel) return false;
+    if (title && !item.event.title.toLowerCase().includes(title)) return false;
+    if (from && day < from) return false;
+    if (to && day > to) return false;
+    return true;
+  });
+});
+const visibleDecisions = computed(() => filteredDecisions.value.slice(0, DECISION_LIMIT));
+const includableKeys = computed(() =>
+  visibleDecisions.value.map((item) => item.movie_key).filter((key): key is string => !!key),
+);
+const selectedIncludable = computed(() =>
+  selectedDecisionKeys.value.filter((key) => includableKeys.value.includes(key)),
+);
+
+function toggleDecision(key: string | null) {
+  if (!key) return;
+  selectedDecisionKeys.value = selectedDecisionKeys.value.includes(key)
+    ? selectedDecisionKeys.value.filter((entry) => entry !== key)
+    : [...selectedDecisionKeys.value, key];
+}
+
+async function onIncludeSelected() {
+  includeError.value = "";
+  includeNotice.value = "";
+  const keys = selectedIncludable.value;
+  if (!keys.length) return;
+  const items = keys.map((key) => {
+    const match = decisions.value.find((item) => item.movie_key === key);
+    return { key, label: match ? match.event.title : key };
+  });
+  try {
+    const result = await includeBroadcasts(items);
+    selectedDecisionKeys.value = [];
+    await refreshAll();
+    includeNotice.value = `${result.added} broadcast${result.added === 1 ? "" : "s"} added to the include list.`;
+  } catch (error) {
+    includeError.value = errorMessage(error);
+  }
+}
+
+async function onRemoveInclude(key: string) {
+  includeError.value = "";
+  includeNotice.value = "";
+  try {
+    await removeInclude(key);
+    await refreshAll();
+    includeNotice.value = `Include "${key}" removed.`;
+  } catch (error) {
+    includeError.value = errorMessage(error);
+  }
+}
+
 const timerGroups = computed(() => groupOpenTimersByMovie(
   [...timers.value.managed, ...timers.value.external],
   config.value?.timer.max_open_timers_per_movie ?? null,
@@ -215,6 +308,7 @@ async function refreshAll(): Promise<void> {
       loadResource("timers", getTimers, (value) => { timers.value = value; }),
       loadResource("history", getHistory, (value) => { history.value = value; }),
       loadResource("exclusions", getExclusions, (value) => { exclusions.value = value; }),
+      loadResource("includes", getIncludes, (value) => { includes.value = value; }),
     ]);
   } finally {
     refreshing.value = false;
@@ -657,18 +751,58 @@ onBeforeUnmount(() => {
               <div><p class="eyebrow">COMPLETE EPG SNAPSHOT</p><h2>Candidate decisions</h2><p class="muted">Rule explanations and the automatic timer-plan outcome for every reviewed event.</p></div>
               <v-chip variant="tonal">{{ decisions.length }} event{{ decisions.length === 1 ? "" : "s" }}</v-chip>
             </section>
+
+            <v-card class="content-card decision-filters">
+              <div class="filter-grid">
+                <v-select v-model="filterChannel" :items="decisionChannels" label="Channel" clearable density="compact" hide-details />
+                <v-combobox v-model="filterTitle" :items="decisionTitles" label="Title" clearable density="compact" hide-details />
+                <v-text-field v-model="filterFrom" type="date" label="From" density="compact" hide-details />
+                <v-text-field v-model="filterTo" type="date" label="To" density="compact" hide-details />
+                <v-btn variant="text" @click="filterChannel = null; filterTitle = ''; filterFrom = ''; filterTo = ''">Clear</v-btn>
+                <v-btn color="primary" :disabled="!selectedIncludable.length" @click="onIncludeSelected">
+                  Include {{ selectedIncludable.length || "" }} selected
+                </v-btn>
+              </div>
+              <p class="muted small-note">
+                {{ filteredDecisions.length }} of {{ decisions.length }} events match.
+                <template v-if="filteredDecisions.length > DECISION_LIMIT"> Showing the first {{ DECISION_LIMIT }}; narrow the filters to see the rest.</template>
+                Included broadcasts are recorded on their own, whatever the rules decide.
+              </p>
+              <v-alert v-if="includeError" type="error" variant="tonal" density="compact" class="run-error">{{ includeError }}</v-alert>
+              <v-alert v-if="includeNotice" type="info" variant="tonal" density="compact" class="run-error">{{ includeNotice }}</v-alert>
+              <div v-if="includes.length" class="include-list">
+                <span class="muted small-note">Include list:</span>
+                <v-chip
+                  v-for="entry in includeChips"
+                  :key="entry.key"
+                  size="small"
+                  closable
+                  variant="tonal"
+                  @click:close="onRemoveInclude(entry.key)"
+                >{{ entry.text }}</v-chip>
+              </div>
+            </v-card>
+
             <v-card class="content-card table-card">
-              <div v-if="!decisions.length" class="empty-state">No EPG decisions available. Check the scan status and configured channels.</div>
+              <div v-if="!filteredDecisions.length" class="empty-state">No decisions match these filters.</div>
               <div v-else class="table-scroll">
                 <table class="data-table">
-                  <thead><tr><th>Event</th><th>Channel</th><th>Rule decision</th><th>Timer plan</th><th>Explanation</th></tr></thead>
+                  <thead><tr><th></th><th>Event</th><th>Channel</th><th>Rule decision</th><th>Timer plan</th><th>Explanation</th></tr></thead>
                   <tbody>
-                    <tr v-for="item in decisions" :key="`${item.event.channel_id}-${item.event.event_id}-${item.event.pdc}-${item.event.start}`">
+                    <tr v-for="item in visibleDecisions" :key="`${item.event.channel_id}-${item.event.event_id}-${item.event.pdc}-${item.event.start}`">
+                      <td>
+                        <v-checkbox-btn
+                          :model-value="!!item.movie_key && selectedDecisionKeys.includes(item.movie_key)"
+                          :disabled="!item.movie_key"
+                          density="compact"
+                          @update:model-value="toggleDecision(item.movie_key)"
+                        />
+                      </td>
                       <td><strong>{{ item.event.title }}</strong><span class="table-subtitle">{{ item.event.subtitle || item.event.description }}</span><span class="table-subtitle">{{ formatDate(item.event.start) }}</span></td>
                       <td>{{ item.event.channel_name || item.event.channel_id }}</td>
                       <td>
                         <v-chip size="small" :color="actionColor(item.action)" variant="tonal">{{ item.action }}</v-chip>
-                        <span class="table-subtitle">{{ item.origin === "llm" ? "LLM-derived" : item.origin === "rules" ? "Deterministic rule" : "Unresolved" }}
+                        <span class="table-subtitle">{{ item.origin === "llm" ? "LLM-derived" : item.origin === "rules" ? "Deterministic rule" : item.origin === "operator" ? "Operator override" : "Unresolved" }}
                           <span v-if='item.origin === "llm" && item.confidence !== null'> · Confidence {{ Math.round(item.confidence * 100) }}%</span>
                         </span>
                       </td>
@@ -852,6 +986,9 @@ h3 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -.015em; }
 .channel-list { margin: 6px 0 0; padding-left: 20px; font-size: 13px; }
 .error-detail { margin-top: 6px; background: transparent; }
 .error-trace { margin: 0; font-size: 12px; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--muted, #5b6b60); }
+.decision-filters { margin-bottom: 14px; }
+.filter-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; align-items: center; }
+.include-list { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; }
 .timer-list-heading { align-items: center; gap: 12px; flex-wrap: wrap; }
 .table-pager { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding-top: 10px; border-top: 1px solid var(--border, #e3e9e4); margin-top: 10px; }
 .pager-buttons { display: flex; gap: 4px; }
