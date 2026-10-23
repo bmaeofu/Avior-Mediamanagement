@@ -1672,3 +1672,70 @@ def test_a_foreign_timer_is_reported_when_the_recording_is_good(tmp_path: Path) 
     assert response.status_code == 200, (payload, cycle.json(), status.json().get("last_error"))
     assert payload["count"] >= 1
     assert payload["examples"][0]["timer_id"] == "77"
+
+
+def test_the_redundancy_check_works_without_an_injected_reader(tmp_path: Path) -> None:
+    """Production passes no log reader; the service builds the planner's default.
+
+    Without that fallback the endpoint answered 500 instead of reporting that
+    the recording has no usable log.
+    """
+    config_path = tmp_path / "config.yaml"
+    write_config(config_path)
+    dvbms = FakeDvbms()
+    recorded = MovieFile(
+        path=Path("/media/tv/FilmeHD/Alles gelogen.mkv"),
+        canonical_key="allesgelogen",
+        aliases=(),
+        year=2024,
+        log_status="unknown",
+        metadata=None,
+        duration_seconds=None,
+        width=None,
+        height=None,
+        audio_codecs=(),
+        audio_channels=(),
+        info_line="Spielfilm Deutschland 2024",
+    )
+    library = LibraryIndex(
+        movies=(recorded,),
+        by_canonical_key={"allesgelogen": (recorded,)},
+        scan_errors=(),
+        by_name_key={"allesgelogen": (recorded,)},
+    )
+    foreign = TimerRecord(
+        timer_id="78",
+        guid="{foreign-2}",
+        channel_id=dvbms.event.channel_id,
+        event_id=dvbms.event.event_id,
+        pdc=dvbms.event.pdc,
+        start=dvbms.event.start,
+        stop=dvbms.event.stop,
+        title=dvbms.event.title,
+        source="Search:Alles",
+        recording=False,
+    )
+    dvbms.timers = [foreign]
+
+    # app_factory, not the test wrapper: the wrapper injects a healthy log
+    # reader, and this test is about the service building its own.
+    app = app_factory(
+        config_path,
+        tmp_path / "state",
+        client=dvbms,
+        avior_db=FakeAviorDb(subtitle_excludes=("Spielfilm",)),
+        library_scanner=lambda roots, cache=None, **_kwargs: library,
+        start_scheduler=False,
+    )
+
+    async def run():
+        async with app.router.lifespan_context(app):
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as web:
+                await web.post("/api/reconcile")
+                return await web.get("/api/timers/redundant-external")
+
+    response = asyncio.run(run())
+
+    assert response.status_code == 200, response.json()
+    # No .log beside the file, so its quality is unknown and the timer stays.
+    assert response.json()["count"] == 0, response.json()["examples"]

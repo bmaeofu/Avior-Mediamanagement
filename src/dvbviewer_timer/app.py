@@ -374,6 +374,7 @@ class TimerApplication:
         # so the overview can judge foreign timers without a Mongo round trip.
         self.last_library: LibraryIndex | None = None
         self._filename_exclusions: tuple[tuple[str, ...], tuple[str, ...]] = ((), ())
+        self._log_includes: tuple[str, ...] = ()
         self.last_library_count: int = 0
         self.last_library_scanned_at: datetime | None = None
         # Wall-clock seconds per reconciliation stage, so a slow run points at the
@@ -506,6 +507,7 @@ class TimerApplication:
                 name_excludes, subtitle_excludes = self.avior_db.get_filename_exclusions()
                 self._filename_exclusions = (tuple(name_excludes), tuple(subtitle_excludes))
                 log_includes = self.avior_db.get_log_includes()
+                self._log_includes = tuple(log_includes)
             except AviorMongoError:
                 self.avior_go_status = "error"
                 raise
@@ -867,6 +869,21 @@ class TimerApplication:
             server["authenticated"] = bool(self.config.server.username and self.config.server.password)
         return data
 
+    def _default_log_reader(self) -> Callable[[MovieFile], LogFacts | None]:
+        """The reader the planner builds when none was injected."""
+        quality = self.config.media.log_quality
+        terms = tuple(self._log_includes)
+
+        def read(movie: MovieFile) -> LogFacts | None:
+            return log_facts(
+                movie,
+                resolution_pattern=quality.resolution_pattern,
+                audio_window_seconds=quality.audio_start_window_seconds,
+                include_terms=terms,
+            )
+
+        return read
+
     def filename_exclusions(self) -> tuple[tuple[str, ...], tuple[str, ...]]:
         """Name and Info-line exclusions the last cycle used."""
         return self._filename_exclusions
@@ -996,6 +1013,7 @@ class TimerApplication:
         resolutions = {
             channel.channel_id: channel.resolution for channel in self.config.channels
         }
+        read_log = self.log_reader or self._default_log_reader()
         redundant: list[tuple[TimerRecord, str]] = []
         for timer in timers:
             if timer.timer_id in managed_ids or timer.recording:
@@ -1007,10 +1025,12 @@ class TimerApplication:
             movies = library.by_name_key.get(normalize_title(name), ())
             if not movies:
                 continue
-            _force, accepted, reason, _best, _keys = _existing_copies_status(
-                movies, [event], resolutions, self.log_reader
+            force, accepted, reason, _best, _keys = _existing_copies_status(
+                movies, [event], resolutions, read_log
             )
-            if accepted:
+            # The planner re-records when the copy fails the policy; a timer for
+            # such a film is exactly what it wants, so it is not redundant.
+            if accepted and not force:
                 redundant.append((timer, reason))
         return redundant
 
@@ -1398,9 +1418,15 @@ def create_app(
         owners = service.registry.load_managed_timers()
         managed_ids = service.registry.managed_timer_ids_for(timers)
         lookup = service.build_timer_lookup(owners)
-        redundant = service.redundant_external_timers(
-            timers, library, managed_ids, lookup, name_excludes, subtitle_excludes
-        )
+        try:
+            redundant = service.redundant_external_timers(
+                timers, library, managed_ids, lookup, name_excludes, subtitle_excludes
+            )
+        except Exception as exc:  # noqa: BLE001 - surface the cause, not a bare 500
+            logging.getLogger(__name__).exception("redundant timer check failed")
+            raise HTTPException(
+                status_code=500, detail=f"{type(exc).__name__}: {exc}"
+            ) from exc
         return {
             "count": len(redundant),
             "examples": [
