@@ -37,6 +37,9 @@ from .rules import (
     Classifier,
     OpenAICompatibleClassifier,
     classify_event,
+    MOVIE_INCLUDE_PREFIX,
+    SERIES_INCLUDE_PREFIX,
+    include_key,
     series_key,
     series_label,
 )
@@ -97,15 +100,22 @@ def _apply_series_exclusion(
     )
 
 
-def _apply_movie_include(decision: Decision, included: set[str]) -> Decision:
+def _apply_movie_include(
+    decision: Decision, included: set[str], patterns: Sequence[object]
+) -> Decision:
     """Record an operator-selected broadcast even when no rule wanted it.
 
-    Runs after the exclusions, so a deliberate exclusion still wins. Rules are
-    overridden on purpose: the operator picked this broadcast explicitly.
+    Runs after the exclusions, so a deliberate exclusion still wins. A series
+    inclusion matches every episode; a one-off matches only its own identity.
     """
-    if decision.action == "include" or decision.origin == "operator" or not decision.movie_key:
+    if decision.action == "include" or decision.origin == "operator":
         return decision
-    if decision.movie_key not in included:
+    candidates = {
+        f"{SERIES_INCLUDE_PREFIX}{series_key(decision.event.title, patterns)}",
+    }
+    if decision.movie_key:
+        candidates.add(f"{MOVIE_INCLUDE_PREFIX}{decision.movie_key}")
+    if not candidates & included:
         return decision
     return replace(
         decision,
@@ -385,7 +395,7 @@ class TimerApplication:
                     ]
                 if included_movies:
                     decisions = [
-                        _apply_movie_include(decision, included_movies)
+                        _apply_movie_include(decision, included_movies, patterns)
                         for decision in decisions
                     ]
                 timings["classify"] = time.perf_counter() - started
@@ -812,8 +822,10 @@ def create_app(
         """Record operator-selected broadcasts and plan them immediately."""
         if not request.items:
             raise HTTPException(status_code=422, detail="no broadcasts selected")
+        patterns = service.config.series.episode_patterns
         for item in request.items:
-            service.registry.add_movie_include(item.key, item.label or item.key)
+            key, label = include_key(item.label or item.key, item.key, patterns)
+            service.registry.add_movie_include(key, label)
         status = await service.reconcile_once()
         return {"added": len(request.items), "status": status}
 

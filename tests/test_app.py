@@ -682,7 +682,9 @@ def test_an_included_broadcast_is_recorded_without_any_rule(tmp_path: Path) -> N
     assert added.status_code == 200
     assert added.json()["added"] == 1
     assert added.json()["status"]["timers_added"] == 1
-    assert listing.json() == [{"key": "allesgelogen", "label": "Alles gelogen"}]
+    assert listing.json() == [
+        {"key": "movie:allesgelogen", "label": "Alles gelogen"}
+    ], "a one-off is included under its own identity"
 
     entry = decisions.json()[0]
     assert entry["action"] == "include"
@@ -710,7 +712,7 @@ def test_an_operator_exclusion_outranks_an_operator_include(tmp_path: Path) -> N
     )
     service = app.state.timer_service
     service.registry.add_series_exclusion("mordenimnorden", "Morden im Norden")
-    service.registry.add_movie_include("mordenimnorden118", "Morden im Norden (118)")
+    service.registry.add_movie_include("series:mordenimnorden", "Morden im Norden")
 
     async def run():
         async with app.router.lifespan_context(app):
@@ -726,3 +728,101 @@ def test_an_operator_exclusion_outranks_an_operator_include(tmp_path: Path) -> N
     assert result.json()["timers_added"] == 0
     assert decisions.json()[0]["action"] == "exclude"
     assert decisions.json()[0]["reason"] == "series excluded by operator"
+
+
+def test_including_one_episode_covers_the_whole_series(tmp_path: Path) -> None:
+    """Picking an episode means the series, not only that broadcast.
+
+    Both episodes are present in the same EPG snapshot; including one of them
+    must schedule the other as well.
+    """
+    config_path = tmp_path / "config.yaml"
+    write_config(config_path)
+    dvbms = FakeDvbms()
+    first = replace(
+        dvbms.event,
+        title="Morden im Norden (118)",
+        subtitle="Krimiserie Deutschland 2024",
+        content_code=None,
+    )
+    second = replace(
+        first,
+        title="Morden im Norden (119)",
+        event_id="event-2",
+        pdc="pdc-2",
+        start=first.start + timedelta(days=1),
+        stop=first.stop + timedelta(days=1),
+    )
+
+    async def two_events(_channel):
+        return [first, second]
+
+    dvbms.event = first
+    dvbms.get_epg = two_events
+    app = create_app(
+        config_path,
+        tmp_path / "state",
+        client=dvbms,
+        library_scanner=empty_library,
+        start_scheduler=False,
+    )
+
+    async def run():
+        async with app.router.lifespan_context(app):
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app), base_url="http://test"
+            ) as web:
+                plain = await web.post("/api/reconcile")
+                included = await web.post(
+                    "/api/includes",
+                    json={
+                        "items": [
+                            {"key": "mordenimnorden118:2024", "label": "Morden im Norden (118)"}
+                        ]
+                    },
+                )
+                listing = await web.get("/api/includes")
+        return plain, included, listing
+
+    plain, included, listing = asyncio.run(run())
+
+    assert plain.json()["timers_added"] == 0
+    assert included.status_code == 200
+    assert listing.json() == [
+        {"key": "series:mordenimnorden", "label": "Morden im Norden"}
+    ]
+    # Both episodes of the series are now scheduled.
+    assert included.json()["status"]["timers_added"] == 2
+
+
+def test_including_a_one_off_does_not_cover_a_different_film(tmp_path: Path) -> None:
+    config_path = tmp_path / "config.yaml"
+    write_config(config_path)
+    dvbms = FakeDvbms()
+    dvbms.event = replace(
+        dvbms.event, title="Alles gelogen", subtitle="Dokumentation", content_code=None
+    )
+    app = create_app(
+        config_path,
+        tmp_path / "state",
+        client=dvbms,
+        library_scanner=empty_library,
+        start_scheduler=False,
+    )
+
+    async def run():
+        async with app.router.lifespan_context(app):
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app), base_url="http://test"
+            ) as web:
+                await web.post(
+                    "/api/includes",
+                    json={"items": [{"key": "allesgelogen", "label": "Alles gelogen"}]},
+                )
+                dvbms.event = replace(dvbms.event, title="Ein anderer Film", event_id="event-9")
+                other = await web.post("/api/reconcile")
+        return other
+
+    other = asyncio.run(run())
+
+    assert other.json()["timers_added"] == 0

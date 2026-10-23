@@ -202,6 +202,35 @@ def series_label(title: str, patterns: Sequence[EpisodePattern]) -> str:
     return title.strip()
 
 
+SERIES_INCLUDE_PREFIX = "series:"
+MOVIE_INCLUDE_PREFIX = "movie:"
+
+
+def include_key(
+    title: str,
+    movie_key: str | None,
+    patterns: Sequence[EpisodePattern],
+) -> tuple[str, str]:
+    """Identity and label for one operator inclusion.
+
+    A series episode is included as the whole series, because that is what the
+    operator means by picking one: every episode, not only this broadcast. A
+    broadcast without an episode marker is a one-off and is included under its
+    canonical movie identity.
+    """
+    if episode_marker(title, patterns) is not None:
+        return (
+            f"{SERIES_INCLUDE_PREFIX}{series_key(title, patterns)}",
+            series_label(title, patterns),
+        )
+    if movie_key:
+        return f"{MOVIE_INCLUDE_PREFIX}{movie_key}", title.strip()
+    return (
+        f"{SERIES_INCLUDE_PREFIX}{series_key(title, patterns)}",
+        series_label(title, patterns),
+    )
+
+
 async def classify_event(
     event: EpgEvent,
     rules: Sequence[FilmRuleConfig],

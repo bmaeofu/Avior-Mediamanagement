@@ -61,7 +61,7 @@ The last two are decided per airing, so only the better airing is scheduled; a 7
 Operator decisions outrank the rules and are stored in the state database, so they survive restarts:
 
 - **Excluded series** — set from the Excluded view or from any timer row. The series identity is the title without its episode marker, so every episode is covered. An exclusion blocks a broadcast even when a rule would include it and even when it was selected by hand.
-- **Included broadcasts** — picked in the EPG decisions view, filtered by channel, title and date range. An included broadcast is recorded whatever the rules decide, except when its series is excluded.
+- **Included broadcasts** — picked in the EPG decisions view, filtered by channel, title and date range. An included broadcast is recorded whatever the rules decide, except when its series is excluded. Picking an episode includes the whole series, because one episode stands for every episode; a broadcast without an episode marker is included under its own film identity and does not cover anything else.
 
 The identity gate still runs first: an airing whose EPG Info line carries no release year, or whose `.txt` sidecar does not corroborate title, year and runtime, stays `unresolved` and produces no timer.
 
