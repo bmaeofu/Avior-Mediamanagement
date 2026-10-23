@@ -23,6 +23,10 @@ media:
   # Only finished transcode roots. Do not add /media/transcoded itself: it also
   # holds working directories (tobescraped, failed, check, Highrated, Lowrated)
   # whose files are not finished library copies.
+  # A series title that a recording name carries in front of or behind the
+  # episode name; both orders name the same episode. Regular expressions,
+  # matched at either end.
+  series_banners: []
   search_paths:
     - "/media/tv"
     - "/media/transcoded/SD"

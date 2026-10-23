@@ -550,7 +550,9 @@ class TimerApplication:
             started = time.perf_counter()
             roots = [Path(path) for path in config.media.search_paths]
             library = self.library_scanner(
-                roots, series_prefixes=config.media.series_prefixes
+                roots,
+                series_prefixes=config.media.series_prefixes,
+                series_banners=config.media.series_banners,
             )
             timings["scan"] = time.perf_counter() - started
             self.last_scan_errors = library.scan_errors

@@ -184,3 +184,26 @@ def test_irregular_spacing_does_not_split_one_episode_into_two(tmp_path: Path) -
         "Morden im Norden (46) - Ausgekocht"
     )]}
     assert found == {spaced, plain}
+
+
+def test_a_series_banner_counts_in_front_and_behind_the_episode(tmp_path) -> None:
+    """The same episode is stored under two name orders on the real library.
+
+    "42 - Die Antwort auf fast alles - Bist Du psychopathisch" and
+    "Bist Du psychopathisch - 42 - Die Antwort auf fast alles" differ only in
+    where the series title sits, so both must answer to the same name.
+    """
+    from dvbviewer_timer.library import scan_library
+
+    banners = [r"42\s*-\s*Die\s+Antwort\s+auf\s+fast\s+alles"]
+    for name in (
+        "Bist Du psychopathisch - 42 - Die Antwort auf fast alles.mkv",
+        "42 - Die Antwort auf fast alles - Bist Du psychopathisch.mkv",
+    ):
+        (tmp_path / name).write_bytes(b"")
+
+    index = scan_library([tmp_path], series_banners=banners)
+
+    found = index.by_name_key.get("bistdupsychopathisch", ())
+    assert len(found) == 2
+    assert {movie.aliases[0] for movie in index.movies} == {"Bist Du psychopathisch"}

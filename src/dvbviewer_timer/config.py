@@ -93,6 +93,11 @@ class MediaConfig(StrictModel):
     # name with the matching banner removed, so the recording is not booked
     # again. Empty disables the second key entirely.
     series_prefixes: tuple[str, ...] = ()
+    # A series title that a recording name carries either in front of or behind
+    # the episode name ("42 - Die Antwort auf fast alles - Bist Du
+    # psychopathisch" and the same text reversed name one episode). Each entry
+    # is a regular expression matched at either end.
+    series_banners: tuple[str, ...] = ()
 
     @field_validator("series_prefixes")
     @classmethod
@@ -111,6 +116,23 @@ class MediaConfig(StrictModel):
             cleaned.append(banner)
         if len({banner.casefold() for banner in cleaned}) != len(cleaned):
             raise ValueError("series prefixes must be unique")
+        return tuple(cleaned)
+
+    @field_validator("series_banners")
+    @classmethod
+    def validate_series_banners(cls, values: tuple[str, ...]) -> tuple[str, ...]:
+        cleaned: list[str] = []
+        for value in values:
+            banner = value.strip()
+            if not banner:
+                raise ValueError("a series banner must not be empty")
+            try:
+                re.compile(banner)
+            except re.error as exc:
+                raise ValueError(f"invalid series banner pattern {banner!r}: {exc}") from exc
+            cleaned.append(banner)
+        if len({banner.casefold() for banner in cleaned}) != len(cleaned):
+            raise ValueError("series banners must be unique")
         return tuple(cleaned)
 
     @field_validator("search_paths")

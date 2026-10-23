@@ -217,7 +217,38 @@ def strip_series_prefix(stem: str, prefixes: Sequence[str]) -> str | None:
     return None
 
 
-def index_entry(path: Path, prefixes: Sequence[str] = ()) -> MovieFile:
+def strip_series_banner(stem: str, banners: Sequence[str]) -> list[str]:
+    """The name without a series title that sits in front of or behind it.
+
+    "42 - Die Antwort auf fast alles - Bist Du psychopathisch" and
+    "Bist Du psychopathisch - 42 - Die Antwort auf fast alles" name the same
+    episode, so the banner is removed from whichever end carries it.
+    """
+    results: list[str] = []
+    for banner in banners:
+        try:
+            start = re.match(banner, stem, flags=re.IGNORECASE)
+        except re.error:
+            start = None
+        if start is not None and start.end() > 0:
+            remainder = stem[start.end() :].lstrip(" -").strip()
+            if remainder:
+                results.append(remainder)
+            continue
+        try:
+            end = re.search(rf"(?:{banner})\s*$", stem, flags=re.IGNORECASE)
+        except re.error:
+            end = None
+        if end is not None and end.start() > 0:
+            remainder = stem[: end.start()].rstrip(" -").strip()
+            if remainder:
+                results.append(remainder)
+    return results
+
+
+def index_entry(
+    path: Path, prefixes: Sequence[str] = (), banners: Sequence[str] = ()
+) -> MovieFile:
     """Library entry from the file name alone.
 
     The library walk only reads names: no sidecar is opened and no ffprobe call
@@ -226,7 +257,13 @@ def index_entry(path: Path, prefixes: Sequence[str] = ()) -> MovieFile:
     scan on the shfs mount.
     """
     key = normalize_title(path.stem)
+    aliases: list[str] = []
     stripped = strip_series_prefix(path.stem, prefixes)
+    if stripped:
+        aliases.append(stripped)
+    for candidate in strip_series_banner(path.stem, banners):
+        if candidate and candidate not in aliases:
+            aliases.append(candidate)
     year_match = re.search(r"\((?:19|20)\d{2}\)", path.stem)
     return MovieFile(
         path=path,
@@ -235,7 +272,7 @@ def index_entry(path: Path, prefixes: Sequence[str] = ()) -> MovieFile:
         # form is safe. Holds the stripped name, already normalised.
         # The raw stripped name; scan_library decides whether it is safe and
         # normalises it into the lookup table.
-        aliases=(stripped,) if stripped else (),
+        aliases=tuple(aliases),
         year=int(year_match.group(0).strip("()")) if year_match else None,
         log_status="unknown",
         metadata=None,
@@ -281,6 +318,13 @@ def _confirm_aliases(movies: Sequence[MovieFile]) -> tuple[MovieFile, ...]:
     into a title that matches anything called "Teil 2".
     """
     plain = {movie.canonical_key for movie in movies}
+    # Two recordings that reduce to the same banner-free name ("Bist Du
+    # psychopathisch" once with the series title in front, once behind it) prove
+    # that name is an episode of that series, which no single file can show.
+    shared_aliases: dict[str, int] = {}
+    for movie in movies:
+        for key in {normalize_title(alias) for alias in movie.aliases}:
+            shared_aliases[key] = shared_aliases.get(key, 0) + 1
     episode_names: dict[tuple[str, str], set[str]] = {}
     for movie in movies:
         parsed = split_episode_message(movie.path.stem)
@@ -299,7 +343,7 @@ def _confirm_aliases(movies: Sequence[MovieFile]) -> tuple[MovieFile, ...]:
         own = {movie.canonical_key, *(normalize_title(alias) for alias in movie.aliases)}
         for alias in movie.aliases:
             marked = _EPISODE_MARKER.search(alias) is not None
-            if marked or normalize_title(alias) in plain:
+            if marked or normalize_title(alias) in plain or shared_aliases.get(normalize_title(alias), 0) > 1:
                 kept.append(alias)
                 continue
             parsed = split_episode_message(alias)
@@ -315,7 +359,10 @@ def _confirm_aliases(movies: Sequence[MovieFile]) -> tuple[MovieFile, ...]:
 
 
 def scan_library(
-    roots: Sequence[Path], *, series_prefixes: Sequence[str] = ()
+    roots: Sequence[Path],
+    *,
+    series_prefixes: Sequence[str] = (),
+    series_banners: Sequence[str] = (),
 ) -> LibraryIndex:
     movies_by_path: dict[str, MovieFile] = {}
     errors: list[str] = []
@@ -339,7 +386,7 @@ def scan_library(
                 if path.suffix.casefold() != ".mkv":
                     continue
                 try:
-                    movies_by_path[str(path)] = index_entry(path, series_prefixes)
+                    movies_by_path[str(path)] = index_entry(path, series_prefixes, series_banners)
                 except Exception as exc:  # noqa: BLE001 - one bad file must not abort the scan
                     errors.append(f"could not index {path}: {type(exc).__name__}: {exc}")
         if not root_walk_errors:
