@@ -190,3 +190,23 @@ def test_default_episode_patterns_present_without_series_block(tmp_path: Path) -
     assert names == [
         "sxxexx", "folge-gesamt", "folge", "staffel-folge", "nxn", "folge-textlich",
     ]
+
+
+def test_a_blank_condition_value_is_rejected() -> None:
+    """An empty value matches every title, so the rule would include everything."""
+    from dvbviewer_timer.config import RuleCondition
+
+    with pytest.raises(Exception):
+        RuleCondition.model_validate({"field": "title", "operator": "contains", "value": "   "})
+
+
+def test_a_broken_regex_condition_is_rejected() -> None:
+    from dvbviewer_timer.config import RuleCondition
+
+    with pytest.raises(Exception):
+        RuleCondition.model_validate({"field": "title", "operator": "regex", "value": "(?:a|b"})
+
+    assert (
+        RuleCondition.model_validate({"field": "title", "operator": "regex", "value": "(?:a|b)"}).value
+        == "(?:a|b)"
+    )

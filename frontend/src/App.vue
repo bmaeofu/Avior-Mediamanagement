@@ -116,7 +116,14 @@ function openValueDialog(rule: FilmRule, condition: RuleCondition) {
 function applyValues() {
   const condition = valueDialogCondition.value;
   if (!condition) return;
-  condition.value = joinRegexAlternatives(valueDraft.value);
+  const joined = joinRegexAlternatives(valueDraft.value);
+  // An empty value matches every title; the service rejects it, so the editor
+  // must not produce it in the first place.
+  if (!joined) {
+    assistError.value = "At least one value is required; an empty pattern matches every title.";
+    return;
+  }
+  condition.value = joined;
   valueDialog.value = false;
 }
 
@@ -866,8 +873,18 @@ function applyYamlToForm(): void {
 
 async function onToggleConfigEditing(enabled: boolean | null): Promise<void> {
   if (!enabled) {
-    // Leaving edit mode discards local changes by reloading the file.
-    await refreshAll();
+    // Leaving edit mode discards local changes by reloading the file. Not via
+    // refreshAll: that returns early while a refresh is in flight, and then the
+    // discard would silently keep the typed state.
+    try {
+      const loaded = await loadConfig();
+      config.value = sanitizePublicConfig(loaded.config);
+      configRevision.value = loaded.revision;
+      configBaseline.value = dumpConfig(config.value);
+      configError.value = "";
+    } catch (error) {
+      configError.value = errorMessage(error);
+    }
     return;
   }
   try {

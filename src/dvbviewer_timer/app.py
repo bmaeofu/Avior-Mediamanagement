@@ -1546,35 +1546,60 @@ def create_app(
                 status_code=502, detail=f"the model did not answer: {type(exc).__name__}: {exc}"
             ) from exc
 
-        pattern = str(content or "").strip().splitlines()[0].strip()
-        pattern = pattern.removeprefix("```regex").removeprefix("```").removesuffix("```").strip()
-        pattern = pattern.strip("`").strip()
-        if len(pattern) >= 2 and pattern[0] == pattern[-1] and pattern[0] in "'\"":
-            pattern = pattern[1:-1]
+        # An 8B model rarely answers with a bare pattern, so every line that
+        # could be one is tried; the first that compiles and satisfies every
+        # example wins. A proposal that fails only on the examples is still
+        # shown, so the operator sees why it was not offered.
+        candidates = []
+        for line in str(content or "").splitlines():
+            candidate = line.strip().strip("`").strip()
+            candidate = candidate.removeprefix("regex:").strip()
+            if len(candidate) >= 2 and candidate[0] == candidate[-1] and candidate[0] in "'\"":
+                candidate = candidate[1:-1]
+            if candidate:
+                candidates.append(candidate)
 
-        results = []
-        error = None
-        try:
-            compiled = re.compile(pattern, re.IGNORECASE)
-        except re.error as exc:
-            compiled = None
-            error = str(exc)
-        if compiled is not None:
+        fallback: dict[str, object] | None = None
+        for candidate in candidates:
+            try:
+                compiled = re.compile(candidate, re.IGNORECASE)
+            except re.error as exc:
+                if fallback is None:
+                    fallback = {
+                        "pattern": candidate,
+                        "valid": False,
+                        "error": str(exc),
+                        "examples": [],
+                    }
+                continue
+            results = []
             for entry in examples:
                 matched = compiled.search(entry["text"]) is not None
+                expected = bool(entry.get("match", True))
                 results.append(
                     {
                         "text": entry["text"],
-                        "expected": bool(entry.get("match", True)),
+                        "expected": expected,
                         "actual": matched,
-                        "ok": matched == bool(entry.get("match", True)),
+                        "ok": matched == expected,
                     }
                 )
-        return {
-            "pattern": pattern,
-            "valid": error is None,
-            "error": error,
-            "examples": results,
+            proposal = {
+                "pattern": candidate,
+                "valid": True,
+                "error": None,
+                "examples": results,
+            }
+            if all(entry["ok"] for entry in results):
+                return proposal
+            if fallback is None or not fallback.get("valid"):
+                fallback = proposal
+
+        return fallback or {
+            "pattern": "",
+            "valid": False,
+            "error": "the model returned no usable pattern",
+            "examples": [],
         }
 
     @app.post("/api/rules/preview")

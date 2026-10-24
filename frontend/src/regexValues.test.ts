@@ -38,9 +38,18 @@ describe("regex alternatives", () => {
     expect(regexAlternatives("(?:a||b)")).toBeNull();
   });
 
-  it("joins back, dropping empty entries", () => {
-    expect(joinRegexAlternatives(["doku", " reportage ", ""])).toBe("(?:doku|reportage)");
+  it("joins back, dropping empty entries and keeping branches verbatim", () => {
+    expect(joinRegexAlternatives(["doku", " reportage ", ""])).toBe("(?:doku| reportage )");
     expect(joinRegexAlternatives([])).toBe("");
+  });
+
+  it("keeps a branch ending in an escaped space", () => {
+    expect(regexAlternatives("(?:foo\\ |bar)")).toEqual(["foo\\ ", "bar"]);
+  });
+
+  it("offers no list for a single branch", () => {
+    expect(regexAlternatives("doku")).toBeNull();
+    expect(regexAlternatives("(?:doku)")).toBeNull();
   });
 
   it("escapes a literal and offers the optional boundaries", () => {

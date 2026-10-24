@@ -59,15 +59,15 @@ export function regexAlternatives(value: string): string[] | null {
   if (parts === null) return null;
   // An empty branch matches everything; the editor must not create one.
   if (parts.some((part) => part.trim() === "")) return null;
-  const trimmedParts = parts.map((part) => part.trim());
-  // A single branch that already carries pattern syntax is a real expression,
-  // not a list; rewriting it as "(?:...)" would hide what it does.
-  if (trimmedParts.length === 1 && /[\\^$[\](){}*+?]/.test(trimmedParts[0])) return null;
-  return trimmedParts;
+  // Branches are kept verbatim: "foo\ " ends in an escaped space, and trimming
+  // it would change what the pattern matches.
+  if (parts.length < 2) return null;
+  return parts;
 }
 
 export function joinRegexAlternatives(alternatives: string[]): string {
-  const cleaned = alternatives.map((value) => value.trim()).filter(Boolean);
+  // Empty branches would match everything; they are dropped, never joined.
+  const cleaned = alternatives.filter((value) => value.trim() !== "");
   if (!cleaned.length) return "";
   return `(?:${cleaned.join("|")})`;
 }

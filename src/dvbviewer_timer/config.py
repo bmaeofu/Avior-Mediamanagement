@@ -255,6 +255,20 @@ class RuleCondition(StrictModel):
     operator: Literal["equals", "contains", "regex", "at_least", "at_most"]
     value: str
 
+    @model_validator(mode="after")
+    def validate_value(self) -> "RuleCondition":
+        # An empty value matches everything: "" as a substring is in every
+        # title, and "" as a regex matches the empty string. One such condition
+        # would turn its rule into "include everything".
+        if not self.value.strip():
+            raise ValueError("a condition value must not be empty")
+        if self.operator == "regex":
+            try:
+                re.compile(self.value)
+            except re.error as exc:
+                raise ValueError(f"invalid regex {self.value!r}: {exc}") from exc
+        return self
+
 
 class FilmRuleConfig(StrictModel):
     id: str

@@ -25,3 +25,4 @@ Dockerfile.local
 # Local test helpers
 .verify.py
 .unraidtest.sh
+.preview.py
