@@ -228,7 +228,16 @@ class SeriesConfig(StrictModel):
 
 
 class RuleCondition(StrictModel):
-    field: Literal["title", "subtitle", "description", "content_code", "channel_id", "start", "episode"]
+    field: Literal[
+        "title",
+        "subtitle",
+        "description",
+        "content_code",
+        "channel_id",
+        "start",
+        "episode",
+        "episode_number",
+    ]
     operator: Literal["equals", "contains", "regex", "at_least", "at_most"]
     value: str
 

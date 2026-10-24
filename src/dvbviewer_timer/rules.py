@@ -203,6 +203,15 @@ def part_of_total(title: str, patterns: Sequence[EpisodePattern]) -> tuple[str, 
     return key, int(parts.group(2))
 
 
+def episode_number(title: str, patterns: Sequence[EpisodePattern]) -> str | None:
+    """The counter inside the episode marker, as a string for the rule engine."""
+    match = _marker_match(title, patterns)
+    if match is None:
+        return None
+    numbers = re.findall(r"\d+", match.group(0))
+    return numbers[0] if numbers else None
+
+
 def series_key(title: str, patterns: Sequence[EpisodePattern]) -> str:
     """Series identity of a title, ignoring the episode marker.
 
@@ -411,6 +420,10 @@ def _field_value(
     if field == "episode":
         marker = episode_marker(event.title, episode_patterns)
         return "true" if marker is not None else "false"
+    if field == "episode_number":
+        # The first number inside the marker: "(1042)" -> 1042, "(1/2)" -> 1.
+        # A rule can then say "only from episode 1000 on".
+        return episode_number(event.title, episode_patterns)
     return None
 
 

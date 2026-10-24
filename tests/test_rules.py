@@ -386,3 +386,41 @@ def test_a_slot_without_a_description_uses_the_earlier_airing_text() -> None:
     assert with_fallback.action == "include"
     assert with_fallback.event.description == slot.description
     assert with_fallback.movie_key == canonical_movie_key(slot)
+
+
+def test_the_episode_number_is_exposed_to_the_rule_engine() -> None:
+    """A threshold rule needs the counter, not just "is an episode"."""
+    from dvbviewer_timer.config import EpisodePattern
+    from dvbviewer_timer.rules import episode_number
+
+    patterns = (
+        EpisodePattern(name="folge-gesamt", pattern=r"\s*\(\s*\d{1,6}\s*/\s*\d{1,6}\s*\)\s*$"),
+        EpisodePattern(name="folge", pattern=r"\s*\(\s*\d{1,6}\s*\)\s*$"),
+    )
+
+    assert episode_number("In aller Freundschaft (1042)", patterns) == "1042"
+    assert episode_number("Unbekanntes Madagaskar (1/2)", patterns) == "1"
+    assert episode_number("Ein Film ohne Zähler", patterns) is None
+
+
+def test_an_episode_threshold_rule_compares_numbers() -> None:
+    from dvbviewer_timer.config import EpisodePattern
+
+    patterns = (EpisodePattern(name="folge", pattern=r"\s*\(\s*\d{1,6}\s*\)\s*$"),)
+    rules = [
+        FilmRuleConfig(
+            id="ab-1000",
+            decision="include",
+            mode="all",
+            conditions=(
+                RuleCondition(field="title", operator="regex", value=r"^Serie\s*\("),
+                RuleCondition(field="episode_number", operator="at_least", value="1000"),
+            ),
+        )
+    ]
+
+    high = asyncio.run(classify_event(event("Serie (1042)", "Text"), rules, None, 0.0, patterns))
+    low = asyncio.run(classify_event(event("Serie (998)", "Text"), rules, None, 0.0, patterns))
+
+    assert high.action == "include"
+    assert low.action == "unresolved"
