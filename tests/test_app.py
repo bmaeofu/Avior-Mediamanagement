@@ -610,7 +610,9 @@ def test_excluding_a_timer_deletes_it_and_blocks_every_rule(tmp_path: Path) -> N
     assert excluded.json()["timer_was_managed"] is True
     assert excluded.json()["cycle"] == "next-scheduled"
 
-    assert listing.json() == [{"key": "mordenimnorden", "label": "Morden im Norden"}]
+    assert listing.json() == [
+        {"key": "mordenimnorden", "label": "Morden im Norden", "source": "operator"}
+    ]
     assert after.json()["managed"] == []
     assert after.json()["external"] == []
     assert again.json()["timers_added"] == 0
@@ -1872,7 +1874,9 @@ def test_a_series_can_be_excluded_by_name(tmp_path: Path) -> None:
 
     assert created.status_code == 200, created.json()
     assert created.json() == {"key": "naturnah", "label": "NaturNah"}
-    assert listing.json() == [{"key": "naturnah", "label": "NaturNah"}]
+    assert listing.json() == [
+        {"key": "naturnah", "label": "NaturNah", "source": "operator"}
+    ]
     assert empty.status_code == 422
 
 
@@ -1917,3 +1921,54 @@ def test_a_configured_exclusion_applies_without_touching_the_registry(tmp_path: 
     ]
     assert decisions.json()[0]["action"] == "exclude"
     assert "series excluded by operator" in decisions.json()[0]["reason"]
+
+
+def test_the_rule_editor_gets_match_counts_from_the_real_engine(tmp_path: Path) -> None:
+    """A rule that never fires should be visible before it is saved."""
+    config_path = tmp_path / "config.yaml"
+    write_config(config_path)
+    app = app_factory(
+        config_path,
+        tmp_path / "state",
+        client=FakeDvbms(),
+        avior_db=FakeAviorDb(),
+        library_scanner=empty_library,
+        start_scheduler=False,
+    )
+
+    async def run():
+        async with app.router.lifespan_context(app):
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as web:
+                await web.post("/api/reconcile")
+                return await web.post(
+                    "/api/rules/preview",
+                    json={
+                        "rules": [
+                            {
+                                "id": "hits",
+                                "decision": "include",
+                                "mode": "any",
+                                "enabled": True,
+                                "conditions": [
+                                    {"field": "subtitle", "operator": "contains", "value": "Spielfilm"}
+                                ],
+                            },
+                            {
+                                "id": "never",
+                                "decision": "include",
+                                "mode": "any",
+                                "enabled": True,
+                                "conditions": [
+                                    {"field": "title", "operator": "equals", "value": "Nichts"}
+                                ],
+                            },
+                        ]
+                    },
+                )
+
+    payload = asyncio.run(run()).json()
+
+    assert payload["events"] >= 1
+    assert payload["rules"][0]["matches"] >= 1
+    assert payload["rules"][0]["examples"]
+    assert payload["rules"][1]["matches"] == 0

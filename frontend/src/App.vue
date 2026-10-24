@@ -5,6 +5,7 @@ import {
   excludeTimer,
   deleteRedundantExternal,
   getRedundantExternal,
+  previewRules,
   purgeUnreportedTimers,
   getChannels,
   getConfig,
@@ -460,11 +461,69 @@ const statusColor = computed(() => {
     default: return "secondary";
   }
 });
-const conditionFields = ["title", "subtitle", "description", "content_code", "channel_id", "start"];
+const conditionFields = [
+  "title",
+  "subtitle",
+  "description",
+  "content_code",
+  "channel_id",
+  "start",
+  "episode",
+  "episode_number",
+];
+const fieldHints: Record<string, string> = {
+  episode: 'true when the title carries an episode marker',
+  episode_number: 'the counter inside the marker: "(1042)" gives 1042',
+};
 const conditionOperators = ["equals", "contains", "regex", "at_least", "at_most"];
 const ruleDecisions = ["include", "exclude"];
 const ruleModes = ["any", "all"];
 const timerFormats = [0, 1, 2];
+// Match counts per rule, keyed by rule index, refreshed on demand.
+const ruleMatches = ref<Record<number, { matches: number; examples: string[] }>>({});
+const ruleMatchErrors = ref<Record<number, string>>({});
+const previewing = ref(false);
+const ruleSearch = ref("");
+
+async function refreshRuleMatches() {
+  const rules = config.value?.film_rules;
+  if (!rules?.length) {
+    ruleMatches.value = {};
+    ruleMatchErrors.value = {};
+    return;
+  }
+  previewing.value = true;
+  try {
+    const result = await previewRules(rules);
+    const matches: Record<number, { matches: number; examples: string[] }> = {};
+    const errors: Record<number, string> = {};
+    for (const entry of result.rules) {
+      if (entry.error) errors[entry.index] = entry.error;
+      else matches[entry.index] = { matches: entry.matches ?? 0, examples: entry.examples ?? [] };
+    }
+    ruleMatches.value = matches;
+    ruleMatchErrors.value = errors;
+  } catch (error) {
+    apiErrors.value = { ...apiErrors.value, rules: errorMessage(error) };
+  } finally {
+    previewing.value = false;
+  }
+}
+
+const visibleRules = computed(() => {
+  const search = ruleSearch.value.trim().toLowerCase();
+  const rules = config.value?.film_rules ?? [];
+  return rules
+    .map((rule, index) => ({ rule, index }))
+    .filter(({ rule }) => {
+      if (!search) return true;
+      return (
+        rule.id.toLowerCase().includes(search) ||
+        rule.decision.includes(search) ||
+        rule.conditions.some((condition) => String(condition.value).toLowerCase().includes(search))
+      );
+    });
+});
 
 watch(config, (current) => {
   if (current) configYaml.value = dumpConfig(current);
@@ -615,6 +674,17 @@ function addRule(): void {
 
 function removeRule(index: number): void {
   config.value?.film_rules.splice(index, 1);
+}
+
+function duplicateRule(index: number): void {
+  const rule = config.value?.film_rules[index];
+  if (!rule) return;
+  config.value?.film_rules.splice(index + 1, 0, {
+    ...rule,
+    id: `${rule.id}-copy`,
+    enabled: false,
+    conditions: rule.conditions.map((condition) => ({ ...condition })),
+  });
 }
 
 function addCondition(rule: FilmRule): void {
@@ -921,24 +991,40 @@ onBeforeUnmount(() => {
                 </v-card>
 
                 <v-card class="content-card">
-                  <div class="card-heading"><div><p class="eyebrow">FILM CLASSIFICATION</p><h3>Film rules</h3></div><v-btn variant="tonal" size="small" prepend-icon="mdi-plus" @click="addRule">Add rule</v-btn></div>
-                  <p class="muted small-note">Rules run deterministically over EPG fields. New rules start disabled; an optional LLM only classifies unresolved events.</p>
-                  <div v-if="!config.film_rules.length" class="empty-state">No rules configured. Automatic scheduling remains disabled until a rule is added.</div>
-                  <v-card v-for="(rule, ruleIndex) in config.film_rules" :key="rule.id" class="rule-card" variant="outlined">
-                    <div class="rule-heading">
-                      <v-text-field v-model="rule.id" label="Rule ID" hide-details />
-                      <v-select v-model="rule.decision" :items="ruleDecisions" label="Decision" hide-details />
-                      <v-select v-model="rule.mode" :items="ruleModes" label="Match mode" hide-details />
-                      <v-switch v-model="rule.enabled" label="Enabled" color="primary" hide-details inset />
-                      <v-btn icon="mdi-delete-outline" variant="text" color="error" aria-label="Remove rule" @click="removeRule(ruleIndex)" />
+                  <div class="card-heading">
+                    <div><p class="eyebrow">FILM CLASSIFICATION</p><h3>Film rules</h3></div>
+                    <div class="rule-actions">
+                      <v-btn variant="text" size="small" :loading="previewing" @click="refreshRuleMatches">Count matches</v-btn>
+                      <v-btn variant="tonal" size="small" prepend-icon="mdi-plus" @click="addRule">Add rule</v-btn>
                     </div>
-                    <div v-for="(condition, conditionIndex) in rule.conditions" :key="conditionIndex" class="condition-row">
-                      <v-select v-model="condition.field" :items="conditionFields" label="EPG field" hide-details />
+                  </div>
+                  <p class="muted small-note">
+                    Rules run deterministically over EPG fields. New rules start disabled; an optional LLM only classifies unresolved events.
+                    “Count matches” runs the rules against the current EPG snapshot, so a condition that never fires is visible before saving.
+                  </p>
+                  <v-text-field v-model="ruleSearch" label="Filter rules by id, decision or value" density="compact" hide-details clearable class="rule-search" />
+                  <div v-if="!config.film_rules.length" class="empty-state">No rules configured. Automatic scheduling remains disabled until a rule is added.</div>
+                  <v-card v-for="entry in visibleRules" :key="entry.rule.id" class="rule-card" variant="outlined">
+                    <div class="rule-heading">
+                      <v-text-field v-model="entry.rule.id" label="Rule ID" hide-details />
+                      <v-select v-model="entry.rule.decision" :items="ruleDecisions" label="Decision" hide-details />
+                      <v-select v-model="entry.rule.mode" :items="ruleModes" label="Match mode" hide-details />
+                      <v-switch v-model="entry.rule.enabled" label="Enabled" color="primary" hide-details inset />
+                      <v-chip v-if="ruleMatches[entry.index]" size="small" :color="ruleMatches[entry.index].matches ? 'success' : 'warning'" variant="tonal"
+                              :title="ruleMatches[entry.index].examples.join('\n')">
+                        {{ ruleMatches[entry.index].matches }} match(es)
+                      </v-chip>
+                      <v-chip v-if="ruleMatchErrors[entry.index]" size="small" color="error" variant="tonal" :title="ruleMatchErrors[entry.index]">invalid</v-chip>
+                      <v-btn icon="mdi-content-copy" variant="text" aria-label="Duplicate rule" @click="duplicateRule(entry.index)" />
+                      <v-btn icon="mdi-delete-outline" variant="text" color="error" aria-label="Remove rule" @click="removeRule(entry.index)" />
+                    </div>
+                    <div v-for="(condition, conditionIndex) in entry.rule.conditions" :key="conditionIndex" class="condition-row">
+                      <v-select v-model="condition.field" :items="conditionFields" :hint="fieldHints[condition.field] ?? ''" persistent-hint label="EPG field" hide-details />
                       <v-select v-model="condition.operator" :items="conditionOperators" label="Operator" hide-details />
                       <v-text-field v-model="condition.value" label="Value" hide-details />
-                      <v-btn icon="mdi-close" variant="text" aria-label="Remove condition" @click="removeCondition(rule, conditionIndex)" />
+                      <v-btn icon="mdi-close" variant="text" aria-label="Remove condition" @click="removeCondition(entry.rule, conditionIndex)" />
                     </div>
-                    <v-btn variant="text" size="small" prepend-icon="mdi-plus" @click="addCondition(rule)">Add condition</v-btn>
+                    <v-btn variant="text" size="small" prepend-icon="mdi-plus" @click="addCondition(entry.rule)">Add condition</v-btn>
                   </v-card>
                 </v-card>
 
@@ -1258,7 +1344,8 @@ onBeforeUnmount(() => {
                         <td><strong>{{ entry.label }}</strong></td>
                         <td class="muted small-note">{{ entry.key }}</td>
                         <td>
-                          <v-btn size="small" variant="text" prepend-icon="mdi-close" @click="onRemoveExclusion(entry.key)">Remove</v-btn>
+                          <v-chip v-if="entry.source === 'config'" size="small" variant="text" prepend-icon="mdi-file-cog-outline">from config</v-chip>
+                          <v-btn v-else size="small" variant="text" prepend-icon="mdi-close" @click="onRemoveExclusion(entry.key)">Remove</v-btn>
                         </td>
                       </tr>
                     </tbody>
@@ -1400,6 +1487,8 @@ h3 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -.015em; }
 .filter-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; align-items: center; }
 .include-list { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; }
 .type-filter { max-width: 170px; }
+.rule-actions { display: flex; gap: 8px; align-items: center; }
+.rule-search { margin: 8px 0 12px; max-width: 420px; }
 .exclusion-add { margin: 10px 0; max-width: 560px; }
 .runtime-cell { white-space: nowrap; font-variant-numeric: tabular-nums; }
 .decision-description { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }

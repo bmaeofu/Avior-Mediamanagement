@@ -162,3 +162,18 @@ export function excludeByName(label: string): Promise<{ key: string; label: stri
     body: JSON.stringify({ label }),
   });
 }
+
+export interface RulePreviewEntry {
+  index: number;
+  matches?: number;
+  examples?: string[];
+  error?: string;
+}
+
+export function previewRules(rules: unknown[]): Promise<{ events: number; rules: RulePreviewEntry[] }> {
+  return request("/api/rules/preview", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ rules }),
+  });
+}

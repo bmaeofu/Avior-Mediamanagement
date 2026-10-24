@@ -47,7 +47,7 @@ configure_logging()
 from .avior import AviorMongoError, AviorMongoRepository
 from .avior_filename import build_avior_output_name
 
-from .config import AppConfig, ConfigError, load_config
+from .config import AppConfig, ConfigError, FilmRuleConfig, load_config
 from .domain import Channel, Decision, EpgEvent, TimerOptions, TimerRecord
 from .log_metadata import LogFacts
 from .dvbms import DvbmsClient, DvbmsError
@@ -84,6 +84,10 @@ LogFactsReader = Callable[[MovieFile], LogFacts | None]
 
 class ConfigUpdate(BaseModel):
     yaml: str
+
+
+class RulesPreviewRequest(BaseModel):
+    rules: list[dict]
 
 
 class ExclusionRequest(BaseModel):
@@ -1461,10 +1465,45 @@ def create_app(
                 configured.append(
                     {"key": key, "label": series_label(name, patterns), "source": "config"}
                 )
+        # A name kept in both places is one exclusion, and the configured one
+        # wins: deleting it from the registry would not bring the series back.
+        from_config = {entry["key"] for entry in configured}
         return configured + [
-            {"key": key, "label": label}
+            {"key": key, "label": label, "source": "operator"}
             for key, label in service.registry.load_series_exclusions()
+            if key not in from_config
         ]
+
+    @app.post("/api/rules/preview")
+    async def post_rules_preview(request: RulesPreviewRequest):
+        """How many airings each rule matches, using the real engine.
+
+        The editor shows the count next to a rule, so a typo in a regex or a
+        condition that never fires is visible before the configuration is saved.
+        """
+        patterns = service.config.series.episode_patterns
+        events = [
+            entry.get("event")
+            for entry in service.last_decisions
+            if isinstance(entry, dict) and isinstance(entry.get("event"), EpgEvent)
+        ]
+        result = []
+        for index, raw_rule in enumerate(request.rules):
+            try:
+                rule = FilmRuleConfig.model_validate(raw_rule)
+            except Exception as exc:  # noqa: BLE001 - the editor shows the reason
+                result.append({"index": index, "error": str(exc).splitlines()[0]})
+                continue
+            matches = 0
+            examples: list[str] = []
+            for event in events:
+                decision = await classify_event(event, [rule], None, 1.0, patterns)
+                if decision.action == rule.decision and decision.reason.startswith("rule "):
+                    matches += 1
+                    if len(examples) < 3:
+                        examples.append(event.title)
+            result.append({"index": index, "matches": matches, "examples": examples})
+        return {"events": len(events), "rules": result}
 
     @app.post("/api/exclusions/name")
     async def post_exclusion_name(request: ExclusionRequest):

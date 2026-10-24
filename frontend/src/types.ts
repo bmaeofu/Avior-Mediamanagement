@@ -102,4 +102,6 @@ export interface HistoryEntry {
 export interface ExcludedSeries {
   key: string;
   label: string;
+  // "config" entries come from series.exclude and cannot be removed here.
+  source?: "config" | "operator";
 }
