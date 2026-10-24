@@ -57,8 +57,19 @@ export function getHistory(): Promise<HistoryEntry[]> {
   return request("/api/history");
 }
 
-export function getConfig(): Promise<AppConfig> {
-  return request("/api/config");
+export interface LoadedConfig {
+  config: AppConfig;
+  // Fingerprint of the file the editor loaded; a save sends it back.
+  revision: string;
+}
+
+export async function loadConfig(): Promise<LoadedConfig> {
+  const response = await fetch("/api/config", { headers: { Accept: "application/json" } });
+  if (!response.ok) throw new Error(`Request failed (${response.status})`);
+  return {
+    config: (await response.json()) as AppConfig,
+    revision: response.headers.get("x-config-revision") ?? "",
+  };
 }
 
 export interface SaveConfigResult {
@@ -67,11 +78,11 @@ export interface SaveConfigResult {
   status: StatusResponse;
 }
 
-export function saveConfig(yaml: string): Promise<SaveConfigResult> {
+export function saveConfig(yaml: string, revision?: string): Promise<SaveConfigResult> {
   return request("/api/config", {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ yaml }),
+    body: JSON.stringify({ yaml, revision }),
   });
 }
 

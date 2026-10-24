@@ -18,7 +18,7 @@ from zoneinfo import ZoneInfo
 from typing import Callable, Mapping, Sequence
 
 import yaml
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Response
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
@@ -84,6 +84,16 @@ LogFactsReader = Callable[[MovieFile], LogFacts | None]
 
 class ConfigUpdate(BaseModel):
     yaml: str
+    # The revision the editor loaded. A save whose base is stale is refused.
+    revision: str | None = None
+
+
+def _config_revision(path: Path) -> str:
+    try:
+        stat = path.stat()
+    except OSError:
+        return "missing"
+    return f"{stat.st_mtime_ns}-{stat.st_size}"
 
 
 class RulesPreviewRequest(BaseModel):
@@ -1678,11 +1688,22 @@ def create_app(
         return service.registry.load_recent_operations()
 
     @app.get("/api/config")
-    async def get_config():
+    async def get_config(response: Response):
+        response.headers["X-Config-Revision"] = _config_revision(service.config_path)
         return service.public_config()
 
     @app.put("/api/config")
     async def put_config(update: ConfigUpdate):
+        if update.revision is not None:
+            current = _config_revision(service.config_path)
+            if current != update.revision:
+                raise HTTPException(
+                    status_code=409,
+                    detail=(
+                        "the configuration changed since the editor loaded it; "
+                        "reload before saving"
+                    ),
+                )
         try:
             await service.update_config(update.yaml)
         except ConfigError as exc:

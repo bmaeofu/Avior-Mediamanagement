@@ -1972,3 +1972,40 @@ def test_the_rule_editor_gets_match_counts_from_the_real_engine(tmp_path: Path) 
     assert payload["rules"][0]["matches"] >= 1
     assert payload["rules"][0]["examples"]
     assert payload["rules"][1]["matches"] == 0
+
+
+def test_a_save_with_a_stale_revision_is_refused(tmp_path: Path) -> None:
+    """Two editors, or a hand edit, must not be overwritten silently."""
+    config_path = tmp_path / "config.yaml"
+    write_config(config_path)
+    app = app_factory(
+        config_path,
+        tmp_path / "state",
+        client=FakeDvbms(),
+        avior_db=FakeAviorDb(),
+        library_scanner=empty_library,
+        start_scheduler=False,
+    )
+
+    async def run():
+        async with app.router.lifespan_context(app):
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as web:
+                loaded = await web.get("/api/config")
+                revision = loaded.headers.get("x-config-revision")
+                body = loaded.json()
+                # Response-only field; the GUI strips it before saving.
+                body["server"].pop("authenticated", None)
+                stale = await web.put(
+                    "/api/config", json={"yaml": yaml.safe_dump(body), "revision": "0-0"}
+                )
+                fresh = await web.put(
+                    "/api/config", json={"yaml": yaml.safe_dump(body), "revision": revision}
+                )
+        return stale, fresh
+
+    stale, fresh = asyncio.run(run())
+
+    assert stale.status_code == 409
+    assert "changed since" in stale.json()["detail"]
+    assert fresh.status_code == 200, fresh.json()
+    assert fresh.json()["saved"] is True

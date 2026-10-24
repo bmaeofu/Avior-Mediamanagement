@@ -8,7 +8,7 @@ import {
   previewRules,
   purgeUnreportedTimers,
   getChannels,
-  getConfig,
+  loadConfig,
   getDecisions,
   getExclusions,
   getHistory,
@@ -52,6 +52,19 @@ const activeTab = ref("overview");
 const status = ref<StatusResponse | null>(null);
 const config = ref<AppConfig | null>(null);
 const configYaml = ref("");
+// Fingerprint of the file the editor loaded; a save sends it back so a stale
+// editor cannot overwrite a change made elsewhere.
+const configRevision = ref("");
+// Editing is opt-in: enabling it reloads the file, so the form never starts
+// from a snapshot that may be hours old.
+const configEditing = ref(false);
+// YAML as it was loaded when edit mode was turned on; the difference is what a
+// save would write.
+const configBaseline = ref("");
+const configDirty = computed(() => configEditing.value && configYaml.value !== configBaseline.value);
+// Leaving the tab with unsaved changes asks first.
+const pendingTab = ref<string | null>(null);
+const leaveDialog = ref(false);
 const channels = ref<ChannelAvailability[]>([]);
 const decisions = ref<DecisionResult[]>([]);
 const timers = ref<TimerResponse>({ managed: [], external: [] });
@@ -529,6 +542,38 @@ watch(config, (current) => {
   if (current) configYaml.value = dumpConfig(current);
 }, { deep: true });
 
+watch(activeTab, (next, previous) => {
+  if (previous !== "configuration" || next === "configuration") return;
+  if (!configEditing.value) return;
+  if (!configDirty.value) {
+    configEditing.value = false;
+    return;
+  }
+  pendingTab.value = next;
+  activeTab.value = "configuration"; // hold the tab until the question is answered
+  leaveDialog.value = true;
+});
+
+async function onLeaveSaving() {
+  if (await saveConfiguration()) {
+    configEditing.value = false;
+    goToPendingTab();
+  }
+}
+
+function onLeaveDiscarding() {
+  configEditing.value = false;
+  void refreshAll();
+  goToPendingTab();
+}
+
+function goToPendingTab() {
+  const target = pendingTab.value;
+  pendingTab.value = null;
+  leaveDialog.value = false;
+  if (target) activeTab.value = target;
+}
+
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
@@ -567,10 +612,17 @@ async function refreshAll(): Promise<void> {
         channels.value = value;
         channelApiAvailable.value = true;
       }),
-      loadResource("config", getConfig, (value) => {
-        config.value = sanitizePublicConfig(value);
-        configError.value = "";
-      }),
+      // Skipped while the editor is open: a refresh every two minutes would
+      // overwrite what is being typed and move the revision under the user.
+      ...(configEditing.value
+        ? []
+        : [
+            loadResource("config", loadConfig, (value) => {
+              config.value = sanitizePublicConfig(value.config);
+              configRevision.value = value.revision;
+              configError.value = "";
+            }),
+          ]),
       loadResource("decisions", getDecisions, (value) => { decisions.value = value; }),
       loadResource("timers", getTimers, (value) => { timers.value = value; }),
       loadResource("history", getHistory, (value) => { history.value = value; }),
@@ -704,26 +756,53 @@ function applyYamlToForm(): void {
   }
 }
 
-async function applyConfig(): Promise<void> {
+async function onToggleConfigEditing(enabled: boolean | null): Promise<void> {
+  if (!enabled) {
+    // Leaving edit mode discards local changes by reloading the file.
+    await refreshAll();
+    return;
+  }
+  try {
+    const loaded = await loadConfig();
+    config.value = sanitizePublicConfig(loaded.config);
+    configRevision.value = loaded.revision;
+    configBaseline.value = dumpConfig(config.value);
+    configError.value = "";
+  } catch (error) {
+    configEditing.value = false;
+    configError.value = errorMessage(error);
+  }
+}
+
+async function saveConfiguration(): Promise<boolean> {
   saving.value = true;
   configError.value = "";
   successMessage.value = "";
   try {
     const parsed = sanitizePublicConfig(parseConfigYaml(configYaml.value));
-    const result = await saveConfig(dumpConfig(parsed));
+    const result = await saveConfig(dumpConfig(parsed), configRevision.value);
     status.value = result.status;
     await refreshAll();
     successMessage.value = "Configuration saved. The next scheduled cycle applies it to the timers.";
-    activeTab.value = "overview";
+    return true;
   } catch (error) {
-    configError.value = errorMessage(error);
+    const message = errorMessage(error);
+    configError.value = message.includes("changed since")
+      ? "The configuration file changed since this editor loaded it. Turn edit mode off and on again to reload it; your unsaved changes are then gone."
+      : message;
     apiErrors.value = { ...apiErrors.value, config: configError.value };
+    return false;
   } finally {
     saving.value = false;
     saveConfirmation.value = false;
   }
 }
 
+async function applyConfig(): Promise<void> {
+  if (await saveConfiguration()) {
+    activeTab.value = "overview";
+  }
+}
 async function runReconciliation(): Promise<void> {
   reconciling.value = true;
   try {
@@ -935,7 +1014,7 @@ onBeforeUnmount(() => {
                 <h2>Configuration</h2>
                 <p class="muted">Edit the channel whitelist, film rules, library roots, quality policy, and timer defaults.</p>
               </div>
-              <v-btn color="primary" prepend-icon="mdi-content-save-check-outline" :disabled="!config" :loading="saving" @click="saveConfirmation = true">Save and apply</v-btn>
+              <v-btn color="primary" prepend-icon="mdi-content-save-check-outline" :disabled="!config || !configEditing" :loading="saving" @click="saveConfirmation = true">Save and apply</v-btn>
             </section>
 
             <v-alert v-if="configError" class="config-alert" type="error" variant="tonal">{{ configError }}</v-alert>
@@ -943,7 +1022,20 @@ onBeforeUnmount(() => {
               Server credentials remain in environment secrets. A valid save stores the configuration; the next scheduled cycle applies it.
             </v-alert>
 
-            <div v-if="config" class="config-layout">
+            <v-alert v-if="!configEditing" class="config-alert" type="info" variant="tonal" density="compact">
+              Read-only view. Editing is off; turning it on reloads the file from disk, so the form starts from the state that is really there.
+            </v-alert>
+            <v-switch
+              v-model="configEditing"
+              label="Edit configuration"
+              color="primary"
+              hide-details
+              inset
+              class="edit-toggle"
+              @update:model-value="onToggleConfigEditing"
+            />
+
+            <div v-if="config" class="config-layout" :class="{ 'config-readonly': !configEditing }">
               <div class="config-sections">
                 <v-card class="content-card">
                   <div class="card-heading"><div><p class="eyebrow">CONNECTION</p><h3>Media Server</h3></div><v-icon icon="mdi-server-outline" /></div>
@@ -1433,7 +1525,23 @@ onBeforeUnmount(() => {
           <v-card-actions>
             <v-spacer />
             <v-btn variant="text" @click="saveConfirmation = false">Cancel</v-btn>
-            <v-btn color="primary" :loading="saving" @click="applyConfig">Save and reconcile</v-btn>
+            <v-btn color="primary" :loading="saving" @click="applyConfig">Save and apply</v-btn>
+          </v-card-actions>
+        </v-card>
+      </v-dialog>
+
+      <v-dialog v-model="leaveDialog" max-width="520" persistent>
+        <v-card class="confirm-card">
+          <v-card-title>Save your changes before leaving?</v-card-title>
+          <v-card-text>
+            The configuration has unsaved changes. Saving applies them to the file and keeps them;
+            discarding reloads the file and drops what you typed.
+          </v-card-text>
+          <v-card-actions>
+            <v-btn variant="text" @click="leaveDialog = false; pendingTab = null">Stay here</v-btn>
+            <v-spacer />
+            <v-btn variant="text" color="error" @click="onLeaveDiscarding">Discard and leave</v-btn>
+            <v-btn color="primary" :loading="saving" @click="onLeaveSaving">Save and leave</v-btn>
           </v-card-actions>
         </v-card>
       </v-dialog>
@@ -1487,6 +1595,8 @@ h3 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -.015em; }
 .filter-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; align-items: center; }
 .include-list { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; }
 .type-filter { max-width: 170px; }
+.edit-toggle { margin: 8px 0 4px; }
+.config-readonly { pointer-events: none; opacity: 0.7; }
 .rule-actions { display: flex; gap: 8px; align-items: center; }
 .rule-search { margin: 8px 0 12px; max-width: 420px; }
 .exclusion-add { margin: 10px 0; max-width: 560px; }
