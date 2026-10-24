@@ -1841,3 +1841,36 @@ def test_one_exclusion_covers_the_issues_of_a_magazine() -> None:
     assert same.action == "exclude"
     assert other_topic.action == "include", "kein Eintrag fuer NaturNah"
     assert unrelated.action == "include", "Unser Land in den 60ern ist eine andere Sendung"
+
+
+def test_a_series_can_be_excluded_by_name(tmp_path: Path) -> None:
+    """Without a timer to start from: the operator types the name.
+
+    "NaturNah" has a new issue every week, and none of them is a timer when the
+    operator notices he does not want the series.
+    """
+    config_path = tmp_path / "config.yaml"
+    write_config(config_path)
+    app = app_factory(
+        config_path,
+        tmp_path / "state",
+        client=FakeDvbms(),
+        avior_db=FakeAviorDb(),
+        library_scanner=empty_library,
+        start_scheduler=False,
+    )
+
+    async def run():
+        async with app.router.lifespan_context(app):
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as web:
+                created = await web.post("/api/exclusions/name", json={"label": "NaturNah"})
+                listing = await web.get("/api/exclusions")
+                empty = await web.post("/api/exclusions/name", json={"label": "  "})
+        return created, listing, empty
+
+    created, listing, empty = asyncio.run(run())
+
+    assert created.status_code == 200, created.json()
+    assert created.json() == {"key": "naturnah", "label": "NaturNah"}
+    assert listing.json() == [{"key": "naturnah", "label": "NaturNah"}]
+    assert empty.status_code == 422

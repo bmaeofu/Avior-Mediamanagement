@@ -87,7 +87,10 @@ class ConfigUpdate(BaseModel):
 
 
 class ExclusionRequest(BaseModel):
-    timer_id: str
+    # Either a live timer, or a name the operator types - a magazine like
+    # "NaturNah" has no single timer to start from.
+    timer_id: str | None = None
+    label: str | None = None
 
 
 class IncludeItem(BaseModel):
@@ -1446,6 +1449,20 @@ def create_app(
             {"key": key, "label": label}
             for key, label in service.registry.load_series_exclusions()
         ]
+
+    @app.post("/api/exclusions/name")
+    async def post_exclusion_name(request: ExclusionRequest):
+        """Exclude a series by name, without a timer to start from."""
+        name = (request.label or "").strip()
+        if not name:
+            raise HTTPException(status_code=422, detail="a series name is required")
+        patterns = service.config.series.episode_patterns
+        key = series_key(name, patterns)
+        if not key:
+            raise HTTPException(status_code=422, detail="the name has no usable identity")
+        label = series_label(name, patterns)
+        service.registry.add_series_exclusion(key, label)
+        return {"key": key, "label": label}
 
     @app.post("/api/exclusions")
     async def post_exclusion(request: ExclusionRequest):

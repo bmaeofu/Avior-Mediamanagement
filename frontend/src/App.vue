@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import {
+  excludeByName,
   excludeTimer,
   deleteRedundantExternal,
   getRedundantExternal,
@@ -260,6 +261,27 @@ const TIMER_PAGE_SIZE = 50;
 const timerList = ref<"managed" | "external" | "caps" | "excluded">("managed");
 const exclusions = ref<ExcludedSeries[]>([]);
 const exclusionNotice = ref("");
+const newExclusionName = ref("");
+const addingExclusion = ref(false);
+
+async function onAddExclusionByName() {
+  const name = newExclusionName.value.trim();
+  if (!name) return;
+  addingExclusion.value = true;
+  exclusionError.value = "";
+  exclusionNotice.value = "";
+  try {
+    const result = await excludeByName(name);
+    newExclusionName.value = "";
+    confirmAction(`"${result.label}" is excluded; the next scheduled cycle applies it.`);
+    void refreshAll();
+  } catch (error) {
+    confirmAction(`Exclude failed: ${errorMessage(error)}`, true);
+    exclusionError.value = errorMessage(error);
+  } finally {
+    addingExclusion.value = false;
+  }
+}
 const exclusionError = ref("");
 // Managed timers whose journal entry kept no reason: they predate the field and
 // nothing explains why they exist.
@@ -1209,6 +1231,24 @@ onBeforeUnmount(() => {
 
               <template v-if="timerList === 'excluded'">
                 <p class="muted small-note">Excluded series are never scheduled, whichever rule would match. A deleted exclusion makes the series eligible again on the next cycle.</p>
+                <div class="filter-grid exclusion-add">
+                  <v-text-field
+                    v-model="newExclusionName"
+                    label="Series or magazine name"
+                    density="compact"
+                    hide-details
+                    placeholder="NaturNah"
+                    @keyup.enter="onAddExclusionByName"
+                  />
+                  <v-btn color="primary" :loading="addingExclusion" :disabled="!newExclusionName.trim()" @click="onAddExclusionByName">
+                    Exclude
+                  </v-btn>
+                </div>
+                <p class="muted small-note">
+                  A name covers its issues as well: excluding <em>NaturNah</em> also covers
+                  <em>NaturNah: Die Robbenwächter</em>. The separator after the name is what keeps a
+                  different programme starting with the same words untouched.
+                </p>
                 <div v-if="!exclusions.length" class="empty-state">No series excluded.</div>
                 <div v-else class="table-scroll">
                   <table class="data-table">
@@ -1360,6 +1400,7 @@ h3 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -.015em; }
 .filter-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; align-items: center; }
 .include-list { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; }
 .type-filter { max-width: 170px; }
+.exclusion-add { margin: 10px 0; max-width: 560px; }
 .runtime-cell { white-space: nowrap; font-variant-numeric: tabular-nums; }
 .decision-description { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .purge-button { margin-top: 4px; }
