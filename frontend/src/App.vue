@@ -1719,9 +1719,13 @@ onBeforeUnmount(() => {
                 class="mt-2"
                 size="small"
                 color="primary"
-                :disabled="!assistResult.valid || assistResult.examples.some((check) => !check.ok)"
+                :disabled="!assistResult.valid"
                 @click="applySuggestedPattern"
-              >Use these values</v-btn>
+              >
+                {{ assistResult.examples.some((check) => !check.ok)
+                  ? `Use these values anyway (${assistResult.examples.filter((check) => !check.ok).length} example(s) fail)`
+                  : "Use these values" }}
+              </v-btn>
             </template>
           </v-card-text>
           <v-card-actions>
