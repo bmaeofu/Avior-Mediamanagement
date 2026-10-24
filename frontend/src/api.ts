@@ -182,6 +182,25 @@ export interface RulePreviewEntry {
   error?: string;
 }
 
+export interface RegexSuggestResult {
+  pattern: string;
+  valid: boolean;
+  error: string | null;
+  examples: { text: string; expected: boolean; actual: boolean; ok: boolean }[];
+}
+
+export function suggestRegex(payload: {
+  description: string;
+  pattern?: string;
+  examples?: { text: string; match: boolean }[];
+}): Promise<RegexSuggestResult> {
+  return request("/api/rules/regex-suggest", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
 export function previewRules(rules: unknown[]): Promise<{ events: number; rules: RulePreviewEntry[] }> {
   return request("/api/rules/preview", {
     method: "POST",

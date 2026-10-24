@@ -17,6 +17,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 from typing import Callable, Mapping, Sequence
 
+import httpx
 import yaml
 from fastapi import FastAPI, HTTPException, Response
 from fastapi.encoders import jsonable_encoder
@@ -98,6 +99,12 @@ def _config_revision(path: Path) -> str:
 
 class RulesPreviewRequest(BaseModel):
     rules: list[dict]
+
+
+class RegexSuggestRequest(BaseModel):
+    description: str
+    pattern: str = ""
+    examples: list[dict] = []
 
 
 class ExclusionRequest(BaseModel):
@@ -1483,6 +1490,92 @@ def create_app(
             for key, label in service.registry.load_series_exclusions()
             if key not in from_config
         ]
+
+    @app.post("/api/rules/regex-suggest")
+    async def post_regex_suggest(request: RegexSuggestRequest):
+        """Draft a regex from a plain-language description, with validation.
+
+        The model proposes; the service decides. A pattern that does not compile,
+        or that contradicts the examples the operator typed, is returned as a
+        failure instead of being offered as a value.
+        """
+        config = service.config
+        if not config.llm.base_url or not config.llm.model:
+            raise HTTPException(
+                status_code=400,
+                detail="no LLM configured: set llm.base_url and llm.model to a local model",
+            )
+        description = request.description.strip()
+        if not description:
+            raise HTTPException(status_code=422, detail="a description is required")
+
+        examples = [
+            entry
+            for entry in request.examples
+            if isinstance(entry, dict) and isinstance(entry.get("text"), str) and entry["text"]
+        ]
+        prompt = [
+            "You write Python regular expressions for an EPG filter.",
+            "Answer with the pattern only: no quotes, no delimiters, no flags, no explanation.",
+            "Use re.IGNORECASE semantics; write lowercase alternatives when unsure.",
+            f"The field to match: {description}",
+        ]
+        if request.pattern:
+            prompt.append(f"Current pattern, keep its intent: {request.pattern}")
+        if examples:
+            prompt.append("These examples must hold:")
+            for entry in examples:
+                expectation = "match" if entry.get("match", True) else "must not match"
+                prompt.append(f"- {entry['text']!r} -> {expectation}")
+
+        url = config.llm.base_url.rstrip("/") + "/chat/completions"
+        payload = {
+            "model": config.llm.model,
+            "messages": [{"role": "user", "content": "\n".join(prompt)}],
+            "temperature": 0,
+            "stream": False,
+        }
+        try:
+            async with httpx.AsyncClient(timeout=60.0) as client:
+                response = await client.post(url, json=payload)
+                response.raise_for_status()
+                body = response.json()
+            content = body["choices"][0]["message"]["content"]
+        except Exception as exc:  # noqa: BLE001 - the editor shows why
+            raise HTTPException(
+                status_code=502, detail=f"the model did not answer: {type(exc).__name__}: {exc}"
+            ) from exc
+
+        pattern = str(content or "").strip().splitlines()[0].strip()
+        pattern = pattern.removeprefix("```regex").removeprefix("```").removesuffix("```").strip()
+        pattern = pattern.strip("`").strip()
+        if len(pattern) >= 2 and pattern[0] == pattern[-1] and pattern[0] in "'\"":
+            pattern = pattern[1:-1]
+
+        results = []
+        error = None
+        try:
+            compiled = re.compile(pattern, re.IGNORECASE)
+        except re.error as exc:
+            compiled = None
+            error = str(exc)
+        if compiled is not None:
+            for entry in examples:
+                matched = compiled.search(entry["text"]) is not None
+                results.append(
+                    {
+                        "text": entry["text"],
+                        "expected": bool(entry.get("match", True)),
+                        "actual": matched,
+                        "ok": matched == bool(entry.get("match", True)),
+                    }
+                )
+        return {
+            "pattern": pattern,
+            "valid": error is None,
+            "error": error,
+            "examples": results,
+        }
 
     @app.post("/api/rules/preview")
     async def post_rules_preview(request: RulesPreviewRequest):

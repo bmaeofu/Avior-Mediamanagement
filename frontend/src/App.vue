@@ -6,6 +6,7 @@ import {
   deleteRedundantExternal,
   getRedundantExternal,
   previewRules,
+  suggestRegex,
   purgeUnreportedTimers,
   getChannels,
   loadConfig,
@@ -21,7 +22,14 @@ import {
   removeExclusion,
   saveConfig,
 } from "./api";
-import { dumpConfig, parseConfigYaml, sanitizePublicConfig, type AppConfig, type FilmRule } from "./config";
+import {
+  dumpConfig,
+  parseConfigYaml,
+  sanitizePublicConfig,
+  type AppConfig,
+  type FilmRule,
+  type RuleCondition,
+} from "./config";
 import type {
   ChannelAvailability,
   DecisionResult,
@@ -32,6 +40,13 @@ import type {
 } from "./types";
 import TimerTable from "./components/TimerTable.vue";
 import { formatServiceTime } from "./time";
+import {
+  escapeRegex,
+  joinRegexAlternatives,
+  literalAlternative,
+  regexAlternatives,
+  regexError,
+} from "./regexValues";
 import {
   emptyTimerFilters,
   groupOpenTimersByMovie,
@@ -65,6 +80,86 @@ const configDirty = computed(() => configEditing.value && configYaml.value !== c
 // Leaving the tab with unsaved changes asks first.
 const pendingTab = ref<string | null>(null);
 const leaveDialog = ref(false);
+// Deleting a rule is irreversible until the configuration is saved again, so
+// it asks first.
+// Values editor for a regex that is a plain alternation.
+const valueDialog = ref(false);
+// Deleting a rule asks first: it is irreversible until the configuration is
+// saved again.
+const pendingRuleDelete = ref<{ index: number; id: string } | null>(null);
+const deleteRuleDialog = ref(false);
+const valueDialogRule = ref<FilmRule | null>(null);
+const valueDialogCondition = ref<RuleCondition | null>(null);
+const valueDraft = ref<string[]>([]);
+const newValue = ref("");
+const newValueWordStart = ref(true);
+const newValueSuffix = ref(true);
+// Assisted draft from the configured local model.
+const assistDescription = ref("");
+const assistExamples = ref<{ text: string; match: boolean }[]>([{ text: "", match: true }]);
+const assistResult = ref<{ pattern: string; valid: boolean; error: string | null; examples: any[] } | null>(null);
+const assistError = ref("");
+const assistLoading = ref(false);
+
+function openValueDialog(rule: FilmRule, condition: RuleCondition) {
+  const alternatives = regexAlternatives(String(condition.value ?? ""));
+  if (!alternatives) return;
+  valueDialogRule.value = rule;
+  valueDialogCondition.value = condition;
+  valueDraft.value = [...alternatives];
+  newValue.value = "";
+  assistResult.value = null;
+  assistError.value = "";
+  valueDialog.value = true;
+}
+
+function applyValues() {
+  const condition = valueDialogCondition.value;
+  if (!condition) return;
+  condition.value = joinRegexAlternatives(valueDraft.value);
+  valueDialog.value = false;
+}
+
+function removeValue(index: number) {
+  valueDraft.value = valueDraft.value.filter((_, position) => position !== index);
+}
+
+function addValue() {
+  const alternative = literalAlternative(newValue.value, newValueWordStart.value, newValueSuffix.value);
+  if (!alternative) return;
+  valueDraft.value = [...valueDraft.value, alternative];
+  newValue.value = "";
+}
+
+async function onSuggestRegex() {
+  assistLoading.value = true;
+  assistError.value = "";
+  assistResult.value = null;
+  try {
+    assistResult.value = await suggestRegex({
+      description: assistDescription.value,
+      pattern: joinRegexAlternatives(valueDraft.value),
+      examples: assistExamples.value.filter((entry) => entry.text.trim()),
+    });
+  } catch (error) {
+    assistError.value = errorMessage(error);
+  } finally {
+    assistLoading.value = false;
+  }
+}
+
+function applySuggestedPattern() {
+  const suggested = assistResult.value;
+  if (!suggested) return;
+  const alternatives = regexAlternatives(suggested.pattern);
+  if (alternatives) {
+    valueDraft.value = alternatives;
+  } else {
+    assistError.value =
+      "The proposal is not a plain list of values; apply it as raw text in the condition instead.";
+  }
+}
+
 const channels = ref<ChannelAvailability[]>([]);
 const decisions = ref<DecisionResult[]>([]);
 const timers = ref<TimerResponse>({ managed: [], external: [] });
@@ -726,8 +821,18 @@ function addRule(): void {
   });
 }
 
-function removeRule(index: number): void {
-  config.value?.film_rules.splice(index, 1);
+function askRemoveRule(index: number): void {
+  const rule = config.value?.film_rules[index];
+  if (!rule) return;
+  pendingRuleDelete.value = { index, id: rule.id };
+  deleteRuleDialog.value = true;
+}
+
+function confirmRemoveRule(): void {
+  const pending = pendingRuleDelete.value;
+  if (pending) config.value?.film_rules.splice(pending.index, 1);
+  pendingRuleDelete.value = null;
+  deleteRuleDialog.value = false;
 }
 
 function duplicateRule(index: number): void {
@@ -1118,12 +1223,19 @@ onBeforeUnmount(() => {
                       </v-chip>
                       <v-chip v-if="ruleMatchErrors[entry.index]" size="small" color="error" variant="tonal" :title="ruleMatchErrors[entry.index]">invalid</v-chip>
                       <v-btn icon="mdi-content-copy" variant="text" aria-label="Duplicate rule" @click="duplicateRule(entry.index)" />
-                      <v-btn icon="mdi-delete-outline" variant="text" color="error" aria-label="Remove rule" @click="removeRule(entry.index)" />
+                      <v-btn icon="mdi-delete-outline" variant="text" color="error" aria-label="Remove rule" @click="askRemoveRule(entry.index)" />
                     </div>
                     <div v-for="(condition, conditionIndex) in entry.rule.conditions" :key="conditionIndex" class="condition-row">
                       <v-select v-model="condition.field" :items="conditionFields" :hint="fieldHints[condition.field] ?? ''" persistent-hint label="EPG field" hide-details />
                       <v-select v-model="condition.operator" :items="conditionOperators" label="Operator" hide-details />
                       <v-text-field v-model="condition.value" label="Value" hide-details />
+                      <v-btn
+                        v-if="condition.operator === 'regex' && regexAlternatives(String(condition.value ?? ''))"
+                        size="small"
+                        variant="text"
+                        prepend-icon="mdi-format-list-bulleted"
+                        @click="openValueDialog(entry.rule, condition)"
+                      >Values</v-btn>
                       <v-btn icon="mdi-close" variant="text" aria-label="Remove condition" @click="removeCondition(entry.rule, conditionIndex)" />
                     </div>
                     <v-btn variant="text" size="small" prepend-icon="mdi-plus" @click="addCondition(entry.rule)">Add condition</v-btn>
@@ -1540,6 +1652,84 @@ onBeforeUnmount(() => {
         </v-card>
       </v-dialog>
 
+      <v-dialog v-model="valueDialog" max-width="720">
+        <v-card class="confirm-card">
+          <v-card-title>Values of “{{ valueDialogRule?.id }}”</v-card-title>
+          <v-card-text>
+            <p class="muted small-note">
+              Each entry is one alternative of the pattern. Existing entries are kept verbatim;
+              a new one is escaped, so a literal never becomes a pattern by accident.
+            </p>
+            <div class="value-list">
+              <v-chip
+                v-for="(alternative, index) in valueDraft"
+                :key="`${alternative}-${index}`"
+                size="small"
+                variant="tonal"
+                closable
+                @click:close="removeValue(index)"
+              >{{ alternative }}</v-chip>
+            </div>
+            <div class="filter-grid value-add">
+              <v-text-field v-model="newValue" label="Add value" density="compact" hide-details @keyup.enter="addValue" />
+              <v-switch v-model="newValueWordStart" label="Word start (\b)" density="compact" hide-details inset />
+              <v-switch v-model="newValueSuffix" label="Allow suffix (\w*)" density="compact" hide-details inset />
+              <v-btn variant="tonal" :disabled="!newValue.trim()" @click="addValue">Add</v-btn>
+            </div>
+            <v-divider class="my-4" />
+            <p class="eyebrow">ASSISTED DRAFT</p>
+            <p class="muted small-note">
+              Describe what the pattern should match and give one or two examples. A local model
+              drafts the pattern; the service compiles it and checks every example before you apply it.
+            </p>
+            <v-text-field v-model="assistDescription" label="What should match?" density="compact" hide-details class="mb-2" />
+            <div v-for="(example, index) in assistExamples" :key="index" class="filter-grid mb-2">
+              <v-text-field v-model="example.text" label="Example title" density="compact" hide-details />
+              <v-switch v-model="example.match" label="must match" density="compact" hide-details inset />
+            </div>
+            <v-btn variant="text" size="small" prepend-icon="mdi-plus" @click="assistExamples.push({ text: '', match: true })">Add example</v-btn>
+            <v-btn color="primary" variant="tonal" size="small" :loading="assistLoading" :disabled="!assistDescription.trim()" @click="onSuggestRegex">Suggest pattern</v-btn>
+            <v-alert v-if="assistError" type="error" variant="tonal" density="compact" class="mt-2">{{ assistError }}</v-alert>
+            <template v-if="assistResult">
+              <v-alert :type="assistResult.valid ? 'success' : 'error'" variant="tonal" density="compact" class="mt-2">
+                <code>{{ assistResult.pattern }}</code>
+                <div v-if="assistResult.error" class="muted small-note">{{ assistResult.error }}</div>
+              </v-alert>
+              <div v-for="(check, index) in assistResult.examples" :key="index" class="muted small-note">
+                {{ check.ok ? "ok  " : "fail" }} · {{ check.text }} · expected {{ check.expected ? "match" : "no match" }}, got {{ check.actual ? "match" : "no match" }}
+              </div>
+              <v-btn
+                class="mt-2"
+                size="small"
+                color="primary"
+                :disabled="!assistResult.valid || assistResult.examples.some((check) => !check.ok)"
+                @click="applySuggestedPattern"
+              >Use these values</v-btn>
+            </template>
+          </v-card-text>
+          <v-card-actions>
+            <v-btn variant="text" @click="valueDialog = false">Cancel</v-btn>
+            <v-spacer />
+            <v-btn color="primary" @click="applyValues">Apply values</v-btn>
+          </v-card-actions>
+        </v-card>
+      </v-dialog>
+
+      <v-dialog v-model="deleteRuleDialog" max-width="460">
+        <v-card class="confirm-card">
+          <v-card-title>Delete rule “{{ pendingRuleDelete?.id }}”?</v-card-title>
+          <v-card-text>
+            The rule is removed from the editor only. The configuration keeps it until you press
+            “Save and apply”, so cancel is enough to keep it.
+          </v-card-text>
+          <v-card-actions>
+            <v-spacer />
+            <v-btn variant="text" @click="deleteRuleDialog = false; pendingRuleDelete = null">Cancel</v-btn>
+            <v-btn color="error" @click="confirmRemoveRule">Delete rule</v-btn>
+          </v-card-actions>
+        </v-card>
+      </v-dialog>
+
       <v-dialog v-model="leaveDialog" max-width="520" persistent>
         <v-card class="confirm-card">
           <v-card-title>Save your changes before leaving?</v-card-title>
@@ -1607,6 +1797,8 @@ h3 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -.015em; }
 .type-filter { max-width: 170px; }
 .edit-toggle { margin: 8px 0 4px; }
 .config-readonly { pointer-events: none; opacity: 0.7; }
+.value-list { display: flex; flex-wrap: wrap; gap: 6px; max-height: 180px; overflow-y: auto; margin-bottom: 12px; }
+.value-add { align-items: center; }
 .rule-actions { display: flex; gap: 8px; align-items: center; }
 .rule-search { margin: 8px 0 12px; max-width: 420px; }
 .exclusion-add { margin: 10px 0; max-width: 560px; }
