@@ -1522,19 +1522,24 @@ def create_app(
             for entry in request.examples
             if isinstance(entry, dict) and isinstance(entry.get("text"), str) and entry["text"]
         ]
-        prompt = [
-            "You write Python regular expressions for an EPG filter.",
-            "Answer with the pattern only: no quotes, no delimiters, no flags, no explanation.",
-            "Use re.IGNORECASE semantics; write lowercase alternatives when unsure.",
-            f"The field to match: {description}",
-        ]
+        # A system message carries the "pattern only" rule far better than a
+        # paragraph in the user turn; the small models on this installation
+        # answered with prose or repeated themselves otherwise.
+        system = (
+            "You output exactly one Python regular expression and nothing else. "
+            "No prose, no code fences, no explanation, no quotes. "
+            "The pattern is used with re.IGNORECASE."
+        )
+        prompt = [f"Match EPG titles: {description}"]
         if request.pattern:
-            prompt.append(f"Current pattern, keep its intent: {request.pattern}")
-        if examples:
-            prompt.append("These examples must hold:")
-            for entry in examples:
-                expectation = "match" if entry.get("match", True) else "must not match"
-                prompt.append(f"- {entry['text']!r} -> {expectation}")
+            prompt.append(f"Keep the intent of this pattern: {request.pattern}")
+        matching = [entry["text"] for entry in examples if entry.get("match", True)]
+        rejecting = [entry["text"] for entry in examples if not entry.get("match", True)]
+        if matching:
+            prompt.append("Must match: " + ", ".join(matching))
+        if rejecting:
+            prompt.append("Must not match: " + ", ".join(rejecting))
+        prompt.append("Pattern:")
 
         content = None
         failures: list[str] = []
@@ -1542,14 +1547,16 @@ def create_app(
             for base_url, model in endpoints:
                 payload = {
                     "model": model,
-                    "messages": [{"role": "user", "content": "\n".join(prompt)}],
-                    "temperature": 0,
-                    "stream": False,
-                    # A small local model tends to keep writing until Ollama
-                    # aborts with "token repeat limit reached"; a token cap and a
-                    # repetition penalty keep the answer to one line.
+                    "messages": [
+                        {"role": "system", "content": system},
+                        {"role": "user", "content": "\n".join(prompt)},
+                    ],
+                    # Temperature 0 made the 8B models repeat a token until
+                    # Ollama aborted with "token repeat limit reached"; a small
+                    # value keeps them on track, and the cap bounds the answer.
+                    "temperature": 0.2,
                     "max_tokens": 200,
-                    "frequency_penalty": 0.3,
+                    "stream": False,
                 }
                 try:
                     response = await client.post(
