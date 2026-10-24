@@ -1818,3 +1818,26 @@ def test_one_programme_under_two_names() -> None:
     # The length floor keeps short titles from swallowing longer series names.
     assert not _same_programme("Tatort", "Tatortreiniger")
     assert not _same_programme("Krüger aus Almanya", "Ein anderer Film")
+
+
+def test_one_exclusion_covers_the_issues_of_a_magazine() -> None:
+    """"rbb24 Reportage" was excluded once and has a new topic every week.
+
+    The separator is what distinguishes an issue from a different programme that
+    merely starts with the same words.
+    """
+    from dvbviewer_timer.app import _apply_series_exclusion
+
+    excluded = {"rbb24reportage": "rbb24 Reportage", "unserland": "Unser Land"}
+
+    def decision_for(title: str):
+        event = replace(FakeDvbms().event, title=title)
+        return Decision(event, canonical_movie_key(event), "include", "rule", 1.0)
+
+    same = _apply_series_exclusion(decision_for("rbb24 Reportage: Häusliche Gewalt"), excluded, ())
+    other_topic = _apply_series_exclusion(decision_for("NaturNah: Die Robbenwächter"), excluded, ())
+    unrelated = _apply_series_exclusion(decision_for("Unser Land in den 60ern (1/4)"), excluded, ())
+
+    assert same.action == "exclude"
+    assert other_topic.action == "include", "kein Eintrag fuer NaturNah"
+    assert unrelated.action == "include", "Unser Land in den 60ern ist eine andere Sendung"

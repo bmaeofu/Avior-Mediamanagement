@@ -265,9 +265,26 @@ def _apply_series_inclusion(
     return result
 
 
+_EXCLUSION_SEPARATORS = (" -", " - ", ":", " (", "(", "-", "/", ", ")
+
+
+def _extends_label(folded_title: str, label: str) -> bool:
+    """Whether the title is the excluded label plus a separator and more text.
+
+    "rbb24 Reportage: Häusliche Gewalt" and "NaturNah: Die Robbenwächter" are
+    issues of a magazine the operator excluded once. The separator is required
+    so that "Unser Land in den 60ern" is not swallowed by "Unser Land".
+    """
+    label_folded = label.casefold().strip()
+    if not label_folded or not folded_title.startswith(label_folded):
+        return False
+    rest = folded_title[len(label_folded) :]
+    return rest == "" or rest.startswith(_EXCLUSION_SEPARATORS)
+
+
 def _apply_series_exclusion(
     decision: Decision,
-    excluded: set[str],
+    excluded: Mapping[str, str],
     patterns: Sequence[object],
 ) -> Decision:
     """Override a rule decision when the operator excluded that series.
@@ -278,7 +295,12 @@ def _apply_series_exclusion(
     """
     if decision.action == "exclude":
         return decision
-    if series_key(decision.event.title, patterns) not in excluded:
+    title = decision.event.title
+    matched = series_key(title, patterns) in excluded
+    if not matched:
+        folded = title.casefold()
+        matched = any(_extends_label(folded, label) for label in excluded.values())
+    if not matched:
         return decision
     return replace(
         decision,
@@ -623,7 +645,7 @@ class TimerApplication:
             if config.series.record_missing_episodes:
                 decisions = _apply_library_series(decisions, config.series.episode_patterns, library)
             decisions = _apply_series_inclusion(decisions, config.series.episode_patterns)
-            excluded_series = self.registry.series_exclusion_keys()
+            excluded_series = dict(self.registry.load_series_exclusions())
             included_movies = self.registry.movie_include_keys()
             patterns = config.series.episode_patterns
             if excluded_series:
