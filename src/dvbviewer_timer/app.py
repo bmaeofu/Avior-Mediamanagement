@@ -89,6 +89,37 @@ class ConfigUpdate(BaseModel):
     revision: str | None = None
 
 
+_COMPILE_CALL = re.compile(r"""re\.(?:compile|match|search|fullmatch)\(\s*[rR]?(['"])(.+?)\1""")
+
+
+def _pattern_candidates(text: str) -> list[str]:
+    """The plausible patterns in a model answer.
+
+    A model may answer with the pattern alone, wrapped in backticks, quoted, as
+    a Python literal (r'...') or as a whole call (re.compile(r'...')). All four
+    carry the same pattern; the wrapper is noise.
+    """
+    candidates: list[str] = []
+    for line in text.splitlines():
+        candidate = line.strip()
+        if not candidate:
+            continue
+        call = _COMPILE_CALL.search(candidate)
+        if call is not None:
+            candidates.append(call.group(2))
+            continue
+        candidate = candidate.removeprefix("regex:").removeprefix("Regex:").strip()
+        candidate = candidate.strip("`").strip()
+        if len(candidate) >= 3 and candidate[0] in "rR" and candidate[1] in "'\"" and candidate[-1] == candidate[1]:
+            candidate = candidate[2:-1]
+        elif len(candidate) >= 2 and candidate[0] == candidate[-1] and candidate[0] in "'\"":
+            candidate = candidate[1:-1]
+        candidate = candidate.strip()
+        if candidate:
+            candidates.append(candidate)
+    return candidates
+
+
 def _config_revision(path: Path) -> str:
     try:
         stat = path.stat()
@@ -1577,14 +1608,7 @@ def create_app(
         # could be one is tried; the first that compiles and satisfies every
         # example wins. A proposal that fails only on the examples is still
         # shown, so the operator sees why it was not offered.
-        candidates = []
-        for line in str(content or "").splitlines():
-            candidate = line.strip().strip("`").strip()
-            candidate = candidate.removeprefix("regex:").strip()
-            if len(candidate) >= 2 and candidate[0] == candidate[-1] and candidate[0] in "'\"":
-                candidate = candidate[1:-1]
-            if candidate:
-                candidates.append(candidate)
+        candidates = _pattern_candidates(str(content or ""))
 
         fallback: dict[str, object] | None = None
         for candidate in candidates:

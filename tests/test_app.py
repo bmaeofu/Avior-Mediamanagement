@@ -2033,3 +2033,14 @@ def test_the_model_endpoints_come_from_the_environment(tmp_path: Path) -> None:
     assert cfg.llm.model == "qwen2.5:7b-instruct-q5_K_M"
     assert cfg.llm.fallback_base_url == "http://192.168.178.75:11435/v1"
     assert cfg.llm.fallback_model == "qwen2.5:7b-instruct-q4_K_S"
+
+
+def test_a_wrapped_pattern_is_unwrapped() -> None:
+    """Models answer with the pattern alone, quoted, as a literal or as a call."""
+    from dvbviewer_timer.app import _pattern_candidates
+
+    assert _pattern_candidates("r'\\bdoku\\w*'") == ["\\bdoku\\w*"]
+    assert _pattern_candidates("re.compile(r'(?:a|b)')") == ["(?:a|b)"]
+    assert _pattern_candidates("`(?:doku|reportage)`") == ["(?:doku|reportage)"]
+    assert _pattern_candidates("'doku|reportage'") == ["doku|reportage"]
+    assert _pattern_candidates("regex: \\bdoku\\w*") == ["\\bdoku\\w*"]
