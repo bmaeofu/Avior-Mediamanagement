@@ -1806,3 +1806,15 @@ def test_a_foreign_timer_duplicating_a_managed_broadcast_is_redundant(tmp_path: 
     flagged = {entry["timer_id"] for entry in payload["examples"]}
     assert "900" in flagged, payload
     assert "901" not in flagged, payload
+
+
+def test_one_programme_under_two_names() -> None:
+    """A saved-search timer may carry the full name, the managed one the title."""
+    from dvbviewer_timer.app import _same_programme
+
+    assert _same_programme(
+        "Unzertrennlich nach Verona", "Unzertrennlich nach Verona - Fernsehfilm Deutschland 2018"
+    )
+    # The length floor keeps short titles from swallowing longer series names.
+    assert not _same_programme("Tatort", "Tatortreiniger")
+    assert not _same_programme("Krüger aus Almanya", "Ein anderer Film")

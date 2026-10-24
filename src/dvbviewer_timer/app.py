@@ -1034,7 +1034,7 @@ class TimerApplication:
                     # Same programme at the same time: SR Fernsehen and SWR BW
                     # air the same film together. A different title at the same
                     # time is a different recording and must stay.
-                    if normalize_title(candidate.title) == normalize_title(timer.title)
+                    if _same_programme(candidate.title, timer.title)
                     and abs((candidate.start - timer.start).total_seconds()) <= 30 * 60
                 ),
                 None,
@@ -1157,6 +1157,22 @@ class TimerApplication:
                     matching_movie_keys.add(movie_key)
 
         return next(iter(matching_movie_keys)) if len(matching_movie_keys) == 1 else None
+
+
+def _same_programme(left: str, right: str) -> bool:
+    """One programme under two names, e.g. with and without its Info line.
+
+    A foreign timer may carry the full programme name where a managed one
+    carries the title alone. The length floor keeps "Tatort" from matching
+    "Tatortreiniger".
+    """
+    first, second = normalize_title(left), normalize_title(right)
+    if not first or not second:
+        return False
+    if first == second:
+        return True
+    shorter, longer = (first, second) if len(first) <= len(second) else (second, first)
+    return len(shorter) >= 8 and longer.startswith(shorter)
 
 
 def _generated_file_name_from_parts(
