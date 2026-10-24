@@ -1500,10 +1500,18 @@ def create_app(
         failure instead of being offered as a value.
         """
         config = service.config
-        if not config.llm.base_url or not config.llm.model:
+        endpoints = [
+            (config.llm.base_url, config.llm.model),
+            (config.llm.fallback_base_url, config.llm.fallback_model),
+        ]
+        endpoints = [(url, model) for url, model in endpoints if url and model]
+        if not endpoints:
             raise HTTPException(
                 status_code=400,
-                detail="no LLM configured: set llm.base_url and llm.model to a local model",
+                detail=(
+                    "no LLM configured: set OLLAMA_BASE_URL and OLLAMA_MODEL "
+                    "(and optionally the *_FALLBACK pair)"
+                ),
             )
         description = request.description.strip()
         if not description:
@@ -1528,23 +1536,35 @@ def create_app(
                 expectation = "match" if entry.get("match", True) else "must not match"
                 prompt.append(f"- {entry['text']!r} -> {expectation}")
 
-        url = config.llm.base_url.rstrip("/") + "/chat/completions"
-        payload = {
-            "model": config.llm.model,
-            "messages": [{"role": "user", "content": "\n".join(prompt)}],
-            "temperature": 0,
-            "stream": False,
-        }
-        try:
-            async with httpx.AsyncClient(timeout=60.0) as client:
-                response = await client.post(url, json=payload)
-                response.raise_for_status()
-                body = response.json()
-            content = body["choices"][0]["message"]["content"]
-        except Exception as exc:  # noqa: BLE001 - the editor shows why
+        content = None
+        failures: list[str] = []
+        async with httpx.AsyncClient(timeout=60.0) as client:
+            for base_url, model in endpoints:
+                payload = {
+                    "model": model,
+                    "messages": [{"role": "user", "content": "\n".join(prompt)}],
+                    "temperature": 0,
+                    "stream": False,
+                    # A small local model tends to keep writing until Ollama
+                    # aborts with "token repeat limit reached"; a token cap and a
+                    # repetition penalty keep the answer to one line.
+                    "max_tokens": 200,
+                    "frequency_penalty": 0.3,
+                }
+                try:
+                    response = await client.post(
+                        base_url.rstrip("/") + "/chat/completions", json=payload
+                    )
+                    response.raise_for_status()
+                    content = response.json()["choices"][0]["message"]["content"]
+                    break
+                except Exception as exc:  # noqa: BLE001 - try the fallback
+                    failures.append(f"{base_url}: {type(exc).__name__}: {exc}")
+        if content is None:
             raise HTTPException(
-                status_code=502, detail=f"the model did not answer: {type(exc).__name__}: {exc}"
-            ) from exc
+                status_code=502,
+                detail="no model answered: " + "; ".join(failures),
+            )
 
         # An 8B model rarely answers with a bare pattern, so every line that
         # could be one is tried; the first that compiles and satisfies every

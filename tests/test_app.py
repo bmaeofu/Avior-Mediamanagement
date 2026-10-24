@@ -2011,3 +2011,25 @@ def test_a_save_with_a_stale_revision_is_refused(tmp_path: Path) -> None:
     assert fresh.json()["saved"] is True
     # The editor needs the new fingerprint, or its next save would look stale.
     assert fresh.json()["revision"] not in (None, "", revision)
+
+
+def test_the_model_endpoints_come_from_the_environment(tmp_path: Path) -> None:
+    """The stack holds the endpoints; the policy document does not."""
+    from dvbviewer_timer.config import load_config
+
+    config_path = tmp_path / "config.yaml"
+    write_config(config_path)
+    cfg = load_config(
+        config_path,
+        {
+            "OLLAMA_BASE_URL": "http://192.168.178.65:11434/v1",
+            "OLLAMA_MODEL": "qwen2.5:7b-instruct-q5_K_M",
+            "OLLAMA_BASE_URL_FALLBACK": "http://192.168.178.75:11435/v1",
+            "OLLAMA_MODEL_FALLBACK": "qwen2.5:7b-instruct-q4_K_S",
+        },
+    )
+
+    assert cfg.llm.base_url == "http://192.168.178.65:11434/v1"
+    assert cfg.llm.model == "qwen2.5:7b-instruct-q5_K_M"
+    assert cfg.llm.fallback_base_url == "http://192.168.178.75:11435/v1"
+    assert cfg.llm.fallback_model == "qwen2.5:7b-instruct-q4_K_S"

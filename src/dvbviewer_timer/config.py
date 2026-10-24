@@ -319,6 +319,11 @@ class LlmConfig(StrictModel):
     enabled: bool = False
     base_url: str | None = None
     model: str | None = None
+    # Second endpoint, used when the first one cannot answer. A local model on
+    # another host is often the only thing that still responds when the primary
+    # host is busy.
+    fallback_base_url: str | None = None
+    fallback_model: str | None = None
     minimum_confidence: float | None = Field(default=None, ge=0, le=1)
 
     @model_validator(mode="after")
@@ -383,6 +388,19 @@ def load_config(path: str | Path, environ: Mapping[str, str] | None = None) -> A
     if env.get("DVBMS_PASS") is not None:
         server["password"] = env["DVBMS_PASS"]
     data["server"] = server
+
+    # The model endpoint comes from the stack environment: it is a deployment
+    # detail, not part of the policy document.
+    llm = dict(data.get("llm") or {})
+    if env.get("OLLAMA_BASE_URL"):
+        llm["base_url"] = env["OLLAMA_BASE_URL"]
+    if env.get("OLLAMA_MODEL"):
+        llm["model"] = env["OLLAMA_MODEL"]
+    if env.get("OLLAMA_BASE_URL_FALLBACK"):
+        llm["fallback_base_url"] = env["OLLAMA_BASE_URL_FALLBACK"]
+    if env.get("OLLAMA_MODEL_FALLBACK"):
+        llm["fallback_model"] = env["OLLAMA_MODEL_FALLBACK"]
+    data["llm"] = llm
 
     try:
         return AppConfig.model_validate(data)
