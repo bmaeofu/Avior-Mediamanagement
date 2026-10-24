@@ -714,6 +714,8 @@ function removeSearchPath(index: number): void {
 
 function addRule(): void {
   if (!config.value) return;
+  // A filter that hides the new rule would look like a lost click.
+  ruleSearch.value = "";
   const id = `film-rule-${Date.now()}`;
   config.value.film_rules.push({
     id,
@@ -731,6 +733,7 @@ function removeRule(index: number): void {
 function duplicateRule(index: number): void {
   const rule = config.value?.film_rules[index];
   if (!rule) return;
+  ruleSearch.value = "";
   config.value?.film_rules.splice(index + 1, 0, {
     ...rule,
     id: `${rule.id}-copy`,
@@ -782,6 +785,10 @@ async function saveConfiguration(): Promise<boolean> {
     const parsed = sanitizePublicConfig(parseConfigYaml(configYaml.value));
     const result = await saveConfig(dumpConfig(parsed), configRevision.value);
     status.value = result.status;
+    // The save changed the file: keep the new fingerprint and accept the typed
+    // state as the new baseline, or the next save would look stale.
+    if (result.revision) configRevision.value = result.revision;
+    configBaseline.value = configYaml.value;
     await refreshAll();
     successMessage.value = "Configuration saved. The next scheduled cycle applies it to the timers.";
     return true;
@@ -800,6 +807,9 @@ async function saveConfiguration(): Promise<boolean> {
 
 async function applyConfig(): Promise<void> {
   if (await saveConfiguration()) {
+    // Leave edit mode before switching tabs; the guard would otherwise read
+    // the just-saved form as unsaved work.
+    configEditing.value = false;
     activeTab.value = "overview";
   }
 }

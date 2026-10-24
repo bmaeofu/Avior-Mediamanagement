@@ -75,6 +75,7 @@ export async function loadConfig(): Promise<LoadedConfig> {
 export interface SaveConfigResult {
   saved: boolean;
   reconcile: string;
+  revision?: string;
   status: StatusResponse;
 }
 

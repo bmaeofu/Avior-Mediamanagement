@@ -1713,6 +1713,9 @@ def create_app(
         return {
             "saved": True,
             "reconcile": "next-scheduled",
+            # The file just changed, so the editor needs the new fingerprint or
+            # its next save would look stale.
+            "revision": _config_revision(service.config_path),
             "status": service.status(),
             "config": service.public_config(),
         }

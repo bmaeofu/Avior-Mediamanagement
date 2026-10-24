@@ -2001,11 +2001,13 @@ def test_a_save_with_a_stale_revision_is_refused(tmp_path: Path) -> None:
                 fresh = await web.put(
                     "/api/config", json={"yaml": yaml.safe_dump(body), "revision": revision}
                 )
-        return stale, fresh
+        return revision, stale, fresh
 
-    stale, fresh = asyncio.run(run())
+    revision, stale, fresh = asyncio.run(run())
 
     assert stale.status_code == 409
     assert "changed since" in stale.json()["detail"]
     assert fresh.status_code == 200, fresh.json()
     assert fresh.json()["saved"] is True
+    # The editor needs the new fingerprint, or its next save would look stale.
+    assert fresh.json()["revision"] not in (None, "", revision)
