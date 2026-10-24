@@ -78,3 +78,31 @@ describe("configuration editor helpers", () => {
     expect(parsed.avior_go.timeout_seconds).toBe(10);
   });
 });
+
+describe("config round trip", () => {
+  it("keeps media keys the form does not edit", () => {
+    const source = [
+      "server: {base_url: 'http://dvbms:8089'}",
+      "media:",
+      "  search_paths: [/media/tv]",
+      "  series_prefixes: ['terra']",
+      "  series_banners: ['42']",
+      "series:",
+      "  exclude: [NaturNah]",
+      "channels: []",
+      "film_rules: []",
+      "quality: {duration_tolerance_percent: 20, resolution_min_improvement_percent: 20, audio_accuracy: medium}",
+      "timer: {max_open_timers_per_movie: 2, pre_minutes: 2, post_minutes: 2, recording_folder: Auto,",
+      "  recording_format: 2, priority: 50, after_process: null, reconciliation_interval_seconds: 300,",
+      "  timezone: Europe/Berlin}",
+      "llm: {enabled: false}",
+    ].join("\n");
+
+    const dumped = dumpConfig(parseConfigYaml(source));
+
+    // A save from the GUI used to drop these three.
+    expect(dumped).toContain("series_prefixes");
+    expect(dumped).toContain("series_banners");
+    expect(dumped).toContain("exclude");
+  });
+});

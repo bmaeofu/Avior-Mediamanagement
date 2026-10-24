@@ -52,6 +52,10 @@ media:
 # "(2/4)" and also carries long-running daily-soap counters such as "(4402)".
 # Referenced from film rules with: field: "episode", operator: "equals", value: "true".
 series:
+  # Series and magazines that are never recorded, whatever a rule decides.
+  # Listed here they survive a lost state directory; entries added through the
+  # GUI live in the registry and are not affected.
+  exclude: []
   # Record the missing episodes of a series the library already holds, even
   # when no film rule mentions it. Measured on a 4100-series library: 246
   # airings over three weeks, so set this to false to keep rules in charge.

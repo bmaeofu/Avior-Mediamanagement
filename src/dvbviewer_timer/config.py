@@ -215,6 +215,20 @@ class SeriesConfig(StrictModel):
     # rule mentions it. On this installation that adds 246 airings over three
     # weeks of EPG, dominated by daily series, so it stays switchable.
     record_missing_episodes: bool = True
+    # Series and magazines the operator never wants. Listed here they survive a
+    # lost state directory; the Excluded view still shows what the operator
+    # added by hand, and both sources apply.
+    exclude: tuple[str, ...] = ()
+
+    @field_validator("exclude")
+    @classmethod
+    def validate_exclude(cls, values: tuple[str, ...]) -> tuple[str, ...]:
+        cleaned = [value.strip() for value in values]
+        if any(not value for value in cleaned):
+            raise ValueError("a series exclude entry must not be empty")
+        if len({value.casefold() for value in cleaned}) != len(cleaned):
+            raise ValueError("series exclude entries must be unique")
+        return tuple(cleaned)
 
     @field_validator("episode_patterns")
     @classmethod

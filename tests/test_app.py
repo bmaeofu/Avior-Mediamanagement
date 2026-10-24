@@ -1874,3 +1874,46 @@ def test_a_series_can_be_excluded_by_name(tmp_path: Path) -> None:
     assert created.json() == {"key": "naturnah", "label": "NaturNah"}
     assert listing.json() == [{"key": "naturnah", "label": "NaturNah"}]
     assert empty.status_code == 422
+
+
+def test_a_configured_exclusion_applies_without_touching_the_registry(tmp_path: Path) -> None:
+    """Names in series.exclude survive a lost state directory.
+
+    They are applied like an operator exclusion but never written into the
+    registry, so deleting one there is not undone by the configuration.
+    """
+    config_path = tmp_path / "config.yaml"
+    write_config(config_path)
+    data = yaml.safe_load(config_path.read_text(encoding="utf-8"))
+    data["series"] = {
+        "exclude": ["Alles gelogen"],
+        "episode_patterns": [
+            {"name": "folge", "pattern": r"\s*\(\s*\d{1,6}\s*\)\s*$"},
+        ],
+    }
+    config_path.write_text(yaml.safe_dump(data, allow_unicode=True), encoding="utf-8")
+
+    dvbms = FakeDvbms()
+    app = app_factory(
+        config_path,
+        tmp_path / "state",
+        client=dvbms,
+        avior_db=FakeAviorDb(),
+        library_scanner=empty_library,
+        start_scheduler=False,
+    )
+
+    async def run():
+        async with app.router.lifespan_context(app):
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as web:
+                await web.post("/api/reconcile")
+                listing = await web.get("/api/exclusions")
+                return await web.get("/api/decisions"), listing
+
+    decisions, listing = asyncio.run(run())
+
+    assert listing.json() == [
+        {"key": "allesgelogen", "label": "Alles gelogen", "source": "config"}
+    ]
+    assert decisions.json()[0]["action"] == "exclude"
+    assert "series excluded by operator" in decisions.json()[0]["reason"]

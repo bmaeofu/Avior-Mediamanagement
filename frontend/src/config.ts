@@ -34,7 +34,20 @@ export interface AppConfig {
     database: string;
     timeout_seconds: number;
   };
-  media: { search_paths: string[] };
+  media: {
+    search_paths: string[];
+    // Carried through untouched: the form does not edit them, but a save must
+    // not drop them.
+    series_prefixes?: string[];
+    series_banners?: string[];
+    log_quality?: { resolution_pattern: string; audio_start_window_seconds: number };
+  };
+  series?: {
+    episode_patterns?: { name: string; pattern: string }[];
+    record_missing_episodes?: boolean;
+    exclude?: string[];
+  };
+  epg?: { refresh_interval_seconds?: number; title_filter?: string };
   channels: ChannelConfig[];
   film_rules: FilmRule[];
   quality: {
@@ -116,7 +129,9 @@ export function parseConfigYaml(source: string): AppConfig {
   return {
     ...parsed,
     server,
-    media: { search_paths: media.search_paths as string[] },
+    // Keep every other media key: series_prefixes and series_banners are part
+    // of the configuration and used to disappear on every save from the GUI.
+    media: { ...media, search_paths: media.search_paths as string[] },
     channels,
     film_rules: filmRules,
     quality,

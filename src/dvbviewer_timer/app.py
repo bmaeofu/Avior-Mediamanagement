@@ -649,6 +649,14 @@ class TimerApplication:
                 decisions = _apply_library_series(decisions, config.series.episode_patterns, library)
             decisions = _apply_series_inclusion(decisions, config.series.episode_patterns)
             excluded_series = dict(self.registry.load_series_exclusions())
+            # Names from the configuration apply as well; they are not written
+            # into the registry, so an operator delete cannot be undone by them.
+            for name in config.series.exclude:
+                configured_key = series_key(name, config.series.episode_patterns)
+                if configured_key:
+                    excluded_series.setdefault(
+                        configured_key, series_label(name, config.series.episode_patterns)
+                    )
             included_movies = self.registry.movie_include_keys()
             patterns = config.series.episode_patterns
             if excluded_series:
@@ -1445,7 +1453,15 @@ def create_app(
 
     @app.get("/api/exclusions")
     async def get_exclusions():
-        return [
+        configured = []
+        patterns = service.config.series.episode_patterns
+        for name in service.config.series.exclude:
+            key = series_key(name, patterns)
+            if key:
+                configured.append(
+                    {"key": key, "label": series_label(name, patterns), "source": "config"}
+                )
+        return configured + [
             {"key": key, "label": label}
             for key, label in service.registry.load_series_exclusions()
         ]
