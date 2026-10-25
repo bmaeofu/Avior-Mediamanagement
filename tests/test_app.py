@@ -2114,3 +2114,33 @@ def test_the_pattern_assistant_sets_temperature_and_keep_alive_per_call(
     assert response.json()["pattern"] == "\\b(wildes madagaskar|artenvielfalt)\\b"
     assert sent[0]["temperature"] == 0.2
     assert sent[0]["keep_alive"] == "15m"
+
+
+def test_a_config_save_keeps_the_file_mode_of_the_share(tmp_path: Path) -> None:
+    """NamedTemporaryFile writes 0600, which locked the operator out over SMB."""
+    import os
+    import stat
+
+    import pytest
+
+    if os.name != "posix":
+        pytest.skip("POSIX file modes")
+
+    config_path = tmp_path / "config.yaml"
+    write_config(config_path)
+    os.chmod(config_path, 0o640)
+    app = create_app(
+        config_path,
+        tmp_path / "state",
+        client=FakeDvbms(),
+        library_scanner=empty_library,
+        start_scheduler=False,
+    )
+
+    async def run():
+        async with app.router.lifespan_context(app):
+            await app.state.timer_service.update_config(config_path.read_text(encoding="utf-8"))
+
+    asyncio.run(run())
+
+    assert stat.S_IMODE(config_path.stat().st_mode) == 0o640

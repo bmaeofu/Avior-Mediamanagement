@@ -251,6 +251,7 @@ class RuleCondition(StrictModel):
         "start",
         "episode",
         "episode_number",
+        "season",
     ]
     operator: Literal[
         "equals",
@@ -350,7 +351,7 @@ class AppConfig(StrictModel):
     film_rules: tuple[FilmRuleConfig, ...] = ()
     series: SeriesConfig = SeriesConfig(
         episode_patterns=(
-            EpisodePattern(name="sxxexx", pattern=r"(?:^|[\s(\-])[Ss]\d{1,2}[\s_]?[Ee]\d{1,2}(?:[\s)\-_]|$)"),
+            EpisodePattern(name="sxxexx", pattern=r"(?:^|[\s(\-])[Ss]\d{1,2}[\s_/]?[Ee]\d{1,2}(?:[\s)\-_]|$)"),
             EpisodePattern(name="folge-gesamt", pattern=r"\s*\(\s*\d{1,6}\s*/\s*\d{1,6}\s*\)\s*$"),
             EpisodePattern(name="folge", pattern=r"\s*\(\s*\d{1,6}\s*\)\s*$"),
             EpisodePattern(name="staffel-folge", pattern=r"[Ss]taffel\s*\d+[^)]*[Ff]olge\s*\d+"),

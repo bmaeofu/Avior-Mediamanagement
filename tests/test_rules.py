@@ -517,3 +517,53 @@ def test_not_contains_matches_an_empty_field_but_not_an_absent_one() -> None:
         conditions=(RuleCondition(field="episode_number", operator="not_contains", value="1"),),
     )
     assert asyncio.run(classify_event(event("Tatort"), [absent_field])).action == "unresolved"
+
+
+def test_the_season_field_reads_the_standardised_marker() -> None:
+    """A broadcaster switching from "(1042)" to "(S29/E01)" needs a season rule."""
+    from dvbviewer_timer.rules import season_number
+
+    patterns = AppConfig.model_validate(
+        {
+            "server": {"base_url": "http://dvbms:8089"},
+            "media": {"search_paths": ["/media/tv"]},
+            "channels": [],
+            "film_rules": [],
+            "quality": {
+                "duration_tolerance_percent": 20,
+                "resolution_min_improvement_percent": 20,
+                "audio_accuracy": "medium",
+            },
+            "timer": {
+                "max_open_timers_per_movie": 2,
+                "pre_minutes": 2,
+                "post_minutes": 2,
+                "recording_folder": "Auto",
+                "recording_format": 2,
+                "priority": 50,
+                "after_process": None,
+                "reconciliation_interval_seconds": 300,
+            },
+        }
+    ).series.episode_patterns
+
+    assert season_number("In aller Freundschaft (S29/E01)", patterns) == "29"
+    assert season_number("In aller Freundschaft (S29 E01)", patterns) == "29"
+    assert season_number("In aller Freundschaft (Staffel 3, Folge 12)", patterns) == "3"
+    assert season_number("In aller Freundschaft (1042)", patterns) is None
+
+    rule = FilmRuleConfig(
+        id="iaf-ab-s29",
+        decision="include",
+        mode="all",
+        conditions=(
+            RuleCondition(field="title", operator="contains", value="In aller Freundschaft ("),
+            RuleCondition(field="season", operator="at_least", value="29"),
+        ),
+    )
+
+    included = asyncio.run(classify_event(event("In aller Freundschaft (S29/E01)"), [rule], None, 1.0, patterns))
+    earlier = asyncio.run(classify_event(event("In aller Freundschaft (S28/E12)"), [rule], None, 1.0, patterns))
+
+    assert included.action == "include"
+    assert earlier.action == "unresolved"

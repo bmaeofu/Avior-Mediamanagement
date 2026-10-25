@@ -212,6 +212,24 @@ def episode_number(title: str, patterns: Sequence[EpisodePattern]) -> str | None
     return numbers[0] if numbers else None
 
 
+_SEASON_IN_MARKER = re.compile(r"[Ss](?:taffel\s*)?(\d{1,3})")
+
+
+def season_number(title: str, patterns: Sequence[EpisodePattern]) -> str | None:
+    """The season an episode marker names, as a string for the rule engine.
+
+    A standardised "S29/E01" marker carries the season first, so the counter
+    episode_number() returns is 29 - a season, not an episode count. "Staffel 3,
+    Folge 12" names it in words. A rule that wants "from season 29 on" needs
+    this field; a plain "(1042)" counter has no season at all.
+    """
+    match = _marker_match(title, patterns)
+    if match is None:
+        return None
+    season = _SEASON_IN_MARKER.search(match.group(0))
+    return str(int(season.group(1))) if season is not None else None
+
+
 def series_key(title: str, patterns: Sequence[EpisodePattern]) -> str:
     """Series identity of a title, ignoring the episode marker.
 
@@ -430,6 +448,8 @@ def _field_value(
         # The first number inside the marker: "(1042)" -> 1042, "(1/2)" -> 1.
         # A rule can then say "only from episode 1000 on".
         return episode_number(event.title, episode_patterns)
+    if field == "season":
+        return season_number(event.title, episode_patterns)
     return None
 
 

@@ -4,6 +4,7 @@ import asyncio
 import json
 import logging
 import os
+import stat
 import re
 import tempfile
 import traceback
@@ -523,6 +524,15 @@ class TimerApplication:
                 handle.write(content)
                 temporary_path = Path(handle.name)
             new_config = load_config(temporary_path, self.environment)
+            # NamedTemporaryFile creates 0600. Replacing the configuration with
+            # it locked the operator out of the file over SMB, because the share
+            # maps Windows to another account. Keep the mode the file had, and
+            # use a group-readable default for the first write.
+            try:
+                mode = stat.S_IMODE(self.config_path.stat().st_mode)
+            except OSError:
+                mode = 0o664
+            os.chmod(temporary_path, mode)
             os.replace(temporary_path, self.config_path)
         except (OSError, ConfigError) as exc:
             if temporary_path is not None:
