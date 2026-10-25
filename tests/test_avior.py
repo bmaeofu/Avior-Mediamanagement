@@ -104,3 +104,45 @@ def test_close_releases_the_mongo_client() -> None:
     repo.close()
 
     assert client.closed is True
+
+
+def test_reads_the_duplicate_policy_from_avior() -> None:
+    """Strip patterns and the two quality actions drive the timer decision."""
+    repo, _client = repository({
+        "duplicate_strip_patterns": FakeCollection(
+            [{"Name": r"terra\s*x\s*-\s*"}, {"Name": r"\s+logmatchmodule.*$"}]
+        ),
+        "lower_quality_action": FakeCollection([{"Name": "keep"}]),
+        "higher_quality_action": FakeCollection([{"Name": " Keep "}]),
+    })
+
+    policy = repo.get_duplicate_policy()
+
+    assert policy.strip_patterns == (r"terra\s*x\s*-\s*", r"\s+logmatchmodule.*$")
+    assert policy.lower_quality_action == "keep"
+    assert policy.higher_quality_action == "keep"
+
+
+def test_an_empty_action_collection_keeps_avior_go_s_default() -> None:
+    repo, _client = repository({
+        "duplicate_strip_patterns": FakeCollection([]),
+        "lower_quality_action": FakeCollection([]),
+        "higher_quality_action": FakeCollection([]),
+    })
+
+    policy = repo.get_duplicate_policy()
+
+    assert policy.lower_quality_action == "discard"
+    assert policy.higher_quality_action == "replace"
+
+
+def test_an_unknown_quality_action_is_rejected() -> None:
+    """Silently treating a typo as discard would drop recordings."""
+    repo, _client = repository({
+        "duplicate_strip_patterns": FakeCollection([]),
+        "lower_quality_action": FakeCollection([{"Name": "overwrite"}]),
+        "higher_quality_action": FakeCollection([{"Name": "keep"}]),
+    })
+
+    with pytest.raises(AviorMongoError):
+        repo.get_duplicate_policy()

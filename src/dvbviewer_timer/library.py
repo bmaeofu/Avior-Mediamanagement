@@ -43,10 +43,31 @@ class LibraryIndex:
     # Every normalised name key (canonical key and aliases) mapped to the entries
     # that answer to it. Built once so a lookup does not scan the whole library.
     by_name_key: dict[str, tuple[MovieFile, ...]] = field(default_factory=dict)
+    # Avior-Go's comparison key over the same recordings. It depends on the
+    # strip patterns from Avior's database, so the planner fills it per cycle.
+    by_duplicate_key: dict[str, tuple[MovieFile, ...]] = field(default_factory=dict)
 
 
 def normalize_title(value: str) -> str:
     return "".join(character for character in value.casefold() if character.isalnum())
+
+
+def duplicate_key(name: str, patterns: Sequence[str] = ()) -> str:
+    """Avior-Go's comparison key for a file name.
+
+    Mirrors ``media.DuplicateKeyFor``: the extension is dropped, every configured
+    strip pattern is removed, and what remains is reduced to lowercase letters
+    and digits. "Terra X - Mars" and "Mars" therefore count as the same work.
+    """
+    stem = name.rsplit(".", 1)[0] if "." in name else name
+    for pattern in patterns:
+        try:
+            stem = re.sub(pattern, "", stem, flags=re.IGNORECASE)
+        except re.error:
+            # Avior-Go compiles the configured list; an invalid entry there is a
+            # configuration bug, and skipping it keeps the scan usable.
+            continue
+    return normalize_title(stem)
 
 
 _YEAR_SUFFIX = re.compile(r"\(((?:19|20)\d{2})\)")

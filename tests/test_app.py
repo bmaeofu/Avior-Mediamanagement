@@ -122,6 +122,13 @@ class FakeAviorDb:
             raise self.error
         return self.log_includes
 
+    def get_duplicate_policy(self):
+        from dvbviewer_timer.avior import DuplicatePolicy
+
+        if self.error:
+            raise self.error
+        return getattr(self, "duplicate_policy", None) or DuplicatePolicy()
+
     def close(self):
         self.closed = True
 

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import Any
 
 from pymongo import MongoClient
@@ -10,12 +11,34 @@ class AviorMongoError(RuntimeError):
     """Avior's MongoDB filename-filter collections could not be read safely."""
 
 
+QUALITY_ACTIONS = ("discard", "keep", "replace")
+
+
+@dataclass(frozen=True)
+class DuplicatePolicy:
+    """Avior-Go's duplicate rules, read from its Mongo database.
+
+    ``strip_patterns`` decide which names count as the same work: they are
+    removed before the comparison key is built. The two actions decide what
+    Avior-Go does with a new recording that duplicates an existing file — the
+    timer service mirrors that decision, because a recording that Avior-Go
+    discards is a wasted timer.
+    """
+
+    strip_patterns: tuple[str, ...] = ()
+    lower_quality_action: str = "discard"
+    higher_quality_action: str = "replace"
+
+
 class AviorMongoRepository:
     """Read Avior's Mongo-backed filename exclusion lists."""
 
     NAME_COLLECTION = "name_exclude"
     SUBTITLE_COLLECTION = "sub_exclude"
     LOG_INCLUDE_COLLECTION = "log_include"
+    STRIP_PATTERN_COLLECTION = "duplicate_strip_patterns"
+    LOWER_QUALITY_COLLECTION = "lower_quality_action"
+    HIGHER_QUALITY_COLLECTION = "higher_quality_action"
 
     def __init__(
         self,
@@ -44,6 +67,27 @@ class AviorMongoRepository:
     def get_log_includes(self) -> tuple[str, ...]:
         """Terms whose presence in a recording log makes a refresh worthwhile."""
         return self._load_exclusions(self.LOG_INCLUDE_COLLECTION)
+
+    def get_duplicate_policy(self) -> DuplicatePolicy:
+        """Avior-Go's duplicate rules: strip patterns and the two quality actions."""
+        return DuplicatePolicy(
+            strip_patterns=self._load_exclusions(self.STRIP_PATTERN_COLLECTION),
+            lower_quality_action=self._load_action(self.LOWER_QUALITY_COLLECTION, "discard"),
+            higher_quality_action=self._load_action(self.HIGHER_QUALITY_COLLECTION, "replace"),
+        )
+
+    def _load_action(self, collection: str, default: str) -> str:
+        """One value per collection. Avior-Go defaults when the list is empty."""
+        values = self._load_exclusions(collection)
+        if not values:
+            return default
+        action = values[0].strip().casefold()
+        if action not in QUALITY_ACTIONS:
+            raise AviorMongoError(
+                f"Avior.{collection} holds an unknown action {values[0]!r}; "
+                f"expected one of {', '.join(QUALITY_ACTIONS)}"
+            )
+        return action
 
     def _load_exclusions(self, collection: str) -> tuple[str, ...]:
         try:

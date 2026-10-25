@@ -294,7 +294,7 @@ def test_a_1080_channel_refreshes_a_1280x720_recording() -> None:
 
     assert [intent.action for intent in desired.intents] == ["add"]
     assert "1280x720" in desired.intents[0].reason
-    assert "1080" in desired.intents[0].reason
+    assert "225% of those pixels" in desired.intents[0].reason
 
 
 def test_an_epg_51_airing_refreshes_a_stereo_recording() -> None:
@@ -311,7 +311,7 @@ def test_an_epg_51_airing_refreshes_a_stereo_recording() -> None:
     )
 
     assert [intent.action for intent in desired.intents] == ["add"]
-    assert "stereo" in desired.intents[0].reason
+    assert "2 channels while the airing offers 6" in desired.intents[0].reason
 
 def test_multiple_good_library_copies_are_one_movie_not_ambiguous() -> None:
     first = library_movie()
@@ -754,7 +754,7 @@ def test_a_worse_airing_is_skipped_when_the_better_one_is_recorded() -> None:
     )
 
     actions = sorted((intent.action, intent.reason) for intent in desired.intents)
-    assert ("add", "existing movie is 1280x720 while the channel is 1080") in actions
+    assert ("add", "existing movie is 1280x720 while the channel offers 225% of those pixels") in actions
     assert ("skip", "another airing of this movie is the better recording") in actions
 
 
@@ -812,3 +812,127 @@ def test_a_film_keeps_one_cap_across_its_airings() -> None:
     actions = [intent.action for intent in desired.intents]
     assert actions.count("add") == 1
     assert actions.count("skip") == 1
+
+
+def test_a_worse_airing_is_planned_when_avior_keeps_both_versions() -> None:
+    """Avior-Go with lower_quality_action=keep encodes the new file as a second copy."""
+    from dvbviewer_timer.avior import DuplicatePolicy
+
+    event = epg_event(21)
+    desired = plan_movie_timers(
+        [decision(event)],
+        library(replace(library_movie(), path=Path("/media/tv/Alles gelogen.mkv"))),
+        timers=(),
+        channels=(),
+        policy=policy(1),
+        quality=quality(),
+        now=NOW,
+        channel_resolutions={"channel-21": 576},
+        log_reader=reader(replace(GOOD_LOG, width=1920, height=1080, multichannel=True)),
+        duplicate_policy=DuplicatePolicy(lower_quality_action="keep"),
+    )
+
+    assert [intent.action for intent in desired.intents] == ["add"]
+    assert "while the channel offers" in desired.intents[0].reason
+
+
+def test_a_worse_airing_is_not_planned_when_avior_discards_it() -> None:
+    """lower_quality_action=discard means the recording would be thrown away."""
+    from dvbviewer_timer.avior import DuplicatePolicy
+
+    event = epg_event(21)
+    desired = plan_movie_timers(
+        [decision(event)],
+        library(replace(library_movie(), path=Path("/media/tv/Alles gelogen.mkv"))),
+        timers=(),
+        channels=(),
+        policy=policy(1),
+        quality=quality(),
+        now=NOW,
+        channel_resolutions={"channel-21": 576},
+        log_reader=reader(replace(GOOD_LOG, width=1920, height=1080, multichannel=True)),
+        duplicate_policy=DuplicatePolicy(lower_quality_action="discard"),
+    )
+
+    assert [intent.action for intent in desired.intents] == ["unresolved"]
+    assert "while the channel offers" in desired.intents[0].reason
+
+
+def test_a_better_airing_is_planned_for_both_higher_quality_actions() -> None:
+    from dvbviewer_timer.avior import DuplicatePolicy
+
+    for action in ("replace", "keep"):
+        desired = plan_movie_timers(
+            [decision(epg_event(21))],
+            library(replace(library_movie(), path=Path("/media/tv/Alles gelogen.mkv"))),
+            timers=(),
+            channels=(),
+            policy=policy(1),
+            quality=quality(),
+            now=NOW,
+            channel_resolutions={"channel-21": 1080},
+            log_reader=reader(),
+            duplicate_policy=DuplicatePolicy(higher_quality_action=action),
+        )
+
+        assert [intent.action for intent in desired.intents] == ["add"], action
+
+
+def test_an_equal_recording_suppresses_the_timer_whatever_the_action_says() -> None:
+    from dvbviewer_timer.avior import DuplicatePolicy
+
+    desired = plan_movie_timers(
+        [decision(epg_event(21))],
+        library(replace(library_movie(), path=Path("/media/tv/Alles gelogen.mkv"))),
+        timers=(),
+        channels=(),
+        policy=policy(1),
+        quality=quality(),
+        now=NOW,
+        channel_resolutions={"channel-21": 720},
+        log_reader=reader(),
+        duplicate_policy=DuplicatePolicy(
+            lower_quality_action="keep", higher_quality_action="keep"
+        ),
+    )
+
+    assert [intent.action for intent in desired.intents] == ["skip"]
+
+
+def test_the_strip_patterns_find_a_recording_under_another_name() -> None:
+    """Avior-Go compares names after removing its framing prefixes."""
+    from dvbviewer_timer.avior import DuplicatePolicy
+
+    event = epg_event(21, title="Terra X - Mars")
+    existing = replace(
+        library_movie(),
+        path=Path("/media/tv/Mars - Spielfilm Deutschland 2024.mkv"),
+        canonical_key="marsspielfilmdeutschland2024",
+        aliases=("Mars - Spielfilm Deutschland 2024",),
+    )
+
+    without_patterns = plan_movie_timers(
+        [decision(event)],
+        library(existing),
+        timers=(),
+        channels=(),
+        policy=policy(1),
+        quality=quality(),
+        now=NOW,
+        log_reader=reader(),
+        duplicate_policy=DuplicatePolicy(strip_patterns=()),
+    )
+    with_patterns = plan_movie_timers(
+        [decision(event)],
+        library(existing),
+        timers=(),
+        channels=(),
+        policy=policy(1),
+        quality=quality(),
+        now=NOW,
+        log_reader=reader(),
+        duplicate_policy=DuplicatePolicy(strip_patterns=(r"terra\s*x\s*-\s*",)),
+    )
+
+    assert [intent.action for intent in without_patterns.intents] == ["add"]
+    assert [intent.action for intent in with_patterns.intents] == ["skip"]

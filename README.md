@@ -28,7 +28,7 @@ Compose mounts the user share `/mnt/user/media` at `/media` read-only. It mounts
 
 - `server.base_url`: HTTP(S) base URL for DVBViewer Media Server.
 - `epg.refresh_interval_seconds`: how often the full EPG is fetched from DVBMS. Default 43200 (12 h), matching DVBMS's own EPG update cycle. Between refreshes the stored snapshot in `/state/epg.sqlite` is used, so a container restart needs no fetch. Events that have already ended are never returned from the store.
-- `avior_go.mongo_url`: MongoDB connection URL, e.g. `mongodb://192.168.178.75:27017`. The app reads `Avior.name_exclude` and `Avior.sub_exclude` directly each reconciliation; it does not use the Avior HTTP API or a copied UI list.
+- `avior_go.mongo_url`: MongoDB connection URL, e.g. `mongodb://192.168.178.75:27017`. The app reads `Avior.name_exclude`, `Avior.sub_exclude`, `Avior.log_include`, `Avior.duplicate_strip_patterns`, `Avior.lower_quality_action` and `Avior.higher_quality_action` directly each reconciliation; it does not use the Avior HTTP API or a copied UI list. A read failure is reported as `error` and blocks timer mutations, because a guessed exclusion or quality rule could record the wrong thing.
 - `avior_go.database`: Avior database name, default `Avior`.
 - `avior_go.timeout_seconds`: MongoDB server-selection/connect timeout, default `10`.
 - `channels`: explicit whitelist records with `channel_id`, `epg_id`, display `name`, and the optional `resolution` the channel broadcasts in (576, 720, 1080, 1088, 2160). DVBMS reissues `channel_id` when it re-reads a transponder; a channel that is configured but missing is reported in `unavailable_channels` and skipped instead of stopping the cycle. The API refreshes names but does not add channels to this list automatically.
@@ -50,15 +50,46 @@ Compose mounts the user share `/mnt/user/media` at `/media` read-only. It mounts
 - The Timers view lists only open managed and external entries, one list at a time, with the reason each timer exists and the movie cap. Both the timer lists and the EPG decisions can be narrowed to series or to one-off films; a title counts as a series when any configured `series.episode_patterns` entry matches it. Unresolved identities remain explicit and do not receive a guessed cap assignment. EPG decisions distinguish deterministic rules from LLM-derived classifications.
 - Existing-film identity is the file name, because Avior-Go derives that name from title and Info line in the first place. The release year refines it for films only: when both sides state a year and they differ, the recording is treated as a different film and the airing is planned. Series are matched by name alone, because their Info line carries the episode name and the year there is the production year, not part of the episode identity. The Info line is not examined separately; `movie_metadata.metadata.extract_txt_metadata()` on the same-stem `.txt` supplies country, year and runtime. A file that cannot be matched by name does not suppress anything.
 
-A matched recording forces a refresh timer when any of these holds:
+### Duplicate handling mirrors Avior-Go
 
-- its `.log` is missing, or does not carry the `Timer Name:` header;
-- the summed `Errors:` count in that log is greater than zero;
-- the log contains one of the `Avior.log_include` terms;
-- the airing is on a channel configured with `resolution: 1080` or `1088` while the log says the recording is `1280x720`;
-- the airing advertises `[5.1]` or `[5.0]` audio while the log says the recording is stereo.
+The service must not record what Avior-Go would then throw away, so the
+"acceptable copy exists" question is answered with Avior-Go's own rules, read
+from its MongoDB every cycle.
 
-The last two are decided per airing, so only the better airing is scheduled; a 720 airing is never recorded because another channel is 1080. AVIOR-Go remains responsible for post-recording quality analysis and transcoding.
+**Which file counts as the same work.** Avior-Go compares names, not titles: the
+extension is dropped, every entry of `Avior.duplicate_strip_patterns` is removed
+as a case-insensitive regex, and what remains is reduced to lowercase letters
+and digits (`media.DuplicateKeyFor`). "Terra X - Mars" and "Mars" are therefore
+the same work. The service applies the same key to the file name it would write,
+in addition to its own name index, so a recording stored under a stripped prefix
+is still found. An entry that does not compile is skipped; it cannot widen a
+match.
+
+**What happens with that duplicate.** The two quality actions describe Avior-Go's
+behaviour, and they decide whether a timer is worth creating:
+
+| Situation | Avior-Go | Timer |
+|---|---|---|
+existing `.log` missing or without the `Timer Name:` header | refresh | **create** |
+`Errors:` sum in that log greater than zero | replace | **create** |
+log contains an `Avior.log_include` term | replace | **create** |
+new airing is better (resolution or audio, or both) | `higher_quality_action` | **create** for `replace` and for `keep` |
+new airing is worse (resolution or audio, or both) | `lower_quality_action` | **create** for `keep`, **none** for `discard` |
+quality neither better nor worse, or not comparable | drop the new file | **none** |
+
+The two actions accept `discard`, `keep` and `replace`. Avior-Go defaults to
+`lower=discard` and `higher=replace` when a collection is empty; an unknown value
+is rejected at load time instead of silently behaving like one of them.
+
+Audio decides before resolution, as Avior-Go's `AudioModule` outranks its
+`ResolutionModule`. A resolution counts as better only when it improves the pixel
+count by `quality.resolution_min_improvement_percent`; any drop counts as worse.
+A better airing is scheduled individually, so a 720 airing is never recorded just
+because another channel is 1080 — a worse airing is only scheduled when
+`lower_quality_action` is `keep`, because then Avior-Go keeps both files.
+
+Post-recording encoding, replacement and the `.obsolete` move stay Avior-Go's
+job; the service only decides whether an airing is recorded at all.
 
 Operator decisions outrank the rules and are stored in the state database, so they survive restarts:
 

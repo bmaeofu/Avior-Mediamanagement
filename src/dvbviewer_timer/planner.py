@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import re
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Callable, Iterable, Mapping, Sequence
 
@@ -12,12 +12,14 @@ from .log_metadata import LogFacts
 from .library import (
     LibraryIndex,
     MovieFile,
+    duplicate_key,
     log_facts,
     movie_year,
     name_keys,
     normalize_title,
     series_episode_title_only,
 )
+from .avior import DuplicatePolicy
 from .avior_filename import build_avior_output_name
 from .rules import canonical_movie_key, episode_marker, event_info_line_and_year
 
@@ -55,6 +57,7 @@ def plan_movie_timers(
     log_include: Sequence[str] = (),
     channel_resolutions: Mapping[str, int | None] | None = None,
     log_reader: Callable[[MovieFile], LogFacts | None] | None = None,
+    duplicate_policy: DuplicatePolicy | None = None,
 ) -> DesiredTimerSet:
     """Plan a capped, date-spread set of future timers for included movie events."""
     channel_names = {
@@ -63,6 +66,13 @@ def plan_movie_timers(
     }
     quality_config = log_quality or LogQualityConfig()
     channel_resolutions = channel_resolutions or {}
+    if duplicate_policy is not None and duplicate_policy.strip_patterns:
+        # One pass over the library, so the Avior comparison key is not rebuilt
+        # for every airing.
+        library = replace(
+            library,
+            by_duplicate_key=_duplicate_index(library.movies, duplicate_policy.strip_patterns),
+        )
     if log_reader is None:
         include_terms = tuple(log_include)
 
@@ -116,6 +126,7 @@ def plan_movie_timers(
         if any(episode_marker(event.title, episode_patterns) for event in movie_events):
             event_year = None
         full_name_keys: set[str] = set()
+        strip_matches: dict[str, MovieFile] = {}
         for event in movie_events:
             info_line, _year = event_info_line_and_year(event)
             if event.title:
@@ -135,10 +146,21 @@ def plan_movie_timers(
                     episode_only = series_episode_title_only(output_name)
                     if episode_only:
                         full_name_keys.update(name_keys(episode_only))
+                    if duplicate_policy is not None and duplicate_policy.strip_patterns:
+                        # Avior-Go compares names after removing its strip
+                        # patterns, so "Terra X - Mars" finds a recording named
+                        # "Mars". Same rule here, or the planner schedules a
+                        # recording Avior-Go would then discard.
+                        key = duplicate_key(output_name, duplicate_policy.strip_patterns)
+                        for movie in library.by_duplicate_key.get(key, ()):
+                            strip_matches[str(movie.path)] = movie
         # Step 1: the name without a year. Avior-Go only appends "(YYYY)" once
         # another film already owns the bare name, so a recorded airing is looked
         # up by the bare name first.
         matches = _movies_by_name(library, base_key, full_name_keys)
+        if strip_matches:
+            known = {str(movie.path) for movie in matches}
+            matches.extend(movie for path, movie in strip_matches.items() if path not in known)
         if event_year is not None:
             same_year = [movie for movie in matches if movie_year(movie) in (None, event_year)]
             if same_year:
@@ -170,6 +192,8 @@ def plan_movie_timers(
             movie_events,
             channel_resolutions,
             log_reader,
+            quality,
+            duplicate_policy,
         )
         if triggering_keys is not None:
             # Only the airings that are actually better than the recording.
@@ -196,7 +220,9 @@ def plan_movie_timers(
             continue
         if existing is not None and not force_refresh:
             for event in movie_events:
-                reason = "existing copy quality is unknown"
+                # A copy that is not acceptable but also not worth replacing:
+                # Avior-Go would discard the new recording, so no timer.
+                reason = refresh_reason or "existing copy quality is unknown"
                 intents.append(TimerIntent(_event_key(event), movie_key, "unresolved", event, None, reason))
             continue
 
@@ -333,12 +359,19 @@ def _existing_copy_status(
     events: Sequence[EpgEvent],
     channel_resolutions: Mapping[str, int | None],
     read_log: Callable[[MovieFile], LogFacts | None],
+    quality: QualityConfig,
+    policy: DuplicatePolicy | None,
 ) -> tuple[bool, bool, str, frozenset[str] | None]:
     """Decide whether one existing recording makes a refresh recording necessary.
 
-    The last two rules are per airing: only an airing that is actually better
-    than the recording justifies a new timer. They return the keys of those
-    airings so the caller never schedules a worse one.
+    Mirrors Avior-Go: a broken or outdated log, errors, or a log include hit
+    always justify a new recording. Otherwise the quality comparison decides,
+    and the configured quality action says what Avior-Go would do with the new
+    file - a recording it discards is a wasted timer, one it keeps or replaces
+    is worth recording.
+
+    Only an airing that is actually better than the recording is scheduled for a
+    better copy; those keys are returned so the caller never picks a worse one.
     """
     facts = read_log(movie)
     if facts is None:
@@ -350,24 +383,135 @@ def _existing_copy_status(
     if facts.include_hits:
         return True, False, f"existing movie log contains {facts.include_hits[0]!r}", None
 
-    triggering: list[str] = []
-    resolution_reason: str | None = None
-    audio_reason: str | None = None
-    for event in events:
-        if (
-            _channel_is_1080(event.channel_id, channel_resolutions)
-            and facts.width == 1280
-            and facts.height == 720
-        ):
-            triggering.append(_event_key(event))
-            resolution_reason = "existing movie is 1280x720 while the channel is 1080"
-        if _epg_promises_surround(event) and facts.multichannel is False:
-            triggering.append(_event_key(event))
-            audio_reason = "existing movie is stereo while the EPG offers 5.1"
-    if triggering:
-        detail = "; ".join(reason for reason in (resolution_reason, audio_reason) if reason)
-        return True, False, detail, frozenset(triggering)
+    verdict, detail, better_keys = _quality_verdict(
+        facts, events, channel_resolutions, quality
+    )
+    if verdict == "better":
+        return True, False, detail, frozenset(better_keys)
+    if verdict == "worse":
+        # Avior-Go keeps the new file only when the action says so; "discard"
+        # drops it, which makes the timer pointless.
+        keep = policy is not None and policy.lower_quality_action == "keep"
+        return keep, False, detail, None
+    if verdict == "unknown":
+        # Neither side states its quality, so nothing proves a better recording
+        # is possible. Avior-Go's modules answer "noch nicht" there and drop the
+        # new file, which leaves the existing copy in place.
+        return False, True, detail, None
     return False, True, "existing movie passes configured quality policy", None
+
+
+def _quality_verdict(
+    facts: LogFacts,
+    events: Sequence[EpgEvent],
+    channel_resolutions: Mapping[str, int | None],
+    quality: QualityConfig,
+) -> tuple[str, str, list[str]]:
+    """Compare the recording with the airings: better, worse, equal or unknown.
+
+    Avior-Go's AudioModule runs before its ResolutionModule, so a decisive audio
+    difference wins and the resolution only decides when audio is inconclusive.
+    """
+    verdict = _audio_verdict(facts, events)
+    if verdict[0] in {"better", "worse"}:
+        return verdict
+    resolution = _resolution_verdict(facts, events, channel_resolutions, quality)
+    if resolution[0] in {"better", "worse"}:
+        return resolution
+    if verdict[0] == "unknown" and resolution[0] == "unknown":
+        return verdict
+    return resolution
+
+
+def _audio_verdict(
+    facts: LogFacts, events: Sequence[EpgEvent]
+) -> tuple[str, str, list[str]]:
+    if facts.multichannel is None:
+        return "unknown", "existing movie audio layout is unknown", []
+    existing_channels = 6 if facts.multichannel else 2
+    better: list[str] = []
+    aired: set[int] = set()
+    for event in events:
+        channels = _expected_audio_channels(event.technical_tags)
+        if channels is None:
+            continue
+        aired.add(channels)
+        if channels > existing_channels:
+            better.append(_event_key(event))
+    if not aired:
+        return "unknown", "the airing does not state its audio layout", []
+    if better:
+        offered = max(aired)
+        return (
+            "better",
+            f"existing movie has {existing_channels} channels while the airing offers {offered}",
+            better,
+        )
+    if max(aired) < existing_channels:
+        return (
+            "worse",
+            f"existing movie has {existing_channels} channels while the airing offers {max(aired)}",
+            [],
+        )
+    return "equal", "audio layout matches", []
+
+
+def _resolution_verdict(
+    facts: LogFacts,
+    events: Sequence[EpgEvent],
+    channel_resolutions: Mapping[str, int | None],
+    quality: QualityConfig,
+) -> tuple[str, str, list[str]]:
+    if not facts.width or not facts.height:
+        return "unknown", "existing movie resolution is unknown", []
+    existing_pixels = facts.width * facts.height
+    better: list[str] = []
+    ratios: list[int] = []
+    for event in events:
+        height = channel_resolutions.get(event.channel_id)
+        aired = _resolution_pixels(height) if height else None
+        if aired is None:
+            continue
+        ratio = int(aired / existing_pixels * 100)
+        ratios.append(ratio)
+        if ratio - 100 >= quality.resolution_min_improvement_percent:
+            better.append(_event_key(event))
+    if not ratios:
+        return "unknown", "the airing does not state its resolution", []
+    if better:
+        return (
+            "better",
+            f"existing movie is {facts.width}x{facts.height} while the channel offers "
+            f"{max(ratios)}% of those pixels",
+            better,
+        )
+    if max(ratios) < 100:
+        return (
+            "worse",
+            f"existing movie is {facts.width}x{facts.height} while the channel offers "
+            f"{max(ratios)}% of those pixels",
+            [],
+        )
+    return "equal", "resolution matches", []
+
+
+def _resolution_pixels(height: int | None) -> int | None:
+    """Pixels of a broadcast resolution, assuming the usual 16:9 frame."""
+    if not height:
+        return None
+    return int(height * 16 / 9) * height
+
+
+def _duplicate_index(
+    movies: Sequence[MovieFile], strip_patterns: Sequence[str]
+) -> dict[str, tuple[MovieFile, ...]]:
+    """Avior comparison keys over the library, built once per plan."""
+    index: dict[str, list[MovieFile]] = defaultdict(list)
+    for movie in movies:
+        key = duplicate_key(str(movie.path).replace("\\", "/").rsplit("/", 1)[-1], strip_patterns)
+        if key:
+            index[key].append(movie)
+    return {key: tuple(values) for key, values in index.items()}
 
 
 def _existing_copies_status(
@@ -375,11 +519,16 @@ def _existing_copies_status(
     events: Sequence[EpgEvent],
     channel_resolutions: Mapping[str, int | None],
     read_log: Callable[[MovieFile], LogFacts | None],
+    quality: QualityConfig,
+    policy: DuplicatePolicy | None = None,
 ) -> tuple[bool, bool, str, MovieFile | None, frozenset[str] | None]:
     if not movies:
         return False, False, "new matching movie", None, None
     checks = [
-        (movie, *_existing_copy_status(movie, events, channel_resolutions, read_log))
+        (
+            movie,
+            *_existing_copy_status(movie, events, channel_resolutions, read_log, quality, policy),
+        )
         for movie in movies
     ]
     error_match = next((entry for entry in checks if entry[3] and "error" in entry[3]), None)
@@ -389,7 +538,9 @@ def _existing_copies_status(
     acceptable = [movie for movie, _force, accepted, _reason, _keys in checks if accepted]
     if acceptable:
         return False, True, "acceptable existing movie copy", _best_movie(acceptable), None
-    return False, False, "existing movie quality is unknown", _best_movie(movies), None
+    # No copy forces a recording, but none is acceptable either: the first
+    # reason explains why (a copy Avior-Go would discard, for instance).
+    return False, False, checks[0][3], _best_movie(movies), None
 
 
 def _expected_resolution(channel_name: str, tags: Sequence[str]) -> tuple[int, int] | None:

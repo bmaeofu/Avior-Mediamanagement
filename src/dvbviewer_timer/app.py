@@ -54,7 +54,7 @@ def configure_logging() -> None:
 configure_logging()
 
 
-from .avior import AviorMongoError, AviorMongoRepository
+from .avior import AviorMongoError, AviorMongoRepository, DuplicatePolicy
 from .avior_filename import build_avior_output_name
 
 from .config import AppConfig, ConfigError, FilmRuleConfig, load_config
@@ -423,6 +423,9 @@ class TimerApplication:
         self._injected_avior_db = avior_db is not None
         self.avior_db = avior_db or self._make_avior_db(self.config)
         self.avior_go_status = "not-configured" if not self.config.avior_go.mongo_url else "checking"
+        # Avior-Go's duplicate rules, replaced on every cycle. The defaults match
+        # Avior-Go's own when the collections are absent.
+        self.duplicate_policy = DuplicatePolicy()
         self.library_scanner = library_scanner
         self.log_reader = log_reader
         self.registry = TimerRegistry(self.state_dir / "timer-registry.sqlite")
@@ -568,6 +571,9 @@ class TimerApplication:
         self.last_decisions = []
         self.last_report = ReconcileReport()
         self.avior_go_status = "not-configured" if not self.config.avior_go.mongo_url else "checking"
+        # Avior-Go's duplicate rules, replaced on every cycle. The defaults match
+        # Avior-Go's own when the collections are absent.
+        self.duplicate_policy = DuplicatePolicy()
         try:
             config = load_config(self.config_path, self.environment)
             if config != self.config:
@@ -603,6 +609,9 @@ class TimerApplication:
                 self._filename_exclusions = (tuple(name_excludes), tuple(subtitle_excludes))
                 log_includes = self.avior_db.get_log_includes()
                 self._log_includes = tuple(log_includes)
+                # Avior-Go's own duplicate rules: which names count as the same
+                # work, and what it does with a new recording that duplicates one.
+                self.duplicate_policy = self.avior_db.get_duplicate_policy()
             except AviorMongoError:
                 self.avior_go_status = "error"
                 raise
@@ -769,6 +778,7 @@ class TimerApplication:
                     for channel in config.channels
                 },
                 log_reader=self.log_reader,
+                duplicate_policy=self.duplicate_policy,
             )
             timings["plan"] = time.perf_counter() - started
 
@@ -1159,7 +1169,7 @@ class TimerApplication:
             if not movies:
                 continue
             force, accepted, reason, _best, _keys = _existing_copies_status(
-                movies, [event], resolutions, read_log
+                movies, [event], resolutions, read_log, self.config.quality, self.duplicate_policy
             )
             # The planner re-records when the copy fails the policy; a timer for
             # such a film is exactly what it wants, so it is not redundant.
