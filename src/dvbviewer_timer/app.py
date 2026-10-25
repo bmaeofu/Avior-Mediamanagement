@@ -1803,8 +1803,14 @@ def create_app(
         return {"removed": key}
 
     @app.get("/api/timers/redundant-external")
-    async def get_redundant_external():
-        """Foreign timers that would record something already in the library."""
+    async def get_redundant_external(limit: int = 20, reason: str | None = None):
+        """Foreign timers that would record something already in the library.
+
+        ``limit`` pages the list for the operator: the count is a four-digit
+        number on a long-running installation, and twenty examples cannot show
+        which timers a deletion would take. ``reason`` narrows to one ground,
+        e.g. "acceptable" for copies the library already holds.
+        """
         library = service.last_library
         if library is None:
             raise HTTPException(status_code=409, detail="no library scan yet")
@@ -1825,17 +1831,23 @@ def create_app(
             raise HTTPException(
                 status_code=500, detail=f"{type(exc).__name__}: {exc}"
             ) from exc
+        wanted = [
+            (timer, why)
+            for timer, why in redundant
+            if reason is None or reason.casefold() in why.casefold()
+        ]
         return {
             "count": len(redundant),
+            "matching": len(wanted),
             "examples": [
                 {
                     "timer_id": timer.timer_id,
                     "title": timer.title,
                     "channel_id": timer.channel_id,
                     "start": timer.start.isoformat(),
-                    "reason": reason,
+                    "reason": why,
                 }
-                for timer, reason in redundant[:20]
+                for timer, why in wanted[: max(0, min(limit, 5000))]
             ],
         }
 
