@@ -81,9 +81,15 @@ The two actions accept `discard`, `keep` and `replace`. Avior-Go defaults to
 `lower=discard` and `higher=replace` when a collection is empty; an unknown value
 is rejected at load time instead of silently behaving like one of them.
 
-Audio decides before resolution, as Avior-Go's `AudioModule` outranks its
-`ResolutionModule`. A resolution counts as better only when it improves the pixel
+Audio is compared before resolution, so a clear difference in the soundtrack ends
+the comparison. A resolution counts as better only when it improves the pixel
 count by `quality.resolution_min_improvement_percent`; any drop counts as worse.
+
+Only what is known before the recording is compared: the airing's EPG resolution
+and audio tags against the existing recording's log. Avior-Go's own modules run
+on the finished file — its audio, its length, its errors — so they cannot and
+must not be reproduced here. The service only decides whether Avior-Go receives a
+file for the encode queue at all.
 A better airing is scheduled individually, so a 720 airing is never recorded just
 because another channel is 1080 — a worse airing is only scheduled when
 `lower_quality_action` is `keep`, because then Avior-Go keeps both files.
