@@ -1111,10 +1111,14 @@ class TimerApplication:
         # records: a saved search from before the whitelist, or the same
         # programme on a second channel of the same broadcaster. Two timers for
         # one recording cost the same space twice.
+        # DVBMS timers carry local wall-clock times, so "now" must be the same
+        # wall clock. datetime.now() would be the container's zone (UTC), which
+        # is an hour or two off and hides timers that are about to start.
+        now = datetime.now(ZoneInfo(self.config.timer.timezone)).replace(tzinfo=None)
         managed_open = [
             timer
             for timer in timers
-            if timer.timer_id in managed_ids and (timer.recording or timer.start > datetime.now())
+            if timer.timer_id in managed_ids and (timer.recording or timer.start > now)
         ]
         redundant: list[tuple[TimerRecord, str]] = []
         for timer in timers:
