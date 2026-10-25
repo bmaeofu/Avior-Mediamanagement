@@ -414,6 +414,8 @@ const confirmPurge = ref(false);
 const redundantExternal = ref<{ count: number; examples: any[] } | null>(null);
 const checkingRedundant = ref(false);
 const deletingRedundant = ref(false);
+// A bulk delete of foreign timers cannot be undone from this service.
+const deleteRedundantDialog = ref(false);
 
 async function onCheckRedundant() {
   checkingRedundant.value = true;
@@ -427,6 +429,7 @@ async function onCheckRedundant() {
 }
 
 async function onDeleteRedundant() {
+  deleteRedundantDialog.value = false;
   deletingRedundant.value = true;
   try {
     const result = await deleteRedundantExternal();
@@ -1585,7 +1588,7 @@ onBeforeUnmount(() => {
                         </tbody>
                       </table>
                     </div>
-                    <v-btn color="warning" variant="tonal" size="small" :loading="deletingRedundant" @click="onDeleteRedundant">
+                    <v-btn color="warning" variant="tonal" size="small" :loading="deletingRedundant" @click="deleteRedundantDialog = true">
                       Delete {{ redundantExternal.count }} timer(s)
                     </v-btn>
                   </template>
@@ -1807,6 +1810,23 @@ onBeforeUnmount(() => {
             <v-btn variant="text" @click="valueDialog = false">Cancel</v-btn>
             <v-spacer />
             <v-btn color="primary" @click="applyValues">Apply values</v-btn>
+          </v-card-actions>
+        </v-card>
+      </v-dialog>
+
+      <v-dialog v-model="deleteRedundantDialog" max-width="520">
+        <v-card class="confirm-card">
+          <v-card-title>Delete {{ redundantExternal?.count }} external timer(s)?</v-card-title>
+          <v-card-text>
+            These timers were not created by this service — they come from saved searches in DVBMS.
+            They are listed because a managed timer already records the same broadcast, or because
+            the library holds that recording in a quality that passes the policy. Deleting them is
+            not reversible here; DVBMS cannot recreate them.
+          </v-card-text>
+          <v-card-actions>
+            <v-spacer />
+            <v-btn variant="text" @click="deleteRedundantDialog = false">Cancel</v-btn>
+            <v-btn color="error" :loading="deletingRedundant" @click="onDeleteRedundant">Delete timers</v-btn>
           </v-card-actions>
         </v-card>
       </v-dialog>
