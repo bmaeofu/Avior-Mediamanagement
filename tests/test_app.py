@@ -2144,3 +2144,55 @@ def test_a_config_save_keeps_the_file_mode_of_the_share(tmp_path: Path) -> None:
     asyncio.run(run())
 
     assert stat.S_IMODE(config_path.stat().st_mode) == 0o640
+
+
+def test_a_moved_programme_shows_the_current_epg_slot_not_the_journal(
+    tmp_path: Path,
+) -> None:
+    """The journal keeps the slot from creation; a moved airing must not show it."""
+    config_path = tmp_path / "config.yaml"
+    write_config(config_path)
+    # A short interval lets each cycle refetch, or the stored snapshot hides
+    # the move; the tests age the snapshot explicitly before each reconcile.
+    stored = yaml.safe_load(config_path.read_text(encoding="utf-8"))
+    stored["epg"] = {"refresh_interval_seconds": 60}
+    config_path.write_text(yaml.safe_dump(stored, allow_unicode=True), encoding="utf-8")
+    dvbms = FakeDvbms()
+    app = create_app(
+        config_path,
+        tmp_path / "state",
+        client=dvbms,
+        library_scanner=empty_library,
+        start_scheduler=False,
+    )
+
+    async def run():
+        async with app.router.lifespan_context(app):
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app), base_url="http://test"
+            ) as web:
+                app.state.timer_service.epg_refreshed_at = datetime.now() - timedelta(days=1)
+                await web.post("/api/reconcile")
+                before = (await web.get("/api/timers")).json()["managed"][0]
+
+                # The broadcaster moves the programme, the next cycle follows.
+                moved = replace(
+                    dvbms.event,
+                    start=dvbms.event.start + timedelta(hours=3),
+                    stop=dvbms.event.stop + timedelta(hours=3),
+                )
+                dvbms.event = moved
+                dvbms.timers = [
+                    replace(timer, start=moved.start, stop=moved.stop) for timer in dvbms.timers
+                ]
+                app.state.timer_service.forget_timers()
+                app.state.timer_service.epg_refreshed_at = datetime.now() - timedelta(days=1)
+                await web.post("/api/reconcile")
+                app.state.timer_service.forget_timers()
+                after = (await web.get("/api/timers")).json()["managed"][0]
+        return before, after, moved
+
+    before, after, moved = asyncio.run(run())
+
+    assert before["epg_start"] == before["start"]
+    assert after["epg_start"] == moved.start.isoformat()

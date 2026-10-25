@@ -1485,10 +1485,33 @@ def create_app(
             payload = payloads.get(event_key_by_timer.get(timer.timer_id, ""), {})
             value["subtitle"] = payload.get("subtitle") or ""
             # The journal keeps the exact EPG slot. A timer itself stores the
-            # padded window, and a foreign timer's padding is unknown.
+            # padded window, and a foreign timer's padding is unknown. When the
+            # broadcaster moves a programme the timer is edited but the journal
+            # is not, so a stale slot next to a correct timer looks like a broken
+            # timer: use the journal only while it still explains the start.
             journal_start = payload.get("start")
             journal_stop = payload.get("stop")
-            if journal_start and journal_stop:
+            journal_fits = False
+            if isinstance(journal_start, str):
+                expected = timer.start + timedelta(minutes=service.config.timer.pre_minutes)
+                try:
+                    journal_fits = abs(
+                        (datetime.fromisoformat(journal_start) - expected).total_seconds()
+                    ) <= 300
+                except ValueError:
+                    journal_fits = False
+            if journal_start and journal_stop and journal_fits:
+                value["epg_start"] = journal_start
+                value["epg_stop"] = journal_stop
+                value["epg_source"] = "journal"
+            elif journal_start and journal_stop and matched_event is not None:
+                # The journal no longer explains the timer's start, so the
+                # programme moved and the timer was edited to the new slot. Show
+                # the slot that is really planned.
+                value["epg_start"] = matched_event.start.isoformat()
+                value["epg_stop"] = matched_event.stop.isoformat()
+                value["epg_source"] = "event"
+            elif journal_start and journal_stop:
                 value["epg_start"] = journal_start
                 value["epg_stop"] = journal_stop
                 value["epg_source"] = "journal"
