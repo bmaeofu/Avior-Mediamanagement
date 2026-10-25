@@ -210,3 +210,24 @@ def test_a_broken_regex_condition_is_rejected() -> None:
         RuleCondition.model_validate({"field": "title", "operator": "regex", "value": "(?:a|b)"}).value
         == "(?:a|b)"
     )
+
+
+def test_the_stack_passes_every_environment_variable_the_loader_reads() -> None:
+    """A stack variable that compose does not list never reaches the container.
+
+    The service reads the model endpoints from its process environment, so the
+    compose file must forward them; otherwise the assistant stays "not
+    configured" no matter what the operator enters in Komodo.
+    """
+    compose = yaml.safe_load((Path(__file__).resolve().parents[1] / "compose.yaml").read_text(encoding="utf-8"))
+    environment = compose["services"]["dvbviewer-timer"]["environment"]
+
+    for name in (
+        "DVBMS_USER",
+        "DVBMS_PASS",
+        "OLLAMA_BASE_URL",
+        "OLLAMA_MODEL",
+        "OLLAMA_BASE_URL_FALLBACK",
+        "OLLAMA_MODEL_FALLBACK",
+    ):
+        assert name in environment, f"compose.yaml does not forward {name}"

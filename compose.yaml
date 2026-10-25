@@ -15,6 +15,12 @@ services:
       DVBMS_USER: ${DVBMS_USER:-}
       DVBMS_PASS: ${DVBMS_PASS:-}
       LLM_API_KEY: ${LLM_API_KEY:-}
+      # The loader reads these from the process environment; a stack variable
+      # that is not listed here never reaches the container.
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-}
+      OLLAMA_BASE_URL_FALLBACK: ${OLLAMA_BASE_URL_FALLBACK:-}
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-}
+      OLLAMA_MODEL_FALLBACK: ${OLLAMA_MODEL_FALLBACK:-}
     ports:
       - "${DVBVIEWER_TIMER_PORT:-10015}:8080"
     volumes:
