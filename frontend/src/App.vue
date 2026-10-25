@@ -590,6 +590,33 @@ const fieldHints: Record<string, string> = {
   episode: 'true when the title carries an episode marker',
   episode_number: 'the counter inside the marker: "(1042)" gives 1042',
 };
+// DVB-SI content descriptor: the high nibble names the genre, the low nibble
+// the sub-genre the broadcaster chose. Broadcasters map loosely, so only the
+// coarse category is worth showing.
+const contentCategories: Record<number, string> = {
+  1: "movie / drama",
+  2: "news / current affairs",
+  3: "show / game show",
+  4: "sports",
+  5: "children's / youth",
+  6: "music / ballet / dance",
+  7: "arts / culture",
+  8: "social / political / economics",
+  9: "education / science / factual",
+  10: "hobbies / leisure",
+};
+function contentCodeHint(value: unknown): string {
+  const text = String(value ?? "").trim();
+  if (!/^\d{1,3}$/.test(text)) {
+    return 'decimal DVB content code, e.g. 16 = 0x10 movie / drama';
+  }
+  const code = Number(text);
+  const category = contentCategories[code >> 4];
+  const hex = `0x${code.toString(16).toUpperCase().padStart(2, "0")}`;
+  return category
+    ? `${text} = ${hex} · ${category}`
+    : `${text} = ${hex} · reserved category`;
+}
 const conditionOperators = ["equals", "contains", "not_contains", "begins_with", "ends_with", "regex", "at_least", "at_most"];
 const ruleDecisions = ["include", "exclude"];
 const ruleModes = ["any", "all"];
@@ -1259,9 +1286,22 @@ onBeforeUnmount(() => {
                       <v-btn icon="mdi-delete-outline" variant="text" color="error" aria-label="Remove rule" @click="askRemoveRule(entry.index)" />
                     </div>
                     <div v-for="(condition, conditionIndex) in entry.rule.conditions" :key="conditionIndex" class="condition-row">
-                      <v-select v-model="condition.field" :items="conditionFields" :hint="fieldHints[condition.field] ?? ''" persistent-hint label="EPG field" hide-details />
+                      <v-select
+                        v-model="condition.field"
+                        :items="conditionFields"
+                        :hint="fieldHints[condition.field] ?? ''"
+                        :persistent-hint="Boolean(fieldHints[condition.field])"
+                        :hide-details="!fieldHints[condition.field]"
+                        label="EPG field"
+                      />
                       <v-select v-model="condition.operator" :items="conditionOperators" label="Operator" hide-details />
-                      <v-text-field v-model="condition.value" label="Value" hide-details />
+                      <v-text-field
+                        v-model="condition.value"
+                        label="Value"
+                        :hint="condition.field === 'content_code' ? contentCodeHint(condition.value) : ''"
+                        :persistent-hint="condition.field === 'content_code'"
+                        :hide-details="condition.field !== 'content_code'"
+                      />
                       <v-btn
                         v-if="condition.operator === 'regex' && regexAlternatives(String(condition.value ?? ''))"
                         size="small"
