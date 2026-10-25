@@ -76,10 +76,13 @@ const configEditing = ref(false);
 // YAML as it was loaded when edit mode was turned on; the difference is what a
 // save would write.
 const configBaseline = ref("");
-const configDirty = computed(() => configEditing.value && configYaml.value !== configBaseline.value);
-// Leaving the tab with unsaved changes asks first.
+// The switch flips before its handler runs, so dirtiness must not depend on it.
+const configChanged = computed(() => configYaml.value !== configBaseline.value);
+const configDirty = computed(() => configEditing.value && configChanged.value);
+// Leaving the tab or stopping the editor with unsaved changes asks first.
 const pendingTab = ref<string | null>(null);
 const leaveDialog = ref(false);
+const leaveTarget = ref<"tab" | "edit">("tab");
 // Deleting a rule is irreversible until the configuration is saved again, so
 // it asks first.
 // Values editor for a regex that is a plain alternation.
@@ -679,6 +682,7 @@ watch(activeTab, (next, previous) => {
     return;
   }
   pendingTab.value = next;
+  leaveTarget.value = "tab";
   activeTab.value = "configuration"; // hold the tab until the question is answered
   leaveDialog.value = true;
 });
@@ -692,7 +696,11 @@ async function onLeaveSaving() {
 
 function onLeaveDiscarding() {
   configEditing.value = false;
-  void refreshAll();
+  if (leaveTarget.value === "edit") {
+    void reloadConfigFromDisk();
+  } else {
+    void refreshAll();
+  }
   goToPendingTab();
 }
 
@@ -914,22 +922,7 @@ function applyYamlToForm(): void {
   }
 }
 
-async function onToggleConfigEditing(enabled: boolean | null): Promise<void> {
-  if (!enabled) {
-    // Leaving edit mode discards local changes by reloading the file. Not via
-    // refreshAll: that returns early while a refresh is in flight, and then the
-    // discard would silently keep the typed state.
-    try {
-      const loaded = await loadConfig();
-      config.value = sanitizePublicConfig(loaded.config);
-      configRevision.value = loaded.revision;
-      configBaseline.value = dumpConfig(config.value);
-      configError.value = "";
-    } catch (error) {
-      configError.value = errorMessage(error);
-    }
-    return;
-  }
+async function reloadConfigFromDisk(): Promise<void> {
   try {
     const loaded = await loadConfig();
     config.value = sanitizePublicConfig(loaded.config);
@@ -940,6 +933,30 @@ async function onToggleConfigEditing(enabled: boolean | null): Promise<void> {
     configEditing.value = false;
     configError.value = errorMessage(error);
   }
+}
+
+async function onToggleConfigEditing(enabled: boolean | null): Promise<void> {
+  if (enabled) {
+    // Turning editing on reloads the file, so the form starts from what is
+    // really on disk.
+    await reloadConfigFromDisk();
+    return;
+  }
+  if (configChanged.value) {
+    // Stopping the editor would drop what was typed. Hold the switch on and
+    // ask, exactly as leaving the tab does. The native toggle already flipped
+    // the DOM, so the model has to be written back through a render for the
+    // switch to follow; a bare assignment in this tick is batched away.
+    configEditing.value = false;
+    await nextTick();
+    configEditing.value = true;
+    leaveTarget.value = "edit";
+    pendingTab.value = null;
+    leaveDialog.value = true;
+    return;
+  }
+  // Nothing typed: leave the mode and show the file as it is.
+  await reloadConfigFromDisk();
 }
 
 async function saveConfiguration(): Promise<boolean> {
@@ -1809,16 +1826,25 @@ onBeforeUnmount(() => {
 
       <v-dialog v-model="leaveDialog" max-width="520" persistent>
         <v-card class="confirm-card">
-          <v-card-title>Save your changes before leaving?</v-card-title>
+          <v-card-title>
+            {{ leaveTarget === "edit" ? "Stop editing and discard your changes?" : "Save your changes before leaving?" }}
+          </v-card-title>
           <v-card-text>
-            The configuration has unsaved changes. Saving applies them to the file and keeps them;
-            discarding reloads the file and drops what you typed.
+            {{
+              leaveTarget === "edit"
+                ? "Turning the editor off reloads the file from disk and drops what you typed."
+                : "The configuration has unsaved changes. Saving applies them to the file and keeps them; discarding reloads the file and drops what you typed."
+            }}
           </v-card-text>
           <v-card-actions>
             <v-btn variant="text" @click="leaveDialog = false; pendingTab = null">Stay here</v-btn>
             <v-spacer />
-            <v-btn variant="text" color="error" @click="onLeaveDiscarding">Discard and leave</v-btn>
-            <v-btn color="primary" :loading="saving" @click="onLeaveSaving">Save and leave</v-btn>
+            <v-btn variant="text" color="error" @click="onLeaveDiscarding">
+              {{ leaveTarget === "edit" ? "Discard and stop editing" : "Discard and leave" }}
+            </v-btn>
+            <v-btn color="primary" :loading="saving" @click="onLeaveSaving">
+              {{ leaveTarget === "edit" ? "Save and stop editing" : "Save and leave" }}
+            </v-btn>
           </v-card-actions>
         </v-card>
       </v-dialog>
