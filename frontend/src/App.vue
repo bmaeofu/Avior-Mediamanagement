@@ -1263,7 +1263,7 @@ onBeforeUnmount(() => {
 
                 <v-card class="content-card">
                   <div class="card-heading"><div><p class="eyebrow">MOVIE LIBRARY</p><h3>Recursive search paths</h3></div><v-icon icon="mdi-folder-search-outline" /></div>
-                  <div v-for="(path, index) in config.media.search_paths" :key="`${index}-${path}`" :data-path-index="index" class="path-row">
+                  <div v-for="(path, index) in config.media.search_paths" :key="index" :data-path-index="index" class="path-row">
                     <v-text-field v-model="config.media.search_paths[index]" label="Container path" hide-details />
                     <v-btn icon="mdi-delete-outline" variant="text" color="error" aria-label="Remove search path" @click="removeSearchPath(index)" />
                   </div>
@@ -1288,7 +1288,7 @@ onBeforeUnmount(() => {
                   </p>
                   <v-text-field v-model="ruleSearch" label="Filter rules by id, decision or value" density="compact" hide-details clearable class="rule-search" />
                   <div v-if="!config.film_rules.length" class="empty-state">No rules configured. Automatic scheduling remains disabled until a rule is added.</div>
-                  <v-card v-for="entry in visibleRules" :key="entry.rule.id" :data-rule-id="entry.rule.id" class="rule-card" variant="outlined">
+                  <v-card v-for="entry in visibleRules" :key="entry.index" :data-rule-id="entry.rule.id" class="rule-card" variant="outlined">
                     <div class="rule-heading">
                       <v-text-field v-model="entry.rule.id" label="Rule ID" hide-details />
                       <v-select v-model="entry.rule.decision" :items="ruleDecisions" label="Decision" hide-details />
