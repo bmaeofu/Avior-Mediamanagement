@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import {
   excludeByName,
   excludeTimer,
@@ -590,7 +590,7 @@ const fieldHints: Record<string, string> = {
   episode: 'true when the title carries an episode marker',
   episode_number: 'the counter inside the marker: "(1042)" gives 1042',
 };
-const conditionOperators = ["equals", "contains", "regex", "at_least", "at_most"];
+const conditionOperators = ["equals", "contains", "not_contains", "begins_with", "ends_with", "regex", "at_least", "at_most"];
 const ruleDecisions = ["include", "exclude"];
 const ruleModes = ["any", "all"];
 const timerFormats = [0, 1, 2];
@@ -798,7 +798,19 @@ function setAllowed(channel: ChannelAvailability, selected: boolean | null): voi
   config.value.channels = retained;
 }
 
-function addSearchPath(): void {
+async function revealAddedEntry(selector: string, focusInput: boolean): Promise<void> {
+  // The new element only exists after the list has re-rendered.
+  await nextTick();
+  const element = document.querySelector<HTMLElement>(selector);
+  if (!element) return;
+  element.scrollIntoView({ behavior: "smooth", block: "center" });
+  element.classList.add("revealed");
+  window.setTimeout(() => element.classList.remove("revealed"), 1800);
+  // preventScroll: the smooth scroll above must not be undone by the caret.
+  if (focusInput) element.querySelector<HTMLInputElement>("input")?.focus({ preventScroll: true });
+}
+
+async function addSearchPath(): Promise<void> {
   if (!config.value || !pathToAdd.value.trim()) return;
   const path = pathToAdd.value.trim();
   if (config.value.media.search_paths.includes(path)) {
@@ -808,13 +820,15 @@ function addSearchPath(): void {
   config.value.media.search_paths.push(path);
   pathToAdd.value = "";
   configError.value = "";
+  // The focus stays in the add field: the operator usually enters several paths.
+  await revealAddedEntry(`[data-path-index="${config.value.media.search_paths.length - 1}"]`, false);
 }
 
 function removeSearchPath(index: number): void {
   config.value?.media.search_paths.splice(index, 1);
 }
 
-function addRule(): void {
+async function addRule(): Promise<void> {
   if (!config.value) return;
   // A filter that hides the new rule would look like a lost click.
   ruleSearch.value = "";
@@ -826,6 +840,8 @@ function addRule(): void {
     enabled: false,
     conditions: [{ field: "title", operator: "equals", value: "" }],
   });
+  // The first thing to change is the id, so the caret starts there.
+  await revealAddedEntry(`[data-rule-id="${CSS.escape(id)}"]`, true);
 }
 
 function askRemoveRule(index: number): void {
@@ -1203,7 +1219,7 @@ onBeforeUnmount(() => {
 
                 <v-card class="content-card">
                   <div class="card-heading"><div><p class="eyebrow">MOVIE LIBRARY</p><h3>Recursive search paths</h3></div><v-icon icon="mdi-folder-search-outline" /></div>
-                  <div v-for="(path, index) in config.media.search_paths" :key="`${index}-${path}`" class="path-row">
+                  <div v-for="(path, index) in config.media.search_paths" :key="`${index}-${path}`" :data-path-index="index" class="path-row">
                     <v-text-field v-model="config.media.search_paths[index]" label="Container path" hide-details />
                     <v-btn icon="mdi-delete-outline" variant="text" color="error" aria-label="Remove search path" @click="removeSearchPath(index)" />
                   </div>
@@ -1228,7 +1244,7 @@ onBeforeUnmount(() => {
                   </p>
                   <v-text-field v-model="ruleSearch" label="Filter rules by id, decision or value" density="compact" hide-details clearable class="rule-search" />
                   <div v-if="!config.film_rules.length" class="empty-state">No rules configured. Automatic scheduling remains disabled until a rule is added.</div>
-                  <v-card v-for="entry in visibleRules" :key="entry.rule.id" class="rule-card" variant="outlined">
+                  <v-card v-for="entry in visibleRules" :key="entry.rule.id" :data-rule-id="entry.rule.id" class="rule-card" variant="outlined">
                     <div class="rule-heading">
                       <v-text-field v-model="entry.rule.id" label="Rule ID" hide-details />
                       <v-select v-model="entry.rule.decision" :items="ruleDecisions" label="Decision" hide-details />
@@ -1858,6 +1874,11 @@ h3 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -.015em; }
 .path-row .v-input, .condition-row .v-input, .rule-heading .v-input { min-width: 0; }
 .path-add { gap: 9px; margin-top: 8px; }
 .rule-card { padding: 14px; margin-top: 12px; border-color: #e1e9e3 !important; }
+.revealed { animation: reveal-entry 1.8s ease-out; }
+@keyframes reveal-entry {
+  from { background-color: #dcefe0; }
+  to { background-color: transparent; }
+}
 .rule-heading { gap: 9px; align-items: center; }
 .rule-heading .v-switch { min-width: 98px; }
 .condition-row { gap: 8px; margin: 12px 0 2px; }

@@ -388,6 +388,12 @@ def _condition_matches(
         return actual.casefold() == expected.casefold()
     if condition.operator == "contains":
         return expected.casefold() in actual.casefold()
+    if condition.operator == "not_contains":
+        return expected.casefold() not in actual.casefold()
+    if condition.operator == "begins_with":
+        return actual.casefold().startswith(expected.casefold())
+    if condition.operator == "ends_with":
+        return actual.casefold().endswith(expected.casefold())
     if condition.operator == "regex":
         try:
             return re.search(expected, actual, flags=re.IGNORECASE) is not None

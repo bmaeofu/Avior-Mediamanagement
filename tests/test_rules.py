@@ -424,3 +424,96 @@ def test_an_episode_threshold_rule_compares_numbers() -> None:
 
     assert high.action == "include"
     assert low.action == "unresolved"
+
+
+def test_prefix_and_suffix_operators_ignore_case_and_do_not_need_escaping() -> None:
+    """A title family is a prefix, not a regex: "Lokalzeit*" without metacharacters."""
+    prefix = FilmRuleConfig(
+        id="kein-lokalzeit",
+        decision="exclude",
+        mode="any",
+        conditions=(RuleCondition(field="title", operator="begins_with", value="lokalzeit"),),
+    )
+
+    excluded = asyncio.run(classify_event(event("LOKALZEIT Bergisches Land"), [prefix]))
+    kept = asyncio.run(classify_event(event("Tatort: Der Fall"), [prefix]))
+
+    assert excluded.action == "exclude"
+    assert "kein-lokalzeit" in excluded.reason
+    assert kept.action == "unresolved"
+
+    suffix = FilmRuleConfig(
+        id="nachtprogramm",
+        decision="exclude",
+        mode="any",
+        conditions=(RuleCondition(field="title", operator="ends_with", value="Nachtprogramm"),),
+    )
+
+    assert asyncio.run(classify_event(event("Tatort: Nachtprogramm"), [suffix])).action == "exclude"
+    assert asyncio.run(classify_event(event("Nachtprogramm: Tatort"), [suffix])).action == "unresolved"
+
+
+def test_a_trailing_space_prefix_survives_the_round_trip_and_stops_at_the_word() -> None:
+    """`begins_with "Lokalzeit "` excludes the regional variants but not "Lokalzeitung".
+
+    YAML drops trailing spaces from an unquoted scalar, so the editor must quote
+    the value when it writes the file; otherwise the operator would silently
+    widen to a bare prefix.
+    """
+    import yaml
+
+    rule = FilmRuleConfig(
+        id="kein-lokalzeit",
+        decision="exclude",
+        mode="any",
+        conditions=(RuleCondition(field="title", operator="begins_with", value="Lokalzeit "),),
+    )
+
+    assert asyncio.run(classify_event(event("Lokalzeit Bergisches Land"), [rule])).action == "exclude"
+    assert asyncio.run(classify_event(event("Lokalzeit aus Dortmund"), [rule])).action == "exclude"
+    assert asyncio.run(classify_event(event("Lokalzeitung"), [rule])).action == "unresolved"
+
+    written = yaml.safe_dump(rule.model_dump(mode="json"), allow_unicode=True)
+    restored = yaml.safe_load(written)
+    assert restored["conditions"][0]["value"] == "Lokalzeit "
+    assert FilmRuleConfig.model_validate(restored).conditions[0].operator == "begins_with"
+
+
+def test_not_contains_matches_an_empty_field_but_not_an_absent_one() -> None:
+    """An empty text does not contain the term; a field that does not exist never matches."""
+    rule = FilmRuleConfig(
+        id="keine-wiederholung",
+        decision="include",
+        mode="all",
+        conditions=(
+            RuleCondition(field="subtitle", operator="contains", value="Spielfilm"),
+            RuleCondition(field="title", operator="not_contains", value="wiederholung"),
+        ),
+    )
+
+    included = asyncio.run(classify_event(event("Tatort", subtitle="Spielfilm Deutschland 2024"), [rule]))
+    repeated = asyncio.run(
+        classify_event(event("Tatort: Wiederholung", subtitle="Spielfilm Deutschland 2024"), [rule])
+    )
+
+    assert included.action == "include"
+    assert "keine-wiederholung" in included.reason
+    assert repeated.action == "unresolved"
+
+    # An empty description is a value, so "does not contain" holds there.
+    without_text = FilmRuleConfig(
+        id="ohne-spielfilm-text",
+        decision="include",
+        mode="all",
+        conditions=(RuleCondition(field="description", operator="not_contains", value="Spielfilm"),),
+    )
+    assert asyncio.run(classify_event(event("Tatort"), [without_text])).action == "include"
+
+    # episode_number is absent without a marker, and an absent field never matches.
+    absent_field = FilmRuleConfig(
+        id="ohne-folgennummer",
+        decision="include",
+        mode="all",
+        conditions=(RuleCondition(field="episode_number", operator="not_contains", value="1"),),
+    )
+    assert asyncio.run(classify_event(event("Tatort"), [absent_field])).action == "unresolved"

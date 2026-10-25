@@ -28,6 +28,14 @@ from pydantic import BaseModel
 _LOG_FORMAT = "%(asctime)s %(levelname)-8s %(name)s: %(message)s"
 _LOG_DATEFORMAT = "%Y-%m-%d %H:%M:%S"
 
+# The pattern assistant is used in bursts while a rule is edited, so the model
+# stays resident for that session instead of reloading on every click. Ollama
+# forwards keep_alive on its OpenAI-compatible endpoint; other providers ignore
+# the unknown field. The value is application-specific, not server-specific:
+# the scheduler must not pin the model between reconciliations.
+_SUGGEST_TEMPERATURE = 0.2
+_SUGGEST_KEEP_ALIVE = "15m"
+
 
 def configure_logging() -> None:
     """Give the container log a timestamp on every line.
@@ -1585,8 +1593,9 @@ def create_app(
                     # Temperature 0 made the 8B models repeat a token until
                     # Ollama aborted with "token repeat limit reached"; a small
                     # value keeps them on track, and the cap bounds the answer.
-                    "temperature": 0.2,
+                    "temperature": _SUGGEST_TEMPERATURE,
                     "max_tokens": 200,
+                    "keep_alive": _SUGGEST_KEEP_ALIVE,
                     "stream": False,
                 }
                 try:

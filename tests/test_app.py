@@ -2023,16 +2023,16 @@ def test_the_model_endpoints_come_from_the_environment(tmp_path: Path) -> None:
         config_path,
         {
             "OLLAMA_BASE_URL": "http://192.168.178.65:11434/v1",
-            "OLLAMA_MODEL": "qwen2.5:7b-instruct-q5_K_M",
+            "OLLAMA_MODEL": "qwen2.5-coder:3b",
             "OLLAMA_BASE_URL_FALLBACK": "http://192.168.178.75:11435/v1",
-            "OLLAMA_MODEL_FALLBACK": "qwen2.5:7b-instruct-q4_K_S",
+            "OLLAMA_MODEL_FALLBACK": "qwen2.5-coder:3b",
         },
     )
 
     assert cfg.llm.base_url == "http://192.168.178.65:11434/v1"
-    assert cfg.llm.model == "qwen2.5:7b-instruct-q5_K_M"
+    assert cfg.llm.model == "qwen2.5-coder:3b"
     assert cfg.llm.fallback_base_url == "http://192.168.178.75:11435/v1"
-    assert cfg.llm.fallback_model == "qwen2.5:7b-instruct-q4_K_S"
+    assert cfg.llm.fallback_model == "qwen2.5-coder:3b"
 
 
 def test_a_wrapped_pattern_is_unwrapped() -> None:
@@ -2044,3 +2044,73 @@ def test_a_wrapped_pattern_is_unwrapped() -> None:
     assert _pattern_candidates("`(?:doku|reportage)`") == ["(?:doku|reportage)"]
     assert _pattern_candidates("'doku|reportage'") == ["doku|reportage"]
     assert _pattern_candidates("regex: \\bdoku\\w*") == ["\\bdoku\\w*"]
+
+
+def test_the_pattern_assistant_sets_temperature_and_keep_alive_per_call(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """Both are application policy: they belong on the request, not the server."""
+    import json
+    import types
+
+    import dvbviewer_timer.app as app_module
+
+    config_path = tmp_path / "config.yaml"
+    write_config(config_path)
+    app = create_app(
+        config_path,
+        tmp_path / "state",
+        client=FakeDvbms(),
+        library_scanner=empty_library,
+        start_scheduler=False,
+        environment={
+            "OLLAMA_BASE_URL": "http://ollama.test/v1",
+            "OLLAMA_MODEL": "qwen2.5-coder:3b",
+        },
+    )
+
+    sent: list[dict] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        sent.append(json.loads(request.content))
+        return httpx.Response(
+            200,
+            json={"choices": [{"message": {"content": "\\b(wildes madagaskar|artenvielfalt)\\b"}}]},
+        )
+
+    class StubClient:
+        def __init__(self, *_args, **_kwargs) -> None:
+            self._client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+
+        async def __aenter__(self):
+            return self._client
+
+        async def __aexit__(self, *_exc) -> None:
+            await self._client.aclose()
+
+    # The endpoint owns its httpx client, so the stub replaces the module
+    # attribute instead of the transport of the app's own test client.
+    monkeypatch.setattr(app_module, "httpx", types.SimpleNamespace(AsyncClient=StubClient))
+
+    async def run():
+        async with app.router.lifespan_context(app):
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app), base_url="http://test"
+            ) as web:
+                return await web.post(
+                    "/api/rules/regex-suggest",
+                    json={
+                        "description": "documentaries about biodiversity",
+                        "examples": [
+                            {"text": "Wildes Madagaskar", "match": True},
+                            {"text": "Tatort: Der Fall", "match": False},
+                        ],
+                    },
+                )
+
+    response = asyncio.run(run())
+
+    assert response.status_code == 200, response.json()
+    assert response.json()["pattern"] == "\\b(wildes madagaskar|artenvielfalt)\\b"
+    assert sent[0]["temperature"] == 0.2
+    assert sent[0]["keep_alive"] == "15m"

@@ -252,7 +252,16 @@ class RuleCondition(StrictModel):
         "episode",
         "episode_number",
     ]
-    operator: Literal["equals", "contains", "regex", "at_least", "at_most"]
+    operator: Literal[
+        "equals",
+        "contains",
+        "not_contains",
+        "begins_with",
+        "ends_with",
+        "regex",
+        "at_least",
+        "at_most",
+    ]
     value: str
 
     @model_validator(mode="after")
