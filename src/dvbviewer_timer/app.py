@@ -1941,6 +1941,39 @@ def create_app(
         service.forget_timers()
         return {"candidates": len(redundant), "deleted": deleted, "failed": failed[:10]}
 
+    @app.post("/api/timers/delete-duplicates")
+    async def delete_duplicates():
+        """Remove managed timers that repeat an airing another managed timer covers.
+
+        DVBMS then holds two timers with the same channel, title and times. The
+        registry can only claim one, so the other blocks its slot without ever
+        being editable. One of them is redundant by definition.
+        """
+        try:
+            timers = await service.cached_timers()
+        except DvbmsError as exc:
+            raise HTTPException(status_code=502, detail=str(exc)) from exc
+        managed_ids = service.registry.managed_timer_ids_for(timers)
+        groups: dict[str, list] = {}
+        for timer in timers:
+            if timer.timer_id not in managed_ids or timer.recording:
+                continue
+            groups.setdefault(timer_signature(timer), []).append(timer)
+        deleted = 0
+        failed: list[str] = []
+        for entries in groups.values():
+            if len(entries) < 2:
+                continue
+            for timer in entries[1:]:
+                try:
+                    await service.client.delete_timer(timer.timer_id)
+                except Exception as exc:  # noqa: BLE001 - report, keep going
+                    failed.append(f"{timer.title}: {exc}")
+                    continue
+                deleted += 1
+        service.forget_timers()
+        return {"deleted": deleted, "failed": failed[:10]}
+
     @app.post("/api/timers/delete-external")
     async def delete_external(request: DeleteExternalRequest):
         """Remove foreign timers, after the operator confirmed the count.

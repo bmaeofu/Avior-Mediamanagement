@@ -167,6 +167,10 @@ export function deleteRedundantExternal(): Promise<{ candidates: number; deleted
   return request("/api/timers/delete-redundant-external", { method: "POST" });
 }
 
+export function deleteDuplicateTimers(): Promise<{ deleted: number; failed: string[] }> {
+  return request("/api/timers/delete-duplicates", { method: "POST" });
+}
+
 export function deleteExternalTimers(timerIds: string[]): Promise<{
   requested: number;
   deleted: number;

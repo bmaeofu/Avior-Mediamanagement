@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import {
+  deleteDuplicateTimers,
   deleteExternalTimers,
   excludeByName,
   excludeTimer,
@@ -443,6 +444,17 @@ async function onCheckRedundant() {
     confirmAction(`Check failed: ${errorMessage(error)}`, true);
   } finally {
     checkingRedundant.value = false;
+  }
+}
+
+async function onDeleteDuplicates() {
+  try {
+    const result = await deleteDuplicateTimers();
+    const failed = result.failed.length ? `, ${result.failed.length} failed` : "";
+    confirmAction(`${result.deleted} duplicate timer(s) removed${failed}.`);
+    void refreshAll();
+  } catch (error) {
+    confirmAction(`Cleanup failed: ${errorMessage(error)}`, true);
   }
 }
 
@@ -1643,6 +1655,7 @@ onBeforeUnmount(() => {
                   <v-btn value="caps">Caps · {{ timersAvailable ? timerGroups.length : "?" }}</v-btn>
                   <v-btn value="excluded">Excluded · {{ exclusions.length }}</v-btn>
                 </v-btn-toggle>
+                <v-btn size="small" variant="text" @click="onDeleteDuplicates">Remove duplicate timers</v-btn>
               </div>
 
               <v-alert v-if="!timersAvailable" type="warning" variant="tonal" density="compact" class="run-error">
