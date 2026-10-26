@@ -2271,3 +2271,48 @@ def test_a_timer_without_a_reason_is_deleted_even_when_its_id_went_stale(
     assert result["candidates"] == 1, result
     assert result["deleted"] == 1, result
     assert dvbms.timers == []
+
+
+def test_an_operator_include_outranks_a_rule_exclusion(tmp_path: Path) -> None:
+    """A general exclusion rule must not block a series the operator selected."""
+    config_path = tmp_path / "config.yaml"
+    write_config(
+        config_path,
+        film_rules=[
+            {
+                "id": "keine-kinder",
+                "decision": "exclude",
+                "mode": "any",
+                "conditions": [{"field": "title", "operator": "contains", "value": "Alles gelogen"}],
+            }
+        ],
+    )
+    dvbms = FakeDvbms()
+    app = create_app(
+        config_path,
+        tmp_path / "state",
+        client=dvbms,
+        library_scanner=empty_library,
+        start_scheduler=False,
+    )
+
+    async def run():
+        async with app.router.lifespan_context(app):
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app), base_url="http://test"
+            ) as web:
+                plain = await web.post("/api/reconcile")
+                await web.post(
+                    "/api/includes",
+                    json={"items": [{"key": "allesgelogen:2024", "label": "Alles gelogen"}]},
+                )
+                cycle = await web.post("/api/reconcile")
+                decisions = await web.get("/api/decisions")
+        return plain, cycle, decisions
+
+    plain, cycle, decisions = asyncio.run(run())
+
+    assert plain.json()["timers_added"] == 0, "the rule excludes it"
+    assert cycle.json()["timers_added"] == 1, "the operator include overrides the rule"
+    assert decisions.json()[0]["action"] == "include"
+    assert decisions.json()[0]["origin"] == "operator"
