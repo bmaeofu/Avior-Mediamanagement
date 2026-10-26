@@ -441,9 +441,6 @@ def _field_value(
         return event.channel_id
     if field == "start":
         return event.start.isoformat()
-    if field == "episode":
-        marker = episode_marker(event.title, episode_patterns)
-        return "true" if marker is not None else "false"
     if field == "episode_number":
         # The first number inside the marker: "(1042)" -> 1042, "(1/2)" -> 1.
         # A rule can then say "only from episode 1000 on".

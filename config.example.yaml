@@ -50,7 +50,8 @@ media:
 # These differ from movie_nfo_lib filename patterns on purpose: file names cannot
 # contain "/", so Avior-Go encodes "episode 2 of 4" as "(2_4)", while the EPG uses
 # "(2/4)" and also carries long-running daily-soap counters such as "(4402)".
-# Referenced from film rules with: field: "episode", operator: "equals", value: "true".
+# The service uses these patterns for the series/film split in the overview and
+# for the episode identity of a recording; film rules do not reference them.
 series:
   # Series and magazines that are never recorded, whatever a rule decides.
   # Listed here they survive a lost state directory; entries added through the
@@ -88,8 +89,7 @@ channels: []
 #
 # Example: all feature films, plus keyword-driven series and documentaries.
 # Keyword lists follow move_transcoded title_genre_rules, so a series only needs
-# a new keyword instead of a new rule. `episode` is the synthetic field produced
-# by series.episode_patterns.
+# a new keyword instead of a new rule.
 film_rules:
   # All feature and TV films (Media Server content code 16).
   - id: "spielfilm-genre"
@@ -127,7 +127,6 @@ film_rules:
     enabled: true
     conditions:
       - {field: "title", operator: "regex", value: 'SOKO \w+|Die Rosenheim-Cops|Notruf Hafenkante'}
-      - {field: "episode", operator: "equals", value: "false"}
 
   # Documentary series: content codes 112/128, episode name in the subtitle.
   - id: "doku-keywords"
@@ -138,7 +137,6 @@ film_rules:
       - field: "title"
         operator: "regex"
         value: 'terra x|quarks|planet e\.|scobel|leschs kosmos|wissen macht ah|alpha-centauri|total phänomenal|stadt land kunst|360° geo reportage|die nordstory|die nordreportage'
-      - {field: "episode", operator: "equals", value: "false"}
 
   # Excludes beat every include above.
   # Documentaries, culture and factual programming by DVB content code. A

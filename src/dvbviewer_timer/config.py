@@ -249,7 +249,6 @@ class RuleCondition(StrictModel):
         "content_code",
         "channel_id",
         "start",
-        "episode",
         "episode_number",
         "season",
     ]

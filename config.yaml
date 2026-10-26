@@ -151,7 +151,7 @@ film_rules:
         value: "16"
 
   # Series episodes carry an episode marker recognised by series.episode_patterns.
-  # The marker is per-series, so an "include when episode" rule must name the series.
+  # A title search names the series; episodes are matched by name, not by marker.
   # See the keyword-driven rules below; individual series rules are only needed when
   # a series must be split out of its keyword group.
 
@@ -198,9 +198,6 @@ film_rules:
       - field: "title"
         operator: "regex"
         value: 'die bergretter|der bergdoktor|doktor ballouz|die eifelpraxis|frühling|der winzerkönig|weissensee|diese drombuschs|die kanzlei|marie fängt feuer|kreuzfahrt ins glück|charité|das traumschiff|das traumhotel|bettys diagnose|praxis mit meerblick|in aller freundschaft|tierärztin dr\. mertens|dr\. nice|inga lindström|der tatortreiniger|grantchester|die heiland'
-      - field: "episode"
-        operator: "equals"
-        value: "true"
 
   # Public-broadcaster documentary series (Terra X, Quarks, planet e. …).
   # These carry content codes 112/128 and never an episode counter in the title;
@@ -214,9 +211,6 @@ film_rules:
       - field: "title"
         operator: "regex"
         value: 'terra x|quarks|planet e\.|scobel|leschs kosmos|wissen macht ah|alpha-centauri|total phänomenal|gut zu wissen|42 - die antwort|stadt land kunst|360° geo reportage|die nordstory|die nordreportage|die grossen rätsel|die grossen mythen|mysterien des altertums|ancient apocalypse|criminal planet|im visier|täterjagd|aufgedeckt|rätselhafte phänomene'
-      - field: "episode"
-        operator: "equals"
-        value: "false"
 
   # Children's and quiz programming that content code 16 does not separate.
   - id: "keine-kinder-und-quiz"

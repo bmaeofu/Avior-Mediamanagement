@@ -234,49 +234,6 @@ def test_episode_marker_ignores_non_episode_titles() -> None:
     assert episode_marker("Zurück in die Zukunft 2", patterns) is None
 
 
-def test_episode_condition_matches_only_when_pattern_hits() -> None:
-    rule = FilmRuleConfig(
-        id="serie",
-        decision="include",
-        mode="all",
-        conditions=(
-            RuleCondition(field="title", operator="contains", value="Morden im Norden"),
-            RuleCondition(field="episode", operator="equals", value="true"),
-        ),
-    )
-
-    async def run(title: str):
-        config = AppConfig.model_fields["series"].default
-        return await classify_event(
-            event(title), [rule], None, 0.0, config.episode_patterns
-        )
-
-    assert asyncio.run(run("Morden im Norden (74)")).action == "include"
-    assert asyncio.run(run("Morden im Norden")).action == "unresolved"
-
-
-def test_episode_condition_false_when_no_pattern_matches() -> None:
-    rule = FilmRuleConfig(
-        id="zdf-krimi",
-        decision="include",
-        mode="all",
-        conditions=(
-            RuleCondition(field="title", operator="contains", value="SOKO"),
-            RuleCondition(field="episode", operator="equals", value="false"),
-        ),
-    )
-
-    async def run(title: str):
-        config = AppConfig.model_fields["series"].default
-        return await classify_event(
-            event(title), [rule], None, 0.0, config.episode_patterns
-        )
-
-    # ZDF crime series air without an episode counter in the title.
-    assert asyncio.run(run("SOKO Stuttgart")).action == "include"
-    assert asyncio.run(run("SOKO Wismar (12)")).action == "unresolved"
-
-
 def test_generic_crime_rule_matches_genre_header_not_body_text() -> None:
     rules = [
         FilmRuleConfig(
