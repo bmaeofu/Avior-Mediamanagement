@@ -144,7 +144,7 @@ def _config_revision(path: Path) -> str:
 
 
 class DeleteExternalRequest(BaseModel):
-    expected: int
+    timer_ids: list[str]
 
 
 class RulesPreviewRequest(BaseModel):
@@ -1949,18 +1949,21 @@ def create_app(
         except DvbmsError as exc:
             raise HTTPException(status_code=502, detail=str(exc)) from exc
         managed_ids = service.registry.managed_timer_ids_for(timers)
-        external = [timer for timer in timers if timer.timer_id not in managed_ids]
-        if request.expected != len(external):
-            raise HTTPException(
-                status_code=409,
-                detail=(
-                    f"the list changed: {len(external)} external timers now, "
-                    f"{request.expected} expected. Reload and try again."
-                ),
-            )
+        by_id = {timer.timer_id: timer for timer in timers}
+        # Delete exactly what the operator saw. A count would race with the next
+        # cycle: every edit changes DVBMS ids, so the overview and the request
+        # rarely agree on a number.
         deleted = 0
+        missing = 0
         failed: list[str] = []
-        for timer in external:
+        for timer_id in request.timer_ids:
+            timer = by_id.get(timer_id)
+            if timer is None:
+                missing += 1
+                continue
+            if timer.timer_id in managed_ids:
+                failed.append(f"{timer.title}: managed by this service, refused")
+                continue
             if timer.recording:
                 failed.append(f"{timer.title}: currently recording")
                 continue
@@ -1971,7 +1974,12 @@ def create_app(
                 continue
             deleted += 1
         service.forget_timers()
-        return {"candidates": len(external), "deleted": deleted, "failed": failed[:10]}
+        return {
+            "requested": len(request.timer_ids),
+            "deleted": deleted,
+            "missing": missing,
+            "failed": failed[:10],
+        }
 
     @app.post("/api/timers/purge-unreported")
     async def purge_unreported():

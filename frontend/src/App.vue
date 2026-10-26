@@ -447,9 +447,10 @@ async function onDeleteAllExternal() {
   deleteExternalDialog.value = false;
   deletingExternal.value = true;
   try {
-    const result = await deleteExternalTimers(openExternalAll.value.length);
-    const failed = result.failed.length ? `, ${result.failed.length} failed` : "";
-    confirmAction(`${result.deleted} external timer(s) deleted${failed}.`);
+    const result = await deleteExternalTimers(openExternalAll.value.map((timer) => timer.timer_id));
+    const failed = result.failed.length ? `, ${result.failed.length} refused` : "";
+    const missing = result.missing ? `, ${result.missing} already gone` : "";
+    confirmAction(`${result.deleted} of ${result.requested} external timer(s) deleted${missing}${failed}.`);
     void refreshAll();
   } catch (error) {
     confirmAction(`Delete failed: ${errorMessage(error)}`, true);

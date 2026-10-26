@@ -2318,8 +2318,8 @@ def test_an_operator_include_outranks_a_rule_exclusion(tmp_path: Path) -> None:
     assert decisions.json()[0]["origin"] == "operator"
 
 
-def test_deleting_external_timers_requires_the_expected_count(tmp_path: Path) -> None:
-    """A list that changed between the overview and the click must not be deleted."""
+def test_external_timers_are_deleted_by_the_ids_the_overview_showed(tmp_path: Path) -> None:
+    """A count would race with the next cycle; the ids stay the same."""
     config_path = tmp_path / "config.yaml"
     write_config(config_path)
     dvbms = FakeDvbms()
@@ -2351,13 +2351,14 @@ def test_deleting_external_timers_requires_the_expected_count(tmp_path: Path) ->
             async with httpx.AsyncClient(
                 transport=httpx.ASGITransport(app=app), base_url="http://test"
             ) as web:
-                wrong = await web.post("/api/timers/delete-external", json={"expected": 7})
-                right = await web.post("/api/timers/delete-external", json={"expected": 1})
-        return wrong, right
+                gone = await web.post(
+                    "/api/timers/delete-external", json={"timer_ids": ["900", "nope"]}
+                )
+        return gone
 
-    wrong, right = asyncio.run(run())
+    result = asyncio.run(run())
 
-    assert wrong.status_code == 409
-    assert right.status_code == 200, right.json()
-    assert right.json()["deleted"] == 1
+    assert result.status_code == 200, result.json()
+    assert result.json()["deleted"] == 1
+    assert result.json()["missing"] == 1
     assert dvbms.timers == []
