@@ -336,6 +336,18 @@ async function onIncludeBroadcast(item: DecisionResult) {
   }
 }
 
+async function onExcludeBroadcast(item: DecisionResult) {
+  const title = item.event.title;
+  if (!title) return;
+  try {
+    const result = await excludeByName(title);
+    confirmAction(`"${result.label}" is excluded; the next scheduled cycle applies it.`);
+    void refreshAll();
+  } catch (error) {
+    confirmAction(`Exclude failed: ${errorMessage(error)}`, true);
+  }
+}
+
 async function onIncludeSelected() {
   includeError.value = "";
   includeNotice.value = "";
@@ -1517,6 +1529,14 @@ onBeforeUnmount(() => {
                           :disabled="!item.movie_key"
                           @click="onIncludeBroadcast(item)"
                         >Include</v-btn>
+                        <v-btn
+                          size="small"
+                          variant="text"
+                          color="error"
+                          prepend-icon="mdi-cancel"
+                          :disabled="!item.event.title"
+                          @click="onExcludeBroadcast(item)"
+                        >Exclude</v-btn>
                       </td>
                       <td>
                         <v-chip size="small" :color="actionColor(item.timer_action)" variant="tonal">{{ item.timer_action }}</v-chip>
