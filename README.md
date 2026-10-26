@@ -104,6 +104,37 @@ Operator decisions outrank the rules and are stored in the state database, so th
 
 The identity gate still runs first: an airing whose EPG Info line carries no release year, or whose `.txt` sidecar does not corroborate title, year and runtime, stays `unresolved` and produces no timer.
 
+### Replace saved-search timers with the rules
+
+`tools/external_timer_audit.py` captures the foreign timers, deletes them and
+audits what the rules record instead. Three commands, in this order:
+
+```sh
+python tools/external_timer_audit.py snapshot --out external.json
+python tools/external_timer_audit.py delete --from external.json --confirm
+# wait for a reconciliation, then
+python tools/external_timer_audit.py audit --from external.json --csv audit.csv
+```
+
+`snapshot` is read-only. It stores every external timer with the EPG event it
+belongs to and the decision the service made for it, so the file stays evaluable
+once the timers are gone; airings that are no longer in the EPG snapshot are
+marked as such.
+
+`delete` removes exactly the ids in the snapshot and writes what happened to
+`external.json.deleted.json`. It talks to DVBMS directly because the service
+never deletes foreign timers on its own, so it needs `DVBMS_USER` and
+`DVBMS_PASS`; the server URL comes from `/api/config`. Without `--confirm` it
+only prints the count.
+
+`audit` compares the snapshot with the state after a reconciliation. Per airing
+it shows whether a timer exists now (`add`/`keep`) or why not (`skip` for a
+library copy, `exclude` for a rule, `unresolved` for no rule). The summary groups
+by movie and reports three things: movies with uncovered airings, movies whose
+covered airings exceed the cap of two, and movies whose covered airings share a
+single day. Before the deletion every airing the saved searches covered counts as
+covered, which is what makes the difference visible.
+
 ## Local development and verification
 
 Python 3.12+, Node 24+, npm, and ffprobe are required for a native run. The pinned shared library is private; local installation requires GitHub credentials configured for its clone URL. Docker/Compose passes `GIT_TOKEN` only as a build argument scoped to the install step.
