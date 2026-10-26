@@ -167,6 +167,18 @@ export function deleteRedundantExternal(): Promise<{ candidates: number; deleted
   return request("/api/timers/delete-redundant-external", { method: "POST" });
 }
 
+export function deleteExternalTimers(expected: number): Promise<{
+  candidates: number;
+  deleted: number;
+  failed: string[];
+}> {
+  return request("/api/timers/delete-external", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ expected }),
+  });
+}
+
 export function excludeByName(label: string): Promise<{ key: string; label: string }> {
   return request("/api/exclusions/name", {
     method: "POST",

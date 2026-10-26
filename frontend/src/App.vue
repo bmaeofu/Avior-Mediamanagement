@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import {
+  deleteExternalTimers,
   excludeByName,
   excludeTimer,
   deleteRedundantExternal,
@@ -428,6 +429,8 @@ const checkingRedundant = ref(false);
 const deletingRedundant = ref(false);
 // A bulk delete of foreign timers cannot be undone from this service.
 const deleteRedundantDialog = ref(false);
+const deleteExternalDialog = ref(false);
+const deletingExternal = ref(false);
 
 async function onCheckRedundant() {
   checkingRedundant.value = true;
@@ -437,6 +440,21 @@ async function onCheckRedundant() {
     confirmAction(`Check failed: ${errorMessage(error)}`, true);
   } finally {
     checkingRedundant.value = false;
+  }
+}
+
+async function onDeleteAllExternal() {
+  deleteExternalDialog.value = false;
+  deletingExternal.value = true;
+  try {
+    const result = await deleteExternalTimers(openExternalAll.value.length);
+    const failed = result.failed.length ? `, ${result.failed.length} failed` : "";
+    confirmAction(`${result.deleted} external timer(s) deleted${failed}.`);
+    void refreshAll();
+  } catch (error) {
+    confirmAction(`Delete failed: ${errorMessage(error)}`, true);
+  } finally {
+    deletingExternal.value = false;
   }
 }
 
@@ -1635,6 +1653,14 @@ onBeforeUnmount(() => {
                     <h3>Redundant foreign timers</h3>
                   </div>
                   <v-btn size="small" variant="text" :loading="checkingRedundant" @click="onCheckRedundant">Check</v-btn>
+                  <v-btn
+                    size="small"
+                    variant="text"
+                    color="error"
+                    :loading="deletingExternal"
+                    :disabled="!openExternalAll.length"
+                    @click="deleteExternalDialog = true"
+                  >Delete all {{ openExternalAll.length }}</v-btn>
                 </div>
                 <p class="muted small-note">
                   A foreign timer is redundant when a managed timer already records the same
@@ -1881,6 +1907,22 @@ onBeforeUnmount(() => {
             <v-btn variant="text" @click="valueDialog = false">Cancel</v-btn>
             <v-spacer />
             <v-btn color="primary" @click="applyValues">Apply values</v-btn>
+          </v-card-actions>
+        </v-card>
+      </v-dialog>
+
+      <v-dialog v-model="deleteExternalDialog" max-width="540">
+        <v-card class="confirm-card">
+          <v-card-title>Delete all {{ openExternalAll.length }} external timers?</v-card-title>
+          <v-card-text>
+            These timers were not created by this service. They come from saved searches or from
+            another client, and DVBMS cannot recreate them. The next reconciliation schedules the
+            airings your rules want as managed timers again.
+          </v-card-text>
+          <v-card-actions>
+            <v-spacer />
+            <v-btn variant="text" @click="deleteExternalDialog = false">Cancel</v-btn>
+            <v-btn color="error" :loading="deletingExternal" @click="onDeleteAllExternal">Delete timers</v-btn>
           </v-card-actions>
         </v-card>
       </v-dialog>

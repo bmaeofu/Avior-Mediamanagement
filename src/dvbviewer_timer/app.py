@@ -143,6 +143,10 @@ def _config_revision(path: Path) -> str:
     return f"{stat.st_mtime_ns}-{stat.st_size}"
 
 
+class DeleteExternalRequest(BaseModel):
+    expected: int
+
+
 class RulesPreviewRequest(BaseModel):
     rules: list[dict]
 
@@ -1929,6 +1933,45 @@ def create_app(
             deleted += 1
         service.forget_timers()
         return {"candidates": len(redundant), "deleted": deleted, "failed": failed[:10]}
+
+    @app.post("/api/timers/delete-external")
+    async def delete_external(request: DeleteExternalRequest):
+        """Remove foreign timers, after the operator confirmed the count.
+
+        The service never deletes a timer it did not create, because a manual
+        timer is the operator's decision. This endpoint exists for the one case
+        where the operator knows better: the leftovers of an old saved search.
+        The expected count guards against a list that changed between the
+        overview and the click.
+        """
+        try:
+            timers = await service.cached_timers()
+        except DvbmsError as exc:
+            raise HTTPException(status_code=502, detail=str(exc)) from exc
+        managed_ids = service.registry.managed_timer_ids_for(timers)
+        external = [timer for timer in timers if timer.timer_id not in managed_ids]
+        if request.expected != len(external):
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    f"the list changed: {len(external)} external timers now, "
+                    f"{request.expected} expected. Reload and try again."
+                ),
+            )
+        deleted = 0
+        failed: list[str] = []
+        for timer in external:
+            if timer.recording:
+                failed.append(f"{timer.title}: currently recording")
+                continue
+            try:
+                await service.client.delete_timer(timer.timer_id)
+            except Exception as exc:  # noqa: BLE001 - report, keep going
+                failed.append(f"{timer.title}: {exc}")
+                continue
+            deleted += 1
+        service.forget_timers()
+        return {"candidates": len(external), "deleted": deleted, "failed": failed[:10]}
 
     @app.post("/api/timers/purge-unreported")
     async def purge_unreported():

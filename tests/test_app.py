@@ -2316,3 +2316,48 @@ def test_an_operator_include_outranks_a_rule_exclusion(tmp_path: Path) -> None:
     assert cycle.json()["timers_added"] == 1, "the operator include overrides the rule"
     assert decisions.json()[0]["action"] == "include"
     assert decisions.json()[0]["origin"] == "operator"
+
+
+def test_deleting_external_timers_requires_the_expected_count(tmp_path: Path) -> None:
+    """A list that changed between the overview and the click must not be deleted."""
+    config_path = tmp_path / "config.yaml"
+    write_config(config_path)
+    dvbms = FakeDvbms()
+    app = create_app(
+        config_path,
+        tmp_path / "state",
+        client=dvbms,
+        library_scanner=empty_library,
+        start_scheduler=False,
+    )
+    start = datetime.now().replace(second=0, microsecond=0) + timedelta(days=2)
+    dvbms.timers = [
+        TimerRecord(
+            timer_id="900",
+            guid="{foreign}",
+            channel_id="channel-1",
+            event_id=None,
+            pdc=None,
+            start=start,
+            stop=start + timedelta(minutes=45),
+            title="Fremder Timer",
+            source="Search:alt",
+            recording=False,
+        )
+    ]
+
+    async def run():
+        async with app.router.lifespan_context(app):
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app), base_url="http://test"
+            ) as web:
+                wrong = await web.post("/api/timers/delete-external", json={"expected": 7})
+                right = await web.post("/api/timers/delete-external", json={"expected": 1})
+        return wrong, right
+
+    wrong, right = asyncio.run(run())
+
+    assert wrong.status_code == 409
+    assert right.status_code == 200, right.json()
+    assert right.json()["deleted"] == 1
+    assert dvbms.timers == []
