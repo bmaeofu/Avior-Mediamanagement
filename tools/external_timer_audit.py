@@ -203,7 +203,13 @@ def audit(args: argparse.Namespace) -> int:
             status = "covered" if action in {"add", "keep"} else f"not covered ({action})"
         rows.append(
             {
-                "movie_key": saved.get("movie_key") or "",
+                # The planner's identity for the airing, not the one the saved
+                # search happened to have: the cap is applied per this key, and a
+                # series episode owns its own.
+                "movie_key": (current or {}).get("movie_key") or saved.get("movie_key") or "",
+                # The cap counts one recording, and Avior-Go's file name carries
+                # the episode title, so two airings of the same episode share it.
+                "group": (current or {}).get("file_name") or saved.get("file_name") or "",
                 "title": saved["title"],
                 "subtitle": saved["event"].get("subtitle") or "",
                 "start": saved["start"],
@@ -221,7 +227,7 @@ def audit(args: argparse.Namespace) -> int:
         lambda: {"saved": 0, "covered": 0, "days": set(), "missing": []}
     )
     for row in rows:
-        bucket = per_movie[row["movie_key"] or row["title"]]
+        bucket = per_movie[row["group"] or row["movie_key"] or row["title"]]
         bucket["saved"] += 1
         if row["covered"] == "yes":
             bucket["covered"] += 1
@@ -234,7 +240,7 @@ def audit(args: argparse.Namespace) -> int:
     print(f"snapshot from {data['captured_at']}: {len(rows)} airings")
     print(f"covered by the current rules: {sum(1 for row in rows if row['covered'] == 'yes')}")
     print()
-    print(f"{'movie':<44} {'saved':>5} {'covered':>7} {'days':>5}  missing")
+    print(f"{'recording':<44} {'saved':>5} {'covered':>7} {'days':>5}  missing")
     gaps = 0
     for key, bucket in sorted(per_movie.items(), key=lambda item: -len(item[1]["missing"])):
         if not bucket["missing"]:
