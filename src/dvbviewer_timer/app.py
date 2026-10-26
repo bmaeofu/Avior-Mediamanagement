@@ -72,6 +72,7 @@ from .planner import DesiredTimerSet, _existing_copies_status, plan_movie_timers
 from .reconcile import (
     ReconcileReport,
     _delete_owned_timer,
+    _timer_for_owner,
     commit_intents,
     reconcile_timers,
 )
@@ -881,8 +882,6 @@ class TimerApplication:
             timers = await self.client.get_timers()
             managed_ids = self.registry.managed_timer_ids_for(timers)
             payloads = self.registry.load_operation_payloads()
-            by_guid = {timer.guid: timer for timer in timers if timer.guid}
-            by_timer_id = {timer.timer_id: timer for timer in timers}
             deleted = 0
             failed = 0
             candidates = 0
@@ -890,7 +889,10 @@ class TimerApplication:
                 payload = payloads.get(owner.event_key) or {}
                 if payload.get("reason"):
                     continue
-                live = by_guid.get(owner.timer_guid or "") or by_timer_id.get(owner.timer_id or "")
+                # The same lookup the delete itself uses: a row whose stored id
+                # went stale still finds its timer through the signature, which
+                # is how the overview counts it as managed in the first place.
+                live = _timer_for_owner(owner, timers)
                 if live is None or live.timer_id not in managed_ids:
                     continue
                 if live.recording:
@@ -1480,13 +1482,12 @@ def create_app(
         }
         # Map a live timer back to the registry entry that owns it, so the
         # overview can explain timers the current cycle did not touch.
-        by_guid = {timer.guid: timer for timer in timers if timer.guid}
-        by_timer_id = {timer.timer_id: timer for timer in timers}
         event_key_by_timer: dict[str, str] = {}
         for owner in owners:
-            matched = by_guid.get(owner.timer_guid or "") or by_timer_id.get(
-                owner.timer_id or ""
-            )
+            # Same lookup as the purge and the delete path: a stored id that
+            # DVBMS reissued still resolves through the signature, or the timer
+            # would show up as "no reason recorded" for the rest of its life.
+            matched = _timer_for_owner(owner, timers)
             if matched is not None:
                 event_key_by_timer[matched.timer_id] = owner.event_key
 

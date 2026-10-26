@@ -2221,3 +2221,53 @@ def test_a_title_without_a_marker_counts_as_a_series_when_it_repeats(tmp_path: P
     # Two airings on the same day are one day, not two.
     same_day = [("SOKO Wismar", start), ("SOKO Wismar", start + timedelta(hours=3))]
     assert _recurring_titles(same_day) == set()
+
+
+def test_a_timer_without_a_reason_is_deleted_even_when_its_id_went_stale(
+    tmp_path: Path,
+) -> None:
+    """The banner counts what the overview calls managed; the purge must find it too."""
+    import json
+    import sqlite3
+
+    config_path = tmp_path / "config.yaml"
+    write_config(config_path)
+    dvbms = FakeDvbms()
+    app = create_app(
+        config_path,
+        tmp_path / "state",
+        client=dvbms,
+        library_scanner=empty_library,
+        start_scheduler=False,
+    )
+    service = app.state.timer_service
+
+    async def run():
+        async with app.router.lifespan_context(app):
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app), base_url="http://test"
+            ) as web:
+                await web.post("/api/reconcile")
+            # Simulate the old state: no reason in the journal, and an id that
+            # DVBMS reissued, so only the signature still identifies the timer.
+            database = sqlite3.connect(tmp_path / "state" / "timer-registry.sqlite")
+            with database:
+                for (event_key,) in database.execute("SELECT event_key FROM timer_payloads"):
+                    row = database.execute(
+                        "SELECT payload_json FROM timer_payloads WHERE event_key = ?", (event_key,)
+                    ).fetchone()
+                    payload = json.loads(row[0])
+                    payload.pop("reason", None)
+                    database.execute(
+                        "UPDATE timer_payloads SET payload_json = ? WHERE event_key = ?",
+                        (json.dumps(payload), event_key),
+                    )
+                database.execute("UPDATE managed_timers SET timer_id = 'stale', timer_guid = '{stale}'")
+            database.close()
+            return await service.purge_timers_without_reason()
+
+    result = asyncio.run(run())
+
+    assert result["candidates"] == 1, result
+    assert result["deleted"] == 1, result
+    assert dvbms.timers == []
