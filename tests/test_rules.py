@@ -524,3 +524,36 @@ def test_the_season_field_reads_the_standardised_marker() -> None:
 
     assert included.action == "include"
     assert earlier.action == "unresolved"
+
+
+def test_a_contains_value_accepts_one_term_per_line() -> None:
+    """A keyword list needs one condition, not one per keyword."""
+    rule = FilmRuleConfig(
+        id="film-words",
+        decision="include",
+        mode="any",
+        conditions=(
+            RuleCondition(
+                field="description",
+                operator="contains",
+                value="Spielfilm\nFernsehfilm\n\n  Animationsfilm  ",
+            ),
+        ),
+    )
+
+    assert asyncio.run(classify_event(event("A", description="Spielfilm Deutschland 2024"), [rule])).action == "include"
+    assert asyncio.run(classify_event(event("B", description="Ein Fernsehfilm aus Wien"), [rule])).action == "include"
+    assert asyncio.run(classify_event(event("C", description="Animationsfilm für Kinder"), [rule])).action == "include"
+    assert asyncio.run(classify_event(event("D", description="Ein Krimi"), [rule])).action == "unresolved"
+
+    excluded = FilmRuleConfig(
+        id="kein-filmwort",
+        decision="include",
+        mode="all",
+        conditions=(
+            RuleCondition(field="title", operator="contains", value="Tatort"),
+            RuleCondition(field="description", operator="not_contains", value="Spielfilm\nFernsehfilm"),
+        ),
+    )
+    assert asyncio.run(classify_event(event("Tatort", description="Ein Krimi"), [excluded])).action == "include"
+    assert asyncio.run(classify_event(event("Tatort", description="Ein Spielfilm"), [excluded])).action == "unresolved"

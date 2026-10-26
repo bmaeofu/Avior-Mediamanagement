@@ -404,10 +404,12 @@ def _condition_matches(
         return False
     if condition.operator == "equals":
         return actual.casefold() == expected.casefold()
-    if condition.operator == "contains":
-        return expected.casefold() in actual.casefold()
-    if condition.operator == "not_contains":
-        return expected.casefold() not in actual.casefold()
+    if condition.operator in {"contains", "not_contains"}:
+        # One term per line, so a keyword list needs one condition instead of
+        # one per keyword. A single-line value behaves as before.
+        terms = [term.strip().casefold() for term in expected.splitlines() if term.strip()]
+        present = any(term in actual.casefold() for term in terms)
+        return present if condition.operator == "contains" else not present
     if condition.operator == "begins_with":
         return actual.casefold().startswith(expected.casefold())
     if condition.operator == "ends_with":

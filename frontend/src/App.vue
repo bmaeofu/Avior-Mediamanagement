@@ -624,6 +624,10 @@ function contentCodeHint(value: unknown): string {
     : `${text} = ${hex} · reserved category`;
 }
 const conditionOperators = ["equals", "contains", "not_contains", "begins_with", "ends_with", "regex", "at_least", "at_most"];
+// contains and not_contains take a list, one term per line.
+function isTermList(operator: string): boolean {
+  return operator === "contains" || operator === "not_contains";
+}
 const ruleDecisions = ["include", "exclude"];
 const ruleModes = ["any", "all"];
 const timerFormats = [0, 1, 2];
@@ -1315,12 +1319,18 @@ onBeforeUnmount(() => {
                         label="EPG field"
                       />
                       <v-select v-model="condition.operator" :items="conditionOperators" label="Operator" hide-details />
-                      <v-text-field
+                      <v-textarea
                         v-model="condition.value"
                         label="Value"
-                        :hint="condition.field === 'content_code' ? contentCodeHint(condition.value) : ''"
-                        :persistent-hint="condition.field === 'content_code'"
-                        :hide-details="condition.field !== 'content_code'"
+                        rows="1"
+                        auto-grow
+                        :hint="condition.field === 'content_code'
+                          ? contentCodeHint(condition.value)
+                          : isTermList(condition.operator)
+                            ? 'one term per line; a match on any line counts'
+                            : ''"
+                        :persistent-hint="condition.field === 'content_code' || isTermList(condition.operator)"
+                        :hide-details="condition.field !== 'content_code' && !isTermList(condition.operator)"
                       />
                       <v-btn
                         v-if="condition.operator === 'regex' && regexAlternatives(String(condition.value ?? ''))"
