@@ -1487,7 +1487,6 @@ def create_app(
         # Map a live timer back to the registry entry that owns it, so the
         # overview can explain timers the current cycle did not touch.
         event_key_by_timer: dict[str, str] = {}
-        ambiguous_ids: set[str] = set()
         for owner in owners:
             # Same lookup as the purge and the delete path: a stored id that
             # DVBMS reissued still resolves through the signature, or the timer
@@ -1495,15 +1494,6 @@ def create_app(
             matched = _timer_for_owner(owner, timers)
             if matched is not None:
                 event_key_by_timer[matched.timer_id] = owner.event_key
-            elif owner.timer_signature:
-                # Two owners share a signature, so neither can be claimed. The
-                # overview must not report them as missing a reason: the purge
-                # cannot act on them either.
-                ambiguous_ids.update(
-                    timer.timer_id
-                    for timer in timers
-                    if timer_signature(timer) == owner.timer_signature
-                )
 
         patterns = service.config.series.episode_patterns
         name_excludes, subtitle_excludes = service.filename_exclusions()
@@ -1605,9 +1595,10 @@ def create_app(
             value["reason_recorded"] = bool(payload.get("reason"))
             # A timer whose owner cannot be claimed has no comparable journal
             # entry; counting it as "no reason" would offer a button that skips it.
+            # No claimable owner means no comparable journal entry. Counting such
+            # a timer as "no reason" would offer a button that skips it.
             value["ownership"] = (
-                "ambiguous" if timer.timer_id in ambiguous_ids and timer.timer_id not in event_key_by_timer
-                else "matched"
+                "matched" if timer.timer_id in event_key_by_timer else "unmatched"
             )
             return value
 

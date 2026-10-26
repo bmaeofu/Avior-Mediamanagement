@@ -422,7 +422,7 @@ const timersAvailable = computed(() => !apiErrors.value.timers);
 const unreportedCount = computed(
   () =>
     timers.value.managed.filter(
-      (timer) => !timer.reason_recorded && timer.ownership !== "ambiguous",
+      (timer) => !timer.reason_recorded && timer.ownership === "matched",
     ).length,
 );
 const confirmPurge = ref(false);

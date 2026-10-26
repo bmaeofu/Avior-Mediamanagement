@@ -81,9 +81,9 @@ export interface TimerRecord {
   epg_source: "journal" | "derived" | "timer";
   reason: string;
   reason_recorded: boolean;
-  // "ambiguous" when two registry entries share the timer signature, so the
-  // overview cannot claim one of them.
-  ownership: "matched" | "ambiguous";
+  // "unmatched" when no registry entry can claim the timer, so its journal
+  // entry - and with it the reason - is out of reach.
+  ownership: "matched" | "unmatched";
   is_series: boolean;
 }
 
