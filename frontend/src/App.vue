@@ -841,9 +841,10 @@ async function onPurgeUnreported() {
     const result = await purgeUnreportedTimers();
     confirmPurge.value = false;
     const failed = result.failed ? `, ${result.failed} could not be removed` : "";
+    // Reporting both numbers makes a stale overview visible instead of silent.
     confirmAction(
-      `${result.deleted} timer(s) without a reason deleted${failed}. The next scheduled cycle recreates the airings that are still wanted.`,
-      result.failed > 0,
+      `${result.deleted} of ${result.candidates} timer(s) deleted${failed}. The next scheduled cycle recreates the airings that are still wanted.`,
+      result.failed > 0 || result.deleted < result.candidates,
     );
     void refreshAll();
   } catch (error) {
@@ -1695,9 +1696,9 @@ onBeforeUnmount(() => {
               <v-alert v-if="unreportedCount" type="warning" variant="tonal" density="compact" class="run-error">
                 <div class="run-error-title">{{ unreportedCount }} managed timer(s) carry no recorded reason</div>
                 <div class="muted small-note">
-                  They were created before the reason was stored with the timer, and the journal that held it has since been trimmed, so the reason cannot be recovered.
-                  Deleting them lets the next cycle recreate every airing that is still wanted, this time with its reason.
-                  Timers created since the change carry one.
+                  The journal entry for these timers could not be matched: DVBMS reissued their ids, so the stored reason is
+                  not found. Deleting and recreating them restores it. The count uses the same lookup as the deletion, so
+                  both always agree.
                 </div>
                 <v-btn size="small" variant="text" class="purge-button" @click="confirmPurge = true">Delete and recreate</v-btn>
               </v-alert>
