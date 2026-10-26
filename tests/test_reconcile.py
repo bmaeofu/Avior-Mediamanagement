@@ -416,3 +416,54 @@ def test_obsolete_timers_are_deleted_with_two_list_reads(tmp_path) -> None:
     # One read in reconcile_timers' open phase plus the two of the batch.
     assert client.get_calls - before <= 3
     assert registry.load_managed_timers() == []
+
+
+def test_the_closest_airing_wins_when_a_title_runs_back_to_back() -> None:
+    """Three episodes of one title on one day: the add must not confirm the wrong one.
+
+    Documentary channels air the same series in a block, so a three-hour window
+    matched the neighbour. The confirmation then registered that timer and left
+    the newly created one unowned, where it looked like a foreign timer.
+    """
+    from dvbviewer_timer.reconcile import _TimerIndex, _timer_for_operation
+
+    channel = "channel-1"
+    title = "Murderous History - Rätsel"
+    start = datetime(2026, 10, 26, 12, 45)
+
+    def timer(timer_id: str, minutes: int) -> TimerRecord:
+        begin = start + timedelta(minutes=minutes)
+        return TimerRecord(
+            timer_id=timer_id,
+            guid=f"{{guid-{timer_id}}}",
+            channel_id=channel,
+            event_id=None,
+            pdc=None,
+            start=begin,
+            stop=begin + timedelta(minutes=45),
+            title=title,
+            source=None,
+            recording=False,
+        )
+
+    timers = [timer("399249", 0), timer("399250", 45), timer("399251", 90)]
+    wanted = EpgEvent(
+        channel_id=channel,
+        epg_id="epg-1",
+        event_id="10552",
+        pdc=None,
+        start=start + timedelta(minutes=92),
+        stop=start + timedelta(minutes=137),
+        title=title,
+        subtitle="",
+        description="",
+        content_code=16,
+        technical_tags=(),
+    )
+
+    assert _TimerIndex(timers).find(wanted).timer_id == "399251"
+
+    operation = TimerOperation("op-1", "channel-1|10552|", "murderoushistory", "add", "{}")
+    payload = {"channel_id": channel, "title": title, "start": wanted.start.isoformat()}
+
+    assert _timer_for_operation(operation, payload, timers).timer_id == "399251"

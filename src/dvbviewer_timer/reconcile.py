@@ -557,7 +557,9 @@ class _TimerIndex:
         self._timers = timers
         self._by_event_id: dict[str, TimerRecord] = {}
         self._by_pdc: dict[str, TimerRecord] = {}
-        self._by_title: dict[tuple[str, object, str], list[TimerRecord]] = {}
+        # Keyed by channel and day, not by title: find() accepts a prefix, and a
+        # title in the key made the lookup miss every entry.
+        self._by_title: dict[tuple[str, object], list[TimerRecord]] = {}
         self._by_guid: dict[str, list[TimerRecord]] = {}
         self._by_id: dict[str, list[TimerRecord]] = {}
         self._by_signature: dict[str, list[TimerRecord]] = {}
@@ -566,10 +568,7 @@ class _TimerIndex:
                 self._by_event_id.setdefault(timer.event_id, timer)
             if timer.pdc:
                 self._by_pdc.setdefault(timer.pdc, timer)
-            title = normalize_title(timer.title)
-            if title:
-                key = (timer.channel_id, timer.start.date(), title)
-                self._by_title.setdefault(key, []).append(timer)
+            self._by_title.setdefault((timer.channel_id, timer.start.date()), []).append(timer)
             if timer.guid:
                 self._by_guid.setdefault(timer.guid, []).append(timer)
             if timer.timer_id:
@@ -614,12 +613,20 @@ class _TimerIndex:
         wanted = normalize_title(event.title)
         if not wanted:
             return None
+        # The same title airs back to back on documentary channels, so the
+        # window alone cannot decide: take the closest start. Returning the
+        # first timer inside three hours made the confirmation of a new add
+        # register the neighbouring episode's timer.
+        best: TimerRecord | None = None
+        best_distance = 3 * 60 * 60
         for timer in self._by_title.get((event.channel_id, event.start.date()), ()):
             actual = normalize_title(timer.title)
-            if actual == wanted or actual.startswith(wanted):
-                if abs((timer.start - event.start).total_seconds()) <= 3 * 60 * 60:
-                    return timer
-        return None
+            if not (actual == wanted or actual.startswith(wanted)):
+                continue
+            distance = abs((timer.start - event.start).total_seconds())
+            if distance <= best_distance:
+                best, best_distance = timer, distance
+        return best
 
 
 def _timer_for_event(event: EpgEvent, timers: Sequence[TimerRecord]) -> TimerRecord | None:
@@ -665,15 +672,16 @@ def _timer_for_operation(
             and abs((timer.start - start).total_seconds()) <= 3 * 60 * 60
         )
         if identity_match or signature_match:
-            matches.append(timer)
+            matches.append((timer, abs((timer.start - start).total_seconds()) if start else 0.0))
     if exclude_baseline:
         baseline = {
             (str(item.get("timer_id") or ""), str(item.get("timer_guid") or ""))
             for item in payload.get("preexisting_timer_refs", [])
             if isinstance(item, dict)
         }
-        matches = [timer for timer in matches if (timer.timer_id, timer.guid or "") not in baseline]
-    return matches[0] if matches else None
+        matches = [entry for entry in matches if (entry[0].timer_id, entry[0].guid or "") not in baseline]
+    # Same title, same day, several airings: the closest start is this one.
+    return min(matches, key=lambda entry: entry[1])[0] if matches else None
 
 
 def _same_event(event: EpgEvent, timer: TimerRecord) -> bool:
