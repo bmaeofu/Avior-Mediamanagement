@@ -15,6 +15,9 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 COPY pyproject.toml ./
 COPY src/ ./src/
+# Operational tooling: snapshot, delete and audit the foreign DVBMS timers. It
+# runs inside the container so the DVBMS credentials never leave the environment.
+COPY tools/ ./tools/
 COPY --from=frontend-build /web/src/dvbviewer_timer/static/ ./src/dvbviewer_timer/static/
 ARG GIT_TOKEN
 RUN set -eu; \

@@ -127,6 +127,16 @@ never deletes foreign timers on its own, so it needs `DVBMS_USER` and
 `DVBMS_PASS`; the server URL comes from `/api/config`. Without `--confirm` it
 only prints the count.
 
+The tool ships in the image (`/app/tools`), so the deletion runs inside the
+container and uses the credentials the stack already provides — they never have
+to be typed into a shell:
+
+```sh
+docker exec dvbviewer-timer python tools/external_timer_audit.py \
+    --service http://127.0.0.1:8080 \
+    delete --from /state/external-timers.json --confirm
+```
+
 `audit` compares the snapshot with the state after a reconciliation. Per airing
 it shows whether a timer exists now (`add`/`keep`) or why not (`skip` for a
 library copy, `exclude` for a rule, `unresolved` for no rule). The summary groups
