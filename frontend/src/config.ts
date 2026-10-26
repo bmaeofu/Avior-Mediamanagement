@@ -85,7 +85,9 @@ export function sanitizePublicConfig(config: AppConfig): AppConfig {
 
 export function dumpConfig(config: AppConfig): string {
   return yaml.dump(sanitizePublicConfig(config), {
-    lineWidth: 120,
+    // No wrapping: a keyword list stays one line, so a separator is visible
+    // instead of the fold looking like one term per line.
+    lineWidth: -1,
     noRefs: true,
     sortKeys: false,
   });

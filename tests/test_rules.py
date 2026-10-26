@@ -526,7 +526,7 @@ def test_the_season_field_reads_the_standardised_marker() -> None:
     assert earlier.action == "unresolved"
 
 
-def test_a_contains_value_accepts_one_term_per_line() -> None:
+def test_a_contains_value_accepts_several_terms() -> None:
     """A keyword list needs one condition, not one per keyword."""
     rule = FilmRuleConfig(
         id="film-words",
@@ -536,7 +536,7 @@ def test_a_contains_value_accepts_one_term_per_line() -> None:
             RuleCondition(
                 field="description",
                 operator="contains",
-                value="Spielfilm\nFernsehfilm\n\n  Animationsfilm  ",
+                value="Spielfilm|Fernsehfilm|  Animationsfilm  ",
             ),
         ),
     )
@@ -552,7 +552,7 @@ def test_a_contains_value_accepts_one_term_per_line() -> None:
         mode="all",
         conditions=(
             RuleCondition(field="title", operator="contains", value="Tatort"),
-            RuleCondition(field="description", operator="not_contains", value="Spielfilm\nFernsehfilm"),
+            RuleCondition(field="description", operator="not_contains", value="Spielfilm|Fernsehfilm"),
         ),
     )
     assert asyncio.run(classify_event(event("Tatort", description="Ein Krimi"), [excluded])).action == "include"

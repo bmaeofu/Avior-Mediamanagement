@@ -405,9 +405,14 @@ def _condition_matches(
     if condition.operator == "equals":
         return actual.casefold() == expected.casefold()
     if condition.operator in {"contains", "not_contains"}:
-        # One term per line, so a keyword list needs one condition instead of
-        # one per keyword. A single-line value behaves as before.
-        terms = [term.strip().casefold() for term in expected.splitlines() if term.strip()]
+        # Several terms separated by "|", so a keyword list needs one condition
+        # instead of one per keyword. Lines are accepted as well, so a value
+        # written before the separator existed keeps working.
+        terms = [
+            term.strip().casefold()
+            for term in re.split(r"[|\n]", expected)
+            if term.strip()
+        ]
         present = any(term in actual.casefold() for term in terms)
         return present if condition.operator == "contains" else not present
     if condition.operator == "begins_with":

@@ -1327,7 +1327,7 @@ onBeforeUnmount(() => {
                         :hint="condition.field === 'content_code'
                           ? contentCodeHint(condition.value)
                           : isTermList(condition.operator)
-                            ? 'one term per line; a match on any line counts'
+                            ? 'separate terms with |; a match on any term counts'
                             : ''"
                         :persistent-hint="condition.field === 'content_code' || isTermList(condition.operator)"
                         :hide-details="condition.field !== 'content_code' && !isTermList(condition.operator)"
