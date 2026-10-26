@@ -2203,3 +2203,21 @@ def test_a_moved_programme_shows_the_current_epg_slot_not_the_journal(
 
     assert before["epg_start"] == before["start"]
     assert after["epg_start"] == moved.start.isoformat()
+
+
+def test_a_title_without_a_marker_counts_as_a_series_when_it_repeats(tmp_path: Path) -> None:
+    """SOKO Wismar carries no episode marker; three days make it a series."""
+    from dvbviewer_timer.app import _recurring_titles
+
+    start = datetime(2026, 11, 1, 20, 15)
+    entries = [("SOKO Wismar", start + timedelta(days=day)) for day in range(3)]
+    entries += [("Ein Film", start), ("Ein Film", start + timedelta(days=1))]
+
+    recurring = _recurring_titles(entries)
+
+    assert "sokowismar" in recurring
+    assert "einfilm" not in recurring
+
+    # Two airings on the same day are one day, not two.
+    same_day = [("SOKO Wismar", start), ("SOKO Wismar", start + timedelta(hours=3))]
+    assert _recurring_titles(same_day) == set()

@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
-from typing import Callable, Mapping, Sequence
+from typing import Callable, Iterable, Mapping, Sequence
 
 import httpx
 import yaml
@@ -25,6 +25,11 @@ from fastapi.encoders import jsonable_encoder
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
+
+# Distinct days a title has to appear on before the overview treats it as a
+# series rather than a film. Measured against the live EPG: two days also catch
+# one-off films that simply air twice, three separate the magazines cleanly.
+_SERIES_RECURRENCE_DAYS = 3
 
 _LOG_FORMAT = "%(asctime)s %(levelname)-8s %(name)s: %(message)s"
 _LOG_DATEFORMAT = "%Y-%m-%d %H:%M:%S"
@@ -1292,6 +1297,18 @@ def _same_programme(left: str, right: str) -> bool:
     return len(shorter) >= 8 and longer.startswith(shorter)
 
 
+def _recurring_titles(entries: Iterable[tuple[str, datetime]]) -> set[str]:
+    """Normalised titles that appear on enough distinct days to be a series."""
+    days: dict[str, set[object]] = {}
+    for title, start in entries:
+        key = normalize_title(title)
+        if key:
+            days.setdefault(key, set()).add(start.date())
+    return {
+        key for key, seen in days.items() if len(seen) >= _SERIES_RECURRENCE_DAYS
+    }
+
+
 def _generated_file_name_from_parts(
     title: str,
     subtitle: str,
@@ -1425,6 +1442,12 @@ def create_app(
     @app.get("/api/decisions")
     async def get_decisions():
         patterns = service.config.series.episode_patterns
+        events = [
+            entry["event"]
+            for entry in service.last_decisions
+            if isinstance(entry, dict) and isinstance(entry.get("event"), EpgEvent)
+        ]
+        recurring = _recurring_titles((event.title, event.start) for event in events)
         result = []
         for entry in service.last_decisions:
             view = _decision_view(entry)
@@ -1432,7 +1455,12 @@ def create_app(
             event = view["event"]
             # Decided here with the same patterns the rules use, so the UI never
             # re-implements episode detection in another regex engine.
-            encoded["is_series"] = episode_marker(event.title, patterns) is not None
+            marker = episode_marker(event.title, patterns) is not None
+            repeated = normalize_title(event.title) in recurring
+            encoded["is_series"] = marker or repeated
+            encoded["series_basis"] = (
+                "episode-marker" if marker else "recurring" if repeated else None
+            )
             result.append(encoded)
         return result
 
@@ -1464,10 +1492,21 @@ def create_app(
 
         patterns = service.config.series.episode_patterns
         name_excludes, subtitle_excludes = service.filename_exclusions()
+        # A series does not always carry an episode marker: "SOKO Wismar" airs
+        # without one, and the overview misread 548 such timers as films. A title
+        # that appears on several days is a series or a magazine.
+        recurring = _recurring_titles(
+            (timer.title, timer.start) for timer in timers if timer.recording or timer.start > now
+        )
 
         def timer_view(timer: TimerRecord) -> dict[str, object]:
             value = jsonable_encoder(timer)
-            value["is_series"] = episode_marker(timer.title, patterns) is not None
+            marker = episode_marker(timer.title, patterns) is not None
+            repeated = normalize_title(timer.title) in recurring
+            value["is_series"] = marker or repeated
+            value["series_basis"] = (
+                "episode-marker" if marker else "recurring" if repeated else None
+            )
             value["movie_key"] = service.movie_key_for_timer(timer, owners, lookup)
             # The cap counts the recording, not the series: the name Avior-Go
             # writes carries the episode ("Abenteuer Wildnis - ..."), the movie
