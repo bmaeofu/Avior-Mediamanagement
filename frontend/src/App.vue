@@ -611,6 +611,14 @@ const contentCategories: Record<number, string> = {
   9: "education / science / factual",
   10: "hobbies / leisure",
 };
+// One row per category, so the editor can list them without a lookup.
+const contentCodeTable = Object.entries(contentCategories).map(([nibble, label]) => ({
+  nibble: Number(nibble),
+  code: Number(nibble) * 16,
+  hex: `${nibble}0`,
+  label,
+}));
+
 function contentCodeHint(value: unknown): string {
   const text = String(value ?? "").trim();
   if (!/^\d{1,3}$/.test(text)) {
@@ -1339,6 +1347,41 @@ onBeforeUnmount(() => {
                         prepend-icon="mdi-format-list-bulleted"
                         @click="openValueDialog(entry.rule, condition)"
                       >Values</v-btn>
+                      <v-menu v-if="condition.field === 'content_code'" location="bottom start">
+                        <template #activator="{ props }">
+                          <v-btn
+                            v-bind="props"
+                            icon="mdi-help-circle-outline"
+                            variant="text"
+                            size="small"
+                            aria-label="Content code reference"
+                          />
+                        </template>
+                        <v-card class="content-code-help" max-width="380">
+                          <v-card-text>
+                            <p class="eyebrow">DVB CONTENT CODES</p>
+                            <table class="data-table">
+                              <thead><tr><th>Decimal</th><th>Hex</th><th>Genre</th></tr></thead>
+                              <tbody>
+                                <tr
+                                  v-for="row in contentCodeTable"
+                                  :key="row.code"
+                                  :class="{ 'content-code-current': row.nibble === (Number(condition.value) >> 4) }"
+                                >
+                                  <td>{{ row.code }}</td>
+                                  <td>0x{{ row.hex }}</td>
+                                  <td>{{ row.label }}</td>
+                                </tr>
+                              </tbody>
+                            </table>
+                            <p class="muted small-note">
+                              The high nibble names the genre, the low nibble is the broadcaster's
+                              sub-genre; broadcasters map it loosely, so only the coarse category
+                              is reliable.
+                            </p>
+                          </v-card-text>
+                        </v-card>
+                      </v-menu>
                       <v-btn icon="mdi-close" variant="text" aria-label="Remove condition" @click="removeCondition(entry.rule, conditionIndex)" />
                     </div>
                     <v-btn variant="text" size="small" prepend-icon="mdi-plus" @click="addCondition(entry.rule)">Add condition</v-btn>
@@ -1970,6 +2013,9 @@ h3 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -.015em; }
 .path-row .v-input, .condition-row .v-input, .rule-heading .v-input { min-width: 0; }
 .path-add { gap: 9px; margin-top: 8px; }
 .rule-card { padding: 14px; margin-top: 12px; border-color: #e1e9e3 !important; }
+.content-code-help .data-table td { padding: 5px 8px; min-width: 0; }
+.content-code-help .data-table th { padding: 6px 8px; }
+.content-code-current td { background: #e4f1e7; font-weight: 600; }
 .revealed { animation: reveal-entry 1.8s ease-out; }
 @keyframes reveal-entry {
   from { background-color: #dcefe0; }
