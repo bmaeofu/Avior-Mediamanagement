@@ -23,6 +23,7 @@ function timer(id: string, movieKey: string | null, start: string, open: boolean
     recording: false,
     movie_key: movieKey,
     file_name: "",
+    ownership: "matched",
     open,
     channel_name: "Das Erste HD (AC3,deu)",
     subtitle: "",

@@ -420,7 +420,10 @@ const exclusionError = ref("");
 // A failed timer fetch must not look like an empty timer list.
 const timersAvailable = computed(() => !apiErrors.value.timers);
 const unreportedCount = computed(
-  () => timers.value.managed.filter((timer) => !timer.reason_recorded).length,
+  () =>
+    timers.value.managed.filter(
+      (timer) => !timer.reason_recorded && timer.ownership !== "ambiguous",
+    ).length,
 );
 const confirmPurge = ref(false);
 // Foreign timers that would record something the library already holds.
