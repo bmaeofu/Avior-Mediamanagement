@@ -210,6 +210,40 @@ class TimerRegistry:
             or timer_signature(timer) in owner_signatures
         }
 
+    def prune_duplicate_owners(self, timers: Sequence[TimerRecord]) -> int:
+        """Drop rows that describe a timer another row already owns.
+
+        An earlier confirmation could match a neighbouring airing and register a
+        timer under a second event key, so one DVBMS timer ended up claimed by
+        several rows. Only the row whose signature matches the live timer can be
+        right; the others keep the timer unreachable and the plan unstable.
+        """
+        live = {timer.timer_id: timer_signature(timer) for timer in timers}
+        with self._connect() as connection:
+            rows = connection.execute(
+                "SELECT event_key, timer_id, timer_signature, updated_at FROM managed_timers"
+            ).fetchall()
+            groups: dict[str, list] = {}
+            for row in rows:
+                if row["timer_id"]:
+                    groups.setdefault(row["timer_id"], []).append(row)
+            doomed: list[str] = []
+            for timer_id, entries in groups.items():
+                if len(entries) < 2:
+                    continue
+                signature = live.get(timer_id)
+                keep = next(
+                    (entry for entry in entries if entry["timer_signature"] == signature),
+                    max(entries, key=lambda entry: entry["updated_at"] or ""),
+                )
+                doomed.extend(
+                    entry["event_key"] for entry in entries if entry["event_key"] != keep["event_key"]
+                )
+            for event_key in doomed:
+                connection.execute("DELETE FROM managed_timers WHERE event_key = ?", (event_key,))
+                connection.execute("DELETE FROM timer_payloads WHERE event_key = ?", (event_key,))
+        return len(doomed)
+
     def load_operation_payloads(self) -> dict[str, dict[str, object]]:
         """Newest committed add/edit payload per event key.
 

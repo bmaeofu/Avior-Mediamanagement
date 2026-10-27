@@ -234,3 +234,44 @@ def test_a_stored_baseline_is_dropped_from_old_payloads(tmp_path) -> None:
 
     assert "preexisting_timer_refs" not in payload
     assert payload["reason"] == "rule match"
+
+
+def test_a_timer_claimed_by_two_rows_keeps_only_the_matching_one(tmp_path) -> None:
+    """One DVBMS timer, two event keys: the row with the live signature wins."""
+    import sqlite3
+    from datetime import datetime
+
+    from dvbviewer_timer.domain import TimerRecord
+    from dvbviewer_timer.registry import TimerRegistry
+
+    registry = TimerRegistry(tmp_path / "registry.sqlite")
+    start = datetime(2026, 11, 8, 13, 43)
+    timer = TimerRecord(
+        timer_id="395037",
+        guid="{guid}",
+        channel_id="c1",
+        event_id="e1",
+        pdc=None,
+        start=start,
+        stop=start.replace(hour=14, minute=32),
+        title="Terra X",
+        source=None,
+        recording=False,
+    )
+
+    # Both rows point at the same timer, as an earlier confirmation could leave
+    # them; only the second signature is the one DVBMS reports today.
+    with sqlite3.connect(tmp_path / "registry.sqlite") as connection:
+        for event_key, signature in (
+            ("c1|old|", "c1|terrax|2026-11-07T07:13:00|2026-11-07T07:57:00"),
+            ("c1|e1|", "c1|terrax|2026-11-08T13:43:00|2026-11-08T14:32:00"),
+        ):
+            connection.execute(
+                "INSERT INTO managed_timers(event_key, movie_key, timer_signature, timer_guid, timer_id, "
+                "event_aliases, status, updated_at) VALUES (?, 'terrax', ?, '{guid}', '395037', '[]', "
+                "'active', '2026-10-27T08:42:16')",
+                (event_key, signature),
+            )
+
+    assert registry.prune_duplicate_owners([timer]) == 1
+    assert [owner.event_key for owner in registry.load_managed_timers()] == ["c1|e1|"]

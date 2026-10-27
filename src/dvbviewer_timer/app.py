@@ -765,6 +765,13 @@ class TimerApplication:
             started = time.perf_counter()
             timers = await self.client.get_timers()
             timings["timers"] = time.perf_counter() - started
+            # Repair first: a timer claimed by several rows cannot be planned
+            # reliably, and the duplicates would survive every later cycle.
+            pruned = self.registry.prune_duplicate_owners(timers)
+            if pruned:
+                logging.getLogger(__name__).info(
+                    "dropped %d registry rows that duplicated another timer", pruned
+                )
             managed_ids = self.registry.managed_timer_ids_for(timers)
 
             self._phase("plan", f"{len(decisions)} decisions")
