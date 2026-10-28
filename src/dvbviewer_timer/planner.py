@@ -436,7 +436,7 @@ def _existing_copy_status(
     channel_resolutions: Mapping[str, int | None],
     read_log: Callable[[MovieFile], LogFacts | None],
     quality: QualityConfig,
-) -> tuple[bool, bool, str, frozenset[str] | None]:
+) -> tuple[bool, bool, str, frozenset[str] | None, str | None]:
     """Decide whether one existing recording makes a refresh recording necessary.
 
     An airing that is worse than the recording is never scheduled. Avior-Go will
@@ -452,27 +452,29 @@ def _existing_copy_status(
     """
     facts = read_log(movie)
     if facts is None:
-        return True, False, "existing movie has no recording log", None
+        return True, False, "existing movie has no recording log", None, None
 
     verdict, detail, better_keys = _quality_verdict(
         facts, events, channel_resolutions, quality
     )
     if verdict == "worse":
-        return False, True, detail, None
+        return False, True, detail, None, verdict
     if not facts.usable:
-        return True, False, "existing movie has an outdated log", None
+        return True, False, "existing movie has an outdated log", None, verdict
     if facts.errors > 0:
-        return True, False, f"existing movie log reports {facts.errors} error(s)", None
+        return True, False, f"existing movie log reports {facts.errors} error(s)", None, verdict
     if facts.include_hits:
-        return True, False, f"existing movie log contains {facts.include_hits[0]!r}", None
+        return True, False, f"existing movie log contains {facts.include_hits[0]!r}", None, verdict
     if verdict == "better":
-        return True, False, detail, frozenset(better_keys)
+        return True, False, detail, frozenset(better_keys), verdict
     if verdict == "unknown":
         # Neither side states its quality, so nothing proves a better recording
         # is possible. Avior-Go's modules answer "noch nicht" there and drop the
         # new file, which leaves the existing copy in place.
-        return False, True, "acceptable existing movie", None
-    return False, True, "acceptable existing movie", None
+        return False, True, "acceptable existing movie", None, verdict
+    # Equal: name the copy, so the row says which recording already matches.
+    size = f"{facts.width}x{facts.height}" if facts.width and facts.height else "this quality"
+    return False, True, f"an existing copy already matches at {size}", None, verdict
 
 
 def _quality_verdict(
@@ -636,11 +638,13 @@ def _existing_copies_status(
         return True, False, forced[3], _best_movie(movies), forced[4]
     acceptable = [entry for entry in checks if entry[2]]
     if acceptable:
-        # The best copy explains itself: "passes the quality policy" when it is
-        # equal, the measured difference when the airing is worse.
-        best = _best_movie([entry[0] for entry in acceptable])
+        # A copy that matches the airing explains the decision better than the
+        # best one: "already matches at 1280x720" instead of "the 1080p copy is
+        # better than what this channel offers", which reads like the only copy.
+        matching = [entry for entry in acceptable if entry[5] == "equal"] or acceptable
+        best = _best_movie([entry[0] for entry in matching])
         reason = next(
-            (entry[3] for entry in acceptable if entry[0] is best), acceptable[0][3]
+            (entry[3] for entry in matching if entry[0] is best), matching[0][3]
         )
         return False, True, reason, best, None
     # No copy forces a recording, but none is acceptable either: the first

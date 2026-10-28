@@ -973,7 +973,7 @@ def test_a_tier_copy_counts_as_the_existing_recording() -> None:
     )
 
     assert [intent.action for intent in desired.intents] == ["skip"]
-    assert "acceptable" in desired.intents[0].reason
+    assert desired.intents[0].reason == "an existing copy already matches at 1280x720"
 
 
 def test_a_year_in_parentheses_is_still_a_different_film() -> None:
