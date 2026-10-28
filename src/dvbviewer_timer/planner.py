@@ -240,6 +240,7 @@ def plan_movie_timers(
             channel_resolutions,
             log_reader,
             quality,
+            duplicate_policy,
         )
         if triggering_keys is not None:
             # Only the airings that are actually better than the recording.
@@ -622,6 +623,7 @@ def _existing_copies_status(
     channel_resolutions: Mapping[str, int | None],
     read_log: Callable[[MovieFile], LogFacts | None],
     quality: QualityConfig,
+    policy: DuplicatePolicy | None = None,
 ) -> tuple[bool, bool, str, MovieFile | None, frozenset[str] | None]:
     if not movies:
         return False, False, "new matching movie", None, None
@@ -632,6 +634,16 @@ def _existing_copies_status(
         )
         for movie in movies
     ]
+    best = _best_movie(movies)
+    if policy is not None and policy.lower_quality_action != "keep":
+        # Avior-Go discards a recording that is lower quality than the copy it
+        # compares against, so once the best copy is better than the airing the
+        # question is settled. Further versions cannot change it, and looking at
+        # them would only let a second-tier log problem schedule a recording
+        # that Avior-Go throws away.
+        entry = next(item for item in checks if item[0] is best)
+        if entry[5] == "worse":
+            return False, True, entry[3], best, None
     error_match = next((entry for entry in checks if entry[3] and "error" in entry[3]), None)
     forced = error_match or next((entry for entry in checks if entry[1]), None)
     if forced is not None:

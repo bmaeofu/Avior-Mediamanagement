@@ -976,6 +976,45 @@ def test_a_tier_copy_counts_as_the_existing_recording() -> None:
     assert desired.intents[0].reason == "an existing copy already matches at 1280x720"
 
 
+def test_a_discarding_avior_stops_at_the_better_copy() -> None:
+    """With discard, a second-tier log problem cannot justify a recording."""
+    from dvbviewer_timer.avior import DuplicatePolicy
+
+    better = replace(
+        library_movie(),
+        path=Path("/media/tv/FilmeHD3/1080/Alles gelogen.mkv"),
+        width=1920,
+        height=1080,
+    )
+    tier = replace(
+        library_movie(),
+        path=Path("/media/tv/FilmeHD1/Alles gelogen (720p).mkv"),
+        canonical_key="allesgelogen720p",
+    )
+    facts = {
+        "Alles gelogen.mkv": replace(GOOD_LOG, width=1920, height=1080),
+        "Alles gelogen (720p).mkv": replace(GOOD_LOG, include_hits=("-tune hq",)),
+    }
+
+    def per_copy(movie):
+        return facts[movie.path.name]
+
+    for action, expected in (("keep", "add"), ("discard", "skip")):
+        desired = plan_movie_timers(
+            [decision(epg_event(21))],
+            library(better, tier),
+            timers=(),
+            channels=(),
+            policy=policy(1),
+            quality=quality(),
+            now=NOW,
+            channel_resolutions={"channel-21": 720},
+            log_reader=per_copy,
+            duplicate_policy=DuplicatePolicy(lower_quality_action=action),
+        )
+        assert [intent.action for intent in desired.intents] == [expected], action
+
+
 def test_a_year_in_parentheses_is_still_a_different_film() -> None:
     """Only quality tiers are stripped, never the year that separates two films."""
     other_year = replace(

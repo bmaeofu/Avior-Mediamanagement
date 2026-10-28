@@ -99,6 +99,11 @@ refuses to replace a better copy, and `lower_quality_action` only decides what
 happens to the new file afterwards — kept as an inferior second copy or
 discarded. Neither improves the library.
 
+With `lower_quality_action = discard` the best copy settles the question: a
+recording that is lower quality than it would be thrown away, so a second-tier
+log problem cannot justify one. With `keep` the other copies are compared too,
+because Avior-Go keeps the new file and it may replace a worse one.
+
 The comparison covers every copy of the film, including the ones whose name
 carries a quality tier (`FilmeHD1/Little Big Man (720p).mkv` beside
 `FilmeHD3/1080/Little Big Man.mkv`). Only `(sd)`, `(hd)`, `(uhd)`, `(4k)` and
