@@ -21,6 +21,10 @@ services:
       OLLAMA_BASE_URL_FALLBACK: ${OLLAMA_BASE_URL_FALLBACK:-}
       OLLAMA_MODEL: ${OLLAMA_MODEL:-}
       OLLAMA_MODEL_FALLBACK: ${OLLAMA_MODEL_FALLBACK:-}
+      # TMDB genres for the rule field "genre". Without the key the field stays
+      # empty, so a rule that tests it simply does not match.
+      TMDB_API_KEY: ${TMDB_API_KEY:-}
+      OMDB_API_KEY: ${OMDB_API_KEY:-}
     ports:
       - "${DVBVIEWER_TIMER_PORT:-10015}:8080"
     volumes:

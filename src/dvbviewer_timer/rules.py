@@ -8,7 +8,7 @@ import re
 from dataclasses import dataclass
 from functools import lru_cache
 from datetime import datetime
-from typing import Protocol, Sequence
+from typing import Mapping, Protocol, Sequence
 
 import httpx
 
@@ -299,6 +299,7 @@ async def classify_event(
     episode_patterns: Sequence[EpisodePattern] = (),
     *,
     fallback_description: str | None = None,
+    genres: Mapping[str, Sequence[str]] | None = None,
 ) -> Decision:
     """Decide one airing.
 
@@ -315,7 +316,7 @@ async def classify_event(
     for rule in rules:
         if not rule.enabled:
             continue
-        matched_fields = _matched_fields(rule, matching_event, episode_patterns)
+        matched_fields = _matched_fields(rule, matching_event, episode_patterns, genres)
         if matched_fields:
             matched.append((rule, matched_fields))
 
@@ -384,10 +385,13 @@ async def classify_event(
 
 
 def _matched_fields(
-    rule: FilmRuleConfig, event: EpgEvent, episode_patterns: Sequence[EpisodePattern]
+    rule: FilmRuleConfig,
+    event: EpgEvent,
+    episode_patterns: Sequence[EpisodePattern],
+    genres: Mapping[str, Sequence[str]] | None = None,
 ) -> tuple[str, ...]:
     results = [
-        (_condition_matches(condition, event, episode_patterns), condition.field)
+        (_condition_matches(condition, event, episode_patterns, genres), condition.field)
         for condition in rule.conditions
     ]
     matched = [field for result, field in results if result]
@@ -397,9 +401,12 @@ def _matched_fields(
 
 
 def _condition_matches(
-    condition: RuleCondition, event: EpgEvent, episode_patterns: Sequence[EpisodePattern]
+    condition: RuleCondition,
+    event: EpgEvent,
+    episode_patterns: Sequence[EpisodePattern],
+    genres: Mapping[str, Sequence[str]] | None = None,
 ) -> bool:
-    actual = _field_value(event, condition.field, episode_patterns)
+    actual = _field_value(event, condition.field, episode_patterns, genres)
     expected = condition.value
     if actual is None:
         return False
@@ -435,7 +442,10 @@ def _condition_matches(
 
 
 def _field_value(
-    event: EpgEvent, field: str, episode_patterns: Sequence[EpisodePattern] = ()
+    event: EpgEvent,
+    field: str,
+    episode_patterns: Sequence[EpisodePattern] = (),
+    genres: Mapping[str, Sequence[str]] | None = None,
 ) -> str | None:
     if field == "title":
         return event.title
@@ -459,6 +469,12 @@ def _field_value(
         return episode_number(event.title, episode_patterns)
     if field == "season":
         return season_number(event.title, episode_patterns)
+    if field == "genre":
+        # The genres TMDB returns for this movie, joined so that "contains"
+        # works with a "|" list like every other text field.
+        key = canonical_movie_key(event) or ""
+        names = (genres or {}).get(key) or ()
+        return "|".join(names) if names else None
     return None
 
 
