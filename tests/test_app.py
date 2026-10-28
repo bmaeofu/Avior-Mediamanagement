@@ -1470,6 +1470,20 @@ def test_a_series_without_a_marker_is_not_completed_automatically() -> None:
     assert [decision.action for decision in result] == ["unresolved", "unresolved"]
 
 
+def test_the_daily_schedule_points_at_the_next_occurrence() -> None:
+    from datetime import datetime, time
+
+    from dvbviewer_timer.app import seconds_until
+
+    morning = datetime(2026, 10, 28, 9, 0)
+    evening = datetime(2026, 10, 28, 23, 0)
+
+    assert seconds_until(morning, time(22, 30)) == 13.5 * 3600
+    assert seconds_until(evening, time(22, 30)) == 23.5 * 3600
+    # A moment that has just passed waits for tomorrow, but never below a second.
+    assert seconds_until(datetime(2026, 10, 28, 22, 30), time(22, 30)) == 24 * 3600
+
+
 def test_saving_the_config_does_not_start_a_reconcile(tmp_path: Path) -> None:
     """A save stores the file; the next scheduled cycle applies it."""
     config_path = tmp_path / "config.yaml"

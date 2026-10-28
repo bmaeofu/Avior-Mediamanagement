@@ -95,6 +95,34 @@ def test_empty_avior_database_is_rejected(tmp_path: Path) -> None:
 
 
 
+def test_a_daily_schedule_is_parsed(tmp_path: Path) -> None:
+    data = valid_config()
+    data["timer"]["schedule_at"] = "22:30"
+
+    config = load_config(write_config(tmp_path, data), environ={})
+
+    assert config.timer.schedule_at is not None
+    assert config.timer.schedule_at.hour == 22
+    assert config.timer.schedule_at.minute == 30
+
+
+def test_an_empty_schedule_keeps_the_epg_driven_cycle(tmp_path: Path) -> None:
+    data = valid_config()
+    data["timer"]["schedule_at"] = ""
+
+    config = load_config(write_config(tmp_path, data), environ={})
+
+    assert config.timer.schedule_at is None
+
+
+def test_a_broken_schedule_is_rejected(tmp_path: Path) -> None:
+    data = valid_config()
+    data["timer"]["schedule_at"] = "22 Uhr"
+
+    with pytest.raises(ConfigError, match="schedule_at"):
+        load_config(write_config(tmp_path, data), environ={})
+
+
 def test_unknown_iana_timezone_is_rejected(tmp_path: Path) -> None:
     data = valid_config()
     data["timer"]["timezone"] = "Unknown/NoSuchZone"

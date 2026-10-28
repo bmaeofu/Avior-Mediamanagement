@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+from datetime import time
 from pathlib import Path, PurePosixPath
 from typing import Literal, Mapping
 from urllib.parse import urlsplit
@@ -369,7 +370,25 @@ class TimerConfig(StrictModel):
     # while the EPG snapshot is unchanged. This value is the floor between two
     # cycles and the retry delay after a failed one.
     reconciliation_interval_seconds: int = Field(default=300, ge=30)
+    # Daily start of the automatic cycle, in `timezone` ("22:30"). Empty keeps
+    # the EPG-driven schedule: a cycle waits for the next EPG refresh.
+    schedule_at: time | None = None
     timezone: str = "Europe/Berlin"
+
+    @field_validator("schedule_at", mode="before")
+    @classmethod
+    def validate_schedule_at(cls, value: object) -> object:
+        if value is None or isinstance(value, time):
+            return value
+        if isinstance(value, str):
+            parsed = value.strip()
+            if not parsed:
+                return None
+            try:
+                return time.fromisoformat(parsed)
+            except ValueError as exc:
+                raise ValueError(f"schedule_at must be HH:MM, not {value!r}") from exc
+        return value
 
     @field_validator("timezone")
     @classmethod

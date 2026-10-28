@@ -13,7 +13,7 @@ import time
 import bisect
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, time as time_of_day, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 from typing import Callable, Iterable, Mapping, Sequence
@@ -110,6 +110,15 @@ LogFactsReader = Callable[[MovieFile], LogFacts | None]
 # series rather than a film. The planner uses the same threshold to keep
 # magazines out of the refresh pass.
 _SERIES_RECURRENCE_DAYS = RECURRENCE_DAYS
+
+
+def seconds_until(now: datetime, moment: time_of_day) -> float:
+    """Seconds from now to the next occurrence of a wall-clock time."""
+    target = datetime.combine(now.date(), moment)
+    if target <= now:
+        target += timedelta(days=1)
+    # A cycle that starts a few milliseconds early would repeat the same plan.
+    return max(1.0, (target - now).total_seconds())
 
 
 class ConfigUpdate(BaseModel):
@@ -998,11 +1007,7 @@ class TimerApplication:
         Without one - a fresh state directory - the timer state is unknown, so
         it reconciles at once.
         """
-        delay = (
-            0.0
-            if self.last_run_at is None
-            else float(self.config.timer.reconciliation_interval_seconds)
-        )
+        delay = 0.0 if self.last_run_at is None else self.next_run_delay()
         while True:
             await asyncio.sleep(delay)
             await self.reconcile_once()
@@ -1011,19 +1016,34 @@ class TimerApplication:
     def next_run_delay(self) -> float:
         """Seconds until the next automatic cycle.
 
-        The plan only changes when the EPG snapshot changes, so a cycle waits
-        for the next EPG refresh instead of repeating an identical plan on a
-        fixed timer. ``timer.reconciliation_interval_seconds`` is the floor and
-        the retry delay: a failed cycle must not wait a full EPG interval.
+        With ``timer.schedule_at`` the cycle runs once a day at that time.
+        Otherwise the plan only changes when the EPG snapshot changes, so a
+        cycle waits for the next EPG refresh instead of repeating an identical
+        plan on a fixed timer. ``timer.reconciliation_interval_seconds`` is the
+        floor and the retry delay: a failed cycle must not wait a full EPG
+        interval.
         """
         retry = float(self.config.timer.reconciliation_interval_seconds)
-        if self.last_status == "error" or self.epg_refreshed_at is None:
+        if self.last_status == "error":
+            return retry
+        scheduled = self._scheduled_delay()
+        if scheduled is not None:
+            return scheduled
+        if self.epg_refreshed_at is None:
             return retry
         due = self.epg_refreshed_at + timedelta(
             seconds=self.config.epg.refresh_interval_seconds
         )
         now = datetime.now(ZoneInfo(self.config.timer.timezone)).replace(tzinfo=None)
         return max(retry, (due - now).total_seconds())
+
+    def _scheduled_delay(self) -> float | None:
+        """Seconds until the configured daily time, None when none is set."""
+        moment = self.config.timer.schedule_at
+        if moment is None:
+            return None
+        now = datetime.now(ZoneInfo(self.config.timer.timezone)).replace(tzinfo=None)
+        return seconds_until(now, moment)
 
     def _phase(self, phase: str, detail: str = "") -> None:
         """Record the current stage and when it started."""

@@ -260,6 +260,9 @@ timer:
   # Automatic cycles follow the EPG refresh; this is the floor between two
   # cycles and the retry delay after a failed one.
   reconciliation_interval_seconds: 300
+  # Daily start of the automatic cycle in `timezone` ("22:30"). Empty keeps
+  # the EPG-driven schedule: a cycle waits for the next EPG refresh.
+  schedule_at: "22:30"
   timezone: "Europe/Berlin"
 
 llm:
