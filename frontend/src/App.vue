@@ -282,7 +282,9 @@ const decisionTitles = computed(() =>
 );
 const filteredDecisions = computed(() => {
   const channel = filterChannel.value;
-  const title = filterTitle.value.trim().toLowerCase();
+  // EPG titles carry runs of spaces ("Gov't  Mule"); collapse them so a search
+  // typed with one space still finds the airing.
+  const title = filterTitle.value.trim().replace(/\s+/g, " ").toLowerCase();
   const from = filterFrom.value;
   const to = filterTo.value;
   return decisions.value.filter((item) => {
@@ -291,7 +293,7 @@ const filteredDecisions = computed(() => {
     if (filterRuleAction.value !== "all" && item.action !== filterRuleAction.value) return false;
     if (filterTimerPlan.value !== "all" && item.timer_action !== filterTimerPlan.value) return false;
     if (channel && (item.event.channel_name || item.event.channel_id) !== channel) return false;
-    if (title && !item.event.title.toLowerCase().includes(title)) return false;
+    if (title && !item.event.title.toLowerCase().replace(/\s+/g, " ").includes(title)) return false;
     if (from && day < from) return false;
     if (to && day > to) return false;
     const minimum = filterMinMinutes.value.trim();

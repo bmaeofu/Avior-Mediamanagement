@@ -111,7 +111,9 @@ export function matchesTimerFilters(timer: TimerRecord, filters: TimerFilters): 
   if (channel && !timer.channel_name.toLowerCase().includes(channel)) return false;
 
   const text = filters.text.trim().toLowerCase();
-  if (text && !`${timer.title} ${timer.subtitle}`.toLowerCase().includes(text)) return false;
+  // EPG titles carry runs of spaces; collapse them so a single space finds them.
+  const haystack = `${timer.title} ${timer.subtitle}`.toLowerCase().replace(/\s+/g, " ");
+  if (text && !haystack.includes(text.replace(/\s+/g, " "))) return false;
 
   // DVBMS dates are naive local service time, which is what the overview shows.
   const day = (timer.epg_start || "").slice(0, 10);
