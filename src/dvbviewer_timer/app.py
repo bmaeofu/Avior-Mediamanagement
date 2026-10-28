@@ -1255,7 +1255,7 @@ class TimerApplication:
             if not movies:
                 continue
             force, accepted, reason, _best, _keys = _existing_copies_status(
-                movies, [event], resolutions, read_log, self.config.quality, self.duplicate_policy
+                movies, [event], resolutions, read_log, self.config.quality
             )
             # The planner re-records when the copy fails the policy; a timer for
             # such a film is exactly what it wants, so it is not redundant.

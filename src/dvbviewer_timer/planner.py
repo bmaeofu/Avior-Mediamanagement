@@ -232,7 +232,6 @@ def plan_movie_timers(
             channel_resolutions,
             log_reader,
             quality,
-            duplicate_policy,
         )
         if triggering_keys is not None:
             # Only the airings that are actually better than the recording.
@@ -263,11 +262,16 @@ def plan_movie_timers(
                 continue
         if existing is not None and accepted and not force_refresh:
             for event in movie_events:
-                if _event_key(event) in relaxed_keys:
+                if _event_key(event) in relaxed_keys and refresh_reason in {
+                    None,
+                    "acceptable existing movie",
+                }:
                     # Nobody asked for this airing; an acceptable copy explains
-                    # itself and does not need a row in the plan.
+                    # itself and does not need a row in the plan. A measured
+                    # difference is worth the row, because it says why a refresh
+                    # the operator expected did not happen.
                     continue
-                reason = "acceptable existing movie"
+                reason = refresh_reason or "acceptable existing movie"
                 intents.append(TimerIntent(_event_key(event), movie_key, "skip", event, None, reason))
             continue
         if existing is not None and not force_refresh:
@@ -424,45 +428,43 @@ def _existing_copy_status(
     channel_resolutions: Mapping[str, int | None],
     read_log: Callable[[MovieFile], LogFacts | None],
     quality: QualityConfig,
-    policy: DuplicatePolicy | None,
 ) -> tuple[bool, bool, str, frozenset[str] | None]:
     """Decide whether one existing recording makes a refresh recording necessary.
 
-    Mirrors Avior-Go: a broken or outdated log, errors, or a log include hit
-    always justify a new recording. Otherwise the quality comparison decides,
-    and the configured quality action says what Avior-Go would do with the new
-    file - a recording it discards is a wasted timer, one it keeps or replaces
-    is worth recording.
+    An airing that is worse than the recording is never scheduled. Avior-Go will
+    not replace a better copy with a worse one - its resolution module refuses -
+    and what it then does with the new file (`lower_quality_action`) changes
+    nothing in the library: kept, it is a second, inferior file; discarded, the
+    timer was wasted. So inferiority is checked first and ends the question,
+    before a log problem can ask for a refresh that cannot happen.
 
-    Only an airing that is actually better than the recording is scheduled for a
-    better copy; those keys are returned so the caller never picks a worse one.
+    Otherwise a broken or outdated log, errors, or a log include hit justify a
+    new recording, and a demonstrably better airing does too. Only those keys
+    are returned, so the caller never picks a worse one.
     """
     facts = read_log(movie)
     if facts is None:
         return True, False, "existing movie has no recording log", None
+
+    verdict, detail, better_keys = _quality_verdict(
+        facts, events, channel_resolutions, quality
+    )
+    if verdict == "worse":
+        return False, True, detail, None
     if not facts.usable:
         return True, False, "existing movie has an outdated log", None
     if facts.errors > 0:
         return True, False, f"existing movie log reports {facts.errors} error(s)", None
     if facts.include_hits:
         return True, False, f"existing movie log contains {facts.include_hits[0]!r}", None
-
-    verdict, detail, better_keys = _quality_verdict(
-        facts, events, channel_resolutions, quality
-    )
     if verdict == "better":
         return True, False, detail, frozenset(better_keys)
-    if verdict == "worse":
-        # Avior-Go keeps the new file only when the action says so; "discard"
-        # drops it, which makes the timer pointless.
-        keep = policy is not None and policy.lower_quality_action == "keep"
-        return keep, False, detail, None
     if verdict == "unknown":
         # Neither side states its quality, so nothing proves a better recording
         # is possible. Avior-Go's modules answer "noch nicht" there and drop the
         # new file, which leaves the existing copy in place.
-        return False, True, detail, None
-    return False, True, "existing movie passes configured quality policy", None
+        return False, True, "acceptable existing movie", None
+    return False, True, "acceptable existing movie", None
 
 
 def _quality_verdict(
@@ -584,14 +586,13 @@ def _existing_copies_status(
     channel_resolutions: Mapping[str, int | None],
     read_log: Callable[[MovieFile], LogFacts | None],
     quality: QualityConfig,
-    policy: DuplicatePolicy | None = None,
 ) -> tuple[bool, bool, str, MovieFile | None, frozenset[str] | None]:
     if not movies:
         return False, False, "new matching movie", None, None
     checks = [
         (
             movie,
-            *_existing_copy_status(movie, events, channel_resolutions, read_log, quality, policy),
+            *_existing_copy_status(movie, events, channel_resolutions, read_log, quality),
         )
         for movie in movies
     ]
@@ -599,9 +600,15 @@ def _existing_copies_status(
     forced = error_match or next((entry for entry in checks if entry[1]), None)
     if forced is not None:
         return True, False, forced[3], _best_movie(movies), forced[4]
-    acceptable = [movie for movie, _force, accepted, _reason, _keys in checks if accepted]
+    acceptable = [entry for entry in checks if entry[2]]
     if acceptable:
-        return False, True, "acceptable existing movie copy", _best_movie(acceptable), None
+        # The best copy explains itself: "passes the quality policy" when it is
+        # equal, the measured difference when the airing is worse.
+        best = _best_movie([entry[0] for entry in acceptable])
+        reason = next(
+            (entry[3] for entry in acceptable if entry[0] is best), acceptable[0][3]
+        )
+        return False, True, reason, best, None
     # No copy forces a recording, but none is acceptable either: the first
     # reason explains why (a copy Avior-Go would discard, for instance).
     return False, False, checks[0][3], _best_movie(movies), None

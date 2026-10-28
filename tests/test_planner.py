@@ -907,8 +907,9 @@ def test_a_film_keeps_one_cap_across_its_airings() -> None:
     assert actions.count("skip") == 1
 
 
-def test_a_worse_airing_is_planned_when_avior_keeps_both_versions() -> None:
-    """Avior-Go with lower_quality_action=keep encodes the new file as a second copy."""
+@pytest.mark.parametrize("action", ["keep", "discard", "replace"])
+def test_a_worse_airing_is_never_planned(action: str) -> None:
+    """A worse copy cannot replace a better one, whatever Avior does with it."""
     from dvbviewer_timer.avior import DuplicatePolicy
 
     event = epg_event(21)
@@ -922,17 +923,15 @@ def test_a_worse_airing_is_planned_when_avior_keeps_both_versions() -> None:
         now=NOW,
         channel_resolutions={"channel-21": 576},
         log_reader=reader(replace(GOOD_LOG, width=1920, height=1080, multichannel=True)),
-        duplicate_policy=DuplicatePolicy(lower_quality_action="keep"),
+        duplicate_policy=DuplicatePolicy(lower_quality_action=action),
     )
 
-    assert [intent.action for intent in desired.intents] == ["add"]
+    assert [intent.action for intent in desired.intents] == ["skip"]
     assert "while the channel offers" in desired.intents[0].reason
 
 
-def test_a_worse_airing_is_not_planned_when_avior_discards_it() -> None:
-    """lower_quality_action=discard means the recording would be thrown away."""
-    from dvbviewer_timer.avior import DuplicatePolicy
-
+def test_a_worse_airing_is_not_planned_even_when_its_log_asks_for_a_refresh() -> None:
+    """The log problem cannot be fixed by recording a lower-resolution airing."""
     event = epg_event(21)
     desired = plan_movie_timers(
         [decision(event)],
@@ -942,12 +941,13 @@ def test_a_worse_airing_is_not_planned_when_avior_discards_it() -> None:
         policy=policy(1),
         quality=quality(),
         now=NOW,
-        channel_resolutions={"channel-21": 576},
-        log_reader=reader(replace(GOOD_LOG, width=1920, height=1080, multichannel=True)),
-        duplicate_policy=DuplicatePolicy(lower_quality_action="discard"),
+        channel_resolutions={"channel-21": 720},
+        log_reader=reader(
+            replace(GOOD_LOG, width=1920, height=1080, include_hits=("-tune hq",))
+        ),
     )
 
-    assert [intent.action for intent in desired.intents] == ["unresolved"]
+    assert [intent.action for intent in desired.intents] == ["skip"]
     assert "while the channel offers" in desired.intents[0].reason
 
 
