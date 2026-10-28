@@ -108,7 +108,8 @@ The comparison covers every copy of the film, including the ones whose name
 carries a quality tier (`FilmeHD1/Little Big Man (720p).mkv` beside
 `FilmeHD3/1080/Little Big Man.mkv`). Avior-Go writes that suffix itself when a
 kept recording would collide with a better copy, and names the audio layout
-after it - `Little Big Man (720p, STEREO)` - so both forms are stripped. Only
+after it - `(720p, STEREO)`, `(720p, 5.1)`, `(1080p, 2.0)` - so every form is
+stripped. Only
 `(sd)`, `(hd)`, `(uhd)`, `(4k)` and `(720p)`, `(1080i)` style markers are
 stripped, never a year: a year in parentheses separates two different films.
 The suffix must stay in Avior's own duplicate key, because it is what keeps a

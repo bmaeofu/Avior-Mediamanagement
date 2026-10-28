@@ -1039,6 +1039,33 @@ def test_a_kept_copy_with_its_audio_layout_counts_as_a_tier() -> None:
     assert desired.intents[0].reason == "an existing copy already matches at 1280x720"
 
 
+@pytest.mark.parametrize(
+    "suffix",
+    ["(720p, STEREO)", "(720p, 5.1)", "(1080p, STEREO)", "(1080p, 5.1)", "(720p, 2.0)"],
+)
+def test_every_kept_copy_form_counts_as_a_tier(suffix: str) -> None:
+    """Avior-Go appends the audio layout after the resolution."""
+    tier = replace(
+        library_movie(),
+        path=Path(f"/media/tv/FilmeHD1/Alles gelogen {suffix}.mkv"),
+        canonical_key=f"allesgelogen{suffix}",
+    )
+
+    desired = plan_movie_timers(
+        [decision(epg_event(21))],
+        library(tier),
+        timers=(),
+        channels=(),
+        policy=policy(1),
+        quality=quality(),
+        now=NOW,
+        channel_resolutions={"channel-21": 720},
+        log_reader=reader(),
+    )
+
+    assert [intent.action for intent in desired.intents] == ["skip"], suffix
+
+
 def test_a_year_in_parentheses_is_still_a_different_film() -> None:
     """Only quality tiers are stripped, never the year that separates two films."""
     other_year = replace(

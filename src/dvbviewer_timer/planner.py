@@ -593,11 +593,12 @@ def _duplicate_index(
 
 # A quality tier appended to a recording name: "Little Big Man (720p)". Avior-Go
 # writes that suffix itself when a kept recording would collide with a better
-# copy, and it names the audio layout after it: "Little Big Man (720p, STEREO)".
+# copy, and it names the audio layout after it: "(720p, STEREO)", "(720p, 5.1)",
+# "(1080p, 2.0)". The dot belongs in the character class for the layout.
 # A year in parentheses is not a tier - it distinguishes two films - so only the
 # known short markers are stripped, and only at the very end.
 _QUALITY_TIER = re.compile(
-    r"\s*\((?:sd|hd|uhd|4k|\d{3,4}[pi])(?:\s*,\s*[a-z0-9 ]+)?\)\s*$", re.IGNORECASE
+    r"\s*\((?:sd|hd|uhd|4k|\d{3,4}[pi])(?:\s*,\s*[a-z0-9. ]+)?\)\s*$", re.IGNORECASE
 )
 
 
