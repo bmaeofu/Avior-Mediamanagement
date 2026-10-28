@@ -77,7 +77,7 @@ existing `.log` missing or without the `Timer Name:` header | refresh | **create
 `Errors:` sum in that log greater than zero | replace | **create** |
 log contains an `Avior.log_include` term | replace | **create** |
 new airing is better (resolution or audio, or both) | `higher_quality_action` | **create** for `replace` and for `keep` |
-new airing is worse (resolution or audio, or both) | `lower_quality_action` | **create** for `keep`, **none** for `discard` |
+new airing is worse (resolution or audio, or both) | Avior-Go refuses the replacement | **none**, whatever `lower_quality_action` says |
 quality neither better nor worse, or not comparable | drop the new file | **none** |
 
 The two actions accept `discard`, `keep` and `replace`. Avior-Go defaults to
@@ -94,8 +94,16 @@ on the finished file — its audio, its length, its errors — so they cannot an
 must not be reproduced here. The service only decides whether Avior-Go receives a
 file for the encode queue at all.
 A better airing is scheduled individually, so a 720 airing is never recorded just
-because another channel is 1080 — a worse airing is only scheduled when
-`lower_quality_action` is `keep`, because then Avior-Go keeps both files.
+because another channel is 1080. A worse airing is never scheduled: Avior-Go
+refuses to replace a better copy, and `lower_quality_action` only decides what
+happens to the new file afterwards — kept as an inferior second copy or
+discarded. Neither improves the library.
+
+The comparison covers every copy of the film, including the ones whose name
+carries a quality tier (`FilmeHD1/Little Big Man (720p).mkv` beside
+`FilmeHD3/1080/Little Big Man.mkv`). Only `(sd)`, `(hd)`, `(uhd)`, `(4k)` and
+`(720p)`, `(1080i)` style markers are stripped, never a year: a year in
+parentheses separates two different films.
 
 Post-recording encoding, replacement and the `.obsolete` move stay Avior-Go's
 job; the service only decides whether an airing is recorded at all.
