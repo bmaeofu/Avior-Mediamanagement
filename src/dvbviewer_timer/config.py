@@ -174,6 +174,21 @@ class EpgConfig(StrictModel):
         return value
 
 
+RECORDING_FORMATS = {"ts": 2, "mpeg": 1, "audio": 0}
+
+
+def _recording_format(value: object) -> object:
+    """Accept the DVBMS number and the word that says what it means."""
+    if isinstance(value, str):
+        word = value.strip().casefold()
+        if word in RECORDING_FORMATS:
+            return RECORDING_FORMATS[word]
+        raise ValueError(
+            f"recording format must be ts, mpeg or audio (numbers 2, 1, 0 also work): {value!r}"
+        )
+    return value
+
+
 class ChannelConfig(StrictModel):
     channel_id: str
     epg_id: str
@@ -190,8 +205,13 @@ class ChannelConfig(StrictModel):
     # Let DVBMS follow the broadcast: start and stop by the EPG running status,
     # and correct the times from the EPG. Needs a PDC value on the airing.
     epg_timing: bool | None = None
-    # Overrides the global recording format; a radio channel defaults to audio.
+    # Overrides the global recording format: ts, mpeg or audio (0/1/2 work too).
     recording_format: Literal[0, 1, 2] | None = None
+
+    @field_validator("recording_format", mode="before")
+    @classmethod
+    def normalize_format(cls, value: object) -> object:
+        return _recording_format(value)
 
     @field_validator("resolution")
     @classmethod
@@ -319,7 +339,13 @@ class TimerConfig(StrictModel):
     pre_minutes: int = Field(ge=0, le=1000)
     post_minutes: int = Field(ge=0, le=1000)
     recording_folder: str = "Auto"
+    # ts, mpeg or audio (DVBMS numbers 2/1/0 are accepted as well).
     recording_format: Literal[0, 1, 2] = 2
+
+    @field_validator("recording_format", mode="before")
+    @classmethod
+    def normalize_format(cls, value: object) -> object:
+        return _recording_format(value)
     priority: int = Field(default=50, ge=0, le=100)
     after_process: str | None = "avior_transcode"
     # The channel list already names the audio track DVBViewer treats as the
