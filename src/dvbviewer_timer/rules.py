@@ -449,6 +449,10 @@ def _field_value(
         return event.channel_id
     if field == "start":
         return event.start.isoformat()
+    if field == "weekday":
+        # Three-letter English name, so a rule can say "sat|sun" and a range
+        # needs no numeric convention.
+        return event.start.strftime("%a").casefold()
     if field == "episode_number":
         # The first number inside the marker: "(1042)" -> 1042, "(1/2)" -> 1.
         # A rule can then say "only from episode 1000 on".

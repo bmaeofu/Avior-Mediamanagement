@@ -557,3 +557,34 @@ def test_a_contains_value_accepts_several_terms() -> None:
     )
     assert asyncio.run(classify_event(event("Tatort", description="Ein Krimi"), [excluded])).action == "include"
     assert asyncio.run(classify_event(event("Tatort", description="Ein Spielfilm"), [excluded])).action == "unresolved"
+
+
+def test_the_weekday_field_matches_the_airing_day() -> None:
+    """A rule can pick the days: "sat|sun" for a weekly show."""
+    rule = FilmRuleConfig(
+        id="wochenende",
+        decision="include",
+        mode="all",
+        conditions=(
+            RuleCondition(field="title", operator="contains", value="Maus"),
+            RuleCondition(field="weekday", operator="regex", value="^(sat|sun)$"),
+        ),
+    )
+
+    from dataclasses import replace as replace_event
+
+    saturday = replace_event(
+        event("Die Sendung mit der Maus"),
+        start=datetime(2026, 10, 24, 11, 30),
+        stop=datetime(2026, 10, 24, 12, 0),
+    )
+    sunday = replace_event(
+        saturday, start=datetime(2026, 10, 25, 11, 30), stop=datetime(2026, 10, 25, 12, 0)
+    )
+    monday = replace_event(
+        saturday, start=datetime(2026, 10, 26, 11, 30), stop=datetime(2026, 10, 26, 12, 0)
+    )
+
+    assert asyncio.run(classify_event(saturday, [rule])).action == "include"
+    assert asyncio.run(classify_event(sunday, [rule])).action == "include"
+    assert asyncio.run(classify_event(monday, [rule])).action == "unresolved"

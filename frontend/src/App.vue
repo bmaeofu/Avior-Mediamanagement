@@ -635,12 +635,14 @@ const conditionFields = [
   "content_code",
   "channel_id",
   "start",
+  "weekday",
   "episode_number",
   "season",
 ];
 const fieldHints: Record<string, string> = {
   episode_number: 'the counter inside the marker: "(1042)" gives 1042',
   season: 'the season inside "S29/E01" or "Staffel 3"; empty for a plain "(1042)" counter',
+  weekday: 'three-letter English day of the airing: mon, tue, wed, thu, fri, sat, sun',
 };
 // DVB-SI content descriptor: the high nibble names the genre, the low nibble
 // the sub-genre the broadcaster chose. Broadcasters map loosely, so only the
