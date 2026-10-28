@@ -1015,6 +1015,30 @@ def test_a_discarding_avior_stops_at_the_better_copy() -> None:
         assert [intent.action for intent in desired.intents] == [expected], action
 
 
+def test_a_kept_copy_with_its_audio_layout_counts_as_a_tier() -> None:
+    """Avior-Go names a kept recording "Film (720p, STEREO)"."""
+    tier = replace(
+        library_movie(),
+        path=Path("/media/tv/FilmeHD1/Alles gelogen (720p, STEREO).mkv"),
+        canonical_key="allesgelogen720pstereo",
+    )
+
+    desired = plan_movie_timers(
+        [decision(epg_event(21))],
+        library(tier),
+        timers=(),
+        channels=(),
+        policy=policy(1),
+        quality=quality(),
+        now=NOW,
+        channel_resolutions={"channel-21": 720},
+        log_reader=reader(),
+    )
+
+    assert [intent.action for intent in desired.intents] == ["skip"]
+    assert desired.intents[0].reason == "an existing copy already matches at 1280x720"
+
+
 def test_a_year_in_parentheses_is_still_a_different_film() -> None:
     """Only quality tiers are stripped, never the year that separates two films."""
     other_year = replace(

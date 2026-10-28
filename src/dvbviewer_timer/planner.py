@@ -591,10 +591,14 @@ def _duplicate_index(
     return {key: tuple(values) for key, values in index.items()}
 
 
-# A quality tier appended to a recording name: "Little Big Man (720p)". A year
-# in parentheses is not a tier - it distinguishes two films - so only the known
-# short markers are stripped, and only at the very end.
-_QUALITY_TIER = re.compile(r"\s*\((?:sd|hd|uhd|4k|\d{3,4}[pi])\)\s*$", re.IGNORECASE)
+# A quality tier appended to a recording name: "Little Big Man (720p)". Avior-Go
+# writes that suffix itself when a kept recording would collide with a better
+# copy, and it names the audio layout after it: "Little Big Man (720p, STEREO)".
+# A year in parentheses is not a tier - it distinguishes two films - so only the
+# known short markers are stripped, and only at the very end.
+_QUALITY_TIER = re.compile(
+    r"\s*\((?:sd|hd|uhd|4k|\d{3,4}[pi])(?:\s*,\s*[a-z0-9 ]+)?\)\s*$", re.IGNORECASE
+)
 
 
 def _quality_tier_index(movies: Sequence[MovieFile]) -> dict[str, tuple[MovieFile, ...]]:
