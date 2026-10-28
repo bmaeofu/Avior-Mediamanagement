@@ -42,6 +42,11 @@ class DesiredTimerSet:
     decisions: tuple[Decision, ...]
 
 
+# Same threshold the overview uses to tell a series from a one-off film: a title
+# that airs on three distinct days inside one EPG window is not a film.
+RECURRENCE_DAYS = 3
+
+
 def plan_movie_timers(
     events: Sequence[Decision],
     library: LibraryIndex,
@@ -101,14 +106,31 @@ def plan_movie_timers(
     # Airings that joined without a rule. They may replace a failing copy but
     # must never become a recording of their own.
     relaxed_keys: set[str] = set()
+    # A film airs a few times in three weeks; a magazine airs daily. Without this
+    # guard "heute" and "ZDF-Morgenmagazin" would be refreshed every evening,
+    # because the library holds them too.
+    recurring: set[str] = set()
+    if refresh_known_recordings:
+        days: dict[str, set[object]] = defaultdict(set)
+        for decision in events:
+            key = decision.movie_key or canonical_movie_key(decision.event)
+            if key:
+                days[key].add(decision.event.start.date())
+        recurring = {key for key, seen in days.items() if len(seen) >= RECURRENCE_DAYS}
     intents: list[TimerIntent] = []
     decisions: list[Decision] = list(events)
 
     for decision in events:
         event = decision.event
+        movie_key = decision.movie_key or canonical_movie_key(event)
         # An airing no rule mentions still takes part when the library already
         # holds the film: the copy decides, not the rule.
-        relaxed = refresh_known_recordings and decision.action == "unresolved"
+        relaxed = (
+            refresh_known_recordings
+            and decision.action == "unresolved"
+            and bool(movie_key)
+            and movie_key not in recurring
+        )
         if decision.action != "include" and not relaxed:
             continue
         if event.start <= now:
@@ -119,7 +141,7 @@ def plan_movie_timers(
                 intents.append(
                     TimerIntent(
                         _event_key(event),
-                        decision.movie_key or canonical_movie_key(event) or "",
+                        movie_key or "",
                         "skip",
                         event,
                         None,
@@ -127,10 +149,8 @@ def plan_movie_timers(
                     )
                 )
             continue
-        movie_key = decision.movie_key or canonical_movie_key(event)
         if not movie_key:
-            if not relaxed:
-                intents.append(TimerIntent("", "", "unresolved", event, None, "missing movie identity"))
+            intents.append(TimerIntent("", "", "unresolved", event, None, "missing movie identity"))
             continue
         if relaxed:
             relaxed_keys.add(_event_key(event))

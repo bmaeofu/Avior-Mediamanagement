@@ -29,7 +29,7 @@ from pydantic import BaseModel
 # Distinct days a title has to appear on before the overview treats it as a
 # series rather than a film. Measured against the live EPG: two days also catch
 # one-off films that simply air twice, three separate the magazines cleanly.
-_SERIES_RECURRENCE_DAYS = 3
+# The planner uses the same threshold to keep magazines out of the refresh pass.
 
 _LOG_FORMAT = "%(asctime)s %(levelname)-8s %(name)s: %(message)s"
 _LOG_DATEFORMAT = "%Y-%m-%d %H:%M:%S"
@@ -68,7 +68,12 @@ from .log_metadata import LogFacts
 from .dvbms import DvbmsClient, DvbmsError
 from .epg_store import EpgStore
 from .library import LibraryIndex, MovieFile, log_facts, normalize_title, scan_library
-from .planner import DesiredTimerSet, _existing_copies_status, plan_movie_timers
+from .planner import (
+    RECURRENCE_DAYS,
+    DesiredTimerSet,
+    _existing_copies_status,
+    plan_movie_timers,
+)
 from .reconcile import (
     ReconcileReport,
     _delete_owned_timer,
@@ -96,6 +101,11 @@ from .rules import (
 
 LibraryScanner = Callable[..., LibraryIndex]
 LogFactsReader = Callable[[MovieFile], LogFacts | None]
+
+# Distinct days a title has to appear on before the overview treats it as a
+# series rather than a film. The planner uses the same threshold to keep
+# magazines out of the refresh pass.
+_SERIES_RECURRENCE_DAYS = RECURRENCE_DAYS
 
 
 class ConfigUpdate(BaseModel):

@@ -252,6 +252,26 @@ def test_an_unknown_film_stays_unresolved_even_with_the_switch() -> None:
     assert not [intent for intent in desired.intents if intent.action == "add"]
 
 
+def test_a_daily_magazine_is_not_refreshed_by_the_library_switch() -> None:
+    """A title that airs on three distinct days is not a one-off film."""
+    failing = replace(GOOD_LOG, errors=2)
+    events = [unresolved(epg_event(day, title="heute")) for day in (21, 22, 23)]
+
+    desired = plan_movie_timers(
+        events,
+        library(library_movie(errors=2)),
+        timers=(),
+        channels=(),
+        policy=policy(1),
+        quality=quality(),
+        now=NOW,
+        log_reader=reader(failing),
+        refresh_known_recordings=True,
+    )
+
+    assert not [intent for intent in desired.intents if intent.action == "add"]
+
+
 def test_without_the_switch_a_failing_copy_is_left_alone() -> None:
     desired = plan_movie_timers(
         [unresolved(epg_event(21))],
