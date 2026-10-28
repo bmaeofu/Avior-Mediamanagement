@@ -892,8 +892,12 @@ function isAllowed(channel: ChannelAvailability): boolean {
 function setAllowed(channel: ChannelAvailability, selected: boolean | null): void {
   if (!config.value) return;
   const channelId = channel.channel.channel_id;
+  const existing = config.value.channels.find((entry) => entry.channel_id === channelId);
   const retained = config.value.channels.filter((entry) => entry.channel_id !== channelId);
-  if (selected) retained.push({ ...channel.channel });
+  // Keep the settings that belong to the configured entry: the live channel
+  // list only knows id, EPG id and name, and would drop resolution, pre-roll,
+  // EPG timing and the format.
+  if (selected) retained.push({ ...(existing ?? {}), ...channel.channel });
   config.value.channels = retained;
 }
 
