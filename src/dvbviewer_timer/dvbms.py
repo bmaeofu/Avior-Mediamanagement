@@ -210,8 +210,11 @@ class DvbmsClient:
             params["after"] = options.after_process
         if event.pdc:
             params["pdc"] = event.pdc
-            params["monitorpdc"] = "1"
-            params["monforrec"] = "1"
+            if options.epg_timing:
+                # Follow the broadcast: correct the times from the EPG and start
+                # and stop by its running status.
+                params["monitorpdc"] = "1"
+                params["monforrec"] = "1"
         if event.event_id:
             params["epgevent"] = event.event_id
         return params

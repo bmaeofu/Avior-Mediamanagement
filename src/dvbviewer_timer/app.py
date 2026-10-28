@@ -849,6 +849,7 @@ class TimerApplication:
                 after_process=config.timer.after_process,
                 all_audio_tracks=config.timer.all_audio_tracks,
             )
+            channel_options = _channel_timer_options(config, timer_options)
             intent_count = len(commit_intents(desired))
             # Cleanup still has work when nothing is added or kept: an
             # excluded series leaves a managed timer that must be removed.
@@ -857,7 +858,7 @@ class TimerApplication:
                 self._phase("commit", f"{intent_count} intents")
                 started = time.perf_counter()
                 self.last_report = await reconcile_timers(
-                    self.client, self.registry, desired, timer_options
+                    self.client, self.registry, desired, timer_options, channel_options
                 )
             else:
                 # No action to take, so the timer list is not read at all.
@@ -1309,6 +1310,31 @@ def _same_programme(left: str, right: str) -> bool:
         return True
     shorter, longer = (first, second) if len(first) <= len(second) else (second, first)
     return len(shorter) >= 8 and longer.startswith(shorter)
+
+
+def _channel_timer_options(
+    config: AppConfig, base: TimerOptions
+) -> dict[str, TimerOptions]:
+    """Timer settings a channel entry overrides; a radio channel records audio only."""
+    options: dict[str, TimerOptions] = {}
+    for channel in config.channels:
+        overrides: dict[str, object] = {}
+        if channel.pre_minutes is not None:
+            overrides["pre_minutes"] = channel.pre_minutes
+        if channel.post_minutes is not None:
+            overrides["post_minutes"] = channel.post_minutes
+        if channel.epg_timing is not None:
+            overrides["epg_timing"] = channel.epg_timing
+        if channel.recording_format is not None:
+            overrides["recording_format"] = channel.recording_format
+        elif channel.radio:
+            overrides["recording_format"] = 0
+        if channel.radio:
+            # A transcoder has nothing to do with an audio-only recording.
+            overrides["after_process"] = None
+        if overrides:
+            options[channel.channel_id] = replace(base, **overrides)
+    return options
 
 
 def _recurring_titles(entries: Iterable[tuple[str, datetime]]) -> set[str]:

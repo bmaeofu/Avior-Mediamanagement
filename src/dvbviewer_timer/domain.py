@@ -65,3 +65,5 @@ class TimerOptions:
     # DVBMS records one audio track unless this is set. The operator keeps the
     # first track by default and asks for all tracks per rule.
     all_audio_tracks: bool = False
+    # Let DVBMS follow the EPG running status and correct the times from the EPG.
+    epg_timing: bool = True

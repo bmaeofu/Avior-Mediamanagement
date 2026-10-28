@@ -5,7 +5,7 @@ import time
 import uuid
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
-from typing import Sequence
+from typing import Mapping, Sequence
 
 from .dvbms import DvbmsError
 from .domain import EpgEvent, TimerOptions, TimerRecord
@@ -77,6 +77,7 @@ async def reconcile_timers(
     registry: TimerRegistry,
     desired: DesiredTimerSet,
     options: TimerOptions,
+    channel_options: Mapping[str, TimerOptions] | None = None,
 ) -> ReconcileReport:
     """Converge the app-owned timers to the current desired event set."""
     report = ReconcileReport()
@@ -194,12 +195,13 @@ async def reconcile_timers(
         if _timer_for_event(event, baseline) is not None:
             report.skipped += 1
             continue
-        # The deciding rule may ask for every audio track; otherwise the global
-        # setting applies.
+        # A channel entry may override the timer defaults, and the deciding rule
+        # may ask for every audio track.
+        base_options = (channel_options or {}).get(event.channel_id, options)
         add_options = (
-            options
+            base_options
             if intent.all_audio_tracks is None
-            else replace(options, all_audio_tracks=intent.all_audio_tracks)
+            else replace(base_options, all_audio_tracks=intent.all_audio_tracks)
         )
         operation, payload, delivered, error = await _submit_timer_add(
             client,

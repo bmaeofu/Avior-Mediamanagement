@@ -2362,3 +2362,54 @@ def test_external_timers_are_deleted_by_the_ids_the_overview_showed(tmp_path: Pa
     assert result.json()["deleted"] == 1
     assert result.json()["missing"] == 1
     assert dvbms.timers == []
+
+
+def test_a_channel_entry_overrides_the_timer_defaults() -> None:
+    """Pre/post roll, format and EPG timing belong to the channel, not the app."""
+    from dvbviewer_timer.app import _channel_timer_options
+    from dvbviewer_timer.config import AppConfig
+    from dvbviewer_timer.domain import TimerOptions
+
+    base = TimerOptions(
+        pre_minutes=2,
+        post_minutes=2,
+        folder="Auto",
+        recording_format=2,
+        priority=50,
+        after_process="avior_transcode",
+    )
+    config = AppConfig.model_validate(
+        {
+            "server": {"base_url": "http://dvbms:8089"},
+            "media": {"search_paths": ["/media/tv"]},
+            "channels": [
+                {"channel_id": "tv", "epg_id": "1", "name": "TV", "pre_minutes": 5},
+                {"channel_id": "radio", "epg_id": "2", "name": "Radio", "radio": True},
+                {"channel_id": "plain", "epg_id": "3", "name": "Plain"},
+            ],
+            "film_rules": [],
+            "quality": {
+                "duration_tolerance_percent": 20,
+                "resolution_min_improvement_percent": 20,
+                "audio_accuracy": "medium",
+            },
+            "timer": {
+                "max_open_timers_per_movie": 2,
+                "pre_minutes": 2,
+                "post_minutes": 2,
+                "recording_folder": "Auto",
+                "recording_format": 2,
+                "priority": 50,
+                "after_process": "avior_transcode",
+                "reconciliation_interval_seconds": 300,
+            },
+        }
+    )
+
+    options = _channel_timer_options(config, base)
+
+    assert options["tv"].pre_minutes == 5
+    assert options["tv"].recording_format == 2
+    assert options["radio"].recording_format == 0, "radio records audio only"
+    assert options["radio"].after_process is None, "no transcoder for radio"
+    assert "plain" not in options, "an entry without overrides keeps the global options"

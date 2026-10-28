@@ -182,6 +182,16 @@ class ChannelConfig(StrictModel):
     # resolution tag, so this is the only way to know that a 1080 channel
     # exists. Unset means the resolution rule never fires for this channel.
     resolution: int | None = None
+    # A radio channel records audio only and runs no after-recording task.
+    radio: bool = False
+    # Per-channel timer settings; unset inherits the global value.
+    pre_minutes: int | None = Field(default=None, ge=0, le=1000)
+    post_minutes: int | None = Field(default=None, ge=0, le=1000)
+    # Let DVBMS follow the broadcast: start and stop by the EPG running status,
+    # and correct the times from the EPG. Needs a PDC value on the airing.
+    epg_timing: bool | None = None
+    # Overrides the global recording format; a radio channel defaults to audio.
+    recording_format: Literal[0, 1, 2] | None = None
 
     @field_validator("resolution")
     @classmethod
@@ -314,6 +324,9 @@ class TimerConfig(StrictModel):
     # The channel list already names the audio track DVBViewer treats as the
     # first one, so one track is the default. A rule can ask for all tracks.
     all_audio_tracks: bool = False
+    # Start and stop the recording by the EPG running status when the airing
+    # carries a PDC. A channel can switch it off.
+    epg_timing: bool = True
     # Automatic cycles follow the EPG refresh, because the plan cannot change
     # while the EPG snapshot is unchanged. This value is the floor between two
     # cycles and the retry delay after a failed one.
