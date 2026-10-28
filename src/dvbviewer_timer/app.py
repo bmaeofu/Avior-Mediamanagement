@@ -70,6 +70,7 @@ from .epg_store import EpgStore
 from .library import LibraryIndex, MovieFile, log_facts, normalize_title, scan_library
 from .planner import (
     RECURRENCE_DAYS,
+    _quality_tier_index,
     DesiredTimerSet,
     _existing_copies_status,
     plan_movie_timers,
@@ -1182,6 +1183,9 @@ class TimerApplication:
             channel.channel_id: channel.resolution for channel in self.config.channels
         }
         read_log = self.log_reader or self._default_log_reader()
+        # Built once: the same tier lookup the planner uses, so a copy stored as
+        # "Film (720p, STEREO)" counts as the recording too.
+        quality_tiers = _quality_tier_index(library.movies)
         # A foreign timer can duplicate a broadcast this service already
         # records: a saved search from before the whitelist, or the same
         # programme on a second channel of the same broadcaster. Two timers for
@@ -1220,7 +1224,12 @@ class TimerApplication:
             if event is None:
                 continue
             name = _generated_file_name(event, name_excludes, subtitle_excludes)
-            movies = library.by_name_key.get(normalize_title(name), ())
+            key = normalize_title(name)
+            movies = list(library.by_name_key.get(key, ()))
+            known = {str(movie.path) for movie in movies}
+            movies.extend(
+                movie for movie in quality_tiers.get(key, ()) if str(movie.path) not in known
+            )
             if not movies:
                 continue
             force, accepted, reason, _best, _keys = _existing_copies_status(
