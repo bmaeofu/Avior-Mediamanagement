@@ -80,6 +80,7 @@ def plan_movie_timers(
     }
     quality_config = log_quality or LogQualityConfig()
     channel_resolutions = channel_resolutions or {}
+    quality_tiers = _quality_tier_index(library.movies)
     if duplicate_policy is not None and duplicate_policy.strip_patterns:
         # One pass over the library, so the Avior comparison key is not rebuilt
         # for every airing.
@@ -200,6 +201,13 @@ def plan_movie_timers(
         if strip_matches:
             known = {str(movie.path) for movie in matches}
             matches.extend(movie for path, movie in strip_matches.items() if path not in known)
+        # The same film in another quality tier counts as an existing copy too,
+        # otherwise an airing whose only recording sits in a tier folder looks
+        # like a new film.
+        tier_matches = quality_tiers.get(base_key, ())
+        if tier_matches:
+            known = {str(movie.path) for movie in matches}
+            matches.extend(movie for movie in tier_matches if str(movie.path) not in known)
         if event_year is not None:
             same_year = [movie for movie in matches if movie_year(movie) in (None, event_year)]
             if same_year:
@@ -575,6 +583,32 @@ def _duplicate_index(
     index: dict[str, list[MovieFile]] = defaultdict(list)
     for movie in movies:
         key = duplicate_key(str(movie.path).replace("\\", "/").rsplit("/", 1)[-1], strip_patterns)
+        if key:
+            index[key].append(movie)
+    return {key: tuple(values) for key, values in index.items()}
+
+
+# A quality tier appended to a recording name: "Little Big Man (720p)". A year
+# in parentheses is not a tier - it distinguishes two films - so only the known
+# short markers are stripped, and only at the very end.
+_QUALITY_TIER = re.compile(r"\s*\((?:sd|hd|uhd|4k|\d{3,4}[pi])\)\s*$", re.IGNORECASE)
+
+
+def _quality_tier_index(movies: Sequence[MovieFile]) -> dict[str, tuple[MovieFile, ...]]:
+    """Recordings of the same film that carry a quality tier in their name.
+
+    The library keeps one file per tier ("FilmeHD1/Little Big Man (720p).mkv"
+    beside "FilmeHD3/1080/Little Big Man.mkv"). Without this index an airing
+    whose only copy sits in a tier folder looks like a new film and is recorded
+    again.
+    """
+    index: dict[str, list[MovieFile]] = defaultdict(list)
+    for movie in movies:
+        stem = movie.path.stem
+        stripped = _QUALITY_TIER.sub("", stem)
+        if stripped == stem:
+            continue
+        key = normalize_title(stripped)
         if key:
             index[key].append(movie)
     return {key: tuple(values) for key, values in index.items()}

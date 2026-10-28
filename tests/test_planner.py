@@ -951,6 +951,54 @@ def test_a_worse_airing_is_not_planned_even_when_its_log_asks_for_a_refresh() ->
     assert "while the channel offers" in desired.intents[0].reason
 
 
+def test_a_tier_copy_counts_as_the_existing_recording() -> None:
+    """The library keeps one file per tier; an airing must find its own tier."""
+    tier = replace(
+        library_movie(),
+        path=Path("/media/tv/FilmeHD1/Alles gelogen (720p).mkv"),
+        canonical_key="allesgelogen720p",
+    )
+    event = epg_event(21)
+
+    desired = plan_movie_timers(
+        [decision(event)],
+        library(tier),
+        timers=(),
+        channels=(),
+        policy=policy(1),
+        quality=quality(),
+        now=NOW,
+        channel_resolutions={"channel-21": 720},
+        log_reader=reader(),
+    )
+
+    assert [intent.action for intent in desired.intents] == ["skip"]
+    assert "acceptable" in desired.intents[0].reason
+
+
+def test_a_year_in_parentheses_is_still_a_different_film() -> None:
+    """Only quality tiers are stripped, never the year that separates two films."""
+    other_year = replace(
+        library_movie(),
+        path=Path("/media/tv/FilmeHD/Alles gelogen (1999).mkv"),
+        canonical_key="allesgelogen1999",
+    )
+
+    desired = plan_movie_timers(
+        [decision(epg_event(21))],
+        library(other_year),
+        timers=(),
+        channels=(),
+        policy=policy(1),
+        quality=quality(),
+        now=NOW,
+        channel_resolutions={"channel-21": 720},
+        log_reader=reader(),
+    )
+
+    assert [intent.action for intent in desired.intents] == ["add"]
+
+
 def test_a_better_airing_is_planned_for_both_higher_quality_actions() -> None:
     from dvbviewer_timer.avior import DuplicatePolicy
 
