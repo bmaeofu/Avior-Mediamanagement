@@ -527,7 +527,7 @@ class TimerApplication:
         )
 
     async def _genres_for(
-        self, events: Sequence[EpgEvent], config: AppConfig
+        self, events: Sequence[EpgEvent], rules: Sequence[object]
     ) -> dict[str, tuple[str, ...]]:
         """TMDB genres for the airings, but only when a rule asks for them.
 
@@ -537,8 +537,8 @@ class TimerApplication:
         """
         wants_genre = any(
             condition.field == "genre"
-            for rule in config.film_rules
-            if rule.enabled
+            for rule in rules
+            if getattr(rule, "enabled", True)
             for condition in rule.conditions
         )
         if not wants_genre or not self.genres.enabled:
@@ -780,7 +780,7 @@ class TimerApplication:
                 movie = canonical_movie_key(event)
                 if movie:
                     description_by_movie.setdefault(movie, event.description)
-            genres = await self._genres_for(epg_events, config)
+            genres = await self._genres_for(epg_events, config.film_rules)
             decisions = []
             for event in epg_events:
                 fallback = (
@@ -1880,10 +1880,13 @@ def create_app(
             except Exception as exc:  # noqa: BLE001 - the editor shows the reason
                 result.append({"index": index, "error": str(exc).splitlines()[0]})
                 continue
+            genres = await service._genres_for(events, [rule])
             matches = 0
             examples: list[str] = []
             for event in events:
-                decision = await classify_event(event, [rule], None, 1.0, patterns)
+                decision = await classify_event(
+                    event, [rule], None, 1.0, patterns, genres=genres
+                )
                 if decision.action == rule.decision and decision.reason.startswith("rule "):
                     matches += 1
                     if len(examples) < 3:
