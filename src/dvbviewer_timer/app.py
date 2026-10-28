@@ -734,8 +734,12 @@ class TimerApplication:
             started = time.perf_counter()
             now = datetime.now(ZoneInfo(config.timer.timezone)).replace(tzinfo=None)
             interval = config.epg.refresh_interval_seconds
+            # A scheduled cycle is the only one of the day, so it carries the
+            # EPG refresh: reconciling against yesterday's snapshot would plan
+            # timers for broadcasts that already changed.
             stale = (
-                self.epg_refreshed_at is None
+                config.timer.schedule_at is not None
+                or self.epg_refreshed_at is None
                 or (now - self.epg_refreshed_at).total_seconds() >= interval
             )
             if stale:

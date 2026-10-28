@@ -24,6 +24,7 @@ from dvbviewer_timer.app import create_app as app_factory
 
 class FakeDvbms:
     def __init__(self) -> None:
+        self.epg_reads = 0
         self.channel = Channel("channel-1", "epg-1", "ZDF HD (AC3,deu)")
         start = datetime.now().replace(second=0, microsecond=0) + timedelta(days=1)
         self.event = EpgEvent(
@@ -49,6 +50,7 @@ class FakeDvbms:
         return [self.channel]
 
     async def get_epg(self, _channel: Channel):
+        self.epg_reads += 1
         return [self.event]
 
     async def get_timers(self):
@@ -153,7 +155,7 @@ def create_app(*args, **kwargs):
     return app_factory(*args, **kwargs)
 
 
-def write_config(path: Path, film_rules=None) -> None:
+def write_config(path: Path, film_rules=None, schedule_at=None) -> None:
     data = {
         "server": {"base_url": "http://dvbms:8089"},
         "avior_go": {"mongo_url": "mongodb://192.168.178.75:27017", "database": "Avior"},
@@ -183,6 +185,7 @@ def write_config(path: Path, film_rules=None) -> None:
             "priority": 50,
             "after_process": "avior_transcode",
             "reconciliation_interval_seconds": 300,
+            "schedule_at": schedule_at,
         },
         "llm": {"enabled": False},
     }
@@ -913,6 +916,46 @@ def test_the_scheduler_waits_for_the_next_epg_refresh(tmp_path: Path) -> None:
     service.last_status = "error"
     service.epg_refreshed_at = now
     assert service.next_run_delay() == retry
+
+
+def test_a_scheduled_cycle_waits_for_its_time(tmp_path: Path) -> None:
+    """With a daily time the EPG interval no longer decides when a cycle runs."""
+    config_path = tmp_path / "config.yaml"
+    write_config(config_path, schedule_at="22:30")
+    app = create_app(
+        config_path,
+        tmp_path / "state",
+        client=FakeDvbms(),
+        library_scanner=empty_library,
+        start_scheduler=False,
+    )
+    service = app.state.timer_service
+    service.last_status = "ok"
+    service.epg_refreshed_at = datetime.now(ZoneInfo(service.config.timer.timezone)).replace(tzinfo=None)
+
+    delay = service.next_run_delay()
+
+    assert 0 < delay <= 24 * 3600
+
+
+def test_a_scheduled_cycle_always_refreshes_the_epg(tmp_path: Path) -> None:
+    """The one cycle of the day must not reconcile against yesterday's snapshot."""
+    config_path = tmp_path / "config.yaml"
+    write_config(config_path, schedule_at="22:30")
+    client = FakeDvbms()
+    app = create_app(
+        config_path,
+        tmp_path / "state",
+        client=client,
+        library_scanner=empty_library,
+        start_scheduler=False,
+    )
+    service = app.state.timer_service
+    service.epg_refreshed_at = datetime.now(ZoneInfo(service.config.timer.timezone)).replace(tzinfo=None)
+
+    asyncio.run(service.reconcile_once())
+
+    assert client.epg_reads > 0
 
 
 def test_a_missing_epg_snapshot_uses_the_retry_delay(tmp_path: Path) -> None:
