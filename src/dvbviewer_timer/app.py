@@ -796,6 +796,7 @@ class TimerApplication:
                 },
                 log_reader=self.log_reader,
                 duplicate_policy=self.duplicate_policy,
+                refresh_known_recordings=config.media.refresh_known_recordings,
             )
             timings["plan"] = time.perf_counter() - started
 

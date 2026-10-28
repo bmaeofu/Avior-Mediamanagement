@@ -52,6 +52,10 @@ def epg_event(day: int, title: str = "Alles gelogen", *, channel_name: str = "ZD
 def decision(event: EpgEvent) -> Decision:
     return Decision(event, canonical_movie_key(event), "include", "rule: feature-film", 1.0)
 
+
+def unresolved(event: EpgEvent) -> Decision:
+    return Decision(event, canonical_movie_key(event), "unresolved", "no rule", None, "unresolved")
+
 def library_movie(
     *,
     errors: int = 0,
@@ -192,6 +196,75 @@ def test_good_duplicate_suppresses_future_backup_timers() -> None:
         for intent in desired.intents
         if intent.action == "skip"
     )
+
+
+def test_a_known_film_is_refreshed_when_its_copy_fails_the_policy() -> None:
+    """A rule names what is wanted; the library covers what is already there."""
+    failing = replace(GOOD_LOG, errors=2)
+
+    desired = plan_movie_timers(
+        [unresolved(epg_event(21))],
+        library(library_movie(errors=2)),
+        timers=(),
+        channels=(),
+        policy=policy(1),
+        quality=quality(),
+        now=NOW,
+        log_reader=reader(failing),
+        refresh_known_recordings=True,
+    )
+
+    adds = [intent for intent in desired.intents if intent.action == "add"]
+    assert len(adds) == 1
+    assert "error" in adds[0].reason.casefold()
+
+
+def test_an_acceptable_copy_keeps_a_known_film_out_of_the_plan() -> None:
+    desired = plan_movie_timers(
+        [unresolved(epg_event(21))],
+        library(library_movie()),
+        timers=(),
+        channels=(),
+        policy=policy(1),
+        quality=quality(),
+        now=NOW,
+        log_reader=reader(),
+        refresh_known_recordings=True,
+    )
+
+    assert desired.intents == ()
+
+
+def test_an_unknown_film_stays_unresolved_even_with_the_switch() -> None:
+    """No rule and no recording: the airing is not a refresh of anything."""
+    desired = plan_movie_timers(
+        [unresolved(epg_event(21))],
+        library(),
+        timers=(),
+        channels=(),
+        policy=policy(1),
+        quality=quality(),
+        now=NOW,
+        log_reader=reader(replace(GOOD_LOG, errors=2)),
+        refresh_known_recordings=True,
+    )
+
+    assert not [intent for intent in desired.intents if intent.action == "add"]
+
+
+def test_without_the_switch_a_failing_copy_is_left_alone() -> None:
+    desired = plan_movie_timers(
+        [unresolved(epg_event(21))],
+        library(library_movie(errors=2)),
+        timers=(),
+        channels=(),
+        policy=policy(1),
+        quality=quality(),
+        now=NOW,
+        log_reader=reader(replace(GOOD_LOG, errors=2)),
+    )
+
+    assert not [intent for intent in desired.intents if intent.action == "add"]
 
 
 @pytest.mark.parametrize(

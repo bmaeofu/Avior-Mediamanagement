@@ -98,6 +98,14 @@ class MediaConfig(StrictModel):
     # psychopathisch" and the same text reversed name one episode). Each entry
     # is a regular expression matched at either end.
     series_banners: tuple[str, ...] = ()
+    # Let the quality policy decide about airings the library already holds,
+    # whatever the rules say. A rule names what is wanted; this switch covers
+    # what is already there: an airing whose recording fails the policy (no
+    # usable log, a log_include hit, a better picture or audio) is recorded
+    # again, an acceptable copy stays. Off by default, because it widens every
+    # rule: an airing no rule mentions is compared as soon as the library holds
+    # the film.
+    refresh_known_recordings: bool = False
 
     @field_validator("series_prefixes")
     @classmethod

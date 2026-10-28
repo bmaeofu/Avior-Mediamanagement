@@ -60,8 +60,15 @@ def plan_movie_timers(
     channel_resolutions: Mapping[str, int | None] | None = None,
     log_reader: Callable[[MovieFile], LogFacts | None] | None = None,
     duplicate_policy: DuplicatePolicy | None = None,
+    refresh_known_recordings: bool = False,
 ) -> DesiredTimerSet:
-    """Plan a capped, date-spread set of future timers for included movie events."""
+    """Plan a capped, date-spread set of future timers for included movie events.
+
+    With ``refresh_known_recordings`` an airing no rule included still takes part
+    when the library already holds the film: the same quality comparison decides,
+    so a copy that fails the policy is replaced and an acceptable one is left
+    alone.
+    """
     channel_names = {
         getattr(channel, "channel_id"): getattr(channel, "name", "")
         for channel in channels
@@ -91,32 +98,42 @@ def plan_movie_timers(
     # per-movie cap has to count. Without it every episode of a series shared
     # one cap and only two of fifteen were scheduled.
     included: dict[tuple[str, str], list[EpgEvent]] = defaultdict(list)
+    # Airings that joined without a rule. They may replace a failing copy but
+    # must never become a recording of their own.
+    relaxed_keys: set[str] = set()
     intents: list[TimerIntent] = []
     decisions: list[Decision] = list(events)
 
     for decision in events:
         event = decision.event
-        if decision.action != "include":
+        # An airing no rule mentions still takes part when the library already
+        # holds the film: the copy decides, not the rule.
+        relaxed = refresh_known_recordings and decision.action == "unresolved"
+        if decision.action != "include" and not relaxed:
             continue
         if event.start <= now:
             # A finished or running airing cannot be scheduled any more. It gets
             # an explicit skip so the overview explains it instead of reporting a
             # plan that never reached the event.
-            intents.append(
-                TimerIntent(
-                    _event_key(event),
-                    decision.movie_key or canonical_movie_key(event) or "",
-                    "skip",
-                    event,
-                    None,
-                    "airing started before this plan",
+            if not relaxed:
+                intents.append(
+                    TimerIntent(
+                        _event_key(event),
+                        decision.movie_key or canonical_movie_key(event) or "",
+                        "skip",
+                        event,
+                        None,
+                        "airing started before this plan",
+                    )
                 )
-            )
             continue
         movie_key = decision.movie_key or canonical_movie_key(event)
         if not movie_key:
-            intents.append(TimerIntent("", "", "unresolved", event, None, "missing movie identity"))
+            if not relaxed:
+                intents.append(TimerIntent("", "", "unresolved", event, None, "missing movie identity"))
             continue
+        if relaxed:
+            relaxed_keys.add(_event_key(event))
         included[(movie_key, _episode_group_key(event, episode_patterns, name_excludes, subtitle_excludes))].append(event)
 
     for (movie_key, group_key), movie_events in included.items():
@@ -201,27 +218,42 @@ def plan_movie_timers(
             # Only the airings that are actually better than the recording.
             better = [event for event in movie_events if _event_key(event) in triggering_keys]
             for event in movie_events:
-                if _event_key(event) not in triggering_keys:
-                    intents.append(
-                        TimerIntent(
-                            _event_key(event),
-                            movie_key,
-                            "skip",
-                            event,
-                            None,
-                            "another airing of this movie is the better recording",
-                        )
+                if _event_key(event) in triggering_keys or _event_key(event) in relaxed_keys:
+                    continue
+                intents.append(
+                    TimerIntent(
+                        _event_key(event),
+                        movie_key,
+                        "skip",
+                        event,
+                        None,
+                        "another airing of this movie is the better recording",
                     )
+                )
             movie_events = better
+            if not movie_events:
+                continue
+        if existing is None:
+            # Nothing in the library matches. A rule decided the remaining
+            # airings; without one they stay unresolved.
+            movie_events = [
+                event for event in movie_events if _event_key(event) not in relaxed_keys
+            ]
             if not movie_events:
                 continue
         if existing is not None and accepted and not force_refresh:
             for event in movie_events:
+                if _event_key(event) in relaxed_keys:
+                    # Nobody asked for this airing; an acceptable copy explains
+                    # itself and does not need a row in the plan.
+                    continue
                 reason = "acceptable existing movie"
                 intents.append(TimerIntent(_event_key(event), movie_key, "skip", event, None, reason))
             continue
         if existing is not None and not force_refresh:
             for event in movie_events:
+                if _event_key(event) in relaxed_keys:
+                    continue
                 # A copy that is not acceptable but also not worth replacing:
                 # Avior-Go would discard the new recording, so no timer.
                 reason = refresh_reason or "existing copy quality is unknown"
@@ -276,7 +308,7 @@ def plan_movie_timers(
                 )
             )
         for event in candidates:
-            if _event_key(event) not in selected_keys:
+            if _event_key(event) not in selected_keys and _event_key(event) not in relaxed_keys:
                 reason = "max_open_timers_per_movie reached"
                 intents.append(TimerIntent(_event_key(event), movie_key, "skip", event, None, reason))
         for event in movie_events:
