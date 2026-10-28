@@ -67,7 +67,6 @@ from .domain import Channel, Decision, EpgEvent, TimerOptions, TimerRecord
 from .log_metadata import LogFacts
 from .dvbms import DvbmsClient, DvbmsError
 from .epg_store import EpgStore
-from .genres import GenreCache
 from .library import LibraryIndex, MovieFile, log_facts, normalize_title, scan_library
 from .planner import (
     RECURRENCE_DAYS,
@@ -99,9 +98,6 @@ from .rules import (
     part_of_total,
 )
 
-
-# Titles one cycle may send to TMDB. The cache makes the next cycle continue.
-GENRE_LOOKUPS_PER_CYCLE = 200
 
 LibraryScanner = Callable[..., LibraryIndex]
 LogFactsReader = Callable[[MovieFile], LogFacts | None]
@@ -462,13 +458,6 @@ class TimerApplication:
         self.library_scanner = library_scanner
         self.log_reader = log_reader
         self.registry = TimerRegistry(self.state_dir / "timer-registry.sqlite")
-        # TMDB genres, cached beside the other state. A rule that tests the
-        # genre is the only way to recognise a documentary on a channel that
-        # sends no content descriptor.
-        self.genres = GenreCache(
-            self.state_dir / "genres.sqlite",
-            api_key=self.environment.get("TMDB_API_KEY") or None,
-        )
         # The overview reloads every thirty seconds and DVBMS sends 4.4 MB per
         # read. Without a short cache the browser alone kept the Media Server
         # busy enough that its own timer list requests timed out.
@@ -534,48 +523,6 @@ class TimerApplication:
             database=config.avior_go.database,
             timeout_seconds=config.avior_go.timeout_seconds,
         )
-
-    async def _genres_for(
-        self, events: Sequence[EpgEvent], rules: Sequence[object]
-    ) -> dict[str, tuple[str, ...]]:
-        """TMDB genres for the airings, but only when a rule asks for them.
-
-        A lookup per title is a network call, so it stays off unless a rule
-        tests the field. The cache remembers every answer, including "TMDB does
-        not know this title", so a cycle only pays for titles it has not seen.
-        """
-        wants_genre = any(
-            condition.field == "genre"
-            for rule in rules
-            if getattr(rule, "enabled", True)
-            for condition in rule.conditions
-        )
-        if not wants_genre or not self.genres.enabled:
-            return {}
-
-        keys: dict[str, tuple[str, int | None]] = {}
-        for event in events:
-            key = canonical_movie_key(event)
-            if not key or key in keys:
-                continue
-            _info_line, year = event_info_line_and_year(event)
-            keys[key] = (event.title, year)
-
-        known = self.genres.cached_many(list(keys))
-        pending = [
-            (key, title, year)
-            for key, (title, year) in keys.items()
-            if key not in known
-        ]
-        # A cold cache on a full EPG holds a few thousand titles. The rest wait
-        # for the next cycle instead of hammering the API in one go.
-        fetched = pending[:GENRE_LOOKUPS_PER_CYCLE]
-        for key, title, year in fetched:
-            await self.genres.genres_for(key, title, year)
-        if fetched:
-            known.update(self.genres.cached_many([key for key, _title, _year in fetched]))
-
-        return {key: names for key, names in known.items() if names}
 
     def _make_llm(self, config: AppConfig) -> Classifier | None:
         llm = config.llm
@@ -793,7 +740,6 @@ class TimerApplication:
                 movie = canonical_movie_key(event)
                 if movie:
                     description_by_movie.setdefault(movie, event.description)
-            genres = await self._genres_for(epg_events, config.film_rules)
             decisions = []
             for event in epg_events:
                 fallback = (
@@ -809,7 +755,6 @@ class TimerApplication:
                         config.llm.minimum_confidence or 0.0,
                         config.series.episode_patterns,
                         fallback_description=fallback,
-                        genres=genres,
                     )
                 )
             if config.series.record_missing_episodes:
@@ -1904,13 +1849,10 @@ def create_app(
             except Exception as exc:  # noqa: BLE001 - the editor shows the reason
                 result.append({"index": index, "error": str(exc).splitlines()[0]})
                 continue
-            genres = await service._genres_for(events, [rule])
             matches = 0
             examples: list[str] = []
             for event in events:
-                decision = await classify_event(
-                    event, [rule], None, 1.0, patterns, genres=genres
-                )
+                decision = await classify_event(event, [rule], None, 1.0, patterns)
                 if decision.action == rule.decision and decision.reason.startswith("rule "):
                     matches += 1
                     if len(examples) < 3:

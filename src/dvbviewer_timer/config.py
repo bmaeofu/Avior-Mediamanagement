@@ -291,9 +291,6 @@ class RuleCondition(StrictModel):
         "weekday",
         "episode_number",
         "season",
-        # TMDB genres of the movie: "documentary", "drama", "western". Empty
-        # when no TMDB_API_KEY is set or the title is unknown there.
-        "genre",
     ]
     operator: Literal[
         "equals",
