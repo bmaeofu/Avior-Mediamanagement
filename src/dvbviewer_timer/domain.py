@@ -35,6 +35,9 @@ class Decision:
     reason: str
     confidence: float | None = None
     origin: str = "rules"
+    # The rule that decided may ask for a different audio handling than the
+    # global default; None keeps the global setting.
+    all_audio_tracks: bool | None = None
 
 
 @dataclass(frozen=True)
@@ -59,3 +62,6 @@ class TimerOptions:
     recording_format: int
     priority: int
     after_process: str | None
+    # DVBMS records one audio track unless this is set. The operator keeps the
+    # first track by default and asks for all tracks per rule.
+    all_audio_tracks: bool = False

@@ -339,6 +339,7 @@ async def classify_event(
             action="include",
             reason=f"rule {rule.id} matched fields: {', '.join(fields)}",
             confidence=1.0,
+            all_audio_tracks=rule.all_audio_tracks,
         )
 
     if llm is None or not any(rule.enabled for rule in rules):

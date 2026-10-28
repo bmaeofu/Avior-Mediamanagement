@@ -32,6 +32,8 @@ class TimerIntent:
     event: EpgEvent | None
     timer_id: str | None
     reason: str
+    # What the deciding rule asked for; None keeps the global timer setting.
+    all_audio_tracks: bool | None = None
 
 
 @dataclass(frozen=True)
@@ -262,7 +264,17 @@ def plan_movie_timers(
         selected = _select_spread(candidates, slots, channel_names)
         selected_keys = {_event_key(event) for event in selected}
         for event in selected:
-            intents.append(TimerIntent(_event_key(event), movie_key, "add", event, None, refresh_reason or "new matching movie"))
+            intents.append(
+                TimerIntent(
+                    _event_key(event),
+                    movie_key,
+                    "add",
+                    event,
+                    None,
+                    refresh_reason or "new matching movie",
+                    _audio_setting(event, decisions),
+                )
+            )
         for event in candidates:
             if _event_key(event) not in selected_keys:
                 reason = "max_open_timers_per_movie reached"
@@ -564,6 +576,14 @@ def _expected_audio_channels(tags: Sequence[str]) -> int | None:
         return int(match.group(1)) + int(match.group(2))
     if "stereo" in combined:
         return 2
+    return None
+
+
+def _audio_setting(event: EpgEvent, decisions: Sequence[Decision]) -> bool | None:
+    """The audio handling the deciding rule asked for, if any."""
+    for decision in decisions:
+        if decision.event is event and decision.all_audio_tracks is not None:
+            return decision.all_audio_tracks
     return None
 
 

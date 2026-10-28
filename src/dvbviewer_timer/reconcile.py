@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 import time
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from typing import Sequence
 
@@ -194,12 +194,19 @@ async def reconcile_timers(
         if _timer_for_event(event, baseline) is not None:
             report.skipped += 1
             continue
+        # The deciding rule may ask for every audio track; otherwise the global
+        # setting applies.
+        add_options = (
+            options
+            if intent.all_audio_tracks is None
+            else replace(options, all_audio_tracks=intent.all_audio_tracks)
+        )
         operation, payload, delivered, error = await _submit_timer_add(
             client,
             registry,
             event,
             intent.movie_key,
-            options,
+            add_options,
             baseline,
             intent.reason,
         )

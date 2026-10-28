@@ -202,6 +202,9 @@ class DvbmsClient:
             "prio": str(options.priority),
             "format": str(options.recording_format),
             "folder": options.folder,
+            # DVBMS records the track DVBViewer defined as the first one unless
+            # this is set; the operator asks for all tracks per rule.
+            "audio": "1" if options.all_audio_tracks else "0",
         }
         if options.after_process:
             params["after"] = options.after_process

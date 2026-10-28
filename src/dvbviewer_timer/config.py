@@ -285,6 +285,9 @@ class FilmRuleConfig(StrictModel):
     mode: Literal["all", "any"] = "any"
     conditions: tuple[RuleCondition, ...]
     enabled: bool = True
+    # None keeps the global timer setting; a rule can widen it to every audio
+    # track for the broadcasts it matches.
+    all_audio_tracks: bool | None = None
 
     @field_validator("conditions")
     @classmethod
@@ -308,6 +311,9 @@ class TimerConfig(StrictModel):
     recording_format: Literal[0, 1, 2] = 2
     priority: int = Field(default=50, ge=0, le=100)
     after_process: str | None = "avior_transcode"
+    # The channel list already names the audio track DVBViewer treats as the
+    # first one, so one track is the default. A rule can ask for all tracks.
+    all_audio_tracks: bool = False
     # Automatic cycles follow the EPG refresh, because the plan cannot change
     # while the EPG snapshot is unchanged. This value is the floor between two
     # cycles and the retry delay after a failed one.

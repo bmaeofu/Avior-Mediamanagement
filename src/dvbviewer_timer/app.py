@@ -847,6 +847,7 @@ class TimerApplication:
                 recording_format=config.timer.recording_format,
                 priority=config.timer.priority,
                 after_process=config.timer.after_process,
+                all_audio_tracks=config.timer.all_audio_tracks,
             )
             intent_count = len(commit_intents(desired))
             # Cleanup still has work when nothing is added or kept: an

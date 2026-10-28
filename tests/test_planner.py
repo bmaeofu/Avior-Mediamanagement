@@ -936,3 +936,39 @@ def test_the_strip_patterns_find_a_recording_under_another_name() -> None:
 
     assert [intent.action for intent in without_patterns.intents] == ["add"]
     assert [intent.action for intent in with_patterns.intents] == ["skip"]
+
+
+def test_a_rule_can_ask_for_every_audio_track() -> None:
+    """The global default keeps one track; a rule widens it for its broadcasts."""
+    from dataclasses import replace as dataclass_replace
+
+    from dvbviewer_timer.domain import Decision
+
+    event = epg_event(21)
+    rule_decision = dataclass_replace(decision(event), all_audio_tracks=True)
+
+    desired = plan_movie_timers(
+        [rule_decision],
+        library(),
+        timers=(),
+        channels=(),
+        policy=policy(1),
+        quality=quality(),
+        now=NOW,
+        log_reader=reader(),
+    )
+
+    assert [intent.action for intent in desired.intents] == ["add"]
+    assert desired.intents[0].all_audio_tracks is True
+
+    plain = plan_movie_timers(
+        [decision(event)],
+        library(),
+        timers=(),
+        channels=(),
+        policy=policy(1),
+        quality=quality(),
+        now=NOW,
+        log_reader=reader(),
+    )
+    assert plain.intents[0].all_audio_tracks is None
