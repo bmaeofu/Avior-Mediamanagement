@@ -125,6 +125,26 @@ class GenreCache:
             return None
         return tuple(name for name in row[0].split("|") if name)
 
+    def cached_many(self, keys: Sequence[str]) -> dict[str, tuple[str, ...]]:
+        """Every remembered answer for these keys, in one connection.
+
+        A full EPG holds four thousand titles; asking one at a time opened four
+        thousand connections per cycle.
+        """
+        found: dict[str, tuple[str, ...]] = {}
+        if not keys:
+            return found
+        with self._connect() as connection:
+            for start in range(0, len(keys), 500):
+                chunk = list(keys[start : start + 500])
+                placeholders = ",".join("?" * len(chunk))
+                rows = connection.execute(
+                    f"SELECT key, names FROM genres WHERE key IN ({placeholders})", chunk
+                )
+                for key, names in rows:
+                    found[key] = tuple(name for name in names.split("|") if name)
+        return found
+
     def store(self, key: str, names: Sequence[str]) -> None:
         with self._connect() as connection:
             connection.execute(

@@ -80,6 +80,17 @@ def test_without_an_api_key_nothing_is_fetched(tmp_path: Path) -> None:
     assert calls == []
 
 
+def test_many_titles_are_read_in_one_connection(tmp_path: Path) -> None:
+    cache = GenreCache(tmp_path / "genres.sqlite", api_key="key", fetch=lambda t, y: (99,))
+    cache.store("eins", ("documentary",))
+    cache.store("zwei", ())
+    cache.store("drei", ("drama",))
+
+    found = cache.cached_many(["eins", "zwei", "drei", "vier"])
+
+    assert found == {"eins": ("documentary",), "zwei": (), "drei": ("drama",)}
+
+
 def test_a_rule_can_test_the_genre_field() -> None:
     rule = FilmRuleConfig(
         id="doku-per-genre",

@@ -552,21 +552,21 @@ class TimerApplication:
             _info_line, year = event_info_line_and_year(event)
             keys[key] = (event.title, year)
 
+        known = self.genres.cached_many(list(keys))
         pending = [
             (key, title, year)
             for key, (title, year) in keys.items()
-            if self.genres.cached(key) is None
+            if key not in known
         ]
         # A cold cache on a full EPG holds a few thousand titles. The rest wait
         # for the next cycle instead of hammering the API in one go.
-        for key, title, year in pending[:GENRE_LOOKUPS_PER_CYCLE]:
+        fetched = pending[:GENRE_LOOKUPS_PER_CYCLE]
+        for key, title, year in fetched:
             await self.genres.genres_for(key, title, year)
+        if fetched:
+            known.update(self.genres.cached_many([key for key, _title, _year in fetched]))
 
-        return {
-            key: names
-            for key in keys
-            if (names := self.genres.cached(key))
-        }
+        return {key: names for key, names in known.items() if names}
 
     def _make_llm(self, config: AppConfig) -> Classifier | None:
         llm = config.llm
