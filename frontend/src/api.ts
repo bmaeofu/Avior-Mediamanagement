@@ -4,6 +4,8 @@ import type {
   DecisionResult,
   ExcludedSeries,
   HistoryEntry,
+  RunDetail,
+  RunSummary,
   StatusResponse,
   TimerResponse,
 } from "./types";
@@ -55,6 +57,14 @@ export function getTimers(): Promise<TimerResponse> {
 
 export function getHistory(): Promise<HistoryEntry[]> {
   return request("/api/history");
+}
+
+export function getRuns(): Promise<RunSummary[]> {
+  return request("/api/runs?limit=100");
+}
+
+export function getRun(runId: string): Promise<RunDetail> {
+  return request(`/api/runs/${encodeURIComponent(runId)}`);
 }
 
 export interface LoadedConfig {

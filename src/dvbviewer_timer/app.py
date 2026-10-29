@@ -8,6 +8,7 @@ import stat
 import re
 import tempfile
 import traceback
+import uuid
 from dataclasses import replace
 import time
 import bisect
@@ -83,6 +84,7 @@ from .reconcile import (
     reconcile_timers,
 )
 from .registry import ManagedTimer, TimerRegistry, timer_signature
+from .runs import RunHistory
 from .rules import (
     Classifier,
     OpenAICompatibleClassifier,
@@ -459,6 +461,10 @@ class TimerApplication:
         self.library_scanner = library_scanner
         self.log_reader = log_reader
         self.registry = TimerRegistry(self.state_dir / "timer-registry.sqlite")
+        self.run_history = RunHistory(self.state_dir / "runs.sqlite")
+        # A restart ends a cycle that was still running; the row would stay
+        # "running" forever and hide that nothing happened.
+        self.run_history.close_running()
         # The overview reloads every thirty seconds and DVBMS sends 4.4 MB per
         # read. Without a short cache the browser alone kept the Media Server
         # busy enough that its own timer list requests timed out.
@@ -586,12 +592,15 @@ class TimerApplication:
         self.llm = self._make_llm(new_config)
         return new_config
 
-    async def reconcile_once(self) -> dict[str, object]:
+    async def reconcile_once(self, trigger: str = "schedule") -> dict[str, object]:
         async with self._lock:
-            return await self._reconcile_locked()
+            return await self._reconcile_locked(trigger)
 
-    async def _reconcile_locked(self) -> dict[str, object]:
+    async def _reconcile_locked(self, trigger: str = "schedule") -> dict[str, object]:
         """Run one reconciliation. The caller holds self._lock."""
+        run_id = uuid.uuid4().hex
+        run_started = datetime.now(timezone.utc).isoformat()
+        self.run_history.start(run_id, trigger)
         self.last_run_at = datetime.now(ZoneInfo(self.config.timer.timezone))
         self.last_status = "running"
         self.last_error = None
@@ -905,7 +914,40 @@ class TimerApplication:
             self.forget_timers()
             self._phase("idle", "")
             await self._save_run_state()
+            await self._finish_run(run_id, run_started)
         return self.status()
+
+    async def _finish_run(self, run_id: str, started_at: str) -> None:
+        """Record the cycle with the timer operations it performed."""
+        operations = [
+            {
+                "operation_id": operation.operation_id,
+                "event_key": operation.event_key,
+                "movie_key": operation.movie_key,
+                "action": operation.action,
+                "status": operation.status,
+                "error": operation.error,
+                "updated_at": operation.updated_at,
+            }
+            for operation in self.registry.load_recent_operations(200)
+            if operation.updated_at >= started_at
+        ]
+        await asyncio.to_thread(
+            self.run_history.finish,
+            run_id,
+            status=self.last_status,
+            error=self.last_error,
+            error_detail=self.last_error_detail,
+            added=self.last_report.added,
+            edited=self.last_report.edited,
+            deleted=self.last_report.deleted,
+            skipped=self.last_report.skipped,
+            sections=dict(self.last_phase_timings),
+            conflicts=list(self.last_report.conflicts),
+            epg_events=self.epg_event_count,
+            library_movies=self.last_library_count,
+            operations=operations,
+        )
 
     async def purge_timers_without_reason(self) -> dict[str, int]:
         """Delete managed timers whose journal entry kept no reason.
@@ -2133,6 +2175,62 @@ def create_app(
     async def get_history():
         return service.registry.load_recent_operations()
 
+    @app.get("/api/runs")
+    async def get_runs(limit: int = 50):
+        """One row per cycle: when it ran, how it ended, what it changed."""
+        return [
+            {
+                "run_id": run.run_id,
+                "started_at": run.started_at,
+                "finished_at": run.finished_at,
+                "status": run.status,
+                "trigger": run.trigger,
+                "error": run.error,
+                "added": run.added,
+                "edited": run.edited,
+                "deleted": run.deleted,
+                "skipped": run.skipped,
+                "epg_events": run.epg_events,
+                "library_movies": run.library_movies,
+            }
+            for run in service.run_history.recent(limit)
+        ]
+
+    @app.get("/api/runs/{run_id}")
+    async def get_run(run_id: str):
+        run = service.run_history.get(run_id)
+        if run is None:
+            raise HTTPException(status_code=404, detail=f"unknown run: {run_id}")
+        return {
+            "run_id": run.run_id,
+            "started_at": run.started_at,
+            "finished_at": run.finished_at,
+            "status": run.status,
+            "trigger": run.trigger,
+            "error": run.error,
+            "error_detail": run.error_detail,
+            "added": run.added,
+            "edited": run.edited,
+            "deleted": run.deleted,
+            "skipped": run.skipped,
+            "sections": run.sections,
+            "conflicts": list(run.conflicts),
+            "epg_events": run.epg_events,
+            "library_movies": run.library_movies,
+            "operations": [
+                {
+                    "operation_id": operation.operation_id,
+                    "event_key": operation.event_key,
+                    "movie_key": operation.movie_key,
+                    "action": operation.action,
+                    "status": operation.status,
+                    "error": operation.error,
+                    "updated_at": operation.updated_at,
+                }
+                for operation in service.run_history.operations(run_id)
+            ],
+        }
+
     @app.get("/api/config")
     async def get_config(response: Response):
         response.headers["X-Config-Revision"] = _config_revision(service.config_path)
@@ -2168,7 +2266,7 @@ def create_app(
 
     @app.post("/api/reconcile")
     async def post_reconcile():
-        return await service.reconcile_once()
+        return await service.reconcile_once(trigger="manual")
 
     static_dir = Path(__file__).parent / "static"
     index_file = static_dir / "index.html"

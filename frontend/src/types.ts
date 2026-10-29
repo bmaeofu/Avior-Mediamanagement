@@ -102,6 +102,38 @@ export interface HistoryEntry {
   updated_at: string;
 }
 
+export interface RunSummary {
+  run_id: string;
+  started_at: string;
+  finished_at: string | null;
+  status: string;
+  trigger: string;
+  error: string | null;
+  added: number;
+  edited: number;
+  deleted: number;
+  skipped: number;
+  epg_events: number | null;
+  library_movies: number | null;
+}
+
+export interface RunOperation {
+  operation_id: string;
+  event_key: string;
+  movie_key: string;
+  action: string;
+  status: string;
+  error: string | null;
+  updated_at: string;
+}
+
+export interface RunDetail extends RunSummary {
+  error_detail: string | null;
+  sections: Record<string, number>;
+  conflicts: string[];
+  operations: RunOperation[];
+}
+
 export interface ExcludedSeries {
   key: string;
   label: string;

@@ -14,7 +14,9 @@ import {
   loadConfig,
   getDecisions,
   getExclusions,
+  getRun,
   getHistory,
+  getRuns,
   getIncludes,
   includeBroadcasts,
   removeInclude,
@@ -37,6 +39,8 @@ import type {
   DecisionResult,
   ExcludedSeries,
   HistoryEntry,
+  RunDetail,
+  RunSummary,
   StatusResponse,
   TimerResponse,
 } from "./types";
@@ -176,6 +180,10 @@ const channels = ref<ChannelAvailability[]>([]);
 const decisions = ref<DecisionResult[]>([]);
 const timers = ref<TimerResponse>({ managed: [], external: [] });
 const history = ref<HistoryEntry[]>([]);
+const runs = ref<RunSummary[]>([]);
+const runDetail = ref<RunDetail | null>(null);
+const runDialog = ref(false);
+const runLoading = ref(false);
 const apiErrors = ref<Record<string, string>>({});
 const lastUpdated = ref<Record<string, string>>({});
 const refreshing = ref(false);
@@ -798,6 +806,27 @@ async function loadResource<T>(
   }
 }
 
+async function openRun(runId: string): Promise<void> {
+  runDialog.value = true;
+  runLoading.value = true;
+  runDetail.value = null;
+  try {
+    runDetail.value = await getRun(runId);
+  } catch (error) {
+    confirmAction(`Could not load the run: ${errorMessage(error)}`, true);
+    runDialog.value = false;
+  } finally {
+    runLoading.value = false;
+  }
+}
+
+function runDuration(run: RunSummary): string {
+  if (!run.finished_at) return "—";
+  const seconds = (Date.parse(run.finished_at) - Date.parse(run.started_at)) / 1000;
+  if (!Number.isFinite(seconds) || seconds < 0) return "—";
+  return seconds >= 60 ? `${Math.round(seconds / 60)} min` : `${Math.round(seconds)} s`;
+}
+
 async function refreshAll(): Promise<void> {
   if (refreshing.value) return;
   refreshing.value = true;
@@ -828,6 +857,7 @@ async function refreshAll(): Promise<void> {
       loadResource("decisions", getDecisions, (value) => { decisions.value = value; }),
       loadResource("timers", getTimers, (value) => { timers.value = value; }),
       loadResource("history", getHistory, (value) => { history.value = value; }),
+      loadResource("runs", getRuns, (value) => { runs.value = value; }),
       loadResource("exclusions", getExclusions, (value) => { exclusions.value = value; }),
       loadResource("includes", getIncludes, (value) => { includes.value = value; }),
     ]);
@@ -1829,7 +1859,34 @@ onBeforeUnmount(() => {
 
           <v-window-item value="history">
             <section class="section-heading">
-              <div><p class="eyebrow">PERSISTENT MUTATION JOURNAL</p><h2>Reconciliation history</h2><p class="muted">Most recent timer operations and outcomes. Sensitive operation payloads are not exposed.</p></div>
+              <div><p class="eyebrow">RECONCILIATION RUNS</p><h2>Run history</h2><p class="muted">One row per cycle. Open a run to see its phase timings, its conflicts and the timer operations it performed.</p></div>
+              <v-chip variant="tonal">{{ runs.length }} run{{ runs.length === 1 ? "" : "s" }}</v-chip>
+            </section>
+            <v-card class="content-card table-card">
+              <div v-if="!runs.length" class="empty-state">No cycle has been recorded yet.</div>
+              <div v-else class="table-scroll">
+                <table class="data-table">
+                  <thead><tr><th>Started</th><th>Duration</th><th>Status</th><th>Trigger</th><th>Added</th><th>Edited</th><th>Deleted</th><th>Skipped</th><th>Events</th><th>Library</th></tr></thead>
+                  <tbody>
+                    <tr v-for="run in runs" :key="run.run_id" class="clickable-row" @click="openRun(run.run_id)">
+                      <td>{{ formatDate(run.started_at) }}</td>
+                      <td>{{ runDuration(run) }}</td>
+                      <td><v-chip size="small" :color="actionColor(run.status)" variant="tonal">{{ run.status }}</v-chip><span v-if="run.error" class="table-subtitle error-text">{{ run.error }}</span></td>
+                      <td>{{ run.trigger }}</td>
+                      <td>{{ run.added }}</td>
+                      <td>{{ run.edited }}</td>
+                      <td>{{ run.deleted }}</td>
+                      <td>{{ run.skipped }}</td>
+                      <td>{{ run.epg_events ?? "—" }}</td>
+                      <td>{{ run.library_movies ?? "—" }}</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </v-card>
+
+            <section class="section-heading">
+              <div><p class="eyebrow">PERSISTENT MUTATION JOURNAL</p><h2>Timer operations</h2><p class="muted">The newest entries of the durable journal across all runs. Sensitive payloads are not exposed.</p></div>
               <v-chip variant="tonal">{{ history.length }} entr{{ history.length === 1 ? "y" : "ies" }}</v-chip>
             </section>
             <v-card class="content-card table-card">
@@ -1866,6 +1923,73 @@ onBeforeUnmount(() => {
             <v-spacer />
             <v-btn variant="text" @click="saveConfirmation = false">Cancel</v-btn>
             <v-btn color="primary" :loading="saving" @click="applyConfig">Save and apply</v-btn>
+          </v-card-actions>
+        </v-card>
+      </v-dialog>
+
+      <v-dialog v-model="runDialog" max-width="900">
+        <v-card class="confirm-card">
+          <v-card-title>Cycle {{ runDetail?.run_id.slice(0, 8) ?? "" }}</v-card-title>
+          <v-card-text>
+            <div v-if="runLoading" class="empty-state">Loading…</div>
+            <div v-else-if="runDetail">
+              <p class="muted small-note">
+                {{ formatDate(runDetail.started_at) }} · {{ runDetail.trigger }} ·
+                <v-chip size="small" :color="actionColor(runDetail.status)" variant="tonal">{{ runDetail.status }}</v-chip>
+              </p>
+              <table class="data-table">
+                <tbody>
+                  <tr><th>Duration</th><td>{{ runDuration(runDetail) }}</td><th>Events</th><td>{{ runDetail.epg_events ?? "—" }}</td></tr>
+                  <tr><th>Added</th><td>{{ runDetail.added }}</td><th>Edited</th><td>{{ runDetail.edited }}</td></tr>
+                  <tr><th>Deleted</th><td>{{ runDetail.deleted }}</td><th>Skipped</th><td>{{ runDetail.skipped }}</td></tr>
+                  <tr><th>Library</th><td>{{ runDetail.library_movies ?? "—" }}</td><th>Conflicts</th><td>{{ runDetail.conflicts.length }}</td></tr>
+                </tbody>
+              </table>
+
+              <p class="eyebrow" style="margin-top: 16px">PHASES</p>
+              <div class="table-scroll">
+                <table class="data-table">
+                  <thead><tr><th>Phase</th><th>Seconds</th></tr></thead>
+                  <tbody>
+                    <tr v-for="(seconds, phase) in runDetail.sections" :key="phase">
+                      <td>{{ phase }}</td><td>{{ seconds.toFixed(2) }}</td>
+                    </tr>
+                    <tr v-if="!Object.keys(runDetail.sections).length"><td colspan="2">No timings recorded.</td></tr>
+                  </tbody>
+                </table>
+              </div>
+
+              <div v-if="runDetail.error">
+                <p class="eyebrow" style="margin-top: 16px">ERROR</p>
+                <p class="error-text">{{ runDetail.error }}</p>
+                <pre v-if="runDetail.error_detail" class="run-trace">{{ runDetail.error_detail }}</pre>
+              </div>
+
+              <div v-if="runDetail.conflicts.length">
+                <p class="eyebrow" style="margin-top: 16px">CONFLICTS</p>
+                <ul class="run-conflicts"><li v-for="conflict in runDetail.conflicts" :key="conflict">{{ conflict }}</li></ul>
+              </div>
+
+              <p class="eyebrow" style="margin-top: 16px">OPERATIONS ({{ runDetail.operations.length }})</p>
+              <div class="table-scroll">
+                <table class="data-table">
+                  <thead><tr><th>Action</th><th>Outcome</th><th>Movie</th><th>Event</th></tr></thead>
+                  <tbody>
+                    <tr v-for="operation in runDetail.operations" :key="operation.operation_id">
+                      <td><v-chip size="small" variant="tonal">{{ operation.action }}</v-chip></td>
+                      <td><v-chip size="small" :color="actionColor(operation.status)" variant="tonal">{{ operation.status }}</v-chip><span v-if="operation.error" class="table-subtitle error-text">{{ operation.error }}</span></td>
+                      <td>{{ operation.movie_key }}</td>
+                      <td>{{ operation.event_key }}</td>
+                    </tr>
+                    <tr v-if="!runDetail.operations.length"><td colspan="4">This cycle changed no timer.</td></tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </v-card-text>
+          <v-card-actions>
+            <v-spacer />
+            <v-btn variant="text" @click="runDialog = false">Close</v-btn>
           </v-card-actions>
         </v-card>
       </v-dialog>
@@ -2015,6 +2139,10 @@ onBeforeUnmount(() => {
 
 
 <style>
+.clickable-row { cursor: pointer; }
+.clickable-row:hover { background: rgba(0, 0, 0, 0.035); }
+.run-trace { max-height: 220px; overflow: auto; padding: 10px 12px; border-radius: 8px; background: rgba(0, 0, 0, 0.05); font-size: 12px; line-height: 1.45; white-space: pre-wrap; }
+.run-conflicts { margin: 0; padding-left: 18px; font-size: 13px; }
 :root { font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; color: #1e2d28; background: #f3f6f3; font-synthesis: none; }
 * { box-sizing: border-box; }
 body { margin: 0; min-width: 320px; background: #f3f6f3; }

@@ -199,7 +199,13 @@ The container includes ffprobe from the `ffmpeg` package and serves the app on p
 
 - A `configuration-required` status means allowed HD channels, film rules, or `avior_go.mongo_url` are missing.
 - A failed DVBMS request, MongoDB read error, unavailable movie root, ffprobe error, or incomplete scan is shown in the GUI and prevents that reconciliation from mutating timers.
-- The history view reads the durable timer-operation journal and omits mutation payloads.
+- The History view lists one row per cycle: when it ran, how long it took, its trigger
+  (`schedule` or `manual`), how many timers it added, edited and deleted, and how many airings it
+  skipped. Opening a run shows the phase timings, the conflicts, the traceback of a failed cycle and
+  the timer operations that belong to it. Below it, the durable timer-operation journal lists the
+  newest mutations across all runs; payloads are not exposed.
+- `GET /api/runs?limit=50` and `GET /api/runs/{run_id}` serve the same data. `state/runs.sqlite` keeps
+  the newest 200 cycles; a cycle left `running` by a restart is marked `interrupted` on the next start.
 - Timer IDs are refreshed from DVBMS before mutations; only registry-confirmed managed timers may be changed or removed.
 - Back up `/mnt/user/appdata/dvbviewer_timer/config` and `/mnt/user/appdata/dvbviewer_timer/state` together. Do not back up or modify media through an array-disk path.
 - Verify connectivity from the container to the configured `server.base_url`; if the channel list is unavailable, check container DNS/networking and the Media Server's HTTP access settings.
