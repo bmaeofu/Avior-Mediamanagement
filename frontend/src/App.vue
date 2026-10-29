@@ -291,7 +291,12 @@ const filteredDecisions = computed(() => {
     if (filterRuleAction.value !== "all" && item.action !== filterRuleAction.value) return false;
     if (filterTimerPlan.value !== "all" && item.timer_action !== filterTimerPlan.value) return false;
     if (channel && (item.event.channel_name || item.event.channel_id) !== channel) return false;
-    if (title && !item.event.title.toLowerCase().replace(/\s+/g, " ").includes(title)) return false;
+    // Title and subtitle together, like the timer filters: the episode name
+    // often lives in the subtitle, so searching only the title missed it.
+    const haystack = `${item.event.title} ${item.event.subtitle ?? ""}`
+      .toLowerCase()
+      .replace(/\s+/g, " ");
+    if (title && !haystack.includes(title)) return false;
     if (from && day < from) return false;
     if (to && day > to) return false;
     const minimum = filterMinMinutes.value.trim();
@@ -1516,7 +1521,7 @@ onBeforeUnmount(() => {
             <v-card class="content-card decision-filters">
               <div class="filter-grid">
                 <v-select v-model="filterChannel" :items="decisionChannels" label="Channel" clearable density="compact" hide-details />
-                <v-combobox v-model="filterTitle" :items="decisionTitles" label="Title" clearable density="compact" hide-details />
+                <v-combobox v-model="filterTitle" :items="decisionTitles" label="Title or subtitle" clearable density="compact" hide-details />
                 <v-text-field v-model="filterFrom" type="date" label="From" density="compact" hide-details />
                 <v-text-field v-model="filterTo" type="date" label="To" density="compact" hide-details />
                 <v-text-field v-model="filterMinMinutes" type="number" min="0" label="Duration from (min)" density="compact" hide-details />
