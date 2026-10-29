@@ -317,6 +317,14 @@ class TimerRegistry:
             ).fetchall()
         return [(row["include_key"], row["label"]) for row in rows]
 
+    def load_movie_includes_detailed(self) -> list[tuple[str, str, str]]:
+        """Key, label and creation time, for the include list view."""
+        with self._connect() as connection:
+            rows = connection.execute(
+                "SELECT include_key, label, created_at FROM movie_includes ORDER BY label"
+            ).fetchall()
+        return [(row["include_key"], row["label"], row["created_at"]) for row in rows]
+
     def movie_include_keys(self) -> set[str]:
         return {key for key, _label in self.load_movie_includes()}
 

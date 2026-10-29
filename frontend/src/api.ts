@@ -4,6 +4,7 @@ import type {
   DecisionResult,
   ExcludedSeries,
   HistoryEntry,
+  IncludeRow,
   RunDetail,
   RunSummary,
   StatusResponse,
@@ -124,7 +125,7 @@ export function removeExclusion(key: string): Promise<{ removed: string }> {
   return request(`/api/exclusions/${encodeURIComponent(key)}`, { method: "DELETE" });
 }
 
-export function getIncludes(): Promise<ExcludedSeries[]> {
+export function getIncludes(): Promise<IncludeRow[]> {
   return request("/api/includes");
 }
 

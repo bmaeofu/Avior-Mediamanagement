@@ -705,9 +705,13 @@ def test_an_included_broadcast_is_recorded_without_any_rule(tmp_path: Path) -> N
     assert added.json()["added"] == 1
     assert added.json()["cycle"] == "next-scheduled"
     assert cycle.json()["timers_added"] == 1
-    assert listing.json() == [
-        {"key": "movie:allesgelogen", "label": "Alles gelogen"}
-    ], "a one-off is included under its own identity"
+    entry_row = listing.json()[0]
+    assert entry_row["key"] == "movie:allesgelogen", "a one-off is included under its own identity"
+    assert entry_row["label"] == "Alles gelogen"
+    assert entry_row["kind"] == "movie"
+    # The row carries what the view needs: how often it airs and when next.
+    assert entry_row["airings"] >= 1
+    assert entry_row["next_start"] is not None
 
     entry = decisions.json()[0]
     assert entry["action"] == "include"
@@ -813,9 +817,9 @@ def test_including_one_episode_covers_the_whole_series(tmp_path: Path) -> None:
     assert plain.json()["timers_added"] == 0
     assert included.status_code == 200
     assert included.json()["cycle"] == "next-scheduled"
-    assert listing.json() == [
-        {"key": "series:mordenimnorden", "label": "Morden im Norden"}
-    ]
+    series_row = listing.json()[0]
+    assert (series_row["key"], series_row["label"]) == ("series:mordenimnorden", "Morden im Norden")
+    assert series_row["kind"] == "series"
     # Both episodes of the series are now scheduled.
     assert cycle.json()["timers_added"] == 2
 

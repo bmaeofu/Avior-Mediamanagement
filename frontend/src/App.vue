@@ -38,6 +38,7 @@ import type {
   ChannelAvailability,
   DecisionResult,
   ExcludedSeries,
+  IncludeRow,
   HistoryEntry,
   RunDetail,
   RunSummary,
@@ -66,6 +67,7 @@ const tabs = [
   { value: "overview", title: "Overview", icon: "mdi-view-dashboard-outline" },
   { value: "configuration", title: "Configuration", icon: "mdi-tune-variant" },
   { value: "decisions", title: "EPG decisions", icon: "mdi-format-list-checks" },
+  { value: "includes", title: "Includes", icon: "mdi-playlist-star" },
   { value: "timers", title: "Timers", icon: "mdi-timer-outline" },
   { value: "history", title: "History", icon: "mdi-history" },
 ];
@@ -256,19 +258,7 @@ const timerPlanOptions = computed(() => [
   })),
 ]);
 const selectedDecisionKeys = ref<string[]>([]);
-const includes = ref<ExcludedSeries[]>([]);
-// Several included broadcasts can share a title (a series airing twice), so the
-// chip carries the identity whenever the label alone is ambiguous.
-const includeChips = computed(() => {
-  const counts = new Map<string, number>();
-  for (const entry of includes.value) {
-    counts.set(entry.label, (counts.get(entry.label) ?? 0) + 1);
-  }
-  return includes.value.map((entry) => ({
-    ...entry,
-    text: (counts.get(entry.label) ?? 0) > 1 ? `${entry.label} · ${entry.key}` : entry.label,
-  }));
-});
+const includes = ref<IncludeRow[]>([]);
 const includeNotice = ref("");
 // Short confirmation for the row actions. They only store the decision, so the
 // click is acknowledged at once and the list changes with the next cycle.
@@ -1547,15 +1537,8 @@ onBeforeUnmount(() => {
               <v-alert v-if="includeError" type="error" variant="tonal" density="compact" class="run-error">{{ includeError }}</v-alert>
               <v-alert v-if="includeNotice" type="info" variant="tonal" density="compact" class="run-error">{{ includeNotice }}</v-alert>
               <div v-if="includes.length" class="include-list">
-                <span class="muted small-note">Include list:</span>
-                <v-chip
-                  v-for="entry in includeChips"
-                  :key="entry.key"
-                  size="small"
-                  closable
-                  variant="tonal"
-                  @click:close="onRemoveInclude(entry.key)"
-                >{{ entry.text }}</v-chip>
+                <span class="muted small-note">{{ includes.length }} broadcast{{ includes.length === 1 ? "" : "s" }} on the include list.</span>
+                <v-btn size="small" variant="text" @click="activeTab = 'includes'">Open the include list</v-btn>
               </div>
             </v-card>
 
@@ -1616,6 +1599,40 @@ onBeforeUnmount(() => {
                         <span class="table-subtitle">{{ item.file_name || item.movie_key || "No canonical identity" }}</span>
                       </td>
                       <td><strong>{{ item.reason }}</strong><span class="table-subtitle">{{ item.timer_reason }}</span></td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </v-card>
+          </v-window-item>
+
+          <v-window-item value="includes">
+            <section class="section-heading">
+              <div><p class="eyebrow">INCLUDE LIST</p><h2>Broadcasts recorded without a rule</h2><p class="muted">One row per title, alphabetically. An included broadcast is recorded whatever the rules decide, except when its series is excluded.</p></div>
+              <v-chip variant="tonal">{{ includes.length }} entr{{ includes.length === 1 ? "y" : "ies" }}</v-chip>
+            </section>
+            <v-alert v-if="includeError" type="error" variant="tonal" density="compact" class="run-error">{{ includeError }}</v-alert>
+            <v-alert v-if="includeNotice" type="info" variant="tonal" density="compact" class="run-error">{{ includeNotice }}</v-alert>
+            <v-card class="content-card table-card">
+              <div v-if="!includes.length" class="empty-state">Nothing on the include list. Pick a broadcast in the EPG decisions view.</div>
+              <div v-else class="table-scroll">
+                <table class="data-table">
+                  <thead><tr><th>Title</th><th>Type</th><th>Airings</th><th>Next</th><th>Channel</th><th>Plan</th><th>Added</th><th></th></tr></thead>
+                  <tbody>
+                    <tr v-for="entry in includes" :key="entry.key">
+                      <td>{{ entry.label }}<span class="table-subtitle">{{ entry.key }}</span></td>
+                      <td><v-chip size="small" variant="tonal">{{ entry.kind }}</v-chip></td>
+                      <td>{{ entry.airings }}</td>
+                      <td>{{ entry.next_start ? formatDate(entry.next_start) : "—" }}</td>
+                      <td>{{ entry.next_channel || "—" }}</td>
+                      <td>
+                        <v-chip v-if="entry.next_plan" size="small" :color="actionColor(entry.next_plan)" variant="tonal">{{ entry.next_plan }}</v-chip>
+                        <span v-else class="muted">—</span>
+                      </td>
+                      <td>{{ formatDate(entry.created_at) }}</td>
+                      <td>
+                        <v-btn size="small" variant="text" color="error" @click="onRemoveInclude(entry.key)">Remove</v-btn>
+                      </td>
                     </tr>
                   </tbody>
                 </table>

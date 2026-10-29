@@ -2149,10 +2149,55 @@ def create_app(
 
     @app.get("/api/includes")
     async def get_includes():
-        return [
-            {"key": key, "label": label}
-            for key, label in service.registry.load_movie_includes()
-        ]
+        """The include list with what the current EPG knows about each entry.
+
+        One row per entry, so the view can say when a title airs next and what
+        the plan does with it - without opening the decisions table.
+        """
+        patterns = service.config.series.episode_patterns
+        now = datetime.now(ZoneInfo(service.config.timer.timezone)).replace(tzinfo=None)
+        airings: dict[str, list[dict[str, object]]] = {}
+        by_series: dict[str, list[dict[str, object]]] = {}
+        for entry in service.last_decisions:
+            if not isinstance(entry, dict):
+                continue
+            event = entry.get("event")
+            if not isinstance(event, EpgEvent):
+                continue
+            record = {
+                "start": event.start.isoformat(),
+                "channel": event.channel_name or event.channel_id,
+                "action": entry.get("timer_action"),
+                "decision": entry.get("action"),
+            }
+            movie = entry.get("movie_key")
+            if isinstance(movie, str):
+                airings.setdefault(movie, []).append(record)
+            key = series_key(event.title, patterns)
+            if key:
+                by_series.setdefault(key, []).append(record)
+        rows = []
+        for include, label, created_at in service.registry.load_movie_includes_detailed():
+            kind, _, suffix = include.partition(":")
+            matches = airings.get(suffix, []) if kind == "movie" else by_series.get(suffix, [])
+            upcoming = sorted(
+                (item for item in matches if str(item["start"]) > now.isoformat()),
+                key=lambda item: str(item["start"]),
+            )
+            rows.append(
+                {
+                    "key": include,
+                    "label": label,
+                    "kind": kind,
+                    "created_at": created_at,
+                    "airings": len(matches),
+                    "upcoming": len(upcoming),
+                    "next_start": upcoming[0]["start"] if upcoming else None,
+                    "next_channel": upcoming[0]["channel"] if upcoming else None,
+                    "next_plan": upcoming[0]["action"] if upcoming else None,
+                }
+            )
+        return sorted(rows, key=lambda row: (str(row["label"]).casefold(), str(row["key"])))
 
     @app.post("/api/includes")
     async def post_includes(request: IncludeRequest):

@@ -134,6 +134,18 @@ export interface RunDetail extends RunSummary {
   operations: RunOperation[];
 }
 
+export interface IncludeRow {
+  key: string;
+  label: string;
+  kind: "movie" | "series" | string;
+  created_at: string;
+  airings: number;
+  upcoming: number;
+  next_start: string | null;
+  next_channel: string | null;
+  next_plan: string | null;
+}
+
 export interface ExcludedSeries {
   key: string;
   label: string;
