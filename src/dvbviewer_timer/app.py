@@ -1061,6 +1061,7 @@ class TimerApplication:
             conflicts=list(self.last_report.conflicts),
             epg_events=self.epg_event_count,
             library_movies=self.last_library_count,
+            managed_timers=len(self.registry.load_managed_timers()),
             operations=operations,
         )
 
@@ -2725,6 +2726,7 @@ def create_app(
                 "skipped": run.skipped,
                 "epg_events": run.epg_events,
                 "library_movies": run.library_movies,
+                "managed_timers": run.managed_timers,
             }
             for run in service.run_history.recent(limit)
         ]
@@ -2750,6 +2752,7 @@ def create_app(
             "conflicts": list(run.conflicts),
             "epg_events": run.epg_events,
             "library_movies": run.library_movies,
+            "managed_timers": run.managed_timers,
             "operations": [
                 {
                     "operation_id": operation.operation_id,

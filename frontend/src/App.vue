@@ -2090,7 +2090,7 @@ onBeforeUnmount(() => {
               <div v-if="!runs.length" class="empty-state">No cycle has been recorded yet.</div>
               <div v-else class="table-scroll">
                 <table class="data-table">
-                  <thead><tr><th>Started</th><th>Duration</th><th>Status</th><th>Trigger</th><th>Added</th><th>Edited</th><th>Deleted</th><th>Skipped</th><th>Events</th><th>Library</th></tr></thead>
+                  <thead><tr><th>Started</th><th>Duration</th><th>Status</th><th>Trigger</th><th>Added</th><th>Edited</th><th>Deleted</th><th>Skipped</th><th>Managed</th><th>Events</th><th>Library</th></tr></thead>
                   <tbody>
                     <tr v-for="run in runs" :key="run.run_id" class="clickable-row" @click="openRun(run.run_id)">
                       <td>{{ formatDate(run.started_at) }}</td>
@@ -2101,6 +2101,7 @@ onBeforeUnmount(() => {
                       <td>{{ run.edited }}</td>
                       <td>{{ run.deleted }}</td>
                       <td>{{ run.skipped }}</td>
+                      <td>{{ run.managed_timers ?? "—" }}</td>
                       <td>{{ run.epg_events ?? "—" }}</td>
                       <td>{{ run.library_movies ?? "—" }}</td>
                     </tr>
@@ -2166,7 +2167,8 @@ onBeforeUnmount(() => {
                   <tr><th>Duration</th><td>{{ runDuration(runDetail) }}</td><th>Events</th><td>{{ runDetail.epg_events ?? "—" }}</td></tr>
                   <tr><th>Added</th><td>{{ runDetail.added }}</td><th>Edited</th><td>{{ runDetail.edited }}</td></tr>
                   <tr><th>Deleted</th><td>{{ runDetail.deleted }}</td><th>Skipped</th><td>{{ runDetail.skipped }}</td></tr>
-                  <tr><th>Library</th><td>{{ runDetail.library_movies ?? "—" }}</td><th>Conflicts</th><td>{{ runDetail.conflicts.length }}</td></tr>
+                  <tr><th>Managed timers</th><td>{{ runDetail.managed_timers ?? "—" }}</td><th>Library</th><td>{{ runDetail.library_movies ?? "—" }}</td></tr>
+                  <tr><th>Conflicts</th><td>{{ runDetail.conflicts.length }}</td><th></th><td></td></tr>
                 </tbody>
               </table>
 

@@ -115,6 +115,8 @@ export interface RunSummary {
   skipped: number;
   epg_events: number | null;
   library_movies: number | null;
+  /** Timers the registry owned when the cycle ended; null for older rows. */
+  managed_timers: number | null;
 }
 
 export interface RunOperation {

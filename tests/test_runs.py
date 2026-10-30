@@ -29,6 +29,7 @@ def test_a_run_is_recorded_with_its_counts_and_operations(tmp_path: Path) -> Non
         conflicts=["timer 7 changed by hand"],
         epg_events=16000,
         library_movies=67043,
+        managed_timers=3089,
         operations=[
             {
                 "operation_id": "op-1",
@@ -48,8 +49,49 @@ def test_a_run_is_recorded_with_its_counts_and_operations(tmp_path: Path) -> Non
     assert (run.status, run.added, run.deleted) == ("ok", 3, 2)
     assert run.sections == {"epg": 1.5, "scan": 12.0}
     assert run.conflicts == ("timer 7 changed by hand",)
+    assert run.managed_timers == 3089
     operations = history.operations("run-1")
     assert [(op.operation_id, op.action) for op in operations] == [("op-1", "add")]
+
+
+def test_a_run_database_from_before_the_managed_column_is_migrated(tmp_path: Path) -> None:
+    """runs.sqlite survives a release; the column is added, not demanded."""
+    import sqlite3
+
+    path = tmp_path / "runs.sqlite"
+    old = sqlite3.connect(path)
+    with old:
+        old.executescript(
+            """
+            CREATE TABLE runs (
+                run_id TEXT PRIMARY KEY,
+                started_at TEXT NOT NULL,
+                finished_at TEXT,
+                status TEXT NOT NULL,
+                trigger TEXT NOT NULL,
+                error TEXT,
+                error_detail TEXT,
+                timers_added INTEGER NOT NULL DEFAULT 0,
+                timers_edited INTEGER NOT NULL DEFAULT 0,
+                timers_deleted INTEGER NOT NULL DEFAULT 0,
+                timers_skipped INTEGER NOT NULL DEFAULT 0,
+                sections TEXT NOT NULL DEFAULT '{}',
+                conflicts TEXT NOT NULL DEFAULT '[]',
+                epg_events INTEGER,
+                library_movies INTEGER
+            );
+            INSERT INTO runs(run_id, started_at, status, trigger)
+            VALUES ('old-run', '2026-10-29T21:30:00+00:00', 'ok', 'schedule');
+            """
+        )
+    old.close()
+
+    history = RunHistory(path)
+    run = history.get("old-run")
+
+    assert run is not None
+    assert run.managed_timers is None, "a row written before the column stays unknown"
+    assert [record.run_id for record in history.recent()] == ["old-run"]
 
 
 def test_a_restart_marks_a_leftover_run_as_interrupted(tmp_path: Path) -> None:
@@ -79,6 +121,7 @@ def test_only_the_newest_runs_are_kept(tmp_path: Path) -> None:
             conflicts=[],
             epg_events=0,
             library_movies=0,
+            managed_timers=0,
             operations=[],
         )
 

@@ -562,3 +562,34 @@ def test_a_dry_run_plans_without_writing(tmp_path: Path) -> None:
     assert body["timers_edited"] == 0
     assert real.status_code == 200
     assert after_real < scheduled, "the replan applies the new rule"
+
+
+def test_a_run_records_how_many_timers_it_left_managed(tmp_path: Path) -> None:
+    """Run history answers "how many timers did this cycle leave behind"."""
+    from dvbviewer_timer.app import create_app
+
+    config_path = tmp_path / "config.yaml"
+    write_config(config_path)
+    app = create_app(
+        config_path,
+        tmp_path / "state",
+        client=FakeDvbms(),
+        avior_db=FakeAviorDb(subtitle_excludes=("Spielfilm",)),
+        library_scanner=lambda roots, **_kwargs: LibraryIndex((), {}, ()),
+        start_scheduler=False,
+    )
+
+    async def run():
+        async with app.router.lifespan_context(app):
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app), base_url="http://test"
+            ) as web:
+                await web.post("/api/reconcile")
+                return await web.get("/api/runs?limit=1")
+
+    response = asyncio.run(run())
+
+    assert response.status_code == 200
+    runs = response.json()
+    assert len(runs) == 1
+    assert runs[0]["managed_timers"] == 1

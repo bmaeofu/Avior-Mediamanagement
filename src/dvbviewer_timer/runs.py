@@ -37,6 +37,9 @@ class RunRecord:
     conflicts: tuple[str, ...]
     epg_events: int | None
     library_movies: int | None
+    # How many timers the registry managed when the cycle ended, so a run can be
+    # read against the timer population it produced.
+    managed_timers: int | None
 
 
 @dataclass(frozen=True)
@@ -72,7 +75,8 @@ class RunHistory:
                     sections TEXT NOT NULL DEFAULT '{}',
                     conflicts TEXT NOT NULL DEFAULT '[]',
                     epg_events INTEGER,
-                    library_movies INTEGER
+                    library_movies INTEGER,
+                    managed_timers INTEGER
                 );
                 CREATE TABLE IF NOT EXISTS run_operations (
                     run_id TEXT NOT NULL,
@@ -88,6 +92,13 @@ class RunHistory:
                 CREATE INDEX IF NOT EXISTS run_operations_by_run ON run_operations(run_id);
                 """
             )
+            # runs.sqlite outlives a release: add the column to a database that
+            # was written before it existed.
+            columns = {
+                row["name"] for row in connection.execute("PRAGMA table_info(runs)").fetchall()
+            }
+            if "managed_timers" not in columns:
+                connection.execute("ALTER TABLE runs ADD COLUMN managed_timers INTEGER")
 
     def _connect(self) -> sqlite3.Connection:
         connection = sqlite3.connect(self.path)
@@ -116,14 +127,15 @@ class RunHistory:
         conflicts: Sequence[str],
         epg_events: int | None,
         library_movies: int | None,
+        managed_timers: int | None,
         operations: Sequence[dict[str, object]],
     ) -> None:
         with self._connect() as connection:
             connection.execute(
                 "UPDATE runs SET finished_at = ?, status = ?, error = ?, error_detail = ?, "
                 "timers_added = ?, timers_edited = ?, timers_deleted = ?, timers_skipped = ?, "
-                "sections = ?, conflicts = ?, epg_events = ?, library_movies = ? "
-                "WHERE run_id = ?",
+                "sections = ?, conflicts = ?, epg_events = ?, library_movies = ?, "
+                "managed_timers = ? WHERE run_id = ?",
                 (
                     datetime.now(timezone.utc).isoformat(timespec="seconds"),
                     status,
@@ -137,6 +149,7 @@ class RunHistory:
                     json.dumps(list(conflicts), ensure_ascii=False),
                     epg_events,
                     library_movies,
+                    managed_timers,
                     run_id,
                 ),
             )
@@ -236,4 +249,5 @@ def _record(row: sqlite3.Row) -> RunRecord:
         conflicts=tuple(json.loads(row["conflicts"] or "[]")),
         epg_events=row["epg_events"],
         library_movies=row["library_movies"],
+        managed_timers=row["managed_timers"],
     )
