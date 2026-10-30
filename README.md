@@ -285,6 +285,10 @@ The container includes ffprobe from the `ffmpeg` package and serves the app on p
 - `GET /api/runs?limit=50` and `GET /api/runs/{run_id}` serve the same data. `state/runs.sqlite` keeps
   the newest 200 cycles; a cycle left `running` by a restart is marked `interrupted` on the next start.
 - Timer IDs are refreshed from DVBMS before mutations; only registry-confirmed managed timers may be changed or removed.
+- `state/` survives a restart: `decisions.json`, `epg.sqlite`, `timer-registry.sqlite`,
+  `runs.sqlite`, `last-run.json` and `library-index.json`. The last one is the scan result
+  (66,471 recordings, 27 MB, rebuilt in 1.3 s), so the GUI and the chat answer immediately
+  after a restart instead of reporting an empty library until the next cycle.
 - Back up `/mnt/user/appdata/dvbviewer_timer/config` and `/mnt/user/appdata/dvbviewer_timer/state` together. Do not back up or modify media through an array-disk path.
 - Verify connectivity from the container to the configured `server.base_url`; if the channel list is unavailable, check container DNS/networking and the Media Server's HTTP access settings.
 - Verify connectivity from the container to `avior_go.mongo_url` and that `Avior.name_exclude` / `Avior.sub_exclude` exist. A Mongo read failure is shown as `error` and blocks timer mutations.

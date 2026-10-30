@@ -68,7 +68,15 @@ from .domain import Channel, Decision, EpgEvent, TimerOptions, TimerRecord
 from .log_metadata import LogFacts
 from .dvbms import DvbmsClient, DvbmsError
 from .epg_store import EpgStore
-from .library import LibraryIndex, MovieFile, log_facts, normalize_title, scan_library
+from .library import (
+    LibraryIndex,
+    MovieFile,
+    library_from_payload,
+    library_payload,
+    log_facts,
+    normalize_title,
+    scan_library,
+)
 from . import chat as chat_module
 from . import procedures as procedures_module
 from .planner import (
@@ -513,16 +521,21 @@ class TimerApplication:
         # first scheduled cycle.
         self.decisions_path = self.state_dir / "decisions.json"
         self.last_decisions = self._load_decisions()
+        # The scan walks 67,000 files; until the next cycle runs, every answer
+        # about the library would be "nothing there". The index is written after
+        # each scan and rebuilt here, so a restart keeps answering.
+        self.library_path = self.state_dir / "library-index.json"
+        self.last_library: LibraryIndex | None = self._load_library()
         self.last_scan_errors: tuple[str, ...] = ()
         self.last_scanned_roots: tuple[str, ...] = ()
         self.last_root_counts: dict[str, int] = {}
-        # The last scanned library and the exclusion lists that shaped it, kept
-        # so the overview can judge foreign timers without a Mongo round trip.
-        self.last_library: LibraryIndex | None = None
+        # The exclusion lists that shape a name, filled by the next cycle.
         self._filename_exclusions: tuple[tuple[str, ...], tuple[str, ...]] = ((), ())
         self._log_includes: tuple[str, ...] = ()
-        self.last_library_count: int = 0
-        self.last_library_scanned_at: datetime | None = None
+        self.last_library_count: int = len(self.last_library.movies) if self.last_library else 0
+        self.last_library_scanned_at: datetime | None = (
+            self.last_library.scanned_at if self.last_library else None
+        )
         # Wall-clock seconds per reconciliation stage, so a slow run points at the
         # stage that took the time instead of requiring a profiler.
         self.last_phase_timings: dict[str, float] = {}
@@ -758,6 +771,9 @@ class TimerApplication:
             self.last_library = library
             self.last_library_count = len(library.movies)
             self.last_library_scanned_at = library.scanned_at
+            # Written once per cycle: 17 MB, and it is what makes the library
+            # answerable immediately after a restart.
+            await self._save_library(library)
             if library.scan_errors:
                 raise RuntimeError("library scan incomplete: " + "; ".join(library.scan_errors))
 
@@ -1135,6 +1151,10 @@ class TimerApplication:
             )
         if library_age is None:
             reasons.append("the library has not been scanned yet")
+        elif library_age > 48 * 3600:
+            reasons.append(
+                f"the library index is {library_age / 86400:.1f} days old"
+            )
         if cycle_age is not None and epg_age is not None and cycle_age > epg_age + 3600:
             reasons.append("the classification is older than the EPG snapshot")
 
@@ -1254,6 +1274,17 @@ class TimerApplication:
         temporary = path.with_suffix(path.suffix + ".tmp")
         temporary.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
         temporary.replace(path)
+
+    def _load_library(self) -> LibraryIndex | None:
+        try:
+            raw = json.loads(self.library_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+        return library_from_payload(raw)
+
+    async def _save_library(self, library: LibraryIndex) -> None:
+        payload = library_payload(library)
+        await asyncio.to_thread(self._write_json, self.library_path, payload)
 
     def _load_decisions(self) -> list[dict[str, object]]:
         try:

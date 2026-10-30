@@ -10,6 +10,8 @@ from typing import Sequence
 
 from movie_metadata.metadata import extract_txt_metadata
 
+from .log_metadata import RecordingMetadata
+
 from .log_metadata import LogFacts, RecordingMetadata, parse_log_facts
 
 
@@ -414,27 +416,156 @@ def scan_library(
             scanned_roots.append(str(root))
             root_counts[str(root)] = len(movies_by_path) - before
 
-    movies = _confirm_aliases(tuple(movies_by_path.values()))
+    return build_index(
+        tuple(movies_by_path.values()),
+        scan_errors=tuple(errors),
+        scanned_roots=tuple(scanned_roots),
+        root_counts=root_counts,
+        scanned_at=datetime.now().astimezone(),
+    )
+
+
+def library_payload(index: LibraryIndex) -> dict[str, object]:
+    """The index as plain JSON, so a restart can answer from it.
+
+    The scan walks 67,000 files and reads their sidecars; until the next cycle
+    runs, every question about the library would answer "nothing there". Only
+    what a decision needs is written: identity, resolution, audio layout, log
+    status and the metadata the planner ranks by.
+    """
+    return {
+        "scanned_at": index.scanned_at.isoformat() if index.scanned_at else None,
+        "scanned_roots": list(index.scanned_roots),
+        "root_counts": dict(index.root_counts),
+        "scan_errors": list(index.scan_errors),
+        "movies": [
+            {
+                "path": str(movie.path),
+                "canonical_key": movie.canonical_key,
+                "aliases": list(movie.aliases),
+                "year": movie.year,
+                "log_status": movie.log_status,
+                "duration_seconds": movie.duration_seconds,
+                "width": movie.width,
+                "height": movie.height,
+                "audio_codecs": list(movie.audio_codecs),
+                "audio_channels": list(movie.audio_channels),
+                "probe_error": movie.probe_error,
+                "info_line": movie.info_line,
+                "txt_duration_minutes": movie.txt_duration_minutes,
+                "metadata": (
+                    None
+                    if movie.metadata is None
+                    else {
+                        "event_id": movie.metadata.event_id,
+                        "pdc": movie.metadata.pdc,
+                        "timer_name": movie.metadata.timer_name,
+                        "timer_duration_seconds": movie.metadata.timer_duration_seconds,
+                        "recorded_duration_seconds": movie.metadata.recorded_duration_seconds,
+                        "errors": movie.metadata.errors,
+                        "total_size_bytes": movie.metadata.total_size_bytes,
+                        # The raw log lines are not carried over: nothing reads
+                        # them after the scan, and they would multiply the file
+                        # size - a decision re-reads the log through log_facts().
+                    }
+                ),
+            }
+            for movie in index.movies
+        ],
+    }
+
+
+def library_from_payload(payload: object) -> LibraryIndex | None:
+    """Rebuild the index from `library_payload`, or None when it is unusable."""
+    if not isinstance(payload, dict):
+        return None
+    raw_movies = payload.get("movies")
+    if not isinstance(raw_movies, list):
+        return None
+    movies: list[MovieFile] = []
+    for entry in raw_movies:
+        if not isinstance(entry, dict) or not entry.get("path"):
+            continue
+        metadata_raw = entry.get("metadata")
+        metadata = None
+        if isinstance(metadata_raw, dict):
+            metadata = RecordingMetadata(
+                event_id=metadata_raw.get("event_id"),
+                pdc=metadata_raw.get("pdc"),
+                timer_name=str(metadata_raw.get("timer_name") or ""),
+                timer_duration_seconds=metadata_raw.get("timer_duration_seconds"),
+                recorded_duration_seconds=metadata_raw.get("recorded_duration_seconds"),
+                errors=int(metadata_raw.get("errors") or 0),
+                total_size_bytes=metadata_raw.get("total_size_bytes"),
+                video_log_lines=tuple(metadata_raw.get("video_log_lines") or ()),
+                audio_log_lines=tuple(metadata_raw.get("audio_log_lines") or ()),
+            )
+        movies.append(
+            MovieFile(
+                path=Path(str(entry["path"])),
+                canonical_key=str(entry.get("canonical_key") or ""),
+                aliases=tuple(entry.get("aliases") or ()),
+                year=entry.get("year"),
+                log_status=str(entry.get("log_status") or "unknown"),
+                metadata=metadata,
+                duration_seconds=entry.get("duration_seconds"),
+                width=entry.get("width"),
+                height=entry.get("height"),
+                audio_codecs=tuple(entry.get("audio_codecs") or ()),
+                audio_channels=tuple(entry.get("audio_channels") or ()),
+                probe_error=entry.get("probe_error"),
+                info_line=entry.get("info_line"),
+                txt_duration_minutes=entry.get("txt_duration_minutes"),
+            )
+        )
+    scanned_at = payload.get("scanned_at")
+    try:
+        parsed = datetime.fromisoformat(str(scanned_at)) if scanned_at else None
+    except ValueError:
+        parsed = None
+    return build_index(
+        movies,
+        scan_errors=tuple(payload.get("scan_errors") or ()),
+        scanned_roots=tuple(payload.get("scanned_roots") or ()),
+        root_counts=dict(payload.get("root_counts") or {}),
+        scanned_at=parsed,
+    )
+
+
+def build_index(
+    movies: Sequence[MovieFile],
+    *,
+    scan_errors: Sequence[str] = (),
+    scanned_roots: Sequence[str] = (),
+    root_counts: dict[str, int] | None = None,
+    scanned_at: datetime | None = None,
+) -> LibraryIndex:
+    """Every lookup table the planner needs, built in one pass.
+
+    Used by the scan and by the restored index: a restart must not answer from
+    an empty library, so what the scan produced is written to the state
+    directory and rebuilt here.
+    """
+    confirmed = _confirm_aliases(tuple(movies))
     grouped: dict[str, list[MovieFile]] = {}
-    for movie in movies:
+    for movie in confirmed:
         if movie.canonical_key:
             grouped.setdefault(movie.canonical_key, []).append(movie)
     by_key = {key: tuple(values) for key, values in grouped.items()}
 
-    # One pass over the library builds every lookup table the planner needs.
     name_groups: dict[str, list[MovieFile]] = {}
-    for movie in movies:
+    for movie in confirmed:
         for key in (movie.canonical_key, *movie.aliases):
             if key:
                 name_groups.setdefault(normalize_title(key), []).append(movie)
     by_name = {key: tuple(values) for key, values in name_groups.items()}
 
     return LibraryIndex(
-        movies=movies,
+        movies=confirmed,
         by_canonical_key=by_key,
-        scan_errors=tuple(errors),
+        scan_errors=tuple(scan_errors),
         scanned_roots=tuple(scanned_roots),
-        root_counts=root_counts,
-        scanned_at=datetime.now().astimezone(),
+        root_counts=root_counts or {},
+        scanned_at=scanned_at,
         by_name_key=by_name,
     )

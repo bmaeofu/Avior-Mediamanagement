@@ -148,6 +148,8 @@ state. A recording added since the last cycle appears only after it runs.
 
 `log_status` is `current`, `outdated`, `missing` or `unknown`; it comes from the
 recording log beside the file, which is what the quality comparison reads.
+`scanned_at` is `null` only on a fresh installation, before the first scan: the index is
+written to `state/library-index.json` and restored on the next start.
 
 ---
 

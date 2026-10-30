@@ -15,7 +15,7 @@ from dvbviewer_timer.domain import EpgEvent
 from dvbviewer_timer.library import LibraryIndex, MovieFile
 from dvbviewer_timer.procedures import catalogue, lookup, planned
 
-from tests.test_app import FakeDvbms, empty_library, write_config
+from tests.test_app import FakeAviorDb, FakeDvbms, empty_library, write_config
 
 
 def event(title: str, subtitle: str, start: datetime) -> EpgEvent:
@@ -402,3 +402,73 @@ def test_the_reasoning_setting_maps_to_both_dialects() -> None:
     assert native["options"]["num_ctx"] == 8192
     assert compatible["reasoning_effort"] == "none"
     assert "think" not in compatible
+
+
+def test_the_library_index_survives_a_restart(tmp_path: Path) -> None:
+    """A restart must not answer "we have nothing" until the next cycle."""
+    from dvbviewer_timer.app import create_app
+    from dvbviewer_timer.library import build_index, library_from_payload, library_payload
+
+    config_path = tmp_path / "config.yaml"
+    write_config(config_path)
+    movie = recording("Stralsund - Tote Träume")
+    library = build_index(
+        [movie],
+        scanned_roots=["/media/tv"],
+        root_counts={"/media/tv": 1},
+        scanned_at=datetime(2026, 10, 29, 22, 30),
+    )
+
+    first = create_app(
+        config_path,
+        tmp_path / "state",
+        client=FakeDvbms(),
+        avior_db=FakeAviorDb(subtitle_excludes=("Spielfilm",)),
+        library_scanner=lambda roots, **_kwargs: library,
+        start_scheduler=False,
+    )
+
+    async def cycle() -> None:
+        async with first.router.lifespan_context(first):
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=first), base_url="http://test"
+            ) as web:
+                await web.post("/api/reconcile")
+
+    asyncio.run(cycle())
+    assert (tmp_path / "state" / "library-index.json").is_file()
+
+    restored = create_app(
+        config_path,
+        tmp_path / "state",
+        client=FakeDvbms(),
+        library_scanner=lambda roots, **_kwargs: library,
+        start_scheduler=False,
+    )
+
+    assert restored.state.timer_service.last_library_count == 1
+    assert restored.state.timer_service.last_library_scanned_at == datetime(2026, 10, 29, 22, 30)
+    assert library_from_payload(library_payload(library)) is not None
+
+
+def test_an_unreadable_library_file_is_not_fatal(tmp_path: Path) -> None:
+    from dvbviewer_timer.app import create_app
+    from dvbviewer_timer.library import library_from_payload
+
+    assert library_from_payload("nonsense") is None
+    assert library_from_payload({"movies": "nope"}) is None
+
+    config_path = tmp_path / "config.yaml"
+    write_config(config_path)
+    state = tmp_path / "state"
+    state.mkdir()
+    (state / "library-index.json").write_text("{ not json", encoding="utf-8")
+
+    app = create_app(
+        config_path,
+        state,
+        client=FakeDvbms(),
+        library_scanner=empty_library,
+        start_scheduler=False,
+    )
+    assert app.state.timer_service.last_library is None
