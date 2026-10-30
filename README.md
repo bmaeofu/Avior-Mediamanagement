@@ -20,7 +20,7 @@ Timer creation and reconciliation are automatic. The GUI is for configuration an
 
 3. Edit `/mnt/user/appdata/dvbviewer_timer/config/config.yaml` or use the GUI after the first start. Set `server.base_url` to a DVBMS URL reachable from this container. Set `avior_go.mongo_url` to `mongodb://192.168.178.75:27017`, keep `database: "Avior"`, and ensure the container can reach port `27017`. The app reads the `name_exclude` and `sub_exclude` collections directly (field `Name`) on every reconciliation; no Avior API or UI copy is involved. Add exact DVBMS channel IDs to `channels`; populate `film_rules`; confirm `/media/tv` and `/media/transcoded`; and review the quality, timer-cap, padding, recording, timezone, and reconciliation settings. Empty channel/rule lists or an unset Mongo URL disable automatic scheduling.
 
-4. Deploy the stack. The container is named `dvbviewer-timer`; check it with `docker logs dvbviewer-timer` and `docker exec -it dvbviewer-timer sh`. Open `http://<unraid-host>:10015`. The service reconciles on the configured cadence: a restart waits one `timer.reconciliation_interval_seconds` when `state/last-run.json` records an earlier run, and reconciles at once when that file is missing, because the timer state is then unknown. Only the Overview button or `POST /api/reconcile` starts a cycle on demand; a config save, an exclusion and an inclusion are stored and apply with the next scheduled cycle. Review Overview for connection, scanned-root, API, and timer-operation status.
+4. Deploy the stack. The container is named `dvbviewer-timer`; check it with `docker logs dvbviewer-timer` and `docker exec -it dvbviewer-timer sh`. Open `http://<unraid-host>:10015`. The service reconciles on the configured cadence: a restart waits one `timer.reconciliation_interval_seconds` when `state/last-run.json` records an earlier run, and reconciles at once when that file is missing, because the timer state is then unknown. Only the Overview buttons or a `POST` to `/api/reconcile` or `/api/replan` start a cycle on demand; a config save, an exclusion and an inclusion are stored and apply with the next scheduled cycle. The endpoints and their bodies are listed under *Driving the service from the command line*. Review Overview for connection, scanned-root, API, and timer-operation status.
 
 Compose mounts the user share `/mnt/user/media` at `/media` read-only. It mounts configuration at `/config` and SQLite state at `/state`; existing movies, logs, and sidecars are never modified. The application scans configured roots recursively and only considers `.mkv` files.
 
@@ -244,6 +244,92 @@ by movie and reports three things: movies with uncovered airings, movies whose
 covered airings exceed the cap of two, and movies whose covered airings share a
 single day. Before the deletion every airing the saved searches covered counts as
 covered, which is what makes the difference visible.
+
+## Driving the service from the command line
+
+Every button in the GUI is an HTTP call, so anything the GUI does can be scripted.
+The base URL is `http://<unraid-host>:10015`; the running service describes itself at
+`GET /docs` (Swagger UI, with *Try it out* for every endpoint) and `GET /openapi.json`.
+
+There is no authentication. The service assumes it is reachable only from the LAN,
+next to DVBMS and the media share; do not publish the port.
+
+### Cycles
+
+All cycle endpoints answer with the document the overview renders: `status`,
+`last_run_at`, `phase_timings`, `reconciliation_sections`, `timers_added`,
+`timers_edited`, `timers_deleted`, `timers_skipped`, `timers_reclaimed` and
+`reconciliation_conflicts`.
+
+| Endpoint | Runs | Reads | Writes |
+| --- | --- | --- | --- |
+| `POST /api/reconcile` | the full cycle | channel list, EPG when the snapshot is stale, library scan | timers, journal, run history |
+| `POST /api/replan` | classify, plan and commit | stored EPG snapshot, cached library index, timer list | timers, journal, run history |
+| `POST /api/replan?dry_run=true` | classify and plan only | same | nothing; the plan is the answer |
+| `POST /api/chat/reconcile?confirmed=true` | the full cycle, for a language model | same as `/api/reconcile` | same |
+
+`POST /api/chat/reconcile` without `confirmed` is refused with `409` and returns the
+measured cycle duration and the EPG freshness the caller should have quoted first.
+
+Two switches extend a replan: `refresh_epg=true` fetches the EPG before classifying and
+`scan_library=true` rescans the media roots. Neither is needed after a rule change,
+because the rules are evaluated against the stored snapshot.
+
+```powershell
+# Windows, PowerShell
+Invoke-RestMethod -Method Post "http://192.168.178.75:10015/api/replan?dry_run=true"
+```
+
+```bash
+# Unraid shell: the counters, without the rest of the status document
+curl -s -X POST "http://192.168.178.75:10015/api/replan" |
+  jq '{timers_added, timers_edited, timers_deleted, timers_skipped}'
+```
+
+Measured on the live installation: a full cycle takes 4 to 8 minutes, a replan about
+two (classify ~26 s, plan ~40 s, commit ~50 s for roughly 600 writes), a dry run about
+a minute. The commit dominates both, because DVBMS rewrites its timer database per
+change. Cycles are serialised by one lock, so a second call waits for the running one
+instead of interleaving with it. Every cycle, including a dry run, writes a row to the
+run history.
+
+### Configuration and lists
+
+| Endpoint | Body | Effect |
+| --- | --- | --- |
+| `PUT /api/config` | `{"yaml": "<the whole file>", "revision": "<fingerprint from GET>"}` | saves and applies at once, starts no cycle; a stale `revision` is refused with `409` |
+| `POST /api/exclusions` | `{"timer_id": "400358"}` | excludes the series of that timer and removes the timer |
+| `POST /api/exclusions/name` | `{"label": "NaturNah"}` | excludes a series by name, with no timer to start from |
+| `DELETE /api/exclusions/{key}` | - | drops an exclusion |
+| `POST /api/includes` | `{"items": [{"key": "...", "label": "..."}]}` | records broadcasts the operator picked; the next cycle plans them |
+| `DELETE /api/includes/{key}` | - | drops an include |
+
+### Timer cleanup
+
+These delete timers, so each one exists for a specific mess and nothing else calls it.
+
+| Endpoint | Body | Removes |
+| --- | --- | --- |
+| `POST /api/timers/purge-unreported` | - | managed timers whose journal kept no reason, then reconciles to recreate what is still wanted |
+| `POST /api/timers/delete-duplicates` | - | managed timers that repeat an airing another managed timer covers |
+| `POST /api/timers/delete-redundant-external` | - | foreign timers that duplicate a timer this service manages |
+| `POST /api/timers/delete-external` | `{"timer_ids": ["..."]}` | the listed foreign timers, after the operator confirmed the count |
+
+`GET /api/timers/redundant-external` lists what the third endpoint would delete, so the
+count can be checked before the call.
+
+### Rules, chat and reads
+
+| Endpoint | Body | Answers |
+| --- | --- | --- |
+| `POST /api/rules/preview` | `{"rules": [...]}` | how many airings each rule matches, using the real engine |
+| `POST /api/rules/regex-suggest` | `{"description": "...", "pattern": "", "examples": []}` | a draft regex, compiled and checked against the examples before it is offered |
+| `POST /api/chat` | `{"messages": [...]}` | one chat turn over the prepared read-only procedures |
+
+The read side - `status`, `channels`, `decisions`, `timers`, `library`, `lookup`,
+`planned`, `exclusions`, `includes`, `history`, `runs`, `runs/{id}`, `procedures` - is
+`GET` only and mutates nothing, which is why a chat client may call it without
+confirmation.
 
 ## Local development and verification
 
