@@ -275,9 +275,16 @@ const includeError = ref("");
 const decisionChannels = computed(() =>
   [...new Set(decisions.value.map((item) => item.event.channel_name || item.event.channel_id))].sort(),
 );
-const decisionTitles = computed(() =>
-  [...new Set(decisions.value.map((item) => item.event.title))].sort(),
-);
+// Same shape the timer filter uses: a suggestion is a title or a subtitle, so
+// typing an episode name offers it without knowing the title.
+const decisionSearchValues = computed(() => {
+  const values = new Set<string>();
+  for (const item of decisions.value) {
+    if (item.event.title) values.add(item.event.title);
+    if (item.event.subtitle) values.add(item.event.subtitle);
+  }
+  return [...values].sort().slice(0, 5000);
+});
 const filteredDecisions = computed(() => {
   const channel = filterChannel.value;
   // EPG titles carry runs of spaces ("Gov't  Mule"); collapse them so a search
@@ -1521,7 +1528,7 @@ onBeforeUnmount(() => {
             <v-card class="content-card decision-filters">
               <div class="filter-grid">
                 <v-select v-model="filterChannel" :items="decisionChannels" label="Channel" clearable density="compact" hide-details />
-                <v-combobox v-model="filterTitle" :items="decisionTitles" label="Title or subtitle" clearable density="compact" hide-details />
+                <v-combobox v-model="filterTitle" :items="decisionSearchValues" label="Title or subtitle" clearable density="compact" hide-details />
                 <v-text-field v-model="filterFrom" type="date" label="From" density="compact" hide-details />
                 <v-text-field v-model="filterTo" type="date" label="To" density="compact" hide-details />
                 <v-text-field v-model="filterMinMinutes" type="number" min="0" label="Duration from (min)" density="compact" hide-details />
