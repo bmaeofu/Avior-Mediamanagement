@@ -60,27 +60,59 @@ The Chat tab answers questions about planned recordings, the library and the ser
 itself. It calls the prepared procedures and shows which one produced the answer, so a
 reply can be traced instead of trusted.
 
+Primary and fallback are configured separately, because they are usually different
+hosts with different models:
+
+```yaml
+llm:
+  chat:
+    base_url: "http://192.168.178.65:11434"
+    model: "llama3.1:8b-instruct-q5_K_M"
+    api: openai
+    fallback:
+      base_url: "http://fallback-host:11434"
+      model: "llama3.1:8b-instruct-q3_K_L"
+      api: ollama
+      num_ctx: 8192
+  result_chars: 6000
 ```
-OLLAMA_CHAT_BASE_URL   http://host:11434/v1
-OLLAMA_CHAT_MODEL      llama3.1:8b-instruct-q5_K_M
+
+`api: openai` posts to `/chat/completions`, `api: ollama` to the native `/api/chat`. Only
+the native API honours `num_ctx` per request — the OpenAI-compatible path silently keeps
+the model's own window, verified against Ollama: a 4224-token prompt sent with
+`num_ctx: 512` through `/v1` still evaluated 4224 tokens, while `/api` refused it with
+"exceeds the available context size (512 tokens)".
+
+Environment (Komodo):
+
+```
+OLLAMA_CHAT_BASE_URL / OLLAMA_CHAT_MODEL / OLLAMA_CHAT_API / OLLAMA_CHAT_NUM_CTX
+OLLAMA_CHAT_FALLBACK_BASE_URL / OLLAMA_CHAT_FALLBACK_MODEL /
+OLLAMA_CHAT_FALLBACK_API / OLLAMA_CHAT_FALLBACK_NUM_CTX
+OLLAMA_CHAT_RESULT_CHARS
 ```
 
-Both fall back to `OLLAMA_BASE_URL` and `OLLAMA_MODEL` when empty, so an existing stack
-keeps working. `OLLAMA_CHAT_RESULT_CHARS` (default 6000) caps one tool result; lower it
-for a small-context fallback instance, which also needs a shorter history. If the chat endpoint fails, the fallback pair `OLLAMA_BASE_URL_FALLBACK` /
-`OLLAMA_MODEL_FALLBACK` answers instead; the reply names the model that served it.
+Without a `chat` block the classifier's pair answers. If an endpoint fails, the next one
+serves the turn, and the reply names it (`served_by`).
 
-Measured on this installation, German questions, temperature 0:
+Measured on this installation, German questions, tools offered:
 
-| Model | Größe | Tool-Aufruf | Tabellen-Auswahl | Zeit je Antwort |
+| Model | Größe | Tool-Aufruf | Tabellen-Auswahl | Zeit |
 |---|---|---|---|---|
-`llama3.1:8b-instruct-q5_K_M` | 5.7 GB | korrekt | vollständig | 3–14 s |
-`llama3.1:8b-instruct-q3_K_L` | 4.3 GB | korrekt | gelegentlich eine Zeile weniger | 3–9 s |
-`llama3.2:latest` | 2.0 GB | korrekt | gelegentlich eine Zeile weniger | 1–6 s |
-`qwen3:8b` | 5.2 GB | korrekt | vollständig | 25–70 s (Denkpause) |
+`llama3.1:8b-instruct-q5_K_M` | 5.7 GB | ja | 3/3 | 3–14 s |
+`llama3.1:8b-instruct-q3_K_L` | 4.3 GB | ja | 2–3/3 | 3–9 s |
+`qwen3:8b` / `qwen3:8b-iq3_m` | 5.2 / 3.9 GB | ja | 3/3 | 25–70 s |
+`spark-x2.5-4b-ctx8k-temp0` | 2.6 GB | ja | 3/3 | 6–12 s |
+`maternion/spark-x2.5:4b` | 2.6 GB | **nein** | 3/3 | 8–12 s |
+`qwen2.5-coder:*` | 4.4 GB | **nein** | 3/3 | 2–7 s |
+
+The last two write the call as prose instead of returning `tool_calls`, so they cannot
+drive the procedures. A model that answers without a tool call is worse than a slow
+one: every fact would be invented.
 
 A reconcile is never started by the model: `offer_reconcile` only makes the interface
 show a button with the measured duration of the last cycle, and the operator presses it.
+`/api/chat/reconcile` refuses without `confirmed=true`.
 
 ### Prepared procedures for a chat client
 

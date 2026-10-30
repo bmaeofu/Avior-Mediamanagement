@@ -427,21 +427,54 @@ class LlmConfig(StrictModel):
     fallback_base_url: str | None = None
     fallback_model: str | None = None
     minimum_confidence: float | None = Field(default=None, ge=0, le=1)
-    # The chat tab needs a model that can call tools and write German prose;
-    # classification only needs a decide-yes-or-no model. Empty falls back to
-    # `model` and `base_url`, so an existing configuration keeps working.
-    chat_model: str | None = None
-    chat_base_url: str | None = None
-    # Characters of one tool result the chat may show the model. The default
-    # fits a 4096-token context together with the system prompt and the tool
-    # schemas; a model that thinks before answering needs a smaller value.
-    chat_result_chars: int = Field(default=6000, ge=500, le=20000)
+    # The chat tab needs a model that calls tools and writes German prose;
+    # classification only needs a decide-yes-or-no model. `chat` is its own
+    # block because primary and fallback often are different hosts with
+    # different models - and only the native Ollama API can set the context per
+    # request, which a small fallback instance needs.
+    chat: "ChatConfig | None" = None
+    result_chars: int = Field(default=6000, ge=500, le=20000)
 
     @model_validator(mode="after")
     def validate_enabled_settings(self) -> "LlmConfig":
         if self.enabled and (not self.base_url or not self.model or self.minimum_confidence is None):
             raise ValueError("enabled LLM requires base_url, model, and minimum_confidence")
         return self
+
+
+class ChatEndpoint(StrictModel):
+    base_url: str
+    model: str
+    # "openai" posts to /chat/completions, "ollama" to the native /api/chat.
+    # Only the native API honours num_ctx per request.
+    api: Literal["openai", "ollama"] = "openai"
+    # Context window for this request; None keeps the model's own default.
+    # Only used with api: ollama.
+    num_ctx: int | None = Field(default=None, ge=512, le=131072)
+
+
+class ChatConfig(StrictModel):
+    base_url: str | None = None
+    model: str | None = None
+    api: Literal["openai", "ollama"] = "openai"
+    num_ctx: int | None = Field(default=None, ge=512, le=131072)
+    fallback: ChatEndpoint | None = None
+
+    @model_validator(mode="after")
+    def validate_endpoint(self) -> "ChatConfig":
+        if bool(self.base_url) != bool(self.model):
+            raise ValueError("chat needs both base_url and model, or neither")
+        return self
+
+    def primary(self) -> ChatEndpoint | None:
+        if not self.base_url or not self.model:
+            return None
+        return ChatEndpoint(
+            base_url=self.base_url,
+            model=self.model,
+            api=self.api,
+            num_ctx=self.num_ctx,
+        )
 
 
 class AppConfig(StrictModel):
@@ -514,12 +547,28 @@ def load_config(path: str | Path, environ: Mapping[str, str] | None = None) -> A
     # The chat tab needs a model that calls tools and writes German prose; the
     # classifier only decides yes or no. Keeping them apart lets the chat use
     # the better model without changing the classification.
+    chat = dict(llm.get("chat") or {})
     if env.get("OLLAMA_CHAT_BASE_URL"):
-        llm["chat_base_url"] = env["OLLAMA_CHAT_BASE_URL"]
+        chat["base_url"] = env["OLLAMA_CHAT_BASE_URL"]
     if env.get("OLLAMA_CHAT_MODEL"):
-        llm["chat_model"] = env["OLLAMA_CHAT_MODEL"]
-    if env.get("OLLAMA_CHAT_RESULT_CHARS"):
-        llm["chat_result_chars"] = env["OLLAMA_CHAT_RESULT_CHARS"]
+        chat["model"] = env["OLLAMA_CHAT_MODEL"]
+    if env.get("OLLAMA_CHAT_API"):
+        chat["api"] = env["OLLAMA_CHAT_API"]
+    if env.get("OLLAMA_CHAT_NUM_CTX"):
+        chat["num_ctx"] = env["OLLAMA_CHAT_NUM_CTX"]
+    fallback = dict(chat.get("fallback") or {})
+    if env.get("OLLAMA_CHAT_FALLBACK_BASE_URL"):
+        fallback["base_url"] = env["OLLAMA_CHAT_FALLBACK_BASE_URL"]
+    if env.get("OLLAMA_CHAT_FALLBACK_MODEL"):
+        fallback["model"] = env["OLLAMA_CHAT_FALLBACK_MODEL"]
+    if env.get("OLLAMA_CHAT_FALLBACK_API"):
+        fallback["api"] = env["OLLAMA_CHAT_FALLBACK_API"]
+    if env.get("OLLAMA_CHAT_FALLBACK_NUM_CTX"):
+        fallback["num_ctx"] = env["OLLAMA_CHAT_FALLBACK_NUM_CTX"]
+    if fallback:
+        chat["fallback"] = fallback
+    if chat:
+        llm["chat"] = chat
     data["llm"] = llm
 
     try:

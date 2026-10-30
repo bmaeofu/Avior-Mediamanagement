@@ -350,8 +350,7 @@ def test_the_chat_runs_a_tool_and_returns_its_reply() -> None:
         transport = httpx.MockTransport(handler)
         async with httpx.AsyncClient(transport=transport) as client:
             return await chat(
-                base_url="http://model.test/v1",
-                model="test-model",
+                endpoints=[{"base_url": "http://model.test/v1", "model": "test-model"}],
                 messages=[{"role": "user", "content": "Haben wir Stralsund?"}],
                 run_tool=run_tool,
                 client=client,

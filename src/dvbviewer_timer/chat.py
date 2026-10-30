@@ -35,6 +35,65 @@ OFFER_TOOL = {
 }
 
 
+async def _turn(
+    http: httpx.AsyncClient,
+    endpoint: Mapping[str, object],
+    conversation: Sequence[Mapping[str, object]],
+    tools: Sequence[Mapping[str, object]],
+    timeout: float,
+) -> dict[str, object]:
+    """One model turn, spoken in the dialect the endpoint understands.
+
+    `openai` posts to /chat/completions and takes the tool arguments as a JSON
+    string. `ollama` posts to the native /api/chat, where `num_ctx` can be set
+    per request - the OpenAI-compatible path silently ignores that field, which
+    is why a fallback instance with a small context needs the native one.
+    """
+    base = str(endpoint.get("base_url") or "").rstrip("/")
+    model = str(endpoint.get("model") or "")
+    if endpoint.get("api") == "ollama":
+        options: dict[str, object] = {"temperature": 0.2}
+        if endpoint.get("num_ctx"):
+            options["num_ctx"] = int(endpoint["num_ctx"])
+        payload = {
+            "model": model,
+            "messages": conversation,
+            "tools": tools,
+            "stream": False,
+            "options": options,
+        }
+        response = await http.post(base + "/api/chat", json=payload, timeout=timeout)
+        if response.status_code == 400:
+            # Ollama answers 400 when it cannot parse the model's own tool call
+            # ("Value looks like object, but can't find closing '}' symbol").
+            # The generation is stochastic even at low temperature, so one
+            # repeat usually produces a valid call.
+            response = await http.post(base + "/api/chat", json=payload, timeout=timeout)
+        response.raise_for_status()
+        message = response.json()["message"]
+        # Native shape, kept as received: the follow-up assistant message must
+        # repeat it verbatim, with the arguments as an object, or the next turn
+        # is rejected with "can't find closing '}' symbol".
+        return {
+            "content": message.get("content") or "",
+            "tool_calls": message.get("tool_calls") or [],
+        }
+
+    response = await http.post(
+        base + "/chat/completions",
+        json={
+            "model": model,
+            "messages": conversation,
+            "tools": tools,
+            "tool_choice": "auto",
+            "temperature": 0.2,
+        },
+        timeout=timeout,
+    )
+    response.raise_for_status()
+    return response.json()["choices"][0]["message"]
+
+
 def _tool_spec(procedure: Mapping[str, object]) -> dict[str, object]:
     properties: dict[str, object] = {}
     required: list[str] = []
@@ -89,13 +148,11 @@ Regeln:
 
 async def chat(
     *,
-    base_url: str,
-    model: str,
+    endpoints: Sequence[Mapping[str, object]],
     messages: Sequence[Mapping[str, str]],
     run_tool: Callable[[str, dict[str, object]], Awaitable[dict[str, object]]],
     timeout: float = 180.0,
     client: httpx.AsyncClient | None = None,
-    fallback: tuple[str, str] | None = None,
     result_chars: int = 6000,
     history: int = 8,
 ) -> dict[str, object]:
@@ -119,26 +176,14 @@ async def chat(
     offer: dict[str, object] | None = None
     own_client = client is None
     http = client or httpx.AsyncClient(timeout=timeout)
-    endpoints = [(base_url, model)]
-    if fallback and fallback[0] and fallback[1]:
-        endpoints.append((fallback[0], fallback[1]))
+    if not endpoints:
+        raise ValueError("chat needs at least one endpoint")
     active = 0
     try:
         for _round in range(MAX_ROUNDS):
-            endpoint, model_name = endpoints[active]
+            endpoint = endpoints[active]
             try:
-                response = await http.post(
-                    endpoint.rstrip("/") + "/chat/completions",
-                    json={
-                        "model": model_name,
-                        "messages": conversation,
-                        "tools": tools,
-                        "tool_choice": "auto",
-                        "temperature": 0.2,
-                    },
-                    timeout=timeout,
-                )
-                response.raise_for_status()
+                choice = await _turn(http, endpoint, conversation, tools, timeout)
             except httpx.HTTPError:
                 # The primary host is unreachable or refused the model: the
                 # fallback instance keeps the chat usable, at the cost of
@@ -147,43 +192,56 @@ async def chat(
                     active += 1
                     continue
                 raise
-            choice = response.json()["choices"][0]["message"]
             calls = choice.get("tool_calls") or []
             if not calls:
                 return {
                     "reply": (choice.get("content") or "").strip(),
                     "tool_calls": executed,
                     "reconcile_offer": offer,
-                    "served_by": {"base_url": endpoints[active][0], "model": endpoints[active][1]},
+                    "served_by": {
+                        "base_url": endpoints[active].get("base_url"),
+                        "model": endpoints[active].get("model"),
+                        "api": endpoints[active].get("api", "openai"),
+                    },
                 }
             conversation.append(
                 {"role": "assistant", "content": choice.get("content") or "", "tool_calls": calls}
             )
             for call in calls:
                 name = call["function"]["name"]
-                try:
-                    arguments = json.loads(call["function"]["arguments"] or "{}")
-                except ValueError:
-                    arguments = {}
+                raw_arguments = call["function"].get("arguments")
+                if isinstance(raw_arguments, dict):
+                    arguments = raw_arguments
+                else:
+                    try:
+                        arguments = json.loads(raw_arguments or "{}")
+                    except ValueError:
+                        arguments = {}
                 if name == "offer_reconcile":
                     offer = await run_tool("offer_reconcile", {})
                     result: dict[str, object] = offer
                 else:
                     result = await run_tool(name, arguments)
                 executed.append({"name": name, "arguments": arguments, "ok": "error" not in result})
-                conversation.append(
-                    {
-                        "role": "tool",
-                        "tool_call_id": call.get("id") or name,
-                        "content": json.dumps(result, ensure_ascii=False, default=str)[:result_chars],
-                    }
-                )
+                message: dict[str, object] = {
+                    "role": "tool",
+                    "content": json.dumps(result, ensure_ascii=False, default=str)[:result_chars],
+                }
+                if endpoints[active].get("api") == "ollama":
+                    message["tool_name"] = name
+                else:
+                    message["tool_call_id"] = call.get("id") or name
+                conversation.append(message)
         return {
             "reply": "Die Frage braucht mehr Schritte, als ich in einem Zug beantworten kann. "
             "Bitte enger fassen, zum Beispiel mit einem Zeitraum oder einem Titel.",
             "tool_calls": executed,
             "reconcile_offer": offer,
-            "served_by": {"base_url": endpoints[active][0], "model": endpoints[active][1]},
+            "served_by": {
+                "base_url": endpoints[active].get("base_url"),
+                "model": endpoints[active].get("model"),
+                "api": endpoints[active].get("api", "openai"),
+            },
         }
     finally:
         if own_client:

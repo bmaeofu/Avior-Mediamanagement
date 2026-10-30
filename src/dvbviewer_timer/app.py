@@ -2051,14 +2051,50 @@ def create_app(
     async def post_chat(request: ChatRequest):
         """Answer one turn of the chat, running the prepared procedures."""
         config = service.config
-        base_url = config.llm.chat_base_url or config.llm.base_url
-        model = config.llm.chat_model or config.llm.model
-        if not base_url or not model:
+        chat_config = config.llm.chat
+        endpoints: list[dict[str, object]] = []
+        primary = chat_config.primary() if chat_config is not None else None
+        if primary is not None:
+            endpoints.append(
+                {
+                    "base_url": primary.base_url,
+                    "model": primary.model,
+                    "api": primary.api,
+                    "num_ctx": primary.num_ctx,
+                }
+            )
+        elif config.llm.base_url and config.llm.model:
+            # An existing stack keeps working: the classifier's pair answers.
+            endpoints.append(
+                {
+                    "base_url": config.llm.base_url,
+                    "model": config.llm.model,
+                    "api": "openai",
+                }
+            )
+        if chat_config is not None and chat_config.fallback is not None:
+            endpoints.append(
+                {
+                    "base_url": chat_config.fallback.base_url,
+                    "model": chat_config.fallback.model,
+                    "api": chat_config.fallback.api,
+                    "num_ctx": chat_config.fallback.num_ctx,
+                }
+            )
+        elif config.llm.fallback_base_url and config.llm.fallback_model:
+            endpoints.append(
+                {
+                    "base_url": config.llm.fallback_base_url,
+                    "model": config.llm.fallback_model,
+                    "api": "openai",
+                }
+            )
+        if not endpoints:
             raise HTTPException(
                 status_code=400,
                 detail=(
-                    "no chat model configured: set llm.chat_base_url/chat_model "
-                    "(or OLLAMA_BASE_URL and OLLAMA_MODEL)"
+                    "no chat model configured: set llm.chat (or OLLAMA_CHAT_BASE_URL "
+                    "and OLLAMA_CHAT_MODEL)"
                 ),
             )
         messages = [
@@ -2070,16 +2106,10 @@ def create_app(
             raise HTTPException(status_code=422, detail="no message")
         try:
             return await chat_module.chat(
-                base_url=base_url,
-                model=model,
+                endpoints=endpoints,
                 messages=messages,
                 run_tool=run_chat_tool,
-                fallback=(
-                    (config.llm.fallback_base_url or "", config.llm.fallback_model or "")
-                    if config.llm.fallback_base_url and config.llm.fallback_model
-                    else None
-                ),
-                result_chars=config.llm.chat_result_chars,
+                result_chars=config.llm.result_chars,
             )
         except httpx.HTTPError as exc:
             raise HTTPException(status_code=502, detail=f"chat model failed: {exc}") from exc

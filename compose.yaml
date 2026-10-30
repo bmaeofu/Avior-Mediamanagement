@@ -21,12 +21,19 @@ services:
       OLLAMA_BASE_URL_FALLBACK: ${OLLAMA_BASE_URL_FALLBACK:-}
       OLLAMA_MODEL: ${OLLAMA_MODEL:-}
       OLLAMA_MODEL_FALLBACK: ${OLLAMA_MODEL_FALLBACK:-}
-      # Chat tab: a tool-calling model, separate from the classifier. Empty
+      # Chat tab: a tool-calling model with its own fallback instance. Empty
       # falls back to OLLAMA_BASE_URL and OLLAMA_MODEL.
       OLLAMA_CHAT_BASE_URL: ${OLLAMA_CHAT_BASE_URL:-}
       OLLAMA_CHAT_MODEL: ${OLLAMA_CHAT_MODEL:-}
-      # Characters of one tool result. Lower it for a 4096-token
-      # fallback instance, e.g. 2500.
+      # openai posts to /chat/completions, ollama to /api/chat. Only the native
+      # API honours NUM_CTX per request.
+      OLLAMA_CHAT_API: ${OLLAMA_CHAT_API:-openai}
+      OLLAMA_CHAT_NUM_CTX: ${OLLAMA_CHAT_NUM_CTX:-}
+      OLLAMA_CHAT_FALLBACK_BASE_URL: ${OLLAMA_CHAT_FALLBACK_BASE_URL:-}
+      OLLAMA_CHAT_FALLBACK_MODEL: ${OLLAMA_CHAT_FALLBACK_MODEL:-}
+      OLLAMA_CHAT_FALLBACK_API: ${OLLAMA_CHAT_FALLBACK_API:-ollama}
+      OLLAMA_CHAT_FALLBACK_NUM_CTX: ${OLLAMA_CHAT_FALLBACK_NUM_CTX:-8192}
+      # Characters of one tool result the chat sends to the model.
       OLLAMA_CHAT_RESULT_CHARS: ${OLLAMA_CHAT_RESULT_CHARS:-6000}
     ports:
       - "${DVBVIEWER_TIMER_PORT:-10015}:8080"
