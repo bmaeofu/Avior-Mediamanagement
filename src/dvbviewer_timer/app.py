@@ -844,6 +844,7 @@ class TimerApplication:
                 log_reader=self.log_reader,
                 duplicate_policy=self.duplicate_policy,
                 refresh_known_recordings=config.media.refresh_known_recordings,
+                quality_tier_pattern=config.media.quality_tier_pattern,
             )
             timings["plan"] = time.perf_counter() - started
 
@@ -1242,7 +1243,9 @@ class TimerApplication:
         read_log = self.log_reader or self._default_log_reader()
         # Built once: the same tier lookup the planner uses, so a copy stored as
         # "Film (720p, STEREO)" counts as the recording too.
-        quality_tiers = _quality_tier_index(library.movies)
+        quality_tiers = _quality_tier_index(
+            library.movies, self.config.media.quality_tier_pattern
+        )
         # A foreign timer can duplicate a broadcast this service already
         # records: a saved search from before the whitelist, or the same
         # programme on a second channel of the same broadcaster. Two timers for

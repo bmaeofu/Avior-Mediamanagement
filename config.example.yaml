@@ -32,6 +32,11 @@ media:
   # default - it widens every rule at once, so check the plan first.
   refresh_known_recordings: false
   series_banners: []
+  # The suffix Avior-Go appends to a kept second copy: "(720p)",
+  # "(720p, STEREO)", "(1080p, 5.1)". The planner strips it to find the copy
+  # its own tier would have produced. A year or an episode counter in
+  # parentheses must stay part of the name - hence the narrow marker list.
+  quality_tier_pattern: '\s*\((?:sd|hd|uhd|4k|\d{3,4}[pi])(?:\s*,\s*[a-z0-9. ]+)?\)\s*$'
   search_paths:
     - "/media/tv"
     - "/media/transcoded/SD"

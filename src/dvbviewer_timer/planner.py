@@ -66,6 +66,7 @@ def plan_movie_timers(
     log_reader: Callable[[MovieFile], LogFacts | None] | None = None,
     duplicate_policy: DuplicatePolicy | None = None,
     refresh_known_recordings: bool = False,
+    quality_tier_pattern: str | None = None,
 ) -> DesiredTimerSet:
     """Plan a capped, date-spread set of future timers for included movie events.
 
@@ -80,7 +81,7 @@ def plan_movie_timers(
     }
     quality_config = log_quality or LogQualityConfig()
     channel_resolutions = channel_resolutions or {}
-    quality_tiers = _quality_tier_index(library.movies)
+    quality_tiers = _quality_tier_index(library.movies, quality_tier_pattern)
     if duplicate_policy is not None and duplicate_policy.strip_patterns:
         # One pass over the library, so the Avior comparison key is not rebuilt
         # for every airing.
@@ -602,7 +603,9 @@ _QUALITY_TIER = re.compile(
 )
 
 
-def _quality_tier_index(movies: Sequence[MovieFile]) -> dict[str, tuple[MovieFile, ...]]:
+def _quality_tier_index(
+    movies: Sequence[MovieFile], pattern: str | None = None
+) -> dict[str, tuple[MovieFile, ...]]:
     """Recordings of the same film that carry a quality tier in their name.
 
     The library keeps one file per tier ("FilmeHD1/Little Big Man (720p).mkv"
@@ -610,10 +613,11 @@ def _quality_tier_index(movies: Sequence[MovieFile]) -> dict[str, tuple[MovieFil
     whose only copy sits in a tier folder looks like a new film and is recorded
     again.
     """
+    tier = re.compile(pattern or _QUALITY_TIER.pattern, re.IGNORECASE)
     index: dict[str, list[MovieFile]] = defaultdict(list)
     for movie in movies:
         stem = movie.path.stem
-        stripped = _QUALITY_TIER.sub("", stem)
+        stripped = tier.sub("", stem)
         if stripped == stem:
             continue
         key = normalize_title(stripped)

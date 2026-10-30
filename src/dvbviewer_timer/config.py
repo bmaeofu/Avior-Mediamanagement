@@ -99,6 +99,14 @@ class MediaConfig(StrictModel):
     # psychopathisch" and the same text reversed name one episode). Each entry
     # is a regular expression matched at either end.
     series_banners: tuple[str, ...] = ()
+    # The suffix Avior-Go appends when it keeps a second, inferior copy:
+    # "Film (720p)", "Film (720p, STEREO)", "Film (1080p, 5.1)". The planner
+    # strips it to find the copy its own tier would have produced. A year in
+    # parentheses must stay, because it separates two different films, and an
+    # episode counter must stay as well - hence the narrow marker list.
+    quality_tier_pattern: str = (
+        r"\s*\((?:sd|hd|uhd|4k|\d{3,4}[pi])(?:\s*,\s*[a-z0-9. ]+)?\)\s*$"
+    )
     # Let the quality policy decide about airings the library already holds,
     # whatever the rules say. A rule names what is wanted; this switch covers
     # what is already there: an airing whose recording fails the policy (no
@@ -107,6 +115,18 @@ class MediaConfig(StrictModel):
     # rule: an airing no rule mentions is compared as soon as the library holds
     # the film.
     refresh_known_recordings: bool = False
+
+    @field_validator("quality_tier_pattern")
+    @classmethod
+    def validate_quality_tier_pattern(cls, value: str) -> str:
+        pattern = value.strip()
+        if not pattern:
+            raise ValueError("quality_tier_pattern must not be empty")
+        try:
+            re.compile(pattern, re.IGNORECASE)
+        except re.error as exc:
+            raise ValueError(f"invalid quality_tier_pattern {pattern!r}: {exc}") from exc
+        return pattern
 
     @field_validator("series_prefixes")
     @classmethod

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import pytest
@@ -93,6 +94,34 @@ def test_empty_avior_database_is_rejected(tmp_path: Path) -> None:
     with pytest.raises(ConfigError, match="database"):
         load_config(write_config(tmp_path, data), environ={})
 
+
+
+def test_the_quality_tier_pattern_has_the_expected_default(tmp_path: Path) -> None:
+    config = load_config(write_config(tmp_path, valid_config()), environ={})
+
+    compiled = re.compile(config.media.quality_tier_pattern, re.IGNORECASE)
+
+    assert compiled.sub("", "Film (720p, 5.1)") == "Film"
+    assert compiled.sub("", "Film (2024)") == "Film (2024)"
+    assert compiled.sub("", "Film (2)") == "Film (2)"
+
+
+def test_a_custom_quality_tier_pattern_is_accepted(tmp_path: Path) -> None:
+    data = valid_config()
+    data["media"] = {"search_paths": ["/media/tv"], "quality_tier_pattern": r"\s*\[\d+p\]\s*$"}
+
+    config = load_config(write_config(tmp_path, data), environ={})
+
+    assert config.media.quality_tier_pattern == r"\s*\[\d+p\]\s*$"
+
+
+@pytest.mark.parametrize("pattern", ["", "   ", "(unclosed"])
+def test_a_broken_quality_tier_pattern_is_rejected(tmp_path: Path, pattern: str) -> None:
+    data = valid_config()
+    data["media"] = {"search_paths": ["/media/tv"], "quality_tier_pattern": pattern}
+
+    with pytest.raises(ConfigError, match="quality_tier_pattern"):
+        load_config(write_config(tmp_path, data), environ={})
 
 
 def test_a_daily_schedule_is_parsed(tmp_path: Path) -> None:
