@@ -469,6 +469,11 @@ async def _delete_owned_timers(
     failed: list[ManagedTimer] = []
     conflicts: list[str] = []
     pending: list[tuple[TimerOperation, ManagedTimer]] = []
+    # A delete DVBMS did not answer is not a failed delete: after a batch of
+    # hundreds of writes the server sometimes answers late (ReadTimeout) while
+    # it has executed the request. The refreshed list decides, and its answer is
+    # remembered for the conflict message.
+    unanswered: dict[str, str] = {}
     for owner in owners:
         current = _timer_for_owner(owner, live)
         if current is None:
@@ -487,21 +492,21 @@ async def _delete_owned_timers(
         try:
             await client.delete_timer(current.timer_id)
         except Exception as exc:  # noqa: BLE001 - the verification below decides
-            registry.fail_operation(operation.operation_id, str(exc))
-            failed.append(owner)
-            conflicts.append(f"could not delete timer for {owner.movie_key}: {exc}")
-            continue
+            unanswered[owner.event_key] = str(exc)
         pending.append((operation, owner))
 
     if pending:
         refreshed = await client.get_timers()
         for operation, owner in pending:
             if _timer_for_owner(owner, refreshed) is not None:
-                registry.fail_operation(
-                    operation.operation_id, "deleted timer still present in refreshed timer list"
+                error = unanswered.get(
+                    owner.event_key, "deleted timer still present in refreshed timer list"
                 )
+                registry.fail_operation(operation.operation_id, error)
                 failed.append(owner)
-                conflicts.append(f"could not safely remove obsolete timer for {owner.movie_key}")
+                conflicts.append(
+                    f"could not safely remove obsolete timer for {owner.movie_key}: {error}"
+                )
             else:
                 registry.commit_operation(operation.operation_id, None)
                 deleted += 1

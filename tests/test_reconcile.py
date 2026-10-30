@@ -467,3 +467,109 @@ def test_the_closest_airing_wins_when_a_title_runs_back_to_back() -> None:
     payload = {"channel_id": channel, "title": title, "start": wanted.start.isoformat()}
 
     assert _timer_for_operation(operation, payload, timers).timer_id == "399251"
+
+
+def test_a_delete_that_times_out_but_takes_effect_is_not_a_conflict(tmp_path) -> None:
+    """DVBMS answers late after a large batch; the refreshed list decides."""
+    import asyncio
+    from datetime import datetime
+
+    from dvbviewer_timer.domain import TimerRecord
+    from dvbviewer_timer.reconcile import _delete_owned_timers
+    from dvbviewer_timer.registry import TimerOperation, TimerRegistry
+
+    registry = TimerRegistry(tmp_path / "state" / "timer-registry.sqlite")
+    owner_timer = TimerRecord(
+        timer_id="41",
+        guid="{g}",
+        channel_id="c",
+        event_id="e",
+        pdc="p",
+        start=datetime(2026, 11, 1, 2, 48),
+        stop=datetime(2026, 11, 1, 4, 18),
+        title="Legendäre Zugabenteuer",
+        source="API",
+        recording=False,
+    )
+    registry.record_pending(
+        TimerOperation(
+            operation_id="op-1",
+            event_key="c|e|p",
+            movie_key="legendärezugabenteuer",
+            action="add",
+            payload_json="{}",
+        )
+    )
+    registry.commit_operation("op-1", owner_timer)
+
+    class LateClient:
+        def __init__(self) -> None:
+            self.deleted = False
+
+        async def get_timers(self):
+            # First read sees the timer, the refreshed read finds it gone.
+            return [owner_timer] if not self.deleted else []
+
+        async def delete_timer(self, timer_id):
+            self.deleted = True
+            raise TimeoutError("ReadTimeout('')")
+
+    deleted, failed, conflicts = asyncio.run(
+        _delete_owned_timers(
+            LateClient(),
+            registry,
+            registry.load_managed_timers(),
+        )
+    )
+
+    assert (deleted, failed, conflicts) == (1, [], [])
+    assert registry.load_managed_timers() == []
+
+
+def test_a_delete_that_really_failed_keeps_the_conflict(tmp_path) -> None:
+    import asyncio
+    from datetime import datetime
+
+    from dvbviewer_timer.domain import TimerRecord
+    from dvbviewer_timer.reconcile import _delete_owned_timers
+    from dvbviewer_timer.registry import TimerOperation, TimerRegistry
+
+    registry = TimerRegistry(tmp_path / "state" / "timer-registry.sqlite")
+    owner_timer = TimerRecord(
+        timer_id="41",
+        guid="{g}",
+        channel_id="c",
+        event_id="e",
+        pdc="p",
+        start=datetime(2026, 11, 1, 2, 48),
+        stop=datetime(2026, 11, 1, 4, 18),
+        title="Legendäre Zugabenteuer",
+        source="API",
+        recording=False,
+    )
+    registry.record_pending(
+        TimerOperation(
+            operation_id="op-1",
+            event_key="c|e|p",
+            movie_key="legendärezugabenteuer",
+            action="add",
+            payload_json="{}",
+        )
+    )
+    registry.commit_operation("op-1", owner_timer)
+
+    class DeadClient:
+        async def get_timers(self):
+            return [owner_timer]
+
+        async def delete_timer(self, timer_id):
+            raise TimeoutError("ReadTimeout('')")
+
+    deleted, failed, conflicts = asyncio.run(
+        _delete_owned_timers(DeadClient(), registry, registry.load_managed_timers())
+    )
+
+    assert deleted == 0
+    assert len(failed) == 1
+    assert conflicts and "ReadTimeout" in conflicts[0]
+    assert len(registry.load_managed_timers()) == 1
