@@ -989,7 +989,15 @@ class TimerApplication:
                 # Dry run: the plan is the answer, nothing is written. Used to
                 # see what a rule change would do before applying it.
                 self._phase("commit", "dry run")
-                self.last_report = ReconcileReport()
+                started = time.perf_counter()
+                self.last_report = await reconcile_timers(
+                    self.client,
+                    self.registry,
+                    desired,
+                    timer_options,
+                    channel_options,
+                    dry_run=True,
+                )
             elif intent_count or has_managed:
                 self._phase("commit", f"{intent_count} intents")
                 started = time.perf_counter()

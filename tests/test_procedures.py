@@ -557,5 +557,8 @@ def test_a_dry_run_plans_without_writing(tmp_path: Path) -> None:
     assert scheduled >= 1
     assert dry.status_code == 200
     assert after_dry == scheduled, "a dry run must not touch DVBMS"
+    body = dry.json()
+    assert body["timers_deleted"] >= 1, "the preview must report the deletion"
+    assert body["timers_edited"] == 0
     assert real.status_code == 200
     assert after_real < scheduled, "the replan applies the new rule"

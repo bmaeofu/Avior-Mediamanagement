@@ -81,8 +81,13 @@ async def reconcile_timers(
     channel_options: Mapping[str, TimerOptions] | None = None,
     *,
     parallel_deletes: int = 1,
+    dry_run: bool = False,
 ) -> ReconcileReport:
-    """Converge the app-owned timers to the current desired event set."""
+    """Converge the app-owned timers to the current desired event set.
+
+    `dry_run` walks the same path but writes neither DVBMS nor the journal, so
+    the report answers "what would this config do" before anything changes.
+    """
     report = ReconcileReport()
 
     def mark(name: str, started: float) -> float:
@@ -95,7 +100,12 @@ async def reconcile_timers(
     live_timers = await cache.get()
     clock = mark("open", clock)
     pending_before = registry.load_pending_operations()
-    blocked_event_keys = _recover_pending_operations(registry, live_timers)
+    if dry_run:
+        # Recovery commits operations; a preview must not. An unresolved
+        # operation therefore counts as blocked for this pass.
+        blocked_event_keys = {operation.event_key for operation in pending_before}
+    else:
+        blocked_event_keys = _recover_pending_operations(registry, live_timers)
     clock = mark("recover", clock)
     assigned_event_keys: set[str] = set()
     blocked_movie_keys = {
@@ -144,6 +154,10 @@ async def reconcile_timers(
                 _timer_needs_update(current, event, options)
                 or owner.event_key != event_key
             ):
+                if dry_run:
+                    report.edited += 1
+                    assigned_event_keys.add(event_key)
+                    continue
                 edit = await _submit_timer_edit(
                     client,
                     registry,
@@ -172,6 +186,10 @@ async def reconcile_timers(
         )
         if owner_and_timer is not None and not owner_and_timer[1].recording:
             owner, existing = owner_and_timer
+            if dry_run:
+                report.edited += 1
+                assigned_event_keys.add(event_key)
+                continue
             edit = await _submit_timer_edit(
                 client,
                 registry,
@@ -206,6 +224,9 @@ async def reconcile_timers(
             if intent.all_audio_tracks is None
             else replace(base_options, all_audio_tracks=intent.all_audio_tracks)
         )
+        if dry_run:
+            report.added += 1
+            continue
         operation, payload, delivered, error = await _submit_timer_add(
             client,
             registry,
@@ -229,7 +250,7 @@ async def reconcile_timers(
                 )
 
     clock = mark("intent_loop", clock)
-    if pending_edits:
+    if pending_edits and not dry_run:
         confirmed_edits = await _verify_pending_edits(client, registry, pending_edits)
         cache.invalidate()
         forget_managed()
@@ -240,7 +261,7 @@ async def reconcile_timers(
             else:
                 report.conflicts.append(f"could not safely update timer for {event_key}")
                 blocked_movie_keys.add(operation.movie_key)
-    if pending_adds:
+    if pending_adds and not dry_run:
         confirmed = await _verify_pending_adds(client, registry, pending_adds)
         cache.invalidate()
         forget_managed()
@@ -271,7 +292,9 @@ async def reconcile_timers(
             report.skipped += 1
             continue
         obsolete.append(owner)
-    if obsolete:
+    if obsolete and dry_run:
+        report.deleted += len(obsolete)
+    elif obsolete:
         deleted, _failed, conflicts = await _delete_owned_timers(
             client, registry, obsolete, parallel_deletes
         )
