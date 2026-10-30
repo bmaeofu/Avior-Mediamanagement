@@ -23,6 +23,92 @@ def timer() -> TimerRecord:
     )
 
 
+def test_a_row_whose_timer_moved_is_reclaimed(tmp_path) -> None:
+    """DVBMS reassigns the id; the row still names the broadcast, not the id."""
+    registry = TimerRegistry(tmp_path / "timer-state.sqlite")
+    operation = TimerOperation(
+        operation_id="op-1",
+        event_key="channel-1|event-1|pdc-1",
+        movie_key="allesgelogen",
+        action="add",
+        payload_json=json.dumps({"event_aliases": []}),
+    )
+    registry.record_pending(operation)
+    registry.commit_operation("op-1", timer())
+    # The timer now carries a new id and a new event identity.
+    moved = replace(timer(), timer_id="99", guid="{moved-guid}")
+
+    reclaimed = registry.reclaim_ownership([moved])
+
+    assert reclaimed == [("channel-1|event-1|pdc-1", "41", "99")]
+    assert registry.managed_timer_ids_for([moved]) == {"99"}
+
+
+def test_a_row_is_reclaimed_through_its_aliases(tmp_path) -> None:
+    """An earlier identity of the same broadcast still points at it."""
+    registry = TimerRegistry(tmp_path / "timer-state.sqlite")
+    operation = TimerOperation(
+        operation_id="op-1",
+        event_key="channel-1|old-event|old-pdc",
+        movie_key="allesgelogen",
+        action="add",
+        payload_json=json.dumps({"event_aliases": []}),
+    )
+    registry.record_pending(operation)
+    registry.commit_operation("op-1", replace(timer(), event_id="old-event", pdc="old-pdc"))
+    # A later edit moved the row to the new identity and kept the old one.
+    edit = TimerOperation(
+        operation_id="op-2",
+        event_key="channel-1|new-event|new-pdc",
+        movie_key="allesgelogen",
+        action="edit",
+        payload_json=json.dumps(
+            {"event_aliases": [], "replace_event_key": "channel-1|old-event|old-pdc"}
+        ),
+    )
+    registry.record_pending(edit)
+    registry.commit_operation("op-2", replace(timer(), timer_id="41"))
+    moved = replace(timer(), timer_id="99", event_id="new-event", pdc="new-pdc")
+
+    reclaimed = registry.reclaim_ownership([moved])
+
+    assert reclaimed and reclaimed[0][2] == "99"
+    assert registry.managed_timer_ids_for([moved]) == {"99"}
+
+
+def test_an_ambiguous_candidate_is_not_adopted(tmp_path) -> None:
+    """Two live timers answering to the row: a wrong guess would edit a stranger."""
+    registry = TimerRegistry(tmp_path / "timer-state.sqlite")
+    operation = TimerOperation(
+        operation_id="op-1",
+        event_key="channel-1|event-1|pdc-1",
+        movie_key="allesgelogen",
+        action="add",
+        payload_json=json.dumps({"event_aliases": []}),
+    )
+    registry.record_pending(operation)
+    registry.commit_operation("op-1", timer())
+    one = replace(timer(), timer_id="99", guid="{a}")
+    two = replace(timer(), timer_id="100", guid="{b}")
+
+    assert registry.reclaim_ownership([one, two]) == []
+
+
+def test_a_live_row_is_left_alone(tmp_path) -> None:
+    registry = TimerRegistry(tmp_path / "timer-state.sqlite")
+    operation = TimerOperation(
+        operation_id="op-1",
+        event_key="channel-1|event-1|pdc-1",
+        movie_key="allesgelogen",
+        action="add",
+        payload_json=json.dumps({"event_aliases": []}),
+    )
+    registry.record_pending(operation)
+    registry.commit_operation("op-1", timer())
+
+    assert registry.reclaim_ownership([timer()]) == []
+
+
 def test_pending_add_commits_managed_timer_and_survives_restart(tmp_path) -> None:
     path = tmp_path / "timer-state.sqlite"
     registry = TimerRegistry(path)

@@ -505,6 +505,9 @@ class TimerApplication:
         # Wall-clock seconds per reconciliation stage, so a slow run points at the
         # stage that took the time instead of requiring a profiler.
         self.last_phase_timings: dict[str, float] = {}
+        # Timers whose registry row pointed at a dead id and was re-pointed at
+        # the live one during the last cycle.
+        self.timers_reclaimed: int = 0
         # What the current cycle is doing. Written before each stage so a run
         # that appears stuck says where it is instead of a bare "running".
         self.phase: str = "idle"
@@ -805,6 +808,17 @@ class TimerApplication:
                 logging.getLogger(__name__).info(
                     "dropped %d registry rows that duplicated another timer", pruned
                 )
+            # Then follow a timer whose identity drifted: the row still names the
+            # broadcast, the stored id no longer exists. Without this the timer
+            # looks foreign and the plan schedules a second one for it.
+            reclaimed = self.registry.reclaim_ownership(timers)
+            self.timers_reclaimed = len(reclaimed)
+            if reclaimed:
+                logging.getLogger(__name__).info(
+                    "reclaimed %d timer(s) whose stored id had drifted: %s",
+                    len(reclaimed),
+                    ", ".join(f"{old_id or 'none'}->{new_id}" for _key, old_id, new_id in reclaimed[:10]),
+                )
             managed_ids = self.registry.managed_timer_ids_for(timers)
 
             self._phase("plan", f"{len(decisions)} decisions")
@@ -1048,6 +1062,7 @@ class TimerApplication:
         return {
             "status": self.last_status,
             "avior_go_status": self.avior_go_status,
+            "timers_reclaimed": self.timers_reclaimed,
             "last_run_at": self.last_run_at,
             "last_error": self.last_error,
             "last_error_detail": self.last_error_detail,

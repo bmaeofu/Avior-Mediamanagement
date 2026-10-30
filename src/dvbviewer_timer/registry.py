@@ -210,6 +210,124 @@ class TimerRegistry:
             or timer_signature(timer) in owner_signatures
         }
 
+    def reclaim_ownership(self, timers: Sequence[TimerRecord]) -> list[tuple[str, str, str]]:
+        """Re-point rows whose stored timer is gone onto the live timer it names.
+
+        DVBMS reassigns event ids and PDC values when its EPG updates. An edit
+        that follows the new identity can leave the stored timer id behind: the
+        timer keeps running, the row keeps an id that no longer exists, the
+        overview calls the timer foreign and the next cycle schedules a second
+        one for the same broadcast.
+
+        A row is reclaimed only when exactly one live timer answers to its event
+        key, one of its aliases or its signature, and no other row holds that
+        timer. Anything ambiguous stays as it is - a wrong adoption would let the
+        planner edit a timer it does not own.
+
+        The second pass adopts a timer no row claims at all when the registry
+        still holds a payload for its event key: that payload is the record of
+        the add or edit this service sent, so the timer is ours even though its
+        row is gone. Without that pass the planner treats the broadcast as
+        unplanned and schedules a second timer for it.
+        """
+        if not timers:
+            return []
+        live = {timer.timer_id: timer for timer in timers if timer.timer_id}
+        claimed: set[str] = set()
+        reclaimed: list[tuple[str, str, str]] = []
+        with self._connect() as connection:
+            rows = connection.execute(
+                "SELECT event_key, timer_id, event_aliases, timer_signature FROM managed_timers"
+            ).fetchall()
+            claimed = {row["timer_id"] for row in rows if row["timer_id"]}
+            for row in rows:
+                if row["timer_id"] and row["timer_id"] in live:
+                    continue
+                wanted = {row["event_key"]}
+                try:
+                    wanted.update(json.loads(row["event_aliases"] or "[]"))
+                except (TypeError, ValueError):
+                    pass
+                candidates = [
+                    timer
+                    for timer in timers
+                    if timer.timer_id
+                    and timer.timer_id not in claimed
+                    and (
+                        _slot_key(timer) in wanted
+                        or (
+                            row["timer_signature"]
+                            and timer_signature(timer) == row["timer_signature"]
+                        )
+                    )
+                ]
+                if len(candidates) != 1:
+                    continue
+                timer = candidates[0]
+                connection.execute(
+                    "UPDATE managed_timers SET timer_id = ?, timer_guid = ?, "
+                    "timer_signature = ?, updated_at = ? WHERE event_key = ?",
+                    (
+                        timer.timer_id,
+                        timer.guid,
+                        timer_signature(timer),
+                        datetime.now(timezone.utc).isoformat(),
+                        row["event_key"],
+                    ),
+                )
+                claimed.add(timer.timer_id)
+                reclaimed.append((row["event_key"], row["timer_id"] or "", timer.timer_id))
+
+            # Second pass: a timer with no row at all, but with a payload we wrote.
+            unclaimed = [timer for timer in timers if timer.timer_id and timer.timer_id not in claimed]
+            if unclaimed:
+                payloads = {
+                    row["event_key"]: row["payload_json"]
+                    for row in connection.execute(
+                        "SELECT event_key, payload_json FROM timer_payloads"
+                    )
+                }
+                now = datetime.now(timezone.utc).isoformat()
+                for timer in unclaimed:
+                    key = _slot_key(timer)
+                    raw = payloads.get(key)
+                    if raw is None:
+                        continue
+                    try:
+                        payload = json.loads(raw)
+                    except (TypeError, ValueError):
+                        continue
+                    if not isinstance(payload, dict):
+                        continue
+                    movie_key = str(payload.get("movie_key") or "")
+                    if not movie_key:
+                        continue
+                    aliases = list(payload.get("event_aliases") or ())
+                    replaced = payload.get("replace_event_key")
+                    if replaced:
+                        aliases.append(str(replaced))
+                    aliases = tuple(dict.fromkeys(alias for alias in aliases if alias and alias != key))
+                    connection.execute(
+                        "INSERT INTO managed_timers("
+                        "event_key, movie_key, timer_signature, timer_guid, timer_id, "
+                        "event_aliases, status, updated_at) VALUES (?, ?, ?, ?, ?, ?, 'active', ?) "
+                        "ON CONFLICT(event_key) DO UPDATE SET timer_id = excluded.timer_id, "
+                        "timer_guid = excluded.timer_guid, timer_signature = excluded.timer_signature, "
+                        "movie_key = excluded.movie_key, updated_at = excluded.updated_at",
+                        (
+                            key,
+                            movie_key,
+                            timer_signature(timer),
+                            timer.guid,
+                            timer.timer_id,
+                            json.dumps(aliases),
+                            now,
+                        ),
+                    )
+                    claimed.add(timer.timer_id)
+                    reclaimed.append((key, "", timer.timer_id))
+        return reclaimed
+
     def prune_duplicate_owners(self, timers: Sequence[TimerRecord]) -> int:
         """Drop rows that describe a timer another row already owns.
 
@@ -434,6 +552,11 @@ class TimerRegistry:
                 "UPDATE managed_timers SET status='obsolete', updated_at=? WHERE event_key=?",
                 (datetime.now(timezone.utc).isoformat(), event_key),
             )
+
+
+def _slot_key(timer: TimerRecord) -> str:
+    """The event identity the registry uses as a key."""
+    return f"{timer.channel_id}|{timer.event_id or ''}|{timer.pdc or ''}"
 
 
 def timer_signature(timer: TimerRecord) -> str:
