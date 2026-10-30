@@ -268,6 +268,10 @@ timer:
   # Daily start of the automatic cycle in `timezone` ("22:30"). Empty keeps
   # the EPG-driven schedule: a cycle waits for the next EPG refresh.
   schedule_at: "22:30"
+  # Obsolete timers deleted at once. DVBMS rewrites its timer database per
+  # delete (~0.8 s each), so four cut the cleanup time to about a third.
+  # 1 restores the sequential behaviour.
+  parallel_deletes: 4
   timezone: "Europe/Berlin"
 
 llm:

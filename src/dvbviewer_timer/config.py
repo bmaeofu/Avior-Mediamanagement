@@ -387,6 +387,12 @@ class TimerConfig(StrictModel):
     # while the EPG snapshot is unchanged. This value is the floor between two
     # cycles and the retry delay after a failed one.
     reconciliation_interval_seconds: int = Field(default=300, ge=30)
+    # How many obsolete timers may be deleted at once. DVBMS rewrites its timer
+    # database per delete, which costs ~0.8 s; four at a time cut the cleanup
+    # from 116 s to about a third without flooding the server. 1 keeps the old
+    # sequential behaviour. Adds and edits stay sequential: they carry PDC
+    # monitoring, where a wrong order breaks the recording.
+    parallel_deletes: int = Field(default=4, ge=1, le=16)
     # Daily start of the automatic cycle, in `timezone` ("22:30"). Empty keeps
     # the EPG-driven schedule: a cycle waits for the next EPG refresh.
     schedule_at: time | None = None

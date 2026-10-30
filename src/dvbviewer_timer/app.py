@@ -994,7 +994,12 @@ class TimerApplication:
                 self._phase("commit", f"{intent_count} intents")
                 started = time.perf_counter()
                 self.last_report = await reconcile_timers(
-                    self.client, self.registry, desired, timer_options, channel_options
+                    self.client,
+                    self.registry,
+                    desired,
+                    timer_options,
+                    channel_options,
+                    parallel_deletes=config.timer.parallel_deletes,
                 )
             else:
                 # No action to take, so the timer list is not read at all.

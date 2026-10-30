@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import time
 import uuid
@@ -78,6 +79,8 @@ async def reconcile_timers(
     desired: DesiredTimerSet,
     options: TimerOptions,
     channel_options: Mapping[str, TimerOptions] | None = None,
+    *,
+    parallel_deletes: int = 1,
 ) -> ReconcileReport:
     """Converge the app-owned timers to the current desired event set."""
     report = ReconcileReport()
@@ -269,7 +272,9 @@ async def reconcile_timers(
             continue
         obsolete.append(owner)
     if obsolete:
-        deleted, _failed, conflicts = await _delete_owned_timers(client, registry, obsolete)
+        deleted, _failed, conflicts = await _delete_owned_timers(
+            client, registry, obsolete, parallel_deletes
+        )
         report.deleted += deleted
         report.conflicts.extend(conflicts)
         if deleted:
@@ -454,6 +459,7 @@ async def _delete_owned_timers(
     client,
     registry: TimerRegistry,
     owners: Sequence[ManagedTimer],
+    parallel: int = 1,
 ) -> tuple[int, list[ManagedTimer], list[str]]:
     """Delete every obsolete timer with two list reads in total.
 
@@ -468,7 +474,7 @@ async def _delete_owned_timers(
     deleted = 0
     failed: list[ManagedTimer] = []
     conflicts: list[str] = []
-    pending: list[tuple[TimerOperation, ManagedTimer]] = []
+    pending: list[tuple[TimerOperation, ManagedTimer, str]] = []
     # A delete DVBMS did not answer is not a failed delete: after a batch of
     # hundreds of writes the server sometimes answers late (ReadTimeout) while
     # it has executed the request. The refreshed list decides, and its answer is
@@ -489,15 +495,26 @@ async def _delete_owned_timers(
             uuid.uuid4().hex, owner.event_key, owner.movie_key, "delete", payload
         )
         registry.record_pending(operation)
-        try:
-            await client.delete_timer(current.timer_id)
-        except Exception as exc:  # noqa: BLE001 - the verification below decides
-            unanswered[owner.event_key] = str(exc)
-        pending.append((operation, owner))
+        pending.append((operation, owner, current.timer_id))
+
+    if pending:
+        # DVBMS rewrites its timer database per delete; one call costs ~0.8 s.
+        # Deletes are independent of each other and safe to repeat, so a few run
+        # at once. The verification below still decides for every one of them.
+        limit = asyncio.Semaphore(max(1, parallel))
+
+        async def send(owner: ManagedTimer, timer_id: str) -> None:
+            async with limit:
+                try:
+                    await client.delete_timer(timer_id)
+                except Exception as exc:  # noqa: BLE001 - the verification decides
+                    unanswered[owner.event_key] = str(exc)
+
+        await asyncio.gather(*(send(owner, timer_id) for _op, owner, timer_id in pending))
 
     if pending:
         refreshed = await client.get_timers()
-        for operation, owner in pending:
+        for operation, owner, _timer_id in pending:
             if _timer_for_owner(owner, refreshed) is not None:
                 error = unanswered.get(
                     owner.event_key, "deleted timer still present in refreshed timer list"

@@ -573,3 +573,134 @@ def test_a_delete_that_really_failed_keeps_the_conflict(tmp_path) -> None:
     assert len(failed) == 1
     assert conflicts and "ReadTimeout" in conflicts[0]
     assert len(registry.load_managed_timers()) == 1
+
+
+def test_deletes_run_in_parallel_when_asked(tmp_path) -> None:
+    """DVBMS costs ~0.8 s per delete; four at once cut the cleanup time."""
+    import asyncio
+    import time
+    from datetime import datetime
+
+    from dvbviewer_timer.domain import TimerRecord
+    from dvbviewer_timer.reconcile import _delete_owned_timers
+    from dvbviewer_timer.registry import TimerOperation, TimerRegistry
+
+    def build(count: int) -> tuple[TimerRegistry, list[TimerRecord]]:
+        registry = TimerRegistry(tmp_path / f"state-{count}-{time.time_ns()}" / "timer-registry.sqlite")
+        timers = []
+        for index in range(count):
+            timer = TimerRecord(
+                timer_id=str(100 + index),
+                guid=f"{{g{index}}}",
+                channel_id="c",
+                event_id=f"e{index}",
+                pdc=f"p{index}",
+                start=datetime(2026, 11, 1, 2, 48),
+                stop=datetime(2026, 11, 1, 4, 18),
+                title=f"Folge {index}",
+                source="API",
+                recording=False,
+            )
+            registry.record_pending(
+                TimerOperation(
+                    operation_id=f"op-{index}",
+                    event_key=f"c|e{index}|p{index}",
+                    movie_key="serie",
+                    action="add",
+                    payload_json="{}",
+                )
+            )
+            registry.commit_operation(f"op-{index}", timer)
+            timers.append(timer)
+        return registry, timers
+
+    class SlowClient:
+        def __init__(self) -> None:
+            self.gone: set[str] = set()
+            self.active = 0
+            self.peak = 0
+
+        async def get_timers(self):
+            return [timer for timer in timers if timer.timer_id not in self.gone]
+
+        async def delete_timer(self, timer_id):
+            self.active += 1
+            self.peak = max(self.peak, self.active)
+            await asyncio.sleep(0.05)
+            self.gone.add(timer_id)
+            self.active -= 1
+
+    timers: list[TimerRecord] = []
+    registry, timers = build(8)
+
+    client = SlowClient()
+    started = time.perf_counter()
+    deleted, failed, conflicts = asyncio.run(
+        _delete_owned_timers(client, registry, registry.load_managed_timers(), parallel=4)
+    )
+    elapsed = time.perf_counter() - started
+
+    assert (deleted, failed, conflicts) == (8, [], [])
+    assert client.peak > 1, "deletes did not overlap"
+    assert elapsed < 8 * 0.05, f"still sequential: {elapsed:.2f} s"
+
+
+def test_deletes_stay_sequential_with_parallel_one(tmp_path) -> None:
+    import asyncio
+    import time
+    from datetime import datetime
+
+    from dvbviewer_timer.domain import TimerRecord
+    from dvbviewer_timer.reconcile import _delete_owned_timers
+    from dvbviewer_timer.registry import TimerOperation, TimerRegistry
+
+    registry = TimerRegistry(tmp_path / "state" / "timer-registry.sqlite")
+    timers = []
+    for index in range(4):
+        timer = TimerRecord(
+            timer_id=str(200 + index),
+            guid=f"{{s{index}}}",
+            channel_id="c",
+            event_id=f"e{index}",
+            pdc=f"p{index}",
+            start=datetime(2026, 11, 1, 2, 48),
+            stop=datetime(2026, 11, 1, 4, 18),
+            title=f"Folge {index}",
+            source="API",
+            recording=False,
+        )
+        registry.record_pending(
+            TimerOperation(
+                operation_id=f"op-{index}",
+                event_key=f"c|e{index}|p{index}",
+                movie_key="serie",
+                action="add",
+                payload_json="{}",
+            )
+        )
+        registry.commit_operation(f"op-{index}", timer)
+        timers.append(timer)
+
+    class SlowClient:
+        def __init__(self) -> None:
+            self.gone: set[str] = set()
+            self.active = 0
+            self.peak = 0
+
+        async def get_timers(self):
+            return [timer for timer in timers if timer.timer_id not in self.gone]
+
+        async def delete_timer(self, timer_id):
+            self.active += 1
+            self.peak = max(self.peak, self.active)
+            await asyncio.sleep(0.02)
+            self.gone.add(timer_id)
+            self.active -= 1
+
+    client = SlowClient()
+    deleted, _failed, conflicts = asyncio.run(
+        _delete_owned_timers(client, registry, registry.load_managed_timers(), parallel=1)
+    )
+
+    assert (deleted, conflicts) == (4, [])
+    assert client.peak == 1, "parallel=1 must stay sequential"
