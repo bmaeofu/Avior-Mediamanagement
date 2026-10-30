@@ -54,6 +54,15 @@ Compose mounts the user share `/mnt/user/media` at `/media` read-only. It mounts
 - The Timers view lists only open managed and external entries, one list at a time, with the reason each timer exists and the movie cap. Both the timer lists and the EPG decisions can be narrowed to series or to one-off films; a title counts as a series when any configured `series.episode_patterns` entry matches it, or when it appears on at least three distinct days — `SOKO Wismar` or `Terra X` carry no episode marker, yet no film airs twenty times in three weeks. The API reports which rule applied in `series_basis`. Unresolved identities remain explicit and do not receive a guessed cap assignment. EPG decisions distinguish deterministic rules from LLM-derived classifications.
 - Existing-film identity is the file name, because Avior-Go derives that name from title and Info line in the first place. The release year refines it for films only: when both sides state a year and they differ, the recording is treated as a different film and the airing is planned. Series are matched by name alone, because their Info line carries the episode name and the year there is the production year, not part of the episode identity. The Info line is not examined separately; `movie_metadata.metadata.extract_txt_metadata()` on the same-stem `.txt` supplies country, year and runtime. A file that cannot be matched by name does not suppress anything.
 
+### Prepared procedures for a chat client
+
+`GET /api/procedures` serves a catalogue of the read-only procedures a language model
+may call: `lookup` (one title or series across library, EPG and timers), `library_search`
+and `planned_recordings`. Each entry carries its parameter list and the shape of its
+result, so a client can be configured from the running service instead of a copy that
+goes stale. `docs/procedures.md` explains the same for a human reader, including the
+verdict rules (`planned`, `have_it`, `airing_not_planned`, `not_found`).
+
 ### Duplicate handling mirrors Avior-Go
 
 The service must not record what Avior-Go would then throw away, so the

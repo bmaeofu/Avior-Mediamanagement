@@ -1,0 +1,276 @@
+"""The prepared procedures: catalogue, library search, lookup, planned window."""
+
+from __future__ import annotations
+
+import asyncio
+from dataclasses import replace
+from datetime import date, datetime, timedelta
+from pathlib import Path
+
+import httpx
+import pytest
+
+from dvbviewer_timer.domain import EpgEvent
+from dvbviewer_timer.library import LibraryIndex, MovieFile
+from dvbviewer_timer.procedures import catalogue, lookup, planned
+
+from tests.test_app import FakeDvbms, empty_library, write_config
+
+
+def event(title: str, subtitle: str, start: datetime) -> EpgEvent:
+    return EpgEvent(
+        channel_id="channel-1",
+        epg_id="epg-1",
+        event_id=f"e-{title}-{start:%d%H}",
+        pdc=None,
+        channel_name="ZDF HD (AC3,deu)",
+        title=title,
+        subtitle=subtitle,
+        description="",
+        content_code=None,
+        technical_tags=(),
+        start=start,
+        stop=start + timedelta(minutes=90),
+    )
+
+
+def decision(title: str, subtitle: str, start: datetime, *, rule="include", plan="add", reason=""):
+    return {
+        "event": event(title, subtitle, start),
+        "action": rule,
+        "timer_action": plan,
+        "timer_reason": reason,
+        "is_series": False,
+    }
+
+
+def timer(title: str, subtitle: str, start: datetime, *, reason="new matching movie"):
+    return {
+        "title": title,
+        "subtitle": subtitle,
+        "start": start.isoformat(),
+        "channel_name": "ZDF HD (AC3,deu)",
+        "reason": reason,
+        "recording": False,
+        "runtime_minutes": 90,
+    }
+
+
+def recording(name: str, width: int = 1280, height: int = 720) -> MovieFile:
+    return MovieFile(
+        path=Path("/media/tv/FilmeHD1") / f"{name}.mkv",
+        canonical_key="".join(character for character in name.casefold() if character.isalnum()),
+        aliases=(),
+        year=None,
+        log_status="current",
+        metadata=None,
+        duration_seconds=5400.0,
+        width=width,
+        height=height,
+        audio_codecs=("ac3",),
+        audio_channels=(2,),
+        info_line="Krimireihe, Deutschland 2025",
+    )
+
+
+TODAY = date(2026, 10, 30)
+
+
+def test_a_planned_airing_is_reported_as_planned() -> None:
+    result = lookup(
+        "Stralsund",
+        decisions=[decision("Stralsund - Dunkle Tiefen", "Krimireihe", datetime(2026, 10, 31, 20, 15))],
+        timer_rows=[timer("Stralsund - Dunkle Tiefen", "Krimireihe", datetime(2026, 10, 31, 20, 13))],
+        library=[],
+        today=TODAY,
+    )
+
+    match = result["matches"][0]
+    assert match["verdict"] == "planned"
+    assert match["timer"]["next_start"] == "2026-10-31T20:13:00"
+    assert match["epg"]["airings"] == 1
+
+
+def test_a_recording_without_a_timer_is_have_it() -> None:
+    result = lookup(
+        "Stralsund",
+        decisions=[decision("Stralsund - Tote Träume", "Krimireihe", datetime(2026, 11, 16, 22, 15), plan="skip")],
+        timer_rows=[],
+        library=[recording("Stralsund - Tote Träume")],
+        today=TODAY,
+    )
+
+    match = result["matches"][0]
+    assert match["verdict"] == "have_it"
+    assert match["library"]["count"] == 1
+    assert match["library"]["best"] == "1280x720"
+
+
+def test_an_airing_without_timer_or_copy_is_unplanned() -> None:
+    result = lookup(
+        "Terra X",
+        decisions=[decision("Terra X", "Dokumentation", datetime(2026, 11, 4, 22, 0), plan="unresolved")],
+        timer_rows=[],
+        library=[],
+        today=TODAY,
+    )
+
+    assert result["matches"][0]["verdict"] == "airing_not_planned"
+
+
+def test_unplanned_only_drops_planned_and_recorded_works() -> None:
+    result = lookup(
+        "Stralsund",
+        decisions=[
+            decision("Stralsund - Dunkle Tiefen", "Krimireihe", datetime(2026, 10, 31, 20, 15)),
+            decision("Stralsund - Tote Träume", "Krimireihe", datetime(2026, 11, 16, 22, 15)),
+            decision("Stralsund - Neue Folge", "Krimireihe", datetime(2026, 11, 20, 20, 15), plan="unresolved"),
+        ],
+        timer_rows=[timer("Stralsund - Dunkle Tiefen", "Krimireihe", datetime(2026, 10, 31, 20, 13))],
+        library=[recording("Stralsund - Tote Träume")],
+        unplanned_only=True,
+        today=TODAY,
+    )
+
+    assert [match["title"] for match in result["matches"]] == ["Stralsund - Neue Folge"]
+
+
+def test_kind_filters_on_the_info_line() -> None:
+    result = lookup(
+        "Spielfilme",
+        decisions=[
+            decision("Kleine Spielfilme", "Spielfilm USA 1970", datetime(2026, 11, 3, 21, 0)),
+            decision("Kleine Spielfilme", "Dokumentation, Deutschland 2024", datetime(2026, 11, 4, 22, 0)),
+        ],
+        timer_rows=[],
+        library=[],
+        kind="spielfilm",
+        today=TODAY,
+    )
+
+    assert result["matches"][0]["epg"]["airings"] == 1
+
+
+def test_the_date_window_limits_airings() -> None:
+    result = lookup(
+        "Terra X",
+        decisions=[
+            decision("Terra X", "Dokumentation", datetime(2026, 11, 4, 22, 0)),
+            decision("Terra X", "Dokumentation", datetime(2026, 11, 20, 22, 0)),
+        ],
+        timer_rows=[],
+        library=[],
+        start_from=date(2026, 11, 4),
+        start_to=date(2026, 11, 5),
+        today=TODAY,
+    )
+
+    assert result["matches"][0]["epg"]["airings"] == 1
+
+
+def test_an_empty_query_returns_nothing() -> None:
+    assert lookup("  ", decisions=[], timer_rows=[], library=[])["matches"] == []
+
+
+def test_the_limit_reports_that_it_cut() -> None:
+    decisions = [
+        decision(f"Stralsund - Folge {index}", "Krimireihe", datetime(2026, 11, 1, 20, index))
+        for index in range(5)
+    ]
+
+    result = lookup("Stralsund", decisions=decisions, timer_rows=[], library=[], limit=2, today=TODAY)
+
+    assert len(result["matches"]) == 2
+    assert result["truncated"] is True
+
+
+def test_planned_lists_timers_in_the_window() -> None:
+    rows = [
+        timer("Krimi A", "Krimireihe", datetime(2026, 11, 2, 20, 15)),
+        timer("Spielfilm B", "Spielfilm", datetime(2026, 11, 3, 20, 15)),
+        timer("Zu spät", "Krimireihe", datetime(2026, 12, 1, 20, 15)),
+    ]
+
+    result = planned(rows, start_from=date(2026, 11, 2), start_to=date(2026, 11, 8), kind="krimi")
+
+    assert [row["title"] for row in result["timers"]] == ["Krimi A"]
+
+
+def test_the_catalogue_documents_parameters_and_results() -> None:
+    names = {procedure["name"] for procedure in catalogue()}
+
+    assert names == {"lookup", "library_search", "planned_recordings"}
+    for procedure in catalogue():
+        assert procedure["path"].startswith("/api/")
+        assert procedure["parameters"], procedure["name"]
+        assert procedure["returns"], procedure["name"]
+    # A title search without a query is meaningless; the window has defaults.
+    for name in ("lookup", "library_search"):
+        procedure = next(entry for entry in catalogue() if entry["name"] == name)
+        assert any(parameter["required"] for parameter in procedure["parameters"])
+
+
+def test_the_api_serves_the_catalogue_and_the_library(tmp_path: Path) -> None:
+    config_path = tmp_path / "config.yaml"
+    write_config(config_path)
+    movie = recording("Stralsund - Tote Träume")
+    library = LibraryIndex(
+        movies=(movie,),
+        by_canonical_key={movie.canonical_key: (movie,)},
+        scan_errors=(),
+        by_name_key={movie.canonical_key: (movie,)},
+        scanned_at=datetime(2026, 10, 29, 22, 30),
+    )
+    app = create_app_with(tmp_path, FakeDvbms(), lambda roots, **_kwargs: library)
+
+    async def run():
+        async with app.router.lifespan_context(app):
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app), base_url="http://test"
+            ) as web:
+                await web.post("/api/reconcile")
+                procedures_response = await web.get("/api/procedures")
+                library_response = await web.get("/api/library?q=stralsund")
+                lookup_response = await web.get("/api/lookup?q=stralsund")
+                planned_response = await web.get("/api/planned")
+                return procedures_response, library_response, lookup_response, planned_response
+
+    procedures_response, library_response, lookup_response, planned_response = asyncio.run(run())
+
+    assert procedures_response.status_code == 200
+    assert len(procedures_response.json()["procedures"]) == 3
+    assert library_response.status_code == 200
+    assert library_response.json()["count"] == 1
+    assert library_response.json()["recordings"][0]["name"] == "Stralsund - Tote Träume"
+    assert lookup_response.status_code == 200
+    assert lookup_response.json()["query"] == "stralsund"
+    assert planned_response.status_code == 200
+    assert planned_response.json()["from"] <= planned_response.json()["to"]
+
+
+def test_an_unknown_scope_is_rejected(tmp_path: Path) -> None:
+    config_path = tmp_path / "config.yaml"
+    write_config(config_path)
+    app = create_app_with(tmp_path, FakeDvbms(), empty_library)
+
+    async def run():
+        async with app.router.lifespan_context(app):
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app), base_url="http://test"
+            ) as web:
+                return await web.get("/api/lookup?q=x&scope=everything")
+
+    assert asyncio.run(run()).status_code == 422
+
+
+def create_app_with(tmp_path: Path, dvbms, scanner):
+    from dvbviewer_timer.app import create_app
+
+    return create_app(
+        tmp_path / "config.yaml",
+        tmp_path / "state",
+        client=dvbms,
+        avior_db=None,
+        library_scanner=scanner,
+        start_scheduler=False,
+    )

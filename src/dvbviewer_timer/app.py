@@ -14,7 +14,7 @@ import time
 import bisect
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
-from datetime import datetime, time as time_of_day, timedelta, timezone
+from datetime import date, datetime, time as time_of_day, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 from typing import Callable, Iterable, Mapping, Sequence
@@ -69,6 +69,7 @@ from .log_metadata import LogFacts
 from .dvbms import DvbmsClient, DvbmsError
 from .epg_store import EpgStore
 from .library import LibraryIndex, MovieFile, log_facts, normalize_title, scan_library
+from . import procedures as procedures_module
 from .planner import (
     RECURRENCE_DAYS,
     _quality_tier_index,
@@ -109,6 +110,16 @@ LogFactsReader = Callable[[MovieFile], LogFacts | None]
 # series rather than a film. The planner uses the same threshold to keep
 # magazines out of the refresh pass.
 _SERIES_RECURRENCE_DAYS = RECURRENCE_DAYS
+
+
+def _iso_date(value: str | None) -> date | None:
+    """A date query parameter, or None when it is absent or unreadable."""
+    if not value:
+        return None
+    try:
+        return date.fromisoformat(value.strip())
+    except ValueError:
+        return None
 
 
 def seconds_until(now: datetime, moment: time_of_day) -> float:
@@ -1746,6 +1757,106 @@ def create_app(
                 timer_view(timer) for timer in timers if timer.timer_id not in managed_ids
             ],
         }
+
+    async def all_timer_rows() -> list[dict[str, object]]:
+        payload = await get_timers()
+        return list(payload["managed"]) + list(payload["external"])
+
+    @app.get("/api/procedures")
+    async def get_procedures():
+        """The prepared procedures with their parameters and result shapes."""
+        return {"procedures": procedures_module.catalogue()}
+
+    @app.get("/api/library")
+    async def get_library(q: str = "", limit: int = 50):
+        """Search the recording index the last cycle built."""
+        library = service.last_library
+        movies = library.movies if library is not None else ()
+        needle = q.strip().casefold()
+        bounded = max(1, min(limit, 500))
+        found = (
+            [movie for movie in movies if needle in movie.path.stem.casefold()]
+            if needle
+            else []
+        )
+        found.sort(key=lambda movie: movie.path.stem.casefold())
+        return {
+            "query": q,
+            "count": len(found[:bounded]),
+            "total": len(found),
+            "scanned_at": (
+                service.last_library_scanned_at.isoformat()
+                if service.last_library_scanned_at
+                else None
+            ),
+            "recordings": [
+                {
+                    "name": movie.path.stem,
+                    "path": str(movie.path),
+                    "width": movie.width,
+                    "height": movie.height,
+                    "audio_channels": list(movie.audio_channels),
+                    "log_status": movie.log_status,
+                    "duration_minutes": (
+                        round(movie.duration_seconds / 60)
+                        if movie.duration_seconds
+                        else None
+                    ),
+                }
+                for movie in found[:bounded]
+            ],
+        }
+
+    @app.get("/api/lookup")
+    async def get_lookup(
+        q: str,
+        scope: str = "all",
+        kind: str | None = None,
+        start_from: str | None = None,
+        start_to: str | None = None,
+        unplanned_only: bool = False,
+        limit: int = 20,
+    ):
+        """One title or series across the library, the EPG and the timers."""
+        if scope not in procedures_module.SCOPES:
+            raise HTTPException(
+                status_code=422,
+                detail=f"scope must be one of {', '.join(procedures_module.SCOPES)}",
+            )
+        library = service.last_library
+        return procedures_module.lookup(
+            q,
+            decisions=service.last_decisions,
+            timer_rows=await all_timer_rows(),
+            library=library.movies if library is not None else (),
+            tier_pattern=service.config.media.quality_tier_pattern,
+            scope=scope,
+            kind=kind,
+            start_from=_iso_date(start_from),
+            start_to=_iso_date(start_to),
+            unplanned_only=unplanned_only,
+            limit=limit,
+            today=datetime.now(ZoneInfo(service.config.timer.timezone)).date(),
+        )
+
+    @app.get("/api/planned")
+    async def get_planned(
+        start_from: str | None = None,
+        start_to: str | None = None,
+        kind: str | None = None,
+        limit: int = 100,
+    ):
+        """Open timers inside a date window, with the metadata the plan carries."""
+        today = datetime.now(ZoneInfo(service.config.timer.timezone)).date()
+        first = _iso_date(start_from) or today
+        last = _iso_date(start_to) or first.fromordinal(first.toordinal() + 6)
+        return procedures_module.planned(
+            await all_timer_rows(),
+            start_from=first,
+            start_to=last,
+            kind=kind,
+            limit=limit,
+        )
 
     @app.get("/api/exclusions")
     async def get_exclusions():

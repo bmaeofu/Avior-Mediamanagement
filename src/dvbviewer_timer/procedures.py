@@ -1,0 +1,471 @@
+"""Prepared procedures for a chat client.
+
+A language model must not query 16,000 EPG rows and a 67,000-file library itself.
+Each entry below is a fixed procedure with a documented parameter list and a
+stable result shape; the model only chooses the parameters and phrases the
+result. `GET /api/procedures` serves this catalogue, so a client can be
+configured from the running service instead of a copy that goes stale.
+"""
+
+from __future__ import annotations
+
+import re
+from collections import defaultdict
+from dataclasses import dataclass, field
+from datetime import date, datetime
+from typing import Iterable, Mapping, Sequence
+
+from .domain import EpgEvent
+from .library import MovieFile, normalize_title
+
+# The three sources a question can draw on.
+SCOPES = ("all", "library", "epg", "timer")
+
+PROCEDURES: list[dict[str, object]] = [
+    {
+        "name": "lookup",
+        "path": "/api/lookup",
+        "summary": "One title or series across the library, the EPG and the timers.",
+        "description": (
+            "Answers 'do we have it', 'is it planned' and 'when does it air' for a "
+            "fragment of a title or a series name. Sources are merged by title, so a "
+            "recording, an upcoming airing and a timer for the same work appear as one "
+            "match. The verdict is computed here, never guessed: planned, have_it, "
+            "airing_not_planned or not_found."
+        ),
+        "parameters": [
+            {
+                "name": "q",
+                "type": "string",
+                "required": True,
+                "description": "Title fragment or series name, case-insensitive. 'stralsund' finds every Stralsund airing.",
+            },
+            {
+                "name": "scope",
+                "type": "string",
+                "required": False,
+                "default": "all",
+                "values": list(SCOPES),
+                "description": "Which sources to consult: all, library, epg or timer.",
+            },
+            {
+                "name": "kind",
+                "type": "string",
+                "required": False,
+                "description": "Substring of the EPG Info line: 'krimi', 'spielfilm', 'doku'. Empty means any kind.",
+            },
+            {
+                "name": "from",
+                "type": "string",
+                "required": False,
+                "format": "YYYY-MM-DD",
+                "description": "First day of airings and timers to consider. Empty means from today.",
+            },
+            {
+                "name": "to",
+                "type": "string",
+                "required": False,
+                "format": "YYYY-MM-DD",
+                "description": "Last day of airings and timers to consider. Empty means no upper bound.",
+            },
+            {
+                "name": "unplanned_only",
+                "type": "boolean",
+                "required": False,
+                "default": False,
+                "description": "Keep only works that air but have neither a timer nor a recording.",
+            },
+            {
+                "name": "limit",
+                "type": "integer",
+                "required": False,
+                "default": 20,
+                "description": "Maximum matches, 1 to 100.",
+            },
+        ],
+        "returns": {
+            "query": "the query as given",
+            "matches": [
+                {
+                    "title": "display title of the work",
+                    "key": "normalised identity, the key the service uses",
+                    "kind": "movie or series, from the EPG title",
+                    "is_series": "whether the EPG title carries an episode marker",
+                    "library": {
+                        "count": "recordings found",
+                        "best": "highest resolution, e.g. 1920x1080",
+                        "audio": "channel count of the best recording",
+                        "path": "one example path, for the operator",
+                    },
+                    "epg": {
+                        "airings": "matching airings in the window",
+                        "next_start": "ISO datetime of the next one, null when none",
+                        "next_channel": "channel of the next one",
+                        "rule": "the rule decision for it: include, exclude, unresolved",
+                    },
+                    "timer": {
+                        "planned": "true when a timer exists for a future airing",
+                        "next_start": "ISO datetime of the planned recording",
+                        "channel": "channel of the planned recording",
+                        "reason": "why the plan does or does not schedule it",
+                    },
+                    "verdict": "planned | have_it | airing_not_planned | not_found",
+                }
+            ],
+            "truncated": "true when more matches existed than the limit allowed",
+        },
+    },
+    {
+        "name": "library_search",
+        "path": "/api/library",
+        "summary": "Search the recordings the service holds.",
+        "description": (
+            "Searches the library index built by the last cycle: file name, "
+            "resolution, audio channels and log state. Read-only; the index is "
+            "rebuilt every cycle, so a recording added minutes ago may still be "
+            "missing until the next one."
+        ),
+        "parameters": [
+            {"name": "q", "type": "string", "required": True, "description": "Title fragment."},
+            {
+                "name": "limit",
+                "type": "integer",
+                "required": False,
+                "default": 50,
+                "description": "Maximum recordings, 1 to 500.",
+            },
+        ],
+        "returns": {
+            "query": "the query as given",
+            "count": "recordings returned",
+            "total": "recordings the index holds",
+            "scanned_at": "when the index was last built",
+            "recordings": [
+                {
+                    "name": "file name without extension",
+                    "path": "absolute path inside the container",
+                    "width": "pixels, null when the log did not state it",
+                    "height": "pixels, null when the log did not state it",
+                    "audio_channels": "channel counts per track",
+                    "log_status": "current, outdated, missing or unknown",
+                    "duration_minutes": "runtime, null when unknown",
+                }
+            ],
+        },
+    },
+    {
+        "name": "planned_recordings",
+        "path": "/api/planned",
+        "summary": "Timers inside a date range, with their metadata.",
+        "description": (
+            "Answers 'which recordings are planned today / next week'. Returns the "
+            "open timers with the metadata the plan carries: title, subtitle, "
+            "channel, start, runtime and the reason the timer exists."
+        ),
+        "parameters": [
+            {
+                "name": "from",
+                "type": "string",
+                "required": False,
+                "format": "YYYY-MM-DD",
+                "description": "First day. Empty means today.",
+            },
+            {
+                "name": "to",
+                "type": "string",
+                "required": False,
+                "format": "YYYY-MM-DD",
+                "description": "Last day. Empty means from plus six days.",
+            },
+            {
+                "name": "kind",
+                "type": "string",
+                "required": False,
+                "description": "Substring of the Info line: 'krimi', 'spielfilm', 'doku'.",
+            },
+            {
+                "name": "limit",
+                "type": "integer",
+                "required": False,
+                "default": 100,
+                "description": "Maximum timers, 1 to 500.",
+            },
+        ],
+        "returns": {
+            "from": "first day of the window",
+            "to": "last day of the window",
+            "count": "timers returned",
+            "truncated": "true when the limit cut the list",
+            "timers": [
+                {
+                    "start": "ISO datetime",
+                    "channel": "channel name",
+                    "title": "the airing's title",
+                    "subtitle": "Info line, usually genre and production year",
+                    "runtime_minutes": "from the timer",
+                    "reason": "why the service scheduled it",
+                }
+            ],
+        },
+    },
+]
+
+
+def catalogue() -> list[dict[str, object]]:
+    return PROCEDURES
+
+
+@dataclass
+class _Work:
+    """One work gathered from up to three sources."""
+
+    title: str
+    key: str
+    is_series: bool = False
+    library: list[MovieFile] = field(default_factory=list)
+    airings: list[dict[str, object]] = field(default_factory=list)
+    timers: list[dict[str, object]] = field(default_factory=list)
+
+    def add_library(self, movie: MovieFile) -> None:
+        self.library.append(movie)
+
+    def add_airing(self, entry: dict[str, object]) -> None:
+        self.airings.append(entry)
+
+    def add_timer(self, entry: dict[str, object]) -> None:
+        self.timers.append(entry)
+
+
+def _work_key(title: str, tier_pattern: str | None) -> str:
+    name = title
+    if tier_pattern:
+        try:
+            name = re.sub(tier_pattern, "", name, flags=re.IGNORECASE).strip()
+        except re.error:
+            name = title
+    return normalize_title(name)
+
+
+def _as_date(value: object) -> date | None:
+    if isinstance(value, datetime):
+        return value.date()
+    if isinstance(value, date):
+        return value
+    if isinstance(value, str) and value:
+        try:
+            return datetime.fromisoformat(value).date()
+        except ValueError:
+            return None
+    return None
+
+
+def _matches_kind(text: str, kind: str | None) -> bool:
+    return not kind or kind.casefold() in text.casefold()
+
+
+def _best(movies: Sequence[MovieFile]) -> MovieFile | None:
+    if not movies:
+        return None
+    return max(
+        movies,
+        key=lambda movie: (
+            (movie.width or 0) * (movie.height or 0),
+            max(movie.audio_channels, default=0),
+        ),
+    )
+
+
+def lookup(
+    query: str,
+    *,
+    decisions: Sequence[dict[str, object]],
+    timer_rows: Sequence[Mapping[str, object]],
+    library: Sequence[MovieFile],
+    tier_pattern: str | None = None,
+    scope: str = "all",
+    kind: str | None = None,
+    start_from: date | None = None,
+    start_to: date | None = None,
+    unplanned_only: bool = False,
+    limit: int = 20,
+    today: date | None = None,
+) -> dict[str, object]:
+    """Merge the three sources for one query and decide each work's state.
+
+    The verdict is a comparison, not a judgement: a future timer means planned,
+    a recording means have_it, an airing without either means airing_not_planned.
+    Both facts stay in the result, so "planned, and we already have it" survives.
+    """
+    needle = query.strip().casefold()
+    if not needle:
+        return {"query": query, "matches": [], "truncated": False}
+    day_from = start_from or today or date.today()
+    works: dict[str, _Work] = defaultdict(lambda: _Work("", ""))
+
+    def work_for(title: str) -> _Work | None:
+        if needle not in title.casefold():
+            return None
+        key = _work_key(title, tier_pattern)
+        if not key:
+            return None
+        if key not in works:
+            works[key] = _Work(title, key)
+        return works[key]
+
+    if scope in {"all", "epg"}:
+        for entry in decisions:
+            event = entry.get("event")
+            if not isinstance(event, EpgEvent):
+                continue
+            if not _matches_kind(event.subtitle or "", kind):
+                continue
+            work = work_for(event.title or "")
+            if work is None:
+                continue
+            start = event.start
+            if start.date() < day_from:
+                continue
+            if start_to and start.date() > start_to:
+                continue
+            work.is_series = work.is_series or bool(entry.get("is_series"))
+            work.add_airing(
+                {
+                    "start": start.isoformat(),
+                    "channel": event.channel_name or event.channel_id,
+                    "rule": entry.get("action"),
+                    "plan": entry.get("timer_action"),
+                    "reason": entry.get("timer_reason"),
+                    "subtitle": event.subtitle or "",
+                }
+            )
+
+    if scope in {"all", "timer"}:
+        for timer in timer_rows:
+            title = str(timer.get("title") or "")
+            if not _matches_kind(str(timer.get("subtitle") or ""), kind):
+                continue
+            work = work_for(title)
+            if work is None:
+                continue
+            start = _as_date(timer.get("start"))
+            if start is not None and start < day_from:
+                continue
+            if start is not None and start_to and start > start_to:
+                continue
+            work.add_timer(dict(timer))
+
+    if scope in {"all", "library"}:
+        for movie in library:
+            name = movie.path.stem
+            if needle not in name.casefold():
+                continue
+            if not _matches_kind(movie.info_line or "", kind):
+                continue
+            key = _work_key(name, tier_pattern)
+            if not key:
+                continue
+            if key not in works:
+                works[key] = _Work(name, key)
+            works[key].add_library(movie)
+
+    matches: list[dict[str, object]] = []
+    for work in works.values():
+        open_timers = [timer for timer in work.timers if not timer.get("recording")]
+        next_timer = min(
+            (timer for timer in open_timers if _as_date(timer.get("start"))),
+            key=lambda timer: str(timer.get("start")),
+            default=None,
+        )
+        future_airings = sorted(work.airings, key=lambda entry: str(entry.get("start")))
+        planned = next_timer is not None
+        best = _best(work.library)
+        if unplanned_only and (planned or work.library):
+            continue
+        if planned:
+            verdict = "planned"
+        elif work.library:
+            verdict = "have_it"
+        elif future_airings:
+            verdict = "airing_not_planned"
+        else:
+            verdict = "not_found"
+        matches.append(
+            {
+                "title": work.title,
+                "key": work.key,
+                "kind": "series" if work.is_series else "movie",
+                "is_series": work.is_series,
+                "library": {
+                    "count": len(work.library),
+                    "best": (
+                        f"{best.width}x{best.height}"
+                        if best is not None and best.width and best.height
+                        else None
+                    ),
+                    "audio": (max(best.audio_channels, default=0) or None) if best is not None else None,
+                    "path": str(best.path) if best is not None else None,
+                },
+                "epg": {
+                    "airings": len(work.airings),
+                    "next_start": future_airings[0]["start"] if future_airings else None,
+                    "next_channel": future_airings[0]["channel"] if future_airings else None,
+                    "rule": future_airings[0]["rule"] if future_airings else None,
+                },
+                "timer": {
+                    "planned": planned,
+                    "next_start": next_timer.get("start") if next_timer else None,
+                    "channel": next_timer.get("channel_name") if next_timer else None,
+                    "reason": next_timer.get("reason") if next_timer else (
+                        future_airings[0].get("reason") if future_airings else None
+                    ),
+                },
+                "verdict": verdict,
+            }
+        )
+
+    order = {"planned": 0, "airing_not_planned": 1, "have_it": 2, "not_found": 3}
+    matches.sort(key=lambda item: (order[str(item["verdict"])], str(item["title"]).casefold()))
+    bounded = max(1, min(limit, 100))
+    return {
+        "query": query,
+        "matches": matches[:bounded],
+        "truncated": len(matches) > bounded,
+    }
+
+
+def planned(
+    timer_rows: Iterable[Mapping[str, object]],
+    *,
+    start_from: date,
+    start_to: date,
+    kind: str | None = None,
+    limit: int = 100,
+) -> dict[str, object]:
+    rows: list[dict[str, object]] = []
+    for timer in timer_rows:
+        if timer.get("recording"):
+            continue
+        start = _as_date(timer.get("start"))
+        if start is None or start < start_from or start > start_to:
+            continue
+        if not _matches_kind(str(timer.get("subtitle") or ""), kind):
+            continue
+        rows.append(
+            {
+                "start": timer.get("start"),
+                "channel": timer.get("channel_name") or timer.get("channel_id"),
+                "title": timer.get("title"),
+                "subtitle": timer.get("subtitle") or "",
+                "runtime_minutes": timer.get("runtime_minutes"),
+                "reason": timer.get("reason") or "",
+            }
+        )
+    rows.sort(key=lambda row: str(row["start"]))
+    bounded = max(1, min(limit, 500))
+    return {
+        "from": start_from.isoformat(),
+        "to": start_to.isoformat(),
+        "count": len(rows[:bounded]),
+        "truncated": len(rows) > bounded,
+        "timers": rows[:bounded],
+    }
