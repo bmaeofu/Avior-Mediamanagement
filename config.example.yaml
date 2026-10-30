@@ -277,13 +277,18 @@ llm:
   # fall back to OLLAMA_BASE_URL/OLLAMA_MODEL.
   chat:
     base_url: "http://192.168.178.65:11434"
-    model: "llama3.1:8b-instruct-q5_K_M"
-    api: openai
+    model: "qwen3:8b"
+    api: ollama
+    num_ctx: 8192
+    # A reasoning model thinks 12-105 s before it answers; a tool call gains
+    # nothing from it. Off is 3-30x faster with the same result.
+    think: false
     fallback:
       base_url: "http://fallback-host:11434"
-      model: "llama3.1:8b-instruct-q3_K_L"
+      model: "qwen3:8b-iq3_m"
       api: ollama
       num_ctx: 8192
+      think: false
   # Characters of one tool result the chat may send.
   result_chars: 6000
   base_url: null

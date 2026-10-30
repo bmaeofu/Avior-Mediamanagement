@@ -451,6 +451,10 @@ class ChatEndpoint(StrictModel):
     # Context window for this request; None keeps the model's own default.
     # Only used with api: ollama.
     num_ctx: int | None = Field(default=None, ge=512, le=131072)
+    # A reasoning model spends 20-60 seconds thinking before it answers. Off is
+    # much faster and, for a tool call, just as good - the shared library does
+    # the same for its plot comparison. None keeps the model's default.
+    think: bool | None = None
 
 
 class ChatConfig(StrictModel):
@@ -458,6 +462,7 @@ class ChatConfig(StrictModel):
     model: str | None = None
     api: Literal["openai", "ollama"] = "openai"
     num_ctx: int | None = Field(default=None, ge=512, le=131072)
+    think: bool | None = None
     fallback: ChatEndpoint | None = None
 
     @model_validator(mode="after")
@@ -474,6 +479,7 @@ class ChatConfig(StrictModel):
             model=self.model,
             api=self.api,
             num_ctx=self.num_ctx,
+            think=self.think,
         )
 
 
@@ -556,6 +562,12 @@ def load_config(path: str | Path, environ: Mapping[str, str] | None = None) -> A
         chat["api"] = env["OLLAMA_CHAT_API"]
     if env.get("OLLAMA_CHAT_NUM_CTX"):
         chat["num_ctx"] = env["OLLAMA_CHAT_NUM_CTX"]
+    # Same switch the shared library uses for its plot comparison.
+    effort = (env.get("OLLAMA_REASONING_EFFORT") or "").strip().lower()
+    if env.get("OLLAMA_CHAT_THINK"):
+        chat["think"] = env["OLLAMA_CHAT_THINK"].strip().lower() not in {"0", "false", "no", "off"}
+    elif effort == "none":
+        chat["think"] = False
     fallback = dict(chat.get("fallback") or {})
     if env.get("OLLAMA_CHAT_FALLBACK_BASE_URL"):
         fallback["base_url"] = env["OLLAMA_CHAT_FALLBACK_BASE_URL"]
@@ -565,6 +577,13 @@ def load_config(path: str | Path, environ: Mapping[str, str] | None = None) -> A
         fallback["api"] = env["OLLAMA_CHAT_FALLBACK_API"]
     if env.get("OLLAMA_CHAT_FALLBACK_NUM_CTX"):
         fallback["num_ctx"] = env["OLLAMA_CHAT_FALLBACK_NUM_CTX"]
+    if env.get("OLLAMA_CHAT_FALLBACK_THINK"):
+        fallback["think"] = env["OLLAMA_CHAT_FALLBACK_THINK"].strip().lower() not in {
+            "0",
+            "false",
+            "no",
+            "off",
+        }
     if fallback:
         chat["fallback"] = fallback
     if chat:

@@ -29,10 +29,14 @@ services:
       # API honours NUM_CTX per request.
       OLLAMA_CHAT_API: ${OLLAMA_CHAT_API:-openai}
       OLLAMA_CHAT_NUM_CTX: ${OLLAMA_CHAT_NUM_CTX:-}
+      # A reasoning model needs 12-105 s to think; a tool call does not
+      # benefit. OLLAMA_REASONING_EFFORT=none also switches it off.
+      OLLAMA_CHAT_THINK: ${OLLAMA_CHAT_THINK:-false}
       OLLAMA_CHAT_FALLBACK_BASE_URL: ${OLLAMA_CHAT_FALLBACK_BASE_URL:-}
       OLLAMA_CHAT_FALLBACK_MODEL: ${OLLAMA_CHAT_FALLBACK_MODEL:-}
       OLLAMA_CHAT_FALLBACK_API: ${OLLAMA_CHAT_FALLBACK_API:-ollama}
       OLLAMA_CHAT_FALLBACK_NUM_CTX: ${OLLAMA_CHAT_FALLBACK_NUM_CTX:-8192}
+      OLLAMA_CHAT_FALLBACK_THINK: ${OLLAMA_CHAT_FALLBACK_THINK:-false}
       # Characters of one tool result the chat sends to the model.
       OLLAMA_CHAT_RESULT_CHARS: ${OLLAMA_CHAT_RESULT_CHARS:-6000}
     ports:
