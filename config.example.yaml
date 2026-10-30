@@ -272,6 +272,10 @@ timer:
 
 llm:
   enabled: false
+  # The chat tab needs a model that calls tools; it may differ from the
+  # classifier. Empty falls back to base_url and model.
+  chat_base_url: null
+  chat_model: null
   base_url: null
   model: null
   minimum_confidence: null

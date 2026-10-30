@@ -54,6 +54,33 @@ Compose mounts the user share `/mnt/user/media` at `/media` read-only. It mounts
 - The Timers view lists only open managed and external entries, one list at a time, with the reason each timer exists and the movie cap. Both the timer lists and the EPG decisions can be narrowed to series or to one-off films; a title counts as a series when any configured `series.episode_patterns` entry matches it, or when it appears on at least three distinct days — `SOKO Wismar` or `Terra X` carry no episode marker, yet no film airs twenty times in three weeks. The API reports which rule applied in `series_basis`. Unresolved identities remain explicit and do not receive a guessed cap assignment. EPG decisions distinguish deterministic rules from LLM-derived classifications.
 - Existing-film identity is the file name, because Avior-Go derives that name from title and Info line in the first place. The release year refines it for films only: when both sides state a year and they differ, the recording is treated as a different film and the airing is planned. Series are matched by name alone, because their Info line carries the episode name and the year there is the production year, not part of the episode identity. The Info line is not examined separately; `movie_metadata.metadata.extract_txt_metadata()` on the same-stem `.txt` supplies country, year and runtime. A file that cannot be matched by name does not suppress anything.
 
+### Chat
+
+The Chat tab answers questions about planned recordings, the library and the service
+itself. It calls the prepared procedures and shows which one produced the answer, so a
+reply can be traced instead of trusted.
+
+```
+OLLAMA_CHAT_BASE_URL   http://host:11434/v1
+OLLAMA_CHAT_MODEL      llama3.1:8b-instruct-q5_K_M
+```
+
+Both fall back to `OLLAMA_BASE_URL` and `OLLAMA_MODEL` when empty, so an existing stack
+keeps working. If the chat endpoint fails, the fallback pair `OLLAMA_BASE_URL_FALLBACK` /
+`OLLAMA_MODEL_FALLBACK` answers instead; the reply names the model that served it.
+
+Measured on this installation, German questions, temperature 0:
+
+| Model | Größe | Tool-Aufruf | Tabellen-Auswahl | Zeit je Antwort |
+|---|---|---|---|---|
+`llama3.1:8b-instruct-q5_K_M` | 5.7 GB | korrekt | vollständig | 3–14 s |
+`llama3.1:8b-instruct-q3_K_L` | 4.3 GB | korrekt | gelegentlich eine Zeile weniger | 3–9 s |
+`llama3.2:latest` | 2.0 GB | korrekt | gelegentlich eine Zeile weniger | 1–6 s |
+`qwen3:8b` | 5.2 GB | korrekt | vollständig | 25–70 s (Denkpause) |
+
+A reconcile is never started by the model: `offer_reconcile` only makes the interface
+show a button with the measured duration of the last cycle, and the operator presses it.
+
 ### Prepared procedures for a chat client
 
 `GET /api/procedures` serves a catalogue of the read-only procedures a language model

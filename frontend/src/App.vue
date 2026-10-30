@@ -15,6 +15,8 @@ import {
   getDecisions,
   getExclusions,
   getRun,
+  runChatReconcile,
+  sendChat,
   getHistory,
   getRuns,
   getIncludes,
@@ -39,6 +41,9 @@ import type {
   DecisionResult,
   ExcludedSeries,
   IncludeRow,
+  ChatMessage,
+  ChatOffer,
+  ChatToolCall,
   HistoryEntry,
   RunDetail,
   RunSummary,
@@ -70,6 +75,7 @@ const tabs = [
   { value: "includes", title: "Includes", icon: "mdi-playlist-star" },
   { value: "timers", title: "Timers", icon: "mdi-timer-outline" },
   { value: "history", title: "History", icon: "mdi-history" },
+  { value: "chat", title: "Chat", icon: "mdi-chat-question-outline" },
 ];
 const activeTab = ref("overview");
 const status = ref<StatusResponse | null>(null);
@@ -183,6 +189,13 @@ const decisions = ref<DecisionResult[]>([]);
 const timers = ref<TimerResponse>({ managed: [], external: [] });
 const history = ref<HistoryEntry[]>([]);
 const runs = ref<RunSummary[]>([]);
+const chatMessages = ref<ChatMessage[]>([]);
+const chatInput = ref("");
+const chatSending = ref(false);
+const chatError = ref("");
+const chatToolCalls = ref<ChatToolCall[]>([]);
+const chatOffer = ref<ChatOffer | null>(null);
+const chatReconciling = ref(false);
 const runDetail = ref<RunDetail | null>(null);
 const runDialog = ref(false);
 const runLoading = ref(false);
@@ -806,6 +819,58 @@ async function loadResource<T>(
     apiErrors.value = { ...apiErrors.value, [key]: errorMessage(error) };
     if (key === "channels") channelApiAvailable.value = false;
   }
+}
+
+async function sendChatMessage(): Promise<void> {
+  const text = chatInput.value.trim();
+  if (!text || chatSending.value) return;
+  chatError.value = "";
+  chatOffer.value = null;
+  chatToolCalls.value = [];
+  chatMessages.value = [...chatMessages.value, { role: "user", content: text }];
+  chatInput.value = "";
+  chatSending.value = true;
+  try {
+    const result = await sendChat(chatMessages.value);
+    chatMessages.value = [
+      ...chatMessages.value,
+      { role: "assistant", content: result.reply || "(leere Antwort)" },
+    ];
+    chatToolCalls.value = result.tool_calls ?? [];
+    chatOffer.value = result.reconcile_offer ?? null;
+  } catch (error) {
+    chatError.value = errorMessage(error);
+  } finally {
+    chatSending.value = false;
+  }
+}
+
+async function startChatReconcile(): Promise<void> {
+  chatReconciling.value = true;
+  chatError.value = "";
+  try {
+    const result = (await runChatReconcile()) as { took_seconds?: number };
+    chatOffer.value = null;
+    chatMessages.value = [
+      ...chatMessages.value,
+      {
+        role: "assistant",
+        content: `Lauf abgeschlossen in ${result?.took_seconds ?? "?"} Sekunden.`,
+      },
+    ];
+    void refreshAll();
+  } catch (error) {
+    chatError.value = errorMessage(error);
+  } finally {
+    chatReconciling.value = false;
+  }
+}
+
+function clearChat(): void {
+  chatMessages.value = [];
+  chatToolCalls.value = [];
+  chatOffer.value = null;
+  chatError.value = "";
 }
 
 async function openRun(runId: string): Promise<void> {
@@ -1886,6 +1951,64 @@ onBeforeUnmount(() => {
             </v-card>
           </v-window-item>
 
+          <v-window-item value="chat">
+            <section class="section-heading">
+              <div><p class="eyebrow">FRAGEN AN DEN DIENST</p><h2>Chat</h2><p class="muted">Fragen zu geplanten Aufnahmen, zur Bibliothek und zum Dienst selbst. Jede Antwort stützt sich auf eine der vorbereiteten Abfragen; welche benutzt wurde, steht darunter.</p></div>
+              <v-btn variant="text" @click="clearChat" :disabled="!chatMessages.length">Clear</v-btn>
+            </section>
+
+            <v-card class="content-card chat-card">
+              <div v-if="!chatMessages.length" class="empty-state">
+                Beispiele: „Welche Krimis werden nächste Woche aufgenommen?“
+                · „Haben wir Stralsund - Tote Träume?“ · „Wann wurde zuletzt geplant?“
+              </div>
+              <div v-else class="chat-log">
+                <div
+                  v-for="(message, index) in chatMessages"
+                  :key="index"
+                  :class="['chat-bubble', message.role === 'user' ? 'chat-user' : 'chat-assistant']"
+                >{{ message.content }}</div>
+                <div v-if="chatToolCalls.length" class="chat-tools">
+                  <span class="muted small-note">Grundlage:</span>
+                  <v-chip v-for="call in chatToolCalls" :key="call.name + JSON.stringify(call.arguments)" size="small" variant="tonal" :color="call.ok ? 'success' : 'error'">
+                    {{ call.name }}{{ Object.keys(call.arguments).length ? " · " + Object.values(call.arguments).join(", ") : "" }}
+                  </v-chip>
+                </div>
+              </div>
+
+              <v-alert v-if="chatError" type="error" variant="tonal" density="compact" class="run-error">{{ chatError }}</v-alert>
+
+              <v-card v-if="chatOffer" variant="tonal" class="chat-offer">
+                <v-card-text>
+                  <strong>Datenlage ist nicht aktuell.</strong>
+                  <span v-if="chatOffer.freshness?.reasons?.length"> {{ chatOffer.freshness.reasons.join("; ") }}.</span>
+                  Ein Abgleich dauert {{ chatOffer.estimate?.label || "unbekannt" }}.
+                </v-card-text>
+                <v-card-actions>
+                  <v-btn color="primary" :loading="chatReconciling" @click="startChatReconcile">
+                    Jetzt abgleichen
+                  </v-btn>
+                  <v-btn variant="text" @click="chatOffer = null">Nicht jetzt</v-btn>
+                </v-card-actions>
+              </v-card>
+
+              <div class="chat-input">
+                <v-textarea
+                  v-model="chatInput"
+                  label="Frage"
+                  rows="2"
+                  auto-grow
+                  density="compact"
+                  hide-details
+                  @keydown.enter.exact.prevent="sendChatMessage"
+                />
+                <v-btn color="primary" :loading="chatSending" :disabled="!chatInput.trim()" @click="sendChatMessage">
+                  Senden
+                </v-btn>
+              </div>
+            </v-card>
+          </v-window-item>
+
           <v-window-item value="history">
             <section class="section-heading">
               <div><p class="eyebrow">RECONCILIATION RUNS</p><h2>Run history</h2><p class="muted">One row per cycle. Open a run to see its phase timings, its conflicts and the timer operations it performed.</p></div>
@@ -2168,6 +2291,14 @@ onBeforeUnmount(() => {
 
 
 <style>
+.chat-card { padding: 16px; display: grid; gap: 12px; }
+.chat-log { display: grid; gap: 10px; max-height: 52vh; overflow: auto; padding-right: 4px; }
+.chat-bubble { padding: 10px 14px; border-radius: 12px; white-space: pre-wrap; line-height: 1.5; max-width: 78%; }
+.chat-user { justify-self: end; background: rgba(0, 0, 0, 0.06); }
+.chat-assistant { justify-self: start; background: rgba(46, 125, 90, 0.10); }
+.chat-tools { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.chat-offer { border: 1px solid var(--border, rgba(0,0,0,.12)); }
+.chat-input { display: flex; gap: 12px; align-items: flex-end; }
 .clickable-row { cursor: pointer; }
 .clickable-row:hover { background: rgba(0, 0, 0, 0.035); }
 .run-trace { max-height: 220px; overflow: auto; padding: 10px 12px; border-radius: 8px; background: rgba(0, 0, 0, 0.05); font-size: 12px; line-height: 1.45; white-space: pre-wrap; }

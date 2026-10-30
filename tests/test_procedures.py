@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from dataclasses import replace
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -199,11 +200,19 @@ def test_planned_lists_timers_in_the_window() -> None:
 def test_the_catalogue_documents_parameters_and_results() -> None:
     names = {procedure["name"] for procedure in catalogue()}
 
-    assert names == {"lookup", "library_search", "planned_recordings"}
+    assert names == {
+        "lookup",
+        "library_search",
+        "planned_recordings",
+        "service_status",
+        "reconcile",
+    }
     for procedure in catalogue():
         assert procedure["path"].startswith("/api/")
-        assert procedure["parameters"], procedure["name"]
         assert procedure["returns"], procedure["name"]
+        if procedure["name"] != "service_status":
+            # A status question has nothing to ask; every other procedure takes input.
+            assert procedure["parameters"], procedure["name"]
     # A title search without a query is meaningless; the window has defaults.
     for name in ("lookup", "library_search"):
         procedure = next(entry for entry in catalogue() if entry["name"] == name)
@@ -238,7 +247,7 @@ def test_the_api_serves_the_catalogue_and_the_library(tmp_path: Path) -> None:
     procedures_response, library_response, lookup_response, planned_response = asyncio.run(run())
 
     assert procedures_response.status_code == 200
-    assert len(procedures_response.json()["procedures"]) == 3
+    assert len(procedures_response.json()["procedures"]) == 5
     assert library_response.status_code == 200
     assert library_response.json()["count"] == 1
     assert library_response.json()["recordings"][0]["name"] == "Stralsund - Tote Träume"
@@ -274,3 +283,83 @@ def create_app_with(tmp_path: Path, dvbms, scanner):
         library_scanner=scanner,
         start_scheduler=False,
     )
+
+
+def test_the_tool_spec_carries_the_genre_enum() -> None:
+    from dvbviewer_timer.chat import _tool_spec
+
+    lookup_spec = next(entry for entry in catalogue() if entry["name"] == "lookup")
+    spec = _tool_spec(lookup_spec)
+
+    kind = spec["function"]["parameters"]["properties"]["kind"]
+    assert kind["enum"] == ["krimi", "spielfilm", "doku"]
+
+
+def test_the_chat_runs_a_tool_and_returns_its_reply() -> None:
+    import httpx
+
+    from dvbviewer_timer.chat import chat
+
+    calls: list[tuple[str, dict]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        if any(message["role"] == "tool" for message in body["messages"]):
+            return httpx.Response(
+                200,
+                json={
+                    "choices": [
+                        {
+                            "message": {
+                                "role": "assistant",
+                                "content": "Wir haben Stralsund - Tote Träume in 1280x720.",
+                            }
+                        }
+                    ]
+                },
+            )
+        return httpx.Response(
+            200,
+            json={
+                "choices": [
+                    {
+                        "message": {
+                            "role": "assistant",
+                            "content": "",
+                            "tool_calls": [
+                                {
+                                    "id": "call-1",
+                                    "type": "function",
+                                    "function": {
+                                        "name": "lookup",
+                                        "arguments": json.dumps({"q": "Stralsund"}),
+                                    },
+                                }
+                            ],
+                        }
+                    }
+                ]
+            },
+        )
+
+    async def run_tool(name: str, arguments: dict) -> dict:
+        calls.append((name, arguments))
+        return {"matches": [{"title": "Stralsund - Tote Träume", "verdict": "have_it"}]}
+
+    async def run():
+        transport = httpx.MockTransport(handler)
+        async with httpx.AsyncClient(transport=transport) as client:
+            return await chat(
+                base_url="http://model.test/v1",
+                model="test-model",
+                messages=[{"role": "user", "content": "Haben wir Stralsund?"}],
+                run_tool=run_tool,
+                client=client,
+            )
+
+    result = asyncio.run(run())
+
+    assert calls == [("lookup", {"q": "Stralsund"})]
+    assert "1280x720" in result["reply"]
+    assert result["tool_calls"][0]["name"] == "lookup"
+    assert result["served_by"]["model"] == "test-model"

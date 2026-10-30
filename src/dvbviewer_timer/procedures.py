@@ -52,7 +52,8 @@ PROCEDURES: list[dict[str, object]] = [
                 "name": "kind",
                 "type": "string",
                 "required": False,
-                "description": "Substring of the EPG Info line: 'krimi', 'spielfilm', 'doku'. Empty means any kind.",
+                "values": ["krimi", "spielfilm", "doku"],
+                "description": "Genre filter on the EPG Info line. Empty means any kind.",
             },
             {
                 "name": "from",
@@ -113,6 +114,70 @@ PROCEDURES: list[dict[str, object]] = [
                 }
             ],
             "truncated": "true when more matches existed than the limit allowed",
+        },
+    },
+    {
+        "name": "service_status",
+        "path": "/api/status",
+        "summary": "When the last cycle ran, when the EPG and the library were read.",
+        "description": (
+            "Answers 'wann wurde zuletzt geplant', 'wann wurde der EPG aktualisiert', "
+            "'wie viele Timer verwalten wir' and similar questions about the service "
+            "itself. No parameters: it always describes the current state."
+        ),
+        "parameters": [],
+        "returns": {
+            "last_cycle": {
+                "at": "when the last reconciliation started",
+                "status": "ok, error or configuration-required",
+                "seconds": "how long it took",
+                "timers_added": "timers created in that cycle",
+                "timers_deleted": "timers removed in that cycle",
+                "timers_skipped": "airings it deliberately did not record",
+            },
+            "epg": {
+                "refreshed_at": "when the snapshot was read from DVBMS",
+                "events": "events in the snapshot",
+                "refresh_interval_hours": "how long the snapshot stays valid",
+            },
+            "library": {"scanned_at": "when the library index was built", "movies": "recordings indexed"},
+            "timers": {"managed": "timers this service owns"},
+            "next_run": {"at": "when the next automatic cycle starts", "schedule_at": "the configured daily time"},
+            "freshness": "stale flag, reasons and the measured duration of a cycle",
+            "last_error": "the message of the last failed cycle, null when it succeeded",
+        },
+    },
+    {
+        "name": "reconcile",
+        "path": "/api/chat/reconcile",
+        "method": "POST",
+        "summary": "Run one cycle now, after the operator confirmed it.",
+        "description": (
+            "Refreshes the EPG when due, rescans the library, classifies again and "
+            "reconciles the timers. Every read procedure reports a 'freshness' block; "
+            "when it says stale, say so and offer this, but never call it before the "
+            "operator agreed - it changes timers in DVBMS. Tell them how long it takes "
+            "first: 'freshness.reconcile_estimate.label' carries the measured duration "
+            "of the last cycle."
+        ),
+        "parameters": [
+            {
+                "name": "confirmed",
+                "type": "boolean",
+                "required": True,
+                "description": (
+                    "True only after the operator answered yes to the offer. The "
+                    "endpoint itself refuses without it."
+                ),
+            },
+        ],
+        "returns": {
+            "status": "ok, error or configuration-required",
+            "cycle_estimate": "seconds and a label before the run",
+            "timings": "measured seconds per phase of this run",
+            "timers_added": "timers created",
+            "timers_deleted": "timers removed",
+            "last_error": "the failure, when status is error",
         },
     },
     {
@@ -181,7 +246,8 @@ PROCEDURES: list[dict[str, object]] = [
                 "name": "kind",
                 "type": "string",
                 "required": False,
-                "description": "Substring of the Info line: 'krimi', 'spielfilm', 'doku'.",
+                "values": ["krimi", "spielfilm", "doku"],
+                "description": "Genre filter on the Info line.",
             },
             {
                 "name": "limit",
@@ -261,6 +327,30 @@ def _as_date(value: object) -> date | None:
 
 def _matches_kind(text: str, kind: str | None) -> bool:
     return not kind or kind.casefold() in text.casefold()
+
+
+def _timer_reason(
+    timer: Mapping[str, object] | None,
+    airings: Sequence[dict[str, object]],
+    best: MovieFile | None,
+) -> str | None:
+    """Why there is or is not a timer, in words the operator already knows.
+
+    The planner only writes a reason where it emitted an intent; an airing that
+    is silent because the recording already matches has none, and "the plan did
+    not reach this airing" explains nothing. A recording is its own reason.
+    """
+    if timer is not None:
+        return str(timer.get("reason") or "")
+    if airings:
+        reason = airings[0].get("reason")
+        if reason and "did not reach" not in str(reason):
+            return str(reason)
+    if best is not None and best.width and best.height:
+        return f"a recording already exists at {best.width}x{best.height}"
+    if best is not None:
+        return "a recording already exists in the library"
+    return str(airings[0].get("reason")) if airings else None
 
 
 def _best(movies: Sequence[MovieFile]) -> MovieFile | None:
@@ -415,9 +505,7 @@ def lookup(
                     "planned": planned,
                     "next_start": next_timer.get("start") if next_timer else None,
                     "channel": next_timer.get("channel_name") if next_timer else None,
-                    "reason": next_timer.get("reason") if next_timer else (
-                        future_airings[0].get("reason") if future_airings else None
-                    ),
+                    "reason": _timer_reason(next_timer, future_airings, best),
                 },
                 "verdict": verdict,
             }

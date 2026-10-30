@@ -69,6 +69,7 @@ from .log_metadata import LogFacts
 from .dvbms import DvbmsClient, DvbmsError
 from .epg_store import EpgStore
 from .library import LibraryIndex, MovieFile, log_facts, normalize_title, scan_library
+from . import chat as chat_module
 from . import procedures as procedures_module
 from .planner import (
     RECURRENCE_DAYS,
@@ -129,6 +130,15 @@ def seconds_until(now: datetime, moment: time_of_day) -> float:
         target += timedelta(days=1)
     # A cycle that starts a few milliseconds early would repeat the same plan.
     return max(1.0, (target - now).total_seconds())
+
+
+class ChatMessage(BaseModel):
+    role: str
+    content: str
+
+
+class ChatRequest(BaseModel):
+    messages: list[ChatMessage]
 
 
 class ConfigUpdate(BaseModel):
@@ -1070,8 +1080,79 @@ class TimerApplication:
         self.phase = phase
         self.phase_detail = detail
 
+    def cycle_estimate(self) -> dict[str, object]:
+        """How long a reconcile takes, from the last one it measured.
+
+        A chat client needs this before it offers to run a cycle: "that takes
+        about three minutes" is the difference between a question and a trap.
+        """
+        seconds = sum(float(value) for value in self.last_phase_timings.values())
+        if seconds < 1:
+            # A fixture cycle is instantaneous; a real one is not. Reporting
+            # "about 0 seconds" would make the estimate useless.
+            return {"seconds": None, "label": "unknown", "based_on": "no cycle measured yet"}
+        minutes = seconds / 60
+        if seconds < 90:
+            label = f"about {round(seconds)} seconds"
+        elif minutes < 10:
+            label = f"about {round(minutes)} minutes"
+        else:
+            label = f"about {round(minutes)} minutes"
+        return {
+            "seconds": round(seconds, 1),
+            "label": label,
+            "based_on": "the last cycle's measured phases",
+        }
+
+    def freshness(self) -> dict[str, object]:
+        """Whether the data behind the procedures is current, and what it costs to refresh.
+
+        The procedures answer from the snapshot the last cycle built. When that
+        snapshot is missing or older than its own schedule, the answer would be
+        about yesterday's world - so the client is told instead of guessing.
+        """
+        now_local = datetime.now(ZoneInfo(self.config.timer.timezone)).replace(tzinfo=None)
+        now_utc = datetime.now(timezone.utc)
+        reasons: list[str] = []
+
+        def age(moment: datetime | None) -> float | None:
+            """Seconds since a timestamp; naive ones are local, aware ones UTC."""
+            if moment is None:
+                return None
+            if moment.tzinfo is None:
+                return (now_local - moment).total_seconds()
+            return (now_utc - moment).total_seconds()
+
+        epg_age = age(self.epg_refreshed_at)
+        library_age = age(self.last_library_scanned_at)
+        cycle_age = age(self.last_run_at)
+
+        if epg_age is None:
+            reasons.append("the EPG snapshot has not been read yet")
+        elif epg_age > self.config.epg.refresh_interval_seconds:
+            reasons.append(
+                f"the EPG snapshot is {epg_age / 3600:.1f} hours old and a refresh is due"
+            )
+        if library_age is None:
+            reasons.append("the library has not been scanned yet")
+        if cycle_age is not None and epg_age is not None and cycle_age > epg_age + 3600:
+            reasons.append("the classification is older than the EPG snapshot")
+
+        return {
+            "stale": bool(reasons),
+            "reasons": reasons,
+            "classified_at": self.last_run_at.isoformat() if self.last_run_at else None,
+            "epg_refreshed_at": self.epg_refreshed_at.isoformat() if self.epg_refreshed_at else None,
+            "library_scanned_at": (
+                self.last_library_scanned_at.isoformat() if self.last_library_scanned_at else None
+            ),
+            "reconcile_estimate": self.cycle_estimate(),
+        }
+
     def status(self) -> dict[str, object]:
         return {
+            "freshness": self.freshness(),
+            "cycle_estimate": self.cycle_estimate(),
             "status": self.last_status,
             "avior_go_status": self.avior_go_status,
             "timers_reclaimed": self.timers_reclaimed,
@@ -1782,6 +1863,7 @@ def create_app(
         found.sort(key=lambda movie: movie.path.stem.casefold())
         return {
             "query": q,
+            "freshness": service.freshness(),
             "count": len(found[:bounded]),
             "total": len(found),
             "scanned_at": (
@@ -1824,7 +1906,7 @@ def create_app(
                 detail=f"scope must be one of {', '.join(procedures_module.SCOPES)}",
             )
         library = service.last_library
-        return procedures_module.lookup(
+        result = procedures_module.lookup(
             q,
             decisions=service.last_decisions,
             timer_rows=await all_timer_rows(),
@@ -1838,6 +1920,10 @@ def create_app(
             limit=limit,
             today=datetime.now(ZoneInfo(service.config.timer.timezone)).date(),
         )
+        # The client must be able to say "that answer is from a snapshot that
+        # predates the question" instead of presenting stale data as current.
+        result["freshness"] = service.freshness()
+        return result
 
     @app.get("/api/planned")
     async def get_planned(
@@ -1850,13 +1936,152 @@ def create_app(
         today = datetime.now(ZoneInfo(service.config.timer.timezone)).date()
         first = _iso_date(start_from) or today
         last = _iso_date(start_to) or first.fromordinal(first.toordinal() + 6)
-        return procedures_module.planned(
+        result = procedures_module.planned(
             await all_timer_rows(),
             start_from=first,
             start_to=last,
             kind=kind,
             limit=limit,
         )
+        result["freshness"] = service.freshness()
+        return result
+
+    async def run_chat_tool(name: str, arguments: dict[str, object]) -> dict[str, object]:
+        """Run one procedure for the chat, with the service's own data."""
+        today = datetime.now(ZoneInfo(service.config.timer.timezone)).date()
+        library = service.last_library
+        movies = library.movies if library is not None else ()
+        if name == "service_status":
+            state = service.status()
+            estimate = service.cycle_estimate()
+            delay = service.next_run_delay()
+            return {
+                "last_cycle": {
+                    "at": state["last_run_at"],
+                    "status": state["status"],
+                    "seconds": estimate["seconds"],
+                    "timers_added": state["timers_added"],
+                    "timers_deleted": state["timers_deleted"],
+                    "timers_skipped": state["timers_skipped"],
+                },
+                "epg": {
+                    "refreshed_at": state["epg_refreshed_at"],
+                    "events": state["epg_stored_events"],
+                    "refresh_interval_hours": round(
+                        service.config.epg.refresh_interval_seconds / 3600, 1
+                    ),
+                },
+                "library": {
+                    "scanned_at": state["library_scanned_at"],
+                    "movies": state["library_movies"],
+                },
+                "timers": {"managed": len(service.registry.load_managed_timers())},
+                "next_run": {
+                    "at": (
+                        datetime.now(ZoneInfo(service.config.timer.timezone))
+                        + timedelta(seconds=delay)
+                    ).isoformat(timespec="minutes"),
+                    "schedule_at": (
+                        service.config.timer.schedule_at.isoformat(timespec="minutes")
+                        if service.config.timer.schedule_at
+                        else None
+                    ),
+                },
+                "freshness": state["freshness"],
+                "last_error": state["last_error"],
+            }
+        if name == "offer_reconcile":
+            return {
+                "estimate": service.cycle_estimate(),
+                "freshness": service.freshness(),
+                "note": "Nothing was started. The interface shows a button for the operator.",
+            }
+        if name == "library_search":
+            query = str(arguments.get("q") or "").strip().casefold()
+            found = [movie for movie in movies if query and query in movie.path.stem.casefold()]
+            return {
+                "query": arguments.get("q"),
+                "freshness": service.freshness(),
+                "count": len(found[:50]),
+                "total": len(found),
+                "recordings": [
+                    {
+                        "name": movie.path.stem,
+                        "width": movie.width,
+                        "height": movie.height,
+                        "audio_channels": list(movie.audio_channels),
+                        "log_status": movie.log_status,
+                    }
+                    for movie in found[:50]
+                ],
+            }
+        if name == "planned_recordings":
+            first = _iso_date(str(arguments.get("from") or "")) or today
+            last = _iso_date(str(arguments.get("to") or "")) or first.fromordinal(
+                first.toordinal() + 6
+            )
+            result = procedures_module.planned(
+                await all_timer_rows(),
+                start_from=first,
+                start_to=last,
+                kind=(str(arguments["kind"]) if arguments.get("kind") else None),
+            )
+            result["freshness"] = service.freshness()
+            return result
+        if name == "lookup":
+            result = procedures_module.lookup(
+                str(arguments.get("q") or ""),
+                decisions=service.last_decisions,
+                timer_rows=await all_timer_rows(),
+                library=movies,
+                tier_pattern=service.config.media.quality_tier_pattern,
+                scope=str(arguments.get("scope") or "all"),
+                kind=(str(arguments["kind"]) if arguments.get("kind") else None),
+                start_from=_iso_date(str(arguments.get("from") or "")),
+                start_to=_iso_date(str(arguments.get("to") or "")),
+                unplanned_only=bool(arguments.get("unplanned_only")),
+                limit=int(arguments.get("limit") or 20),
+                today=today,
+            )
+            result["freshness"] = service.freshness()
+            return result
+        return {"error": f"unknown procedure: {name}"}
+
+    @app.post("/api/chat")
+    async def post_chat(request: ChatRequest):
+        """Answer one turn of the chat, running the prepared procedures."""
+        config = service.config
+        base_url = config.llm.chat_base_url or config.llm.base_url
+        model = config.llm.chat_model or config.llm.model
+        if not base_url or not model:
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    "no chat model configured: set llm.chat_base_url/chat_model "
+                    "(or OLLAMA_BASE_URL and OLLAMA_MODEL)"
+                ),
+            )
+        messages = [
+            {"role": message.role, "content": message.content}
+            for message in request.messages
+            if message.content.strip()
+        ]
+        if not messages:
+            raise HTTPException(status_code=422, detail="no message")
+        try:
+            return await chat_module.chat(
+                base_url=base_url,
+                model=model,
+                messages=messages,
+                run_tool=run_chat_tool,
+                fallback=(
+                    (config.llm.fallback_base_url or "", config.llm.fallback_model or "")
+                    if config.llm.fallback_base_url and config.llm.fallback_model
+                    else None
+                ),
+            )
+        except httpx.HTTPError as exc:
+            raise HTTPException(status_code=502, detail=f"chat model failed: {exc}") from exc
 
     @app.get("/api/exclusions")
     async def get_exclusions():
@@ -2441,6 +2666,31 @@ def create_app(
     @app.post("/api/reconcile")
     async def post_reconcile():
         return await service.reconcile_once(trigger="manual")
+
+    @app.post("/api/chat/reconcile")
+    async def post_chat_reconcile(confirmed: bool = False):
+        """The cycle for a chat client: it has to say yes on the operator's behalf.
+
+        The GUI button uses /api/reconcile directly - a click is the confirmation.
+        A language model has no click, so its own path demands the flag and
+        refuses without it, returning the measured duration it should have quoted.
+        """
+        if not confirmed:
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "message": (
+                        "a reconcile changes timers; call again with confirmed=true "
+                        "after the operator agreed"
+                    ),
+                    "estimate": service.cycle_estimate(),
+                    "freshness": service.freshness(),
+                },
+            )
+        started = time.perf_counter()
+        result = await service.reconcile_once(trigger="manual")
+        result["took_seconds"] = round(time.perf_counter() - started, 1)
+        return result
 
     static_dir = Path(__file__).parent / "static"
     index_file = static_dir / "index.html"

@@ -152,3 +152,26 @@ export interface ExcludedSeries {
   // "config" entries come from series.exclude and cannot be removed here.
   source?: "config" | "operator";
 }
+
+export interface ChatMessage {
+  role: "user" | "assistant";
+  content: string;
+}
+
+export interface ChatToolCall {
+  name: string;
+  arguments: Record<string, unknown>;
+  ok: boolean;
+}
+
+export interface ChatOffer {
+  estimate?: { seconds: number | null; label: string };
+  freshness?: { stale: boolean; reasons: string[] };
+  note?: string;
+}
+
+export interface ChatResponse {
+  reply: string;
+  tool_calls: ChatToolCall[];
+  reconcile_offer: ChatOffer | null;
+}

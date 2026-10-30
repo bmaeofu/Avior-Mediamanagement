@@ -427,6 +427,11 @@ class LlmConfig(StrictModel):
     fallback_base_url: str | None = None
     fallback_model: str | None = None
     minimum_confidence: float | None = Field(default=None, ge=0, le=1)
+    # The chat tab needs a model that can call tools and write German prose;
+    # classification only needs a decide-yes-or-no model. Empty falls back to
+    # `model` and `base_url`, so an existing configuration keeps working.
+    chat_model: str | None = None
+    chat_base_url: str | None = None
 
     @model_validator(mode="after")
     def validate_enabled_settings(self) -> "LlmConfig":
@@ -502,6 +507,13 @@ def load_config(path: str | Path, environ: Mapping[str, str] | None = None) -> A
         llm["fallback_base_url"] = env["OLLAMA_BASE_URL_FALLBACK"]
     if env.get("OLLAMA_MODEL_FALLBACK"):
         llm["fallback_model"] = env["OLLAMA_MODEL_FALLBACK"]
+    # The chat tab needs a model that calls tools and writes German prose; the
+    # classifier only decides yes or no. Keeping them apart lets the chat use
+    # the better model without changing the classification.
+    if env.get("OLLAMA_CHAT_BASE_URL"):
+        llm["chat_base_url"] = env["OLLAMA_CHAT_BASE_URL"]
+    if env.get("OLLAMA_CHAT_MODEL"):
+        llm["chat_model"] = env["OLLAMA_CHAT_MODEL"]
     data["llm"] = llm
 
     try:

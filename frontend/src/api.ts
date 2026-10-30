@@ -3,6 +3,8 @@ import type {
   ChannelAvailability,
   DecisionResult,
   ExcludedSeries,
+  ChatMessage,
+  ChatResponse,
   HistoryEntry,
   IncludeRow,
   RunDetail,
@@ -58,6 +60,18 @@ export function getTimers(): Promise<TimerResponse> {
 
 export function getHistory(): Promise<HistoryEntry[]> {
   return request("/api/history");
+}
+
+export function sendChat(messages: ChatMessage[]): Promise<ChatResponse> {
+  return request("/api/chat", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ messages }),
+  });
+}
+
+export function runChatReconcile(): Promise<unknown> {
+  return request("/api/chat/reconcile?confirmed=true", { method: "POST" });
 }
 
 export function getRuns(): Promise<RunSummary[]> {
