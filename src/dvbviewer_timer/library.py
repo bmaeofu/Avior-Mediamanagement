@@ -402,16 +402,37 @@ def scan_library(
             root_walk_errors.append(message)
 
         before = len(movies_by_path)
-        for directory, dirnames, filenames in os.walk(root, onerror=record_walk_error):
-            dirnames.sort(key=str.casefold)
-            for filename in filenames:
-                path = Path(directory) / filename
-                if path.suffix.casefold() != ".mkv":
+        # os.walk asks is_dir() for every entry, and on the shfs mount each of
+        # those is a stat round trip: 67,000 recordings cost 35 s that way. A
+        # recording is recognised by its suffix, so only directories and the
+        # few other files are stat'ed - one stat per directory instead of one
+        # per file.
+        stack = [root]
+        while stack:
+            directory = stack.pop()
+            try:
+                with os.scandir(directory) as entries:
+                    collected = list(entries)
+            except OSError as exc:
+                record_walk_error(exc)
+                continue
+            directories: list[Path] = []
+            for entry in collected:
+                if entry.name.casefold().endswith(".mkv"):
+                    path = Path(directory) / entry.name
+                    try:
+                        movies_by_path[str(path)] = index_entry(
+                            path, series_prefixes, series_banners
+                        )
+                    except Exception as exc:  # noqa: BLE001 - one bad file must not abort the scan
+                        errors.append(f"could not index {path}: {type(exc).__name__}: {exc}")
                     continue
                 try:
-                    movies_by_path[str(path)] = index_entry(path, series_prefixes, series_banners)
-                except Exception as exc:  # noqa: BLE001 - one bad file must not abort the scan
-                    errors.append(f"could not index {path}: {type(exc).__name__}: {exc}")
+                    if entry.is_dir(follow_symlinks=False):
+                        directories.append(Path(directory) / entry.name)
+                except OSError as exc:
+                    record_walk_error(exc)
+            stack.extend(sorted(directories, key=lambda item: item.name.casefold()))
         if not root_walk_errors:
             scanned_roots.append(str(root))
             root_counts[str(root)] = len(movies_by_path) - before
