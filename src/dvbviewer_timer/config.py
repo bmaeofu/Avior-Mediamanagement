@@ -451,10 +451,11 @@ class ChatEndpoint(StrictModel):
     # Context window for this request; None keeps the model's own default.
     # Only used with api: ollama.
     num_ctx: int | None = Field(default=None, ge=512, le=131072)
-    # A reasoning model spends 20-60 seconds thinking before it answers. Off is
-    # much faster and, for a tool call, just as good - the shared library does
-    # the same for its plot comparison. None keeps the model's default.
-    think: bool | None = None
+    # How much a reasoning model may think before it answers. "none" sends
+    # think: false to the native API and reasoning_effort: none to the
+    # OpenAI-compatible one - the shared library does the same for its plot
+    # comparison. None keeps the model's default.
+    reasoning: Literal["none", "minimal", "low", "medium", "high"] | None = None
 
 
 class ChatConfig(StrictModel):
@@ -462,7 +463,7 @@ class ChatConfig(StrictModel):
     model: str | None = None
     api: Literal["openai", "ollama"] = "openai"
     num_ctx: int | None = Field(default=None, ge=512, le=131072)
-    think: bool | None = None
+    reasoning: Literal["none", "minimal", "low", "medium", "high"] | None = None
     fallback: ChatEndpoint | None = None
 
     @model_validator(mode="after")
@@ -479,7 +480,7 @@ class ChatConfig(StrictModel):
             model=self.model,
             api=self.api,
             num_ctx=self.num_ctx,
-            think=self.think,
+            reasoning=self.reasoning,
         )
 
 
@@ -562,12 +563,15 @@ def load_config(path: str | Path, environ: Mapping[str, str] | None = None) -> A
         chat["api"] = env["OLLAMA_CHAT_API"]
     if env.get("OLLAMA_CHAT_NUM_CTX"):
         chat["num_ctx"] = env["OLLAMA_CHAT_NUM_CTX"]
-    # Same switch the shared library uses for its plot comparison.
-    effort = (env.get("OLLAMA_REASONING_EFFORT") or "").strip().lower()
-    if env.get("OLLAMA_CHAT_THINK"):
-        chat["think"] = env["OLLAMA_CHAT_THINK"].strip().lower() not in {"0", "false", "no", "off"}
-    elif effort == "none":
-        chat["think"] = False
+    # Same switch the shared library uses for its plot comparison: the chat has
+    # its own value, and OLLAMA_REASONING_EFFORT applies to both.
+    effort = (
+        (env.get("OLLAMA_CHAT_REASONING_EFFORT") or env.get("OLLAMA_REASONING_EFFORT") or "")
+        .strip()
+        .lower()
+    )
+    if effort:
+        chat["reasoning"] = effort
     fallback = dict(chat.get("fallback") or {})
     if env.get("OLLAMA_CHAT_FALLBACK_BASE_URL"):
         fallback["base_url"] = env["OLLAMA_CHAT_FALLBACK_BASE_URL"]
@@ -577,13 +581,9 @@ def load_config(path: str | Path, environ: Mapping[str, str] | None = None) -> A
         fallback["api"] = env["OLLAMA_CHAT_FALLBACK_API"]
     if env.get("OLLAMA_CHAT_FALLBACK_NUM_CTX"):
         fallback["num_ctx"] = env["OLLAMA_CHAT_FALLBACK_NUM_CTX"]
-    if env.get("OLLAMA_CHAT_FALLBACK_THINK"):
-        fallback["think"] = env["OLLAMA_CHAT_FALLBACK_THINK"].strip().lower() not in {
-            "0",
-            "false",
-            "no",
-            "off",
-        }
+    fallback_effort = (env.get("OLLAMA_CHAT_FALLBACK_REASONING_EFFORT") or "").strip().lower()
+    if fallback_effort:
+        fallback["reasoning"] = fallback_effort
     if fallback:
         chat["fallback"] = fallback
     if chat:

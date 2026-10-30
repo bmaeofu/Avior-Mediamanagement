@@ -2061,7 +2061,7 @@ def create_app(
                     "model": primary.model,
                     "api": primary.api,
                     "num_ctx": primary.num_ctx,
-                    "think": primary.think,
+                    "reasoning": primary.reasoning,
                 }
             )
         elif config.llm.base_url and config.llm.model:
@@ -2080,7 +2080,7 @@ def create_app(
                     "model": chat_config.fallback.model,
                     "api": chat_config.fallback.api,
                     "num_ctx": chat_config.fallback.num_ctx,
-                    "think": chat_config.fallback.think,
+                    "reasoning": chat_config.fallback.reasoning,
                 }
             )
         elif config.llm.fallback_base_url and config.llm.fallback_model:

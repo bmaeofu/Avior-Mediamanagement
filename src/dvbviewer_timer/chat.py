@@ -70,8 +70,9 @@ async def _turn(
             "stream": False,
             "options": options,
         }
-        if endpoint.get("think") is not None:
-            payload["think"] = bool(endpoint["think"])
+        if endpoint.get("reasoning"):
+            # Native Ollama knows only on and off; "none" is the off switch.
+            payload["think"] = endpoint["reasoning"] != "none"
         response = await http.post(base + "/api/chat", json=payload, timeout=timeout)
         if response.status_code == 400:
             # Ollama answers 400 when it cannot parse the model's own tool call
@@ -96,10 +97,10 @@ async def _turn(
         "tool_choice": "auto",
         "temperature": 0.2,
     }
-    if endpoint.get("think") is not None:
+    if endpoint.get("reasoning"):
         # OpenAI-compatible servers spell it this way; models that cannot think
         # reject the field, and the retry below drops it.
-        body["reasoning_effort"] = "low" if endpoint["think"] else "none"
+        body["reasoning_effort"] = endpoint["reasoning"]
     response = await http.post(base + "/chat/completions", json=body, timeout=timeout)
     if response.status_code == 400 and "reasoning" in response.text.casefold():
         body.pop("reasoning_effort", None)

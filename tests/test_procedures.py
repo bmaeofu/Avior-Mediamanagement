@@ -362,3 +362,43 @@ def test_the_chat_runs_a_tool_and_returns_its_reply() -> None:
     assert "1280x720" in result["reply"]
     assert result["tool_calls"][0]["name"] == "lookup"
     assert result["served_by"]["model"] == "test-model"
+
+
+def test_the_reasoning_setting_maps_to_both_dialects() -> None:
+    """none is the off switch: think=false natively, reasoning_effort=none otherwise."""
+    import httpx
+
+    from dvbviewer_timer.chat import _turn
+
+    bodies: list[dict] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        bodies.append(json.loads(request.content))
+        if str(request.url).endswith("/api/chat"):
+            return httpx.Response(200, json={"message": {"content": "ok", "tool_calls": []}})
+        return httpx.Response(200, json={"choices": [{"message": {"content": "ok"}}]})
+
+    async def run(api: str) -> None:
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            await _turn(
+                client,
+                {
+                    "base_url": "http://model.test",
+                    "model": "m",
+                    "api": api,
+                    "num_ctx": 8192,
+                    "reasoning": "none",
+                },
+                [{"role": "user", "content": "hi"}],
+                [],
+                30,
+            )
+
+    asyncio.run(run("ollama"))
+    asyncio.run(run("openai"))
+
+    native, compatible = bodies
+    assert native["think"] is False
+    assert native["options"]["num_ctx"] == 8192
+    assert compatible["reasoning_effort"] == "none"
+    assert "think" not in compatible

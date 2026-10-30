@@ -89,6 +89,7 @@ Environment (Komodo):
 OLLAMA_CHAT_BASE_URL / OLLAMA_CHAT_MODEL / OLLAMA_CHAT_API / OLLAMA_CHAT_NUM_CTX
 OLLAMA_CHAT_FALLBACK_BASE_URL / OLLAMA_CHAT_FALLBACK_MODEL /
 OLLAMA_CHAT_FALLBACK_API / OLLAMA_CHAT_FALLBACK_NUM_CTX
+OLLAMA_CHAT_REASONING_EFFORT / OLLAMA_CHAT_FALLBACK_REASONING_EFFORT
 OLLAMA_CHAT_RESULT_CHARS
 ```
 
@@ -107,7 +108,7 @@ Measured on this installation through the real chat loop, three questions, nativ
 `spark-x2.5-4b-ctx8k-temp0` | 2.6 GB | — | teils XML statt `tool_calls` | 2.5–12 s |
 `qwen2.5-coder:*` | 4.4 GB | — | **kein** Tool-Call | 2–7 s |
 
-`think: false` is the single biggest lever: qwen3 answers the same three questions
+`reasoning: none` is the single biggest lever: qwen3 answers the same three questions
 correctly in 1.2–3.4 s instead of 12–37 s. The shared library switches reasoning off the
 same way for its plot comparison (`OLLAMA_REASONING_EFFORT=none` → native `think: false`,
 OpenAI-compatible `reasoning_effort: none`). Both paths are implemented; the

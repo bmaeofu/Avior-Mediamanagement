@@ -281,14 +281,14 @@ llm:
     api: ollama
     num_ctx: 8192
     # A reasoning model thinks 12-105 s before it answers; a tool call gains
-    # nothing from it. Off is 3-30x faster with the same result.
-    think: false
+    # nothing from it. none is 3-30x faster with the same result.
+    reasoning: none
     fallback:
       base_url: "http://fallback-host:11434"
       model: "qwen3:8b-iq3_m"
       api: ollama
       num_ctx: 8192
-      think: false
+      reasoning: none
   # Characters of one tool result the chat may send.
   result_chars: 6000
   base_url: null
