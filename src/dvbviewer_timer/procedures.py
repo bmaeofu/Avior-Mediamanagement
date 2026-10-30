@@ -250,6 +250,16 @@ PROCEDURES: list[dict[str, object]] = [
                 "description": "Genre filter on the Info line.",
             },
             {
+                "name": "channel",
+                "type": "string",
+                "required": False,
+                "description": (
+                    "Channel name or part of it, case-insensitive: 'arte' finds "
+                    "ARTE HD. Use it whenever the question names a channel; the "
+                    "rows come back already filtered."
+                ),
+            },
+            {
                 "name": "limit",
                 "type": "integer",
                 "required": False,
@@ -527,9 +537,17 @@ def planned(
     start_from: date,
     start_to: date,
     kind: str | None = None,
+    channel: str | None = None,
     limit: int = 100,
 ) -> dict[str, object]:
+    """Timers in a window, optionally only those on one channel.
+
+    The filter is here and not in the model's head: asked what airs on ARTE it
+    mixed in a recording from hr-fernsehen, because "filter the rows yourself"
+    is a promise a small model does not keep.
+    """
     rows: list[dict[str, object]] = []
+    channel_needle = (channel or "").strip().casefold()
     for timer in timer_rows:
         if timer.get("recording"):
             continue
@@ -537,6 +555,9 @@ def planned(
         if start is None or start < start_from or start > start_to:
             continue
         if not _matches_kind(str(timer.get("subtitle") or ""), kind):
+            continue
+        room = str(timer.get("channel_name") or timer.get("channel") or timer.get("channel_id") or "")
+        if channel_needle and channel_needle not in room.casefold():
             continue
         rows.append(
             {
@@ -553,6 +574,7 @@ def planned(
     return {
         "from": start_from.isoformat(),
         "to": start_to.isoformat(),
+        "channel": channel or "",
         "count": len(rows[:bounded]),
         "truncated": len(rows) > bounded,
         "timers": rows[:bounded],

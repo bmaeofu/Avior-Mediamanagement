@@ -63,6 +63,7 @@ configure_logging()
 from .avior import AviorMongoError, AviorMongoRepository, DuplicatePolicy
 from .avior_filename import build_avior_output_name
 
+from .chat_history import ChatHistory
 from .config import AppConfig, ConfigError, FilmRuleConfig, load_config
 from .domain import Channel, Decision, EpgEvent, TimerOptions, TimerRecord
 from .log_metadata import LogFacts
@@ -147,6 +148,9 @@ class ChatMessage(BaseModel):
 
 class ChatRequest(BaseModel):
     messages: list[ChatMessage]
+    # Continue an archived conversation. Absent starts a new one, whose id comes
+    # back in the response and is sent along with every later turn.
+    chat_id: str | None = None
 
 
 class ConfigUpdate(BaseModel):
@@ -491,6 +495,7 @@ class TimerApplication:
         self.log_reader = log_reader
         self.registry = TimerRegistry(self.state_dir / "timer-registry.sqlite")
         self.run_history = RunHistory(self.state_dir / "runs.sqlite")
+        self.chat_history = ChatHistory(self.state_dir / "chats.sqlite")
         # A restart ends a cycle that was still running; the row would stay
         # "running" forever and hide that nothing happened.
         self.run_history.close_running()
@@ -2032,6 +2037,7 @@ def create_app(
         start_from: str | None = None,
         start_to: str | None = None,
         kind: str | None = None,
+        channel: str | None = None,
         limit: int = 100,
     ):
         """Open timers inside a date window, with the metadata the plan carries."""
@@ -2043,6 +2049,7 @@ def create_app(
             start_from=first,
             start_to=last,
             kind=kind,
+            channel=channel,
             limit=limit,
         )
         result["freshness"] = service.freshness()
@@ -2127,6 +2134,11 @@ def create_app(
                 start_from=first,
                 start_to=last,
                 kind=(str(arguments["kind"]) if arguments.get("kind") else None),
+                channel=(
+                    str(arguments["channel"]).strip()
+                    if arguments.get("channel")
+                    else None
+                ),
             )
             result["freshness"] = service.freshness()
             return result
@@ -2209,14 +2221,68 @@ def create_app(
         if not messages:
             raise HTTPException(status_code=422, detail="no message")
         try:
-            return await chat_module.chat(
+            result = await chat_module.chat(
                 endpoints=endpoints,
                 messages=messages,
                 run_tool=run_chat_tool,
                 result_chars=config.llm.result_chars,
+                now=datetime.now(ZoneInfo(config.timer.timezone)),
             )
         except httpx.HTTPError as exc:
             raise HTTPException(status_code=502, detail=f"chat model failed: {exc}") from exc
+        # Every turn is archived: "continue" picks one of these up. A turn that
+        # fails above is deliberately not stored - the client still holds it.
+        chat_id = (request.chat_id or "").strip() or uuid.uuid4().hex
+        title = await asyncio.to_thread(
+            service.chat_history.save,
+            chat_id,
+            messages,
+            reply=str(result.get("reply") or ""),
+            tool_calls=list(result.get("tool_calls") or []),
+        )
+        result["chat_id"] = chat_id
+        result["chat_title"] = title
+        return result
+
+    @app.get("/api/chats")
+    async def get_chats(limit: int = 50):
+        """The archived conversations, newest first."""
+        return [
+            {
+                "chat_id": chat.chat_id,
+                "title": chat.title,
+                "created_at": chat.created_at,
+                "updated_at": chat.updated_at,
+                "messages": chat.messages,
+            }
+            for chat in service.chat_history.recent(limit)
+        ]
+
+    @app.get("/api/chats/{chat_id}")
+    async def get_chat(chat_id: str):
+        thread = service.chat_history.get(chat_id)
+        if thread is None:
+            raise HTTPException(status_code=404, detail=f"unknown chat: {chat_id}")
+        return {
+            "chat_id": thread.chat_id,
+            "title": thread.title,
+            "created_at": thread.created_at,
+            "updated_at": thread.updated_at,
+            "messages": [
+                {
+                    "role": message.role,
+                    "content": message.content,
+                    "tool_calls": message.tool_calls,
+                }
+                for message in thread.messages
+            ],
+        }
+
+    @app.delete("/api/chats/{chat_id}")
+    async def delete_chat(chat_id: str):
+        if not service.chat_history.delete(chat_id):
+            raise HTTPException(status_code=404, detail=f"unknown chat: {chat_id}")
+        return {"deleted": chat_id}
 
     @app.get("/api/exclusions")
     async def get_exclusions():

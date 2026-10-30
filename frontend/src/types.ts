@@ -176,4 +176,29 @@ export interface ChatResponse {
   reply: string;
   tool_calls: ChatToolCall[];
   reconcile_offer: ChatOffer | null;
+  /** The archived conversation this turn belongs to. */
+  chat_id?: string;
+  chat_title?: string;
+}
+
+export interface ChatSummary {
+  chat_id: string;
+  title: string;
+  created_at: string;
+  updated_at: string;
+  messages: number;
+}
+
+export interface ArchivedMessage {
+  role: "user" | "assistant";
+  content: string;
+  tool_calls: ChatToolCall[];
+}
+
+export interface ChatThread {
+  chat_id: string;
+  title: string;
+  created_at: string;
+  updated_at: string;
+  messages: ArchivedMessage[];
 }

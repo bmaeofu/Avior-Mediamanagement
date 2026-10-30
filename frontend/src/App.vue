@@ -20,6 +20,9 @@ import {
   getHistory,
   getRuns,
   getIncludes,
+  getChats,
+  getChat,
+  deleteChat,
   includeBroadcasts,
   removeInclude,
   getStatus,
@@ -44,6 +47,7 @@ import type {
   IncludeRow,
   ChatMessage,
   ChatOffer,
+  ChatSummary,
   ChatToolCall,
   HistoryEntry,
   RunDetail,
@@ -196,6 +200,13 @@ const chatSending = ref(false);
 const chatError = ref("");
 const chatToolCalls = ref<ChatToolCall[]>([]);
 const chatOffer = ref<ChatOffer | null>(null);
+// The archived conversation the current thread belongs to; null until the first
+// answer creates one.
+const chatId = ref<string | null>(null);
+const chatArchive = ref<ChatSummary[]>([]);
+const chatPicker = ref(false);
+const chatPickerLoading = ref(false);
+const chatDeleteConfirm = ref(false);
 const chatReconciling = ref(false);
 const runDetail = ref<RunDetail | null>(null);
 const runDialog = ref(false);
@@ -832,11 +843,12 @@ async function sendChatMessage(): Promise<void> {
   chatInput.value = "";
   chatSending.value = true;
   try {
-    const result = await sendChat(chatMessages.value);
+    const result = await sendChat(chatMessages.value, chatId.value);
     chatMessages.value = [
       ...chatMessages.value,
       { role: "assistant", content: result.reply || "(leere Antwort)" },
     ];
+    if (result.chat_id) chatId.value = result.chat_id;
     chatToolCalls.value = result.tool_calls ?? [];
     chatOffer.value = result.reconcile_offer ?? null;
   } catch (error) {
@@ -872,6 +884,62 @@ function clearChat(): void {
   chatToolCalls.value = [];
   chatOffer.value = null;
   chatError.value = "";
+}
+
+/// Starts an empty thread. The running one is already archived - the next
+/// answer creates a new entry.
+function newChat(): void {
+  clearChat();
+  chatId.value = null;
+  chatDeleteConfirm.value = false;
+}
+
+async function openChatPicker(): Promise<void> {
+  chatPicker.value = true;
+  chatPickerLoading.value = true;
+  try {
+    chatArchive.value = await getChats();
+  } catch (error) {
+    chatError.value = errorMessage(error);
+  } finally {
+    chatPickerLoading.value = false;
+  }
+}
+
+async function continueArchivedChat(id: string): Promise<void> {
+  chatPickerLoading.value = true;
+  try {
+    const thread = await getChat(id);
+    chatMessages.value = thread.messages.map((message) => ({
+      role: message.role,
+      content: message.content,
+    }));
+    const last = thread.messages[thread.messages.length - 1];
+    chatToolCalls.value = last?.tool_calls ?? [];
+    chatOffer.value = null;
+    chatError.value = "";
+    chatId.value = thread.chat_id;
+    chatPicker.value = false;
+  } catch (error) {
+    chatError.value = errorMessage(error);
+  } finally {
+    chatPickerLoading.value = false;
+  }
+}
+
+async function deleteCurrentChat(): Promise<void> {
+  if (!chatId.value) {
+    newChat();
+    return;
+  }
+  try {
+    await deleteChat(chatId.value);
+    newChat();
+  } catch (error) {
+    chatError.value = errorMessage(error);
+  } finally {
+    chatDeleteConfirm.value = false;
+  }
 }
 
 async function openRun(runId: string): Promise<void> {
@@ -2025,9 +2093,63 @@ onBeforeUnmount(() => {
 
           <v-window-item value="chat">
             <section class="section-heading">
-              <div><p class="eyebrow">FRAGEN AN DEN DIENST</p><h2>Chat</h2><p class="muted">Fragen zu geplanten Aufnahmen, zur Bibliothek und zum Dienst selbst. Jede Antwort stützt sich auf eine der vorbereiteten Abfragen; welche benutzt wurde, steht darunter.</p></div>
-              <v-btn variant="text" @click="clearChat" :disabled="!chatMessages.length">Clear</v-btn>
+              <div><p class="eyebrow">FRAGEN AN DEN DIENST</p><h2>Chat</h2><p class="muted">Fragen zu geplanten Aufnahmen, zur Bibliothek und zum Dienst selbst. Jede Antwort stützt sich auf eine der vorbereiteten Abfragen; welche benutzt wurde, steht darunter. Jeder Verlauf wird archiviert.</p></div>
+              <div class="heading-actions">
+                <v-btn variant="outlined" prepend-icon="mdi-plus" @click="newChat" :disabled="!chatMessages.length">New chat</v-btn>
+                <v-btn variant="outlined" prepend-icon="mdi-history" @click="openChatPicker">Continue chat</v-btn>
+                <v-btn
+                  variant="outlined"
+                  color="error"
+                  prepend-icon="mdi-delete-outline"
+                  :disabled="!chatMessages.length"
+                  @click="chatDeleteConfirm = true"
+                >
+                  Delete chat
+                </v-btn>
+              </div>
             </section>
+
+            <v-dialog v-model="chatPicker" max-width="640">
+              <v-card>
+                <v-card-title>Archived conversations</v-card-title>
+                <v-card-text>
+                  <div v-if="chatPickerLoading && !chatArchive.length" class="empty-state">Loading…</div>
+                  <div v-else-if="!chatArchive.length" class="empty-state">No conversation archived yet.</div>
+                  <v-list v-else density="compact" class="chat-archive">
+                    <v-list-item
+                      v-for="entry in chatArchive"
+                      :key="entry.chat_id"
+                      :title="entry.title"
+                      :subtitle="`${formatDate(entry.updated_at)} · ${entry.messages} messages`"
+                      :active="entry.chat_id === chatId"
+                      @click="continueArchivedChat(entry.chat_id)"
+                    >
+                      <template #append>
+                        <v-icon icon="mdi-arrow-right" size="small" />
+                      </template>
+                    </v-list-item>
+                  </v-list>
+                </v-card-text>
+                <v-card-actions>
+                  <v-spacer />
+                  <v-btn variant="text" @click="chatPicker = false">Close</v-btn>
+                </v-card-actions>
+              </v-card>
+            </v-dialog>
+
+            <v-dialog v-model="chatDeleteConfirm" max-width="480">
+              <v-card>
+                <v-card-title>Delete this conversation?</v-card-title>
+                <v-card-text>
+                  The archived thread is removed from the service. Other conversations stay.
+                </v-card-text>
+                <v-card-actions>
+                  <v-spacer />
+                  <v-btn variant="text" @click="chatDeleteConfirm = false">Cancel</v-btn>
+                  <v-btn color="error" variant="flat" @click="deleteCurrentChat">Delete</v-btn>
+                </v-card-actions>
+              </v-card>
+            </v-dialog>
 
             <v-card class="content-card chat-card">
               <div v-if="!chatMessages.length" class="empty-state">

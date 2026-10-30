@@ -61,6 +61,17 @@ The Chat tab answers questions about planned recordings, the library and the ser
 itself. It calls the prepared procedures and shows which one produced the answer, so a
 reply can be traced instead of trusted.
 
+Every turn is archived in `state/chats.sqlite`, and the tab has three controls:
+*New chat* starts an empty thread (the running one stays archived), *Continue chat*
+lists the archived conversations so one can be picked up again, and *Delete chat*
+removes the open conversation after a confirmation. The archive keeps the newest 100
+threads; a title comes from the first question.
+
+The model gets the current date and time in its system prompt. Without it a small
+model invented a date range - asked what airs tonight, it searched October 2023 and
+answered "nothing". Channel questions are answered by `planned_recordings` with its
+`channel` parameter: the service filters, the model only phrases the rows.
+
 Primary and fallback are configured separately, because they are usually different
 hosts with different models:
 
@@ -324,7 +335,10 @@ count can be checked before the call.
 | --- | --- | --- |
 | `POST /api/rules/preview` | `{"rules": [...]}` | how many airings each rule matches, using the real engine |
 | `POST /api/rules/regex-suggest` | `{"description": "...", "pattern": "", "examples": []}` | a draft regex, compiled and checked against the examples before it is offered |
-| `POST /api/chat` | `{"messages": [...]}` | one chat turn over the prepared read-only procedures |
+| `POST /api/chat` | `{"messages": [...], "chat_id": "<optional>"}` | one chat turn over the prepared read-only procedures; without `chat_id` a new archived conversation starts, and the response returns its `chat_id` |
+| `GET /api/chats` | - | the archived conversations, newest first |
+| `GET /api/chats/{id}` | - | one archived thread with its messages |
+| `DELETE /api/chats/{id}` | - | removes one archived conversation |
 
 The read side - `status`, `channels`, `decisions`, `timers`, `library`, `lookup`,
 `planned`, `exclusions`, `includes`, `history`, `runs`, `runs/{id}`, `procedures` - is

@@ -10,6 +10,7 @@ the answer is built on.
 from __future__ import annotations
 
 import json
+from datetime import datetime
 from typing import Awaitable, Callable, Mapping, Sequence
 
 import httpx
@@ -140,7 +141,14 @@ def _tool_spec(procedure: Mapping[str, object]) -> dict[str, object]:
 
 READ_PROCEDURES = ("lookup", "library_search", "planned_recordings", "service_status")
 
+WEEKDAYS = ("Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag")
+
+# The date is part of the prompt because a small model has no clock: asked what
+# airs tonight, it posted a window for October 2023 and reported "nothing on
+# ARTE" - the tool worked, the invented dates did not.
 SYSTEM_PROMPT = """Du bist der Assistent eines DVBViewer-Timer-Dienstes.
+
+Heute ist {weekday}, der {date} (Zeitzone {timezone}).
 
 Du beantwortest Fragen zu:
 - geplanten Aufnahmen (Timer) und warum sie geplant oder nicht geplant sind
@@ -150,15 +158,33 @@ Du beantwortest Fragen zu:
 Regeln:
 1. Nutze für jede inhaltliche Aussage ein Werkzeug. Erfinde niemals Titel,
    Datum, Sender oder Anzahl. Wenn ein Werkzeug nichts findet, sage das.
-2. Antworte auf Deutsch, knapp und konkret. Listen als Zeilen "Datum Uhrzeit - Titel".
-3. Fragen nach dem Dienst selbst ("wann wurde zuletzt geplant", "wann wurde der
-   EPG aktualisiert", "nächster Lauf") beantwortest du mit `service_status`.
-4. Prüfe `freshness` im Werkzeugergebnis. Ist `stale` gesetzt oder fehlen Daten,
+2. Erfinde kein Datum. Lass `from` und `to` weg, wenn der Operator keinen
+   Zeitraum nennt - leer heißt ab heute. Leite "heute", "morgen" und "heute
+   Abend" aus dem Datum oben ab, nicht aus dem Gedächtnis.
+3. Fragen nach einem Sender ("läuft heute Abend etwas auf ARTE?") beantwortest du
+   mit `planned_recordings` und dem Parameter `channel` - der Dienst filtert, du
+   gibst nur die Zeilen wieder, die zurückkommen. `lookup` sucht Titel, keine Sender.
+4. Antworte auf Deutsch, knapp und konkret. Listen als Zeilen "Datum Uhrzeit - Titel".
+5. Fragen nach dem Dienst selbst ("wann wurde zuletzt geplant", "wann wurde der
+   EPG aktualisiert", "nächster Lauf", "wie viele Timer") beantwortest du mit
+   `service_status`. Die Anzahl der verwalteten Timer ist `timers.managed`;
+   nenne genau diese Zahl.
+6. Prüfe `freshness` im Werkzeugergebnis. Ist `stale` gesetzt oder fehlen Daten,
    sage es und biete mit `offer_reconcile` einen Lauf an; nenne dabei die Dauer
    aus `reconcile_estimate.label`.
-5. Führe niemals selbst einen Lauf aus. `offer_reconcile` zeigt nur einen Knopf.
-6. Erkläre bei "nicht geplant" den Grund aus `timer.reason`, statt zu raten.
+7. Führe niemals selbst einen Lauf aus. `offer_reconcile` zeigt nur einen Knopf.
+8. Erkläre bei "nicht geplant" den Grund aus `timer.reason`, statt zu raten.
 """
+
+
+def system_prompt(now: datetime | None = None) -> str:
+    """The system prompt with the wall clock the model cannot know."""
+    moment = now or datetime.now()
+    return SYSTEM_PROMPT.format(
+        weekday=WEEKDAYS[moment.weekday()],
+        date=moment.strftime("%d.%m.%Y"),
+        timezone=moment.strftime("%Z") or "lokal",
+    )
 
 
 async def chat(
@@ -170,6 +196,7 @@ async def chat(
     client: httpx.AsyncClient | None = None,
     result_chars: int = 6000,
     history: int = 8,
+    now: datetime | None = None,
 ) -> dict[str, object]:
     """Run the conversation until the model answers without a tool call.
 
@@ -180,7 +207,9 @@ async def chat(
     tools = [_tool_spec(procedure) for procedure in PROCEDURES if procedure["name"] in READ_PROCEDURES]
     tools.append(OFFER_TOOL)
 
-    conversation: list[dict[str, object]] = [{"role": "system", "content": SYSTEM_PROMPT}]
+    conversation: list[dict[str, object]] = [
+        {"role": "system", "content": system_prompt(now)}
+    ]
     for message in list(messages)[-history:]:
         role = message.get("role")
         content = message.get("content")

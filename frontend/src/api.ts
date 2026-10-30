@@ -5,6 +5,8 @@ import type {
   ExcludedSeries,
   ChatMessage,
   ChatResponse,
+  ChatSummary,
+  ChatThread,
   HistoryEntry,
   IncludeRow,
   RunDetail,
@@ -62,12 +64,24 @@ export function getHistory(): Promise<HistoryEntry[]> {
   return request("/api/history");
 }
 
-export function sendChat(messages: ChatMessage[]): Promise<ChatResponse> {
+export function sendChat(messages: ChatMessage[], chatId?: string | null): Promise<ChatResponse> {
   return request("/api/chat", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ messages }),
+    body: JSON.stringify(chatId ? { messages, chat_id: chatId } : { messages }),
   });
+}
+
+export function getChats(): Promise<ChatSummary[]> {
+  return request("/api/chats");
+}
+
+export function getChat(chatId: string): Promise<ChatThread> {
+  return request(`/api/chats/${encodeURIComponent(chatId)}`);
+}
+
+export function deleteChat(chatId: string): Promise<{ deleted: string }> {
+  return request(`/api/chats/${encodeURIComponent(chatId)}`, { method: "DELETE" });
 }
 
 export function runChatReconcile(): Promise<unknown> {
