@@ -634,12 +634,36 @@ class TimerApplication:
         self.llm = self._make_llm(new_config)
         return new_config
 
-    async def reconcile_once(self, trigger: str = "schedule") -> dict[str, object]:
+    async def reconcile_once(
+        self,
+        trigger: str = "schedule",
+        *,
+        refresh_epg: bool = True,
+        scan_library: bool = True,
+        commit: bool = True,
+    ) -> dict[str, object]:
         async with self._lock:
-            return await self._reconcile_locked(trigger)
+            return await self._reconcile_locked(
+                trigger,
+                refresh_epg=refresh_epg,
+                scan_library=scan_library,
+                commit=commit,
+            )
 
-    async def _reconcile_locked(self, trigger: str = "schedule") -> dict[str, object]:
-        """Run one reconciliation. The caller holds self._lock."""
+    async def _reconcile_locked(
+        self,
+        trigger: str = "schedule",
+        *,
+        refresh_epg: bool = True,
+        scan_library: bool = True,
+        commit: bool = True,
+    ) -> dict[str, object]:
+        """Run one reconciliation. The caller holds self._lock.
+
+        A rule change touches neither the EPG snapshot nor the library, so both
+        can be skipped: the stored snapshot and the cached index answer the same
+        question, and only classify, plan and commit have to run again.
+        """
         run_id = uuid.uuid4().hex
         run_started = datetime.now(timezone.utc).isoformat()
         self.run_history.start(run_id, trigger)
@@ -736,7 +760,7 @@ class TimerApplication:
             # A scheduled cycle is the only one of the day, so it carries the
             # EPG refresh: reconciling against yesterday's snapshot would plan
             # timers for broadcasts that already changed.
-            stale = (
+            stale = refresh_epg and (
                 config.timer.schedule_at is not None
                 or self.epg_refreshed_at is None
                 or (now - self.epg_refreshed_at).total_seconds() >= interval
@@ -752,6 +776,8 @@ class TimerApplication:
             if not stored:
                 raise DvbmsError(
                     "EPG store is empty and no refresh produced events"
+                    if refresh_epg
+                    else "the EPG store is empty; run a full cycle first"
                 )
             epg_events = [e for e in stored if e.channel_id in channel_ids]
             if config.epg.title_filter:
@@ -762,27 +788,37 @@ class TimerApplication:
             self._phase("scan", f"{len(config.media.search_paths)} roots")
             started = time.perf_counter()
             roots = [Path(path) for path in config.media.search_paths]
-            library = self.library_scanner(
-                roots,
-                series_prefixes=config.media.series_prefixes,
-                series_banners=config.media.series_banners,
-                directory_cache=self.directory_cache,
-            )
+            if scan_library:
+                library = self.library_scanner(
+                    roots,
+                    series_prefixes=config.media.series_prefixes,
+                    series_banners=config.media.series_banners,
+                    directory_cache=self.directory_cache,
+                )
+            else:
+                # A rule change does not touch the library: the index from the
+                # last cycle (or from the state file) answers the same question.
+                library = self.last_library
+                if library is None:
+                    raise RuntimeError(
+                        "no library index yet; run a full cycle before a replan"
+                    )
             timings["scan"] = time.perf_counter() - started
             self.last_scan_errors = library.scan_errors
             self.last_scanned_roots = tuple(Path(root).as_posix() for root in library.scanned_roots)
             self.last_root_counts = {
                 Path(root).as_posix(): count for root, count in library.root_counts.items()
             }
-            self.last_library = library
-            self.last_library_count = len(library.movies)
-            self.last_library_scanned_at = library.scanned_at
-            # Written once per cycle: 17 MB, and it is what makes the library
-            # answerable immediately after a restart.
-            await self._save_library(library)
-            await asyncio.to_thread(
-                self._write_json, self.directories_path, self.directory_cache
-            )
+            if scan_library:
+                self.last_library = library
+                self.last_library_count = len(library.movies)
+                self.last_library_scanned_at = library.scanned_at
+                # Written once per cycle: 17 MB, and it is what makes the library
+                # answerable immediately after a restart.
+                await self._save_library(library)
+                await asyncio.to_thread(
+                    self._write_json, self.directories_path, self.directory_cache
+                )
             if library.scan_errors:
                 raise RuntimeError("library scan incomplete: " + "; ".join(library.scan_errors))
 
@@ -949,7 +985,12 @@ class TimerApplication:
             # Cleanup still has work when nothing is added or kept: an
             # excluded series leaves a managed timer that must be removed.
             has_managed = bool(self.registry.load_managed_timers())
-            if intent_count or has_managed:
+            if not commit:
+                # Dry run: the plan is the answer, nothing is written. Used to
+                # see what a rule change would do before applying it.
+                self._phase("commit", "dry run")
+                self.last_report = ReconcileReport()
+            elif intent_count or has_managed:
                 self._phase("commit", f"{intent_count} intents")
                 started = time.perf_counter()
                 self.last_report = await reconcile_timers(
@@ -2746,6 +2787,25 @@ def create_app(
     @app.post("/api/reconcile")
     async def post_reconcile():
         return await service.reconcile_once(trigger="manual")
+
+    @app.post("/api/replan")
+    async def post_replan(
+        refresh_epg: bool = False,
+        scan_library: bool = False,
+        dry_run: bool = False,
+    ):
+        """Re-run classify, plan and commit against the stored inputs.
+
+        A rule change touches neither the EPG snapshot nor the library, so both
+        are reused by default. `dry_run` stops before anything is written and
+        reports the plan instead.
+        """
+        return await service.reconcile_once(
+            trigger="replan",
+            refresh_epg=refresh_epg,
+            scan_library=scan_library,
+            commit=not dry_run,
+        )
 
     @app.post("/api/chat/reconcile")
     async def post_chat_reconcile(confirmed: bool = False):

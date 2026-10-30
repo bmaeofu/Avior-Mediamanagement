@@ -472,3 +472,90 @@ def test_an_unreadable_library_file_is_not_fatal(tmp_path: Path) -> None:
         start_scheduler=False,
     )
     assert app.state.timer_service.last_library is None
+
+
+def test_a_replan_reuses_the_snapshot_and_the_library(tmp_path: Path) -> None:
+    """A rule change needs classify, plan and commit - not a fetch and a scan."""
+    from dvbviewer_timer.app import create_app
+
+    config_path = tmp_path / "config.yaml"
+    write_config(config_path)
+    dvbms = FakeDvbms()
+    scans: list[bool] = []
+
+    def scanner(roots, **_kwargs):
+        scans.append(True)
+        return LibraryIndex((), {}, ())
+
+    app = create_app(
+        config_path,
+        tmp_path / "state",
+        client=dvbms,
+        avior_db=FakeAviorDb(subtitle_excludes=("Spielfilm",)),
+        library_scanner=scanner,
+        start_scheduler=False,
+    )
+
+    async def run():
+        async with app.router.lifespan_context(app):
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app), base_url="http://test"
+            ) as web:
+                await web.post("/api/reconcile")
+                before = dvbms.epg_reads
+                replan = await web.post("/api/replan")
+                return before, replan
+
+    before, replan = asyncio.run(run())
+
+    assert replan.status_code == 200
+    assert replan.json()["status"] == "ok"
+    # One scan for the first cycle, none for the replan.
+    assert len(scans) == 1
+    assert dvbms.epg_reads == before, "the replan must not read the EPG again"
+
+
+def test_a_dry_run_plans_without_writing(tmp_path: Path) -> None:
+    """After a rule change: the dry run reports, the replan applies."""
+    import yaml
+
+    from dvbviewer_timer.app import create_app
+
+    config_path = tmp_path / "config.yaml"
+    write_config(config_path)
+    dvbms = FakeDvbms()
+
+    app = create_app(
+        config_path,
+        tmp_path / "state",
+        client=dvbms,
+        avior_db=FakeAviorDb(subtitle_excludes=("Spielfilm",)),
+        library_scanner=lambda roots, **_kwargs: LibraryIndex((), {}, ()),
+        start_scheduler=False,
+    )
+
+    async def run():
+        async with app.router.lifespan_context(app):
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app), base_url="http://test"
+            ) as web:
+                await web.post("/api/reconcile")
+                scheduled = len(dvbms.timers)
+                # The rule now excludes what it used to include.
+                data = yaml.safe_load(config_path.read_text(encoding="utf-8"))
+                data["film_rules"][0]["decision"] = "exclude"
+                config_path.write_text(
+                    yaml.safe_dump(data, allow_unicode=True), encoding="utf-8"
+                )
+                dry = await web.post("/api/replan?dry_run=true")
+                after_dry = len(dvbms.timers)
+                real = await web.post("/api/replan")
+                return scheduled, dry, after_dry, real, len(dvbms.timers)
+
+    scheduled, dry, after_dry, real, after_real = asyncio.run(run())
+
+    assert scheduled >= 1
+    assert dry.status_code == 200
+    assert after_dry == scheduled, "a dry run must not touch DVBMS"
+    assert real.status_code == 200
+    assert after_real < scheduled, "the replan applies the new rule"
