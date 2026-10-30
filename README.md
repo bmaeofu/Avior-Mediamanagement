@@ -95,20 +95,27 @@ OLLAMA_CHAT_RESULT_CHARS
 Without a `chat` block the classifier's pair answers. If an endpoint fails, the next one
 serves the turn, and the reply names it (`served_by`).
 
-Measured on this installation, German questions, tools offered:
+Measured on this installation through the real chat loop, three questions, native
+`/api/chat`, `num_ctx 8192`:
 
-| Model | Größe | Tool-Aufruf | Tabellen-Auswahl | Zeit |
+| Modell | Größe | think | Tool-Aufruf | Antwortzeit |
 |---|---|---|---|---|
-`llama3.1:8b-instruct-q5_K_M` | 5.7 GB | ja | 3/3 | 3–14 s |
-`llama3.1:8b-instruct-q3_K_L` | 4.3 GB | ja | 2–3/3 | 3–9 s |
-`qwen3:8b` / `qwen3:8b-iq3_m` | 5.2 / 3.9 GB | ja | 3/3 | 25–70 s |
-`spark-x2.5-4b-ctx8k-temp0` | 2.6 GB | ja | 3/3 | 6–12 s |
-`maternion/spark-x2.5:4b` | 2.6 GB | **nein** | 3/3 | 8–12 s |
-`qwen2.5-coder:*` | 4.4 GB | **nein** | 3/3 | 2–7 s |
+`qwen3:8b` | 5.2 GB | an | ja | 12–37 s |
+`qwen3:8b` | 5.2 GB | **aus** | ja | **1.2–3.4 s** |
+`qwen3:8b-iq3_m` | 3.9 GB | aus | ja | 0.9–3.6 s |
+`llama3.1:8b-instruct-q3_K_L` | 4.3 GB | — | unzuverlässig im Loop | 1–6 s |
+`spark-x2.5-4b-ctx8k-temp0` | 2.6 GB | — | teils XML statt `tool_calls` | 2.5–12 s |
+`qwen2.5-coder:*` | 4.4 GB | — | **kein** Tool-Call | 2–7 s |
 
-The last two write the call as prose instead of returning `tool_calls`, so they cannot
-drive the procedures. A model that answers without a tool call is worse than a slow
-one: every fact would be invented.
+`think: false` is the single biggest lever: qwen3 answers the same three questions
+correctly in 1.2–3.4 s instead of 12–37 s. The shared library switches reasoning off the
+same way for its plot comparison (`OLLAMA_REASONING_EFFORT=none` → native `think: false`,
+OpenAI-compatible `reasoning_effort: none`). Both paths are implemented; the
+OpenAI-compatible one drops the field and retries when a model rejects it with HTTP 400.
+
+Models that write the call as prose or XML cannot drive the procedures: every fact would
+be invented. `spark-x2.5-4b-ctx8k-temp0` sometimes returns
+`<tool_calls><invoke name=…>` as text, `qwen2.5-coder` returns the JSON as text.
 
 A reconcile is never started by the model: `offer_reconcile` only makes the interface
 show a button with the measured duration of the last cycle, and the operator presses it.
