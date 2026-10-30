@@ -26,6 +26,7 @@ import {
   getTimers,
   reconcileNow,
   removeExclusion,
+  replan,
   saveConfig,
 } from "./api";
 import {
@@ -1174,6 +1175,30 @@ async function runReconciliation(): Promise<void> {
   }
 }
 
+// A rule change touches neither the EPG snapshot nor the library, so the
+// replan skips the fetch and the scan. The preview answers what the change
+// would do without writing a timer.
+const rulePlan = ref<{ mode: "preview" | "apply"; result: StatusResponse } | null>(null);
+const rulePlanMode = ref<"preview" | "apply" | null>(null);
+
+async function runRulePlan(dryRun: boolean): Promise<void> {
+  const mode = dryRun ? "preview" : "apply";
+  rulePlanMode.value = mode;
+  rulePlan.value = null;
+  try {
+    const result = await replan(dryRun);
+    rulePlan.value = { mode, result };
+    if (!dryRun) {
+      status.value = result;
+      await refreshAll();
+    }
+  } catch (error) {
+    apiErrors.value = { ...apiErrors.value, status: errorMessage(error) };
+  } finally {
+    rulePlanMode.value = null;
+  }
+}
+
 function formatDate(value: string | null | undefined): string {
   return value ? formatServiceTime(value, config.value?.timer.timezone ?? "Europe/Berlin") : "Not run yet";
 }
@@ -1272,8 +1297,55 @@ onBeforeUnmount(() => {
                 <h2>System overview</h2>
                 <p class="muted">Monitoring and policy status. Matching events proceed automatically; no per-event approval is required.</p>
               </div>
-              <v-btn color="primary" prepend-icon="mdi-sync" :loading="reconciling" @click="runReconciliation">Reconcile now</v-btn>
+              <div class="heading-actions">
+                <v-btn
+                  variant="outlined"
+                  prepend-icon="mdi-eye-outline"
+                  :loading="rulePlanMode === 'preview'"
+                  :disabled="rulePlanMode !== null"
+                  @click="runRulePlan(true)"
+                >
+                  Preview rule change
+                </v-btn>
+                <v-btn
+                  variant="outlined"
+                  color="primary"
+                  prepend-icon="mdi-playlist-check"
+                  :loading="rulePlanMode === 'apply'"
+                  :disabled="rulePlanMode !== null"
+                  @click="runRulePlan(false)"
+                >
+                  Apply rule change
+                </v-btn>
+                <v-btn color="primary" prepend-icon="mdi-sync" :loading="reconciling" @click="runReconciliation">Reconcile now</v-btn>
+              </div>
             </section>
+
+            <v-alert
+              v-if="rulePlan"
+              :type="rulePlan.mode === 'preview' ? 'info' : 'success'"
+              variant="tonal"
+              class="run-error"
+              density="compact"
+              closable
+              @click:close="rulePlan = null"
+            >
+              <div class="run-error-title">
+                {{ rulePlan.mode === "preview" ? "Preview of the current rules - nothing was written" : "Rules applied" }}
+              </div>
+              <p>
+                {{ rulePlan.result.timers_added }} timers to add,
+                {{ rulePlan.result.timers_edited }} to update,
+                {{ rulePlan.result.timers_deleted }} to remove,
+                {{ rulePlan.result.timers_skipped }} unchanged.
+              </p>
+              <ul v-if="rulePlan.result.reconciliation_conflicts.length" class="channel-list">
+                <li v-for="conflict in rulePlan.result.reconciliation_conflicts" :key="conflict">{{ conflict }}</li>
+              </ul>
+              <p class="muted">
+                EPG snapshot and library were reused: no scan, no EPG fetch, {{ rulePlan.result.phase_timings.commit?.toFixed(1) ?? "0.0" }} s for the commit.
+              </p>
+            </v-alert>
 
 
             <v-alert
@@ -2320,6 +2392,7 @@ h3 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -.015em; }
 .section-tabs { border-bottom: 1px solid #dfe7e1; margin-bottom: 24px; }
 .content-window { overflow: visible; }
 .section-heading { justify-content: space-between; gap: 18px; margin: 27px 0 18px; }
+.heading-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; justify-content: flex-end; }
 .muted { color: #687970; margin-bottom: 0; font-size: 13px; line-height: 1.55; }
 .metric-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; }
 .metric-card, .content-card, .yaml-card { border: 1px solid #e3eae5; background: #fff; }

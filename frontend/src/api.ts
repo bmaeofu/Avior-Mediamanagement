@@ -116,6 +116,16 @@ export function reconcileNow(): Promise<StatusResponse> {
   return request("/api/reconcile", { method: "POST" });
 }
 
+/**
+ * Re-run classification and planning against the stored EPG snapshot and the
+ * cached library. A rule change needs neither a fetch nor a scan; `dryRun`
+ * reports what would change without writing a single timer.
+ */
+export function replan(dryRun = false): Promise<StatusResponse> {
+  const query = dryRun ? "?dry_run=true" : "";
+  return request(`/api/replan${query}`, { method: "POST" });
+}
+
 export function getExclusions(): Promise<ExcludedSeries[]> {
   return request("/api/exclusions");
 }

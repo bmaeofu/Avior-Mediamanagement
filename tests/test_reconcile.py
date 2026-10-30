@@ -704,3 +704,73 @@ def test_deletes_stay_sequential_with_parallel_one(tmp_path) -> None:
 
     assert (deleted, conflicts) == (4, [])
     assert client.peak == 1, "parallel=1 must stay sequential"
+
+
+def test_a_deleted_timer_is_gone_even_when_a_twin_records_the_same_airing(
+    tmp_path,
+) -> None:
+    """Two timers for one airing: deleting ours must not report a conflict."""
+    import asyncio
+    from datetime import datetime
+
+    from dvbviewer_timer.domain import TimerRecord
+    from dvbviewer_timer.reconcile import _delete_owned_timers
+    from dvbviewer_timer.registry import TimerOperation, TimerRegistry
+
+    registry = TimerRegistry(tmp_path / "state" / "timer-registry.sqlite")
+    ours = TimerRecord(
+        timer_id="401308",
+        guid="{ours}",
+        channel_id="c",
+        event_id="16967",
+        pdc="646464",
+        start=datetime(2026, 11, 19, 20, 58),
+        stop=datetime(2026, 11, 19, 21, 47),
+        title="mareTV",
+        source="API",
+        recording=False,
+    )
+    # The same airing, recorded by a timer this service did not create.
+    twin = TimerRecord(
+        timer_id="401307",
+        guid="{twin}",
+        channel_id="c",
+        event_id="16967",
+        pdc="646464",
+        start=datetime(2026, 11, 19, 20, 58),
+        stop=datetime(2026, 11, 19, 21, 47),
+        title="mareTV",
+        source="API",
+        recording=False,
+    )
+    registry.record_pending(
+        TimerOperation(
+            operation_id="op-add",
+            event_key="c|16967|646464",
+            movie_key="maretv",
+            action="add",
+            payload_json="{}",
+        )
+    )
+    registry.commit_operation("op-add", ours)
+
+    class Client:
+        def __init__(self) -> None:
+            self.timers = [ours, twin]
+            self.deleted: list[str] = []
+
+        async def get_timers(self):
+            return list(self.timers)
+
+        async def delete_timer(self, timer_id):
+            self.deleted.append(timer_id)
+            self.timers = [timer for timer in self.timers if timer.timer_id != timer_id]
+
+    client = Client()
+    deleted, failed, conflicts = asyncio.run(
+        _delete_owned_timers(client, registry, registry.load_managed_timers(), 1)
+    )
+
+    assert client.deleted == ["401308"]
+    assert (deleted, failed, conflicts) == (1, [], [])
+    assert registry.load_pending_operations() == []

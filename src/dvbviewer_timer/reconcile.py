@@ -537,8 +537,8 @@ async def _delete_owned_timers(
 
     if pending:
         refreshed = await client.get_timers()
-        for operation, owner, _timer_id in pending:
-            if _timer_for_owner(owner, refreshed) is not None:
+        for operation, owner, timer_id in pending:
+            if _still_present(owner, timer_id, refreshed):
                 error = unanswered.get(
                     owner.event_key, "deleted timer still present in refreshed timer list"
                 )
@@ -750,6 +750,24 @@ def _same_event(event: EpgEvent, timer: TimerRecord) -> bool:
     if not event_title or not timer_title or not (timer_title == event_title or timer_title.startswith(event_title)):
         return False
     return timer.start.date() == event.start.date() and abs((timer.start - event.start).total_seconds()) <= 3 * 60 * 60
+
+
+def _still_present(
+    owner: ManagedTimer, timer_id: str, timers: Sequence[TimerRecord]
+) -> bool:
+    """Whether the timer that was just deleted still appears in the list.
+
+    Only the identity counts. A timer with the same signature records the same
+    airing but is a different timer: deleting ours leaves the twin, and
+    reporting that twin as "still present" failed the journal entry of a
+    deletion that had worked.
+    """
+    guids = {guid for guid in (owner.timer_guid,) if guid}
+    ids = {identifier for identifier in (owner.timer_id, timer_id) if identifier}
+    return any(
+        (timer.guid and timer.guid in guids) or (timer.timer_id and timer.timer_id in ids)
+        for timer in timers
+    )
 
 
 def _timer_for_owner(owner: ManagedTimer, timers: Sequence[TimerRecord]) -> TimerRecord | None:
