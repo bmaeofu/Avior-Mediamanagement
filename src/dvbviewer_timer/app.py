@@ -525,6 +525,11 @@ class TimerApplication:
         # about the library would be "nothing there". The index is written after
         # each scan and rebuilt here, so a restart keeps answering.
         self.library_path = self.state_dir / "library-index.json"
+        self.directories_path = self.state_dir / "library-dirs.json"
+        # Which names each directory held last time, keyed by its mtime. An
+        # unchanged directory is not listed again, which is what the scan spends
+        # its time on.
+        self.directory_cache: dict[str, dict[str, object]] = self._load_directories()
         self.last_library: LibraryIndex | None = self._load_library()
         self.last_scan_errors: tuple[str, ...] = ()
         self.last_scanned_roots: tuple[str, ...] = ()
@@ -761,6 +766,7 @@ class TimerApplication:
                 roots,
                 series_prefixes=config.media.series_prefixes,
                 series_banners=config.media.series_banners,
+                directory_cache=self.directory_cache,
             )
             timings["scan"] = time.perf_counter() - started
             self.last_scan_errors = library.scan_errors
@@ -774,6 +780,9 @@ class TimerApplication:
             # Written once per cycle: 17 MB, and it is what makes the library
             # answerable immediately after a restart.
             await self._save_library(library)
+            await asyncio.to_thread(
+                self._write_json, self.directories_path, self.directory_cache
+            )
             if library.scan_errors:
                 raise RuntimeError("library scan incomplete: " + "; ".join(library.scan_errors))
 
@@ -1281,6 +1290,13 @@ class TimerApplication:
         except (OSError, ValueError):
             return None
         return library_from_payload(raw)
+
+    def _load_directories(self) -> dict[str, dict[str, object]]:
+        try:
+            raw = json.loads(self.directories_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
+        return raw if isinstance(raw, dict) else {}
 
     async def _save_library(self, library: LibraryIndex) -> None:
         payload = library_payload(library)

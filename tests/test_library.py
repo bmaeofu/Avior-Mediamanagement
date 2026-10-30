@@ -207,3 +207,55 @@ def test_a_series_banner_counts_in_front_and_behind_the_episode(tmp_path) -> Non
     found = index.by_name_key.get("bistdupsychopathisch", ())
     assert len(found) == 2
     assert {movie.aliases[0] for movie in index.movies} == {"Bist Du psychopathisch"}
+
+
+def test_an_unchanged_directory_is_not_listed_again(tmp_path, monkeypatch) -> None:
+    """One stat per directory instead of one readdir: that is the scan cost."""
+    import os
+
+    import dvbviewer_timer.library as library_module
+
+    root = tmp_path / "tv"
+    (root / "FilmeHD").mkdir(parents=True)
+    (root / "FilmeHD" / "Alles gelogen.mkv").write_bytes(b"")
+    cache: dict[str, dict[str, object]] = {}
+
+    first = library_module.scan_library([root], directory_cache=cache)
+    assert len(first.movies) == 1
+    assert cache
+
+    calls: list[str] = []
+    original = os.scandir
+
+    def counting(path):
+        calls.append(str(path))
+        return original(path)
+
+    monkeypatch.setattr(library_module.os, "scandir", counting)
+
+    second = library_module.scan_library([root], directory_cache=cache)
+
+    assert len(second.movies) == 1
+    assert calls == [], f"unchanged directories were listed again: {calls}"
+
+
+def test_a_new_file_in_a_changed_directory_is_found(tmp_path) -> None:
+    import time
+
+    import dvbviewer_timer.library as library_module
+
+    root = tmp_path / "tv"
+    root.mkdir()
+    (root / "Alles gelogen.mkv").write_bytes(b"")
+    cache: dict[str, dict[str, object]] = {}
+    library_module.scan_library([root], directory_cache=cache)
+
+    time.sleep(0.01)
+    (root / "Zweiter Film.mkv").write_bytes(b"")
+    os_utime = __import__("os").utime
+    os_utime(root, None)
+
+    second = library_module.scan_library([root], directory_cache=cache)
+
+    titles = {movie.path.name for movie in second.movies}
+    assert titles == {"Alles gelogen.mkv", "Zweiter Film.mkv"}

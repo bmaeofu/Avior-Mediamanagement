@@ -386,7 +386,15 @@ def scan_library(
     *,
     series_prefixes: Sequence[str] = (),
     series_banners: Sequence[str] = (),
+    directory_cache: dict[str, dict[str, object]] | None = None,
 ) -> LibraryIndex:
+    """Walk the roots and index every recording.
+
+    `directory_cache` maps a directory to the modification time and the names it
+    held last time. An unchanged directory is not listed again: on the shfs
+    mount one `readdir` costs ~8 ms, and 4,490 of them cost 35 s per cycle for a
+    library that barely changes. One `stat` per directory decides instead.
+    """
     movies_by_path: dict[str, MovieFile] = {}
     errors: list[str] = []
     scanned_roots: list[str] = []
@@ -410,29 +418,54 @@ def scan_library(
         stack = [root]
         while stack:
             directory = stack.pop()
+            key = str(directory)
             try:
-                with os.scandir(directory) as entries:
-                    collected = list(entries)
+                modified = directory.stat().st_mtime
             except OSError as exc:
                 record_walk_error(exc)
                 continue
-            directories: list[Path] = []
-            for entry in collected:
-                if entry.name.casefold().endswith(".mkv"):
-                    path = Path(directory) / entry.name
-                    try:
-                        movies_by_path[str(path)] = index_entry(
-                            path, series_prefixes, series_banners
-                        )
-                    except Exception as exc:  # noqa: BLE001 - one bad file must not abort the scan
-                        errors.append(f"could not index {path}: {type(exc).__name__}: {exc}")
-                    continue
+            cached = (directory_cache or {}).get(key)
+            if isinstance(cached, dict) and cached.get("mtime") == modified:
+                files = list(cached.get("files") or ())
+                subdirectories = list(cached.get("dirs") or ())
+            else:
                 try:
-                    if entry.is_dir(follow_symlinks=False):
-                        directories.append(Path(directory) / entry.name)
+                    with os.scandir(directory) as entries:
+                        collected = list(entries)
                 except OSError as exc:
                     record_walk_error(exc)
-            stack.extend(sorted(directories, key=lambda item: item.name.casefold()))
+                    continue
+                files = []
+                subdirectories = []
+                for entry in collected:
+                    if entry.name.casefold().endswith(".mkv"):
+                        files.append(entry.name)
+                        continue
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            subdirectories.append(entry.name)
+                    except OSError as exc:
+                        record_walk_error(exc)
+                if directory_cache is not None:
+                    directory_cache[key] = {
+                        "mtime": modified,
+                        "files": files,
+                        "dirs": subdirectories,
+                    }
+            for name in files:
+                path = Path(directory) / name
+                try:
+                    movies_by_path[str(path)] = index_entry(
+                        path, series_prefixes, series_banners
+                    )
+                except Exception as exc:  # noqa: BLE001 - one bad file must not abort the scan
+                    errors.append(f"could not index {path}: {type(exc).__name__}: {exc}")
+            stack.extend(
+                sorted(
+                    (Path(directory) / name for name in subdirectories),
+                    key=lambda item: item.name.casefold(),
+                )
+            )
         if not root_walk_errors:
             scanned_roots.append(str(root))
             root_counts[str(root)] = len(movies_by_path) - before
