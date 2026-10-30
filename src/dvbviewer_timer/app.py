@@ -2079,6 +2079,7 @@ def create_app(
                     if config.llm.fallback_base_url and config.llm.fallback_model
                     else None
                 ),
+                result_chars=config.llm.chat_result_chars,
             )
         except httpx.HTTPError as exc:
             raise HTTPException(status_code=502, detail=f"chat model failed: {exc}") from exc

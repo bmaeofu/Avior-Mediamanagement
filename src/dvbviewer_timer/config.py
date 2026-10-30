@@ -432,6 +432,10 @@ class LlmConfig(StrictModel):
     # `model` and `base_url`, so an existing configuration keeps working.
     chat_model: str | None = None
     chat_base_url: str | None = None
+    # Characters of one tool result the chat may show the model. The default
+    # fits a 4096-token context together with the system prompt and the tool
+    # schemas; a model that thinks before answering needs a smaller value.
+    chat_result_chars: int = Field(default=6000, ge=500, le=20000)
 
     @model_validator(mode="after")
     def validate_enabled_settings(self) -> "LlmConfig":
@@ -514,6 +518,8 @@ def load_config(path: str | Path, environ: Mapping[str, str] | None = None) -> A
         llm["chat_base_url"] = env["OLLAMA_CHAT_BASE_URL"]
     if env.get("OLLAMA_CHAT_MODEL"):
         llm["chat_model"] = env["OLLAMA_CHAT_MODEL"]
+    if env.get("OLLAMA_CHAT_RESULT_CHARS"):
+        llm["chat_result_chars"] = env["OLLAMA_CHAT_RESULT_CHARS"]
     data["llm"] = llm
 
     try:

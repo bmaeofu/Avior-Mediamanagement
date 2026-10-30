@@ -25,6 +25,9 @@ services:
       # falls back to OLLAMA_BASE_URL and OLLAMA_MODEL.
       OLLAMA_CHAT_BASE_URL: ${OLLAMA_CHAT_BASE_URL:-}
       OLLAMA_CHAT_MODEL: ${OLLAMA_CHAT_MODEL:-}
+      # Characters of one tool result. Lower it for a 4096-token
+      # fallback instance, e.g. 2500.
+      OLLAMA_CHAT_RESULT_CHARS: ${OLLAMA_CHAT_RESULT_CHARS:-6000}
     ports:
       - "${DVBVIEWER_TIMER_PORT:-10015}:8080"
     volumes:

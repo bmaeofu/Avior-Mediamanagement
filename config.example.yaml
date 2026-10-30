@@ -276,6 +276,10 @@ llm:
   # classifier. Empty falls back to base_url and model.
   chat_base_url: null
   chat_model: null
+  # Characters of one tool result the chat may send. 6000 fits a 4096-token
+  # context with the system prompt and the tool schemas; keep it lower for a
+  # model that reasons before answering.
+  chat_result_chars: 6000
   base_url: null
   model: null
   minimum_confidence: null

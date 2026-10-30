@@ -66,7 +66,8 @@ OLLAMA_CHAT_MODEL      llama3.1:8b-instruct-q5_K_M
 ```
 
 Both fall back to `OLLAMA_BASE_URL` and `OLLAMA_MODEL` when empty, so an existing stack
-keeps working. If the chat endpoint fails, the fallback pair `OLLAMA_BASE_URL_FALLBACK` /
+keeps working. `OLLAMA_CHAT_RESULT_CHARS` (default 6000) caps one tool result; lower it
+for a small-context fallback instance, which also needs a shorter history. If the chat endpoint fails, the fallback pair `OLLAMA_BASE_URL_FALLBACK` /
 `OLLAMA_MODEL_FALLBACK` answers instead; the reply names the model that served it.
 
 Measured on this installation, German questions, temperature 0:
