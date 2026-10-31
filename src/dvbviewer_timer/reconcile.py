@@ -617,6 +617,7 @@ class _TimerIndex:
         self._by_guid: dict[str, list[TimerRecord]] = {}
         self._by_id: dict[str, list[TimerRecord]] = {}
         self._by_signature: dict[str, list[TimerRecord]] = {}
+        self._by_slot: dict[str, list[TimerRecord]] = {}
         for timer in timers:
             if timer.event_id:
                 self._by_event_id.setdefault(timer.event_id, timer)
@@ -630,6 +631,7 @@ class _TimerIndex:
             signature = timer_signature(timer)
             if signature:
                 self._by_signature.setdefault(signature, []).append(timer)
+            self._by_slot.setdefault(_slot_key_for(timer), []).append(timer)
 
     def find_by_timer_id(self, timer_id: str) -> TimerRecord | None:
         matches = self._by_id.get(timer_id)
@@ -647,6 +649,17 @@ class _TimerIndex:
                 return matches[0]
         if owner.timer_id:
             matches = self._by_id.get(owner.timer_id)
+            if matches and len(matches) == 1:
+                return matches[0]
+        if owner.event_key:
+            matches = self._by_slot.get(owner.event_key)
+            if matches and len(matches) == 1:
+                return matches[0]
+        # An identity this service retired itself: the row moved to the new EPG
+        # event, the timer stayed behind under the old one. Only an alias we
+        # wrote counts - a signature hit could be a foreign timer.
+        for alias in owner.event_aliases:
+            matches = self._by_slot.get(alias)
             if matches and len(matches) == 1:
                 return matches[0]
         if owner.timer_signature:
@@ -770,6 +783,10 @@ def _still_present(
     )
 
 
+def _slot_key_for(timer: TimerRecord) -> str:
+    return f"{timer.channel_id}|{timer.event_id or ''}|{timer.pdc or ''}"
+
+
 def _timer_for_owner(owner: ManagedTimer, timers: Sequence[TimerRecord]) -> TimerRecord | None:
     if owner.timer_guid:
         by_guid = [timer for timer in timers if timer.guid == owner.timer_guid]
@@ -779,6 +796,15 @@ def _timer_for_owner(owner: ManagedTimer, timers: Sequence[TimerRecord]) -> Time
         by_id = [timer for timer in timers if timer.timer_id == owner.timer_id]
         if len(by_id) == 1:
             return by_id[0]
+    if owner.event_key:
+        by_key = [timer for timer in timers if _slot_key_for(timer) == owner.event_key]
+        if len(by_key) == 1:
+            return by_key[0]
+    aliases = set(owner.event_aliases)
+    if aliases:
+        by_alias = [timer for timer in timers if _slot_key_for(timer) in aliases]
+        if len(by_alias) == 1:
+            return by_alias[0]
     by_signature = [timer for timer in timers if _timer_signature(timer) == owner.timer_signature]
     return by_signature[0] if len(by_signature) == 1 else None
 

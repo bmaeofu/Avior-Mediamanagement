@@ -202,12 +202,24 @@ class TimerRegistry:
         owner_guids = {owner.timer_guid for owner in owners if owner.timer_guid}
         owner_ids = {owner.timer_id for owner in owners if owner.timer_id}
         owner_signatures = {owner.timer_signature for owner in owners if owner.timer_signature}
+        # An event identity this service itself retired: an edit moves the row to
+        # the new EPG identity and keeps the old one as an alias, but DVBMS can
+        # leave the timer under the old identity. Without this the leftovers of
+        # our own edits were counted and shown as foreign timers.
+        owner_aliases = {
+            alias for owner in owners for alias in owner.event_aliases if alias
+        }
+        # The row's own key: DVBMS reissues the timer id, and a third copy of the
+        # same airing can exist under the same event identity.
+        owner_keys = {owner.event_key for owner in owners if owner.event_key}
         return {
             timer.timer_id
             for timer in timers
             if (timer.guid and timer.guid in owner_guids)
             or (timer.timer_id and timer.timer_id in owner_ids)
             or timer_signature(timer) in owner_signatures
+            or _slot_key(timer) in owner_aliases
+            or _slot_key(timer) in owner_keys
         }
 
     def reclaim_ownership(self, timers: Sequence[TimerRecord]) -> list[tuple[str, str, str]]:
