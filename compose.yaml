@@ -45,6 +45,9 @@ services:
       - /mnt/user/media:/media:ro
       - /mnt/user/appdata/dvbviewer_timer/config:/config:rw
       - /mnt/user/appdata/dvbviewer_timer/state:/state:rw
+      # Optional: the genre tables of move_transcoded. media.genre_rules points
+      # at this path; without the mount the built-in rules stay in place.
+      - /mnt/user/appdata/move_transcoded/config.yaml:/move_transcoded/config.yaml:ro
     healthcheck:
       test:
         - CMD

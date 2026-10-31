@@ -119,6 +119,119 @@ def directory_genre(path: Path) -> str:
     return ""
 
 
+# The names move_transcoded uses for its directories. Their tables are written
+# against these, so they are folded onto the labels this service speaks.
+_ALIASES = {
+    "dok": "doku",
+    "doku": "doku",
+    "filme": "spielfilm",
+    "film": "spielfilm",
+    "spielfilm": "spielfilm",
+    "serien": "serie",
+    "serie": "serie",
+    "krimi": "krimi",
+    "musik": "musik",
+    "unterhaltung": "unterhaltung",
+}
+
+
+def _label(value: object) -> str:
+    folded = str(value or "").strip().casefold()
+    return _ALIASES.get(folded, "")
+
+
+class GenreRules:
+    """The curated tables, either built in or read from move_transcoded."""
+
+    def __init__(
+        self,
+        *,
+        overrides: dict[str, str] | None = None,
+        info_line: tuple[tuple[str, tuple[str, ...]], ...] = (),
+        title: tuple[tuple[str, tuple[str, ...]], ...] = (),
+        source: str | None = None,
+    ) -> None:
+        self.overrides = overrides or {}
+        self.info_line = info_line
+        self.title = title
+        self.source = source
+
+    @classmethod
+    def from_file(cls, path: str | Path | None) -> "GenreRules":
+        """Read move_transcoded's config.yaml; anything unusable is skipped."""
+        if not path:
+            return cls()
+        try:
+            raw = Path(path).read_text(encoding="utf-8")
+        except OSError:
+            return cls()
+        try:
+            import yaml  # noqa: PLC0415 - only needed when a rules file exists
+
+            data = yaml.safe_load(raw) or {}
+        except Exception:  # noqa: BLE001 - a broken file must not stop the service
+            return cls()
+        if not isinstance(data, dict):
+            return cls()
+
+        overrides: dict[str, str] = {}
+        for title, genre in (data.get("series_genre_overrides") or {}).items():
+            label = _label(genre)
+            if label and str(title).strip():
+                overrides[str(title).strip().casefold()] = label
+
+        def tables(key: str) -> tuple[tuple[str, tuple[str, ...]], ...]:
+            entries = data.get(key) or {}
+            if not isinstance(entries, dict):
+                return ()
+            built: list[tuple[str, tuple[str, ...]]] = []
+            for genre, words in entries.items():
+                label = _label(genre)
+                if not label or not isinstance(words, (list, tuple)):
+                    continue
+                needles = tuple(
+                    str(word).strip().casefold() for word in words if str(word).strip()
+                )
+                if needles:
+                    built.append((label, needles))
+            return tuple(built)
+
+        return cls(
+            overrides=overrides,
+            info_line=tables("epg_genre_rules"),
+            title=tables("filename_keyword_rules"),
+            source=str(path),
+        )
+
+    def classify(self, title: str, *, info_line: str = "", subtitle: str = "") -> str:
+        """Overrides, then Info line, then series name, then the built-ins."""
+        head = _series_part(title).casefold()
+        if head in self.overrides:
+            return self.overrides[head]
+        folded_info = f"{info_line} {subtitle}".casefold()
+        for genre, needles in (*self.info_line, *_INFO_LINE_GENRES):
+            if any(_names(folded_info, needle) for needle in needles):
+                return genre
+        for genre, needles in (*self.title, *_TITLE_GENRES):
+            if any(_names(head, needle) for needle in needles):
+                return genre
+        return ""
+
+
+_ACTIVE = GenreRules()
+
+
+def configure(path: str | Path | None) -> GenreRules:
+    """Point the classifier at a rules file; empty resets to the built-ins."""
+    global _ACTIVE
+    _ACTIVE = GenreRules.from_file(path)
+    return _ACTIVE
+
+
+def active() -> GenreRules:
+    return _ACTIVE
+
+
 def _names(text: str, needle: str) -> bool:
     """Whole-word match: "Tatorte in der Jungsteinzeit" is not a Tatort."""
     word = needle.strip()
@@ -140,15 +253,7 @@ def _series_part(title: str) -> str:
 
 def classify(title: str, *, info_line: str = "", subtitle: str = "") -> str:
     """The genre a title and its Info line name, or "" when they name none."""
-    folded_info = f"{info_line} {subtitle}".casefold()
-    for genre, needles in _INFO_LINE_GENRES:
-        if any(_names(folded_info, needle) for needle in needles):
-            return genre
-    head = _series_part(title).casefold()
-    for genre, needles in _TITLE_GENRES:
-        if any(_names(head, needle) for needle in needles):
-            return genre
-    return ""
+    return _ACTIVE.classify(title, info_line=info_line, subtitle=subtitle)
 
 
 def library_genre(path: Path, title: str, *, info_line: str = "") -> str:

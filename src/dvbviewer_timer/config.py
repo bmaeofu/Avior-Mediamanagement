@@ -88,6 +88,11 @@ class LogQualityConfig(StrictModel):
 
 class MediaConfig(StrictModel):
     search_paths: tuple[str, ...] = ("/media/tv", "/media/transcoded")
+    # The genre tables of move_transcoded, mounted read-only. Its series
+    # overrides, EPG genre words and filename keywords decide a genre when the
+    # directory and the built-in names do not; the file stays the place where the
+    # lists are curated. Missing or unreadable buys nothing but a log line.
+    genre_rules: str | None = None
     log_quality: LogQualityConfig = LogQualityConfig()
     # Series banners that broadcasters prepend and the EPG omits, e.g.
     # "Heiter bis toedlich - Morden im Norden (3)". The planner also tries the

@@ -42,6 +42,11 @@ media:
     - "/media/transcoded/SD"
     - "/media/transcoded/HD720"
     - "/media/transcoded/HD1080"
+  # Optional: the genre tables of move_transcoded, mounted read-only (see
+  # compose.yaml). Its series overrides, EPG genre words and filename keywords
+  # decide a genre when the recording's directory and the built-in series names
+  # do not. Curating the lists stays there; this service only reads them.
+  genre_rules: null          # e.g. "/move_transcoded/config.yaml"
   # Series banners a broadcaster prepends and the EPG omits. A recording whose
   # name starts with one of these is also matched without it, so
   # "Heiter bis tödlich - Morden im Norden (3)" satisfies "Morden im Norden (3)".
