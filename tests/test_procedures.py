@@ -119,7 +119,7 @@ def test_an_airing_without_timer_or_copy_is_unplanned() -> None:
     assert result["matches"][0]["verdict"] == "airing_not_planned"
 
 
-def test_unplanned_only_drops_planned_and_recorded_works() -> None:
+def test_only_missing_drops_planned_and_recorded_works() -> None:
     result = lookup(
         "Stralsund",
         decisions=[
@@ -129,7 +129,7 @@ def test_unplanned_only_drops_planned_and_recorded_works() -> None:
         ],
         timer_rows=[timer("Stralsund - Dunkle Tiefen", "Krimireihe", datetime(2026, 10, 31, 20, 13))],
         library=[recording("Stralsund - Tote Träume")],
-        unplanned_only=True,
+        only_missing=True,
         today=TODAY,
     )
 
@@ -599,3 +599,22 @@ def test_a_run_records_how_many_timers_it_left_managed(tmp_path: Path) -> None:
     runs = response.json()
     assert len(runs) == 1
     assert runs[0]["managed_timers"] == 1
+
+
+def test_only_missing_says_nothing_is_missing_instead_of_empty() -> None:
+    """An empty result under the filter is the finding, not a lack of data."""
+    result = lookup(
+        "Stralsund",
+        decisions=[
+            decision("Stralsund - Dunkle Tiefen", "Krimireihe", datetime(2026, 10, 31, 20, 15)),
+            decision("Stralsund - Tote Träume", "Krimireihe", datetime(2026, 11, 16, 22, 15)),
+        ],
+        timer_rows=[timer("Stralsund - Dunkle Tiefen", "Krimireihe", datetime(2026, 10, 31, 20, 13))],
+        library=[recording("Stralsund - Tote Träume")],
+        only_missing=True,
+        today=TODAY,
+    )
+
+    assert result["matches"] == []
+    assert result["filtered_out"] == 2
+    assert "Nothing is missing" in result["hint"]

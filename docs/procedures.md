@@ -29,10 +29,10 @@ appears in all three is one entry, not three.
 |---|---|---|---|---|
 | `q` | string | **yes** | — | Title fragment or series name, case-insensitive. `stralsund` finds every Stralsund airing. |
 | `scope` | string | no | `all` | `all`, `library`, `epg` or `timer` — which sources to consult. |
-| `kind` | string | no | — | Substring of the EPG Info line: `krimi`, `spielfilm`, `doku`. |
+| `kind` | string | no | — | Genre: substring of the EPG Info line, or the genre directory of a recording (`KrimiHD`, `DokHD`, `FilmeHD`, `SerienHD`). |
 | `from` | date | no | today | First day for airings and timers (`YYYY-MM-DD`). |
 | `to` | date | no | — | Last day for airings and timers. |
-| `unplanned_only` | bool | no | `false` | Keep only works that air but have neither a timer nor a recording. |
+| `only_missing` | bool | no | `false` | Keep only works that air but have neither a timer nor a recording. Hides everything already planned or recorded, so an empty list means "nothing is missing", not "no data". |
 | `limit` | int | no | 20 | Maximum matches, 1–100. |
 
 ### Result
@@ -90,6 +90,8 @@ appears in all three is one entry, not three.
 | `timer.reason` | why the plan schedules it — or why it does not |
 | `verdict` | see below |
 | `truncated` | more matches existed than `limit` allowed |
+| `filtered_out` | matches hidden by `only_missing`; `0` when it was off |
+| `hint` | present when `only_missing` emptied the result, and says that nothing is missing |
 
 ### The verdict
 

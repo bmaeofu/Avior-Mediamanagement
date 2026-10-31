@@ -13,6 +13,7 @@ import re
 from collections import defaultdict
 from dataclasses import dataclass, field
 from datetime import date, datetime
+from pathlib import Path
 from typing import Iterable, Mapping, Sequence
 
 from .domain import EpgEvent
@@ -70,11 +71,15 @@ PROCEDURES: list[dict[str, object]] = [
                 "description": "Last day of airings and timers to consider. Empty means no upper bound.",
             },
             {
-                "name": "unplanned_only",
+                "name": "only_missing",
                 "type": "boolean",
                 "required": False,
                 "default": False,
-                "description": "Keep only works that air but have neither a timer nor a recording.",
+                "description": (
+                    "Keep only works that air but have neither a timer nor a recording. "
+                    "Leave it off unless the operator asks what is still missing - it "
+                    "hides everything already planned or recorded."
+                ),
             },
             {
                 "name": "limit",
@@ -114,6 +119,8 @@ PROCEDURES: list[dict[str, object]] = [
                 }
             ],
             "truncated": "true when more matches existed than the limit allowed",
+            "filtered_out": "matches hidden by only_missing; 0 when it was off",
+            "hint": "present when only_missing emptied the result",
         },
     },
     {
@@ -220,7 +227,7 @@ PROCEDURES: list[dict[str, object]] = [
             "kind": "the genre filter as given",
             "total": "every recording that matches - answer counting questions with this",
             "returned": "how many rows the list below holds, capped by limit",
-            "genres_indexed": "recordings whose Info line is known; 0 means no genre data",
+            "genres_known": "recordings whose genre is known from the Info line or the directory",
             "hint": "present when the request cannot be answered from the index",
             "scanned_at": "when the index was last built",
             "recordings": [
@@ -404,7 +411,7 @@ def lookup(
     kind: str | None = None,
     start_from: date | None = None,
     start_to: date | None = None,
-    unplanned_only: bool = False,
+    only_missing: bool = False,
     limit: int = 20,
     today: date | None = None,
 ) -> dict[str, object]:
@@ -487,6 +494,7 @@ def lookup(
             works[key].add_library(movie)
 
     matches: list[dict[str, object]] = []
+    hidden_by_filter = 0
     for work in works.values():
         open_timers = [timer for timer in work.timers if not timer.get("recording")]
         next_timer = min(
@@ -497,7 +505,8 @@ def lookup(
         future_airings = sorted(work.airings, key=lambda entry: str(entry.get("start")))
         planned = next_timer is not None
         best = _best(work.library)
-        if unplanned_only and (planned or work.library):
+        if only_missing and (planned or work.library):
+            hidden_by_filter += 1
             continue
         if planned:
             verdict = "planned"
@@ -546,7 +555,54 @@ def lookup(
         "query": query,
         "matches": matches[:bounded],
         "truncated": len(matches) > bounded,
+        # An empty list is an answer only if nothing was hidden by a filter. The
+        # model asked for `unplanned_only` on a question about existing episodes,
+        # got nothing, and told the operator the EPG held no data.
+        "filtered_out": hidden_by_filter,
+        **(
+            {
+                "hint": (
+                    f"Nothing is missing: all {hidden_by_filter} matching work(s) are "
+                    "already planned or recorded. That is the answer - not an empty "
+                    "result and not stale data."
+                )
+            }
+            if hidden_by_filter and not matches
+            else {}
+        ),
     }
+
+
+# The library is organised by genre on disk: KrimiHD, DokHD, FilmeHD, SerienHD,
+# MusikvideosHD. That is a genre signal the scan already has - no sidecar has to
+# be opened - so a genre question is answered from the directory when the Info
+# line is missing.
+_GENRE_DIRECTORIES = (
+    ("krimi", ("krimi",)),
+    ("doku", ("dok",)),
+    ("spielfilm", ("film",)),
+    ("serie", ("serie",)),
+    ("musik", ("musik",)),
+)
+
+
+def genre_from_path(path: Path) -> str:
+    """The genre the recording's directory names, or "" when it names none."""
+    for part in reversed(path.parent.parts):
+        folded = part.casefold()
+        for genre, needles in _GENRE_DIRECTORIES:
+            if any(needle in folded for needle in needles):
+                return genre
+    return ""
+
+
+def _matches_genre(movie: MovieFile, kind: str | None) -> bool:
+    if not kind:
+        return True
+    needle = kind.strip().casefold()
+    if needle and needle in (movie.info_line or "").casefold():
+        return True
+    return genre_from_path(movie.path) == needle
 
 
 def library_search(
@@ -568,7 +624,7 @@ def library_search(
         movie
         for movie in movies
         if (not needle or needle in movie.path.stem.casefold())
-        and _matches_kind(movie.info_line or "", kind)
+        and _matches_genre(movie, kind)
     ]
     found.sort(key=lambda movie: movie.path.stem.casefold())
     bounded = max(1, min(limit, 500))
@@ -576,10 +632,13 @@ def library_search(
     # genre lives in the .txt sidecar, which the scan does not open - so a genre
     # question has no data behind it, and the answer must say that instead of
     # counting the title matches and calling them crime films.
-    genres_indexed = sum(1 for movie in movies if movie.info_line)
+    genres_known = sum(
+        1 for movie in movies if movie.info_line or genre_from_path(movie.path)
+    )
     rows = [
         {
             "name": movie.path.stem,
+            "genre": genre_from_path(movie.path),
             "path": str(movie.path),
             "width": movie.width,
             "height": movie.height,
@@ -597,15 +656,15 @@ def library_search(
         "total": len(found),
         "returned": len(rows),
         "limit": bounded,
-        "genres_indexed": genres_indexed,
+        "genres_known": genres_known,
         "recordings": rows,
     }
-    if kind and not genres_indexed:
+    if kind and not genres_known:
         result["hint"] = (
-            "No recording in the index carries a genre: the scan stores file name, "
-            "resolution and log state, not the Info line of the .txt sidecar. A "
-            "genre count cannot be answered from the library - say so, and do not "
-            "count titles that happen to contain the genre word."
+            "No recording in the index carries a genre: neither the Info line of "
+            "the .txt sidecar nor a genre directory (KrimiHD, DokHD, FilmeHD) is "
+            "known. A genre count cannot be answered from the library - say so, "
+            "and do not count titles that happen to contain the genre word."
         )
     return result
 

@@ -1978,7 +1978,7 @@ def create_app(
         kind: str | None = None,
         start_from: str | None = None,
         start_to: str | None = None,
-        unplanned_only: bool = False,
+        only_missing: bool = False,
         limit: int = 20,
     ):
         """One title or series across the library, the EPG and the timers."""
@@ -1998,7 +1998,7 @@ def create_app(
             kind=kind,
             start_from=_iso_date(start_from),
             start_to=_iso_date(start_to),
-            unplanned_only=unplanned_only,
+            only_missing=only_missing,
             limit=limit,
             today=datetime.now(ZoneInfo(service.config.timer.timezone)).date(),
         )
@@ -2123,7 +2123,7 @@ def create_app(
                 kind=(str(arguments["kind"]) if arguments.get("kind") else None),
                 start_from=_iso_date(str(arguments.get("from") or "")),
                 start_to=_iso_date(str(arguments.get("to") or "")),
-                unplanned_only=bool(arguments.get("unplanned_only")),
+                only_missing=bool(arguments.get("only_missing")),
                 limit=int(arguments.get("limit") or 20),
                 today=today,
             )

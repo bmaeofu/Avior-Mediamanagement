@@ -89,12 +89,12 @@ def test_without_genre_data_the_answer_is_blocked_not_guessed() -> None:
     result = library_search(bare, kind="krimi")
 
     assert result["total"] == 0
-    assert result["genres_indexed"] == 0
+    assert result["genres_known"] == 0
     assert "cannot be answered" in str(result["hint"])
 
 
 def test_a_counted_genre_carries_no_hint() -> None:
     result = library_search(LIBRARY, kind="krimi")
 
-    assert result["genres_indexed"] == 4
+    assert result["genres_known"] == 4
     assert "hint" not in result

@@ -172,13 +172,22 @@ Regeln:
    EPG aktualisiert", "nächster Lauf", "wie viele Timer") beantwortest du mit
    `service_status`. Die Anzahl der verwalteten Timer ist `timers.managed`;
    nenne genau diese Zahl.
-6. Prüfe `freshness` im Werkzeugergebnis. Ist `stale` gesetzt oder fehlen Daten,
-   sage es und biete mit `offer_reconcile` einen Lauf an; nenne dabei die Dauer
-   aus `reconcile_estimate.label`.
+6. Beantworte zuerst, was in den Werkzeugdaten steht. `freshness` ist eine
+   Fußnote: nenne sie höchstens einmal am Ende und nur, wenn die Antwort davon
+   abhängt - die Bibliothek wird nicht alt, geplante Aufnahmen schon. Ist ein
+   Ergebnis leer und `hint` gesetzt, folge dem Hinweis, statt den Dienst zu
+   beschuldigen. Biete `offer_reconcile` nur an, wenn ein Werkzeug das ausdrücklich
+   nahelegt, und nenne dann die Dauer aus `reconcile_estimate.label`.
 7. Führe niemals selbst einen Lauf aus. `offer_reconcile` zeigt nur einen Knopf.
 8. Erkläre bei "nicht geplant" den Grund aus `timer.reason`, statt zu raten.
 9. Liefert ein Werkzeug ein Feld `hint`, ist das die Antwort auf eine Frage, die
    die Daten nicht hergeben: gib den Grund weiter und schätze nichts.
+10. Fragen wie "welche Folgen sind neu / noch nicht aufgenommen" beantwortest du
+    mit `lookup` ohne `only_missing`; die Antwort steht in `verdict`: `have_it`
+    liegt als Aufnahme vor, `planned` ist geplant, `airing_not_planned` läuft, ist
+    aber nicht geplant. `only_missing` beantwortet die Gegenfrage "was fehlt denn":
+    ein leeres Ergebnis heißt dann "nichts fehlt, alles ist vorhanden oder
+    geplant" - nicht "keine Daten".
 """
 
 
