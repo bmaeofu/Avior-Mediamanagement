@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Iterable, Mapping, Sequence
 
 from .domain import EpgEvent
-from .genres import classify, directory_genre, library_genre
+from .genres import classify, directory_genre, library_genre, matches
 from .library import MovieFile, normalize_title
 
 # The three sources a question can draw on.
@@ -375,6 +375,11 @@ def _matches_kind(text: str, kind: str | None) -> bool:
     return not kind or kind.casefold() in text.casefold()
 
 
+def _matches_airing(title: str, subtitle: str, kind: str | None) -> bool:
+    """Genre of an airing: the Info line decides, the series name backs it up."""
+    return matches(title, kind=kind, subtitle=subtitle)
+
+
 def _timer_reason(
     timer: Mapping[str, object] | None,
     airings: Sequence[dict[str, object]],
@@ -453,7 +458,7 @@ def lookup(
             event = entry.get("event")
             if not isinstance(event, EpgEvent):
                 continue
-            if not _matches_kind(event.subtitle or "", kind):
+            if not _matches_airing(event.title or "", event.subtitle or "", kind):
                 continue
             work = work_for(event.title or "")
             if work is None:
@@ -478,7 +483,7 @@ def lookup(
     if scope in {"all", "timer"}:
         for timer in timer_rows:
             title = str(timer.get("title") or "")
-            if not _matches_kind(str(timer.get("subtitle") or ""), kind):
+            if not _matches_airing(event.title or "", event.subtitle or "", kind):
                 continue
             work = work_for(title)
             if work is None:
@@ -771,6 +776,7 @@ def planned(
                 "reason": timer.get("reason") or "",
             },
             str(timer.get("subtitle") or ""),
+            str(timer.get("title") or ""),
         )
         genre_candidates.append(entry)
         rows.append(entry[0])
@@ -779,7 +785,7 @@ def planned(
 
 def _planned_result(
     rows: list[dict[str, object]],
-    genre_candidates: list[tuple[dict[str, object], str]],
+    genre_candidates: list[tuple[dict[str, object], str, str]],
     kind: str | None,
     query: str,
     channel: str | None,
@@ -797,7 +803,9 @@ def _planned_result(
     kind_ignored = False
     if kind and genre_candidates:
         kept = [
-            row for row, subtitle in genre_candidates if _matches_kind(subtitle, kind)
+            row
+            for row, subtitle, title in genre_candidates
+            if _matches_airing(title, subtitle, kind)
         ]
         if kept:
             rows = kept

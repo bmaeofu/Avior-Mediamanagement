@@ -52,19 +52,22 @@ def test_the_epg_words_of_the_file_are_used(tmp_path: Path) -> None:
     assert genres.classify("Irgendein Titel", info_line="Krimireihe") == "krimi"
 
 
-def test_the_filename_words_are_used(tmp_path: Path) -> None:
+def test_the_title_keywords_of_the_file_are_not_imported(tmp_path: Path) -> None:
+    """They are tuned for filing, where EPG and pool presence sit beside them."""
+    bad = tmp_path / "bad.yaml"
+    bad.write_text(
+        "filename_keyword_rules:\n  krimi:\n    - traumschiff\n", encoding="utf-8"
+    )
+    genres.configure(bad)
+
+    assert genres.classify("Das Traumschiff") == ""
+
+
+def test_the_built_in_names_still_apply_with_a_rules_file(tmp_path: Path) -> None:
     genres.configure(write(tmp_path))
 
-    assert genres.classify("Wilsberg - Der letzte Auftritt") == "krimi"
-
-
-def test_the_file_words_obey_the_same_mechanics(tmp_path: Path) -> None:
-    """Their lists are matched as whole words against the series name only."""
-    genres.configure(write(tmp_path))
-
-    assert genres.classify("Quarkschau - Sendung") == ""
-    assert genres.classify("Doku - Quark") == ""
-    assert genres.classify("Quark - Ein Teilchen") == "doku"
+    assert genres.classify("Quarks & Co - Sendung") == "doku"
+    assert genres.classify("Tatort - Der Tod ist einsam") == "krimi"
 
 
 def test_a_missing_file_leaves_the_built_in_rules(tmp_path: Path) -> None:

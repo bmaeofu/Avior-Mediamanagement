@@ -148,12 +148,10 @@ class GenreRules:
         *,
         overrides: dict[str, str] | None = None,
         info_line: tuple[tuple[str, tuple[str, ...]], ...] = (),
-        title: tuple[tuple[str, tuple[str, ...]], ...] = (),
         source: str | None = None,
     ) -> None:
         self.overrides = overrides or {}
         self.info_line = info_line
-        self.title = title
         self.source = source
 
     @classmethod
@@ -196,10 +194,15 @@ class GenreRules:
                     built.append((label, needles))
             return tuple(built)
 
+        # Only the decisions and the facts travel: the hand corrections and the
+        # genre words of the broadcaster's Info line. The title keyword lists stay
+        # in move_transcoded - there they are one signal among several (series
+        # directory, EPG, pool presence), here they would be a lone guess, and the
+        # words that misfile a Bergdoktor episode are exactly the words the
+        # curated built-in lists dropped.
         return cls(
             overrides=overrides,
             info_line=tables("epg_genre_rules"),
-            title=tables("filename_keyword_rules"),
             source=str(path),
         )
 
@@ -212,7 +215,7 @@ class GenreRules:
         for genre, needles in (*self.info_line, *_INFO_LINE_GENRES):
             if any(_names(folded_info, needle) for needle in needles):
                 return genre
-        for genre, needles in (*self.title, *_TITLE_GENRES):
+        for genre, needles in _TITLE_GENRES:
             if any(_names(head, needle) for needle in needles):
                 return genre
         return ""
@@ -254,6 +257,25 @@ def _series_part(title: str) -> str:
 def classify(title: str, *, info_line: str = "", subtitle: str = "") -> str:
     """The genre a title and its Info line name, or "" when they name none."""
     return _ACTIVE.classify(title, info_line=info_line, subtitle=subtitle)
+
+
+def matches(
+    title: str, *, kind: str | None, info_line: str = "", subtitle: str = ""
+) -> bool:
+    """Whether a title belongs to the requested genre.
+
+    The genre is decided first - Info line, then the series name - and only a
+    word the classifier does not know falls back to a plain substring check, so a
+    caller can still filter by "thriller" or any other label.
+    """
+    if not kind:
+        return True
+    needle = kind.strip().casefold()
+    if not needle:
+        return True
+    if classify(title, info_line=info_line, subtitle=subtitle) == needle:
+        return True
+    return needle in f"{info_line} {subtitle}".casefold()
 
 
 def library_genre(path: Path, title: str, *, info_line: str = "") -> str:
