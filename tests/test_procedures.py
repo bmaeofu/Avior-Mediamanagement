@@ -618,3 +618,43 @@ def test_only_missing_says_nothing_is_missing_instead_of_empty() -> None:
     assert result["matches"] == []
     assert result["filtered_out"] == 2
     assert "Nothing is missing" in result["hint"]
+
+
+def test_lookup_filters_timers_by_genre_without_crashing() -> None:
+    """The timer branch must read the timer, not the airing loop's variable."""
+    result = lookup(
+        "Van der Valk",
+        decisions=[],
+        timer_rows=[
+            {
+                "title": "Kommissar Van der Valk - Freiheit in Amsterdam",
+                "subtitle": "Freiheit in Amsterdam",
+                "start": "2026-11-24T22:13:00",
+                "channel_name": "WDR HD Köln",
+                "recording": False,
+            }
+        ],
+        library=[],
+        scope="timer",
+        kind="krimi",
+        today=TODAY,
+    )
+
+    assert [match["title"] for match in result["matches"]] == [
+        "Kommissar Van der Valk - Freiheit in Amsterdam"
+    ]
+
+
+def test_lookup_uses_the_recorded_series_genre_for_an_airing() -> None:
+    result = lookup(
+        "Rätsel der Antike",
+        decisions=[decision("Rätsel der Antike", "Teil 2", datetime(2026, 11, 4, 22, 0))],
+        timer_rows=[],
+        library=[],
+        scope="epg",
+        kind="doku",
+        today=TODAY,
+        genres_by_series={"rätsel der antike": "doku"},
+    )
+
+    assert [match["title"] for match in result["matches"]] == ["Rätsel der Antike"]

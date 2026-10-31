@@ -519,7 +519,9 @@ def lookup(
     if scope in {"all", "timer"}:
         for timer in timer_rows:
             title = str(timer.get("title") or "")
-            if not _matches_airing(event.title or "", event.subtitle or "", kind):
+            if not _matches_airing(
+                title, str(timer.get("subtitle") or ""), kind, genres_by_series
+            ):
                 continue
             work = work_for(title)
             if work is None:

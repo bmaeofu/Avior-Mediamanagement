@@ -2066,6 +2066,13 @@ def create_app(
             for parameter in entry["parameters"]
         }
         ignored = sorted(str(key) for key in arguments if known and key not in known)
+
+        def number(value: object, default: int) -> int:
+            """A number the model sent, or the default - "abc" must not raise."""
+            try:
+                return int(str(value).strip())
+            except (TypeError, ValueError):
+                return default
         if name == "service_status":
             state = service.status()
             estimate = service.cycle_estimate()
@@ -2116,7 +2123,7 @@ def create_app(
                 movies,
                 query=str(arguments.get("q") or ""),
                 kind=(str(arguments["kind"]) if arguments.get("kind") else None),
-                limit=int(arguments.get("limit") or 50),
+                limit=number(arguments.get("limit"), 50),
             )
             result["freshness"] = service.freshness()
             result["scanned_at"] = (
@@ -2163,7 +2170,7 @@ def create_app(
                 start_from=_iso_date(str(arguments.get("from") or "")),
                 start_to=_iso_date(str(arguments.get("to") or "")),
                 only_missing=bool(arguments.get("only_missing")),
-                limit=int(arguments.get("limit") or 20),
+                limit=number(arguments.get("limit"), 20),
                 today=today,
                 genres_by_series=service.series_genres(),
             )
