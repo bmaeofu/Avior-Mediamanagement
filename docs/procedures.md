@@ -29,7 +29,7 @@ appears in all three is one entry, not three.
 |---|---|---|---|---|
 | `q` | string | **yes** | — | Title fragment or series name, case-insensitive. `stralsund` finds every Stralsund airing. |
 | `scope` | string | no | `all` | `all`, `library`, `epg` or `timer` — which sources to consult. |
-| `kind` | string | no | — | Genre: substring of the EPG Info line, or the genre directory of a recording (`KrimiHD`, `DokHD`, `FilmeHD`, `SerienHD`). |
+| `kind` | string | no | — | Genre. Decided in this order: the Info line of the airing, the directory of the recording (`KrimiHD`, `DokHD`, `FilmeHD`, `SerienHD`, `MusikvideosHD`), a proper series name (`Tatort`, `Terra X`, `Rockpalast`), and finally whether the same series name recurs three times or more. |
 | `from` | date | no | today | First day for airings and timers (`YYYY-MM-DD`). |
 | `to` | date | no | — | Last day for airings and timers. |
 | `only_missing` | bool | no | `false` | Keep only works that air but have neither a timer nor a recording. Hides everything already planned or recorded, so an empty list means "nothing is missing", not "no data". |

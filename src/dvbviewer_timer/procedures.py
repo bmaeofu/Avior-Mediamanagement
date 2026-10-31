@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Iterable, Mapping, Sequence
 
 from .domain import EpgEvent
+from .genres import classify, directory_genre, library_genre
 from .library import MovieFile, normalize_title
 
 # The three sources a question can draw on.
@@ -583,27 +584,24 @@ def lookup(
     }
 
 
-# The library is organised by genre on disk: KrimiHD, DokHD, FilmeHD, SerienHD,
-# MusikvideosHD. That is a genre signal the scan already has - no sidecar has to
-# be opened - so a genre question is answered from the directory when the Info
-# line is missing.
-_GENRE_DIRECTORIES = (
-    ("krimi", ("krimi",)),
-    ("doku", ("dok",)),
-    ("spielfilm", ("film",)),
-    ("serie", ("serie",)),
-    ("musik", ("musik",)),
-)
-
-
 def genre_from_path(path: Path) -> str:
     """The genre the recording's directory names, or "" when it names none."""
-    for part in reversed(path.parent.parts):
-        folded = part.casefold()
-        for genre, needles in _GENRE_DIRECTORIES:
-            if any(needle in folded for needle in needles):
-                return genre
-    return ""
+    return directory_genre(path)
+
+
+def _series_heads(movies: Iterable[MovieFile]) -> dict[str, int]:
+    """How often each series name appears - the episode marker alone fails.
+
+    "SOKO Wismar" airs without an episode number, and a knowledge magazine has
+    no marker either; a name that returns on several days is a series all the
+    same. The library holds the evidence, so the counter is built once.
+    """
+    counts: dict[str, int] = defaultdict(int)
+    for movie in movies:
+        head = movie.path.stem.partition(" - ")[0].strip().casefold()
+        if head:
+            counts[head] += 1
+    return counts
 
 
 # A question about a genre names the genre: "wie viele Krimis". The model passed
@@ -631,13 +629,28 @@ _GENRE_WORDS = frozenset(
 )
 
 
-def _matches_genre(movie: MovieFile, kind: str | None) -> bool:
+RECURRING_SERIES = 3
+
+
+def movie_genre(movie: MovieFile, heads: Mapping[str, int] | None = None) -> str:
+    """The recording's genre: its directory, its title, or its recurrence."""
+    genre = library_genre(movie.path, movie.path.stem, info_line=movie.info_line or "")
+    if genre:
+        return genre
+    if heads:
+        head = movie.path.stem.partition(" - ")[0].strip().casefold()
+        if heads.get(head, 0) >= RECURRING_SERIES:
+            return "serie"
+    return ""
+
+
+def _matches_genre(movie: MovieFile, kind: str | None, heads: Mapping[str, int] | None = None) -> bool:
     if not kind:
         return True
     needle = kind.strip().casefold()
     if needle and needle in (movie.info_line or "").casefold():
         return True
-    return genre_from_path(movie.path) == needle
+    return movie_genre(movie, heads) == needle
 
 
 def library_search(
@@ -655,6 +668,7 @@ def library_search(
     asked how many crime titles the library holds, it said "50" - the page size.
     """
     needle = query.strip().casefold()
+    heads = _series_heads(movies) if kind else None
     ignored_query = ""
     if kind and needle in _GENRE_WORDS:
         # The word only repeats the genre; filtering titles by it drops the
@@ -665,7 +679,7 @@ def library_search(
         movie
         for movie in movies
         if (not needle or needle in movie.path.stem.casefold())
-        and _matches_genre(movie, kind)
+        and _matches_genre(movie, kind, heads)
     ]
     found.sort(key=lambda movie: movie.path.stem.casefold())
     bounded = max(1, min(limit, 500))
@@ -674,12 +688,12 @@ def library_search(
     # question has no data behind it, and the answer must say that instead of
     # counting the title matches and calling them crime films.
     genres_known = sum(
-        1 for movie in movies if movie.info_line or genre_from_path(movie.path)
+        1 for movie in movies if movie.info_line or movie_genre(movie, heads)
     )
     rows = [
         {
             "name": movie.path.stem,
-            "genre": genre_from_path(movie.path),
+            "genre": movie_genre(movie, heads),
             "path": str(movie.path),
             "width": movie.width,
             "height": movie.height,
