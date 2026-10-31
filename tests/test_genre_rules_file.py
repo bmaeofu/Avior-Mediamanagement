@@ -90,3 +90,28 @@ def test_the_directory_still_outranks_the_file(tmp_path: Path) -> None:
     genre = genres.library_genre(Path("/media/tv/DokHD/Quarks.mkv"), "Quarks")
 
     assert genre == "doku"
+
+
+def test_only_the_words_the_operator_picked_are_used(tmp_path: Path) -> None:
+    """A word added to the rules file does not arrive without being named."""
+    rules = write(
+        tmp_path,
+        "filename_keyword_rules:\n  doku:\n    - planet\n    - traumschiff\n",
+    )
+    genres.configure(rules, {"doku": ["planet"]})
+
+    assert genres.classify("Planet der Affen - Revolution") == "doku"
+    assert genres.classify("Das Traumschiff - Hawaii") == ""
+
+
+def test_an_unknown_genre_in_the_whitelist_is_ignored(tmp_path: Path) -> None:
+    genres.configure(None, {"quatsch": ["planet"]})
+
+    assert genres.classify("Planet der Affen") == ""
+
+
+def test_the_whitelisted_words_obey_the_mechanics() -> None:
+    genres.configure(None, {"doku": ["planet"]})
+
+    assert genres.classify("Planeten - Eine Reise") == ""
+    assert genres.classify("Planet Wissen - Sendung") == "doku"

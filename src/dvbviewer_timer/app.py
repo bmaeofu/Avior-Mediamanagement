@@ -484,7 +484,9 @@ class TimerApplication:
         self.state_dir.mkdir(parents=True, exist_ok=True)
         self.environment = dict(os.environ if environment is None else environment)
         self.config = load_config(self.config_path, self.environment)
-        genres_module.configure(self.config.media.genre_rules)
+        genres_module.configure(
+            self.config.media.genre_rules, self.config.media.genre_keywords
+        )
         self._injected_client = client is not None
         self.client = client or self._make_client(self.config)
         self._injected_avior_db = avior_db is not None
@@ -638,7 +640,9 @@ class TimerApplication:
         if self.llm is not None and hasattr(self.llm, "close"):
             await self.llm.close()
         self.config = new_config
-        genres_module.configure(new_config.media.genre_rules)
+        genres_module.configure(
+            new_config.media.genre_rules, new_config.media.genre_keywords
+        )
         self.llm = self._make_llm(new_config)
         return new_config
 

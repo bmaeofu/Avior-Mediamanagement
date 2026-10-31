@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
+from typing import Mapping, Sequence
 
 GENRES = ("krimi", "doku", "spielfilm", "serie", "musik", "unterhaltung")
 
@@ -215,19 +216,37 @@ class GenreRules:
         for genre, needles in (*self.info_line, *_INFO_LINE_GENRES):
             if any(_names(folded_info, needle) for needle in needles):
                 return genre
-        for genre, needles in _TITLE_GENRES:
+        for genre, needles in (*_EXTRA, *_TITLE_GENRES):
             if any(_names(head, needle) for needle in needles):
                 return genre
         return ""
 
 
 _ACTIVE = GenreRules()
+_EXTRA: tuple[tuple[str, tuple[str, ...]], ...] = ()
 
 
-def configure(path: str | Path | None) -> GenreRules:
-    """Point the classifier at a rules file; empty resets to the built-ins."""
-    global _ACTIVE
+def configure(
+    path: str | Path | None = None,
+    keywords: Mapping[str, Sequence[str]] | None = None,
+) -> GenreRules:
+    """Point the classifier at a rules file and at the operator's own words.
+
+    `keywords` are the entries the operator picked from a rules file: only those
+    travel, so a word someone adds there for their own filing does not silently
+    change an answer here.
+    """
+    global _ACTIVE, _EXTRA
     _ACTIVE = GenreRules.from_file(path)
+    extra: list[tuple[str, tuple[str, ...]]] = []
+    for genre, words in (keywords or {}).items():
+        label = _label(genre)
+        if not label:
+            continue
+        needles = tuple(str(word).strip().casefold() for word in words if str(word).strip())
+        if needles:
+            extra.append((label, needles))
+    _EXTRA = tuple(extra)
     return _ACTIVE
 
 

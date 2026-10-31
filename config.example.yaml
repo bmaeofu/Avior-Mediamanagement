@@ -47,6 +47,12 @@ media:
   # decide a genre when the recording's directory and the built-in series names
   # do not. Curating the lists stays there; this service only reads them.
   genre_rules: null          # e.g. "/move_transcoded/config.yaml"
+  # Words this service adds to its own lists, mapped to the genre they decide.
+  # Nothing arrives from the rules file unless it is named here - one line per
+  # word, so a word that someone adds there for their own filing stays out.
+  genre_keywords: {}
+  #  doku: ["planet", "wildnis", "garten"]
+  #  musik: ["br-klassik"]
   # Series banners a broadcaster prepends and the EPG omits. A recording whose
   # name starts with one of these is also matched without it, so
   # "Heiter bis tödlich - Morden im Norden (3)" satisfies "Morden im Norden (3)".

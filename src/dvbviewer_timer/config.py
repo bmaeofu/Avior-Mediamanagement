@@ -93,6 +93,10 @@ class MediaConfig(StrictModel):
     # directory and the built-in names do not; the file stays the place where the
     # lists are curated. Missing or unreadable buys nothing but a log line.
     genre_rules: str | None = None
+    # Words this service adds on top of its own lists, mapped to the genre they
+    # decide. Taken word for word from a rules file only when the operator names
+    # it here; an unknown genre is ignored.
+    genre_keywords: dict[str, tuple[str, ...]] = {}
     log_quality: LogQualityConfig = LogQualityConfig()
     # Series banners that broadcasters prepend and the EPG omits, e.g.
     # "Heiter bis toedlich - Morden im Norden (3)". The planner also tries the
