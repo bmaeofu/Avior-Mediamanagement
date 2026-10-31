@@ -2013,6 +2013,7 @@ def create_app(
         start_to: str | None = None,
         kind: str | None = None,
         channel: str | None = None,
+        q: str = "",
         limit: int = 100,
     ):
         """Open timers inside a date window, with the metadata the plan carries."""
@@ -2025,6 +2026,7 @@ def create_app(
             start_to=last,
             kind=kind,
             channel=channel,
+            query=q,
             limit=limit,
         )
         result["freshness"] = service.freshness()
@@ -2035,6 +2037,16 @@ def create_app(
         today = datetime.now(ZoneInfo(service.config.timer.timezone)).date()
         library = service.last_library
         movies = library.movies if library is not None else ()
+        # An argument the procedure does not document used to vanish without a
+        # trace: "which episodes are planned" passed a title filter the procedure
+        # did not have, and the answer claimed there were no timers at all.
+        known = {
+            parameter["name"]
+            for entry in procedures_module.PROCEDURES
+            if entry["name"] == name
+            for parameter in entry["parameters"]
+        }
+        ignored = sorted(str(key) for key in arguments if known and key not in known)
         if name == "service_status":
             state = service.status()
             estimate = service.cycle_estimate()
@@ -2096,8 +2108,12 @@ def create_app(
             return result
         if name == "planned_recordings":
             first = _iso_date(str(arguments.get("from") or "")) or today
+            # A title question ("which episodes of X are planned") is not a date
+            # question: the seven-day default hid a series whose broadcast is
+            # three weeks away, and the answer said nothing was planned.
+            default_span = 365 if str(arguments.get("q") or "").strip() else 6
             last = _iso_date(str(arguments.get("to") or "")) or first.fromordinal(
-                first.toordinal() + 6
+                first.toordinal() + default_span
             )
             result = procedures_module.planned(
                 await all_timer_rows(),
@@ -2109,8 +2125,11 @@ def create_app(
                     if arguments.get("channel")
                     else None
                 ),
+                query=str(arguments.get("q") or ""),
             )
             result["freshness"] = service.freshness()
+            if ignored:
+                result["ignored_arguments"] = ignored
             return result
         if name == "lookup":
             result = procedures_module.lookup(

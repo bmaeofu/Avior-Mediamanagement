@@ -286,6 +286,15 @@ PROCEDURES: list[dict[str, object]] = [
                 ),
             },
             {
+                "name": "q",
+                "type": "string",
+                "required": False,
+                "description": (
+                    "Title or series fragment, case-insensitive: 'van der Valk' "
+                    "keeps the timers of that series. Empty means every title."
+                ),
+            },
+            {
                 "name": "limit",
                 "type": "integer",
                 "required": False,
@@ -709,6 +718,7 @@ def planned(
     start_to: date,
     kind: str | None = None,
     channel: str | None = None,
+    query: str = "",
     limit: int = 100,
 ) -> dict[str, object]:
     """Timers in a window, optionally only those on one channel.
@@ -719,18 +729,25 @@ def planned(
     """
     rows: list[dict[str, object]] = []
     channel_needle = (channel or "").strip().casefold()
+    # Asked which episodes of a series are planned, the model passed a title
+    # filter - which this procedure did not have, so the argument was dropped
+    # and the answer claimed there were no timers.
+    title_needle = query.strip().casefold()
+    genre_candidates: list[dict[str, object]] = []
     for timer in timer_rows:
         if timer.get("recording"):
             continue
         start = _as_date(timer.get("start"))
         if start is None or start < start_from or start > start_to:
             continue
-        if not _matches_kind(str(timer.get("subtitle") or ""), kind):
-            continue
         room = str(timer.get("channel_name") or timer.get("channel") or timer.get("channel_id") or "")
         if channel_needle and channel_needle not in room.casefold():
             continue
-        rows.append(
+        if title_needle:
+            label = f"{timer.get('title') or ''} {timer.get('subtitle') or ''}".casefold()
+            if title_needle not in label:
+                continue
+        entry = (
             {
                 "start": timer.get("start"),
                 "channel": timer.get("channel_name") or timer.get("channel_id"),
@@ -738,15 +755,56 @@ def planned(
                 "subtitle": timer.get("subtitle") or "",
                 "runtime_minutes": timer.get("runtime_minutes"),
                 "reason": timer.get("reason") or "",
-            }
+            },
+            str(timer.get("subtitle") or ""),
         )
+        genre_candidates.append(entry)
+        rows.append(entry[0])
+    return _planned_result(rows, genre_candidates, kind, query, channel, start_from, start_to, limit)
+
+
+def _planned_result(
+    rows: list[dict[str, object]],
+    genre_candidates: list[tuple[dict[str, object], str]],
+    kind: str | None,
+    query: str,
+    channel: str | None,
+    start_from: date,
+    start_to: date,
+    limit: int,
+) -> dict[str, object]:
+    """Apply the genre last, and only if it leaves something behind.
+
+    The genre of a timer lives in the EPG Info line, not in its title: asked for
+    a series, the model added `kind: krimi` and the filter emptied a list that
+    had the timer in it. A genre that removes every row while the other filters
+    found some is reported as ignored instead of answering "nothing planned".
+    """
+    kind_ignored = False
+    if kind and genre_candidates:
+        kept = [
+            row for row, subtitle in genre_candidates if _matches_kind(subtitle, kind)
+        ]
+        if kept:
+            rows = kept
+        else:
+            kind_ignored = True
     rows.sort(key=lambda row: str(row["start"]))
     bounded = max(1, min(limit, 500))
-    return {
+    result: dict[str, object] = {
         "from": start_from.isoformat(),
         "to": start_to.isoformat(),
         "channel": channel or "",
+        "query": query,
+        "kind": kind or "",
         "count": len(rows[:bounded]),
         "truncated": len(rows) > bounded,
         "timers": rows[:bounded],
     }
+    if kind_ignored:
+        result["kind_ignored"] = True
+        result["hint"] = (
+            "The genre filter matched none of these timers' Info lines, so it was "
+            "dropped; the rows below match the other filters."
+        )
+    return result

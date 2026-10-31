@@ -60,3 +60,66 @@ def test_a_channel_that_does_not_exist_returns_nothing() -> None:
 
     assert result["count"] == 0
     assert result["timers"] == []
+
+
+def test_a_title_filter_keeps_the_series_and_drops_the_rest() -> None:
+    rows = ROWS + [
+        timer("2026-10-31T20:13:00", "WDR HD Köln", "Kommissar Van der Valk - Freiheit in Amsterdam"),
+    ]
+
+    result = planned(
+        rows,
+        start_from=date(2026, 10, 31),
+        start_to=date(2026, 10, 31),
+        query="van der valk",
+    )
+
+    assert [row["title"] for row in result["timers"]] == [
+        "Kommissar Van der Valk - Freiheit in Amsterdam"
+    ]
+    assert result["query"] == "van der valk"
+
+
+def test_a_genre_that_matches_nothing_is_dropped_not_answered_with_nothing() -> None:
+    """The genre lives in the Info line; a series title carries none of it."""
+    rows = [
+        {
+            **timer("2026-11-24T22:15:00", "WDR HD Köln", "Kommissar Van der Valk - Freiheit in Amsterdam"),
+            "subtitle": "Freiheit in Amsterdam",
+        }
+    ]
+
+    result = planned(
+        rows,
+        start_from=date(2026, 11, 24),
+        start_to=date(2026, 11, 24),
+        query="van der valk",
+        kind="krimi",
+    )
+
+    assert result["count"] == 1
+    assert result["kind_ignored"] is True
+    assert "dropped" in str(result["hint"])
+
+
+def test_a_genre_that_matches_is_kept() -> None:
+    rows = [
+        {
+            **timer("2026-11-24T22:15:00", "WDR HD Köln", "Kommissar Van der Valk"),
+            "subtitle": "Krimireihe",
+        },
+        {
+            **timer("2026-11-24T20:15:00", "WDR HD Köln", "Terra X"),
+            "subtitle": "Dokumentation",
+        },
+    ]
+
+    result = planned(
+        rows,
+        start_from=date(2026, 11, 24),
+        start_to=date(2026, 11, 24),
+        kind="krimi",
+    )
+
+    assert [row["title"] for row in result["timers"]] == ["Kommissar Van der Valk"]
+    assert "kind_ignored" not in result
