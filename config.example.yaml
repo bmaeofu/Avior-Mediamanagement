@@ -50,9 +50,39 @@ media:
   # Words this service adds to its own lists, mapped to the genre they decide.
   # Nothing arrives from the rules file unless it is named here - one line per
   # word, so a word that someone adds there for their own filing stays out.
+  # A word belongs here when at least 95 % of its hits in this library sit in the
+  # folder of that genre; the percentages are measured, not guessed.
   genre_keywords: {}
-  #  doku: ["planet", "wildnis", "garten"]
-  #  musik: ["br-klassik"]
+  # genre_keywords:
+  #   doku:
+  #     - mit offenen augen       # 353 hits, 100 %
+  #     - expedition              # 275, 100 %
+  #     - welt der tiere          # 237, 100 %
+  #     - mythen                  # 208, 100 %
+  #     - schätze der             # 160, 100 %
+  #     - erlebnisreisen          # 140, 100 %
+  #     - mythos                  # 127, 100 %
+  #     - die ernährungs-docs     #  79, 100 %
+  #     - mit dem zug             #  79, 100 %
+  #     - das universum           #  68, 100 %
+  #     - planet e.               #  66, 100 %
+  #     - mysterien               #  60, 100 %
+  #     - streetphilosophy        #  58, 100 %
+  #     - taylors welt der tiere  #  53, 100 %
+  #     - gernstl                 #  48, 100 %
+  #     - länder-menschen-abenteuer  # 46, 100 %
+  #     - the true story of       #  42, 100 %
+  #     - die grossen mythen      #  38, 100 %
+  #     - planet                  # 866,  99 %
+  #     - wildnis                 # 760,  99 %
+  #     - verrückt nach camping   #  32,  97 %
+  #     - aufgedeckt              #  56,  95 %
+  #     - garten                  # 251,  96 %
+  #   musik:
+  #     - br-klassik              # 343,  99 %
+  #     - back on stage           # 132,  97 %
+  #     - jazz                    #  28,  96 %
+  #   # krimi bleibt leer: kein Wort der dortigen Liste erreicht 95 %.
   # Series banners a broadcaster prepends and the EPG omits. A recording whose
   # name starts with one of these is also matched without it, so
   # "Heiter bis tödlich - Morden im Norden (3)" satisfies "Morden im Norden (3)".
