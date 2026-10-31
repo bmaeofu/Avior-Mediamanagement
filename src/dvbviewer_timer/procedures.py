@@ -10,6 +10,7 @@ configured from the running service instead of a copy that goes stale.
 from __future__ import annotations
 
 import re
+import collections
 from collections import defaultdict
 from dataclasses import dataclass, field
 from datetime import date, datetime
@@ -309,6 +310,7 @@ PROCEDURES: list[dict[str, object]] = [
             "count": "timers returned",
             "new_count": "timers whose film is not in the library",
             "new": "the rows whose film is not in the library, ready to list",
+            "reasons": "how many timers name which reason, most frequent first",
             "in_library_count": "timers whose film already has a recording",
             "truncated": "true when the limit cut the list",
             "timers": [
@@ -901,6 +903,13 @@ def _planned_result(
         "new_count": sum(1 for row in rows if not row["in_library"]),
         "in_library_count": sum(1 for row in rows if row["in_library"]),
         "new": [row for row in rows if not row["in_library"]][:50],
+        # Why a film that is already recorded gets a timer anyway - the quality
+        # markers are in `reason`, so the answer does not have to guess.
+        "reasons": dict(
+            collections.Counter(
+                str(row["reason"] or "ohne Angabe") for row in rows
+            ).most_common()
+        ),
         "truncated": len(rows) > bounded,
         "timers": rows[:bounded],
     }

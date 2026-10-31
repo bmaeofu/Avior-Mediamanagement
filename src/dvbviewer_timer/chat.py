@@ -240,6 +240,10 @@ Regeln:
     gefiltert, nichts selbst zu filtern. Etikettiere nicht alle Zeilen einzeln -
     dabei verrutschen die Angaben. Zwei Werkzeugaufrufe selbst zusammenzurechnen
     geht regelmäßig schief; nimm die Zählung aus dem einen Ergebnis.
+    Filme, die trotz vorhandener Aufnahme geplant sind, erklärt `reason` (z. B.
+    ein Qualitätsmarker im Log); die Verteilung steht in `reasons`.
+    Die Antwort beginnt mit "Von X geplanten Filmen sind Y neu." - X aus `count`,
+    Y aus `new_count` - und nennt danach die Zeilen aus `new`.
 11. Fragen wie "welche Folgen sind neu / noch nicht aufgenommen" beantwortest du
     mit `lookup` ohne `only_missing`; die Antwort steht in `verdict`: `have_it`
     liegt als Aufnahme vor, `planned` ist geplant, `airing_not_planned` läuft, ist
