@@ -153,3 +153,48 @@ def test_a_genre_that_matches_is_kept() -> None:
 
     assert [row["title"] for row in result["timers"]] == ["Kommissar Van der Valk"]
     assert "kind_ignored" not in result
+
+
+def test_an_airing_takes_the_genre_of_its_recorded_series() -> None:
+    """The Info line is often empty; the library already knows the series."""
+    rows = [
+        {
+            **timer("2026-11-24T22:15:00", "WDR HD Köln", "Terra X"),
+            "subtitle": "Rätsel der Antike",
+        },
+        {
+            **timer("2026-11-24T20:15:00", "WDR HD Köln", "Löwenzahn"),
+            "subtitle": "Der Regenwurm",
+        },
+    ]
+
+    result = planned(
+        rows,
+        start_from=date(2026, 11, 24),
+        start_to=date(2026, 11, 24),
+        kind="doku",
+        genres_by_series={"terra x": "doku"},
+    )
+
+    assert [row["title"] for row in result["timers"]] == ["Terra X"]
+    assert "kind_ignored" not in result
+
+
+def test_without_the_series_genre_the_filter_still_reports_its_gap() -> None:
+    rows = [
+        {
+            **timer("2026-11-24T22:15:00", "WDR HD Köln", "Rätsel der Antike"),
+            "subtitle": "Teil 2",
+        }
+    ]
+
+    result = planned(
+        rows,
+        start_from=date(2026, 11, 24),
+        start_to=date(2026, 11, 24),
+        kind="doku",
+        genres_by_series={},
+    )
+
+    assert result["count"] == 1
+    assert result["kind_ignored"] is True

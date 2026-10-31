@@ -375,9 +375,42 @@ def _matches_kind(text: str, kind: str | None) -> bool:
     return not kind or kind.casefold() in text.casefold()
 
 
-def _matches_airing(title: str, subtitle: str, kind: str | None) -> bool:
-    """Genre of an airing: the Info line decides, the series name backs it up."""
-    return matches(title, kind=kind, subtitle=subtitle)
+def series_genres(movies: Iterable[MovieFile]) -> dict[str, str]:
+    """The genre each recorded series lives in, decided by its own directory.
+
+    15182 of 17082 airings carry no genre in their Info line, but 3032 of them
+    belong to a series the library already files - the recording knows what the
+    EPG does not say.
+    """
+    seen: dict[str, dict[str, int]] = defaultdict(dict)
+    for movie in movies:
+        genre = directory_genre(movie.path)
+        head = movie.path.stem.partition(" - ")[0].strip().casefold()
+        if not genre or not head:
+            continue
+        seen[head][genre] = seen[head].get(genre, 0) + 1
+    return {
+        head: max(counts.items(), key=lambda item: item[1])[0]
+        for head, counts in seen.items()
+        if sum(counts.values()) >= 2
+    }
+
+
+def _matches_airing(
+    title: str,
+    subtitle: str,
+    kind: str | None,
+    genres_by_series: Mapping[str, str] | None = None,
+) -> bool:
+    """Genre of an airing: the Info line, the title, then the recorded series."""
+    if not kind:
+        return True
+    if matches(title, kind=kind, subtitle=subtitle):
+        return True
+    if genres_by_series:
+        head = title.partition(" - ")[0].strip().casefold()
+        return genres_by_series.get(head) == kind.strip().casefold()
+    return False
 
 
 def _timer_reason(
@@ -430,6 +463,7 @@ def lookup(
     only_missing: bool = False,
     limit: int = 20,
     today: date | None = None,
+    genres_by_series: Mapping[str, str] | None = None,
 ) -> dict[str, object]:
     """Merge the three sources for one query and decide each work's state.
 
@@ -458,7 +492,9 @@ def lookup(
             event = entry.get("event")
             if not isinstance(event, EpgEvent):
                 continue
-            if not _matches_airing(event.title or "", event.subtitle or "", kind):
+            if not _matches_airing(
+                event.title or "", event.subtitle or "", kind, genres_by_series
+            ):
                 continue
             work = work_for(event.title or "")
             if work is None:
@@ -739,6 +775,7 @@ def planned(
     channel: str | None = None,
     query: str = "",
     limit: int = 100,
+    genres_by_series: Mapping[str, str] | None = None,
 ) -> dict[str, object]:
     """Timers in a window, optionally only those on one channel.
 
@@ -780,7 +817,17 @@ def planned(
         )
         genre_candidates.append(entry)
         rows.append(entry[0])
-    return _planned_result(rows, genre_candidates, kind, query, channel, start_from, start_to, limit)
+    return _planned_result(
+        rows,
+        genre_candidates,
+        kind,
+        query,
+        channel,
+        start_from,
+        start_to,
+        limit,
+        genres_by_series,
+    )
 
 
 def _planned_result(
@@ -792,6 +839,7 @@ def _planned_result(
     start_from: date,
     start_to: date,
     limit: int,
+    genres_by_series: Mapping[str, str] | None = None,
 ) -> dict[str, object]:
     """Apply the genre last, and only if it leaves something behind.
 
@@ -805,7 +853,7 @@ def _planned_result(
         kept = [
             row
             for row, subtitle, title in genre_candidates
-            if _matches_airing(title, subtitle, kind)
+            if _matches_airing(title, subtitle, kind, genres_by_series)
         ]
         if kept:
             rows = kept

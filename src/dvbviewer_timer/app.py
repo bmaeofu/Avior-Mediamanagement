@@ -1561,6 +1561,18 @@ class TimerApplication:
             owners_by_signature,
         )
 
+    def series_genres(self) -> dict[str, str]:
+        """Genre per recorded series, rebuilt when the library changes."""
+        library = self.last_library
+        if library is None:
+            return {}
+        if getattr(self, "_series_genre_cache", None) and self._series_genre_for is library:
+            return self._series_genre_cache
+        computed = procedures_module.series_genres(library.movies)
+        self._series_genre_cache = computed
+        self._series_genre_for = library
+        return computed
+
     def movie_key_for_timer(
         self,
         timer: TimerRecord,
@@ -2133,6 +2145,7 @@ def create_app(
                     else None
                 ),
                 query=str(arguments.get("q") or ""),
+                genres_by_series=service.series_genres(),
             )
             result["freshness"] = service.freshness()
             if ignored:
@@ -2152,6 +2165,7 @@ def create_app(
                 only_missing=bool(arguments.get("only_missing")),
                 limit=int(arguments.get("limit") or 20),
                 today=today,
+                genres_by_series=service.series_genres(),
             )
             result["freshness"] = service.freshness()
             return result
