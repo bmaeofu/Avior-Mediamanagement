@@ -1278,8 +1278,20 @@ function actionColor(action: string): string {
   return "warning";
 }
 
+// The chat is archived on the server, so reopening the page must not look like
+// the conversation is gone: the newest thread comes back by itself.
+async function restoreLastChat(): Promise<void> {
+  try {
+    const [newest] = await getChats();
+    if (newest) await continueArchivedChat(newest.chat_id);
+  } catch {
+    // A missing archive is not an error worth showing; the tab stays empty.
+  }
+}
+
 onMounted(() => {
   void refreshAll();
+  void restoreLastChat();
   // The full refresh pulls the timer list and every decision. Thirty seconds
   // kept DVBMS busy enough to time out on its own timer list, so the heavy
   // resources refresh on a slower clock; the status poll below stays fast.
