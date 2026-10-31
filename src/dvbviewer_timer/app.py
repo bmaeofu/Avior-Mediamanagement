@@ -2039,6 +2039,7 @@ def create_app(
         today = datetime.now(ZoneInfo(service.config.timer.timezone)).date()
         first = _iso_date(start_from) or today
         last = _iso_date(start_to) or first.fromordinal(first.toordinal() + 6)
+        library = service.last_library
         result = procedures_module.planned(
             await all_timer_rows(),
             start_from=first,
@@ -2047,6 +2048,8 @@ def create_app(
             channel=channel,
             query=q,
             limit=limit,
+            library=library.movies if library is not None else (),
+            tier_pattern=service.config.media.quality_tier_pattern,
         )
         result["freshness"] = service.freshness()
         return result
@@ -2153,6 +2156,8 @@ def create_app(
                 ),
                 query=str(arguments.get("q") or ""),
                 genres_by_series=service.series_genres(),
+                library=movies,
+                tier_pattern=service.config.media.quality_tier_pattern,
             )
             result["freshness"] = service.freshness()
             if ignored:

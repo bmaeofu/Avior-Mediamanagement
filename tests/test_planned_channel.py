@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import date
+from pathlib import Path
 
 from dvbviewer_timer.procedures import planned
 
@@ -198,3 +199,43 @@ def test_without_the_series_genre_the_filter_still_reports_its_gap() -> None:
 
     assert result["count"] == 1
     assert result["kind_ignored"] is True
+
+
+def test_a_planned_row_says_whether_the_film_is_already_recorded() -> None:
+    """"Which of these are new" must come from one call, not from arithmetic."""
+    from datetime import datetime
+
+    from dvbviewer_timer.library import MovieFile
+
+    rows = [
+        timer("2026-11-01T20:13:00", "BR HD", "Rebecca"),
+        timer("2026-11-01T22:13:00", "BR HD", "Ein ganz neuer Film"),
+    ]
+    movie = MovieFile(
+        path=Path("/media/tv/FilmeHD/Rebecca.mkv"),
+        canonical_key="rebecca",
+        aliases=(),
+        year=1940,
+        log_status="current",
+        metadata=None,
+        duration_seconds=None,
+        width=1920,
+        height=1080,
+        audio_codecs=("ac3",),
+        audio_channels=(2,),
+        info_line=None,
+    )
+
+    result = planned(
+        rows,
+        start_from=date(2026, 11, 1),
+        start_to=date(2026, 11, 1),
+        library=[movie],
+    )
+
+    by_title = {row["title"]: row for row in result["timers"]}
+    assert by_title["Rebecca"]["in_library"] is True
+    assert by_title["Rebecca"]["existing"].endswith("Rebecca.mkv")
+    assert by_title["Ein ganz neuer Film"]["in_library"] is False
+    assert result["in_library_count"] == 1
+    assert result["new_count"] == 1

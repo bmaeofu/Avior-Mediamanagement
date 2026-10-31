@@ -307,6 +307,9 @@ PROCEDURES: list[dict[str, object]] = [
             "from": "first day of the window",
             "to": "last day of the window",
             "count": "timers returned",
+            "new_count": "timers whose film is not in the library",
+            "new": "the rows whose film is not in the library, ready to list",
+            "in_library_count": "timers whose film already has a recording",
             "truncated": "true when the limit cut the list",
             "timers": [
                 {
@@ -559,7 +562,9 @@ def lookup(
         future_airings = sorted(work.airings, key=lambda entry: str(entry.get("start")))
         planned = next_timer is not None
         best = _best(work.library)
-        if only_missing and (planned or work.library):
+        # "Only what is missing" asks about airings without a recording; with a
+        # library-only scope it would hide exactly the rows the caller asked for.
+        if only_missing and scope != "library" and (planned or work.library):
             hidden_by_filter += 1
             continue
         if planned:
@@ -613,6 +618,7 @@ def lookup(
         # model asked for `unplanned_only` on a question about existing episodes,
         # got nothing, and told the operator the EPG held no data.
         "filtered_out": hidden_by_filter,
+        "filter_ignored": bool(only_missing and scope == "library"),
         **(
             {
                 "hint": (
@@ -778,6 +784,8 @@ def planned(
     query: str = "",
     limit: int = 100,
     genres_by_series: Mapping[str, str] | None = None,
+    library: Iterable[MovieFile] = (),
+    tier_pattern: str | None = None,
 ) -> dict[str, object]:
     """Timers in a window, optionally only those on one channel.
 
@@ -785,6 +793,16 @@ def planned(
     mixed in a recording from hr-fernsehen, because "filter the rows yourself"
     is a promise a small model does not keep.
     """
+    # "Which of these are new" must not be answered by a second call: asked for
+    # the planned films and the new ones among them, the model ran one lookup per
+    # title with only_missing set, got an empty list and reported films as
+    # missing that sit in the library. The row carries the answer instead.
+    recorded: dict[str, MovieFile] = {}
+    for movie in library:
+        key = _work_key(movie.path.stem, tier_pattern)
+        if key:
+            recorded.setdefault(key, movie)
+
     rows: list[dict[str, object]] = []
     channel_needle = (channel or "").strip().casefold()
     # Asked which episodes of a series are planned, the model passed a title
@@ -813,6 +831,12 @@ def planned(
                 "subtitle": timer.get("subtitle") or "",
                 "runtime_minutes": timer.get("runtime_minutes"),
                 "reason": timer.get("reason") or "",
+                "in_library": bool(recorded.get(_work_key(str(timer.get("title") or ""), tier_pattern))),
+                "existing": (
+                    str(recorded[_work_key(str(timer.get("title") or ""), tier_pattern)].path)
+                    if recorded.get(_work_key(str(timer.get("title") or ""), tier_pattern))
+                    else None
+                ),
             },
             str(timer.get("subtitle") or ""),
             str(timer.get("title") or ""),
@@ -863,6 +887,10 @@ def _planned_result(
             kind_ignored = True
     rows.sort(key=lambda row: str(row["start"]))
     bounded = max(1, min(limit, 500))
+    # Order matters: the model reads the result until it is cut at result_chars.
+    # `new` comes before the full list, otherwise it falls off the end and the
+    # model lists the head of `timers` instead - calling films new that their own
+    # row marks as recorded.
     result: dict[str, object] = {
         "from": start_from.isoformat(),
         "to": start_to.isoformat(),
@@ -870,6 +898,9 @@ def _planned_result(
         "query": query,
         "kind": kind or "",
         "count": len(rows[:bounded]),
+        "new_count": sum(1 for row in rows if not row["in_library"]),
+        "in_library_count": sum(1 for row in rows if row["in_library"]),
+        "new": [row for row in rows if not row["in_library"]][:50],
         "truncated": len(rows) > bounded,
         "timers": rows[:bounded],
     }

@@ -150,6 +150,8 @@ _VIEW_KEYS = (
     "total",
     "returned",
     "count",
+    "new_count",
+    "in_library_count",
     "limit",
     "truncated",
     "filtered_out",
@@ -163,7 +165,16 @@ _VIEW_KEYS = (
     "genres_known",
     "freshness",
 )
-_ROW_KEYS = ("name", "title", "start", "channel", "genre", "verdict", "reason")
+_ROW_KEYS = (
+    "name",
+    "title",
+    "start",
+    "channel",
+    "genre",
+    "verdict",
+    "reason",
+    "in_library",
+)
 
 
 def result_view(result: Mapping[str, object], rows: int = 15) -> dict[str, object]:
@@ -223,7 +234,13 @@ Regeln:
 8. Erkläre bei "nicht geplant" den Grund aus `timer.reason`, statt zu raten.
 9. Liefert ein Werkzeug ein Feld `hint`, ist das die Antwort auf eine Frage, die
    die Daten nicht hergeben: gib den Grund weiter und schätze nichts.
-10. Fragen wie "welche Folgen sind neu / noch nicht aufgenommen" beantwortest du
+10. "Welche davon sind neu" steht in den Zeilen selbst: jede Zeile von
+    `planned_recordings` trägt `in_library`. Nenne die Gesamtzahl aus `count` und
+    die der neuen aus `new_count`, und liste die Zeilen aus `new` auf - fertig
+    gefiltert, nichts selbst zu filtern. Etikettiere nicht alle Zeilen einzeln -
+    dabei verrutschen die Angaben. Zwei Werkzeugaufrufe selbst zusammenzurechnen
+    geht regelmäßig schief; nimm die Zählung aus dem einen Ergebnis.
+11. Fragen wie "welche Folgen sind neu / noch nicht aufgenommen" beantwortest du
     mit `lookup` ohne `only_missing`; die Antwort steht in `verdict`: `have_it`
     liegt als Aufnahme vor, `planned` ist geplant, `airing_not_planned` läuft, ist
     aber nicht geplant. `only_missing` beantwortet die Gegenfrage "was fehlt denn":

@@ -658,3 +658,19 @@ def test_lookup_uses_the_recorded_series_genre_for_an_airing() -> None:
     )
 
     assert [match["title"] for match in result["matches"]] == ["Rätsel der Antike"]
+
+
+def test_only_missing_is_ignored_for_a_library_scope() -> None:
+    """It would hide the very rows the caller asked for."""
+    result = lookup(
+        "Stralsund",
+        decisions=[],
+        timer_rows=[],
+        library=[recording("Stralsund - Tote Träume")],
+        scope="library",
+        only_missing=True,
+        today=TODAY,
+    )
+
+    assert [match["title"] for match in result["matches"]] == ["Stralsund - Tote Träume"]
+    assert result["filter_ignored"] is True
