@@ -1,0 +1,100 @@
+"""Counting questions must not return the page size."""
+
+from __future__ import annotations
+
+from datetime import datetime
+from pathlib import Path
+
+from dvbviewer_timer.library import MovieFile
+from dvbviewer_timer.procedures import library_search
+
+
+def movie(name: str, info_line: str) -> MovieFile:
+    return MovieFile(
+        path=Path("/media/tv") / f"{name}.mkv",
+        canonical_key=name.casefold(),
+        aliases=(),
+        year=None,
+        log_status="current",
+        metadata=None,
+        duration_seconds=5400,
+        width=1920,
+        height=1080,
+        audio_codecs=("ac3",),
+        audio_channels=(2,),
+        info_line=info_line,
+    )
+
+
+LIBRARY = [
+    movie("Stralsund - Tote Träume", "Krimi, 2019, 90 Min."),
+    movie("Tatort - Der Tod ist einsam", "Krimireihe, 2020, 88 Min."),
+    movie("SOKO Wismar - Geklaut", "Krimiserie, 2021, 43 Min."),
+    movie("Planet Erde", "Doku, 2006, 50 Min."),
+]
+
+
+def test_a_genre_question_without_a_title_counts_that_genre() -> None:
+    result = library_search(LIBRARY, kind="krimi")
+
+    assert result["total"] == 3
+    assert result["returned"] == 3
+    assert {row["name"] for row in result["recordings"]} == {
+        "Stralsund - Tote Träume",
+        "Tatort - Der Tod ist einsam",
+        "SOKO Wismar - Geklaut",
+    }
+
+
+def test_total_counts_every_match_while_returned_is_capped() -> None:
+    result = library_search(LIBRARY, kind="krimi", limit=1)
+
+    assert result["total"] == 3, "the count must not be capped by the page size"
+    assert result["returned"] == 1
+    assert result["limit"] == 1
+
+
+def test_a_title_fragment_still_filters() -> None:
+    result = library_search(LIBRARY, query="tatort")
+
+    assert [row["name"] for row in result["recordings"]] == ["Tatort - Der Tod ist einsam"]
+
+
+def test_without_any_filter_the_index_is_counted_completely() -> None:
+    result = library_search(LIBRARY)
+
+    assert result["total"] == 4
+    assert result["returned"] == 4
+
+
+def test_without_genre_data_the_answer_is_blocked_not_guessed() -> None:
+    """The scan stores no Info line, so a genre count has nothing behind it."""
+    bare = [
+        MovieFile(
+            path=Path("/media/tv/Krimi Sammlung.mkv"),
+            canonical_key="krimisammlung",
+            aliases=(),
+            year=None,
+            log_status="current",
+            metadata=None,
+            duration_seconds=5400,
+            width=1920,
+            height=1080,
+            audio_codecs=("ac3",),
+            audio_channels=(2,),
+            info_line=None,
+        )
+    ]
+
+    result = library_search(bare, kind="krimi")
+
+    assert result["total"] == 0
+    assert result["genres_indexed"] == 0
+    assert "cannot be answered" in str(result["hint"])
+
+
+def test_a_counted_genre_carries_no_hint() -> None:
+    result = library_search(LIBRARY, kind="krimi")
+
+    assert result["genres_indexed"] == 4
+    assert "hint" not in result

@@ -121,16 +121,20 @@ state. A recording added since the last cycle appears only after it runs.
 
 | Name | Type | Required | Default | Meaning |
 |---|---|---|---|---|
-| `q` | string | **yes** | — | Title fragment, case-insensitive. Empty returns nothing. |
-| `limit` | int | no | 50 | Maximum recordings, 1–500. |
+| `q` | string | no | — | Title fragment, case-insensitive. Empty means no title filter. |
+| `kind` | string | no | — | Genre filter on the Info line: `krimi`, `spielfilm`, `doku`. |
+| `limit` | int | no | 50 | Maximum recordings returned, 1–500. |
 
 ### Result
 
 ```json
 {
   "query": "stralsund",
-  "count": 1,
+  "kind": "",
   "total": 1,
+  "returned": 1,
+  "limit": 50,
+  "genres_indexed": 0,
   "scanned_at": "2026-10-29T22:30:00",
   "recordings": [
     {
@@ -145,6 +149,15 @@ state. A recording added since the last cycle appears only after it runs.
   ]
 }
 ```
+
+`total` counts every match and answers a counting question; `returned` is capped by
+`limit`. They were called `count` and `total` before, which invited the reading "50 crime
+titles" for a page of fifty.
+
+`genres_indexed` is the number of recordings whose Info line is known. It is `0`
+whenever the scan has not read the `.txt` sidecars, and then a `kind` request carries a
+`hint` saying that a genre count cannot be answered from the index instead of counting
+titles that happen to contain the genre word.
 
 `log_status` is `current`, `outdated`, `missing` or `unknown`; it comes from the
 recording log beside the file, which is what the quality comparison reads.

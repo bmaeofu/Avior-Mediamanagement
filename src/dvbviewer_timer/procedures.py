@@ -191,19 +191,37 @@ PROCEDURES: list[dict[str, object]] = [
             "missing until the next one."
         ),
         "parameters": [
-            {"name": "q", "type": "string", "required": True, "description": "Title fragment."},
+            {
+                "name": "q",
+                "type": "string",
+                "required": False,
+                "description": (
+                    "Title fragment, case-insensitive. Empty means no title filter - "
+                    "combine it with `kind` to count a genre."
+                ),
+            },
+            {
+                "name": "kind",
+                "type": "string",
+                "required": False,
+                "values": ["krimi", "spielfilm", "doku"],
+                "description": "Genre filter on the recording's info line.",
+            },
             {
                 "name": "limit",
                 "type": "integer",
                 "required": False,
                 "default": 50,
-                "description": "Maximum recordings, 1 to 500.",
+                "description": "Maximum recordings returned, 1 to 500.",
             },
         ],
         "returns": {
-            "query": "the query as given",
-            "count": "recordings returned",
-            "total": "recordings the index holds",
+            "query": "the title fragment as given",
+            "kind": "the genre filter as given",
+            "total": "every recording that matches - answer counting questions with this",
+            "returned": "how many rows the list below holds, capped by limit",
+            "genres_indexed": "recordings whose Info line is known; 0 means no genre data",
+            "hint": "present when the request cannot be answered from the index",
             "scanned_at": "when the index was last built",
             "recordings": [
                 {
@@ -529,6 +547,67 @@ def lookup(
         "matches": matches[:bounded],
         "truncated": len(matches) > bounded,
     }
+
+
+def library_search(
+    movies: Iterable[MovieFile],
+    *,
+    query: str = "",
+    kind: str | None = None,
+    limit: int = 50,
+) -> dict[str, object]:
+    """The recordings in the index that match a title fragment or a genre.
+
+    `total` counts every match and is what a counting question wants; `returned`
+    is capped by `limit`. The two used to be called `count` and `total` with a
+    one-line description, and the model reported the capped page as the answer:
+    asked how many crime titles the library holds, it said "50" - the page size.
+    """
+    needle = query.strip().casefold()
+    found = [
+        movie
+        for movie in movies
+        if (not needle or needle in movie.path.stem.casefold())
+        and _matches_kind(movie.info_line or "", kind)
+    ]
+    found.sort(key=lambda movie: movie.path.stem.casefold())
+    bounded = max(1, min(limit, 500))
+    # The scan records name, resolution and log state. The Info line with the
+    # genre lives in the .txt sidecar, which the scan does not open - so a genre
+    # question has no data behind it, and the answer must say that instead of
+    # counting the title matches and calling them crime films.
+    genres_indexed = sum(1 for movie in movies if movie.info_line)
+    rows = [
+        {
+            "name": movie.path.stem,
+            "path": str(movie.path),
+            "width": movie.width,
+            "height": movie.height,
+            "audio_channels": list(movie.audio_channels),
+            "log_status": movie.log_status,
+            "duration_minutes": (
+                round(movie.duration_seconds / 60) if movie.duration_seconds else None
+            ),
+        }
+        for movie in found[:bounded]
+    ]
+    result: dict[str, object] = {
+        "query": query,
+        "kind": kind or "",
+        "total": len(found),
+        "returned": len(rows),
+        "limit": bounded,
+        "genres_indexed": genres_indexed,
+        "recordings": rows,
+    }
+    if kind and not genres_indexed:
+        result["hint"] = (
+            "No recording in the index carries a genre: the scan stores file name, "
+            "resolution and log state, not the Info line of the .txt sidecar. A "
+            "genre count cannot be answered from the library - say so, and do not "
+            "count titles that happen to contain the genre word."
+        )
+    return result
 
 
 def planned(

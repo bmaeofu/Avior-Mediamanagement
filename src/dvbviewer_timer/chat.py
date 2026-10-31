@@ -165,6 +165,9 @@ Regeln:
    mit `planned_recordings` und dem Parameter `channel` - der Dienst filtert, du
    gibst nur die Zeilen wieder, die zurückkommen. `lookup` sucht Titel, keine Sender.
 4. Antworte auf Deutsch, knapp und konkret. Listen als Zeilen "Datum Uhrzeit - Titel".
+   Anzahlfragen beantwortest du mit `total` aus dem Werkzeugergebnis, nicht mit
+   `returned`: `returned` ist durch das Limit gekappt. Ist `returned` kleiner als
+   `total`, nenne die Gesamtzahl und dass die Liste gekürzt ist.
 5. Fragen nach dem Dienst selbst ("wann wurde zuletzt geplant", "wann wurde der
    EPG aktualisiert", "nächster Lauf", "wie viele Timer") beantwortest du mit
    `service_status`. Die Anzahl der verwalteten Timer ist `timers.managed`;
@@ -174,6 +177,8 @@ Regeln:
    aus `reconcile_estimate.label`.
 7. Führe niemals selbst einen Lauf aus. `offer_reconcile` zeigt nur einen Knopf.
 8. Erkläre bei "nicht geplant" den Grund aus `timer.reason`, statt zu raten.
+9. Liefert ein Werkzeug ein Feld `hint`, ist das die Antwort auf eine Frage, die
+   die Daten nicht hergeben: gib den Grund weiter und schätze nichts.
 """
 
 

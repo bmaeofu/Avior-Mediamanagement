@@ -1956,45 +1956,20 @@ def create_app(
         return {"procedures": procedures_module.catalogue()}
 
     @app.get("/api/library")
-    async def get_library(q: str = "", limit: int = 50):
+    async def get_library(q: str = "", kind: str | None = None, limit: int = 50):
         """Search the recording index the last cycle built."""
         library = service.last_library
         movies = library.movies if library is not None else ()
-        needle = q.strip().casefold()
-        bounded = max(1, min(limit, 500))
-        found = (
-            [movie for movie in movies if needle in movie.path.stem.casefold()]
-            if needle
-            else []
+        result = procedures_module.library_search(
+            movies, query=q, kind=kind, limit=limit
         )
-        found.sort(key=lambda movie: movie.path.stem.casefold())
-        return {
-            "query": q,
-            "freshness": service.freshness(),
-            "count": len(found[:bounded]),
-            "total": len(found),
-            "scanned_at": (
-                service.last_library_scanned_at.isoformat()
-                if service.last_library_scanned_at
-                else None
-            ),
-            "recordings": [
-                {
-                    "name": movie.path.stem,
-                    "path": str(movie.path),
-                    "width": movie.width,
-                    "height": movie.height,
-                    "audio_channels": list(movie.audio_channels),
-                    "log_status": movie.log_status,
-                    "duration_minutes": (
-                        round(movie.duration_seconds / 60)
-                        if movie.duration_seconds
-                        else None
-                    ),
-                }
-                for movie in found[:bounded]
-            ],
-        }
+        result["freshness"] = service.freshness()
+        result["scanned_at"] = (
+            service.last_library_scanned_at.isoformat()
+            if service.last_library_scanned_at
+            else None
+        )
+        return result
 
     @app.get("/api/lookup")
     async def get_lookup(
@@ -2106,24 +2081,19 @@ def create_app(
                 "note": "Nothing was started. The interface shows a button for the operator.",
             }
         if name == "library_search":
-            query = str(arguments.get("q") or "").strip().casefold()
-            found = [movie for movie in movies if query and query in movie.path.stem.casefold()]
-            return {
-                "query": arguments.get("q"),
-                "freshness": service.freshness(),
-                "count": len(found[:50]),
-                "total": len(found),
-                "recordings": [
-                    {
-                        "name": movie.path.stem,
-                        "width": movie.width,
-                        "height": movie.height,
-                        "audio_channels": list(movie.audio_channels),
-                        "log_status": movie.log_status,
-                    }
-                    for movie in found[:50]
-                ],
-            }
+            result = procedures_module.library_search(
+                movies,
+                query=str(arguments.get("q") or ""),
+                kind=(str(arguments["kind"]) if arguments.get("kind") else None),
+                limit=int(arguments.get("limit") or 50),
+            )
+            result["freshness"] = service.freshness()
+            result["scanned_at"] = (
+                service.last_library_scanned_at.isoformat()
+                if service.last_library_scanned_at
+                else None
+            )
+            return result
         if name == "planned_recordings":
             first = _iso_date(str(arguments.get("from") or "")) or today
             last = _iso_date(str(arguments.get("to") or "")) or first.fromordinal(

@@ -213,10 +213,15 @@ def test_the_catalogue_documents_parameters_and_results() -> None:
         if procedure["name"] != "service_status":
             # A status question has nothing to ask; every other procedure takes input.
             assert procedure["parameters"], procedure["name"]
-    # A title search without a query is meaningless; the window has defaults.
-    for name in ("lookup", "library_search"):
-        procedure = next(entry for entry in catalogue() if entry["name"] == name)
-        assert any(parameter["required"] for parameter in procedure["parameters"])
+    # A title lookup without a query is meaningless. library_search accepts an
+    # empty query on purpose: "how many crime titles are there" is a genre
+    # question, and the count must not depend on a title fragment.
+    procedure = next(entry for entry in catalogue() if entry["name"] == "lookup")
+    assert any(parameter["required"] for parameter in procedure["parameters"])
+    library_entry = next(entry for entry in catalogue() if entry["name"] == "library_search")
+    assert {"q", "kind", "limit"} <= {
+        parameter["name"] for parameter in library_entry["parameters"]
+    }
 
 
 def test_the_api_serves_the_catalogue_and_the_library(tmp_path: Path) -> None:
@@ -249,7 +254,8 @@ def test_the_api_serves_the_catalogue_and_the_library(tmp_path: Path) -> None:
     assert procedures_response.status_code == 200
     assert len(procedures_response.json()["procedures"]) == 5
     assert library_response.status_code == 200
-    assert library_response.json()["count"] == 1
+    assert library_response.json()["total"] == 1
+    assert library_response.json()["returned"] == 1
     assert library_response.json()["recordings"][0]["name"] == "Stralsund - Tote Träume"
     assert lookup_response.status_code == 200
     assert lookup_response.json()["query"] == "stralsund"
