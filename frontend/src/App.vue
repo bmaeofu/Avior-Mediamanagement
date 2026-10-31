@@ -858,6 +858,44 @@ async function sendChatMessage(): Promise<void> {
   }
 }
 
+function parsedResult(call: ChatToolCall): Record<string, unknown> | null {
+  if (!call.result) return null;
+  try {
+    const value = JSON.parse(call.result);
+    return value && typeof value === "object" ? (value as Record<string, unknown>) : null;
+  } catch {
+    return null;
+  }
+}
+
+/// One line under the panel title, so the operator sees whether the answer used
+/// the whole list or a page of it.
+function callResultSummary(call: ChatToolCall): string {
+  const data = parsedResult(call);
+  if (!data) return "nicht lesbar";
+  const rows = Array.isArray(data.rows) ? data.rows.length : 0;
+  const rowsOf = typeof data.rows_of === "number" ? data.rows_of : 0;
+  const suffix = rows && rowsOf > rows ? `, erste ${rows} davon` : "";
+  if (typeof data.total === "number") {
+    const returned = typeof data.returned === "number" ? data.returned : null;
+    return returned !== null && returned < Number(data.total)
+      ? `${returned} von ${data.total} Treffern${suffix}`
+      : `${data.total} Treffer${suffix}`;
+  }
+  if (typeof data.count === "number") return `${data.count} Treffer${suffix}`;
+  if (typeof data.matches === "number") return `${data.matches} Treffer${suffix}`;
+  return "Ergebnis";
+}
+
+function prettyResult(result?: string): string {
+  if (!result) return "";
+  try {
+    return JSON.stringify(JSON.parse(result), null, 2);
+  } catch {
+    return result;
+  }
+}
+
 async function startChatReconcile(): Promise<void> {
   chatReconciling.value = true;
   chatError.value = "";
@@ -2176,10 +2214,32 @@ onBeforeUnmount(() => {
                 >{{ message.content }}</div>
                 <div v-if="chatToolCalls.length" class="chat-tools">
                   <span class="muted small-note">Grundlage:</span>
-                  <v-chip v-for="call in chatToolCalls" :key="call.name + JSON.stringify(call.arguments)" size="small" variant="tonal" :color="call.ok ? 'success' : 'error'">
+                  <v-chip
+                    v-for="call in chatToolCalls"
+                    :key="call.name + JSON.stringify(call.arguments)"
+                    size="small"
+                    variant="tonal"
+                    :color="call.ok ? 'success' : 'error'"
+                  >
                     {{ call.name }}{{ Object.keys(call.arguments).length ? " · " + Object.values(call.arguments).join(", ") : "" }}
                   </v-chip>
                 </div>
+                <v-expansion-panels
+                  v-if="chatToolCalls.some((call) => call.result)"
+                  variant="accordion"
+                  class="chat-tool-details"
+                >
+                  <v-expansion-panel
+                    v-for="call in chatToolCalls.filter((entry) => entry.result)"
+                    :key="'result-' + call.name + JSON.stringify(call.arguments)"
+                    :title="`Ergebnis von ${call.name} — ${callResultSummary(call)}`"
+                    elevation="0"
+                  >
+                    <v-expansion-panel-text>
+                      <pre class="error-trace">{{ prettyResult(call.result) }}</pre>
+                    </v-expansion-panel-text>
+                  </v-expansion-panel>
+                </v-expansion-panels>
               </div>
 
               <v-alert v-if="chatError" type="error" variant="tonal" density="compact" class="run-error">{{ chatError }}</v-alert>
@@ -2504,6 +2564,7 @@ onBeforeUnmount(() => {
 .chat-bubble { padding: 10px 14px; border-radius: 12px; white-space: pre-wrap; line-height: 1.5; max-width: 78%; }
 .chat-user { justify-self: end; background: rgba(0, 0, 0, 0.06); }
 .chat-assistant { justify-self: start; background: rgba(46, 125, 90, 0.10); }
+.chat-tool-details { margin-top: 8px; }
 .chat-tools { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .chat-offer { border: 1px solid var(--border, rgba(0,0,0,.12)); }
 .chat-input { display: flex; gap: 12px; align-items: flex-end; }

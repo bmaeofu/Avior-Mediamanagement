@@ -98,3 +98,18 @@ def test_a_counted_genre_carries_no_hint() -> None:
 
     assert result["genres_known"] == 4
     assert "hint" not in result
+
+
+def test_a_title_filter_that_only_names_the_genre_is_ignored() -> None:
+    """`q="Krimi"` must not shrink a genre count to names containing "Krimi"."""
+    result = library_search(LIBRARY, query="Krimis", kind="krimi")
+
+    assert result["total"] == 3
+    assert result["ignored_query"] == "Krimis"
+
+
+def test_a_real_title_fragment_is_kept() -> None:
+    result = library_search(LIBRARY, query="Tatort", kind="krimi")
+
+    assert result["total"] == 1
+    assert result["ignored_query"] == ""

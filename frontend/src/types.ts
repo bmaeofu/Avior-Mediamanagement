@@ -164,6 +164,8 @@ export interface ChatToolCall {
   name: string;
   arguments: Record<string, unknown>;
   ok: boolean;
+  /** The trimmed procedure result, so the answer can be checked against it. */
+  result?: string;
 }
 
 export interface ChatOffer {

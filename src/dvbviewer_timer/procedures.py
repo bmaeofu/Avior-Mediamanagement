@@ -228,6 +228,7 @@ PROCEDURES: list[dict[str, object]] = [
             "total": "every recording that matches - answer counting questions with this",
             "returned": "how many rows the list below holds, capped by limit",
             "genres_known": "recordings whose genre is known from the Info line or the directory",
+            "ignored_query": "the title fragment that was dropped because it only named the genre",
             "hint": "present when the request cannot be answered from the index",
             "scanned_at": "when the index was last built",
             "recordings": [
@@ -596,6 +597,31 @@ def genre_from_path(path: Path) -> str:
     return ""
 
 
+# A question about a genre names the genre: "wie viele Krimis". The model passed
+# that word as the title fragment too, and 11490 crime recordings became the 386
+# whose file name contains "Krimi".
+_GENRE_WORDS = frozenset(
+    {
+        "krimi",
+        "krimis",
+        "krimiserie",
+        "krimiserien",
+        "doku",
+        "dokus",
+        "dokumentation",
+        "dokumentationen",
+        "spielfilm",
+        "spielfilme",
+        "film",
+        "filme",
+        "serie",
+        "serien",
+        "musikvideo",
+        "musikvideos",
+    }
+)
+
+
 def _matches_genre(movie: MovieFile, kind: str | None) -> bool:
     if not kind:
         return True
@@ -620,6 +646,12 @@ def library_search(
     asked how many crime titles the library holds, it said "50" - the page size.
     """
     needle = query.strip().casefold()
+    ignored_query = ""
+    if kind and needle in _GENRE_WORDS:
+        # The word only repeats the genre; filtering titles by it drops the
+        # recordings whose name does not happen to contain it.
+        ignored_query = query.strip()
+        needle = ""
     found = [
         movie
         for movie in movies
@@ -652,6 +684,7 @@ def library_search(
     ]
     result: dict[str, object] = {
         "query": query,
+        "ignored_query": ignored_query,
         "kind": kind or "",
         "total": len(found),
         "returned": len(rows),

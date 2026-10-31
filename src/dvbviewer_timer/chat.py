@@ -143,6 +143,47 @@ READ_PROCEDURES = ("lookup", "library_search", "planned_recordings", "service_st
 
 WEEKDAYS = ("Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag")
 
+# The interface shows what an answer was built on. The full procedure result does
+# not fit and would be cut mid-JSON, so the view keeps the counters and a page of
+# rows - enough to check a number against its list.
+_VIEW_KEYS = (
+    "total",
+    "returned",
+    "count",
+    "limit",
+    "truncated",
+    "filtered_out",
+    "kind",
+    "ignored_query",
+    "channel",
+    "from",
+    "to",
+    "hint",
+    "scanned_at",
+    "genres_known",
+    "freshness",
+)
+_ROW_KEYS = ("name", "title", "start", "channel", "genre", "verdict", "reason")
+
+
+def result_view(result: Mapping[str, object], rows: int = 15) -> dict[str, object]:
+    view: dict[str, object] = {
+        key: result[key] for key in _VIEW_KEYS if key in result
+    }
+    for key in ("recordings", "timers", "matches"):
+        value = result.get(key)
+        if isinstance(value, list):
+            view["rows"] = [
+                {name: row[name] for name in _ROW_KEYS if name in row}
+                for row in value[:rows]
+                if isinstance(row, Mapping)
+            ]
+            view["rows_of"] = len(value)
+            break
+    if "error" in result:
+        view["error"] = result["error"]
+    return view
+
 # The date is part of the prompt because a small model has no clock: asked what
 # airs tonight, it posted a window for October 2023 and reported "nothing on
 # ARTE" - the tool worked, the invented dates did not.
@@ -280,7 +321,18 @@ async def chat(
                     result: dict[str, object] = offer
                 else:
                     result = await run_tool(name, arguments)
-                executed.append({"name": name, "arguments": arguments, "ok": "error" not in result})
+                executed.append(
+                    {
+                        "name": name,
+                        "arguments": arguments,
+                        "ok": "error" not in result,
+                        # The interface shows this under the answer: an answer
+                        # that names 50 recordings must let the operator see them.
+                        "result": json.dumps(
+                            result_view(result), ensure_ascii=False, default=str
+                        ),
+                    }
+                )
                 message: dict[str, object] = {
                     "role": "tool",
                     "content": json.dumps(result, ensure_ascii=False, default=str)[:result_chars],
