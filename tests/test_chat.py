@@ -477,3 +477,27 @@ def test_the_turn_marks_a_path_the_tool_never_returned() -> None:
     assert result["reply"].startswith("Neueste:")
     # The raw result stays out of the public payload.
     assert all("result_value" not in call for call in result["tool_calls"])
+
+
+def test_the_newest_entries_are_named_instead_of_the_end_of_the_list() -> None:
+    """Unnumbered files sort last, so the tail of the list is not the newest."""
+    library = [
+        {
+            "number": 1000 + index,
+            "episode": f"Folge {index}",
+            "copies": 1,
+            "path": f"/media/tv/SerienHD/In aller Freundschaft/In aller Freundschaft ({1000 + index}) - Folge {index}.mkv",
+        }
+        for index in range(200)
+    ]
+    library += [
+        {"number": None, "episode": "Ohne Nummer A", "path": "/media/tv/S/a.mkv"},
+        {"number": None, "episode": "Ohne Nummer B", "path": "/media/tv/S/b.mkv"},
+    ]
+
+    view = json.loads(tool_content({"library_count": 202, "library": library}, 6000))
+
+    assert [row["number"] for row in view["newest"]] == [1199, 1198, 1197, 1196, 1195]
+    assert [row["number"] for row in view["oldest"]] == [1000, 1001, 1002, 1003, 1004]
+    # The note is the first key, because the model reads the payload top-down.
+    assert list(view)[0] == "note"

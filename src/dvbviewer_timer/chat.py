@@ -294,6 +294,46 @@ def with_claim_check(
     return reply + note, unknown
 
 
+_LIST_KEYS = ("recordings", "timers", "matches", "library", "planned", "airing")
+
+
+def _source_rows(result: Mapping[str, object]) -> list[Mapping[str, object]]:
+    for key in _LIST_KEYS:
+        value = result.get(key)
+        if isinstance(value, list) and value:
+            return [row for row in value if isinstance(row, Mapping)]
+    return []
+
+
+def _extremes(
+    rows: Sequence[Mapping[str, object]], count: int = 5
+) -> tuple[list[dict[str, object]], list[dict[str, object]]]:
+    """The first and last entries by the field the list is sorted by.
+
+    "Die neuesten Episoden" was answered with the oldest ones, because the last
+    rows of a number-sorted library are the files without a number - they sort
+    last and carry no episode number to cite. The extremes are named explicitly
+    instead of leaving the interpretation to the model.
+    """
+    if not rows:
+        return [], []
+    if any("number" in row for row in rows):
+        sortable = [row for row in rows if isinstance(row.get("number"), int)]
+        sortable.sort(key=lambda row: int(row["number"]))
+    elif any("start" in row for row in rows):
+        sortable = [row for row in rows if row.get("start")]
+        sortable.sort(key=lambda row: str(row["start"]))
+    else:
+        return [], []
+
+    def slim(row: Mapping[str, object]) -> dict[str, object]:
+        return {name: row[name] for name in _ROW_KEYS if name in row}
+
+    return [slim(row) for row in sortable[-count:][::-1]], [
+        slim(row) for row in sortable[:count]
+    ]
+
+
 def tool_content(result: Mapping[str, object], limit_chars: int) -> str:
     """The tool message for the model, always valid JSON.
 
@@ -311,22 +351,44 @@ def tool_content(result: Mapping[str, object], limit_chars: int) -> str:
         head = max(1, rows // 2)
         view = result_view(result, rows=head, tail=rows - head)
         shown = len(view.get("rows") or []) + len(view.get("rows_tail") or [])
+        newest, oldest = _extremes(_source_rows(result))
         view["rows_shown"] = shown
         view["truncated_for_model"] = True
-        view["note"] = (
-            f"Nur {shown} von {view.get('rows_of', shown)} Zeilen sind hier gezeigt: "
-            "`rows` sind die ersten, `rows_tail` die letzten in der Sortierreihenfolge "
-            "(Library nach Folgennummer, Timer und Sendungen nach Startzeit). "
+        if newest:
+            view["newest"] = newest
+            view["oldest"] = oldest
+        note = (
+            f"Nur {shown} von {view.get('rows_of', shown)} Zeilen sind hier gezeigt. "
+            "`newest` sind die letzten, `oldest` die ersten Einträge der "
+            "Sortierreihenfolge (Library nach Folgennummer, Timer und Sendungen nach "
+            'Startzeit) - für "die neuesten" nimm `newest`, nicht `rows`. '
             "Nenne die Gesamtzahl aus dem Zählfeld und verweise für die vollständige "
-            "Liste auf die Oberfläche. Zeilen außerhalb dieser beiden Listen existieren "
-            "für dich nicht: erfinde weder Nummern noch Titel."
+            "Liste auf die Oberfläche. Zeilen außerhalb dieser Listen existieren für "
+            "dich nicht: erfinde weder Nummern noch Titel."
         )
+        # A key the model reads first: the note was the last thing in a 4 KB
+        # JSON, and the answer showed that it was not read.
+        view = {"note": note, **view}
         text_out = json.dumps(view, ensure_ascii=False, default=str)
         if len(text_out) <= limit_chars:
             return text_out
-    return json.dumps(
-        result_view(result, rows=2, tail=2), ensure_ascii=False, default=str
+    # Nothing smaller fits: the smallest view still carries the counts, the note
+    # and the extremes, because those are the answer - the rows are the evidence.
+    fallback = result_view(result, rows=2, tail=2)
+    newest, oldest = _extremes(_source_rows(result), count=3)
+    fallback["rows_shown"] = len(fallback.get("rows") or []) + len(
+        fallback.get("rows_tail") or []
     )
+    fallback["truncated_for_model"] = True
+    if newest:
+        fallback["newest"] = newest
+        fallback["oldest"] = oldest
+    fallback["note"] = (
+        f"Nur {fallback['rows_shown']} von {fallback.get('rows_of', 0)} Zeilen sind "
+        "hier gezeigt. `newest` und `oldest` nennen die Enden der Sortierreihenfolge. "
+        "Nenne die Gesamtzahl aus dem Zählfeld und verweise auf die Oberfläche."
+    )
+    return json.dumps({"note": fallback.pop("note"), **fallback}, ensure_ascii=False, default=str)
 
 # The date is part of the prompt because a small model has no clock: asked what
 # airs tonight, it posted a window for October 2023 and reported "nothing on
@@ -428,10 +490,11 @@ Regeln:
     und sagst, dass die vollständige Liste im Serien-Tab beziehungsweise in der
     Liste des Werkzeugs steht. Du zählst die gezeigten Zeilen nicht als Antwort
     aus und erfindest keine Zeilen jenseits von `rows_shown`.
-    "Die neuesten" beantwortest du aus `rows_tail` (die letzten der
-    Sortierreihenfolge), "die ersten" aus `rows`. Steht die gewünschte Angabe in
-    keiner der beiden Listen, sagst du das - erfundene Nummern oder Titel wie
-    "Folge 716 (Nachspiel 3)" sind die schlechteste mögliche Antwort.
+    "Die neuesten" beantwortest du aus `newest`, "die ersten" aus `oldest` -
+    beide stehen fertig sortiert im Ergebnis. Nutze nicht `rows` dafür und
+    sortiere nichts selbst um. Steht die gewünschte Angabe in keiner der Listen,
+    sagst du das - erfundene Nummern oder Titel wie "Folge 716 (Nachspiel 3)"
+    sind die schlechteste mögliche Antwort.
 13a. Findet ein Werkzeug nichts, prüfe `suggestions` im Ergebnis. Dort stehen die
     nächstliegenden Namen aus genau der Quelle, die gefragt war - Library, EPG,
     Timer. Ist die Liste gefüllt, ist der Name in der Frage falsch geschrieben
