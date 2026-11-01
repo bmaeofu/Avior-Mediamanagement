@@ -10,6 +10,7 @@ the answer is built on.
 from __future__ import annotations
 
 import json
+import time
 from datetime import datetime
 from typing import Awaitable, Callable, Mapping, Sequence
 
@@ -309,12 +310,89 @@ def system_prompt(now: datetime | None = None) -> str:
     )
 
 
+_WARM_CACHE: dict[str, tuple[float, bool]] = {}
+_WARM_TTL = 60.0
+# How long an endpoint needed for its last answer. A host that took four seconds
+# is not cut off after five; one that has never answered gets the bare minimum.
+_LATENCY: dict[str, float] = {}
+
+
+def _endpoint_key(endpoint: Mapping[str, object]) -> str:
+    return f"{endpoint.get('base_url')}#{endpoint.get('model')}"
+
+
+def _latency(endpoint: Mapping[str, object]) -> float:
+    return _LATENCY.get(_endpoint_key(endpoint), 0.0)
+
+
+_FAILED_AT: dict[str, float] = {}
+_FAILED_TTL = 120.0
+
+
+def _recently_failed(endpoint: Mapping[str, object]) -> bool:
+    stamp = _FAILED_AT.get(_endpoint_key(endpoint))
+    return stamp is not None and time.monotonic() - stamp < _FAILED_TTL
+
+
+def _failed(endpoint: Mapping[str, object]) -> None:
+    _FAILED_AT[_endpoint_key(endpoint)] = time.monotonic()
+
+
+def _remember(endpoint: Mapping[str, object], seconds: float) -> None:
+    key = _endpoint_key(endpoint)
+    previous = _LATENCY.get(key)
+    # Smoothed, so one lucky fast answer does not shrink the budget forever.
+    _LATENCY[key] = seconds if previous is None else 0.7 * previous + 0.3 * seconds
+
+
+async def _is_warm(http: httpx.AsyncClient, endpoint: Mapping[str, object]) -> bool:
+    """Whether the endpoint already holds this model in memory.
+
+    A host with the model loaded answers in seconds; a cold one loads several
+    gigabytes first. Ollama reports the loaded models, so the warm host is tried
+    first instead of being discovered by a timeout.
+    """
+    if endpoint.get("api") != "ollama":
+        return False
+    base = str(endpoint.get("base_url") or "").rstrip("/")
+    model = str(endpoint.get("model") or "")
+    key = f"{base}#{model}"
+    cached = _WARM_CACHE.get(key)
+    now = time.monotonic()
+    if cached is not None and now - cached[0] < _WARM_TTL:
+        return cached[1]
+    warm = False
+    try:
+        response = await http.get(base + "/api/ps", timeout=2.0)
+        loaded = response.json().get("models", [])
+        warm = any(model in {entry.get("name"), entry.get("model")} for entry in loaded)
+    except Exception:  # noqa: BLE001 - an unreachable host is simply not preferred
+        warm = False
+    _WARM_CACHE[key] = (now, warm)
+    return warm
+
+
+async def _preferred(
+    http: httpx.AsyncClient, endpoints: Sequence[Mapping[str, object]]
+) -> list[Mapping[str, object]]:
+    """The endpoints in the order to try them: loaded model first."""
+    flags = [await _is_warm(http, endpoint) for endpoint in endpoints]
+    ordered = [
+        endpoint
+        for warm, endpoint in sorted(zip(flags, endpoints), key=lambda pair: not pair[0])
+    ]
+    # A host that just timed out goes last: a second elapsed budget per round
+    # buys nothing, and the answer was waiting on the other one.
+    return sorted(ordered, key=_recently_failed)
+
+
 async def chat(
     *,
     endpoints: Sequence[Mapping[str, object]],
     messages: Sequence[Mapping[str, str]],
     run_tool: Callable[[str, dict[str, object]], Awaitable[dict[str, object]]],
-    timeout: float = 180.0,
+    timeout: float = 30.0,
+    slow_timeout: float = 180.0,
     client: httpx.AsyncClient | None = None,
     result_chars: int = 6000,
     history: int = 8,
@@ -341,23 +419,46 @@ async def chat(
     executed: list[dict[str, object]] = []
     offer: dict[str, object] | None = None
     own_client = client is None
-    http = client or httpx.AsyncClient(timeout=timeout)
+    http = client or httpx.AsyncClient(timeout=slow_timeout)
     if not endpoints:
         raise ValueError("chat needs at least one endpoint")
     active = 0
     try:
         for _round in range(MAX_ROUNDS):
-            endpoint = endpoints[active]
-            try:
-                choice = await _turn(http, endpoint, conversation, tools, timeout)
-            except httpx.HTTPError:
-                # The primary host is unreachable or refused the model: the
-                # fallback instance keeps the chat usable, at the cost of
-                # quality and context.
-                if active + 1 < len(endpoints):
-                    active += 1
-                    continue
-                raise
+            # Re-ordered every round: an endpoint that just timed out is tried
+            # last in the next one, so its budget is not spent twice.
+            ordered = await _preferred(http, endpoints)
+            choice: dict[str, object] | None = None
+            last_error: Exception | None = None
+            # First the short budget against every endpoint: an average answer
+            # arrives in under ten seconds, so a host that is silent after that
+            # is busy or cold and the next one is tried. Only when nobody
+            # answered in time is the long budget spent - a list of a hundred
+            # films legitimately needs a minute.
+            for long_pass in (False, True):
+                for index, endpoint in enumerate(ordered):
+                    if long_pass:
+                        budget = slow_timeout
+                    else:
+                        # A host that answered in four seconds last time gets
+                        # three times that, not the bare minimum: cutting it at
+                        # five threw away the answer it was about to give.
+                        budget = min(slow_timeout, max(timeout, 3.0 * _latency(endpoint)))
+                    started = time.monotonic()
+                    try:
+                        choice = await _turn(http, endpoint, conversation, tools, budget)
+                    except httpx.HTTPError as exc:
+                        last_error = exc
+                        if isinstance(exc, httpx.TimeoutException):
+                            _failed(endpoint)
+                        continue
+                    _remember(endpoint, time.monotonic() - started)
+                    active = index
+                    break
+                if choice is not None:
+                    break
+            if choice is None:
+                raise last_error or RuntimeError("no chat endpoint answered")
             calls = choice.get("tool_calls") or []
             if not calls:
                 return {
@@ -365,9 +466,9 @@ async def chat(
                     "tool_calls": executed,
                     "reconcile_offer": offer,
                     "served_by": {
-                        "base_url": endpoints[active].get("base_url"),
-                        "model": endpoints[active].get("model"),
-                        "api": endpoints[active].get("api", "openai"),
+                        "base_url": ordered[active].get("base_url"),
+                        "model": ordered[active].get("model"),
+                        "api": ordered[active].get("api", "openai"),
                     },
                 }
             conversation.append(

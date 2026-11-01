@@ -480,6 +480,13 @@ class ChatConfig(StrictModel):
     num_ctx: int | None = Field(default=None, ge=512, le=131072)
     reasoning: Literal["none", "minimal", "low", "medium", "high"] | None = None
     fallback: ChatEndpoint | None = None
+    # The first attempt against each endpoint may take this long. An average
+    # answer arrives in under ten seconds; a host that has not answered after
+    # thirty is either busy or cold, and the next endpoint is tried. Only when
+    # every endpoint missed the short budget does the long one apply - a list of
+    # a hundred films legitimately needs a minute.
+    timeout_seconds: float = Field(default=30.0, gt=0, le=600)
+    slow_timeout_seconds: float = Field(default=180.0, gt=0, le=900)
 
     @model_validator(mode="after")
     def validate_endpoint(self) -> "ChatConfig":
@@ -578,6 +585,10 @@ def load_config(path: str | Path, environ: Mapping[str, str] | None = None) -> A
         chat["api"] = env["OLLAMA_CHAT_API"]
     if env.get("OLLAMA_CHAT_NUM_CTX"):
         chat["num_ctx"] = env["OLLAMA_CHAT_NUM_CTX"]
+    if env.get("OLLAMA_CHAT_TIMEOUT_SECONDS"):
+        chat["timeout_seconds"] = env["OLLAMA_CHAT_TIMEOUT_SECONDS"]
+    if env.get("OLLAMA_CHAT_SLOW_TIMEOUT_SECONDS"):
+        chat["slow_timeout_seconds"] = env["OLLAMA_CHAT_SLOW_TIMEOUT_SECONDS"]
     # Same switch the shared library uses for its plot comparison: the chat has
     # its own value, and OLLAMA_REASONING_EFFORT applies to both.
     effort = (

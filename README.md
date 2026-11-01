@@ -70,6 +70,13 @@ lists the archived conversations so one can be picked up again, and *Delete chat
 removes the open conversation after a confirmation. The archive keeps the newest 100
 threads; a title comes from the first question.
 
+`llm.chat.timeout_seconds` (default 30) is the budget for the first attempt
+against each host, `llm.chat.slow_timeout_seconds` (default 180) the budget for a
+second pass when every host missed the first. A host that holds the model in
+memory is tried first, so a cold fallback does not pay the load time for an
+answer the primary could give at once. The reply names the instance and the model
+that produced it.
+
 The model gets the current date and time in its system prompt. Without it a small
 model invented a date range - asked what airs tonight, it searched October 2023 and
 answered "nothing". Channel questions are answered by `planned_recordings` with its

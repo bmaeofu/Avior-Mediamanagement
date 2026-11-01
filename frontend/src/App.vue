@@ -200,6 +200,9 @@ const chatSending = ref(false);
 const chatError = ref("");
 const chatToolCalls = ref<ChatToolCall[]>([]);
 const chatOffer = ref<ChatOffer | null>(null);
+// Which instance answered: with a primary and a fallback host this is the one
+// fact an operator wants when an answer looks worse than usual.
+const chatServedBy = ref<{ base_url?: string; model?: string; api?: string } | null>(null);
 // The archived conversation the current thread belongs to; null until the first
 // answer creates one.
 const chatId = ref<string | null>(null);
@@ -851,6 +854,7 @@ async function sendChatMessage(): Promise<void> {
     if (result.chat_id) chatId.value = result.chat_id;
     chatToolCalls.value = result.tool_calls ?? [];
     chatOffer.value = result.reconcile_offer ?? null;
+    chatServedBy.value = result.served_by ?? null;
   } catch (error) {
     chatError.value = errorMessage(error);
   } finally {
@@ -2222,6 +2226,13 @@ onBeforeUnmount(() => {
                   :key="index"
                   :class="['chat-bubble', message.role === 'user' ? 'chat-user' : 'chat-assistant']"
                 >{{ message.content }}</div>
+                <div v-if="chatServedBy" class="chat-tools">
+                  <span class="muted small-note">
+                    Antwort von
+                    <strong>{{ chatServedBy.model }}</strong>
+                    auf {{ chatServedBy.base_url }}
+                  </span>
+                </div>
                 <div v-if="chatToolCalls.length" class="chat-tools">
                   <span class="muted small-note">Grundlage:</span>
                   <v-chip

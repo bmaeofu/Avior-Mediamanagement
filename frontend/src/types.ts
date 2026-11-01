@@ -179,6 +179,8 @@ export interface ChatResponse {
   reply: string;
   tool_calls: ChatToolCall[];
   reconcile_offer: ChatOffer | null;
+  /** The instance and model that produced this answer. */
+  served_by?: { base_url?: string; model?: string; api?: string };
   /** The archived conversation this turn belongs to. */
   chat_id?: string;
   chat_title?: string;

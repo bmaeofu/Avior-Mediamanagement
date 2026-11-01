@@ -86,3 +86,45 @@ def test_the_chat_sends_the_dated_prompt_to_the_model() -> None:
 
 async def _no_tool(name: str, arguments: dict[str, object]) -> dict[str, object]:
     return {"error": f"not expected: {name}"}
+
+
+def test_a_silent_host_is_abandoned_and_the_next_one_answers() -> None:
+    """An average answer takes seconds; a host that is silent is busy."""
+    import asyncio
+    import time
+
+    calls: list[str] = []
+
+    class Transport(httpx.AsyncBaseTransport):
+        async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+            host = request.url.host
+            if host == "busy":
+                calls.append("busy")
+                # The read timeout httpcore would raise after the budget.
+                raise httpx.ReadTimeout("busy", request=request)
+            calls.append("idle")
+            return httpx.Response(
+                200, json={"message": {"content": "hier", "tool_calls": []}}
+            )
+
+    async def run() -> dict[str, object]:
+        transport = Transport()
+        async with httpx.AsyncClient(transport=transport) as client:
+            return await chat(
+                endpoints=[
+                    {"base_url": "http://busy:11434", "model": "m", "api": "ollama"},
+                    {"base_url": "http://idle:11434", "model": "m", "api": "ollama"},
+                ],
+                messages=[{"role": "user", "content": "Hallo"}],
+                run_tool=lambda name, arguments: _no_tool(name, arguments),
+                client=client,
+                timeout=0.2,
+                slow_timeout=2.0,
+            )
+
+    result = asyncio.run(run())
+
+    assert result["reply"] == "hier"
+    assert result["served_by"]["base_url"] == "http://idle:11434"
+    assert calls[0] == "busy", "der belegte Host wird zuerst versucht"
+    assert calls[-1] == "idle"

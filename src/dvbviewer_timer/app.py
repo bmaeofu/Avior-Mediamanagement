@@ -2273,6 +2273,16 @@ def create_app(
                 run_tool=run_chat_tool,
                 result_chars=config.llm.result_chars,
                 now=datetime.now(ZoneInfo(config.timer.timezone)),
+                timeout=(
+                    config.llm.chat.timeout_seconds
+                    if config.llm.chat is not None
+                    else 30.0
+                ),
+                slow_timeout=(
+                    config.llm.chat.slow_timeout_seconds
+                    if config.llm.chat is not None
+                    else 180.0
+                ),
             )
         except httpx.HTTPError as exc:
             raise HTTPException(status_code=502, detail=f"chat model failed: {exc}") from exc

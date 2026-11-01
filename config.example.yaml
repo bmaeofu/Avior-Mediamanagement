@@ -328,6 +328,13 @@ llm:
     # A reasoning model thinks 12-105 s before it answers; a tool call gains
     # nothing from it. none is 3-30x faster with the same result.
     reasoning: none
+    # How long the first attempt against each host may take. An average answer
+    # arrives in under ten seconds; a host that is silent after thirty is busy or
+    # cold, and the next one is tried - the model that answers is named under the
+    # reply. Only when every host missed this budget does the long one apply,
+    # because a list of a hundred films legitimately needs a minute.
+    timeout_seconds: 30
+    slow_timeout_seconds: 180
     fallback:
       base_url: "http://fallback-host:11434"
       model: "qwen3:8b-iq3_m"
