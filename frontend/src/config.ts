@@ -29,6 +29,9 @@ export interface FilmRule {
 
 export interface AppConfig {
   server: ServerConfig;
+  playback?: {
+    targets: { name: string; template: string; path_map: Record<string, string> }[];
+  };
   avior_go: {
     mongo_url: string | null;
     database: string;

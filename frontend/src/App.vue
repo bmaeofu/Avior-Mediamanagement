@@ -2498,6 +2498,17 @@ onBeforeUnmount(() => {
               </p>
             </v-card>
 
+            <v-alert
+              v-if="!(config?.playback?.targets ?? []).length"
+              type="info"
+              variant="tonal"
+              density="compact"
+              class="run-error"
+            >
+              No playback target is configured, so no "▶" button appears next to a recording.
+              Add a `playback.targets` block in the Configuration tab — the first target decides
+              what a click hands to the operating system.
+            </v-alert>
             <v-alert v-if="seriesError" type="error" variant="tonal" density="compact" class="run-error">{{ seriesError }}</v-alert>
             <v-alert v-if="seriesResult?.reason" type="info" variant="tonal" density="compact" class="run-error">
               {{ seriesResult.reason }}
@@ -2539,29 +2550,29 @@ onBeforeUnmount(() => {
                 <div v-if="!(seriesResult.library || []).length" class="empty-state">No recording of this series in the index.</div>
                 <div v-else class="table-scroll">
                   <table class="data-table">
-                    <thead><tr><th>Nr.</th><th>Episode</th><th>Copies</th><th>Resolution</th><th>File</th><th></th></tr></thead>
+                    <thead><tr><th>Nr.</th><th>Episode</th><th>Copies</th><th>Resolution</th><th>File</th></tr></thead>
                     <tbody>
                       <tr v-for="row in seriesResult.library" :key="row.path">
                         <td class="series-number">{{ row.number ?? "—" }}</td>
-                        <td>{{ row.episode }}</td>
-                        <td>{{ row.copies }}</td>
-                        <td>{{ row.resolution || "—" }}</td>
-                        <td class="series-path">{{ row.path }}</td>
                         <td>
+                          {{ row.episode }}
                           <v-chip
                             v-for="link in row.play || []"
                             :key="link.url"
                             tag="a"
                             :href="link.url"
-                            size="small"
+                            size="x-small"
                             variant="tonal"
                             color="primary"
                             class="play-chip"
+                            :title="`${link.name}: ${row.path}`"
                           >
-                            Play · {{ link.name }}
+                            ▶ {{ link.name }}
                           </v-chip>
-                          <span v-if="!(row.play || []).length" class="muted">—</span>
                         </td>
+                        <td>{{ row.copies }}</td>
+                        <td>{{ row.resolution || "—" }}</td>
+                        <td class="series-path">{{ row.path }}</td>
                       </tr>
                     </tbody>
                   </table>
