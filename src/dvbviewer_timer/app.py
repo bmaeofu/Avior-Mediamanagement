@@ -1603,30 +1603,56 @@ class TimerApplication:
         )
 
     def with_quality(self, result: dict[str, object]) -> dict[str, object]:
-        """Fill the resolution of every library row from its recording log.
+        """Fill resolution, length and log state of the rows a client asked for.
 
         The index is deliberately name-only: reading 66,000 sidecars on the share
-        would dominate the scan. A series view asks about at most a few hundred
-        files, and the log read is cached per file version, so the facts cost one
-        read per recording - not one per tab reload.
+        would dominate the scan. A view asks about at most a few hundred files,
+        and the log read is cached per file version, so the facts cost one read
+        per recording - not one per page reload.
+
+        Three fields come from the same read: the resolution line, the recorded
+        length and whether the log is complete. They were all empty before, which
+        made a library of thousands of recordings look like an index of names.
         """
-        rows = result.get("library")
-        if not isinstance(rows, list):
-            return result
         quality = self.config.media.log_quality
-        for row in rows:
-            if not isinstance(row, dict) or row.get("resolution"):
+        for key in ("library", "recordings"):
+            rows = result.get(key)
+            if not isinstance(rows, list):
                 continue
-            path_value = row.get("path")
-            if not isinstance(path_value, str) or not path_value:
-                continue
-            facts = log_facts_for(
-                Path(path_value),
-                resolution_pattern=quality.resolution_pattern,
-                audio_window_seconds=quality.audio_start_window_seconds,
-            )
-            if facts is not None and facts.width and facts.height:
-                row["resolution"] = f"{facts.width}x{facts.height}"
+            for row in rows:
+                if not isinstance(row, dict):
+                    continue
+                path_value = row.get("path")
+                if not isinstance(path_value, str) or not path_value:
+                    continue
+                needs = (
+                    not row.get("resolution")
+                    or not row.get("duration_minutes")
+                    or str(row.get("log_status") or "").casefold() in {"", "unknown"}
+                )
+                if not needs:
+                    continue
+                facts = log_facts_for(
+                    Path(path_value),
+                    resolution_pattern=quality.resolution_pattern,
+                    audio_window_seconds=quality.audio_start_window_seconds,
+                )
+                if facts is None:
+                    # No log beside this recording: say so instead of "unknown",
+                    # which reads like "not read yet".
+                    row["log_status"] = "missing"
+                    continue
+                if facts.width and facts.height and not row.get("resolution"):
+                    row["resolution"] = f"{facts.width}x{facts.height}"
+                if facts.duration_seconds and not row.get("duration_minutes"):
+                    row["duration_minutes"] = round(facts.duration_seconds / 60)
+                row["log_status"] = (
+                    "current"
+                    if facts.current_format and facts.complete
+                    else "incomplete"
+                    if facts.current_format
+                    else "outdated"
+                )
         return result
 
     def with_play_links(self, result: dict[str, object]) -> dict[str, object]:
