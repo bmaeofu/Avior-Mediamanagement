@@ -80,6 +80,7 @@ import {
 const tabs = [
   { value: "overview", title: "Overview", icon: "mdi-view-dashboard-outline" },
   { value: "configuration", title: "Configuration", icon: "mdi-tune-variant" },
+  { value: "library", title: "Media Library", icon: "mdi-filmstrip-box-multiple" },
   { value: "decisions", title: "EPG decisions", icon: "mdi-format-list-checks" },
   { value: "includes", title: "Includes", icon: "mdi-playlist-star" },
   { value: "timers", title: "Timers", icon: "mdi-timer-outline" },
