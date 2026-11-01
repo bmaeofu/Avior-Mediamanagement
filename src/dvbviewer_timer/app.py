@@ -828,7 +828,12 @@ class TimerApplication:
             started = time.perf_counter()
             roots = [Path(path) for path in config.media.search_paths]
             if scan_library:
-                library = self.library_scanner(
+                # A worker thread, because the walk is blocking I/O over the share:
+                # run in the event loop it froze every endpoint for its duration,
+                # and /api/status - the healthcheck - stopped answering. The health
+                # check then declared the container dead while it was busy working.
+                library = await asyncio.to_thread(
+                    self.library_scanner,
                     roots,
                     series_prefixes=config.media.series_prefixes,
                     series_banners=config.media.series_banners,
@@ -878,12 +883,16 @@ class TimerApplication:
                 if movie:
                     description_by_movie.setdefault(movie, event.description)
             decisions = []
-            for event in epg_events:
+            for position, event in enumerate(epg_events):
                 fallback = (
                     None
                     if description_has_prose(event.description)
                     else description_by_movie.get(canonical_movie_key(event) or "")
                 )
+                # 18k events take half a minute of pure CPU. Yielding every 200
+                # keeps the status endpoint - and with it the healthcheck - alive.
+                if position and position % 200 == 0:
+                    await asyncio.sleep(0)
                 decisions.append(
                     await classify_event(
                         event,
@@ -947,7 +956,8 @@ class TimerApplication:
 
             self._phase("plan", f"{len(decisions)} decisions")
             started = time.perf_counter()
-            desired = plan_movie_timers(
+            desired = await asyncio.to_thread(
+                plan_movie_timers,
                 decisions,
                 library,
                 timers,

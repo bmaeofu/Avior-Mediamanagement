@@ -2586,3 +2586,63 @@ def test_a_recording_without_a_log_states_no_resolution(tmp_path) -> None:
         )
         is None
     )
+
+
+def test_status_answers_while_a_slow_cycle_runs(tmp_path) -> None:
+    """The healthcheck must not read "busy" as "dead".
+
+    The scan and the planner used to run inside the event loop; /api/status then
+    stopped answering for the length of a cycle, and a healthcheck with a five
+    second timeout restarted a container that was working correctly.
+    """
+    import asyncio
+    import time
+
+    import httpx
+
+    from dvbviewer_timer.app import create_app
+    from dvbviewer_timer.library import LibraryIndex
+
+    config_path = tmp_path / "config.yaml"
+    write_config(config_path)
+    slow_started = {"at": None}
+
+    def slow_scanner(roots, **kwargs):
+        slow_started["at"] = time.perf_counter()
+        time.sleep(1.2)
+        return LibraryIndex(movies=(), by_canonical_key={}, scan_errors=(), scanned_roots=())
+
+    async def run():
+        app = create_app(
+            config_path,
+            tmp_path / "state",
+            client=FakeDvbms(),  # type: ignore[arg-type]
+            avior_db=FakeAviorDb(),  # type: ignore[arg-type]
+            library_scanner=slow_scanner,
+            start_scheduler=False,
+            environment={},
+        )
+        async with app.router.lifespan_context(app):
+            transport = httpx.ASGITransport(app=app)
+            async with httpx.AsyncClient(transport=transport, base_url="http://test") as web:
+                async def probe():
+                    # Queued before the cycle: it sleeps 0.1 s, by which time the
+                    # cycle reaches the scanner. If the scan runs on the loop, this
+                    # task resumes only after the whole scan.
+                    started = time.perf_counter()
+                    await asyncio.sleep(0.1)
+                    response = await web.get("/api/status")
+                    return response.status_code, time.perf_counter() - started
+
+                probe_task = asyncio.create_task(probe())
+                cycle = asyncio.create_task(web.post("/api/reconcile"))
+                status_code, waited = await probe_task
+                await cycle
+                return status_code, waited
+
+    status_code, waited = asyncio.run(run())
+
+    assert slow_started["at"] is not None, "the cycle never reached the scanner"
+    assert status_code == 200
+    # The scanner sleeps 1.2 s; the status call must not wait for it.
+    assert waited < 0.6, f"the status call waited {waited:.2f}s for the scan"
