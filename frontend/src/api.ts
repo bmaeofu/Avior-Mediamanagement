@@ -303,6 +303,9 @@ export function getLibrary(query: LibraryQuery = {}): Promise<LibraryResponse> {
   return request(`/api/library?${params.toString()}`);
 }
 
-export function getLibrarySuggestions(q: string, limit = 20): Promise<{ titles: string[] }> {
+export function getLibrarySuggestions(
+  q: string,
+  limit = 20,
+): Promise<{ series: string[]; titles: string[] }> {
   return request(`/api/library/suggest?q=${encodeURIComponent(q)}&limit=${limit}`);
 }

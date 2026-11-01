@@ -1342,37 +1342,41 @@ def library_search(
 def library_suggest(
     movies: Iterable[MovieFile], query: str, limit: int = 20
 ) -> dict[str, object]:
-    """Titles that contain the typed fragment, for a completion list.
+    """Series names and titles that contain the typed fragment.
 
-    The library is 67,000 files; offering what the operator typed back to him is
-    no help. A prefix or fragment search over the names answers in milliseconds
-    and is what the other lists do with their own values.
+    Two lists, because they answer two questions: "In aller Freundschaft" is what
+    an operator means by a series, and the single episode is what he types after
+    it. Series come first, then the recordings.
     """
     needle = query.strip().casefold()
     bounded = max(1, min(limit, 50))
     if not needle:
-        return {"query": query, "titles": []}
-    # Short fragments match thousands of titles; suggest from a word boundary so
-    # "freund" offers "Die Freundschaft…" rather than "Freundschaftsdienst" only.
+        return {"query": query, "series": [], "titles": []}
+
+    series: dict[str, str] = {}
     starts: list[str] = []
     contains: list[str] = []
     for movie in movies:
         name = movie.path.stem
-        folded = name.casefold()
-        if needle not in folded:
+        head = re.sub(r"\s*\(\s*\d{1,6}\s*\)\s*$", "", name.partition(" - ")[0]).strip()
+        if head and head != name and needle in head.casefold():
+            series.setdefault(head.casefold(), head)
+        if needle not in name.casefold():
             continue
-        if folded.startswith(needle) or any(
-            part.startswith(needle) for part in folded.replace("-", " ").split()
+        # A word that starts with the fragment is a better bet than one that
+        # contains it in the middle.
+        if name.casefold().startswith(needle) or any(
+            part.startswith(needle) for part in name.casefold().replace("-", " ").split()
         ):
             starts.append(name)
         else:
             contains.append(name)
-        if len(starts) >= bounded:
-            break
+
+    names = sorted(series.values(), key=str.casefold)[:bounded]
     titles = sorted(starts, key=str.casefold)[:bounded]
     if len(titles) < bounded:
         titles += sorted(contains, key=str.casefold)[: bounded - len(titles)]
-    return {"query": query, "titles": titles}
+    return {"query": query, "series": names, "titles": titles}
 
 
 def planned(

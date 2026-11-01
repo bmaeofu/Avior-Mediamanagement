@@ -1015,24 +1015,62 @@ const libraryGenres = computed(() => {
 // Completion while typing, the way the timer list offers the values in use. The
 // index is far too large to send once, so the service answers a fragment.
 const libraryTitleSuggestions = ref<string[]>([]);
+const librarySeriesSuggestions = ref<string[]>([]);
 let librarySuggestTimer: ReturnType<typeof setTimeout> | null = null;
 
+/// Typing searches as well as suggests: a field that only reacts to Enter looks
+/// broken. The service answers a query over 67,000 names in under a second, and
+/// the 300 ms pause keeps a fast typist from flooding it.
 function refreshLibrarySuggestions(value: string): void {
   if (librarySuggestTimer) clearTimeout(librarySuggestTimer);
   const needle = (value ?? "").trim();
   if (needle.length < 2) {
     libraryTitleSuggestions.value = [];
+    librarySeriesSuggestions.value = [];
     return;
   }
   librarySuggestTimer = setTimeout(() => {
     void getLibrarySuggestions(needle)
       .then((result) => {
-        libraryTitleSuggestions.value = result.titles;
+        librarySeriesSuggestions.value = result.series ?? [];
+        libraryTitleSuggestions.value = result.titles ?? [];
       })
       .catch(() => {
+        librarySeriesSuggestions.value = [];
         libraryTitleSuggestions.value = [];
       });
-  }, 250);
+    // The combobox updates its model on selection, not on every keystroke; the
+    // search needs the typed text now.
+    libraryQuery.value = needle;
+    void loadLibrary(true);
+  }, 300);
+}
+
+// Series names first: typing "In aller" means the series, not one episode.
+const librarySuggestionItems = computed(() => [
+  ...librarySeriesSuggestions.value,
+  ...libraryTitleSuggestions.value,
+]);
+
+const seriesNameSuggestions = ref<string[]>([]);
+let seriesSuggestTimer: ReturnType<typeof setTimeout> | null = null;
+
+function refreshSeriesSuggestions(value: string): void {
+  if (seriesSuggestTimer) clearTimeout(seriesSuggestTimer);
+  const needle = (value ?? "").trim();
+  if (needle.length < 2) {
+    seriesNameSuggestions.value = [];
+    return;
+  }
+  seriesSuggestTimer = setTimeout(() => {
+    void getLibrarySuggestions(needle, 10)
+      .then((result) => {
+        seriesNameSuggestions.value = result.series ?? [];
+      })
+      .catch(() => {
+        seriesNameSuggestions.value = [];
+      });
+  }, 300);
 }
 
 const librarySortOptions = [
@@ -2146,14 +2184,15 @@ onBeforeUnmount(() => {
               <div class="filter-grid">
                 <v-combobox
                   v-model="libraryQuery"
-                  :items="libraryTitleSuggestions"
-                  label="Title fragment"
+                  :items="librarySuggestionItems"
+                  label="Title or series"
                   density="compact"
                   hide-details
                   clearable
                   hide-no-data
+                  no-filter
                   placeholder="Freundschaft"
-                  @update:search="refreshLibrarySuggestions"
+                  @update:search="(value) => refreshLibrarySuggestions(value ?? '')"
                   @keyup.enter="loadLibrary(true)"
                 />
                 <v-combobox
@@ -2664,13 +2703,17 @@ onBeforeUnmount(() => {
 
             <v-card class="content-card decision-filters">
               <div class="filter-grid">
-                <v-text-field
+                <v-combobox
                   v-model="seriesName"
+                  :items="seriesNameSuggestions"
                   label="Series name"
                   density="compact"
                   hide-details
                   clearable
+                  hide-no-data
+                  no-filter
                   placeholder="In aller Freundschaft"
+                  @update:search="(value) => refreshSeriesSuggestions(value ?? '')"
                   @keyup.enter="onLoadSeries"
                 />
                 <v-text-field
