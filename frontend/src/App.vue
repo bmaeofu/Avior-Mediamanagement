@@ -1095,8 +1095,38 @@ async function onLoadSeries() {
 /// The play links of one answer: every tool it called may have carried rows with
 /// a playback URL, and the operator wants them under the answer - not one click
 /// deep inside a collapsed panel.
-function answerPlayLinks(message: ChatMessage): { url: string; label: string; platform: string }[] {
-  return (message.tool_calls ?? []).flatMap((call) => playLinks(call));
+/// The recordings an answer found, one entry per file - not one chip per target.
+/// The target is chosen once for the whole conversation; each entry then needs a
+/// single "Play".
+function answerRecordings(message: ChatMessage): {
+  key: string;
+  label: string;
+  number: number | null;
+  play: { name: string; url: string }[];
+}[] {
+  const entries = new Map<
+    string,
+    { key: string; label: string; number: number | null; play: { name: string; url: string }[] }
+  >();
+  for (const call of message.tool_calls ?? []) {
+    const data = parsedResult(call);
+    const rows = Array.isArray(data?.rows) ? data.rows : [];
+    for (const row of rows) {
+      if (!row) continue;
+      const entry = row as Record<string, unknown>;
+      const links = Array.isArray(entry.play) ? (entry.play as { name: string; url: string }[]) : [];
+      if (!links.length) continue;
+      const key = links[0].url;
+      if (entries.has(key)) continue;
+      entries.set(key, {
+        key,
+        label: String(entry.episode || entry.title || entry.name || "Recording"),
+        number: typeof entry.number === "number" ? entry.number : null,
+        play: links,
+      });
+    }
+  }
+  return [...entries.values()];
 }
 
 function playLinks(call: ChatToolCall): { url: string; label: string; platform: string }[] {
@@ -2812,6 +2842,16 @@ onBeforeUnmount(() => {
             </v-dialog>
 
             <v-card class="content-card chat-card">
+              <div v-if="playTargetNames.length > 1" class="chat-target">
+                <v-select
+                  v-model="playTarget"
+                  :items="playTargetNames"
+                  label="Playback target"
+                  density="compact"
+                  hide-details
+                  class="play-target"
+                />
+              </div>
               <div v-if="!chatMessages.length" class="empty-state">
                 Beispiele: „Welche Krimis werden nächste Woche aufgenommen?“
                 · „Haben wir Stralsund - Tote Träume?“ · „Wann wurde zuletzt geplant?“
@@ -2825,21 +2865,30 @@ onBeforeUnmount(() => {
                        several endpoints serve the chat, and a footer only ever
                        named the last one. -->
                   <div
-                    v-if="message.role === 'assistant' && answerPlayLinks(message).length"
-                    class="chat-tools"
+                    v-if="message.role === 'assistant' && answerRecordings(message).length"
+                    class="chat-recordings"
                   >
-                    <span class="muted small-note">Abspielen:</span>
-                    <v-chip
-                      v-for="link in answerPlayLinks(message)"
-                      :key="link.url"
-                      tag="a"
-                      :href="link.url"
-                      size="small"
-                      variant="tonal"
-                      color="primary"
+                    <div
+                      v-for="recording in answerRecordings(message)"
+                      :key="recording.key"
+                      class="chat-recording"
                     >
-                      {{ link.label }}<span v-if="link.platform"> · {{ link.platform }}</span>
-                    </v-chip>
+                      <span class="chat-recording-title">
+                        <span v-if="recording.number !== null" class="chat-recording-number">
+                          {{ recording.number }}
+                        </span>
+                        {{ recording.label }}
+                      </span>
+                      <v-btn
+                        v-if="playUrl(recording)"
+                        size="x-small"
+                        variant="tonal"
+                        color="primary"
+                        @click="play(recording)"
+                      >
+                        Play
+                      </v-btn>
+                    </div>
                   </div>
                   <div v-if="message.served_by?.model || message.took_seconds" class="chat-served-by">
                     <span v-if="message.served_by?.model">
@@ -3335,6 +3384,16 @@ h3 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -.015em; }
 .suggestion-row { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 .library-pager { display: flex; justify-content: flex-end; gap: 8px; padding: 8px 16px 16px; }
 .play-target { max-width: 170px; }
+.chat-target { display: flex; justify-content: flex-end; margin-bottom: 8px; }
+.chat-recordings { margin: 4px 0 10px 4px; }
+.chat-recording { display: flex; align-items: center; gap: 10px; padding: 2px 0; }
+.chat-recording-title { font-size: 13px; color: #33413a; }
+.chat-recording-number {
+  display: inline-block;
+  min-width: 40px;
+  font-variant-numeric: tabular-nums;
+  color: #75837b;
+}
 .data-table { width: 100%; border-collapse: collapse; font-size: 12px; text-align: left; }
 .data-table th { padding: 12px 15px; color: #61746b; background: #f7f9f7; font-size: 10px; letter-spacing: .08em; text-transform: uppercase; white-space: nowrap; }
 .data-table td { padding: 14px 15px; border-top: 1px solid #edf1ed; vertical-align: top; min-width: 110px; }
