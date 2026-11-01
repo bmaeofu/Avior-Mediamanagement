@@ -993,11 +993,12 @@ const libraryGenres = computed(() => {
   return [...new Set(rows.map((row) => row.genre).filter(Boolean))].sort();
 });
 
+// Length is deliberately not offered: the index is name-only, so every row
+// carries no duration at all and the order would be a silent name sort. The
+// length is only read for the rows of a page, after the order was decided.
 const librarySortOptions = [
   { title: "Title A–Z", value: "name" },
   { title: "Title Z–A", value: "name-desc" },
-  { title: "Length, longest first", value: "duration" },
-  { title: "Length, shortest first", value: "duration-asc" },
 ];
 
 const libraryPageCount = computed(() => {

@@ -1257,8 +1257,9 @@ def library_search(
         )
         and (not status_needle or movie.log_status.casefold() == status_needle)
     ]
-    # The library is browsed, so the sort is part of the question. Only orders a
-    # field can actually provide: name and length. Sorting by resolution would
+    # The library is browsed, so the sort is part of the question. The index is
+    # name-only, so name is the one order it can guarantee; length is accepted for
+    # callers that hold durations, and resolution is never offered - it would
     # group the 66,000 files the index knows nothing about.
     if sort == "duration":
         found.sort(
