@@ -220,6 +220,35 @@ def result_view(result: Mapping[str, object], rows: int = 15) -> dict[str, objec
         view["error"] = result["error"]
     return view
 
+
+def tool_content(result: Mapping[str, object], limit_chars: int) -> str:
+    """The tool message for the model, always valid JSON.
+
+    A hard cut at a fixed number of characters used to slice the result in the
+    middle of an object: asked for 327 episodes, the model received 6000
+    characters of broken JSON - the counts and the first rows - and answered
+    from whatever it could still parse. Now the full result goes out when it
+    fits; otherwise a view with as many rows as the budget allows, plus the
+    number of rows it does not show.
+    """
+    full = json.dumps(result, ensure_ascii=False, default=str)
+    if len(full) <= limit_chars:
+        return full
+    for rows in (80, 50, 30, 15, 8, 3):
+        view = result_view(result, rows=rows)
+        shown = len(view.get("rows") or [])
+        view["rows_shown"] = shown
+        view["truncated_for_model"] = True
+        view["note"] = (
+            f"Nur {shown} von {view.get('rows_of', shown)} Zeilen sind hier gezeigt. "
+            "Nenne die Gesamtzahl aus dem Zählfeld und verweise für die vollständige "
+            "Liste auf die Oberfläche; zähle die gezeigten Zeilen nicht als Antwort aus."
+        )
+        text_out = json.dumps(view, ensure_ascii=False, default=str)
+        if len(text_out) <= limit_chars:
+            return text_out
+    return json.dumps(result_view(result, rows=3), ensure_ascii=False, default=str)
+
 # The date is part of the prompt because a small model has no clock: asked what
 # airs tonight, it posted a window for October 2023 and reported "nothing on
 # ARTE" - the tool worked, the invented dates did not.
@@ -311,6 +340,11 @@ Regeln:
     Folgennummer aussieht, aber keine ist. `number: null` heißt: der Dateiname
     trägt keine Nummer; dann nennst du nur den Titel.
     Für einen einzelnen Film ohne Serienbezug genügt `library_search` mit `q`.
+13b. Steht im Ergebnis `truncated_for_model: true`, ist die Liste gekürzt. Dann
+    nennst du die Gesamtzahl aus dem Zählfeld (`library_count`, `total`, `count`)
+    und sagst, dass die vollständige Liste im Serien-Tab beziehungsweise in der
+    Liste des Werkzeugs steht. Du zählst die gezeigten Zeilen nicht als Antwort
+    aus und erfindest keine Zeilen jenseits von `rows_shown`.
 13a. Findet ein Werkzeug nichts, prüfe `suggestions` im Ergebnis. Dort stehen die
     nächstliegenden Namen aus genau der Quelle, die gefragt war - Library, EPG,
     Timer. Ist die Liste gefüllt, ist der Name in der Frage falsch geschrieben
@@ -675,7 +709,7 @@ async def chat(
                 )
                 message: dict[str, object] = {
                     "role": "tool",
-                    "content": json.dumps(result, ensure_ascii=False, default=str)[:result_chars],
+                    "content": tool_content(result, result_chars),
                 }
                 if endpoints[active].get("api") == "ollama":
                     message["tool_name"] = name

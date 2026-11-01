@@ -11,7 +11,7 @@ from zoneinfo import ZoneInfo
 import httpx
 import pytest
 
-from dvbviewer_timer.chat import chat, system_prompt
+from dvbviewer_timer.chat import chat, system_prompt, tool_content
 
 BERLIN = ZoneInfo("Europe/Berlin")
 
@@ -350,3 +350,40 @@ def test_every_endpoint_receives_the_same_conversation() -> None:
         "Zwei Stück.",
         "Und übermorgen?",
     ]
+
+
+def test_a_large_tool_result_reaches_the_model_as_valid_json() -> None:
+    """A cut in the middle of an object is what made the model invent an answer."""
+    result = {
+        "series": "In aller Freundschaft",
+        "library_count": 327,
+        "planned_count": 19,
+        "airing_count": 295,
+        "library": [
+            {
+                "number": 1000 + index,
+                "episode": f"Folge {index}",
+                "copies": 1,
+                "path": f"/media/tv/SerienHD/In aller Freundschaft ({1000 + index}) - Folge {index}.mkv",
+            }
+            for index in range(327)
+        ],
+        "planned": [],
+        "airing": [],
+    }
+
+    text = tool_content(result, 6000)
+    parsed = json.loads(text)
+
+    assert len(text) <= 6000
+    assert parsed["truncated_for_model"] is True
+    assert parsed["library_count"] == 327
+    assert parsed["rows_of"] == 327
+    assert parsed["rows_shown"] == len(parsed["rows"]) < 327
+    assert parsed["rows"][0]["number"] == 1000
+
+
+def test_a_small_tool_result_is_passed_through_unchanged() -> None:
+    result = {"series": "X", "library_count": 2, "library": [{"number": 1, "episode": "A"}]}
+
+    assert json.loads(tool_content(result, 6000)) == result

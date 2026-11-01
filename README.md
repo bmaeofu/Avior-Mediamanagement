@@ -404,6 +404,18 @@ the search itself uses, so a suggestion always works when tried:
 
 An empty `suggestions` list is the honest answer: the broadcast really is absent.
 
+## What the model actually receives
+
+A tool result used to be cut at a fixed number of characters, which sliced the
+JSON in the middle of a row. Asked for the 327 episodes of a series the model got
+6000 characters of broken JSON and answered from whatever it could still parse —
+which is how a library question came back with guide titles.
+
+The full result goes out when it fits. When it does not, the model receives a
+view with as many rows as the budget allows, the counts, `rows_of`, `rows_shown`
+and `truncated_for_model: true`. Measured on a live result of 106 060 characters:
+30 of 327 rows, 5 720 characters, valid JSON.
+
 ## The Series tab
 
 One question the chat used to answer by collecting rows: *what do I have of this
