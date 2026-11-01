@@ -492,6 +492,9 @@ class ChatConfig(StrictModel):
     # idle host answers in well under a second; five seconds separates that from
     # a host that is loading a model or busy with another generation.
     ready_timeout_seconds: float = Field(default=5.0, gt=0, le=120)
+    # When no host holds the model, the first one is told to load it. A 3.9 GB
+    # quantisation took 13 s; fifteen leaves room and is still bounded.
+    load_timeout_seconds: float = Field(default=15.0, gt=0, le=300)
     timeout_seconds: float = Field(default=30.0, gt=0, le=600)
     slow_timeout_seconds: float = Field(default=90.0, gt=0, le=900)
 

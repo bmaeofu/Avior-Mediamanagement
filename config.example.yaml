@@ -341,6 +341,9 @@ llm:
     # answers in well under a second, five seconds separate it from one that is
     # loading a model or busy with another generation.
     ready_timeout_seconds: 5
+    # When no host holds the model, the first one is told to load it and gets this
+    # long - a 3.9 GB quantisation took 13 s.
+    load_timeout_seconds: 15
     timeout_seconds: 30
     slow_timeout_seconds: 90
     fallback:

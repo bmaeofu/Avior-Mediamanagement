@@ -70,6 +70,12 @@ lists the archived conversations so one can be picked up again, and *Delete chat
 removes the open conversation after a confirmation. The archive keeps the newest 100
 threads; a title comes from the first question.
 
+Before a turn the service asks `/api/ps` on every host: the one that holds the
+model answers "ready?" and the fastest wins; a host with a *different* model steps
+back, because swapping costs more than asking the other instance; when no host
+holds it, the first one is told to load it and gets `llm.chat.load_timeout_seconds`
+(default 15; a 3.9 GB quantisation took 13 s).
+
 `llm.chat.ready_timeout_seconds` (default 5) bounds the readiness question
 ("ready?") that is asked of every host before a turn; the fastest answer wins and
 the result is reused for 30 s. `llm.chat.timeout_seconds` (default 30) is the budget for the first attempt

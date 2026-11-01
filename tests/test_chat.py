@@ -213,3 +213,85 @@ def test_a_host_without_the_model_is_not_asked_first() -> None:
 
     assert result["served_by"]["base_url"] == "http://warm:11434"
     assert "probe-cold" not in calls, "ein kalter Host wird nicht mit Fragen geweckt"
+
+
+def test_a_host_with_another_model_steps_back() -> None:
+    """Swapping a loaded model costs more than asking the other instance."""
+    import asyncio
+
+    calls: list[str] = []
+
+    class Transport(httpx.AsyncBaseTransport):
+        async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+            host = request.url.host
+            if request.url.path.endswith("/api/ps"):
+                models = (
+                    [{"name": "ein-anderes-modell", "model": "ein-anderes-modell"}]
+                    if host == "busy"
+                    else [{"name": "m", "model": "m"}]
+                )
+                return httpx.Response(200, json={"models": models})
+            body = request.content.decode()
+            if "ready?" in body:
+                calls.append(f"probe-{host}")
+                return httpx.Response(200, json={"message": {"content": "ok"}})
+            calls.append(f"answer-{host}")
+            return httpx.Response(
+                200, json={"message": {"content": "hier", "tool_calls": []}}
+            )
+
+    async def run() -> dict[str, object]:
+        async with httpx.AsyncClient(transport=Transport()) as client:
+            return await chat(
+                endpoints=[
+                    {"base_url": "http://busy:11434", "model": "m", "api": "ollama"},
+                    {"base_url": "http://free:11434", "model": "m", "api": "ollama"},
+                ],
+                messages=[{"role": "user", "content": "Hallo"}],
+                run_tool=lambda name, arguments: _no_tool(name, arguments),
+                client=client,
+            )
+
+    result = asyncio.run(run())
+
+    assert result["served_by"]["base_url"] == "http://free:11434"
+    assert "probe-busy" not in calls
+
+
+def test_with_no_model_loaded_the_first_host_is_told_to_load_it() -> None:
+    """No host has it: load on the first one, wait, then ask."""
+    import asyncio
+
+    calls: list[str] = []
+
+    class Transport(httpx.AsyncBaseTransport):
+        async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+            host = request.url.host
+            if request.url.path.endswith("/api/ps"):
+                return httpx.Response(200, json={"models": []})
+            body = request.content.decode()
+            if "ready?" in body:
+                calls.append(f"load-{host}")
+                return httpx.Response(200, json={"message": {"content": "ok"}})
+            calls.append(f"answer-{host}")
+            return httpx.Response(
+                200, json={"message": {"content": "hier", "tool_calls": []}}
+            )
+
+    async def run() -> dict[str, object]:
+        async with httpx.AsyncClient(transport=Transport()) as client:
+            return await chat(
+                endpoints=[
+                    {"base_url": "http://first:11434", "model": "m", "api": "ollama"},
+                    {"base_url": "http://second:11434", "model": "m", "api": "ollama"},
+                ],
+                messages=[{"role": "user", "content": "Hallo"}],
+                run_tool=lambda name, arguments: _no_tool(name, arguments),
+                client=client,
+                load_timeout=15.0,
+            )
+
+    result = asyncio.run(run())
+
+    assert result["served_by"]["base_url"] == "http://first:11434"
+    assert calls[0] == "load-first", "die primäre Instanz wird mit dem Laden beauftragt"

@@ -346,19 +346,21 @@ def _remember(endpoint: Mapping[str, object], seconds: float) -> None:
     _LATENCY[key] = seconds if previous is None else 0.7 * previous + 0.3 * seconds
 
 
-_LOADED_CACHE: dict[str, tuple[float, bool | None]] = {}
+_LOADED_CACHE: dict[str, tuple[float, str]] = {}
 _LOADED_TTL = 15.0
 
 
-async def _loaded(http: httpx.AsyncClient, endpoint: Mapping[str, object]) -> bool | None:
-    """Whether the host has *this* model in memory.
+async def _model_state(http: httpx.AsyncClient, endpoint: Mapping[str, object]) -> str:
+    """What the host has in memory: our model, another one, or nothing.
 
-    A host without it pays the load first - measured at 13 s for a 3.9 GB
-    quantisation - so it is only used when no other host answers. `None` means
-    the host does not report its models (the OpenAI-compatible path does not).
+    `loaded` - our model is ready, the readiness question can decide.
+    `other`  - a different model occupies the host; asking would make it swap,
+              so the other instance is the better choice.
+    `empty`  - nothing is loaded; the host can be told to load ours.
+    `unknown`- the host does not report its models (OpenAI-compatible path).
     """
     if endpoint.get("api") != "ollama":
-        return None
+        return "unknown"
     base = str(endpoint.get("base_url") or "").rstrip("/")
     model = str(endpoint.get("model") or "")
     key = _endpoint_key(endpoint)
@@ -366,17 +368,18 @@ async def _loaded(http: httpx.AsyncClient, endpoint: Mapping[str, object]) -> bo
     now = time.monotonic()
     if cached is not None and now - cached[0] < _LOADED_TTL:
         return cached[1]
-    loaded: bool | None
+    state = "unknown"
     try:
         response = await http.get(base + "/api/ps", timeout=2.0)
         models = response.json().get("models", [])
-        loaded = any(
-            model in {entry.get("name"), entry.get("model")} for entry in models
-        )
+        names = {
+            entry.get("name") for entry in models
+        } | {entry.get("model") for entry in models}
+        state = "loaded" if model in names else ("other" if names else "empty")
     except Exception:  # noqa: BLE001 - an unreachable host is not a candidate
-        loaded = None
-    _LOADED_CACHE[key] = (now, loaded)
-    return loaded
+        state = "unknown"
+    _LOADED_CACHE[key] = (now, state)
+    return state
 
 
 async def _ready(
@@ -427,48 +430,48 @@ async def _preferred(
     http: httpx.AsyncClient,
     endpoints: Sequence[Mapping[str, object]],
     ready_timeout: float = 5.0,
+    load_timeout: float = 15.0,
 ) -> list[Mapping[str, object]]:
     """The endpoints in the order to try them.
 
-    First the hosts that have this model in memory, among them the one that
-    answered "ready?" fastest; then the ones that are loaded but silent; last the
-    hosts that would have to load the model first.
-
-    A cold host is not probed. The request would not be lost - Ollama finishes it
-    even after our timeout - but the model serves one request at a time, so the
-    abandoned probe would sit in front of the real question: measured 2.72 s
-    instead of 0.33 s while a generation was running. The real request starts the
-    loading itself, with the budget to match.
+    1. A host that holds our model answers "ready?" - the fastest one wins, a
+       loaded but silent host comes next.
+    2. A host with a *different* model would have to swap it, so the other
+       instance is preferred over it.
+    3. When no host holds our model, the first one is told to load it and gets
+       `load_timeout` seconds to do so; measured 13 s for a 3.9 GB quantisation.
     """
-    loaded = await asyncio.gather(
-        *(_loaded(http, endpoint) for endpoint in endpoints), return_exceptions=True
+    states = await asyncio.gather(
+        *(_model_state(http, endpoint) for endpoint in endpoints), return_exceptions=True
     )
-    flags = [value if isinstance(value, bool) else None for value in loaded]
+    state = [value if isinstance(value, str) else "unknown" for value in states]
+    loaded = [endpoint for endpoint, flag in zip(endpoints, state) if flag == "loaded"]
+    unknown = [endpoint for endpoint, flag in zip(endpoints, state) if flag == "unknown"]
+    other = [endpoint for endpoint, flag in zip(endpoints, state) if flag == "other"]
+    empty = [endpoint for endpoint, flag in zip(endpoints, state) if flag == "empty"]
 
-    candidates = [
-        (index, endpoint)
-        for index, (endpoint, flag) in enumerate(zip(endpoints, flags))
-        if flag is not False
-    ]
+    probes = loaded + unknown
     answers = await asyncio.gather(
-        *(_ready(http, endpoint, ready_timeout) for _index, endpoint in candidates),
+        *(_ready(http, endpoint, ready_timeout) for endpoint in probes),
         return_exceptions=True,
-    ) if candidates else []
-
+    ) if probes else []
     ranked: list[tuple[int, float, int, Mapping[str, object]]] = []
-    for (index, endpoint), answer in zip(candidates, answers):
+    for index, (endpoint, answer) in enumerate(zip(probes, answers)):
         seconds = answer if isinstance(answer, float) else None
         tier = 0 if seconds is not None else 1
         ranked.append((tier, seconds if seconds is not None else 1e9, index, endpoint))
-
-    cold = [
-        (2, 1e9, index, endpoint)
-        for index, (endpoint, flag) in enumerate(zip(endpoints, flags))
-        if flag is False
-    ]
-    ranked.extend(cold)
     ranked.sort(key=lambda row: row[:3])
     ordered = [endpoint for *_rest, endpoint in ranked]
+
+    if not ordered and empty:
+        # Nobody has the model: let the first host load it, and wait for that.
+        host = empty[0]
+        await _ready(http, host, load_timeout)
+        ordered.append(host)
+        empty = empty[1:]
+
+    ordered.extend(other)
+    ordered.extend(empty)
     return sorted(ordered, key=_recently_failed)
 
 
@@ -480,6 +483,7 @@ async def chat(
     timeout: float = 30.0,
     slow_timeout: float = 90.0,
     ready_timeout: float = 5.0,
+    load_timeout: float = 15.0,
     client: httpx.AsyncClient | None = None,
     result_chars: int = 6000,
     history: int = 8,
@@ -514,7 +518,7 @@ async def chat(
         for _round in range(MAX_ROUNDS):
             # Re-ordered every round: an endpoint that just timed out is tried
             # last in the next one, so its budget is not spent twice.
-            ordered = await _preferred(http, endpoints, ready_timeout)
+            ordered = await _preferred(http, endpoints, ready_timeout, load_timeout)
             choice: dict[str, object] | None = None
             last_error: Exception | None = None
             # First the short budget against every endpoint: an average answer

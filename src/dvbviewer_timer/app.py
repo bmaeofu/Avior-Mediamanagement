@@ -2288,6 +2288,11 @@ def create_app(
                     if config.llm.chat is not None
                     else 5.0
                 ),
+                load_timeout=(
+                    config.llm.chat.load_timeout_seconds
+                    if config.llm.chat is not None
+                    else 15.0
+                ),
             )
         except httpx.HTTPError as exc:
             raise HTTPException(status_code=502, detail=f"chat model failed: {exc}") from exc
