@@ -436,3 +436,25 @@ def test_an_explicit_fallback_setting_wins(tmp_path) -> None:
     )
 
     assert loaded.llm.chat.fallback.reasoning == "low"
+
+
+def test_the_fallback_honours_a_think_switch_of_its_own(tmp_path) -> None:
+    import shutil
+
+    from dvbviewer_timer.config import load_config
+
+    config = tmp_path / "config.yaml"
+    shutil.copy("config.example.yaml", config)
+
+    loaded = load_config(
+        config,
+        {
+            "OLLAMA_CHAT_BASE_URL": "http://a:11434",
+            "OLLAMA_CHAT_MODEL": "qwen3:8b",
+            "OLLAMA_CHAT_FALLBACK_BASE_URL": "http://b:11434",
+            "OLLAMA_CHAT_FALLBACK_MODEL": "m",
+            "OLLAMA_CHAT_FALLBACK_THINK": "false",
+        },
+    )
+
+    assert loaded.llm.chat.fallback.reasoning == "none"

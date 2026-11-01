@@ -697,9 +697,17 @@ def load_config(path: str | Path, environ: Mapping[str, str] | None = None) -> A
         fallback["num_ctx"] = env["OLLAMA_CHAT_FALLBACK_NUM_CTX"]
     # The fallback inherits the chat's setting: an operator who switches reasoning
     # off means it for every host that answers, and a fallback that silently
-    # thinks for 12-105 s is the slowest possible surprise.
+    # thinks for 12-105 s is the slowest possible surprise. "THINK" is accepted
+    # here as well, because a stack that spells it that way should not be ignored.
+    fallback_think = (env.get("OLLAMA_CHAT_FALLBACK_THINK") or "").strip().lower()
+    if fallback_think in {"false", "0", "no", "off"}:
+        fallback_effort = "none"
+    elif fallback_think in {"true", "1", "yes", "on"}:
+        fallback_effort = ""
+    else:
+        fallback_effort = ""
     fallback_effort = (
-        env.get("OLLAMA_CHAT_FALLBACK_REASONING_EFFORT") or effort or ""
+        env.get("OLLAMA_CHAT_FALLBACK_REASONING_EFFORT") or fallback_effort or effort or ""
     ).strip().lower()
     if fallback_effort:
         fallback["reasoning"] = fallback_effort
