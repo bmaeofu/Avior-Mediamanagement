@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import time
 from datetime import datetime
 from typing import Awaitable, Callable, Mapping, Sequence
@@ -235,6 +236,64 @@ def result_view(
     return view
 
 
+# A recording path as the tools print it. Deliberately greedy: a wrong path has
+# to be caught too, so the pattern must not depend on the path being real.
+# File names carry spaces ("In aller Freundschaft (1152) - Titel.mkv"), so the
+# match must run to the first ".mkv" of the line instead of stopping at a space.
+_PATH_IN_REPLY = re.compile(r"/media/[^\n]*?\.mkv")
+
+
+def _paths_in(value: object, found: set[str]) -> None:
+    if isinstance(value, str):
+        if value.startswith("/media/") and value.lower().endswith(".mkv"):
+            found.add(value)
+        return
+    if isinstance(value, Mapping):
+        for item in value.values():
+            _paths_in(item, found)
+    elif isinstance(value, (list, tuple)):
+        for item in value:
+            _paths_in(item, found)
+
+
+def unverified_paths(
+    reply: str, results: Sequence[Mapping[str, object]]
+) -> list[str]:
+    """Paths the answer names that no tool result ever delivered.
+
+    The model cannot invent a recording and pass the check: a path is either in
+    the data the turn received or it is not. Numbers alone are too weak - the
+    same number is a library episode, a planned timer and an airing at once.
+    """
+    known: set[str] = set()
+    for result in results:
+        _paths_in(result, known)
+    if not known and "/media/" not in reply:
+        return []
+    claimed = _PATH_IN_REPLY.findall(reply)
+    return [path for path in dict.fromkeys(claimed) if path not in known]
+
+
+def with_claim_check(
+    reply: str, results: Sequence[Mapping[str, object]]
+) -> tuple[str, list[str]]:
+    """Append a machine-written warning when the answer cites unknown files.
+
+    The text is added to the answer itself, not to a side channel: it belongs to
+    the message and outlives the tab.
+    """
+    unknown = unverified_paths(reply, results)
+    if not unknown:
+        return reply, []
+    listed = "\n".join(f"  {path}" for path in unknown[:5])
+    more = "" if len(unknown) <= 5 else f"\n  … und {len(unknown) - 5} weitere"
+    note = (
+        "\n\n⚠ Geprüft vom Dienst: Diese Pfade stehen in keinem Werkzeugergebnis "
+        f"dieses Zuges - sie sind unbelegt:\n{listed}{more}"
+    )
+    return reply + note, unknown
+
+
 def tool_content(result: Mapping[str, object], limit_chars: int) -> str:
     """The tool message for the model, always valid JSON.
 
@@ -359,6 +418,10 @@ Regeln:
     `number` - niemals eine laufende Nummerierung der Liste, die wie eine
     Folgennummer aussieht, aber keine ist. `number: null` heißt: der Dateiname
     trägt keine Nummer; dann nennst du nur den Titel.
+    Jede Aufnahme, die du nennst, nennst du mit ihrem `path` aus dem Ergebnis -
+    genau so, wie er dort steht. Eine Aufnahme ohne Pfad aus dem Ergebnis nennst
+    du nicht. Der Pfad ist die Probe: der Dienst prüft deine Antwort dagegen und
+    markiert jeden Pfad, den kein Werkzeug geliefert hat.
     Für einen einzelnen Film ohne Serienbezug genügt `library_search` mit `q`.
 13b. Steht im Ergebnis `truncated_for_model: true`, ist die Liste gekürzt. Dann
     nennst du die Gesamtzahl aus dem Zählfeld (`library_count`, `total`, `count`)
@@ -691,8 +754,15 @@ async def chat(
                 raise last_error or RuntimeError("no chat endpoint answered")
             calls = choice.get("tool_calls") or []
             if not calls:
+                reply, unverified = with_claim_check(
+                    (choice.get("content") or "").strip(),
+                    [call["result_value"] for call in executed if "result_value" in call],
+                )
+                for call in executed:
+                    call.pop("result_value", None)
                 return {
-                    "reply": (choice.get("content") or "").strip(),
+                    "reply": reply,
+                    "unverified_paths": unverified,
                     "tool_calls": executed,
                     "reconcile_offer": offer,
                     "served_by": {
@@ -724,6 +794,9 @@ async def chat(
                         "name": name,
                         "arguments": arguments,
                         "ok": "error" not in result,
+                        # Kept for the claim check after the answer; removed from
+                        # the public payload.
+                        "result_value": result,
                         # The interface shows this under the answer: an answer
                         # that names 50 recordings must let the operator see them.
                         "result": json.dumps(

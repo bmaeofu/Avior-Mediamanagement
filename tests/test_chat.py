@@ -11,7 +11,7 @@ from zoneinfo import ZoneInfo
 import httpx
 import pytest
 
-from dvbviewer_timer.chat import chat, system_prompt, tool_content
+from dvbviewer_timer.chat import chat, system_prompt, tool_content, with_claim_check
 
 BERLIN = ZoneInfo("Europe/Berlin")
 
@@ -390,3 +390,90 @@ def test_a_small_tool_result_is_passed_through_unchanged() -> None:
     result = {"series": "X", "library_count": 2, "library": [{"number": 1, "episode": "A"}]}
 
     assert json.loads(tool_content(result, 6000)) == result
+
+
+def test_a_path_no_tool_delivered_is_marked_in_the_answer() -> None:
+    """The check has to work on a path the model invented, not only on real ones."""
+    result = {
+        "library": [
+            {"number": 1153, "episode": "Des Guten zu viel",
+             "path": "/media/tv/SerienHD/In aller Freundschaft/In aller Freundschaft (1153) - Des Guten zu viel.mkv"}
+        ]
+    }
+    reply = (
+        "Neueste: 1153 Des Guten zu viel "
+        "(/media/tv/SerienHD/In aller Freundschaft/In aller Freundschaft (1153) - Des Guten zu viel.mkv)\n"
+        "und 1152 (/media/tv/SerienHD/In aller Freundschaft/In aller Freundschaft (1152) - Erfunden.mkv)"
+    )
+
+    checked, unknown = with_claim_check(reply, [result])
+
+    assert unknown == ["/media/tv/SerienHD/In aller Freundschaft/In aller Freundschaft (1152) - Erfunden.mkv"]
+    assert "unbelegt" in checked
+    assert "Erfunden.mkv" in checked
+    assert checked.startswith(reply)
+
+
+def test_a_reply_without_paths_is_returned_unchanged() -> None:
+    checked, unknown = with_claim_check("Es gibt 320 Episoden.", [{"library": []}])
+
+    assert checked == "Es gibt 320 Episoden."
+    assert unknown == []
+
+
+def test_the_turn_marks_a_path_the_tool_never_returned() -> None:
+    """End to end: tool call, answer with one real and one invented path."""
+    real = "/media/tv/SerienHD/In aller Freundschaft/In aller Freundschaft (1153) - Des Guten zu viel.mkv"
+    invented = "/media/tv/SerienHD/In aller Freundschaft/In aller Freundschaft (1152) - Erfunden.mkv"
+    rounds = {"count": 0}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        rounds["count"] += 1
+        if rounds["count"] == 1:
+            return httpx.Response(
+                200,
+                json={
+                    "message": {
+                        "content": "",
+                        "tool_calls": [
+                            {
+                                "function": {
+                                    "name": "series_episodes",
+                                    "arguments": {"name": "In aller Freundschaft"},
+                                }
+                            }
+                        ],
+                    }
+                },
+            )
+        return httpx.Response(
+            200,
+            json={
+                "message": {
+                    "content": f"Neueste: {real}\nÄltere: {invented}",
+                    "tool_calls": [],
+                }
+            },
+        )
+
+    async def run_tool(name: str, arguments: dict[str, object]) -> dict[str, object]:
+        return {"library_count": 320, "library": [{"number": 1153, "episode": "Des Guten zu viel", "path": real}]}
+
+    async def run() -> dict[str, object]:
+        transport = httpx.MockTransport(handler)
+        async with httpx.AsyncClient(transport=transport) as client:
+            return await chat(
+                endpoints=[{"base_url": "http://model:11434", "model": "qwen3:8b", "api": "ollama"}],
+                messages=[{"role": "user", "content": "Neueste Episode?"}],
+                run_tool=run_tool,
+                client=client,
+                now=datetime(2026, 10, 30, 21, 15, tzinfo=BERLIN),
+            )
+
+    result = asyncio.run(run())
+
+    assert result["unverified_paths"] == [invented]
+    assert "unbelegt" in result["reply"]
+    assert result["reply"].startswith("Neueste:")
+    # The raw result stays out of the public payload.
+    assert all("result_value" not in call for call in result["tool_calls"])

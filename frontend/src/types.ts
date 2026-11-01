@@ -189,6 +189,8 @@ export interface ChatResponse {
   reconcile_offer: ChatOffer | null;
   /** The instance and model that produced this answer. */
   served_by?: ServedBy;
+  /** Paths the answer named that no tool result delivered. */
+  unverified_paths?: string[];
   /** The archived conversation this turn belongs to. */
   chat_id?: string;
   chat_title?: string;
