@@ -15,6 +15,7 @@ from dvbviewer_timer.domain import EpgEvent
 from dvbviewer_timer.library import LibraryIndex, MovieFile
 from dvbviewer_timer.procedures import (
     catalogue,
+    library_search,
     lookup,
     plan_summary,
     planned,
@@ -869,3 +870,64 @@ def test_a_correct_name_suggests_nothing() -> None:
 
     assert result["library_count"] == 1
     assert "suggestions" not in result
+
+
+def test_a_library_search_without_hits_names_what_it_meant() -> None:
+    """The operator types "Freudnschaft"; the answer must not read as empty."""
+    movies = [recording("In aller Freundschaft (1000) - Ringtausch")]
+
+    result = library_search(movies, query="In aller Freudnschaft")
+
+    assert result["total"] == 0
+    assert result["suggestions"] == ["In aller Freundschaft (1000) - Ringtausch"]
+    assert "Freundschaft" in str(result["hint"])
+
+
+def test_a_library_search_with_hits_carries_no_suggestions() -> None:
+    movies = [recording("In aller Freundschaft (1000) - Ringtausch")]
+
+    result = library_search(movies, query="Freundschaft")
+
+    assert result["total"] == 1
+    assert "suggestions" not in result
+
+
+def test_lookup_on_a_typo_suggests_the_epg_title() -> None:
+    start = datetime(2026, 11, 3, 20, 15)
+    decisions = [decision("In aller Freundschaft (1154)", "", start)]
+
+    result = lookup(
+        "In aller Freudnschaft",
+        decisions=decisions,
+        timer_rows=[],
+        library=[],
+        today=date(2026, 11, 1),
+    )
+
+    assert result["matches"] == []
+    assert result["suggestions"] == ["In aller Freundschaft (1154)"]
+
+
+def test_a_planned_window_without_hits_suggests_a_timer() -> None:
+    start = datetime(2026, 11, 3, 20, 58)
+    timers = [timer("In aller Freundschaft (1154)", "", start)]
+
+    result = planned(
+        timers,
+        start_from=date(2026, 11, 1),
+        start_to=date(2026, 11, 30),
+        query="in aller freundchaft",
+    )
+
+    assert result["count"] == 0
+    assert result["suggestions"] == ["In aller Freundschaft (1154)"]
+
+
+def test_including_an_unknown_title_suggests_the_broadcast() -> None:
+    start = datetime(2026, 11, 3, 20, 15)
+    decisions = [decision("Terra X - Rätsel der Welt", "", start)]
+
+    result = resolve_include(decisions, "Terra X - Raetsel der Welt", today=date(2026, 11, 1))
+
+    assert result["matches"] == 0
+    assert result["suggestions"] == ["Terra X - Rätsel der Welt"]

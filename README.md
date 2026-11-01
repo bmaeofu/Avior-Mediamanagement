@@ -383,6 +383,27 @@ The read side - `status`, `channels`, `decisions`, `timers`, `library`, `lookup`
 `GET` only and mutates nothing, which is why a chat client may call it without
 confirmation.
 
+## A query that finds nothing says what it probably meant
+
+Every search compares exactly, so a misspelt name used to come back as a clean
+zero — and a zero reads as "the data is not there". Each of these tools now
+returns `suggestions` plus a `hint` when nothing matched, ranked on the same keys
+the search itself uses, so a suggestion always works when tried:
+
+| Tool | Source of the suggestions |
+|---|---|
+| `library_search` | the recordings in the index |
+| `lookup` | EPG titles, timers and recordings together |
+| `planned_recordings` | the open timers |
+| `series_episodes` | the series names in library, EPG and timers |
+| `include_broadcast` | the titles in the EPG snapshot |
+
+```
+"in aller freundchaft"  -> 0 hits, suggestions: ["In aller Freundschaft"]
+```
+
+An empty `suggestions` list is the honest answer: the broadcast really is absent.
+
 ## The Series tab
 
 One question the chat used to answer by collecting rows: *what do I have of this

@@ -724,7 +724,7 @@ def lookup(
     order = {"planned": 0, "airing_not_planned": 1, "have_it": 2, "not_found": 3}
     matches.sort(key=lambda item: (order[str(item["verdict"])], str(item["title"]).casefold()))
     bounded = max(1, min(limit, 100))
-    return {
+    result: dict[str, object] = {
         "query": query,
         "matches": matches[:bounded],
         "truncated": len(matches) > bounded,
@@ -745,6 +745,12 @@ def lookup(
             else {}
         ),
     }
+    if not matches and not hidden_by_filter:
+        titles = [str(entry.get("event").title) for entry in decisions if isinstance(entry.get("event"), EpgEvent)]
+        titles.extend(str(timer.get("title") or "") for timer in timer_rows)
+        titles.extend(movie.path.stem for movie in library)
+        with_suggestions(result, query, titles, "EPG, Timern und Library")
+    return result
 
 
 def genre_from_path(path: Path) -> str:
@@ -948,32 +954,92 @@ def series_episodes(
     return result
 
 
+def nearest_labelled(
+    wanted_key: str, labelled: Mapping[str, str], limit: int = 5
+) -> list[str]:
+    """Display names whose key is close to a key that matched nothing.
+
+    Every search in this module used to answer a misspelt query with a clean
+    zero, and a zero reads like "the data is not there". Similarity is computed
+    on the very keys the search uses, so a suggestion is always a name that
+    works when tried. A dropped letter survives as a substring as well
+    ("freundschaft" is inside "freundschaft" only after the fix, so both rules
+    are needed).
+    """
+    if not wanted_key or not labelled:
+        return []
+    close = list(difflib.get_close_matches(wanted_key, list(labelled), n=limit, cutoff=0.75))
+    for key in labelled:
+        if key in close:
+            continue
+        if wanted_key in key or key in wanted_key:
+            close.append(key)
+    ranked = sorted(
+        close, key=lambda key: -difflib.SequenceMatcher(None, wanted_key, key).ratio()
+    )
+    # The full title and its head are two keys for one name; report it once.
+    names: list[str] = []
+    for key in ranked:
+        name = labelled[key]
+        if name not in names:
+            names.append(name)
+    return names[:limit]
+
+
+def near_titles(wanted: str, candidates: Iterable[str], limit: int = 5) -> list[str]:
+    """Titles from any source that come closest to a query that found nothing.
+
+    A recording is stored as "Serie (1000) - Folge", so the whole file name is a
+    bad comparison target for a query that names only the series. Both the full
+    title and its head take part, and both point at the same display name.
+    """
+    labelled: dict[str, str] = {}
+    for title in candidates:
+        text = str(title or "").strip()
+        if not text:
+            continue
+        for variant in (text, re.sub(r"\s*\([^)]*\)\s*$", "", text.partition(" - ")[0])):
+            key = normalize_title(variant)
+            if key and key not in labelled:
+                labelled[key] = text
+    return nearest_labelled(normalize_title(wanted), labelled, limit)
+
+
+def with_suggestions(
+    result: dict[str, object], wanted: str, candidates: Iterable[str], what: str
+) -> dict[str, object]:
+    """Attach near misses to an empty result, so "nothing found" cannot be read
+    as "nothing there"."""
+    suggestions = near_titles(wanted, candidates)
+    result["suggestions"] = suggestions
+    result["hint"] = (
+        f"Kein Treffer für {wanted!r} in {what}. "
+        + (
+            "Gemeint ist vermutlich: " + ", ".join(suggestions) + "."
+            if suggestions
+            else "Auch kein ähnlicher Name vorhanden - die Daten fehlen wirklich."
+        )
+    )
+    return result
+
+
 def near_series(
     wanted: str, heads: Iterable[str], patterns: Sequence[object], limit: int = 5
 ) -> list[str]:
     """Series names close to a key that matched nothing.
 
-    A misspelt name ("freundchaft") produced a clean zero, which reads like an
-    empty library. Similarity is measured on the same keys the lookup uses, so a
-    suggestion is never a name this function would not find again.
+    The suggestion is what the operator would type, so the episode marker goes -
+    even when no episode pattern is configured, a trailing "(1154)" is a number
+    and not part of a name.
     """
     labels: dict[str, str] = {}
     for head in heads:
-        key = series_key(head, patterns)
+        label = re.sub(r"\s*\(\s*\d{1,6}\s*\)\s*$", "", series_label(head, patterns)).strip()
+        label = label or head
+        key = normalize_title(label)
         if key and key not in labels:
-            labels[key] = series_label(head, patterns)
-    if not wanted or not labels:
-        return []
-    close = list(difflib.get_close_matches(wanted, list(labels), n=limit, cutoff=0.75))
-    # A dropped letter also survives as a substring - "freundschaft" contains
-    # "freundschaft", "in aller freundschaft" contains the truncated form.
-    for key in labels:
-        if key in close:
-            continue
-        if wanted in key or key in wanted:
-            close.append(key)
-    ordered_keys = sorted(close, key=lambda key: -difflib.SequenceMatcher(None, wanted, key).ratio())
-    return [labels[key] for key in ordered_keys[:limit]]
+            labels[key] = label
+    return nearest_labelled(wanted, labels, limit)
 
 
 def resolve_include(
@@ -1017,7 +1083,18 @@ def resolve_include(
         found.append(event)
 
     if not found:
-        return {"matches": 0, "event": None, "reason": "keine Sendung mit diesem Titel im EPG-Snapshot"}
+        result: dict[str, object] = {
+            "matches": 0,
+            "event": None,
+            "reason": "keine Sendung mit diesem Titel im EPG-Snapshot",
+        }
+        titles = [
+            str(entry["event"].title)
+            for entry in decisions
+            if isinstance(entry.get("event"), EpgEvent)
+        ]
+        with_suggestions(result, title, titles, "dem EPG-Snapshot")
+        return result
     found.sort(key=lambda event: event.start)
     event = found[0]
     return {
@@ -1082,6 +1159,9 @@ def library_search(
     one-line description, and the model reported the capped page as the answer:
     asked how many crime titles the library holds, it said "50" - the page size.
     """
+    # The suggestions re-read the collection, so a generator argument would be
+    # empty by then.
+    movies = list(movies)
     needle = query.strip().casefold()
     heads = _series_heads(movies) if kind else None
     ignored_query = ""
@@ -1137,6 +1217,10 @@ def library_search(
             "known. A genre count cannot be answered from the library - say so, "
             "and do not count titles that happen to contain the genre word."
         )
+    elif query.strip() and not found:
+        with_suggestions(
+            result, query, (movie.path.stem for movie in movies), "der Library"
+        )
     return result
 
 
@@ -1176,7 +1260,9 @@ def planned(
     # and the answer claimed there were no timers.
     title_needle = query.strip().casefold()
     genre_candidates: list[dict[str, object]] = []
+    timer_titles: list[str] = []
     for timer in timer_rows:
+        timer_titles.append(str(timer.get("title") or ""))
         if timer.get("recording"):
             continue
         start = _as_date(timer.get("start"))
@@ -1209,7 +1295,7 @@ def planned(
         )
         genre_candidates.append(entry)
         rows.append(entry[0])
-    return _planned_result(
+    result = _planned_result(
         rows,
         genre_candidates,
         kind,
@@ -1220,6 +1306,11 @@ def planned(
         limit,
         genres_by_series,
     )
+    # A title filter that matched no timer is a typo far more often than an
+    # empty timer list: the operator reads "keine Timer" as "nichts geplant".
+    if title_needle and not rows:
+        with_suggestions(result, query, timer_titles, "den Timern")
+    return result
 
 
 def _render_plan(
