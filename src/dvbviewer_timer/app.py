@@ -73,6 +73,7 @@ from .epg_store import EpgStore
 from .library import (
     LibraryIndex,
     MovieFile,
+    log_facts_for,
     library_from_payload,
     library_payload,
     log_facts,
@@ -1584,6 +1585,33 @@ class TimerApplication:
             owners_by_signature,
         )
 
+    def with_quality(self, result: dict[str, object]) -> dict[str, object]:
+        """Fill the resolution of every library row from its recording log.
+
+        The index is deliberately name-only: reading 66,000 sidecars on the share
+        would dominate the scan. A series view asks about at most a few hundred
+        files, and the log read is cached per file version, so the facts cost one
+        read per recording - not one per tab reload.
+        """
+        rows = result.get("library")
+        if not isinstance(rows, list):
+            return result
+        quality = self.config.media.log_quality
+        for row in rows:
+            if not isinstance(row, dict) or row.get("resolution"):
+                continue
+            path_value = row.get("path")
+            if not isinstance(path_value, str) or not path_value:
+                continue
+            facts = log_facts_for(
+                Path(path_value),
+                resolution_pattern=quality.resolution_pattern,
+                audio_window_seconds=quality.audio_start_window_seconds,
+            )
+            if facts is not None and facts.width and facts.height:
+                row["resolution"] = f"{facts.width}x{facts.height}"
+        return result
+
     def with_play_links(self, result: dict[str, object]) -> dict[str, object]:
         """Add a `play` link to every row that names a recording.
 
@@ -2133,7 +2161,7 @@ def create_app(
             limit=limit,
         )
         result["freshness"] = service.freshness()
-        return service.with_play_links(result)
+        return service.with_quality(service.with_play_links(result))
 
     async def run_chat_tool(name: str, arguments: dict[str, object]) -> dict[str, object]:
         """Run one procedure for the chat, with the service's own data."""

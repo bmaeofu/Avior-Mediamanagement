@@ -203,7 +203,24 @@ def log_facts(
     quality decision. The modification time is part of the cache key so a
     rewritten log is read again.
     """
-    log_path = movie.path.with_suffix(".log")
+    return log_facts_for(
+        movie.path,
+        resolution_pattern=resolution_pattern,
+        audio_window_seconds=audio_window_seconds,
+        include_terms=include_terms,
+    )
+
+
+def log_facts_for(
+    recording: Path,
+    *,
+    resolution_pattern: str,
+    audio_window_seconds: int,
+    include_terms: Sequence[str] = (),
+) -> LogFacts | None:
+    """The same read for a path that never became a MovieFile - a row of the
+    library index, which is name-only and carries no quality facts."""
+    log_path = recording.with_suffix(".log")
     try:
         modified = log_path.stat().st_mtime
     except OSError:

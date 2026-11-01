@@ -2549,3 +2549,40 @@ def test_a_channel_entry_overrides_the_timer_defaults() -> None:
     assert options["radio"].recording_format == 0, "radio records audio only"
     assert options["radio"].after_process is None, "no transcoder for radio"
     assert "plain" not in options, "an entry without overrides keeps the global options"
+
+
+def test_the_series_endpoint_reads_the_resolution_from_the_log(tmp_path) -> None:
+    """The index is name-only; the log beside a recording carries 1920x1080."""
+    import asyncio
+
+    from dvbviewer_timer.library import log_facts_for
+
+    recording = tmp_path / "In aller Freundschaft (1000) - Ringtausch.mkv"
+    recording.write_bytes(b"")
+    recording.with_suffix(".log").write_text(
+        "Timer Name: In aller Freundschaft (1000) - Ringtausch\n"
+        "20:15:38 / 00:00:01 (~ 2,51 MB) PID 6110: H.264 Video, 16:9, 1920x1080, 50 fps\n"
+        "Total Size: 9188,7 MB (9635092684 Bytes)\n",
+        encoding="utf-8",
+    )
+
+    facts = log_facts_for(
+        recording, resolution_pattern=r"\b(\d{3,4}x\d{3,4})\b", audio_window_seconds=25
+    )
+
+    assert facts is not None
+    assert (facts.width, facts.height) == (1920, 1080)
+
+
+def test_a_recording_without_a_log_states_no_resolution(tmp_path) -> None:
+    from dvbviewer_timer.library import log_facts_for
+
+    recording = tmp_path / "Ohne Log.mkv"
+    recording.write_bytes(b"")
+
+    assert (
+        log_facts_for(
+            recording, resolution_pattern=r"\b(\d{3,4}x\d{3,4})\b", audio_window_seconds=25
+        )
+        is None
+    )
