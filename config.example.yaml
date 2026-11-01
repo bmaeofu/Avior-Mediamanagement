@@ -324,7 +324,17 @@ llm:
     base_url: "http://192.168.178.65:11434"
     model: "qwen3:8b"
     api: ollama
-    num_ctx: 8192
+    # Measured on the live hosts (Ollama /api/ps, size_vram of the loaded model):
+    #   qwen3:8b, 5.6 GB weights   4096 -> 5.30 GB 100 % VRAM
+    #                              8192 -> 5.63 GB 100 %
+    #                             16384 -> 6.28 GB 100 %
+    #                             32768 -> 8.15 GB, only 6.37 GB in VRAM (78 %)
+    #   qwen3:8b-iq3_m, 3.9 GB     4096 -> 4.06 GB 100 %
+    #                              8192 -> 4.38 GB 100 %
+    #                             16384 -> 5.37 GB, only 4.67 GB in VRAM (87 %)
+    # The cache grows by roughly 80 KB per token, so a context above the ceiling
+    # is offloaded to system RAM and the answer slows down by a factor of ten.
+    num_ctx: 16384
     # A reasoning model thinks 12-105 s before it answers; a tool call gains
     # nothing from it. none is 3-30x faster with the same result.
     reasoning: none
@@ -350,9 +360,14 @@ llm:
       base_url: "http://fallback-host:11434"
       model: "qwen3:8b-iq3_m"
       api: ollama
+      # The smaller host runs out of VRAM above 8192 - see the table above.
       num_ctx: 8192
       reasoning: none
   # Characters of one tool result the chat may send.
+  # A tool result is cut here before it reaches the model. German needs about
+  # 3.5 characters per token, so 6000 characters are ~1700 tokens - safe for the
+  # 8192 context of the fallback. The primary at 16384 could take twice as much;
+  # one value has to serve the smallest host.
   result_chars: 6000
   # How many messages of a continued conversation travel with the next turn. The
   # client sends the whole thread; the bound exists because the context window is

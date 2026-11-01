@@ -2141,6 +2141,38 @@ def create_app(
                 "freshness": service.freshness(),
                 "note": "Nothing was started. The interface shows a button for the operator.",
             }
+        if name == "include_broadcast":
+            resolved = procedures_module.resolve_include(
+                service.last_decisions,
+                str(arguments.get("title") or ""),
+                start=(str(arguments["start"]) if arguments.get("start") else None),
+                channel=(str(arguments["channel"]) if arguments.get("channel") else None),
+                today=today,
+            )
+            event = resolved.get("event")
+            if not isinstance(event, EpgEvent):
+                return {
+                    "included": False,
+                    "matches": resolved.get("matches", 0),
+                    "note": resolved.get("reason") or "keine passende Sendung gefunden",
+                }
+            patterns = service.config.series.episode_patterns
+            key, label = include_key(
+                event.title, canonical_movie_key(event), patterns
+            )
+            service.registry.add_movie_include(key, label)
+            return {
+                "included": True,
+                "label": label,
+                "key": key,
+                "matches": resolved.get("matches", 1),
+                "start": resolved.get("start"),
+                "channel": resolved.get("channel"),
+                "note": (
+                    "Der Include ist gespeichert; der nächste Zyklus legt den Timer an. "
+                    "Ein sofortiger Lauf geht nur über den Knopf im Betrieb."
+                ),
+            }
         if name == "plan_summary":
             result = procedures_module.plan_summary(service.last_decisions)
             result["freshness"] = service.freshness()

@@ -13,7 +13,13 @@ import pytest
 
 from dvbviewer_timer.domain import EpgEvent
 from dvbviewer_timer.library import LibraryIndex, MovieFile
-from dvbviewer_timer.procedures import catalogue, lookup, plan_summary, planned
+from dvbviewer_timer.procedures import (
+    catalogue,
+    lookup,
+    plan_summary,
+    planned,
+    resolve_include,
+)
 
 from tests.test_app import FakeAviorDb, FakeDvbms, empty_library, write_config
 
@@ -205,6 +211,7 @@ def test_the_catalogue_documents_parameters_and_results() -> None:
         "library_search",
         "planned_recordings",
         "plan_summary",
+        "include_broadcast",
         "service_status",
         "reconcile",
     }
@@ -253,7 +260,7 @@ def test_the_api_serves_the_catalogue_and_the_library(tmp_path: Path) -> None:
     procedures_response, library_response, lookup_response, planned_response = asyncio.run(run())
 
     assert procedures_response.status_code == 200
-    assert len(procedures_response.json()["procedures"]) == 6
+    assert len(procedures_response.json()["procedures"]) == 7
     assert library_response.status_code == 200
     assert library_response.json()["total"] == 1
     assert library_response.json()["returned"] == 1
@@ -716,3 +723,37 @@ def test_the_llm_context_defines_every_tool_it_ships_with(tmp_path: Path) -> Non
     assert "/media/transcoded/HD720" in body
     for procedure in catalogue():
         assert f"`{procedure['name']}`" in body, procedure["name"]
+
+
+def test_a_title_is_resolved_to_its_airing() -> None:
+    decisions = [
+        {"event": event("Rebecca", "Spielfilm USA 1940", datetime(2026, 11, 1, 20, 15)),
+         "action": "include", "movie_key": "rebecca"},
+        {"event": event("Rebecca", "Spielfilm USA 1940", datetime(2026, 11, 5, 22, 0)),
+         "action": "include", "movie_key": "rebecca"},
+    ]
+
+    resolved = resolve_include(decisions, "Rebecca")
+
+    assert resolved["matches"] == 2
+    assert resolved["event"].start == datetime(2026, 11, 1, 20, 15), "die früheste zählt"
+
+
+def test_the_day_narrows_the_choice() -> None:
+    decisions = [
+        {"event": event("Rebecca", "", datetime(2026, 11, 1, 20, 15)), "action": "include"},
+        {"event": event("Rebecca", "", datetime(2026, 11, 5, 22, 0)), "action": "include"},
+    ]
+
+    resolved = resolve_include(decisions, "Rebecca", start="2026-11-05")
+
+    assert resolved["matches"] == 1
+    assert resolved["event"].start.day == 5
+
+
+def test_an_unknown_title_resolves_to_nothing() -> None:
+    resolved = resolve_include([], "Gibt es nicht")
+
+    assert resolved["matches"] == 0
+    assert resolved["event"] is None
+    assert "keine Sendung" in str(resolved["reason"])

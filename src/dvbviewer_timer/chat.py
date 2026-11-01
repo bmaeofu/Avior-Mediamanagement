@@ -147,6 +147,7 @@ READ_PROCEDURES = (
     "planned_recordings",
     "plan_summary",
     "service_status",
+    "include_broadcast",
 )
 
 WEEKDAYS = ("Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag")
@@ -284,7 +285,13 @@ Regeln:
     Werkzeugergebnis selbst ist in der nächsten Runde nicht mehr vorhanden, dein
     eigener Text schon. Eine Frage nach **neuen** Daten ("welche davon …") braucht
     einen neuen Werkzeugaufruf.
-12. `planned_recordings` liefert den fertigen Antworttext in `rendered`. Fragen,
+12. "Wird <Sendung> aufgenommen?" ist die Frage nach einem Timer: beantworte sie
+    mit `lookup` aus `timer.planned` (`true` = geplant, `false` = nicht geplant),
+    nie aus dem Titel allein. Sagt der Operator danach "bitte dann aufnehmen" oder
+    "plane die Aufnahme", rufst du `include_broadcast` mit genau diesem Titel sowie
+    Starttag und Sender aus der Antwort auf. Ohne ausdrückliche Aufforderung rufst
+    du es nie auf, und ohne Fund im EPG-Snapshot wird nichts eingetragen.
+13. `planned_recordings` liefert den fertigen Antworttext in `rendered`. Fragen,
     welche Aufnahmen neu sind und welche trotz vorhandener Kopie erneut
     aufgenommen werden, beantwortest du, indem du `rendered` unverändert ausgibst.
     Baue die Listen nicht selbst aus den Zeilen - genau dabei sind sie vertauscht

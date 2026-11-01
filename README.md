@@ -82,6 +82,13 @@ back, because swapping costs more than asking the other instance; when no host
 holds it, the first one is told to load it and gets `llm.chat.load_timeout_seconds`
 (default 15; a 3.9 GB quantisation took 13 s).
 
+Context fits by measurement, not by hope: with `qwen3:8b` (5.6 GB) the GPU holds
+16384 tokens at 100 % VRAM and drops to 78 % at 32768; the smaller `qwen3:8b-iq3_m`
+(3.9 GB) holds 8192 at 100 % and only 87 % at 16384. The cache grows by about
+80 KB per token. Above the ceiling Ollama moves part of the model to system RAM
+and answers several times slower, which is why the two endpoints carry different
+`num_ctx` in `config.example.yaml`.
+
 `llm.chat.ready_timeout_seconds` (default 5) bounds the readiness question
 ("ready?") that is asked of every host before a turn; the fastest answer wins and
 the result is reused for 30 s. `llm.chat.timeout_seconds` (default 30) is the budget for the first attempt

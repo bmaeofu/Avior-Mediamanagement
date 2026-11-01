@@ -154,6 +154,48 @@ PROCEDURES: list[dict[str, object]] = [
         },
     },
     {
+        "name": "include_broadcast",
+        "path": "/api/includes",
+        "method": "POST",
+        "summary": "Record one broadcast the operator asked for.",
+        "description": (
+            "Use only after the operator explicitly asks to record something - "
+            "'bitte aufnehmen', 'dann plane die Aufnahme'. It stores an include for "
+            "the work, and the next cycle creates the timer; nothing is recorded "
+            "immediately. Pass the exact title, and start (YYYY-MM-DD) and channel "
+            "when the answer named them. If the title is not found or ambiguous, "
+            "say so and include nothing."
+        ),
+        "parameters": [
+            {
+                "name": "title",
+                "type": "string",
+                "required": True,
+                "description": "The title exactly as it appeared in the tool result.",
+            },
+            {
+                "name": "start",
+                "type": "string",
+                "required": False,
+                "format": "YYYY-MM-DD",
+                "description": "The day of the airing, to pick between several.",
+            },
+            {
+                "name": "channel",
+                "type": "string",
+                "required": False,
+                "description": "Channel name or part of it, to pick between several.",
+            },
+        ],
+        "returns": {
+            "included": "true when the include was stored",
+            "label": "the work that will be recorded",
+            "key": "its identity in the include list",
+            "matches": "how many airings matched the title",
+            "note": "what happens next",
+        },
+    },
+    {
         "name": "service_status",
         "path": "/api/status",
         "summary": "When the last cycle ran, when the EPG and the library were read.",
@@ -732,6 +774,58 @@ def _matches_genre(movie: MovieFile, kind: str | None, heads: Mapping[str, int] 
     if needle and needle in (movie.info_line or "").casefold():
         return True
     return movie_genre(movie, heads) == needle
+
+
+def resolve_include(
+    decisions: Iterable[Mapping[str, object]],
+    title: str,
+    *,
+    start: str | None = None,
+    channel: str | None = None,
+    today: date | None = None,
+) -> dict[str, object]:
+    """The airing the operator means when they ask to record a title.
+
+    The chat may only include what it can find in the snapshot: the title has to
+    match exactly (normalised), optionally narrowed by day and channel. Anything
+    ambiguous is reported instead of guessed.
+    """
+    needle = normalize_title(title)
+    if not needle:
+        return {"matches": 0, "event": None, "reason": "kein Titel angegeben"}
+    day = None
+    if start:
+        try:
+            day = date.fromisoformat(start.strip()[:10])
+        except ValueError:
+            day = None
+    room = (channel or "").strip().casefold()
+
+    found: list[EpgEvent] = []
+    for entry in decisions:
+        event = entry.get("event")
+        if not isinstance(event, EpgEvent):
+            continue
+        if normalize_title(event.title) != needle:
+            continue
+        if day is not None and event.start.date() != day:
+            continue
+        if room and room not in (event.channel_name or "").casefold():
+            continue
+        if today is not None and event.start.date() < today:
+            continue
+        found.append(event)
+
+    if not found:
+        return {"matches": 0, "event": None, "reason": "keine Sendung mit diesem Titel im EPG-Snapshot"}
+    found.sort(key=lambda event: event.start)
+    event = found[0]
+    return {
+        "matches": len(found),
+        "event": event,
+        "channel": event.channel_name or event.channel_id,
+        "start": event.start.isoformat(),
+    }
 
 
 def plan_summary(decisions: Iterable[Mapping[str, object]]) -> dict[str, object]:
