@@ -1382,12 +1382,27 @@ def library_suggest(
     if not needle:
         return {"query": query, "series": [], "titles": []}
 
+    # A file can carry the marker twice ("Serie (923) (923) - Folge") and the old
+    # form uses a season/episode pair ("Serie (S11_E14) - Folge"). Both are markers,
+    # not part of the name, so the stripping repeats until nothing is left.
+    marker = re.compile(
+        r"\s*\(\s*(?:[Ss]\d{1,2}[\s_/]?[Ee]\d{1,2}|\d{1,6})\s*\)\s*$"
+    )
+
+    def series_part(title: str) -> str:
+        head = title.partition(" - ")[0].strip()
+        previous = None
+        while previous != head:
+            previous = head
+            head = marker.sub("", head).strip()
+        return head
+
     series: dict[str, str] = {}
     starts: list[str] = []
     contains: list[str] = []
     for movie in movies:
         name = movie.path.stem
-        head = re.sub(r"\s*\(\s*\d{1,6}\s*\)\s*$", "", name.partition(" - ")[0]).strip()
+        head = series_part(name)
         if head and head != name and needle in head.casefold():
             series.setdefault(head.casefold(), head)
         if needle not in name.casefold():

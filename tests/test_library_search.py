@@ -186,3 +186,20 @@ def test_the_title_field_offers_completions_from_the_index() -> None:
     assert titles == []
     assert library_suggest(LIBRARY, "tote", limit=5)["titles"] == ["Stralsund - Tote Träume"]
     assert library_suggest(LIBRARY, "", limit=5)["titles"] == []
+
+
+def test_the_series_suggestion_ignores_every_episode_marker() -> None:
+    """A file carrying the marker twice, and the season/episode form."""
+    from dvbviewer_timer.procedures import library_suggest
+
+    names = [
+        "In aller Freundschaft (923) (923) - Wennschon - Dennschon",
+        "In aller Freundschaft (S11_E14) - Kopfüber ins neue Leben",
+        "In aller Freundschaft (1153) - Des Guten zu viel",
+    ]
+    movies = [movie(name, "") for name in names]
+
+    result = library_suggest(movies, "in aller", limit=5)
+
+    assert result["series"] == ["In aller Freundschaft"]
+    assert len(result["titles"]) == 3
