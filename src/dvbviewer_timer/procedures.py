@@ -953,7 +953,10 @@ def _render_plan(
             "",
             "Schon vorhanden, wird trotzdem aufgenommen:",
             *[
-                f"{line(row)} — {row.get('reason') or 'ohne Angabe'}"
+                # The path belongs here: asked to name the file, the model started
+                # a library search of its own and listed 500 unrelated recordings.
+                f"{line(row)} — {row.get('existing') or 'Pfad unbekannt'}"
+                f" ({(row.get('reason') or 'ohne Angabe')})"
                 for row in existing_rows[:40]
             ],
         ]

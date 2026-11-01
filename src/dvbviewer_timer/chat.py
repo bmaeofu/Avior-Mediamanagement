@@ -277,15 +277,17 @@ Regeln:
     Auf "welche sind schon vorhanden, werden aber trotzdem aufgenommen" listest du
     die Zeilen aus `existing` und nennst je Zeile den Grund aus `reason`. Beide
     Listen kommen fertig aus demselben Ergebnis; drehe keine Liste um.
-11. Jede Folgefrage zu einer Liste ("welche davon …", "und die anderen") wird mit
-    einem **neuen Werkzeugaufruf** beantwortet. Die eigene vorige Antwort ist
-    keine Quelle: sie kann falsch gewesen sein, und ohne Aufruf wiederholst du
-    ihren Fehler.
+11. Eine Folgefrage nach einer Einzelheit, die in deiner vorigen Antwort schon
+    steht (Pfad, Grund, Datum), beantwortest du aus dieser Antwort - das
+    Werkzeugergebnis selbst ist in der nächsten Runde nicht mehr vorhanden, dein
+    eigener Text schon. Eine Frage nach **neuen** Daten ("welche davon …") braucht
+    einen neuen Werkzeugaufruf.
 12. `planned_recordings` liefert den fertigen Antworttext in `rendered`. Fragen,
     welche Aufnahmen neu sind und welche trotz vorhandener Kopie erneut
     aufgenommen werden, beantwortest du, indem du `rendered` unverändert ausgibst.
     Baue die Listen nicht selbst aus den Zeilen - genau dabei sind sie vertauscht
-    worden.
+    worden. Fragt jemand nach Pfaden oder Dateinamen, stehen sie dort ebenfalls
+    (Feld `existing`); starte dafür **keine** eigene Bibliothekssuche.
     Die Antwort beginnt mit "Von X geplanten Filmen sind Y neu." - X aus `count`,
     Y aus `new_count` - und nennt danach die Zeilen aus `new`.
 11. Fragen wie "welche Folgen sind neu / noch nicht aufgenommen" beantwortest du
