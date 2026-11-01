@@ -1652,16 +1652,11 @@ class TimerApplication:
                     and not row.get("duration_minutes")
                 ):
                     row["duration_minutes"] = round(facts.duration_seconds / 60)
-                # A library holds finished recordings, so "the recording is still
-                # running" cannot be the reading of a log without its trailer: the
-                # log is what is incomplete.
-                row["log_status"] = (
-                    "current"
-                    if facts.current_format and facts.complete
-                    else "truncated"
-                    if facts.current_format
-                    else "outdated"
-                )
+                # Two states, because that is what a library can hold: a log in
+                # the current named-field format, or an old one. Whether the
+                # trailer is there says nothing about the recording - avior-go's
+                # encoding notes follow it in every complete log.
+                row["log_status"] = "current" if facts.current_format else "outdated"
         return result
 
     def with_play_links(self, result: dict[str, object]) -> dict[str, object]:

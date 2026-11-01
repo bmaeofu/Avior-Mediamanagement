@@ -2669,12 +2669,23 @@ def test_a_library_row_reads_its_facts_from_the_log(tmp_path) -> None:
             video.with_suffix(".log").write_text(log, encoding="utf-8")
         return video
 
+    header = (
+        "Device: Tvheadend:9983 20d48b009f 5\n"
+        "EventID: 12700, PDC: 0x2CD0F\n"
+        "Timer Name: X\n"
+        "Timer Start: 05/09/2024 20:13:00\n"
+        "Timer Duration: 01:34:00\n"
+    )
     complete = make(
         "complete",
-        "Timer Name: X\n"
-        "20:15:38 / 00:00:01 (~ 2 MB) PID 6110: H.264 Video, 16:9, 1920x1080, 50 fps\n"
-        "21:44:10 / 01:28:33 (~ 9186 MB) Stop\nTotal Size: 9188,7 MB (9635092684 Bytes)\n",
+        header
+        + "20:15:38 / 00:00:01 (~ 2 MB) PID 6110: H.264 Video, 16:9, 1920x1080, 50 fps\n"
+        "21:44:10 / 01:28:33 (~ 9186 MB) Stop\n"
+        "Total Size: 9188,7 MB (9635092684 Bytes)\n"
+        "avior-go info\nOriginalPath: /recording_pool/recording/X.ts\n",
     )
+    # The header without its marker fields: an old format, as far as this read is
+    # concerned.
     truncated = make("truncated", "Timer Name: X\n20:15:38 / 00:00:01 (~ 2 MB) PID 6110: H.264 Video, 16:9, 1280x720, 50 fps\n")
     outdated = make("outdated", "ein alter Text ohne Timer Name\n")
     missing = make("missing", None)
@@ -2695,7 +2706,7 @@ def test_a_library_row_reads_its_facts_from_the_log(tmp_path) -> None:
 
     assert asyncio.run(run()) == [
         ("1920x1080", 89, "current"),
-        ("1280x720", None, "truncated"),
+        ("1280x720", None, "outdated"),
         (None, None, "outdated"),
         (None, None, "missing"),
     ]

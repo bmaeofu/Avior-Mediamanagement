@@ -13,12 +13,22 @@ _TOTAL_SIZE_RE = re.compile(r"^\s*Total Size:.*?\(([\d,]+) Bytes\)\s*$", re.MULT
 _VIDEO_RE = re.compile(r"^.*\bPID\s+\d+:.*\bVideo\b.*$", re.MULTILINE)
 _AUDIO_RE = re.compile(r"^.*\bPID\s+\d+:.*\bAudio\b.*$", re.MULTILINE)
 
-# The current recording format is identified by this header line. It is written
-# by DVBMS for both the avior-go and the Tvheadend backend, so one marker covers
-# every log this project has to read.
+# The current recording format is identified by its header: named fields, each
+# introduced by a word and a colon. One line is not enough - "Timer Name:" alone
+# also appears in logs this project must not read - so the whole header counts.
+# DVBMS writes it for both the avior-go and the Tvheadend backend.
+LOG_FORMAT_MARKERS = (
+    "Device:",
+    "EventID:",
+    "Timer Name:",
+    "Timer Start:",
+    "Timer Duration:",
+)
+# Kept for the callers that only look for the name line.
 LOG_FORMAT_MARKER = "Timer Name:"
-# A log without this trailer was written while the recording was still running,
-# or the process died; either way its contents are not final.
+# The trailer of a finished recording. Everything after it belongs to avior-go's
+# encoding run, which is why it cannot mark the end of the file - only the end of
+# the recording section.
 LOG_COMPLETE_MARKER = "Total Size:"
 # Counted the way avior-dedup does: every "Errors: <n>" anywhere in the log.
 _ERRORS_ANY_RE = re.compile(r"Errors:\s*(\d+)")
@@ -26,7 +36,8 @@ _ELAPSED_RE = re.compile(r"/\s*(\d+):(\d+):(\d+)")
 
 
 def is_current_log_format(text: str) -> bool:
-    return LOG_FORMAT_MARKER in text
+    """True when the log carries the full named header of the current format."""
+    return all(marker in text for marker in LOG_FORMAT_MARKERS)
 
 
 def is_complete_log(text: str) -> bool:

@@ -429,10 +429,12 @@ resolution, recorded length and the state of the log.
 
 | Log state | Meaning |
 |---|---|
-| `current` | current format, log ends with `Total Size` |
-| `truncated` | current format, no trailer — the log is incomplete, not the recording |
-| `outdated` | an old log format |
+| `current` | the log carries the named header (`Device:`, `EventID:`, `Timer Name:`, `Timer Start:`, `Timer Duration:`) |
+| `outdated` | an older format without that header |
 | `missing` | no `.log` beside the recording |
+
+`Total Size:` is not the end of the file: avior-go appends its encoding notes
+after it, which is normal. It marks the end of the recording section only.
 
 ## The Series tab
 
