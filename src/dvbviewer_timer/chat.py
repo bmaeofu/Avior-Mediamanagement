@@ -440,10 +440,17 @@ async def chat(
                     if long_pass:
                         budget = slow_timeout
                     else:
-                        # A host that answered in four seconds last time gets
-                        # three times that, not the bare minimum: cutting it at
-                        # five threw away the answer it was about to give.
-                        budget = min(slow_timeout, max(timeout, 3.0 * _latency(endpoint)))
+                        # Only a host we know nothing about gets the configured
+                        # budget. Once one has answered, its own duration decides:
+                        # a host that needed four seconds gets ten, not thirty -
+                        # waiting three times the average is what "busy" looks
+                        # like, and the answer that was about to come is lost.
+                        measured = _latency(endpoint)
+                        budget = (
+                            timeout
+                            if measured <= 0
+                            else min(slow_timeout, max(5.0, 2.5 * measured))
+                        )
                     started = time.monotonic()
                     try:
                         choice = await _turn(http, endpoint, conversation, tools, budget)

@@ -328,11 +328,13 @@ llm:
     # A reasoning model thinks 12-105 s before it answers; a tool call gains
     # nothing from it. none is 3-30x faster with the same result.
     reasoning: none
-    # How long the first attempt against each host may take. An average answer
-    # arrives in under ten seconds; a host that is silent after thirty is busy or
-    # cold, and the next one is tried - the model that answers is named under the
-    # reply. Only when every host missed this budget does the long one apply,
-    # because a list of a hundred films legitimately needs a minute.
+    # How long a host we know nothing about may take for its first answer. An
+    # average answer arrives in under ten seconds, so thirty means "busy or
+    # cold"; the next host is tried and the reply names the one that answered.
+    # Once a host has answered, its own duration decides - 2.5 times that, at
+    # least 5 s (a four-second host gets ten) - so a slow list question is not
+    # cut off either. Only when every host missed its budget does the long one
+    # apply: a list of a hundred films legitimately needs a minute.
     timeout_seconds: 30
     slow_timeout_seconds: 180
     fallback:
