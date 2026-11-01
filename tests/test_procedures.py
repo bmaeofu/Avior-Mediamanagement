@@ -693,3 +693,26 @@ def test_the_plan_summary_counts_the_skip_reasons() -> None:
     assert summary["skipped_by_reason"]["an existing copy already matches at 1280x720"] == 2
     assert summary["skipped_by_reason"]["max_open_timers_per_movie reached"] == 1
     assert "add" in summary["by_action"]
+
+
+def test_the_llm_context_defines_every_tool_it_ships_with(tmp_path: Path) -> None:
+    """The glossary must not drift away from the catalogue."""
+    config_path = tmp_path / "config.yaml"
+    write_config(config_path)
+    app = create_app_with(tmp_path, FakeDvbms(), empty_library)
+
+    async def run():
+        async with app.router.lifespan_context(app):
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app), base_url="http://test"
+            ) as web:
+                return await web.get("/api/llm-context")
+
+    response = asyncio.run(run())
+
+    assert response.status_code == 200
+    body = response.text
+    assert "Media-Library" in body
+    assert "/media/transcoded/HD720" in body
+    for procedure in catalogue():
+        assert f"`{procedure['name']}`" in body, procedure["name"]

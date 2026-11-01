@@ -343,6 +343,12 @@ count can be checked before the call.
 | `GET /api/chats/{id}` | - | one archived thread with its messages |
 | `DELETE /api/chats/{id}` | - | removes one archived conversation |
 
+`GET /api/llm-context` serves the glossary a chat client needs: what *Media-Library*
+means (all recordings under `media.search_paths`), what a *managed* timer is, what
+each `reason` text says, and which file or service holds which number. The
+document lives in `src/dvbviewer_timer/llm_context.md` next to the code it
+describes, and a test fails when a tool is missing from it.
+
 The read side - `status`, `channels`, `decisions`, `timers`, `library`, `lookup`,
 `planned`, `exclusions`, `includes`, `history`, `runs`, `runs/{id}`, `procedures` - is
 `GET` only and mutates nothing, which is why a chat client may call it without

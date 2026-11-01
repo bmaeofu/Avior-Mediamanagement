@@ -23,7 +23,7 @@ import httpx
 import yaml
 from fastapi import FastAPI, HTTPException, Response
 from fastapi.encoders import jsonable_encoder
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -115,6 +115,9 @@ from .rules import (
 
 
 LibraryScanner = Callable[..., LibraryIndex]
+
+# The glossary a chat client may load instead of keeping its own copy.
+LLM_CONTEXT = Path(__file__).parent / "llm_context.md"
 LogFactsReader = Callable[[MovieFile], LogFacts | None]
 
 # Distinct days a title has to appear on before the overview treats it as a
@@ -1973,6 +1976,11 @@ def create_app(
     async def all_timer_rows() -> list[dict[str, object]]:
         payload = await get_timers()
         return list(payload["managed"]) + list(payload["external"])
+
+    @app.get("/api/llm-context", response_class=PlainTextResponse)
+    async def get_llm_context():
+        """Definitions and data sources for a chat client, as Markdown."""
+        return LLM_CONTEXT.read_text(encoding="utf-8")
 
     @app.get("/api/procedures")
     async def get_procedures():
