@@ -284,6 +284,54 @@ def unverified_paths(
     ]
 
 
+_EPISODE_CLAIM = re.compile(r"\((\d{1,4})\)|(?:Episode|Folge|Ep\.)\s*(\d{1,4})", re.IGNORECASE)
+
+
+def misplaced_episodes(
+    reply: str, results: Sequence[Mapping[str, object]]
+) -> list[dict[str, object]]:
+    """Episode numbers in the answer whose title belongs to a different row.
+
+    Asked for episode 334, the model wrote "In aller Freundschaft (334) -
+    Schadensbegrenzung" and linked episode 3: it had number and title in separate
+    fields and paired the number from the question with the first row. A number in
+    the answer must come with the episode title its own row carries.
+    """
+    rows: dict[int, dict[str, object]] = {}
+    for result in results:
+        for key in _LIST_KEYS:
+            value = result.get(key)
+            if not isinstance(value, list):
+                continue
+            for row in value:
+                if not isinstance(row, Mapping):
+                    continue
+                number = row.get("number")
+                if isinstance(number, int) and number not in rows:
+                    rows[number] = dict(row)
+    if not rows:
+        return []
+    folded = reply.casefold()
+    wrong: list[dict[str, object]] = []
+    mentioned: set[int] = set()
+    for match in _EPISODE_CLAIM.finditer(reply):
+        raw = match.group(1) or match.group(2)
+        if raw:
+            mentioned.add(int(raw))
+    for number in mentioned:
+        row = rows.get(number)
+        if row is None:
+            continue
+        episode = str(row.get("episode") or "")
+        title = str(row.get("title") or "")
+        if not episode:
+            continue
+        if episode.casefold() in folded or (title and title.casefold() in folded):
+            continue
+        wrong.append(row)
+    return wrong
+
+
 def with_claim_check(
     reply: str,
     results: Sequence[Mapping[str, object]],
@@ -805,6 +853,7 @@ async def chat(
     # where it started: a question that needed a tool call and a retry is not the
     # same wait as one that did not.
     started = time.perf_counter()
+    retried = False
     own_client = client is None
     http = client or httpx.AsyncClient(timeout=slow_timeout)
     if not endpoints:
@@ -855,11 +904,31 @@ async def chat(
                 raise last_error or RuntimeError("no chat endpoint answered")
             calls = choice.get("tool_calls") or []
             if not calls:
-                reply, unverified = with_claim_check(
-                    (choice.get("content") or "").strip(),
-                    [call["result_value"] for call in executed if "result_value" in call],
-                    path_exists,
-                )
+                answer = (choice.get("content") or "").strip()
+                results = [call["result_value"] for call in executed if "result_value" in call]
+                wrong = misplaced_episodes(answer, results)
+                if wrong and not retried:
+                    # One correction, not a loop: the row carries the truth, so the
+                    # model is told what it is instead of being asked to try harder.
+                    retried = True
+                    lines = ", ".join(
+                        f"Folge {row.get('number')}: {row.get('title') or row.get('episode')}"
+                        for row in wrong[:5]
+                    )
+                    conversation.append({"role": "assistant", "content": answer})
+                    conversation.append(
+                        {
+                            "role": "user",
+                            "content": (
+                                "Deine Antwort nennt eine Folgennummer mit einem fremden "
+                                f"Titel. Im Ergebnis steht: {lines}. Antworte erneut und "
+                                "übernimm `title` wörtlich, ohne Nummer und Titel selbst "
+                                "zusammenzusetzen."
+                            ),
+                        }
+                    )
+                    continue
+                reply, unverified = with_claim_check(answer, results, path_exists)
                 for call in executed:
                     call.pop("result_value", None)
                 return {

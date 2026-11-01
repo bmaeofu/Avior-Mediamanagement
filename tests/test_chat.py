@@ -11,7 +11,13 @@ from zoneinfo import ZoneInfo
 import httpx
 import pytest
 
-from dvbviewer_timer.chat import chat, system_prompt, tool_content, with_claim_check
+from dvbviewer_timer.chat import (
+    chat,
+    misplaced_episodes,
+    system_prompt,
+    tool_content,
+    with_claim_check,
+)
 
 BERLIN = ZoneInfo("Europe/Berlin")
 
@@ -566,3 +572,73 @@ def test_a_path_from_the_index_counts_as_evidence() -> None:
     _checked, unknown = with_claim_check(f"Vorhanden: {invented}", [], lambda path: path == real)
 
     assert unknown == [invented]
+
+
+def test_a_number_paired_with_a_foreign_title_is_caught() -> None:
+    """The model wrote "(334) - Schadensbegrenzung"; 334 is "Umwege"."""
+    result = {
+        "library": [
+            {"number": 3, "episode": "Schadensbegrenzung",
+             "title": "In aller Freundschaft (3) - Schadensbegrenzung"},
+            {"number": 334, "episode": "Umwege",
+             "title": "In aller Freundschaft (334) - Umwege"},
+        ]
+    }
+
+    wrong = misplaced_episodes(
+        "Die Episode In aller Freundschaft (334) - Schadensbegrenzung ist da.", [result]
+    )
+    assert [row["number"] for row in wrong] == [334]
+
+    right = misplaced_episodes(
+        "Die Episode In aller Freundschaft (334) - Umwege ist da.", [result]
+    )
+    assert right == []
+
+
+def test_a_correction_round_fixes_the_pairing() -> None:
+    """One re-ask with the row in hand, not an endless loop."""
+    calls = {"tool": 0, "corrected": 0}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        messages = body.get("messages") or []
+        last = messages[-1] if messages else {}
+        text = json.dumps(messages, ensure_ascii=False)
+        if "Deine Antwort nennt eine Folgennummer" in text:
+            calls["corrected"] += 1
+            return httpx.Response(200, json={
+                "message": {"content": "In aller Freundschaft (334) - Umwege liegt vor.", "tool_calls": []}
+            })
+        if last.get("role") == "tool":
+            calls["tool"] += 1
+            return httpx.Response(200, json={
+                "message": {"content": "Folge (334) - Schadensbegrenzung liegt vor.", "tool_calls": []}
+            })
+        return httpx.Response(200, json={
+            "message": {"content": "", "tool_calls": [
+                {"function": {"name": "series_episodes", "arguments": {"name": "In aller Freundschaft"}}}
+            ]}
+        })
+
+    async def run_tool(name: str, arguments: dict[str, object]) -> dict[str, object]:
+        return {"library_count": 1, "library": [{
+            "number": 334, "episode": "Umwege",
+            "title": "In aller Freundschaft (334) - Umwege",
+        }]}
+
+    async def run() -> dict[str, object]:
+        transport = httpx.MockTransport(handler)
+        async with httpx.AsyncClient(transport=transport) as client:
+            return await chat(
+                endpoints=[{"base_url": "http://model:11434", "model": "m", "api": "ollama"}],
+                messages=[{"role": "user", "content": "Bitte Folge 334 abspielen"}],
+                run_tool=run_tool,
+                client=client,
+                now=datetime(2026, 10, 30, 21, 15, tzinfo=BERLIN),
+            )
+
+    result = asyncio.run(run())
+
+    assert calls == {"tool": 1, "corrected": 1}
+    assert result["reply"] == "In aller Freundschaft (334) - Umwege liegt vor."
