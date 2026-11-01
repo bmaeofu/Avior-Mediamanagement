@@ -385,3 +385,54 @@ def test_the_stack_environment_sets_the_chat_limits(tmp_path) -> None:
     assert loaded.llm.chat is not None
     assert loaded.llm.chat.model == "qwen3:8b"
     assert loaded.llm.chat.reasoning == "none"
+
+
+def test_the_fallback_inherits_the_reasoning_switch(tmp_path) -> None:
+    """One setting, every host: a fallback that thinks for a minute is a surprise."""
+    import shutil
+
+    from dvbviewer_timer.config import load_config
+
+    config = tmp_path / "config.yaml"
+    shutil.copy("config.example.yaml", config)
+
+    loaded = load_config(
+        config,
+        {
+            "OLLAMA_CHAT_BASE_URL": "http://a:11434",
+            "OLLAMA_CHAT_MODEL": "qwen3:8b",
+            "OLLAMA_CHAT_API": "ollama",
+            "OLLAMA_CHAT_REASONING_EFFORT": "none",
+            "OLLAMA_CHAT_FALLBACK_BASE_URL": "http://b:11434",
+            "OLLAMA_CHAT_FALLBACK_MODEL": "qwen3:8b-iq3_m",
+            "OLLAMA_CHAT_FALLBACK_API": "ollama",
+        },
+    )
+
+    assert loaded.llm.chat is not None
+    assert loaded.llm.chat.reasoning == "none"
+    assert loaded.llm.chat.fallback is not None
+    assert loaded.llm.chat.fallback.reasoning == "none"
+
+
+def test_an_explicit_fallback_setting_wins(tmp_path) -> None:
+    import shutil
+
+    from dvbviewer_timer.config import load_config
+
+    config = tmp_path / "config.yaml"
+    shutil.copy("config.example.yaml", config)
+
+    loaded = load_config(
+        config,
+        {
+            "OLLAMA_CHAT_BASE_URL": "http://a:11434",
+            "OLLAMA_CHAT_MODEL": "qwen3:8b",
+            "OLLAMA_CHAT_REASONING_EFFORT": "none",
+            "OLLAMA_CHAT_FALLBACK_BASE_URL": "http://b:11434",
+            "OLLAMA_CHAT_FALLBACK_MODEL": "m",
+            "OLLAMA_CHAT_FALLBACK_REASONING_EFFORT": "low",
+        },
+    )
+
+    assert loaded.llm.chat.fallback.reasoning == "low"

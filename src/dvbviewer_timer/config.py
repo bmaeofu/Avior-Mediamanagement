@@ -511,6 +511,16 @@ class ChatConfig(StrictModel):
     def validate_endpoint(self) -> "ChatConfig":
         if bool(self.base_url) != bool(self.model):
             raise ValueError("chat needs both base_url and model, or neither")
+        # A fallback without its own setting uses the chat's: an operator who
+        # switches reasoning off means it for every host that answers, and a
+        # fallback that silently thinks for 12-105 s is the slowest surprise.
+        # The models are frozen, so the value is copied in, not assigned.
+        if self.fallback is not None and self.fallback.reasoning is None:
+            return self.model_copy(
+                update={
+                    "fallback": self.fallback.model_copy(update={"reasoning": self.reasoning})
+                }
+            )
         return self
 
     def primary(self) -> ChatEndpoint | None:
@@ -685,7 +695,12 @@ def load_config(path: str | Path, environ: Mapping[str, str] | None = None) -> A
         fallback["api"] = env["OLLAMA_CHAT_FALLBACK_API"]
     if env.get("OLLAMA_CHAT_FALLBACK_NUM_CTX"):
         fallback["num_ctx"] = env["OLLAMA_CHAT_FALLBACK_NUM_CTX"]
-    fallback_effort = (env.get("OLLAMA_CHAT_FALLBACK_REASONING_EFFORT") or "").strip().lower()
+    # The fallback inherits the chat's setting: an operator who switches reasoning
+    # off means it for every host that answers, and a fallback that silently
+    # thinks for 12-105 s is the slowest possible surprise.
+    fallback_effort = (
+        env.get("OLLAMA_CHAT_FALLBACK_REASONING_EFFORT") or effort or ""
+    ).strip().lower()
     if fallback_effort:
         fallback["reasoning"] = fallback_effort
     if fallback:
