@@ -961,6 +961,14 @@ async function loadLibrary(resetOffset = false): Promise<void> {
   }
 }
 
+// The first load happens at startup, when the service may still be restarting.
+// Opening the tab is the moment the operator expects data, so it retries there.
+watch(activeTab, (tab) => {
+  if (tab === "library" && (!libraryResult.value || libraryError.value)) {
+    void loadLibrary();
+  }
+});
+
 function libraryPage(step: number): void {
   const total = libraryResult.value?.total ?? 0;
   const next = libraryOffset.value + step * libraryLimit.value;
@@ -2042,11 +2050,12 @@ onBeforeUnmount(() => {
                 this page. Genre comes from the directory or the Info line of the sidecar; the
                 index carries no resolution, the visible page reads it from the log.
               </p>
+              <v-alert v-if="libraryError" type="warning" variant="tonal" density="compact" class="run-error">
+                {{ libraryError }}
+                <v-btn size="small" variant="text" @click="loadLibrary()">Retry</v-btn>
+              </v-alert>
             </v-card>
 
-            <v-alert v-if="libraryError" type="error" variant="tonal" density="compact" class="run-error">
-              {{ libraryError }}
-            </v-alert>
             <v-alert v-if="libraryResult?.hint" type="info" variant="tonal" density="compact" class="run-error">
               {{ libraryResult.hint }}
             </v-alert>
@@ -2058,7 +2067,11 @@ onBeforeUnmount(() => {
                   <h3>Page {{ libraryPageNumber }} of {{ libraryPageCount }}</h3>
                 </div>
               </div>
-              <div v-if="!(libraryResult?.recordings ?? []).length" class="empty-state">
+              <div v-if="libraryLoading && !libraryResult" class="empty-state">Loading the index…</div>
+              <div v-else-if="libraryError" class="empty-state">
+                The list could not be loaded — see the message above.
+              </div>
+              <div v-else-if="!(libraryResult?.recordings ?? []).length" class="empty-state">
                 No recording matches these filters.
               </div>
               <div v-else class="table-scroll">
