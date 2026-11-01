@@ -253,8 +253,18 @@ Regeln:
     "Timer existiert schon" -> `kept`. `decisions` ist die Zahl der Sendungen im
     Snapshot und niemals eine Antwort über Aufnahmen - nenne sie nicht, wenn nicht
     danach gefragt ist. Rechne nichts zusammen, leite nichts ab.
-    Filme, die trotz vorhandener Aufnahme geplant sind, erklärt `reason` (z. B.
-    ein Qualitätsmarker im Log); die Verteilung steht in `reasons`.
+    Auf "welche sind schon vorhanden, werden aber trotzdem aufgenommen" listest du
+    die Zeilen aus `existing` und nennst je Zeile den Grund aus `reason`. Beide
+    Listen kommen fertig aus demselben Ergebnis; drehe keine Liste um.
+11. Jede Folgefrage zu einer Liste ("welche davon …", "und die anderen") wird mit
+    einem **neuen Werkzeugaufruf** beantwortet. Die eigene vorige Antwort ist
+    keine Quelle: sie kann falsch gewesen sein, und ohne Aufruf wiederholst du
+    ihren Fehler.
+12. `planned_recordings` liefert den fertigen Antworttext in `rendered`. Fragen,
+    welche Aufnahmen neu sind und welche trotz vorhandener Kopie erneut
+    aufgenommen werden, beantwortest du, indem du `rendered` unverändert ausgibst.
+    Baue die Listen nicht selbst aus den Zeilen - genau dabei sind sie vertauscht
+    worden.
     Die Antwort beginnt mit "Von X geplanten Filmen sind Y neu." - X aus `count`,
     Y aus `new_count` - und nennt danach die Zeilen aus `new`.
 11. Fragen wie "welche Folgen sind neu / noch nicht aufgenommen" beantwortest du

@@ -34,7 +34,7 @@ def test_a_channel_only_returns_that_channel() -> None:
         channel="arte",
     )
 
-    assert [row["title"] for row in result["timers"]] == [
+    assert [row["title"] for row in result["new"] + result["existing"]] == [
         "Mit offenen Karten",
         "Stadt Land Kunst",
     ]
@@ -60,7 +60,7 @@ def test_a_channel_that_does_not_exist_returns_nothing() -> None:
     )
 
     assert result["count"] == 0
-    assert result["timers"] == []
+    assert result["new"] + result["existing"] == []
 
 
 def test_a_title_filter_keeps_the_series_and_drops_the_rest() -> None:
@@ -75,7 +75,7 @@ def test_a_title_filter_keeps_the_series_and_drops_the_rest() -> None:
         query="van der valk",
     )
 
-    assert [row["title"] for row in result["timers"]] == [
+    assert [row["title"] for row in result["new"] + result["existing"]] == [
         "Kommissar Van der Valk - Freiheit in Amsterdam"
     ]
     assert result["query"] == "van der valk"
@@ -127,7 +127,7 @@ def test_a_crime_series_is_recognised_by_its_name_without_an_info_line() -> None
         kind="krimi",
     )
 
-    assert [row["title"] for row in result["timers"]] == [
+    assert [row["title"] for row in result["new"] + result["existing"]] == [
         "Kommissar Van der Valk - Freiheit in Amsterdam"
     ]
     assert "kind_ignored" not in result
@@ -152,7 +152,7 @@ def test_a_genre_that_matches_is_kept() -> None:
         kind="krimi",
     )
 
-    assert [row["title"] for row in result["timers"]] == ["Kommissar Van der Valk"]
+    assert [row["title"] for row in result["new"] + result["existing"]] == ["Kommissar Van der Valk"]
     assert "kind_ignored" not in result
 
 
@@ -177,7 +177,7 @@ def test_an_airing_takes_the_genre_of_its_recorded_series() -> None:
         genres_by_series={"terra x": "doku"},
     )
 
-    assert [row["title"] for row in result["timers"]] == ["Terra X"]
+    assert [row["title"] for row in result["new"] + result["existing"]] == ["Terra X"]
     assert "kind_ignored" not in result
 
 
@@ -233,9 +233,11 @@ def test_a_planned_row_says_whether_the_film_is_already_recorded() -> None:
         library=[movie],
     )
 
-    by_title = {row["title"]: row for row in result["timers"]}
+    by_title = {row["title"]: row for row in result["new"] + result["existing"]}
     assert by_title["Rebecca"]["in_library"] is True
     assert by_title["Rebecca"]["existing"].endswith("Rebecca.mkv")
     assert by_title["Ein ganz neuer Film"]["in_library"] is False
     assert result["in_library_count"] == 1
     assert result["new_count"] == 1
+    assert [row["title"] for row in result["new"]] == ["Ein ganz neuer Film"]
+    assert [row["title"] for row in result["existing"]] == ["Rebecca"]

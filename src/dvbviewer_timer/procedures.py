@@ -338,6 +338,8 @@ PROCEDURES: list[dict[str, object]] = [
             "count": "timers returned",
             "new_count": "timers whose film is not in the library",
             "new": "the rows whose film is not in the library, ready to list",
+            "existing": "the rows whose film is in the library and is recorded anyway, with `reason`",
+            "rendered": "the same two lists as text - print this instead of re-reading the rows",
             "reasons": "how many timers name which reason, most frequent first",
             "in_library_count": "timers whose film already has a recording",
             "truncated": "true when the limit cut the list",
@@ -926,6 +928,38 @@ def planned(
     )
 
 
+def _render_plan(
+    total: int,
+    new_count: int,
+    in_library: int,
+    new_rows: Sequence[Mapping[str, object]],
+    existing_rows: Sequence[Mapping[str, object]],
+) -> str:
+    """The two lists as plain text, so the answer does not depend on re-reading
+    a JSON structure that is easy to misread."""
+
+    def line(row: Mapping[str, object]) -> str:
+        start = str(row.get("start") or "")[:16].replace("T", " ")
+        return f"- {start} — {row.get('title')}"
+
+    parts = [
+        f"Von {total} geplanten Filmen sind {new_count} neu und {in_library} schon in der Library.",
+        "",
+        "Neu (noch keine Aufnahme):",
+        *[line(row) for row in new_rows[:40]],
+    ]
+    if in_library:
+        parts += [
+            "",
+            "Schon vorhanden, wird trotzdem aufgenommen:",
+            *[
+                f"{line(row)} — {row.get('reason') or 'ohne Angabe'}"
+                for row in existing_rows[:40]
+            ],
+        ]
+    return "\n".join(parts)
+
+
 def _planned_result(
     rows: list[dict[str, object]],
     genre_candidates: list[tuple[dict[str, object], str, str]],
@@ -961,6 +995,9 @@ def _planned_result(
     # `new` comes before the full list, otherwise it falls off the end and the
     # model lists the head of `timers` instead - calling films new that their own
     # row marks as recorded.
+    new_rows = [row for row in rows if not row["in_library"]]
+    existing_rows = [row for row in rows if row["in_library"]]
+    new_count = len(new_rows)
     result: dict[str, object] = {
         "from": start_from.isoformat(),
         "to": start_to.isoformat(),
@@ -968,9 +1005,18 @@ def _planned_result(
         "query": query,
         "kind": kind or "",
         "count": len(rows[:bounded]),
-        "new_count": sum(1 for row in rows if not row["in_library"]),
-        "in_library_count": sum(1 for row in rows if row["in_library"]),
-        "new": [row for row in rows if not row["in_library"]][:50],
+        "new_count": new_count,
+        "in_library_count": len(rows) - new_count,
+        # First, so the text survives the cut at result_chars: placed after the
+        # row lists it fell off the end and the model rebuilt the lists itself.
+        "rendered": _render_plan(
+            len(rows), new_count, len(rows) - new_count, new_rows, existing_rows
+        ),
+        "new": new_rows[:50],
+        # The mirror image: films the library already holds that are recorded
+        # again, each with the reason. Without it the model relabelled the `new`
+        # list as "already present" when asked the other question.
+        "existing": existing_rows[:50],
         # Why a film that is already recorded gets a timer anyway - the quality
         # markers are in `reason`, so the answer does not have to guess.
         "reasons": dict(
@@ -979,7 +1025,6 @@ def _planned_result(
             ).most_common()
         ),
         "truncated": len(rows) > bounded,
-        "timers": rows[:bounded],
     }
     if kind_ignored:
         result["kind_ignored"] = True

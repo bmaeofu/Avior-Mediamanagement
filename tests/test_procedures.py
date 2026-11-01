@@ -194,7 +194,7 @@ def test_planned_lists_timers_in_the_window() -> None:
 
     result = planned(rows, start_from=date(2026, 11, 2), start_to=date(2026, 11, 8), kind="krimi")
 
-    assert [row["title"] for row in result["timers"]] == ["Krimi A"]
+    assert [row["title"] for row in result["new"] + result["existing"]] == ["Krimi A"]
 
 
 def test_the_catalogue_documents_parameters_and_results() -> None:
