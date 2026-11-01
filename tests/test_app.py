@@ -2646,3 +2646,56 @@ def test_status_answers_while_a_slow_cycle_runs(tmp_path) -> None:
     assert status_code == 200
     # The scanner sleeps 1.2 s; the status call must not wait for it.
     assert waited < 0.6, f"the status call waited {waited:.2f}s for the scan"
+
+
+def test_a_library_row_reads_its_facts_from_the_log(tmp_path) -> None:
+    """Resolution, length and log state are one read, and each state is named.
+
+    "incomplete" was a wrong name: the library holds finished recordings, so a log
+    without its trailer is truncated, not still being written.
+    """
+    import asyncio
+
+    from dvbviewer_timer.app import create_app
+
+    config_path = tmp_path / "config.yaml"
+    write_config(config_path)
+    app = create_app(config_path, tmp_path / "state", client=FakeDvbms(), library_scanner=empty_library, start_scheduler=False)  # type: ignore[arg-type]
+
+    def make(name: str, log: str | None) -> Path:
+        video = tmp_path / f"{name}.mkv"
+        video.write_bytes(b"")
+        if log is not None:
+            video.with_suffix(".log").write_text(log, encoding="utf-8")
+        return video
+
+    complete = make(
+        "complete",
+        "Timer Name: X\n"
+        "20:15:38 / 00:00:01 (~ 2 MB) PID 6110: H.264 Video, 16:9, 1920x1080, 50 fps\n"
+        "21:44:10 / 01:28:33 (~ 9186 MB) Stop\nTotal Size: 9188,7 MB (9635092684 Bytes)\n",
+    )
+    truncated = make("truncated", "Timer Name: X\n20:15:38 / 00:00:01 (~ 2 MB) PID 6110: H.264 Video, 16:9, 1280x720, 50 fps\n")
+    outdated = make("outdated", "ein alter Text ohne Timer Name\n")
+    missing = make("missing", None)
+
+    async def run():
+        async with app.router.lifespan_context(app):
+            rows = [
+                {"name": name, "path": str(path), "resolution": None, "duration_minutes": None, "log_status": "unknown"}
+                for name, path in (
+                    ("complete", complete),
+                    ("truncated", truncated),
+                    ("outdated", outdated),
+                    ("missing", missing),
+                )
+            ]
+            enriched = app.state.timer_service.with_quality({"recordings": rows})
+            return [(row["resolution"], row["duration_minutes"], row["log_status"]) for row in enriched["recordings"]]
+
+    assert asyncio.run(run()) == [
+        ("1920x1080", 89, "current"),
+        ("1280x720", None, "truncated"),
+        (None, None, "outdated"),
+        (None, None, "missing"),
+    ]

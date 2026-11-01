@@ -1611,8 +1611,8 @@ class TimerApplication:
         per recording - not one per page reload.
 
         Three fields come from the same read: the resolution line, the recorded
-        length and whether the log is complete. They were all empty before, which
-        made a library of thousands of recordings look like an index of names.
+        length and the state of the log. They were all empty before, which made a
+        library of thousands of recordings look like an index of names.
         """
         quality = self.config.media.log_quality
         for key in ("library", "recordings"):
@@ -1644,12 +1644,21 @@ class TimerApplication:
                     continue
                 if facts.width and facts.height and not row.get("resolution"):
                     row["resolution"] = f"{facts.width}x{facts.height}"
-                if facts.duration_seconds and not row.get("duration_minutes"):
+                # A log that never got beyond its first seconds states no useful
+                # length; "0 min" would be a claim, not a measurement.
+                if (
+                    facts.duration_seconds
+                    and facts.duration_seconds >= 60
+                    and not row.get("duration_minutes")
+                ):
                     row["duration_minutes"] = round(facts.duration_seconds / 60)
+                # A library holds finished recordings, so "the recording is still
+                # running" cannot be the reading of a log without its trailer: the
+                # log is what is incomplete.
                 row["log_status"] = (
                     "current"
                     if facts.current_format and facts.complete
-                    else "incomplete"
+                    else "truncated"
                     if facts.current_format
                     else "outdated"
                 )
