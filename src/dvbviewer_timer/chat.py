@@ -139,7 +139,13 @@ def _tool_spec(procedure: Mapping[str, object]) -> dict[str, object]:
     }
 
 
-READ_PROCEDURES = ("lookup", "library_search", "planned_recordings", "service_status")
+READ_PROCEDURES = (
+    "lookup",
+    "library_search",
+    "planned_recordings",
+    "plan_summary",
+    "service_status",
+)
 
 WEEKDAYS = ("Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag")
 
@@ -240,6 +246,9 @@ Regeln:
     gefiltert, nichts selbst zu filtern. Etikettiere nicht alle Zeilen einzeln -
     dabei verrutschen die Angaben. Zwei Werkzeugaufrufe selbst zusammenzurechnen
     geht regelmäßig schief; nimm die Zählung aus dem einen Ergebnis.
+    Fragen nach Zahlen des Plans ("wie viele Aufnahmen werden dadurch verhindert",
+    "wie viele scheitern am Timer-Limit") beantwortest du mit `plan_summary`;
+    dort stehen die Aktionen und die Skip-Gründe mit ihren Anzahlen.
     Filme, die trotz vorhandener Aufnahme geplant sind, erklärt `reason` (z. B.
     ein Qualitätsmarker im Log); die Verteilung steht in `reasons`.
     Die Antwort beginnt mit "Von X geplanten Filmen sind Y neu." - X aus `count`,

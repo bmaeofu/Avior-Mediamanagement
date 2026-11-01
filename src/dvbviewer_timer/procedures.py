@@ -126,6 +126,24 @@ PROCEDURES: list[dict[str, object]] = [
         },
     },
     {
+        "name": "plan_summary",
+        "path": "/api/plan-summary",
+        "summary": "What the last plan did with every airing, and why.",
+        "description": (
+            "Answers 'how many recordings are prevented because a copy exists', "
+            "'how many hit the timer cap' and 'why is nothing recorded for X'. "
+            "Counts the last plan by its action (add, keep, skip, unresolved, "
+            "not-applicable) and groups the skips by their reason. No parameters."
+        ),
+        "parameters": [],
+        "returns": {
+            "decisions": "airings in the snapshot",
+            "by_action": "how many airings each action got",
+            "skipped_by_reason": "the skip reasons with their counts",
+            "reasons": "the most frequent reasons across all actions",
+        },
+    },
+    {
         "name": "service_status",
         "path": "/api/status",
         "summary": "When the last cycle ran, when the EPG and the library were read.",
@@ -702,6 +720,32 @@ def _matches_genre(movie: MovieFile, kind: str | None, heads: Mapping[str, int] 
     if needle and needle in (movie.info_line or "").casefold():
         return True
     return movie_genre(movie, heads) == needle
+
+
+def plan_summary(decisions: Iterable[Mapping[str, object]]) -> dict[str, object]:
+    """What the last plan did with every airing, grouped by its reason.
+
+    Answers "how many recordings are prevented because an acceptable copy exists",
+    "how many hit the timer cap" and similar questions without the caller having
+    to walk 17k decisions.
+    """
+    actions: collections.Counter[str] = collections.Counter()
+    reasons: collections.Counter[str] = collections.Counter()
+    skipped: collections.Counter[str] = collections.Counter()
+    for entry in decisions:
+        action = str(entry.get("timer_action") or "unknown")
+        actions[action] += 1
+        reason = str(entry.get("timer_reason") or "")
+        if reason:
+            reasons[reason[:160]] += 1
+        if action == "skip" and reason:
+            skipped[reason[:160]] += 1
+    return {
+        "decisions": sum(actions.values()),
+        "by_action": dict(actions.most_common()),
+        "skipped_by_reason": dict(skipped.most_common()),
+        "reasons": dict(reasons.most_common(15)),
+    }
 
 
 def library_search(

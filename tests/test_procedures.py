@@ -13,7 +13,7 @@ import pytest
 
 from dvbviewer_timer.domain import EpgEvent
 from dvbviewer_timer.library import LibraryIndex, MovieFile
-from dvbviewer_timer.procedures import catalogue, lookup, planned
+from dvbviewer_timer.procedures import catalogue, lookup, plan_summary, planned
 
 from tests.test_app import FakeAviorDb, FakeDvbms, empty_library, write_config
 
@@ -204,14 +204,15 @@ def test_the_catalogue_documents_parameters_and_results() -> None:
         "lookup",
         "library_search",
         "planned_recordings",
+        "plan_summary",
         "service_status",
         "reconcile",
     }
     for procedure in catalogue():
         assert procedure["path"].startswith("/api/")
         assert procedure["returns"], procedure["name"]
-        if procedure["name"] != "service_status":
-            # A status question has nothing to ask; every other procedure takes input.
+        if procedure["name"] not in {"service_status", "plan_summary"}:
+            # A status or summary question has nothing to ask.
             assert procedure["parameters"], procedure["name"]
     # A title lookup without a query is meaningless. library_search accepts an
     # empty query on purpose: "how many crime titles are there" is a genre
@@ -252,7 +253,7 @@ def test_the_api_serves_the_catalogue_and_the_library(tmp_path: Path) -> None:
     procedures_response, library_response, lookup_response, planned_response = asyncio.run(run())
 
     assert procedures_response.status_code == 200
-    assert len(procedures_response.json()["procedures"]) == 5
+    assert len(procedures_response.json()["procedures"]) == 6
     assert library_response.status_code == 200
     assert library_response.json()["total"] == 1
     assert library_response.json()["returned"] == 1
@@ -674,3 +675,21 @@ def test_only_missing_is_ignored_for_a_library_scope() -> None:
 
     assert [match["title"] for match in result["matches"]] == ["Stralsund - Tote Träume"]
     assert result["filter_ignored"] is True
+
+
+def test_the_plan_summary_counts_the_skip_reasons() -> None:
+    summary = plan_summary(
+        [
+            {"timer_action": "skip", "timer_reason": "an existing copy already matches at 1280x720"},
+            {"timer_action": "skip", "timer_reason": "an existing copy already matches at 1280x720"},
+            {"timer_action": "skip", "timer_reason": "max_open_timers_per_movie reached"},
+            {"timer_action": "add", "timer_reason": "new matching movie"},
+            {"timer_action": "keep", "timer_reason": "timer already scheduled"},
+        ]
+    )
+
+    assert summary["decisions"] == 5
+    assert summary["by_action"]["skip"] == 3
+    assert summary["skipped_by_reason"]["an existing copy already matches at 1280x720"] == 2
+    assert summary["skipped_by_reason"]["max_open_timers_per_movie reached"] == 1
+    assert "add" in summary["by_action"]

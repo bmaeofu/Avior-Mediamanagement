@@ -1990,6 +1990,13 @@ def create_app(
         )
         return result
 
+    @app.get("/api/plan-summary")
+    async def get_plan_summary():
+        """What the last plan did with every airing, grouped by reason."""
+        result = procedures_module.plan_summary(service.last_decisions)
+        result["freshness"] = service.freshness()
+        return result
+
     @app.get("/api/lookup")
     async def get_lookup(
         q: str,
@@ -2121,6 +2128,10 @@ def create_app(
                 "freshness": service.freshness(),
                 "note": "Nothing was started. The interface shows a button for the operator.",
             }
+        if name == "plan_summary":
+            result = procedures_module.plan_summary(service.last_decisions)
+            result["freshness"] = service.freshness()
+            return result
         if name == "library_search":
             result = procedures_module.library_search(
                 movies,
