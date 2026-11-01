@@ -432,9 +432,13 @@ async def _preferred(
 
     First the hosts that have this model in memory, among them the one that
     answered "ready?" fastest; then the ones that are loaded but silent; last the
-    hosts that would have to load the model first. When no host has it, the probe
-    would only pay the load, so the first endpoint keeps its place and the real
-    request does the loading.
+    hosts that would have to load the model first.
+
+    A cold host is not probed. The request would not be lost - Ollama finishes it
+    even after our timeout - but the model serves one request at a time, so the
+    abandoned probe would sit in front of the real question: measured 2.72 s
+    instead of 0.33 s while a generation was running. The real request starts the
+    loading itself, with the budget to match.
     """
     loaded = await asyncio.gather(
         *(_loaded(http, endpoint) for endpoint in endpoints), return_exceptions=True
