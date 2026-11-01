@@ -974,6 +974,20 @@ const libraryQuery = ref("");
 const libraryGenre = ref<string | null>(null);
 const libraryRoot = ref<string | null>(null);
 const libraryStatus = ref<string | null>(null);
+// Length and log state are only known for the rows whose log was read, so these
+// two filter what is loaded - not the 67,000 names of the index. The note under
+// the filter bar says so; a server-side length filter would have to read every
+// log on the share first.
+const libraryLengthRange = ref<string | null>(null);
+const libraryLengthRanges = [
+  { title: "Any length", value: "" },
+  { title: "up to 30 min", value: "0-30" },
+  { title: "30 – 60 min", value: "30-60" },
+  { title: "60 – 90 min", value: "60-90" },
+  { title: "90 – 120 min", value: "90-120" },
+  { title: "over 120 min", value: "120-100000" },
+];
+const libraryLogStatuses = ["current", "outdated", "missing"];
 const librarySort = ref("name");
 const libraryLimit = ref(100);
 const libraryOffset = ref(0);
@@ -1032,6 +1046,24 @@ function libraryPage(step: number): void {
   void loadLibrary();
 }
 
+const visibleLibraryRows = computed(() => {
+  const rows = libraryResult.value?.recordings ?? [];
+  const range = libraryLengthRange.value ?? "";
+  const [minText, maxText] = range.split("-");
+  const min = minText ? Number.parseInt(minText, 10) : null;
+  const max = maxText ? Number.parseInt(maxText, 10) : null;
+  return rows.filter((row) => {
+    if (libraryStatus.value && row.log_status !== libraryStatus.value) return false;
+    if (min === null && max === null) return true;
+    const minutes = row.duration_minutes;
+    // A row without a length cannot be shown to match a length range.
+    if (minutes === null || minutes === undefined) return false;
+    if (min !== null && minutes < min) return false;
+    if (max !== null && minutes > max) return false;
+    return true;
+  });
+});
+
 const libraryGenres = computed(() => {
   const rows = libraryResult.value?.recordings ?? [];
   return [...new Set(rows.map((row) => row.genre).filter(Boolean))].sort();
@@ -1081,6 +1113,19 @@ const librarySuggestionItems = computed(() => [
 ]);
 
 const seriesNameSuggestions = ref<string[]>([]);
+
+/// "In aller Freundschaft (1153) - Des Guten zu viel" -> "In aller Freundschaft".
+function seriesHeads(titles: string[]): string[] {
+  const heads = new Set<string>();
+  for (const title of titles) {
+    const head = title
+      .split(" - ")[0]
+      .replace(/\s*\(\s*\d{1,6}\s*\)\s*$/, "")
+      .trim();
+    if (head && head !== title) heads.add(head);
+  }
+  return [...heads].sort((a, b) => a.localeCompare(b, "de"));
+}
 let seriesSuggestTimer: ReturnType<typeof setTimeout> | null = null;
 
 function refreshSeriesSuggestions(value: string): void {
@@ -1093,7 +1138,11 @@ function refreshSeriesSuggestions(value: string): void {
   seriesSuggestTimer = setTimeout(() => {
     void getLibrarySuggestions(needle, 10)
       .then((result) => {
-        seriesNameSuggestions.value = result.series ?? [];
+        // A service that predates the series list still answers titles; the
+        // series name is their head, so the completion works either way.
+        seriesNameSuggestions.value = result.series?.length
+          ? result.series
+          : seriesHeads(result.titles ?? []);
       })
       .catch(() => {
         seriesNameSuggestions.value = [];
@@ -1120,6 +1169,7 @@ function clearLibraryFilters(): void {
   libraryGenre.value = null;
   libraryRoot.value = null;
   libraryStatus.value = null;
+  libraryLengthRange.value = null;
   librarySort.value = "name";
   void loadLibrary(true);
 }
@@ -2242,11 +2292,18 @@ onBeforeUnmount(() => {
                 />
                 <v-select
                   v-model="libraryStatus"
-                  :items="libraryResult?.log_statuses ?? []"
+                  :items="libraryLogStatuses"
                   label="Log status"
                   density="compact"
                   hide-details
                   clearable
+                />
+                <v-select
+                  v-model="libraryLengthRange"
+                  :items="libraryLengthRanges"
+                  label="Length"
+                  density="compact"
+                  hide-details
                 />
                 <v-select
                   v-model="librarySort"
@@ -2267,9 +2324,11 @@ onBeforeUnmount(() => {
                 <v-btn variant="text" @click="clearLibraryFilters">Clear</v-btn>
               </div>
               <p class="muted small-note">
-                {{ libraryResult?.returned ?? 0 }} of {{ libraryResult?.total ?? 0 }} recordings on
-                this page. Genre comes from the directory or the Info line of the sidecar; the
-                index carries no resolution, the visible page reads it from the log.
+                {{ visibleLibraryRows.length }} of {{ libraryResult?.returned ?? 0 }} loaded rows
+                match · {{ libraryResult?.total ?? 0 }} recordings in total. Genre comes from the
+                directory or the Info line of the sidecar. Resolution, length and log state are read
+                from the log of each loaded row, so the two filters for them apply to what is loaded,
+                not to the whole index.
               </p>
               <v-alert v-if="libraryError" type="warning" variant="tonal" density="compact" class="run-error">
                 {{ libraryError }}
@@ -2310,7 +2369,7 @@ onBeforeUnmount(() => {
                     </tr>
                   </thead>
                   <tbody>
-                    <tr v-for="row in libraryResult?.recordings ?? []" :key="row.path">
+                    <tr v-for="row in visibleLibraryRows" :key="row.path">
                       <td>{{ row.name }}</td>
                       <td>{{ row.genre || "—" }}</td>
                       <td>{{ row.resolution || (row.width && row.height ? `${row.width}x${row.height}` : "—") }}</td>
