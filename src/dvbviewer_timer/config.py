@@ -448,11 +448,16 @@ class LlmConfig(StrictModel):
     # different models - and only the native Ollama API can set the context per
     # request, which a small fallback instance needs.
     chat: "ChatConfig | None" = None
-    result_chars: int = Field(default=6000, ge=500, le=20000)
+    # Measured against the running instance: the system prompt alone is ~3,000
+    # tokens and the tool schemas another ~1,500, so an 8k window had ~3,700 left
+    # for history and a tool result. Thirty messages plus 6,000 characters of
+    # result overflowed it, and Ollama truncates silently - the model then answers
+    # from half a payload ("episode 334 - Schadensbegrenzung").
+    result_chars: int = Field(default=4000, ge=500, le=20000)
     # How many messages of a continued conversation travel with the next turn.
     # The whole thread is sent by the client; this bound exists because the
     # context window is finite and a long chat plus a tool result would overflow.
-    history_messages: int = Field(default=30, ge=2, le=200)
+    history_messages: int = Field(default=12, ge=2, le=200)
 
     @model_validator(mode="after")
     def validate_enabled_settings(self) -> "LlmConfig":

@@ -336,6 +336,14 @@ timer:
 
 llm:
   enabled: false
+  # What one tool result may carry and how much of a thread travels with the next
+  # turn. Both are bounded because the context window is: measured against the
+  # running instance, the system prompt is ~3,000 tokens and the tool schemas
+  # another ~1,500, so an 8k window has ~3,700 left. Thirty messages plus 6,000
+  # characters needed 9,211 tokens - Ollama truncated silently and the model
+  # answered from half a payload. 12 and 4,000 need 6,957 (85 % of 8k).
+  result_chars: 4000
+  history_messages: 12
   # The chat tab with its own primary and fallback. api: ollama is needed for
   # num_ctx - the OpenAI-compatible path ignores it. Leave the block out to
   # fall back to OLLAMA_BASE_URL/OLLAMA_MODEL.
