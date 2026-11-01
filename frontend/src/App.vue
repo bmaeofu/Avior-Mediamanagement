@@ -60,6 +60,7 @@ import type {
   TimerResponse,
 } from "./types";
 import TimerTable from "./components/TimerTable.vue";
+import PlaybackTarget from "./components/PlaybackTarget.vue";
 import { formatServiceTime } from "./time";
 import {
   escapeRegex,
@@ -913,10 +914,20 @@ const playTargetNames = computed(() =>
   (config.value?.playback?.targets ?? []).map((target) => target.name),
 );
 const playTarget = ref("");
+// The device decides, once: Android gets the intent, everything else the shell
+// handler. A choice the operator made by hand survives a configuration reload,
+// because the computed names array is a new object on every refresh.
+function detectedTarget(names: string[]): string {
+  const android = /android/i.test(navigator.userAgent);
+  if (android && names.includes("android")) return "android";
+  if (names.includes("desktop")) return "desktop";
+  return names[0] ?? "";
+}
+
 watch(playTargetNames, (names) => {
   if (!names.length) return;
-  const preferred = /android/i.test(navigator.userAgent) ? "android" : "desktop";
-  playTarget.value = names.includes(preferred) ? preferred : names[0];
+  if (playTarget.value && names.includes(playTarget.value)) return;
+  playTarget.value = detectedTarget(names);
 }, { immediate: true });
 
 function playUrl(row: { play?: { name: string; url: string }[] }): string | null {
@@ -2115,14 +2126,7 @@ onBeforeUnmount(() => {
                   density="compact"
                   hide-details
                 />
-                <v-select
-                  v-if="playTargetNames.length"
-                  v-model="playTarget"
-                  :items="playTargetNames"
-                  label="Playback target"
-                  density="compact"
-                  hide-details
-                />
+                <PlaybackTarget v-if="playTargetNames.length" v-model="playTarget" :targets="playTargetNames" />
                 <v-btn color="primary" :loading="libraryLoading" @click="loadLibrary(true)">Search</v-btn>
                 <v-btn variant="text" @click="clearLibraryFilters">Clear</v-btn>
               </div>
@@ -2679,15 +2683,7 @@ onBeforeUnmount(() => {
                     hide-details
                     class="play-target"
                   />
-                  <v-select
-                    v-if="playTargetNames.length"
-                    v-model="playTarget"
-                    :items="playTargetNames"
-                    label="Playback target"
-                    density="compact"
-                    hide-details
-                    class="play-target"
-                  />
+                  <PlaybackTarget v-if="playTargetNames.length" v-model="playTarget" :targets="playTargetNames" />
                 </div>
                 <div v-if="!(seriesResult.library || []).length" class="empty-state">No recording of this series in the index.</div>
                 <div v-else class="table-scroll">
@@ -2843,14 +2839,7 @@ onBeforeUnmount(() => {
 
             <v-card class="content-card chat-card">
               <div v-if="playTargetNames.length > 1" class="chat-target">
-                <v-select
-                  v-model="playTarget"
-                  :items="playTargetNames"
-                  label="Playback target"
-                  density="compact"
-                  hide-details
-                  class="play-target"
-                />
+                <PlaybackTarget v-model="playTarget" :targets="playTargetNames" />
               </div>
               <div v-if="!chatMessages.length" class="empty-state">
                 Beispiele: „Welche Krimis werden nächste Woche aufgenommen?“
