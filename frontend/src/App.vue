@@ -2272,10 +2272,11 @@ onBeforeUnmount(() => {
                 {{ seriesResult.hint }}
               </v-alert>
               <p class="muted small-note">
-                The name is matched the way the planner matches it: the part before " - " is the series,
-                ignoring case and trailing bans. Ask for "In aller Freundschaft", not for an episode title.
-                The three lists come from the last cycle's snapshot — a timer created after it shows up
-                once the cycle ran.
+                The name is matched the way the planner matches it, ignoring case: the series is the
+                segment that carries the episode number, so a file called
+                "Serie - Ableger (120) - Folge" counts for the spin-off, not for "Serie". Ask for
+                "In aller Freundschaft", not for an episode title. The three lists come from the last
+                cycle's snapshot — a timer created after it shows up once the cycle ran.
               </p>
             </v-card>
 
@@ -2311,14 +2312,19 @@ onBeforeUnmount(() => {
                   <div>
                     <p class="eyebrow">IN THE LIBRARY</p>
                     <h3>{{ seriesResult.series }} — {{ seriesResult.library_count || 0 }} episodes</h3>
+                    <p class="muted small-note">
+                      Nr. = the number from the file name. "—" means the file carries none; those rows
+                      sort last.
+                    </p>
                   </div>
                 </div>
                 <div v-if="!(seriesResult.library || []).length" class="empty-state">No recording of this series in the index.</div>
                 <div v-else class="table-scroll">
                   <table class="data-table">
-                    <thead><tr><th>Episode</th><th>Copies</th><th>Resolution</th><th>File</th><th></th></tr></thead>
+                    <thead><tr><th>Nr.</th><th>Episode</th><th>Copies</th><th>Resolution</th><th>File</th><th></th></tr></thead>
                     <tbody>
                       <tr v-for="row in seriesResult.library" :key="row.path">
+                        <td class="series-number">{{ row.number ?? "—" }}</td>
                         <td>{{ row.episode }}</td>
                         <td>{{ row.copies }}</td>
                         <td>{{ row.resolution || "—" }}</td>
@@ -2958,6 +2964,7 @@ h3 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -.015em; }
 .table-card > .card-heading { padding: 20px 21px 0; }
 .table-scroll { width: 100%; overflow: auto; }
 .series-path { font-size: 12px; color: #5d6b62; word-break: break-all; max-width: 380px; }
+.series-number { font-variant-numeric: tabular-nums; color: #3d4a43; }
 .play-chip { margin: 2px 4px 2px 0; }
 .chat-entry { display: flex; flex-direction: column; }
 .chat-served-by { font-size: 11px; color: #75837b; margin: -2px 0 8px 4px; }
