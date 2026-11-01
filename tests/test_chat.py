@@ -667,3 +667,45 @@ def test_a_long_thread_is_trimmed_to_the_window_before_the_request() -> None:
     assert conversation[-1]["content"] == "bitte episode 334 abspielen"
     roles = [message["role"] for message in conversation]
     assert roles.count("user") == roles.count("assistant") + 1
+
+
+def test_an_answer_that_ignores_the_asked_number_is_sent_back_once() -> None:
+    """Asked for 334 the model answered about episode 3 - internally consistent."""
+    calls = {"corrected": 0}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        messages = body.get("messages") or []
+        last = messages[-1] if messages else {}
+        if "Die Frage betrifft Folge 334" in json.dumps(messages, ensure_ascii=False):
+            calls["corrected"] += 1
+            return httpx.Response(200, json={"message": {
+                "content": "In aller Freundschaft (334) - Umwege liegt vor.", "tool_calls": []}})
+        if last.get("role") == "tool":
+            return httpx.Response(200, json={"message": {
+                "content": "Die Episode Schadensbegrenzung (Folge 3) liegt vor.", "tool_calls": []}})
+        return httpx.Response(200, json={"message": {"content": "", "tool_calls": [
+            {"function": {"name": "series_episodes", "arguments": {"name": "In aller Freundschaft"}}}]}})
+
+    async def run_tool(name: str, arguments: dict[str, object]) -> dict[str, object]:
+        return {"library_count": 2, "library": [
+            {"number": 3, "episode": "Schadensbegrenzung",
+             "title": "In aller Freundschaft (3) - Schadensbegrenzung"},
+            {"number": 334, "episode": "Umwege", "title": "In aller Freundschaft (334) - Umwege"},
+        ]}
+
+    async def run() -> dict[str, object]:
+        transport = httpx.MockTransport(handler)
+        async with httpx.AsyncClient(transport=transport) as client:
+            return await chat(
+                endpoints=[{"base_url": "http://model:11434", "model": "m", "api": "ollama"}],
+                messages=[{"role": "user", "content": "Bitte episode 334 abspielen"}],
+                run_tool=run_tool,
+                client=client,
+                now=datetime(2026, 10, 30, 21, 15, tzinfo=BERLIN),
+            )
+
+    result = asyncio.run(run())
+
+    assert calls["corrected"] == 1
+    assert "334" in result["reply"]

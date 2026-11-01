@@ -287,6 +287,29 @@ def unverified_paths(
 _EPISODE_CLAIM = re.compile(r"\((\d{1,4})\)|(?:Episode|Folge|Ep\.)\s*(\d{1,4})", re.IGNORECASE)
 
 
+def mentioned_numbers(text: str) -> set[int]:
+    return {
+        int(match.group(1) or match.group(2))
+        for match in _EPISODE_CLAIM.finditer(text)
+        if (match.group(1) or match.group(2))
+    }
+
+
+def unanswered_numbers(question: str, reply: str) -> list[int]:
+    """Episode numbers the question asked about and the answer never mentions.
+
+    Asked for episode 334, the model answered with episode 3 - the row it picked
+    was internally consistent (3 is "Schadensbegrenzung"), so the pairing check
+    passed while the answer was wrong. The question names the number; the answer
+    has to name it too.
+    """
+    wanted = mentioned_numbers(question)
+    if not wanted:
+        return []
+    seen = mentioned_numbers(reply)
+    return sorted(number for number in wanted if number not in seen)
+
+
 def misplaced_episodes(
     reply: str, results: Sequence[Mapping[str, object]]
 ) -> list[dict[str, object]]:
@@ -923,6 +946,16 @@ async def chat(
         if role in {"user", "assistant"} and content:
             conversation.append({"role": role, "content": content})
 
+    # The question the turn has to answer: "Bitte Folge 334 abspielen" names a
+    # number, and an answer that never mentions it is answering something else.
+    question = next(
+        (
+            str(message.get("content") or "")
+            for message in reversed(list(messages))
+            if message.get("role") == "user"
+        ),
+        "",
+    )
     executed: list[dict[str, object]] = []
     offer: dict[str, object] | None = None
     # The operator wants to know how long an answer took, and only the turn knows
@@ -987,26 +1020,39 @@ async def chat(
                 answer = (choice.get("content") or "").strip()
                 results = [call["result_value"] for call in executed if "result_value" in call]
                 wrong = misplaced_episodes(answer, results)
-                if wrong and not retried:
+                asked = unanswered_numbers(question, answer)
+                if (wrong or asked) and results and not retried:
                     # One correction, not a loop: the row carries the truth, so the
                     # model is told what it is instead of being asked to try harder.
                     retried = True
-                    lines = ", ".join(
-                        f"Folge {row.get('number')}: {row.get('title') or row.get('episode')}"
-                        for row in wrong[:5]
-                    )
+                    by_number = {
+                        row.get("number"): row
+                        for result in results
+                        for key in _LIST_KEYS
+                        for row in (result.get(key) or [])
+                        if isinstance(row, Mapping) and isinstance(row.get("number"), int)
+                    }
+                    if wrong:
+                        detail = ", ".join(
+                            f"Folge {row.get('number')}: "
+                            f"{row.get('title') or row.get('episode')}"
+                            for row in wrong[:5]
+                        )
+                        instruction = (
+                            "Deine Antwort nennt eine Folgennummer mit einem fremden Titel. "
+                            f"Im Ergebnis steht: {detail}. Antworte erneut und übernimm "
+                            "`title` wörtlich, ohne Nummer und Titel selbst zusammenzusetzen."
+                        )
+                    else:
+                        row = by_number.get(asked[0]) or {}
+                        detail = row.get("title") or row.get("episode") or ""
+                        instruction = (
+                            f"Die Frage betrifft Folge {asked[0]}. Im Ergebnis steht: "
+                            f"{detail}. Antworte erneut und nenne diese Nummer mit ihrem "
+                            "Titel und Pfad."
+                        )
                     conversation.append({"role": "assistant", "content": answer})
-                    conversation.append(
-                        {
-                            "role": "user",
-                            "content": (
-                                "Deine Antwort nennt eine Folgennummer mit einem fremden "
-                                f"Titel. Im Ergebnis steht: {lines}. Antworte erneut und "
-                                "übernimm `title` wörtlich, ohne Nummer und Titel selbst "
-                                "zusammenzusetzen."
-                            ),
-                        }
-                    )
+                    conversation.append({"role": "user", "content": instruction})
                     continue
                 reply, unverified = with_claim_check(answer, results, path_exists)
                 for call in executed:
