@@ -2141,6 +2141,18 @@ def create_app(
                 "freshness": service.freshness(),
                 "note": "Nothing was started. The interface shows a button for the operator.",
             }
+        if name == "series_episodes":
+            result = procedures_module.series_episodes(
+                str(arguments.get("name") or ""),
+                decisions=service.last_decisions,
+                timer_rows=await all_timer_rows(),
+                library=movies,
+                patterns=service.config.series.episode_patterns,
+                limit=number(arguments.get("limit"), 100),
+                today=today,
+            )
+            result["freshness"] = service.freshness()
+            return result
         if name == "include_broadcast":
             resolved = procedures_module.resolve_include(
                 service.last_decisions,

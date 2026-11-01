@@ -19,6 +19,7 @@ from dvbviewer_timer.procedures import (
     plan_summary,
     planned,
     resolve_include,
+    series_episodes,
 )
 
 from tests.test_app import FakeAviorDb, FakeDvbms, empty_library, write_config
@@ -211,6 +212,7 @@ def test_the_catalogue_documents_parameters_and_results() -> None:
         "library_search",
         "planned_recordings",
         "plan_summary",
+        "series_episodes",
         "include_broadcast",
         "service_status",
         "reconcile",
@@ -260,7 +262,7 @@ def test_the_api_serves_the_catalogue_and_the_library(tmp_path: Path) -> None:
     procedures_response, library_response, lookup_response, planned_response = asyncio.run(run())
 
     assert procedures_response.status_code == 200
-    assert len(procedures_response.json()["procedures"]) == 7
+    assert len(procedures_response.json()["procedures"]) == 8
     assert library_response.status_code == 200
     assert library_response.json()["total"] == 1
     assert library_response.json()["returned"] == 1
@@ -757,3 +759,69 @@ def test_an_unknown_title_resolves_to_nothing() -> None:
     assert resolved["matches"] == 0
     assert resolved["event"] is None
     assert "keine Sendung" in str(resolved["reason"])
+
+
+def test_series_episodes_splits_library_plan_and_airings() -> None:
+    """One series, three questions: what we hold, what is planned, what airs."""
+    library = [
+        recording("Kommissar Van der Valk - Freiheit in Amsterdam"),
+        recording("Kommissar Van der Valk - Erlösung in Amsterdam"),
+        recording("Ein anderer Film"),
+    ]
+    timers = [
+        {
+            "title": "Kommissar Van der Valk - Freiheit in Amsterdam",
+            "start": "2026-11-24T22:13:00",
+            "channel_name": "WDR HD Köln",
+            "recording": False,
+        },
+        {
+            "title": "Ein anderer Film",
+            "start": "2026-11-26T20:13:00",
+            "channel_name": "ARD",
+            "recording": False,
+        },
+    ]
+    decisions = [
+        decision(
+            "Kommissar Van der Valk - Neues Ufer",
+            "Krimireihe",
+            datetime(2026, 11, 20, 20, 15),
+            plan="skip",
+        ),
+        decision("Ein anderer Film", "", datetime(2026, 11, 20, 20, 15)),
+    ]
+
+    result = series_episodes(
+        "Kommissar Van der Valk",
+        decisions=decisions,
+        timer_rows=timers,
+        library=library,
+        patterns=(),
+        today=date(2026, 11, 1),
+    )
+
+    assert result["library_count"] == 2
+    assert result["planned_count"] == 1
+    assert result["airing_count"] == 1
+    assert [row["episode"] for row in result["library"]] == [
+        "Erlösung in Amsterdam",
+        "Freiheit in Amsterdam",
+    ]
+    assert result["airing"][0]["title"] == "Kommissar Van der Valk - Neues Ufer"
+    assert result["airing"][0]["plan"] == "skip"
+
+
+def test_an_unknown_series_returns_empty_lists() -> None:
+    result = series_episodes(
+        "Gibt es nicht",
+        decisions=[],
+        timer_rows=[],
+        library=[],
+        patterns=(),
+        today=date(2026, 11, 1),
+    )
+
+    assert result["library_count"] == 0
+    assert result["planned_count"] == 0
+    assert result["airing_count"] == 0

@@ -147,6 +147,7 @@ READ_PROCEDURES = (
     "planned_recordings",
     "plan_summary",
     "service_status",
+    "series_episodes",
     "include_broadcast",
 )
 

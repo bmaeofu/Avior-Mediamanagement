@@ -102,6 +102,7 @@ Ein Genre wird in dieser Reihenfolge bestimmt:
 | `lookup` | gibt es das Werk, läuft es, ist es geplant | EPG-Snapshot + Library + Timer |
 | `service_status` | wann lief der Zyklus, wie frisch sind EPG und Library | `last-run.json`, Registry |
 | `offer_reconcile` | schlägt einen Lauf vor, führt ihn nicht aus | – |
+| `series_episodes` | welche Episoden einer Serie es gibt - in der Library, geplant, noch zu senden | `library-index.json`, Timer, EPG-Snapshot |
 | `include_broadcast` | "bitte aufnehmen" - merkt eine Sendung zum Aufnehmen vor | Include-Liste |
 | `reconcile` | der volle Zyklus; nur mit Bestätigung des Bedieners (`POST /api/chat/reconcile?confirmed=true`) | DVBMS + Library |
 

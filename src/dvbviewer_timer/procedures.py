@@ -19,6 +19,7 @@ from typing import Iterable, Mapping, Sequence
 
 from .domain import EpgEvent
 from .genres import classify, directory_genre, library_genre, matches
+from .rules import series_key, series_label
 from .library import MovieFile, normalize_title
 
 # The three sources a question can draw on.
@@ -151,6 +152,43 @@ PROCEDURES: list[dict[str, object]] = [
             "by_action": "how many airings each action got",
             "skipped_by_reason": "the skip reasons with their counts",
             "reasons": "the most frequent reasons across all actions",
+        },
+    },
+    {
+        "name": "series_episodes",
+        "path": "/api/series-episodes",
+        "summary": "Every episode of one series: in the library, planned, upcoming.",
+        "description": (
+            "Answers 'is the film X in the media library' for a series and 'which "
+            "episodes of X exist'. The service reduces both sides to the series key "
+            "and returns three lists: library (recordings with path), planned "
+            "(timers), airing (upcoming broadcasts with their rule decision). "
+            "Counting one list means answering from that list, not from memory."
+        ),
+        "parameters": [
+            {
+                "name": "name",
+                "type": "string",
+                "required": True,
+                "description": "Series name as the operator writes it, e.g. 'Kommissar Van der Valk'.",
+            },
+            {
+                "name": "limit",
+                "type": "integer",
+                "required": False,
+                "default": 100,
+                "description": "Maximum rows per list, 1 to 500.",
+            },
+        ],
+        "returns": {
+            "series": "the series name as recognised",
+            "key": "its normalised identity",
+            "library_count": "episodes recorded",
+            "planned_count": "episodes with a timer",
+            "airing_count": "episodes still to air",
+            "library": "name, path and resolution per recording",
+            "planned": "start, channel and title per timer",
+            "airing": "start, channel, title, rule and plan per broadcast",
         },
     },
     {
@@ -774,6 +812,117 @@ def _matches_genre(movie: MovieFile, kind: str | None, heads: Mapping[str, int] 
     if needle and needle in (movie.info_line or "").casefold():
         return True
     return movie_genre(movie, heads) == needle
+
+
+def series_episodes(
+    name: str,
+    *,
+    decisions: Iterable[Mapping[str, object]],
+    timer_rows: Iterable[Mapping[str, object]],
+    library: Iterable[MovieFile],
+    patterns: Sequence[object] = (),
+    limit: int = 100,
+    today: date | None = None,
+) -> dict[str, object]:
+    """Every episode of one series: what the library holds, what is planned, what airs.
+
+    The library and the EPG name an episode differently ("Serie - Folge" as a file,
+    "Serie (716)" in the guide), so both sides are reduced to the same series key
+    first. The episodes are grouped once, which is what a question like "which
+    episodes exist" needs - asking the model to collect them from 500 rows is what
+    produced the wrong lists.
+    """
+    wanted = series_key(name.strip(), patterns)
+    if not wanted:
+        return {"series": name, "reason": "kein Serienname angegeben"}
+
+    def head_of(title: str) -> str:
+        """The series part: a recording is "Serie - Folge", an airing may only
+        carry the episode mark."""
+        return title.partition(" - ")[0].strip() or title
+
+    def episode_of(title: str) -> str:
+        """The episode part of "Serie - Folge", without Avior's tier suffix."""
+        _head, separator, rest = title.partition(" - ")
+        if not separator:
+            return ""
+        name = rest.strip()
+        if not name:
+            return ""
+        # "Duell in Amsterdam - (2017)" carries the year as a trailing group.
+        name = re.sub(r"\s*\([^)]*\)\s*$", "", name)
+        return name.strip(" -:.,;")
+
+    held: dict[str, dict[str, object]] = {}
+    for movie in library:
+        if series_key(head_of(movie.path.stem), patterns) != wanted:
+            continue
+        episode = episode_of(movie.path.stem) or movie.path.stem
+        key = normalize_title(episode)
+        entry = held.get(key)
+        if entry is None:
+            held[key] = {
+                "episode": episode,
+                "copies": 1,
+                "path": str(movie.path),
+                "resolution": (
+                    f"{movie.width}x{movie.height}" if movie.width and movie.height else None
+                ),
+            }
+        else:
+            entry["copies"] = int(entry["copies"]) + 1
+
+    planned: list[dict[str, object]] = []
+    for timer in timer_rows:
+        title = str(timer.get("title") or "")
+        if series_key(head_of(title), patterns) != wanted:
+            continue
+        if timer.get("recording"):
+            continue
+        planned.append(
+            {
+                "start": timer.get("start"),
+                "channel": timer.get("channel_name") or timer.get("channel_id"),
+                "title": title,
+            }
+        )
+
+    airing: list[dict[str, object]] = []
+    day = today or date.today()
+    for entry in decisions:
+        event = entry.get("event")
+        if not isinstance(event, EpgEvent):
+            continue
+        if series_key(head_of(event.title), patterns) != wanted:
+            continue
+        if event.start.date() < day:
+            continue
+        airing.append(
+            {
+                "start": event.start.isoformat(),
+                "channel": event.channel_name or event.channel_id,
+                "title": event.title,
+                "rule": entry.get("action"),
+                "plan": entry.get("timer_action"),
+            }
+        )
+
+    def ordered(rows: list[dict[str, object]], key: str) -> list[dict[str, object]]:
+        rows.sort(key=lambda row: str(row.get(key) or ""))
+        return rows[: max(1, min(limit, 500))]
+
+    library_rows = list(held.values())
+
+    return {
+        "series": series_label(name.strip(), patterns),
+        "key": wanted,
+        "library_count": len(library_rows),
+        "planned_count": len(planned),
+        "airing_count": len(airing),
+        "library": ordered(library_rows, "episode"),
+        "planned": ordered(planned, "start"),
+        "airing": ordered(airing, "start"),
+    }
 
 
 def resolve_include(
