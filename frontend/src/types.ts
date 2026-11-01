@@ -207,3 +207,39 @@ export interface ChatThread {
   updated_at: string;
   messages: ArchivedMessage[];
 }
+
+export interface SeriesPlayLink {
+  name: string;
+  url: string;
+}
+
+export interface SeriesLibraryRow {
+  episode: string;
+  copies: number;
+  path: string;
+  resolution: string | null;
+  play?: SeriesPlayLink[];
+}
+
+export interface SeriesPlannedRow {
+  start: string | null;
+  channel: string | null;
+  title: string;
+}
+
+export interface SeriesAiringRow extends SeriesPlannedRow {
+  rule?: string;
+  plan?: string;
+}
+
+export interface SeriesResponse {
+  series: string;
+  key?: string;
+  reason?: string;
+  library_count?: number;
+  planned_count?: number;
+  airing_count?: number;
+  library?: SeriesLibraryRow[];
+  planned?: SeriesPlannedRow[];
+  airing?: SeriesAiringRow[];
+}

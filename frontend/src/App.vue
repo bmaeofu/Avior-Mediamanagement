@@ -18,6 +18,7 @@ import {
   runChatReconcile,
   sendChat,
   getHistory,
+  getSeriesEpisodes,
   getRuns,
   getIncludes,
   getChats,
@@ -52,6 +53,7 @@ import type {
   HistoryEntry,
   RunDetail,
   RunSummary,
+  SeriesResponse,
   StatusResponse,
   TimerResponse,
 } from "./types";
@@ -79,6 +81,7 @@ const tabs = [
   { value: "decisions", title: "EPG decisions", icon: "mdi-format-list-checks" },
   { value: "includes", title: "Includes", icon: "mdi-playlist-star" },
   { value: "timers", title: "Timers", icon: "mdi-timer-outline" },
+  { value: "series", title: "Series", icon: "mdi-television-classic" },
   { value: "history", title: "History", icon: "mdi-history" },
   { value: "chat", title: "Chat", icon: "mdi-chat-question-outline" },
 ];
@@ -893,6 +896,29 @@ function callResultSummary(call: ChatToolCall): string {
 
 /// Links that hand a recording to the operating system: the service builds the
 /// URL (scheme plus the client's path), the browser only offers the click.
+// The series view answers one question the chat used to answer by collecting
+// rows: which episodes of this series exist, which are planned, which air next.
+const seriesName = ref("");
+const seriesResult = ref<SeriesResponse | null>(null);
+const seriesLoading = ref(false);
+const seriesError = ref("");
+const seriesLimit = ref(300);
+
+async function onLoadSeries() {
+  const name = seriesName.value.trim();
+  if (!name) return;
+  seriesLoading.value = true;
+  seriesError.value = "";
+  try {
+    seriesResult.value = await getSeriesEpisodes(name, seriesLimit.value);
+  } catch (error) {
+    seriesResult.value = null;
+    seriesError.value = error instanceof Error ? error.message : String(error);
+  } finally {
+    seriesLoading.value = false;
+  }
+}
+
 function playLinks(call: ChatToolCall): { url: string; label: string; platform: string }[] {
   const data = parsedResult(call);
   const rows = Array.isArray(data?.rows) ? data.rows : [];
@@ -2176,6 +2202,153 @@ onBeforeUnmount(() => {
             </v-card>
           </v-window-item>
 
+          <v-window-item value="series">
+            <section class="section-heading">
+              <div>
+                <p class="eyebrow">ONE SERIES, EVERY EPISODE</p>
+                <h2>Series episodes</h2>
+                <p class="muted">
+                  What the library holds, what a timer records, what airs next — grouped by the
+                  same series key the planner uses, so a file called "Serie - Folge" and an airing
+                  called "Serie (716)" land in the same list.
+                </p>
+              </div>
+              <v-chip v-if="seriesResult && !seriesResult.reason" variant="tonal">
+                {{ seriesResult.library_count || 0 }} in library · {{ seriesResult.planned_count || 0 }} planned ·
+                {{ seriesResult.airing_count || 0 }} ahead
+              </v-chip>
+            </section>
+
+            <v-card class="content-card decision-filters">
+              <div class="filter-grid">
+                <v-text-field
+                  v-model="seriesName"
+                  label="Series name"
+                  density="compact"
+                  hide-details
+                  clearable
+                  placeholder="In aller Freundschaft"
+                  @keyup.enter="onLoadSeries"
+                />
+                <v-text-field
+                  v-model.number="seriesLimit"
+                  type="number"
+                  min="1"
+                  max="500"
+                  label="Rows per list"
+                  density="compact"
+                  hide-details
+                />
+                <v-btn color="primary" :loading="seriesLoading" :disabled="!seriesName.trim()" @click="onLoadSeries">
+                  Show episodes
+                </v-btn>
+              </div>
+              <p class="muted small-note">
+                The name is matched the way the planner matches it: the part before " - " is the series,
+                ignoring case and trailing bans. Ask for "In aller Freundschaft", not for an episode title.
+                The three lists come from the last cycle's snapshot — a timer created after it shows up
+                once the cycle ran.
+              </p>
+            </v-card>
+
+            <v-alert v-if="seriesError" type="error" variant="tonal" density="compact" class="run-error">{{ seriesError }}</v-alert>
+            <v-alert v-if="seriesResult?.reason" type="info" variant="tonal" density="compact" class="run-error">
+              {{ seriesResult.reason }}
+            </v-alert>
+
+            <template v-if="seriesResult && !seriesResult.reason">
+              <v-card class="content-card table-card">
+                <div class="card-heading">
+                  <div>
+                    <p class="eyebrow">IN THE LIBRARY</p>
+                    <h3>{{ seriesResult.series }} — {{ seriesResult.library_count || 0 }} episodes</h3>
+                  </div>
+                </div>
+                <div v-if="!(seriesResult.library || []).length" class="empty-state">No recording of this series in the index.</div>
+                <div v-else class="table-scroll">
+                  <table class="data-table">
+                    <thead><tr><th>Episode</th><th>Copies</th><th>Resolution</th><th>File</th><th></th></tr></thead>
+                    <tbody>
+                      <tr v-for="row in seriesResult.library" :key="row.path">
+                        <td>{{ row.episode }}</td>
+                        <td>{{ row.copies }}</td>
+                        <td>{{ row.resolution || "—" }}</td>
+                        <td class="series-path">{{ row.path }}</td>
+                        <td>
+                          <v-chip
+                            v-for="link in row.play || []"
+                            :key="link.url"
+                            tag="a"
+                            :href="link.url"
+                            size="small"
+                            variant="tonal"
+                            color="primary"
+                            class="play-chip"
+                          >
+                            Play · {{ link.name }}
+                          </v-chip>
+                          <span v-if="!(row.play || []).length" class="muted">—</span>
+                        </td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+              </v-card>
+
+              <v-card class="content-card table-card">
+                <div class="card-heading">
+                  <div>
+                    <p class="eyebrow">RECORDED BY A TIMER</p>
+                    <h3>Planned or running — {{ seriesResult.planned_count || 0 }}</h3>
+                  </div>
+                </div>
+                <div v-if="!(seriesResult.planned || []).length" class="empty-state">No timer for this series.</div>
+                <div v-else class="table-scroll">
+                  <table class="data-table">
+                    <thead><tr><th>Start</th><th>Channel</th><th>Title</th></tr></thead>
+                    <tbody>
+                      <tr v-for="row in seriesResult.planned" :key="`${row.start}-${row.channel}-${row.title}`">
+                        <td>{{ row.start ? formatDate(row.start) : "—" }}</td>
+                        <td>{{ row.channel || "—" }}</td>
+                        <td>{{ row.title }}</td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+              </v-card>
+
+              <v-card class="content-card table-card">
+                <div class="card-heading">
+                  <div>
+                    <p class="eyebrow">IN THE GUIDE</p>
+                    <h3>Airing ahead — {{ seriesResult.airing_count || 0 }}</h3>
+                  </div>
+                </div>
+                <div v-if="!(seriesResult.airing || []).length" class="empty-state">No upcoming airing in the snapshot.</div>
+                <div v-else class="table-scroll">
+                  <table class="data-table">
+                    <thead><tr><th>Start</th><th>Channel</th><th>Title</th><th>Rule decision</th><th>Timer plan</th></tr></thead>
+                    <tbody>
+                      <tr v-for="row in seriesResult.airing" :key="`${row.start}-${row.channel}-${row.title}`">
+                        <td>{{ row.start ? formatDate(row.start) : "—" }}</td>
+                        <td>{{ row.channel || "—" }}</td>
+                        <td>{{ row.title }}</td>
+                        <td>
+                          <v-chip v-if="row.rule" size="small" :color="actionColor(row.rule)" variant="tonal">{{ row.rule }}</v-chip>
+                          <span v-else class="muted">—</span>
+                        </td>
+                        <td>
+                          <v-chip v-if="row.plan" size="small" :color="actionColor(row.plan)" variant="tonal">{{ row.plan }}</v-chip>
+                          <span v-else class="muted">—</span>
+                        </td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+              </v-card>
+            </template>
+          </v-window-item>
+
           <v-window-item value="chat">
             <section class="section-heading">
               <div><p class="eyebrow">FRAGEN AN DEN DIENST</p><h2>Chat</h2><p class="muted">Fragen zu geplanten Aufnahmen, zur Bibliothek und zum Dienst selbst. Jede Antwort stützt sich auf eine der vorbereiteten Abfragen; welche benutzt wurde, steht darunter. Jeder Verlauf wird archiviert.</p></div>
@@ -2731,6 +2904,8 @@ h3 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -.015em; }
 .table-card { padding: 0; overflow: hidden; }
 .table-card > .card-heading { padding: 20px 21px 0; }
 .table-scroll { width: 100%; overflow: auto; }
+.series-path { font-size: 12px; color: #5d6b62; word-break: break-all; max-width: 380px; }
+.play-chip { margin: 2px 4px 2px 0; }
 .data-table { width: 100%; border-collapse: collapse; font-size: 12px; text-align: left; }
 .data-table th { padding: 12px 15px; color: #61746b; background: #f7f9f7; font-size: 10px; letter-spacing: .08em; text-transform: uppercase; white-space: nowrap; }
 .data-table td { padding: 14px 15px; border-top: 1px solid #edf1ed; vertical-align: top; min-width: 110px; }

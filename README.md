@@ -383,6 +383,21 @@ The read side - `status`, `channels`, `decisions`, `timers`, `library`, `lookup`
 `GET` only and mutates nothing, which is why a chat client may call it without
 confirmation.
 
+## The Series tab
+
+One question the chat used to answer by collecting rows: *what do I have of this
+series?* Type the series name and the tab shows three lists built from the same
+series key the planner uses:
+
+| List | Source |
+|---|---|
+| In the library | the recording index, duplicates collapsed with a `copies` count |
+| Planned or running | the open DVBMS timers |
+| Airing ahead | the last EPG snapshot, with the rule decision and the timer plan |
+
+A file called `Serie - Folge` and an airing called `Serie (716)` land in the same
+list. Every library row carries the playback links of the configured targets.
+
 ## Play a recording on the client
 
 A browser cannot start a program. It can hand a file to the operating system when

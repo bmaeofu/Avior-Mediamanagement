@@ -11,6 +11,7 @@ import type {
   IncludeRow,
   RunDetail,
   RunSummary,
+  SeriesResponse,
   StatusResponse,
   TimerResponse,
 } from "./types";
@@ -273,4 +274,8 @@ export function previewRules(rules: unknown[]): Promise<{ events: number; rules:
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ rules }),
   });
+}
+
+export function getSeriesEpisodes(name: string, limit = 300): Promise<SeriesResponse> {
+  return request(`/api/series-episodes?name=${encodeURIComponent(name)}&limit=${limit}`);
 }
