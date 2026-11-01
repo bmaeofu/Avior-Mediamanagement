@@ -245,6 +245,8 @@ export interface SeriesResponse {
   series: string;
   key?: string;
   reason?: string;
+  truncated?: boolean;
+  returned?: number;
   suggestions?: string[];
   hint?: string;
   library_count?: number;

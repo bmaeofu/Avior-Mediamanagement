@@ -904,7 +904,7 @@ const seriesName = ref("");
 const seriesResult = ref<SeriesResponse | null>(null);
 const seriesLoading = ref(false);
 const seriesError = ref("");
-const seriesLimit = ref(300);
+const seriesLimit = ref(500);
 
 function useSuggestion(name: string) {
   seriesName.value = name;
@@ -2251,6 +2251,15 @@ onBeforeUnmount(() => {
                   Show episodes
                 </v-btn>
               </div>
+              <v-alert
+                v-if="seriesResult?.truncated"
+                type="warning"
+                variant="tonal"
+                density="compact"
+                class="run-error"
+              >
+                {{ seriesResult.hint }}
+              </v-alert>
               <p class="muted small-note">
                 The name is matched the way the planner matches it: the part before " - " is the series,
                 ignoring case and trailing bans. Ask for "In aller Freundschaft", not for an episode title.

@@ -1015,3 +1015,48 @@ def test_a_spin_off_file_inside_a_series_folder_counts_for_its_own_series() -> N
     assert spin_off["library_count"] == 1
     assert spin_off["library"][0]["number"] == 120
     assert spin_off["library"][0]["episode"] == "Versteckte Wunden"
+
+
+def test_a_capped_list_says_it_is_capped() -> None:
+    """The count and the list disagreed, so the last row read as the newest."""
+    from dvbviewer_timer.config import load_config
+
+    patterns = load_config("config.example.yaml", {}).series.episode_patterns
+    library = [
+        recording(f"In aller Freundschaft ({900 + index}) - Folge {index}")
+        for index in range(20)
+    ]
+
+    result = series_episodes(
+        "In aller Freundschaft",
+        decisions=[],
+        timer_rows=[],
+        library=library,
+        patterns=patterns,
+        limit=10,
+        today=date(2026, 11, 1),
+    )
+
+    assert result["library_count"] == 20
+    assert len(result["library"]) == 10
+    assert result["truncated"] is True
+    assert result["returned"] == 10
+    assert "nicht das Ende" in str(result["hint"])
+
+
+def test_a_complete_list_is_not_marked_as_capped() -> None:
+    from dvbviewer_timer.config import load_config
+
+    patterns = load_config("config.example.yaml", {}).series.episode_patterns
+    library = [recording("In aller Freundschaft (1000) - Ringtausch")]
+
+    result = series_episodes(
+        "In aller Freundschaft",
+        decisions=[],
+        timer_rows=[],
+        library=library,
+        patterns=patterns,
+        today=date(2026, 11, 1),
+    )
+
+    assert "truncated" not in result

@@ -2121,7 +2121,7 @@ def create_app(
         return service.with_play_links(result)
 
     @app.get("/api/series-episodes")
-    async def get_series_episodes(name: str, limit: int = 100):
+    async def get_series_episodes(name: str, limit: int = 500):
         """Every episode of one series: in the library, planned, upcoming."""
         library = service.last_library
         result = procedures_module.series_episodes(
@@ -2209,7 +2209,9 @@ def create_app(
                 timer_rows=await all_timer_rows(),
                 library=movies,
                 patterns=service.config.series.episode_patterns,
-                limit=number(arguments.get("limit"), 100),
+                # 500 is the procedure's own cap: a chat answer about "the newest"
+                # needs the end of the list, and a default of 100 hid it.
+                limit=number(arguments.get("limit"), 500),
                 today=today,
             )
             result["freshness"] = service.freshness()
