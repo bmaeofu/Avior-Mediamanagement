@@ -1060,3 +1060,62 @@ def test_a_complete_list_is_not_marked_as_capped() -> None:
     )
 
     assert "truncated" not in result
+
+
+def test_a_spin_off_airing_is_not_an_airing_of_the_parent_series() -> None:
+    """The EPG writes "In aller Freundschaft - Die jungen Ärzte"; that is the
+    spin-off, whose own files the library already names."""
+    from dvbviewer_timer.config import load_config
+
+    patterns = load_config("config.example.yaml", {}).series.episode_patterns
+    library = [
+        recording("In aller Freundschaft (1000) - Ringtausch"),
+        recording("Die jungen Ärzte (73) - Neue Wege"),
+    ]
+    start = datetime(2026, 11, 3, 20, 15)
+    decisions = [
+        decision("In aller Freundschaft (1154)", "", start),
+        decision("In aller Freundschaft - Die jungen Ärzte", "", start),
+    ]
+
+    parent = series_episodes(
+        "In aller Freundschaft",
+        decisions=decisions,
+        timer_rows=[],
+        library=library,
+        patterns=patterns,
+        today=date(2026, 11, 1),
+    )
+    spin_off = series_episodes(
+        "Die jungen Ärzte",
+        decisions=decisions,
+        timer_rows=[],
+        library=library,
+        patterns=patterns,
+        today=date(2026, 11, 1),
+    )
+
+    assert parent["airing_count"] == 1
+    assert spin_off["airing_count"] == 1
+    assert spin_off["airing"][0]["title"] == "In aller Freundschaft - Die jungen Ärzte"
+
+
+def test_an_old_season_marker_still_belongs_to_the_series() -> None:
+    """"In aller Freundschaft (S11/E24)" airs without a production number."""
+    from dvbviewer_timer.config import load_config
+
+    patterns = load_config("config.example.yaml", {}).series.episode_patterns
+    decisions = [
+        decision("In aller Freundschaft (S11/E24)", "", datetime(2026, 11, 3, 20, 15))
+    ]
+
+    result = series_episodes(
+        "In aller Freundschaft",
+        decisions=decisions,
+        timer_rows=[],
+        library=[],
+        patterns=patterns,
+        today=date(2026, 11, 1),
+    )
+
+    assert result["airing_count"] == 1

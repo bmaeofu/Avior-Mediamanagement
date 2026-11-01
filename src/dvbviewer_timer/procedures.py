@@ -925,12 +925,28 @@ def series_episodes(
 
     airing: list[dict[str, object]] = []
     day = today or date.today()
+    # Series the library and the timers name. An EPG title without an episode
+    # number is otherwise read as its first segment, which made every airing of
+    # "In aller Freundschaft - Die jungen Ärzte" count as In aller Freundschaft.
+    def known(title: str) -> str:
+        return series_key(title, patterns)
+
+    known_heads = {key for head in heads if (key := known(head))}
+
+    def event_head(title: str) -> str:
+        segments = [segment.strip() for segment in title.split(" - ") if segment.strip()]
+        for segment in reversed(segments[1:]):
+            if known(segment) in known_heads:
+                return segment
+        return head_of(title)
+
     for entry in decisions:
         event = entry.get("event")
         if not isinstance(event, EpgEvent):
             continue
-        heads.append(head_of(event.title))
-        if series_key(head_of(event.title), patterns) != wanted:
+        head = event_head(event.title)
+        heads.append(head)
+        if series_key(head, patterns) != wanted:
             continue
         if event.start.date() < day:
             continue

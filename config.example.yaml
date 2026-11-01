@@ -131,8 +131,8 @@ series:
   # airings over three weeks, so set this to false to keep rules in charge.
   record_missing_episodes: true
   episode_patterns:
-    - name: "sxxexx"          # S01E02 / S01_E01
-      pattern: '(?:^|[\s(\-])[Ss]\d{1,2}[\s_]?[Ee]\d{1,2}(?:[\s)\-_]|$)'
+    - name: "sxxexx"          # S01E02 / S01_E01 / S01/E02
+      pattern: '(?:^|[\s(\-])[Ss]\d{1,2}[\s_/]?[Ee]\d{1,2}(?:[\s)\-_]|$)'
     - name: "folge-gesamt"    # (2/4) - episode 2 of 4
       pattern: '\s*\(\s*\d{1,6}\s*/\s*\d{1,6}\s*\)\s*$'
     - name: "folge"           # (74), (4402) - plain episode counter
