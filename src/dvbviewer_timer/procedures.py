@@ -1257,8 +1257,9 @@ def library_search(
         )
         and (not status_needle or movie.log_status.casefold() == status_needle)
     ]
-    # The library is browsed, so the sort is part of the question: by name for a
-    # list, by length to find the long recordings.
+    # The library is browsed, so the sort is part of the question. Only orders a
+    # field can actually provide: name and length. Sorting by resolution would
+    # group the 66,000 files the index knows nothing about.
     if sort == "duration":
         found.sort(
             key=lambda movie: (
@@ -1267,6 +1268,16 @@ def library_search(
                 movie.path.stem.casefold(),
             )
         )
+    elif sort == "duration-asc":
+        found.sort(
+            key=lambda movie: (
+                movie.duration_seconds is None,
+                movie.duration_seconds or 0.0,
+                movie.path.stem.casefold(),
+            )
+        )
+    elif sort == "name-desc":
+        found.sort(key=lambda movie: movie.path.stem.casefold(), reverse=True)
     else:
         found.sort(key=lambda movie: movie.path.stem.casefold())
     bounded = max(1, min(limit, 500))

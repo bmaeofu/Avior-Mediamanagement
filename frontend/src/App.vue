@@ -983,8 +983,10 @@ const libraryGenres = computed(() => {
 });
 
 const librarySortOptions = [
-  { title: "Title", value: "name" },
-  { title: "Length", value: "duration" },
+  { title: "Title A–Z", value: "name" },
+  { title: "Title Z–A", value: "name-desc" },
+  { title: "Length, longest first", value: "duration" },
+  { title: "Length, shortest first", value: "duration-asc" },
 ];
 
 const libraryPageCount = computed(() => {
@@ -1012,6 +1014,22 @@ const seriesResult = ref<SeriesResponse | null>(null);
 const seriesLoading = ref(false);
 const seriesError = ref("");
 const seriesLimit = ref(500);
+// Sorting where the field allows it: a number has an order, a title has an
+// alphabet, a list of airings has a start. Sorting by "Resolution" or "Log"
+// would produce groups nobody can read.
+const seriesSort = ref("number");
+const seriesSortOptions = [
+  { title: "Nr. ascending", value: "number" },
+  { title: "Nr. descending", value: "number-desc" },
+  { title: "Title A–Z", value: "episode" },
+  { title: "Most copies", value: "copies" },
+];
+const seriesAirSort = ref("start");
+const seriesAirSortOptions = [
+  { title: "Start ascending", value: "start" },
+  { title: "Start descending", value: "start-desc" },
+  { title: "Channel", value: "channel" },
+];
 
 /// "12,4 s" - one decimal up to a minute, then minutes and seconds.
 function formatSeconds(value?: number): string {
@@ -1026,6 +1044,38 @@ function useSuggestion(name: string) {
   seriesName.value = name;
   void onLoadSeries();
 }
+
+const sortedSeriesLibrary = computed(() => {
+  const rows = [...(seriesResult.value?.library ?? [])];
+  const byNumber = (left: number | null, right: number | null) =>
+    (left ?? Number.MAX_SAFE_INTEGER) - (right ?? Number.MAX_SAFE_INTEGER);
+  switch (seriesSort.value) {
+    case "number-desc":
+      return rows.sort((a, b) => byNumber(b.number, a.number));
+    case "episode":
+      return rows.sort((a, b) => a.episode.localeCompare(b.episode, "de"));
+    case "copies":
+      return rows.sort((a, b) => b.copies - a.copies || byNumber(a.number, b.number));
+    default:
+      return rows.sort((a, b) => byNumber(a.number, b.number));
+  }
+});
+
+const sortedSeriesAirings = computed(() => {
+  const rows = [...(seriesResult.value?.airing ?? [])];
+  switch (seriesAirSort.value) {
+    case "start-desc":
+      return rows.sort((a, b) => String(b.start ?? "").localeCompare(String(a.start ?? "")));
+    case "channel":
+      return rows.sort(
+        (a, b) =>
+          String(a.channel ?? "").localeCompare(String(b.channel ?? ""), "de") ||
+          String(a.start ?? "").localeCompare(String(b.start ?? "")),
+      );
+    default:
+      return rows.sort((a, b) => String(a.start ?? "").localeCompare(String(b.start ?? "")));
+  }
+});
 
 async function onLoadSeries() {
   const name = seriesName.value.trim();
@@ -2592,6 +2642,14 @@ onBeforeUnmount(() => {
                     </p>
                   </div>
                   <v-select
+                    v-model="seriesSort"
+                    :items="seriesSortOptions"
+                    label="Sort"
+                    density="compact"
+                    hide-details
+                    class="play-target"
+                  />
+                  <v-select
                     v-if="playTargetNames.length"
                     v-model="playTarget"
                     :items="playTargetNames"
@@ -2606,7 +2664,7 @@ onBeforeUnmount(() => {
                   <table class="data-table">
                     <thead><tr><th>Nr.</th><th>Episode</th><th>Copies</th><th>Resolution</th><th>File</th></tr></thead>
                     <tbody>
-                      <tr v-for="row in seriesResult.library" :key="row.path">
+                      <tr v-for="row in sortedSeriesLibrary" :key="row.path">
                         <td class="series-number">{{ row.number ?? "—" }}</td>
                         <td>
                           {{ row.episode }}
@@ -2659,13 +2717,21 @@ onBeforeUnmount(() => {
                     <p class="eyebrow">IN THE GUIDE</p>
                     <h3>Airing ahead — {{ seriesResult.airing_count || 0 }}</h3>
                   </div>
+                  <v-select
+                    v-model="seriesAirSort"
+                    :items="seriesAirSortOptions"
+                    label="Sort"
+                    density="compact"
+                    hide-details
+                    class="play-target"
+                  />
                 </div>
                 <div v-if="!(seriesResult.airing || []).length" class="empty-state">No upcoming airing in the snapshot.</div>
                 <div v-else class="table-scroll">
                   <table class="data-table">
                     <thead><tr><th>Start</th><th>Channel</th><th>Title</th><th>Rule decision</th><th>Timer plan</th></tr></thead>
                     <tbody>
-                      <tr v-for="row in seriesResult.airing" :key="`${row.start}-${row.channel}-${row.title}`">
+                      <tr v-for="row in sortedSeriesAirings" :key="`${row.start}-${row.channel}-${row.title}`">
                         <td>{{ row.start ? formatDate(row.start) : "—" }}</td>
                         <td>{{ row.channel || "—" }}</td>
                         <td>{{ row.title }}</td>

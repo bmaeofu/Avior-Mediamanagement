@@ -159,3 +159,19 @@ def test_sorting_by_length_puts_the_longest_first() -> None:
         "Planet Erde",
     ]
     assert [row["duration_minutes"] for row in result["recordings"]] == [120, 43, None]
+
+
+def test_the_two_other_orders_work_on_the_named_field() -> None:
+    from dataclasses import replace
+
+    short = replace(LIBRARY[2], duration_seconds=43 * 60)
+    long = replace(LIBRARY[0], duration_seconds=120 * 60)
+
+    shortest = library_search([short, long], sort="duration-asc")
+    descending = library_search([short, long], sort="name-desc")
+
+    assert [row["duration_minutes"] for row in shortest["recordings"]] == [43, 120]
+    assert [row["name"] for row in descending["recordings"]] == [
+        "Stralsund - Tote Träume",
+        "SOKO Wismar - Geklaut",
+    ]

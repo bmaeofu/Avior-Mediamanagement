@@ -139,6 +139,10 @@ class ChatHistory:
                 "content": message.get("content") or "",
                 "served_by": message.get("served_by") or {},
                 "took_seconds": message.get("took_seconds") or 0.0,
+                # The answer's own tool calls carry its playback links. Keeping
+                # them only for the newest answer left every earlier answer
+                # without its links after a reload.
+                "tool_calls": list(message.get("tool_calls") or []),
             }
             for message in messages
             if message.get("role") in {"user", "assistant"}
@@ -150,6 +154,7 @@ class ChatHistory:
                     "content": reply,
                     "served_by": served_by or {},
                     "took_seconds": took_seconds,
+                    "tool_calls": list(tool_calls),
                 }
             )
         thread = thread[-MAX_MESSAGES:]
@@ -173,8 +178,8 @@ class ChatHistory:
             rows = []
             for index, message in enumerate(thread):
                 calls = (
-                    json.dumps(list(tool_calls), ensure_ascii=False)
-                    if index == len(thread) - 1 and message["role"] == "assistant"
+                    json.dumps(list(message.get("tool_calls") or ()), ensure_ascii=False)
+                    if message["role"] == "assistant"
                     else "[]"
                 )
                 attribution = (
