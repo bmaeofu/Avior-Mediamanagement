@@ -1602,6 +1602,19 @@ class TimerApplication:
             owners_by_signature,
         )
 
+    def path_exists(self, path: str) -> bool:
+        """Does this path name a recording in the index?
+
+        The chat's claim check uses it: a path from an earlier turn is still a
+        real file, and only a path nothing knows is an invention. Scanning the
+        index costs a few milliseconds per claim - far less than keeping 67,000
+        path strings in memory.
+        """
+        library = self.last_library
+        if library is None:
+            return False
+        return any(str(movie.path) == path for movie in library.movies)
+
     def with_quality(self, result: dict[str, object]) -> dict[str, object]:
         """Fill resolution, length and log state of the rows a client asked for.
 
@@ -2505,6 +2518,7 @@ def create_app(
                     if config.llm.chat is not None
                     else 15.0
                 ),
+                path_exists=service.path_exists,
             )
         except httpx.HTTPError as exc:
             raise HTTPException(status_code=502, detail=f"chat model failed: {exc}") from exc

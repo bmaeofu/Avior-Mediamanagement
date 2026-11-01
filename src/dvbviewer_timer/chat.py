@@ -257,32 +257,44 @@ def _paths_in(value: object, found: set[str]) -> None:
 
 
 def unverified_paths(
-    reply: str, results: Sequence[Mapping[str, object]]
+    reply: str,
+    results: Sequence[Mapping[str, object]],
+    path_exists: Callable[[str], bool] | None = None,
 ) -> list[str]:
-    """Paths the answer names that no tool result ever delivered.
+    """Paths the answer names that nothing backs up.
 
-    The model cannot invent a recording and pass the check: a path is either in
-    the data the turn received or it is not. Numbers alone are too weak - the
-    same number is a library episode, a planned timer and an airing at once.
+    Two sources count as evidence: the tool results of this turn, and the
+    recording index itself - a path from an earlier turn is still a real file, and
+    calling it unproven taught the operator to ignore the warning. A path that
+    neither source knows is an invention.
+
+    Numbers are deliberately not checked: "1152 fehlt" is a legitimate sentence,
+    and a check that flags it would be noise.
     """
     known: set[str] = set()
     for result in results:
         _paths_in(result, known)
-    if not known and "/media/" not in reply:
+    claimed = list(dict.fromkeys(_PATH_IN_REPLY.findall(reply)))
+    if not claimed:
         return []
-    claimed = _PATH_IN_REPLY.findall(reply)
-    return [path for path in dict.fromkeys(claimed) if path not in known]
+    return [
+        path
+        for path in claimed
+        if path not in known and not (path_exists is not None and path_exists(path))
+    ]
 
 
 def with_claim_check(
-    reply: str, results: Sequence[Mapping[str, object]]
+    reply: str,
+    results: Sequence[Mapping[str, object]],
+    path_exists: Callable[[str], bool] | None = None,
 ) -> tuple[str, list[str]]:
     """Append a machine-written warning when the answer cites unknown files.
 
     The text is added to the answer itself, not to a side channel: it belongs to
     the message and outlives the tab.
     """
-    unknown = unverified_paths(reply, results)
+    unknown = unverified_paths(reply, results, path_exists)
     if not unknown:
         return reply, []
     listed = "\n".join(f"  {path}" for path in unknown[:5])
@@ -498,6 +510,13 @@ Regeln:
     sortiere nichts selbst um. Steht die gewünschte Angabe in keiner der Listen,
     sagst du das - erfundene Nummern oder Titel wie "Folge 716 (Nachspiel 3)"
     sind die schlechteste mögliche Antwort.
+13c. Sagt der Operator "spiele X ab", "abspielen" oder "zeig mir X", rufst du
+    zuerst das passende Werkzeug auf (`series_episodes` für eine Serienfolge,
+    `lookup` oder `library_search` für einen Film). Erst dessen Zeile trägt den
+    Abspiel-Link, den die Oberfläche als Knopf zeigt. Ohne Werkzeugaufruf gibt es
+    keinen Knopf, und der Operator muss den Pfad von Hand in einen Player tippen.
+    Danach nennst du Nummer, Titel und den Pfad aus der Zeile - kurz, ohne
+    Bedienungsanleitung für Media-Player.
 13a. Findet ein Werkzeug nichts, prüfe `suggestions` im Ergebnis. Dort stehen die
     nächstliegenden Namen aus genau der Quelle, die gefragt war - Library, EPG,
     Timer. Ist die Liste gefüllt, ist der Name in der Frage falsch geschrieben
@@ -746,6 +765,7 @@ async def chat(
     result_chars: int = 6000,
     history: int = 30,
     now: datetime | None = None,
+    path_exists: Callable[[str], bool] | None = None,
 ) -> dict[str, object]:
     """Run the conversation until the model answers without a tool call.
 
@@ -827,6 +847,7 @@ async def chat(
                 reply, unverified = with_claim_check(
                     (choice.get("content") or "").strip(),
                     [call["result_value"] for call in executed if "result_value" in call],
+                    path_exists,
                 )
                 for call in executed:
                     call.pop("result_value", None)

@@ -550,3 +550,19 @@ def test_the_answer_keeps_its_duration_in_the_archive(tmp_path: Path) -> None:
 
     assert thread is not None
     assert thread.messages[-1].took_seconds == 12.5
+
+
+def test_a_path_from_the_index_counts_as_evidence() -> None:
+    """Episode 334 was named from an earlier turn; the file is real."""
+    real = "/media/tv/KrimiHD/In aller Freundschaft/In aller Freundschaft (334) - Umwege.mkv"
+    invented = "/media/tv/KrimiHD/In aller Freundschaft/In aller Freundschaft (999) - Erfunden.mkv"
+    reply = f"Vorhanden: {real}"
+
+    checked, unknown = with_claim_check(reply, [], lambda path: path == real)
+
+    assert unknown == []
+    assert checked == reply
+
+    _checked, unknown = with_claim_check(f"Vorhanden: {invented}", [], lambda path: path == real)
+
+    assert unknown == [invented]
