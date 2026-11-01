@@ -337,6 +337,10 @@ llm:
     # apply. Reasoning is off (`reasoning: none`), so the heaviest question - a
     # hundred films over seven days - needs about 68 s; ninety leaves margin and
     # still ends a hung host.
+    # The readiness question ("ready?") is asked before every turn: an idle host
+    # answers in well under a second, five seconds separate it from one that is
+    # loading a model or busy with another generation.
+    ready_timeout_seconds: 5
     timeout_seconds: 30
     slow_timeout_seconds: 90
     fallback:

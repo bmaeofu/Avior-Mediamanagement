@@ -9,6 +9,7 @@ the answer is built on.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import time
 from datetime import datetime
@@ -310,8 +311,8 @@ def system_prompt(now: datetime | None = None) -> str:
     )
 
 
-_WARM_CACHE: dict[str, tuple[float, bool]] = {}
-_WARM_TTL = 60.0
+_READY_CACHE: dict[str, tuple[float, float | None]] = {}
+_READY_TTL = 30.0
 # How long an endpoint needed for its last answer. A host that took four seconds
 # is not cut off after five; one that has never answered gets the bare minimum.
 _LATENCY: dict[str, float] = {}
@@ -345,44 +346,76 @@ def _remember(endpoint: Mapping[str, object], seconds: float) -> None:
     _LATENCY[key] = seconds if previous is None else 0.7 * previous + 0.3 * seconds
 
 
-async def _is_warm(http: httpx.AsyncClient, endpoint: Mapping[str, object]) -> bool:
-    """Whether the endpoint already holds this model in memory.
+async def _ready(
+    http: httpx.AsyncClient, endpoint: Mapping[str, object], budget: float = 5.0
+) -> float | None:
+    """Ask the model one word and time how long it needs.
 
-    A host with the model loaded answers in seconds; a cold one loads several
-    gigabytes first. Ollama reports the loaded models, so the warm host is tried
-    first instead of being discovered by a timeout.
+    Reading the loaded models says nothing about a host that is busy with a long
+    generation: it is reachable, warm and still queues the next request. The
+    question "ready?" measures exactly that - a free host answers in well under a
+    second, a busy one does not answer inside the budget at all.
     """
-    if endpoint.get("api") != "ollama":
-        return False
+    key = _endpoint_key(endpoint)
+    cached = _READY_CACHE.get(key)
+    now = time.monotonic()
+    if cached is not None and now - cached[0] < _READY_TTL:
+        return cached[1]
+
     base = str(endpoint.get("base_url") or "").rstrip("/")
     model = str(endpoint.get("model") or "")
-    key = f"{base}#{model}"
-    cached = _WARM_CACHE.get(key)
-    now = time.monotonic()
-    if cached is not None and now - cached[0] < _WARM_TTL:
-        return cached[1]
-    warm = False
+    ollama = endpoint.get("api") == "ollama"
+    payload: dict[str, object] = {
+        "model": model,
+        "messages": [{"role": "user", "content": "ready?"}],
+        "stream": False,
+    }
+    if ollama:
+        payload["options"] = {"num_predict": 2, "temperature": 0}
+        payload["think"] = False
+        url = base + "/api/chat"
+    else:
+        body = dict(payload)
+        body["max_tokens"] = 2
+        payload = body
+        url = (base if base.endswith("/v1") else base + "/v1") + "/chat/completions"
+
+    started = time.monotonic()
     try:
-        response = await http.get(base + "/api/ps", timeout=2.0)
-        loaded = response.json().get("models", [])
-        warm = any(model in {entry.get("name"), entry.get("model")} for entry in loaded)
-    except Exception:  # noqa: BLE001 - an unreachable host is simply not preferred
-        warm = False
-    _WARM_CACHE[key] = (now, warm)
-    return warm
+        await http.post(url, json=payload, timeout=budget)
+        seconds: float | None = time.monotonic() - started
+    except Exception:  # noqa: BLE001 - no answer inside the budget is the answer
+        seconds = None
+    _READY_CACHE[key] = (now, seconds)
+    return seconds
 
 
 async def _preferred(
-    http: httpx.AsyncClient, endpoints: Sequence[Mapping[str, object]]
+    http: httpx.AsyncClient,
+    endpoints: Sequence[Mapping[str, object]],
+    ready_timeout: float = 5.0,
 ) -> list[Mapping[str, object]]:
-    """The endpoints in the order to try them: loaded model first."""
-    flags = [await _is_warm(http, endpoint) for endpoint in endpoints]
+    """The endpoints in the order to try: the one that said "ready" fastest.
+
+    All hosts are asked at once, so the probe costs one round trip, not one per
+    host. A host that did not answer inside three seconds is tried last - it is
+    loading a model or busy with another generation - and one that just timed out
+    is tried after that.
+    """
+    answers = await asyncio.gather(
+        *(_ready(http, endpoint, ready_timeout) for endpoint in endpoints),
+        return_exceptions=True,
+    )
+    seconds = [
+        answer if isinstance(answer, float) else None for answer in answers
+    ]
     ordered = [
         endpoint
-        for warm, endpoint in sorted(zip(flags, endpoints), key=lambda pair: not pair[0])
+        for _value, endpoint in sorted(
+            zip(seconds, endpoints),
+            key=lambda pair: (pair[0] is None, pair[0] if pair[0] is not None else 0.0),
+        )
     ]
-    # A host that just timed out goes last: a second elapsed budget per round
-    # buys nothing, and the answer was waiting on the other one.
     return sorted(ordered, key=_recently_failed)
 
 
@@ -392,7 +425,8 @@ async def chat(
     messages: Sequence[Mapping[str, str]],
     run_tool: Callable[[str, dict[str, object]], Awaitable[dict[str, object]]],
     timeout: float = 30.0,
-    slow_timeout: float = 180.0,
+    slow_timeout: float = 90.0,
+    ready_timeout: float = 5.0,
     client: httpx.AsyncClient | None = None,
     result_chars: int = 6000,
     history: int = 8,
@@ -427,7 +461,7 @@ async def chat(
         for _round in range(MAX_ROUNDS):
             # Re-ordered every round: an endpoint that just timed out is tried
             # last in the next one, so its budget is not spent twice.
-            ordered = await _preferred(http, endpoints)
+            ordered = await _preferred(http, endpoints, ready_timeout)
             choice: dict[str, object] | None = None
             last_error: Exception | None = None
             # First the short budget against every endpoint: an average answer

@@ -488,6 +488,10 @@ class ChatConfig(StrictModel):
     # Reasoning is off by design (see `reasoning`), so the largest measured
     # question - a hundred films over seven days - needs about a minute. Ninety
     # seconds covers it with margin; anything above that is a hung host.
+    # The readiness question ("ready?") must be answered inside this window. An
+    # idle host answers in well under a second; five seconds separates that from
+    # a host that is loading a model or busy with another generation.
+    ready_timeout_seconds: float = Field(default=5.0, gt=0, le=120)
     timeout_seconds: float = Field(default=30.0, gt=0, le=600)
     slow_timeout_seconds: float = Field(default=90.0, gt=0, le=900)
 

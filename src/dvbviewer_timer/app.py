@@ -2281,7 +2281,12 @@ def create_app(
                 slow_timeout=(
                     config.llm.chat.slow_timeout_seconds
                     if config.llm.chat is not None
-                    else 180.0
+                    else 90.0
+                ),
+                ready_timeout=(
+                    config.llm.chat.ready_timeout_seconds
+                    if config.llm.chat is not None
+                    else 5.0
                 ),
             )
         except httpx.HTTPError as exc:

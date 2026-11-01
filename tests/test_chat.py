@@ -79,7 +79,10 @@ def test_the_chat_sends_the_dated_prompt_to_the_model() -> None:
     result = asyncio.run(run())
 
     assert result["reply"] == "Heute Abend läuft nichts auf ARTE."
-    system = seen[0]["messages"][0]
+    # The first request is the readiness probe ("ready?") - the real turn is the
+    # one that carries a system prompt.
+    question = next(payload for payload in seen if payload["messages"][0]["role"] == "system")
+    system = question["messages"][0]
     assert system["role"] == "system"
     assert "30.10.2026" in system["content"]
 
@@ -128,3 +131,43 @@ def test_a_silent_host_is_abandoned_and_the_next_one_answers() -> None:
     assert result["served_by"]["base_url"] == "http://idle:11434"
     assert calls[0] == "busy", "der belegte Host wird zuerst versucht"
     assert calls[-1] == "idle"
+
+
+def test_the_readiness_answer_decides_the_order() -> None:
+    """A host that does not answer "ready?" inside the window is tried last."""
+    import asyncio
+
+    calls: list[str] = []
+
+    class Transport(httpx.AsyncBaseTransport):
+        async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+            host = request.url.host
+            body = request.content.decode()
+            if "ready?" in body and host == "slow":
+                calls.append("probe-slow")
+                raise httpx.ReadTimeout("slow", request=request)
+            if "ready?" in body:
+                calls.append(f"probe-{host}")
+                return httpx.Response(200, json={"message": {"content": "ok"}})
+            calls.append(f"answer-{host}")
+            return httpx.Response(
+                200, json={"message": {"content": "hier", "tool_calls": []}}
+            )
+
+    async def run() -> dict[str, object]:
+        async with httpx.AsyncClient(transport=Transport()) as client:
+            return await chat(
+                endpoints=[
+                    {"base_url": "http://slow:11434", "model": "m", "api": "ollama"},
+                    {"base_url": "http://fast:11434", "model": "m", "api": "ollama"},
+                ],
+                messages=[{"role": "user", "content": "Hallo"}],
+                run_tool=lambda name, arguments: _no_tool(name, arguments),
+                client=client,
+                ready_timeout=5.0,
+            )
+
+    result = asyncio.run(run())
+
+    assert result["served_by"]["base_url"] == "http://fast:11434"
+    assert "answer-slow" not in calls, "der stumme Host wird gar nicht gefragt"

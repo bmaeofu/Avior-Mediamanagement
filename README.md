@@ -70,7 +70,9 @@ lists the archived conversations so one can be picked up again, and *Delete chat
 removes the open conversation after a confirmation. The archive keeps the newest 100
 threads; a title comes from the first question.
 
-`llm.chat.timeout_seconds` (default 30) is the budget for the first attempt
+`llm.chat.ready_timeout_seconds` (default 5) bounds the readiness question
+("ready?") that is asked of every host before a turn; the fastest answer wins and
+the result is reused for 30 s. `llm.chat.timeout_seconds` (default 30) is the budget for the first attempt
 against each host, `llm.chat.slow_timeout_seconds` (default 90) the budget for a
 second pass when every host missed the first. Both are sized for reasoning off:
 the heaviest question - a hundred films over seven days - is measured at 68 s. A host that holds the model in
