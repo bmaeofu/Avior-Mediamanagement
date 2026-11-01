@@ -316,3 +316,25 @@ def test_the_year_comes_from_the_sidecar_info_line_first(tmp_path) -> None:
     assert sidecar_year(from_description) == 2010
     assert sidecar_year(without_year) is None
     assert sidecar_year(without_txt) is None
+
+
+def test_the_recording_date_comes_before_the_file_creation(tmp_path) -> None:
+    """Date= is the broadcast day; Created= only stands in when Date is absent."""
+    from dvbviewer_timer.library import sidecar_recorded_at
+
+    def recording(name: str, fields: str, with_txt: bool = True) -> Path:
+        video = tmp_path / f"{name}.mkv"
+        video.write_bytes(b"")
+        if with_txt:
+            video.with_suffix(".txt").write_text(f"[0]\n{fields}\n", encoding="utf-8")
+        return video
+
+    both = recording("a", "Date=02.08.2023\nCreated=06.10.2026 21:07:07")
+    only_created = recording("b", "Created=06.10.2026 21:07:07")
+    neither = recording("c", "Title=X")
+    without_txt = recording("d", "", with_txt=False)
+
+    assert sidecar_recorded_at(both) == "2023-08-02"
+    assert sidecar_recorded_at(only_created) == "2026-10-06"
+    assert sidecar_recorded_at(neither) is None
+    assert sidecar_recorded_at(without_txt) is None

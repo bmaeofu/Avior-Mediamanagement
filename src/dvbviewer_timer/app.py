@@ -74,6 +74,7 @@ from .library import (
     LibraryIndex,
     MovieFile,
     log_facts_for,
+    sidecar_recorded_at,
     sidecar_year,
     library_from_payload,
     library_payload,
@@ -1643,6 +1644,7 @@ class TimerApplication:
                     not row.get("resolution")
                     or not row.get("duration_minutes")
                     or not row.get("year")
+                    or not row.get("recorded_at")
                     or str(row.get("log_status") or "").casefold() in {"", "unknown"}
                 )
                 if not needs:
@@ -1661,6 +1663,10 @@ class TimerApplication:
                         year = sidecar_year(Path(path_value))
                         if year:
                             row["year"] = year
+                    if not row.get("recorded_at"):
+                        recorded_at = sidecar_recorded_at(Path(path_value))
+                        if recorded_at:
+                            row["recorded_at"] = recorded_at
                     continue
                 if facts.width and facts.height and not row.get("resolution"):
                     row["resolution"] = f"{facts.width}x{facts.height}"
@@ -1681,6 +1687,10 @@ class TimerApplication:
                     year = sidecar_year(Path(path_value))
                     if year:
                         row["year"] = year
+                if not row.get("recorded_at"):
+                    recorded_at = sidecar_recorded_at(Path(path_value))
+                    if recorded_at:
+                        row["recorded_at"] = recorded_at
         return result
 
     def with_play_links(self, result: dict[str, object]) -> dict[str, object]:

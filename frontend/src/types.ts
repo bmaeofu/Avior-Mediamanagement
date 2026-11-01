@@ -280,6 +280,8 @@ export interface LibraryRow {
   log_status: string;
   duration_minutes: number | null;
   resolution?: string | null;
+  /** Recording day from the .txt sidecar, ISO date. */
+  recorded_at?: string | null;
   play?: SeriesPlayLink[];
 }
 

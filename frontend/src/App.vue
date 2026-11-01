@@ -2381,13 +2381,14 @@ onBeforeUnmount(() => {
                           size="14"
                         />
                       </th>
-                      <th>Genre</th><th>Resolution</th><th>Length</th><th>Log</th><th>File</th><th></th>
+                      <th>Genre</th><th>Recorded</th><th>Resolution</th><th>Length</th><th>Log</th><th>File</th><th></th>
                     </tr>
                   </thead>
                   <tbody>
                     <tr v-for="row in visibleLibraryRows" :key="row.path">
                       <td>{{ row.name }}</td>
                       <td>{{ row.genre || "—" }}</td>
+                      <td>{{ row.recorded_at || "—" }}</td>
                       <td>{{ row.resolution || (row.width && row.height ? `${row.width}x${row.height}` : "—") }}</td>
                       <td>{{ row.duration_minutes ? `${row.duration_minutes} min` : "—" }}</td>
                       <td>{{ row.log_status || "—" }}</td>
@@ -2402,7 +2403,7 @@ onBeforeUnmount(() => {
                           :title="row.path"
                           @click="play(row)"
                         >
-                          Abspielen
+                          Play
                         </v-btn>
                       </td>
                     </tr>
@@ -2938,7 +2939,7 @@ onBeforeUnmount(() => {
                             :title="row.path"
                             @click="play(row)"
                           >
-                            Abspielen
+                            Play
                           </v-btn>
                         </td>
                         <td>{{ row.copies }}</td>
@@ -3169,7 +3170,7 @@ onBeforeUnmount(() => {
                   >
                     <v-expansion-panel-text>
                       <div v-if="playLinks(call).length" class="chat-tools">
-                        <span class="muted small-note">Abspielen:</span>
+                        <span class="muted small-note">Play:</span>
                         <v-chip
                           v-for="link in playLinks(call)"
                           :key="link.url"

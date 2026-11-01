@@ -198,6 +198,41 @@ def _sidecar_info_year(base: str, modified: float) -> int | None:
     return None
 
 
+_DATE_FIELD = re.compile(r"^Date=(\d{2})\.(\d{2})\.(\d{4})", re.MULTILINE)
+_CREATED_FIELD = re.compile(r"^Created=(\d{2})\.(\d{2})\.(\d{4})", re.MULTILINE)
+
+
+@lru_cache(maxsize=8192)
+def _sidecar_recorded_at(base: str, modified: float) -> str | None:
+    """The day the recording was made, as ISO date.
+
+    "Date=" is the broadcast day DVBMS recorded; "Created=" is when the file was
+    written, which is the same day for a timer that fired. A file copied later
+    keeps its Created value, so Date wins where both exist.
+    """
+    try:
+        text = Path(base + ".txt").read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    for pattern in (_DATE_FIELD, _CREATED_FIELD):
+        found = pattern.search(text)
+        if found is not None:
+            day, month, year = found.groups()
+            return f"{year}-{month}-{day}"
+    return None
+
+
+def sidecar_recorded_at(recording: Path) -> str | None:
+    """The recording date from the .txt beside a recording, cached per version."""
+    base = str(recording.with_suffix(""))
+    txt_path = Path(base + ".txt")
+    try:
+        modified = txt_path.stat().st_mtime
+    except OSError:
+        return None
+    return _sidecar_recorded_at(base, modified)
+
+
 def sidecar_year(recording: Path) -> int | None:
     """The year from the .txt beside a recording, cached per file version."""
     base = str(recording.with_suffix(""))
