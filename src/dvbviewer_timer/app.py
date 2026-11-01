@@ -2272,6 +2272,7 @@ def create_app(
                 messages=messages,
                 run_tool=run_chat_tool,
                 result_chars=config.llm.result_chars,
+                history=config.llm.history_messages,
                 now=datetime.now(ZoneInfo(config.timer.timezone)),
                 timeout=(
                     config.llm.chat.timeout_seconds

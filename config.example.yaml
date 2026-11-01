@@ -354,6 +354,10 @@ llm:
       reasoning: none
   # Characters of one tool result the chat may send.
   result_chars: 6000
+  # How many messages of a continued conversation travel with the next turn. The
+  # client sends the whole thread; the bound exists because the context window is
+  # finite and a long chat plus a tool result would overflow it.
+  history_messages: 30
   base_url: null
   model: null
   minimum_confidence: null

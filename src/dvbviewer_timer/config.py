@@ -449,6 +449,10 @@ class LlmConfig(StrictModel):
     # request, which a small fallback instance needs.
     chat: "ChatConfig | None" = None
     result_chars: int = Field(default=6000, ge=500, le=20000)
+    # How many messages of a continued conversation travel with the next turn.
+    # The whole thread is sent by the client; this bound exists because the
+    # context window is finite and a long chat plus a tool result would overflow.
+    history_messages: int = Field(default=30, ge=2, le=200)
 
     @model_validator(mode="after")
     def validate_enabled_settings(self) -> "LlmConfig":

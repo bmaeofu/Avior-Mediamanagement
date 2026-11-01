@@ -382,6 +382,36 @@ async def _model_state(http: httpx.AsyncClient, endpoint: Mapping[str, object]) 
     return state
 
 
+async def _load(
+    http: httpx.AsyncClient, endpoint: Mapping[str, object], budget: float = 15.0
+) -> bool:
+    """Tell the host to load our model, and wait for that.
+
+    A load request carries no conversation. The model is stateless: every turn
+    brings its own history, so an empty prompt here cannot displace the chat the
+    operator is in the middle of.
+    """
+    base = str(endpoint.get("base_url") or "").rstrip("/")
+    model = str(endpoint.get("model") or "")
+    if endpoint.get("api") != "ollama":
+        # No load-only call for the OpenAI-compatible path; the readiness
+        # question does the same job there.
+        return (await _ready(http, endpoint, budget)) is not None
+    payload = {
+        "model": model,
+        "prompt": "",
+        "stream": False,
+        "keep_alive": "30m",
+        "options": {"num_predict": 1, "temperature": 0},
+    }
+    try:
+        await http.post(base + "/api/generate", json=payload, timeout=budget)
+    except Exception:  # noqa: BLE001 - the load runs on, the next call finds it
+        return False
+    _LOADED_CACHE[_endpoint_key(endpoint)] = (time.monotonic(), "loaded")
+    return True
+
+
 async def _ready(
     http: httpx.AsyncClient, endpoint: Mapping[str, object], budget: float = 5.0
 ) -> float | None:
@@ -466,7 +496,7 @@ async def _preferred(
     if not ordered and empty:
         # Nobody has the model: let the first host load it, and wait for that.
         host = empty[0]
-        await _ready(http, host, load_timeout)
+        await _load(http, host, load_timeout)
         ordered.append(host)
         empty = empty[1:]
 
@@ -486,14 +516,17 @@ async def chat(
     load_timeout: float = 15.0,
     client: httpx.AsyncClient | None = None,
     result_chars: int = 6000,
-    history: int = 8,
+    history: int = 30,
     now: datetime | None = None,
 ) -> dict[str, object]:
     """Run the conversation until the model answers without a tool call.
 
-    A tool result is trimmed to `result_chars`, and only the newest `history`
-    messages are sent: the fallback instance may have a 4k context, and a full
-    timer table would not fit in it.
+    The whole conversation the client sent is passed on - every endpoint the turn
+    reaches gets the same list, so a switch mid-turn keeps the context. Only a
+    very long thread is trimmed to `history` messages, because the context window
+    is finite; the newest ones are the ones a follow-up refers to.
+
+    A tool result is trimmed to `result_chars` for the same reason.
     """
     tools = [_tool_spec(procedure) for procedure in PROCEDURES if procedure["name"] in READ_PROCEDURES]
     tools.append(OFFER_TOOL)

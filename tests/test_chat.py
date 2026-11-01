@@ -269,9 +269,12 @@ def test_with_no_model_loaded_the_first_host_is_told_to_load_it() -> None:
             host = request.url.host
             if request.url.path.endswith("/api/ps"):
                 return httpx.Response(200, json={"models": []})
+            if request.url.path.endswith("/api/generate"):
+                calls.append(f"load-{host}")
+                return httpx.Response(200, json={"response": "", "done": True})
             body = request.content.decode()
             if "ready?" in body:
-                calls.append(f"load-{host}")
+                calls.append(f"probe-{host}")
                 return httpx.Response(200, json={"message": {"content": "ok"}})
             calls.append(f"answer-{host}")
             return httpx.Response(
@@ -295,3 +298,55 @@ def test_with_no_model_loaded_the_first_host_is_told_to_load_it() -> None:
 
     assert result["served_by"]["base_url"] == "http://first:11434"
     assert calls[0] == "load-first", "die primäre Instanz wird mit dem Laden beauftragt"
+
+
+def test_every_endpoint_receives_the_same_conversation() -> None:
+    """A switch mid-turn must not drop what the operator already said."""
+    import asyncio
+
+    seen: list[list[dict[str, str]]] = []
+
+    class Transport(httpx.AsyncBaseTransport):
+        async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+            host = request.url.host
+            if request.url.path.endswith("/api/ps"):
+                models = [] if host == "cold" else [{"name": "m", "model": "m"}]
+                return httpx.Response(200, json={"models": models})
+            payload = json.loads(request.content)
+            if payload["messages"][0]["content"] == "ready?":
+                return httpx.Response(200, json={"message": {"content": "ok"}})
+            if host == "first":
+                raise httpx.ReadTimeout("first", request=request)
+            seen.append(payload["messages"])
+            return httpx.Response(
+                200, json={"message": {"content": "hier", "tool_calls": []}}
+            )
+
+    thread = [
+        {"role": "user", "content": "Welche Filme kommen morgen?"},
+        {"role": "assistant", "content": "Zwei Stück."},
+        {"role": "user", "content": "Und übermorgen?"},
+    ]
+
+    async def run() -> dict[str, object]:
+        async with httpx.AsyncClient(transport=Transport()) as client:
+            return await chat(
+                endpoints=[
+                    {"base_url": "http://first:11434", "model": "m", "api": "ollama"},
+                    {"base_url": "http://second:11434", "model": "m", "api": "ollama"},
+                ],
+                messages=thread,
+                run_tool=lambda name, arguments: _no_tool(name, arguments),
+                client=client,
+            )
+
+    result = asyncio.run(run())
+
+    assert result["served_by"]["base_url"] == "http://second:11434"
+    conversation = seen[-1]
+    assert conversation[0]["role"] == "system"
+    assert [message["content"] for message in conversation[1:]] == [
+        "Welche Filme kommen morgen?",
+        "Zwei Stück.",
+        "Und übermorgen?",
+    ]

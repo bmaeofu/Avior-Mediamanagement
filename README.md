@@ -70,6 +70,12 @@ lists the archived conversations so one can be picked up again, and *Delete chat
 removes the open conversation after a confirmation. The archive keeps the newest 100
 threads; a title comes from the first question.
 
+The conversation travels with every turn: the client sends the thread it holds,
+the service passes the newest `llm.history_messages` (default 30) of it to every
+endpoint the turn reaches, so a switch mid-turn keeps what was said. The load
+request carries no conversation at all - it is `/api/generate` with an empty
+prompt, and the model is stateless, so it cannot displace the running chat.
+
 Before a turn the service asks `/api/ps` on every host: the one that holds the
 model answers "ready?" and the fastest wins; a host with a *different* model steps
 back, because swapping costs more than asking the other instance; when no host
