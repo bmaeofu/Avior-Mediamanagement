@@ -143,6 +143,9 @@ def test_the_readiness_answer_decides_the_order() -> None:
         async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
             host = request.url.host
             body = request.content.decode()
+            if request.url.path.endswith("/api/ps"):
+                # Both hosts have the model in memory, so the probe decides.
+                return httpx.Response(200, json={"models": [{"name": "m", "model": "m"}]})
             if "ready?" in body and host == "slow":
                 calls.append("probe-slow")
                 raise httpx.ReadTimeout("slow", request=request)
@@ -171,3 +174,42 @@ def test_the_readiness_answer_decides_the_order() -> None:
 
     assert result["served_by"]["base_url"] == "http://fast:11434"
     assert "answer-slow" not in calls, "der stumme Host wird gar nicht gefragt"
+
+
+def test_a_host_without_the_model_is_not_asked_first() -> None:
+    """A host that would have to load the model pays 13 s before it answers."""
+    import asyncio
+
+    calls: list[str] = []
+
+    class Transport(httpx.AsyncBaseTransport):
+        async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+            host = request.url.host
+            if request.url.path.endswith("/api/ps"):
+                models = [] if host == "cold" else [{"name": "m", "model": "m"}]
+                return httpx.Response(200, json={"models": models})
+            body = request.content.decode()
+            if "ready?" in body:
+                calls.append(f"probe-{host}")
+                return httpx.Response(200, json={"message": {"content": "ok"}})
+            calls.append(f"answer-{host}")
+            return httpx.Response(
+                200, json={"message": {"content": "hier", "tool_calls": []}}
+            )
+
+    async def run() -> dict[str, object]:
+        async with httpx.AsyncClient(transport=Transport()) as client:
+            return await chat(
+                endpoints=[
+                    {"base_url": "http://cold:11434", "model": "m", "api": "ollama"},
+                    {"base_url": "http://warm:11434", "model": "m", "api": "ollama"},
+                ],
+                messages=[{"role": "user", "content": "Hallo"}],
+                run_tool=lambda name, arguments: _no_tool(name, arguments),
+                client=client,
+            )
+
+    result = asyncio.run(run())
+
+    assert result["served_by"]["base_url"] == "http://warm:11434"
+    assert "probe-cold" not in calls, "ein kalter Host wird nicht mit Fragen geweckt"

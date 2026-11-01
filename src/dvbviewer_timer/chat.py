@@ -346,6 +346,39 @@ def _remember(endpoint: Mapping[str, object], seconds: float) -> None:
     _LATENCY[key] = seconds if previous is None else 0.7 * previous + 0.3 * seconds
 
 
+_LOADED_CACHE: dict[str, tuple[float, bool | None]] = {}
+_LOADED_TTL = 15.0
+
+
+async def _loaded(http: httpx.AsyncClient, endpoint: Mapping[str, object]) -> bool | None:
+    """Whether the host has *this* model in memory.
+
+    A host without it pays the load first - measured at 13 s for a 3.9 GB
+    quantisation - so it is only used when no other host answers. `None` means
+    the host does not report its models (the OpenAI-compatible path does not).
+    """
+    if endpoint.get("api") != "ollama":
+        return None
+    base = str(endpoint.get("base_url") or "").rstrip("/")
+    model = str(endpoint.get("model") or "")
+    key = _endpoint_key(endpoint)
+    cached = _LOADED_CACHE.get(key)
+    now = time.monotonic()
+    if cached is not None and now - cached[0] < _LOADED_TTL:
+        return cached[1]
+    loaded: bool | None
+    try:
+        response = await http.get(base + "/api/ps", timeout=2.0)
+        models = response.json().get("models", [])
+        loaded = any(
+            model in {entry.get("name"), entry.get("model")} for entry in models
+        )
+    except Exception:  # noqa: BLE001 - an unreachable host is not a candidate
+        loaded = None
+    _LOADED_CACHE[key] = (now, loaded)
+    return loaded
+
+
 async def _ready(
     http: httpx.AsyncClient, endpoint: Mapping[str, object], budget: float = 5.0
 ) -> float | None:
@@ -395,27 +428,43 @@ async def _preferred(
     endpoints: Sequence[Mapping[str, object]],
     ready_timeout: float = 5.0,
 ) -> list[Mapping[str, object]]:
-    """The endpoints in the order to try: the one that said "ready" fastest.
+    """The endpoints in the order to try them.
 
-    All hosts are asked at once, so the probe costs one round trip, not one per
-    host. A host that did not answer inside three seconds is tried last - it is
-    loading a model or busy with another generation - and one that just timed out
-    is tried after that.
+    First the hosts that have this model in memory, among them the one that
+    answered "ready?" fastest; then the ones that are loaded but silent; last the
+    hosts that would have to load the model first. When no host has it, the probe
+    would only pay the load, so the first endpoint keeps its place and the real
+    request does the loading.
     """
-    answers = await asyncio.gather(
-        *(_ready(http, endpoint, ready_timeout) for endpoint in endpoints),
-        return_exceptions=True,
+    loaded = await asyncio.gather(
+        *(_loaded(http, endpoint) for endpoint in endpoints), return_exceptions=True
     )
-    seconds = [
-        answer if isinstance(answer, float) else None for answer in answers
+    flags = [value if isinstance(value, bool) else None for value in loaded]
+
+    candidates = [
+        (index, endpoint)
+        for index, (endpoint, flag) in enumerate(zip(endpoints, flags))
+        if flag is not False
     ]
-    ordered = [
-        endpoint
-        for _value, endpoint in sorted(
-            zip(seconds, endpoints),
-            key=lambda pair: (pair[0] is None, pair[0] if pair[0] is not None else 0.0),
-        )
+    answers = await asyncio.gather(
+        *(_ready(http, endpoint, ready_timeout) for _index, endpoint in candidates),
+        return_exceptions=True,
+    ) if candidates else []
+
+    ranked: list[tuple[int, float, int, Mapping[str, object]]] = []
+    for (index, endpoint), answer in zip(candidates, answers):
+        seconds = answer if isinstance(answer, float) else None
+        tier = 0 if seconds is not None else 1
+        ranked.append((tier, seconds if seconds is not None else 1e9, index, endpoint))
+
+    cold = [
+        (2, 1e9, index, endpoint)
+        for index, (endpoint, flag) in enumerate(zip(endpoints, flags))
+        if flag is False
     ]
+    ranked.extend(cold)
+    ranked.sort(key=lambda row: row[:3])
+    ordered = [endpoint for *_rest, endpoint in ranked]
     return sorted(ordered, key=_recently_failed)
 
 
