@@ -905,6 +905,30 @@ function callResultSummary(call: ChatToolCall): string {
 // The library view: the recording index the last cycle built, with the filters
 // the other lists have. The index is name-only, so the page asks for the
 // resolution of the rows it shows - one log read per visible row, cached.
+// One target for the whole list instead of a chip per row: 320 rows of selects
+// would cost more than they explain. The default follows the device, the way the
+// movie-db player does it.
+const playTargetNames = computed(() =>
+  (config.value?.playback?.targets ?? []).map((target) => target.name),
+);
+const playTarget = ref("");
+watch(playTargetNames, (names) => {
+  if (!names.length) return;
+  const preferred = /android/i.test(navigator.userAgent) ? "android" : "desktop";
+  playTarget.value = names.includes(preferred) ? preferred : names[0];
+}, { immediate: true });
+
+function playUrl(row: { play?: { name: string; url: string }[] }): string | null {
+  const links = row.play ?? [];
+  const chosen = links.find((link) => link.name === playTarget.value) ?? links[0];
+  return chosen?.url ?? null;
+}
+
+function play(row: { play?: { name: string; url: string }[] }): void {
+  const url = playUrl(row);
+  if (url) window.location.href = url;
+}
+
 const libraryQuery = ref("");
 const libraryGenre = ref<string | null>(null);
 const libraryRoot = ref<string | null>(null);
@@ -2002,6 +2026,14 @@ onBeforeUnmount(() => {
                   density="compact"
                   hide-details
                 />
+                <v-select
+                  v-if="playTargetNames.length"
+                  v-model="playTarget"
+                  :items="playTargetNames"
+                  label="Playback target"
+                  density="compact"
+                  hide-details
+                />
                 <v-btn color="primary" :loading="libraryLoading" @click="loadLibrary(true)">Search</v-btn>
                 <v-btn variant="text" @click="clearLibraryFilters">Clear</v-btn>
               </div>
@@ -2043,18 +2075,17 @@ onBeforeUnmount(() => {
                       <td>{{ row.log_status || "—" }}</td>
                       <td class="series-path">{{ row.path }}</td>
                       <td>
-                        <v-chip
-                          v-for="link in row.play || []"
-                          :key="link.url"
-                          tag="a"
-                          :href="link.url"
-                          size="small"
+                        <v-btn
+                          v-if="playUrl(row)"
+                          size="x-small"
                           variant="tonal"
                           color="primary"
                           class="play-chip"
+                          :title="row.path"
+                          @click="play(row)"
                         >
-                          Play · {{ link.name }}
-                        </v-chip>
+                          Abspielen
+                        </v-btn>
                       </td>
                     </tr>
                   </tbody>
@@ -2546,6 +2577,15 @@ onBeforeUnmount(() => {
                       sort last.
                     </p>
                   </div>
+                  <v-select
+                    v-if="playTargetNames.length"
+                    v-model="playTarget"
+                    :items="playTargetNames"
+                    label="Playback target"
+                    density="compact"
+                    hide-details
+                    class="play-target"
+                  />
                 </div>
                 <div v-if="!(seriesResult.library || []).length" class="empty-state">No recording of this series in the index.</div>
                 <div v-else class="table-scroll">
@@ -2556,19 +2596,17 @@ onBeforeUnmount(() => {
                         <td class="series-number">{{ row.number ?? "—" }}</td>
                         <td>
                           {{ row.episode }}
-                          <v-chip
-                            v-for="link in row.play || []"
-                            :key="link.url"
-                            tag="a"
-                            :href="link.url"
+                          <v-btn
+                            v-if="playUrl(row)"
                             size="x-small"
                             variant="tonal"
                             color="primary"
                             class="play-chip"
-                            :title="`${link.name}: ${row.path}`"
+                            :title="row.path"
+                            @click="play(row)"
                           >
-                            ▶ {{ link.name }}
-                          </v-chip>
+                            Abspielen
+                          </v-btn>
                         </td>
                         <td>{{ row.copies }}</td>
                         <td>{{ row.resolution || "—" }}</td>
@@ -3216,6 +3254,7 @@ h3 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -.015em; }
 .chat-served-by { font-size: 11px; color: #75837b; margin: -2px 0 8px 4px; }
 .suggestion-row { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 .library-pager { display: flex; justify-content: flex-end; gap: 8px; padding: 8px 16px 16px; }
+.play-target { max-width: 170px; }
 .data-table { width: 100%; border-collapse: collapse; font-size: 12px; text-align: left; }
 .data-table th { padding: 12px 15px; color: #61746b; background: #f7f9f7; font-size: 10px; letter-spacing: .08em; text-transform: uppercase; white-space: nowrap; }
 .data-table td { padding: 14px 15px; border-top: 1px solid #edf1ed; vertical-align: top; min-width: 110px; }

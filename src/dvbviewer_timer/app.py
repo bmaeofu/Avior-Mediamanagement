@@ -123,11 +123,15 @@ rem The service emits dvbplay://<host>/<path>; the handler turns that into a UNC
 rem path and hands the file to the program Windows associates with it.
 set "dir=%LOCALAPPDATA%\dvbplay"
 mkdir "%dir%" 2>nul
+rem A handler installed by movie-db is proven on this machine: do not replace it,
+rem both understand dvbplay://host/path.
+if exist "%dir%\dvbplay.ps1" goto register
 > "%dir%\dvbplay.ps1" echo param([Parameter(Mandatory = $true)][string]$Url)
 >> "%dir%\dvbplay.ps1" echo $rest = ($Url -replace '^dvbplay://', '').TrimEnd('/', '\')
 >> "%dir%\dvbplay.ps1" echo $rest = [System.Uri]::UnescapeDataString($rest)
 >> "%dir%\dvbplay.ps1" echo if ($rest -match '^\\\\') { $path = $rest } else { $path = '\\' + ($rest -replace '/', '\') }
 >> "%dir%\dvbplay.ps1" echo Start-Process -FilePath $path
+:register
 reg add "HKCU\Software\Classes\dvbplay" /ve /d "URL:dvbplay Protocol" /f >nul
 reg add "HKCU\Software\Classes\dvbplay" /v "URL Protocol" /d "" /f >nul
 reg add "HKCU\Software\Classes\dvbplay\shell\open\command" /ve /d "powershell.exe -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File \"%dir%\dvbplay.ps1\" \"%%1\"" /f >nul
