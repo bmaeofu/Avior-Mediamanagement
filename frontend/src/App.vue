@@ -891,6 +891,20 @@ function callResultSummary(call: ChatToolCall): string {
   return "Ergebnis";
 }
 
+/// Links that hand a recording to the operating system: the service builds the
+/// URL (scheme plus the client's path), the browser only offers the click.
+function playLinks(call: ChatToolCall): { play: string; label: string }[] {
+  const data = parsedResult(call);
+  const rows = Array.isArray(data?.rows) ? data.rows : [];
+  return rows
+    .filter((row) => row && typeof (row as Record<string, unknown>).play === "string")
+    .map((row) => {
+      const entry = row as Record<string, unknown>;
+      const label = String(entry.episode || entry.title || entry.name || "Abspielen");
+      return { play: String(entry.play), label };
+    });
+}
+
 function prettyResult(result?: string): string {
   if (!result) return "";
   try {
@@ -2257,6 +2271,20 @@ onBeforeUnmount(() => {
                     elevation="0"
                   >
                     <v-expansion-panel-text>
+                      <div v-if="playLinks(call).length" class="chat-tools">
+                        <span class="muted small-note">Abspielen:</span>
+                        <v-chip
+                          v-for="link in playLinks(call)"
+                          :key="link.play"
+                          tag="a"
+                          :href="link.play"
+                          size="small"
+                          variant="tonal"
+                          color="primary"
+                        >
+                          {{ link.label }}
+                        </v-chip>
+                      </div>
                       <pre class="error-trace">{{ prettyResult(call.result) }}</pre>
                     </v-expansion-panel-text>
                   </v-expansion-panel>

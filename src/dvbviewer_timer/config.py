@@ -520,8 +520,36 @@ class ChatConfig(StrictModel):
         )
 
 
+class PlaybackConfig(StrictModel):
+    """How a recording on the share becomes a link the browser can hand to the OS.
+
+    Browsers cannot start a program by themselves, but a click on a link with a
+    registered scheme reaches it. The path inside the container is not the path
+    the client sees, so every prefix in `path_map` is translated first.
+    """
+
+    url_template: str | None = None
+    path_map: dict[str, str] = {}
+
+    def url_for(self, container_path: str | None) -> str | None:
+        if not self.url_template or not container_path:
+            return None
+        mapped = None
+        for prefix, target in self.path_map.items():
+            if container_path.startswith(prefix):
+                mapped = target.rstrip("\\/") + container_path[len(prefix) :]
+                break
+        if mapped is None:
+            return None
+        # A Windows client expects backslashes throughout the UNC path.
+        if mapped.startswith("\\\\") or mapped.startswith("\\\\\\\\"):
+            mapped = mapped.replace("/", "\\")
+        return self.url_template.replace("{{path}}", mapped)
+
+
 class AppConfig(StrictModel):
     server: ServerConfig
+    playback: PlaybackConfig = PlaybackConfig()
     media: MediaConfig = MediaConfig()
     epg: EpgConfig = EpgConfig()
     channels: tuple[ChannelConfig, ...] = ()

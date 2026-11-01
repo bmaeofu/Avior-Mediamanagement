@@ -116,6 +116,21 @@ from .rules import (
 
 LibraryScanner = Callable[..., LibraryIndex]
 
+PLAY_HELPER = r"""@echo off
+rem Installs the dvbplay:// scheme for the current user - no admin rights needed.
+rem A click on such a link hands the file to the program Windows associates with it.
+set "dir=%LOCALAPPDATA%\dvbplay"
+mkdir "%dir%" 2>nul
+> "%dir%\play.ps1" echo param([string]$url)
+>> "%dir%\play.ps1" echo $path = [System.Uri]::UnescapeDataString($url.Substring($url.IndexOf('://') + 3))
+>> "%dir%\play.ps1" echo Start-Process -FilePath $path
+reg add "HKCU\Software\Classes\dvbplay" /ve /d "URL:dvbplay Protocol" /f >nul
+reg add "HKCU\Software\Classes\dvbplay" /v "URL Protocol" /d "" /f >nul
+reg add "HKCU\Software\Classes\dvbplay\shell\open\command" /ve /d "powershell.exe -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File \"%dir%\play.ps1\" \"%%1\"" /f >nul
+echo Fertig: dvbplay:// startet das Standardprogramm.
+pause
+"""
+
 # The glossary a chat client may load instead of keeping its own copy.
 LLM_CONTEXT = Path(__file__).parent / "llm_context.md"
 LogFactsReader = Callable[[MovieFile], LogFacts | None]
@@ -1569,6 +1584,28 @@ class TimerApplication:
             owners_by_signature,
         )
 
+    def with_play_links(self, result: dict[str, object]) -> dict[str, object]:
+        """Add a `play` link to every row that names a recording.
+
+        The link is built here, not by the model: a path it invents would point
+        nowhere, and the container path has to be translated for the client first.
+        """
+        if not self.config.playback.url_template:
+            return result
+        for key in ("library", "existing", "new", "timers", "recordings"):
+            rows = result.get(key)
+            if not isinstance(rows, list):
+                continue
+            for row in rows:
+                if not isinstance(row, dict):
+                    continue
+                path = row.get("existing") or row.get("path")
+                if isinstance(path, str):
+                    url = self.config.playback.url_for(path)
+                    if url:
+                        row["play"] = url
+        return result
+
     def series_genres(self) -> dict[str, str]:
         """Genre per recorded series, rebuilt when the library changes."""
         library = self.last_library
@@ -2001,7 +2038,16 @@ def create_app(
             if service.last_library_scanned_at
             else None
         )
-        return result
+        return service.with_play_links(result)
+
+    @app.get("/api/play-helper.cmd", response_class=PlainTextResponse)
+    async def get_play_helper():
+        """The installer for the dvbplay:// scheme on a Windows client.
+
+        A registry value cannot expand %LOCALAPPDATA%, so the script writes the
+        helper and registers the scheme with the resolved path in one go.
+        """
+        return PLAY_HELPER
 
     @app.get("/api/plan-summary")
     async def get_plan_summary():
@@ -2072,7 +2118,22 @@ def create_app(
             tier_pattern=service.config.media.quality_tier_pattern,
         )
         result["freshness"] = service.freshness()
-        return result
+        return service.with_play_links(result)
+
+    @app.get("/api/series-episodes")
+    async def get_series_episodes(name: str, limit: int = 100):
+        """Every episode of one series: in the library, planned, upcoming."""
+        library = service.last_library
+        result = procedures_module.series_episodes(
+            name,
+            decisions=service.last_decisions,
+            timer_rows=await all_timer_rows(),
+            library=library.movies if library is not None else (),
+            patterns=service.config.series.episode_patterns,
+            limit=limit,
+        )
+        result["freshness"] = service.freshness()
+        return service.with_play_links(result)
 
     async def run_chat_tool(name: str, arguments: dict[str, object]) -> dict[str, object]:
         """Run one procedure for the chat, with the service's own data."""
@@ -2152,7 +2213,7 @@ def create_app(
                 today=today,
             )
             result["freshness"] = service.freshness()
-            return result
+            return service.with_play_links(result)
         if name == "include_broadcast":
             resolved = procedures_module.resolve_include(
                 service.last_decisions,
@@ -2202,7 +2263,7 @@ def create_app(
                 if service.last_library_scanned_at
                 else None
             )
-            return result
+            return service.with_play_links(result)
         if name == "planned_recordings":
             first = _iso_date(str(arguments.get("from") or "")) or today
             # A title question ("which episodes of X are planned") is not a date
@@ -2228,6 +2289,7 @@ def create_app(
                 tier_pattern=service.config.media.quality_tier_pattern,
             )
             result["freshness"] = service.freshness()
+            service.with_play_links(result)
             if ignored:
                 result["ignored_arguments"] = ignored
             return result

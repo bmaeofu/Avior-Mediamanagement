@@ -288,3 +288,42 @@ def test_the_stack_passes_every_environment_variable_the_loader_reads() -> None:
         "OLLAMA_MODEL_FALLBACK",
     ):
         assert name in environment, f"compose.yaml does not forward {name}"
+
+
+def test_the_playback_template_maps_the_container_path() -> None:
+    from dvbviewer_timer.config import PlaybackConfig
+
+    playback = PlaybackConfig(
+        url_template="dvbplay://{{path}}",
+        path_map={"/media": "\\\\192.168.178.75\\media"},
+    )
+
+    assert playback.url_for("/media/tv/FilmeHD7/Film.mkv") == (
+        "dvbplay://\\\\192.168.178.75\\media\\tv\\FilmeHD7\\Film.mkv"
+    )
+
+
+def test_a_path_outside_the_map_gets_no_link() -> None:
+    from dvbviewer_timer.config import PlaybackConfig
+
+    playback = PlaybackConfig(url_template="dvbplay://{{path}}", path_map={"/media": "X"})
+
+    assert playback.url_for("/state/library-index.json") is None
+    assert playback.url_for(None) is None
+
+
+def test_without_a_template_there_is_no_link() -> None:
+    from dvbviewer_timer.config import PlaybackConfig
+
+    assert PlaybackConfig().url_for("/media/tv/x.mkv") is None
+
+
+def test_a_windows_share_gets_backslashes_throughout() -> None:
+    from dvbviewer_timer.config import PlaybackConfig
+
+    playback = PlaybackConfig(
+        url_template="dvbplay://{{path}}",
+        path_map={"/media": "\\\\server\\media"},
+    )
+
+    assert playback.url_for("/media/tv/a/b.mkv") == "dvbplay://\\\\server\\media\\tv\\a\\b.mkv"

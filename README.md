@@ -383,6 +383,26 @@ The read side - `status`, `channels`, `decisions`, `timers`, `library`, `lookup`
 `GET` only and mutates nothing, which is why a chat client may call it without
 confirmation.
 
+## Play a recording on the client
+
+A browser cannot start a program. It can hand a file to the operating system when
+the operator clicks a link whose scheme is registered there:
+
+```yaml
+playback:
+  url_template: "dvbplay://{{path}}"
+  path_map:
+    "/media": "\\\\192.168.178.75\\media"
+```
+
+The service builds that link from the path it already knows (`existing` in a plan
+row, `path` in a library row) - the model never writes one. On a Windows client,
+`GET /api/play-helper.cmd` installs the scheme for the current user without admin
+rights: it writes a small PowerShell file and registers `dvbplay://` in
+`HKCU\Software\Classes`. A click then starts whatever Windows associates with
+`.mkv`, not a fixed player. Android reaches the same goal with an `intent://` URL
+if a player registers the scheme.
+
 ## Local development and verification
 
 Python 3.12+, Node 24+, npm, and ffprobe are required for a native run. The pinned shared library is private; local installation requires GitHub credentials configured for its clone URL. Docker/Compose passes `GIT_TOKEN` only as a build argument scoped to the install step.

@@ -19,6 +19,16 @@ avior_go:
   database: "Avior"
   timeout_seconds: 10
 
+# A browser cannot start a program. A click on a link with a registered scheme
+# can: the service builds such a link from the recording's path, and the client
+# hands the file to the program Windows associates with .mkv. The container path
+# is translated first - the client sees the share, not /media.
+# Install once per Windows client: GET /api/play-helper.cmd
+playback:
+  url_template: "dvbplay://{{path}}"
+  path_map:
+    "/media": "\\\\192.168.178.75\\media"
+
 media:
   # Only finished transcode roots. Do not add /media/transcoded itself: it also
   # holds working directories (tobescraped, failed, check, Highrated, Lowrated)

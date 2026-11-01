@@ -184,6 +184,9 @@ _ROW_KEYS = (
     "verdict",
     "reason",
     "in_library",
+    "episode",
+    "copies",
+    "play",
 )
 
 
