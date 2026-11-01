@@ -27,10 +27,11 @@ avior_go:
 playback:
   targets:
     # Windows: a click starts the program associated with .mkv (see /api/play-helper.cmd).
+    # The handler expects host and forward slashes: dvbplay://host/path.
     - name: desktop
       template: "dvbplay://{{path}}"
       path_map:
-        "/media": "\\\\192.168.178.75\\media"
+        "/media": "192.168.178.75/media"
     # Android: the browser hands the intent to VLC, which opens the share itself.
     - name: android
       template: "intent://{{path}}#Intent;scheme=smb;package=org.videolan.vlc;end"

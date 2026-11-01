@@ -452,14 +452,17 @@ playback:
   targets:
     - name: desktop
       template: "dvbplay://{{path}}"
-      path_map: {"/media": "\\\\192.168.178.75\\media"}
+      path_map: {"/media": "192.168.178.75/media"}
     - name: android
       template: "intent://{{path}}#Intent;scheme=smb;package=org.videolan.vlc;end"
       path_map: {"/media": "192.168.178.75/media"}
 ```
 
-Every target brings its own view of the share, because the desktop wants a UNC
-path and Android a URI.
+The desktop form is `dvbplay://<host>/<path>` with forward slashes - the same
+shape movie-db emits, so one handler serves both. The handler strips the scheme,
+URL-decodes, turns `host/path` into `\\host\path` and starts the file; the
+script in `%LOCALAPPDATA%\dvbplay\dvbplay.ps1` is installed by
+`GET /api/play-helper.cmd`.
 
 The service builds that link from the path it already knows (`existing` in a plan
 row, `path` in a library row) - the model never writes one. On a Windows client,

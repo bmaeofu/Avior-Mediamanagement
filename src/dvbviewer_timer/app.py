@@ -119,15 +119,18 @@ LibraryScanner = Callable[..., LibraryIndex]
 
 PLAY_HELPER = r"""@echo off
 rem Installs the dvbplay:// scheme for the current user - no admin rights needed.
-rem A click on such a link hands the file to the program Windows associates with it.
+rem The service emits dvbplay://<host>/<path>; the handler turns that into a UNC
+rem path and hands the file to the program Windows associates with it.
 set "dir=%LOCALAPPDATA%\dvbplay"
 mkdir "%dir%" 2>nul
-> "%dir%\play.ps1" echo param([string]$url)
->> "%dir%\play.ps1" echo $path = [System.Uri]::UnescapeDataString($url.Substring($url.IndexOf('://') + 3))
->> "%dir%\play.ps1" echo Start-Process -FilePath $path
+> "%dir%\dvbplay.ps1" echo param([Parameter(Mandatory = $true)][string]$Url)
+>> "%dir%\dvbplay.ps1" echo $rest = ($Url -replace '^dvbplay://', '').TrimEnd('/', '\')
+>> "%dir%\dvbplay.ps1" echo $rest = [System.Uri]::UnescapeDataString($rest)
+>> "%dir%\dvbplay.ps1" echo if ($rest -match '^\\\\') { $path = $rest } else { $path = '\\' + ($rest -replace '/', '\') }
+>> "%dir%\dvbplay.ps1" echo Start-Process -FilePath $path
 reg add "HKCU\Software\Classes\dvbplay" /ve /d "URL:dvbplay Protocol" /f >nul
 reg add "HKCU\Software\Classes\dvbplay" /v "URL Protocol" /d "" /f >nul
-reg add "HKCU\Software\Classes\dvbplay\shell\open\command" /ve /d "powershell.exe -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File \"%dir%\play.ps1\" \"%%1\"" /f >nul
+reg add "HKCU\Software\Classes\dvbplay\shell\open\command" /ve /d "powershell.exe -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File \"%dir%\dvbplay.ps1\" \"%%1\"" /f >nul
 echo Fertig: dvbplay:// startet das Standardprogramm.
 pause
 """
