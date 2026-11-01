@@ -2132,6 +2132,7 @@ def create_app(
         root: str | None = None,
         log_status: str | None = None,
         sort: str = "name",
+        days: int | None = None,
     ):
         """Search and page the recording index the last cycle built."""
         library = service.last_library
@@ -2146,6 +2147,7 @@ def create_app(
             log_status=log_status,
             sort=sort,
             roots=service.config.media.search_paths,
+            days=days,
         )
         result["freshness"] = service.freshness()
         result["scanned_at"] = (
@@ -2385,6 +2387,7 @@ def create_app(
                 query=str(arguments.get("q") or ""),
                 kind=(str(arguments["kind"]) if arguments.get("kind") else None),
                 limit=number(arguments.get("limit"), 50),
+                days=(number(arguments.get("days"), 0) or None) if arguments.get("days") else None,
             )
             result["freshness"] = service.freshness()
             result["scanned_at"] = (

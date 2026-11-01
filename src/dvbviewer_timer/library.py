@@ -31,6 +31,10 @@ class MovieFile:
     probe_error: str | None = None
     info_line: str | None = None
     txt_duration_minutes: int | None = None
+    # Modification time of the .mkv, in epoch seconds. The scan gets it from the
+    # directory stat it already performs, so "what arrived this week" costs no
+    # extra round trip over the share.
+    modified: float | None = None
 
 
 @dataclass(frozen=True)
@@ -334,7 +338,10 @@ def strip_series_banner(stem: str, banners: Sequence[str]) -> list[str]:
 
 
 def index_entry(
-    path: Path, prefixes: Sequence[str] = (), banners: Sequence[str] = ()
+    path: Path,
+    prefixes: Sequence[str] = (),
+    banners: Sequence[str] = (),
+    modified: float | None = None,
 ) -> MovieFile:
     """Library entry from the file name alone.
 
@@ -368,6 +375,7 @@ def index_entry(
         height=None,
         audio_codecs=(),
         audio_channels=(),
+        modified=modified,
     )
 
 
@@ -500,6 +508,7 @@ def scan_library(
                 files = list(cached.get("files") or ())
                 subdirectories = list(cached.get("dirs") or ())
                 sizes = dict(cached.get("sizes") or {})
+                modified_times = dict(cached.get("modified") or {})
             else:
                 try:
                     with os.scandir(directory) as entries:
@@ -510,13 +519,16 @@ def scan_library(
                 files = []
                 subdirectories = []
                 sizes = {}
+                modified_times = {}
                 for entry in collected:
                     if entry.name.casefold().endswith(".mkv"):
                         files.append(entry.name)
                         try:
                             # Windows answers this from the directory listing it
-                            # already read; the size costs no extra round trip.
-                            sizes[entry.name] = entry.stat(follow_symlinks=False).st_size
+                            # already read; size and time cost no extra round trip.
+                            stat_result = entry.stat(follow_symlinks=False)
+                            sizes[entry.name] = stat_result.st_size
+                            modified_times[entry.name] = stat_result.st_mtime
                         except OSError as exc:
                             record_walk_error(exc)
                         continue
@@ -531,6 +543,7 @@ def scan_library(
                         "files": files,
                         "dirs": subdirectories,
                         "sizes": sizes,
+                        "modified": modified_times,
                     }
             root_bytes_total = sum(sizes.get(name, 0) for name in files)
             root_size = root_bytes.setdefault(str(root), 0) + root_bytes_total
@@ -539,7 +552,10 @@ def scan_library(
                 path = Path(directory) / name
                 try:
                     movies_by_path[str(path)] = index_entry(
-                        path, series_prefixes, series_banners
+                        path,
+                        series_prefixes,
+                        series_banners,
+                        modified_times.get(name),
                     )
                 except Exception as exc:  # noqa: BLE001 - one bad file must not abort the scan
                     errors.append(f"could not index {path}: {type(exc).__name__}: {exc}")
@@ -592,6 +608,7 @@ def library_payload(index: LibraryIndex) -> dict[str, object]:
                 "probe_error": movie.probe_error,
                 "info_line": movie.info_line,
                 "txt_duration_minutes": movie.txt_duration_minutes,
+                "modified": movie.modified,
                 "metadata": (
                     None
                     if movie.metadata is None
@@ -655,6 +672,7 @@ def library_from_payload(payload: object) -> LibraryIndex | None:
                 probe_error=entry.get("probe_error"),
                 info_line=entry.get("info_line"),
                 txt_duration_minutes=entry.get("txt_duration_minutes"),
+                modified=entry.get("modified"),
             )
         )
     scanned_at = payload.get("scanned_at")

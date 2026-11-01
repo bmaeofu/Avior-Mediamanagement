@@ -10,6 +10,7 @@ configured from the running service instead of a copy that goes stale.
 from __future__ import annotations
 
 import difflib
+import time
 
 import re
 import collections
@@ -325,6 +326,16 @@ PROCEDURES: list[dict[str, object]] = [
                 "required": False,
                 "values": ["krimi", "spielfilm", "doku"],
                 "description": "Genre filter on the recording's info line.",
+            },
+            {
+                "name": "days",
+                "type": "integer",
+                "required": False,
+                "description": (
+                    "Only recordings whose file changed within this many days. Use "
+                    "it for 'added this week' - without it the answer is the whole "
+                    "genre, not the new arrivals."
+                ),
             },
             {
                 "name": "limit",
@@ -1253,6 +1264,7 @@ def library_search(
     log_status: str | None = None,
     sort: str = "name",
     roots: Sequence[str] = (),
+    days: int | None = None,
 ) -> dict[str, object]:
     """The recordings in the index that match a title fragment or a genre.
 
@@ -1274,10 +1286,17 @@ def library_search(
         needle = ""
     root_prefix = (root or "").strip().rstrip("/")
     status_needle = (log_status or "").strip().casefold()
+    # "added in the last N days" is a question about the file, and the scan takes
+    # the modification time from the directory listing it already reads. Without
+    # this, "what arrived this week" was answered with the size of the whole genre.
+    cutoff = None
+    if days is not None:
+        cutoff = time.time() - max(1, days) * 86400
     found = [
         movie
         for movie in movies
-        if (not needle or needle in movie.path.stem.casefold())
+        if (cutoff is None or (movie.modified or 0) >= cutoff)
+        and (not needle or needle in movie.path.stem.casefold())
         and _matches_genre(movie, kind, heads)
         and (
             not root_prefix
@@ -1345,6 +1364,7 @@ def library_search(
         "root": root or "",
         "log_status": log_status or "",
         "sort": sort,
+        "days": days,
         "total": len(found),
         "returned": len(rows),
         "limit": bounded,

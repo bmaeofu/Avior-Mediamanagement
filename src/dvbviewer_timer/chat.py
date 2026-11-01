@@ -657,6 +657,12 @@ Regeln:
     sortiere nichts selbst um. Steht die gewünschte Angabe in keiner der Listen,
     sagst du das - erfundene Nummern oder Titel wie "Folge 716 (Nachspiel 3)"
     sind die schlechteste mögliche Antwort.
+13d. Fragen nach **neuen** Aufnahmen ("was ist diese Woche dazugekommen", "welche
+    Spielfilme wurden in den letzten sieben Tagen hinzugefügt") beantwortest du
+    mit `library_search` und `days: 7` (bzw. der genannten Zahl). Ohne `days`
+    zählst du den ganzen Bestand - und "11.411 Spielfilme" ist dann die Antwort
+    auf eine andere Frage. Nenne die Zahl aus `total` und sage, dass sie sich auf
+    die letzten N Tage bezieht.
 13c. Sagt der Operator "spiele X ab", "abspielen" oder "zeig mir X", rufst du
     zuerst das passende Werkzeug auf (`series_episodes` für eine Serienfolge,
     `lookup` oder `library_search` für einen Film). Erst dessen Zeile trägt den

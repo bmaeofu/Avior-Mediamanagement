@@ -978,6 +978,13 @@ const libraryStatus = ref<string | null>(null);
 // two filter what is loaded - not the 67,000 names of the index. The note under
 // the filter bar says so; a server-side length filter would have to read every
 // log on the share first.
+const libraryDays = ref<number | null>(null);
+const libraryDayOptions = [
+  { title: "Any time", value: null },
+  { title: "last 7 days", value: 7 },
+  { title: "last 30 days", value: 30 },
+  { title: "last 90 days", value: 90 },
+];
 const libraryLengthRange = ref<string | null>(null);
 const libraryLengthRanges = [
   { title: "Any length", value: "" },
@@ -1006,6 +1013,7 @@ async function loadLibrary(resetOffset = false): Promise<void> {
       root: libraryRoot.value,
       logStatus: libraryStatus.value,
       sort: librarySort.value,
+      days: libraryDays.value,
       limit: libraryLimit.value,
       offset: libraryOffset.value,
     });
@@ -1169,6 +1177,7 @@ function clearLibraryFilters(): void {
   libraryGenre.value = null;
   libraryRoot.value = null;
   libraryStatus.value = null;
+  libraryDays.value = null;
   libraryLengthRange.value = null;
   librarySort.value = "name";
   void loadLibrary(true);
@@ -2297,6 +2306,13 @@ onBeforeUnmount(() => {
                   density="compact"
                   hide-details
                   clearable
+                />
+                <v-select
+                  v-model="libraryDays"
+                  :items="libraryDayOptions"
+                  label="Added"
+                  density="compact"
+                  hide-details
                 />
                 <v-select
                   v-model="libraryLengthRange"

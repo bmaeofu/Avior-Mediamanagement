@@ -287,6 +287,7 @@ export interface LibraryQuery {
   root?: string | null;
   logStatus?: string | null;
   sort?: string;
+  days?: number | null;
   limit?: number;
   offset?: number;
 }
@@ -298,6 +299,7 @@ export function getLibrary(query: LibraryQuery = {}): Promise<LibraryResponse> {
   if (query.root) params.set("root", query.root);
   if (query.logStatus) params.set("log_status", query.logStatus);
   if (query.sort) params.set("sort", query.sort);
+  if (query.days) params.set("days", String(query.days));
   params.set("limit", String(query.limit ?? 100));
   params.set("offset", String(query.offset ?? 0));
   return request(`/api/library?${params.toString()}`);

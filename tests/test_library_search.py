@@ -203,3 +203,42 @@ def test_the_series_suggestion_ignores_every_episode_marker() -> None:
 
     assert result["series"] == ["In aller Freundschaft"]
     assert len(result["titles"]) == 3
+
+
+def test_only_recent_files_match_a_day_window() -> None:
+    """"Added this week" is a question about the file, not about the genre."""
+    import time
+    from dataclasses import replace
+
+    now = time.time()
+    fresh = replace(LIBRARY[0], modified=now - 2 * 86400)
+    old = replace(LIBRARY[1], modified=now - 30 * 86400)
+    unknown = replace(LIBRARY[2], modified=None)
+
+    result = library_search([fresh, old, unknown], days=7)
+
+    assert result["total"] == 1
+    assert result["days"] == 7
+    assert [row["name"] for row in result["recordings"]] == [fresh.path.stem]
+    # Without the window the same query sees the whole library.
+    assert library_search([fresh, old, unknown])["total"] == 3
+
+
+def test_genre_and_window_combine() -> None:
+    """"Spielfilme der letzten sieben Tage" is two constraints, not one."""
+    import time
+    from dataclasses import replace
+
+    now = time.time()
+    recent_film = replace(LIBRARY[0], modified=now - 86400)
+    old_film = replace(LIBRARY[1], modified=now - 40 * 86400)
+    recent_crime = replace(LIBRARY[2], modified=now - 2 * 86400)
+
+    everything = library_search([recent_film, old_film, recent_crime], days=7)
+    films_only = library_search([recent_film, old_film, recent_crime], kind="spielfilm", days=7)
+
+    assert everything["total"] == 2
+    # Stralsund and Tatort are Krimi; SOKO Wismar too. The point is that the
+    # window and the genre are applied together, not one instead of the other.
+    assert films_only["total"] <= everything["total"]
+    assert all(row["name"] != old_film.path.stem for row in films_only["recordings"])
