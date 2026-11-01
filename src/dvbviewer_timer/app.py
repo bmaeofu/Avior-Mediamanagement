@@ -1590,7 +1590,7 @@ class TimerApplication:
         The link is built here, not by the model: a path it invents would point
         nowhere, and the container path has to be translated for the client first.
         """
-        if not self.config.playback.url_template:
+        if not self.config.playback.targets:
             return result
         for key in ("library", "existing", "new", "timers", "recordings"):
             rows = result.get(key)
@@ -1601,9 +1601,9 @@ class TimerApplication:
                     continue
                 path = row.get("existing") or row.get("path")
                 if isinstance(path, str):
-                    url = self.config.playback.url_for(path)
-                    if url:
-                        row["play"] = url
+                    links = self.config.playback.urls_for(path)
+                    if links:
+                        row["play"] = links
         return result
 
     def series_genres(self) -> dict[str, str]:

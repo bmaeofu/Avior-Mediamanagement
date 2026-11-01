@@ -25,9 +25,17 @@ avior_go:
 # is translated first - the client sees the share, not /media.
 # Install once per Windows client: GET /api/play-helper.cmd
 playback:
-  url_template: "dvbplay://{{path}}"
-  path_map:
-    "/media": "\\\\192.168.178.75\\media"
+  targets:
+    # Windows: a click starts the program associated with .mkv (see /api/play-helper.cmd).
+    - name: desktop
+      template: "dvbplay://{{path}}"
+      path_map:
+        "/media": "\\\\192.168.178.75\\media"
+    # Android: the browser hands the intent to VLC, which opens the share itself.
+    - name: android
+      template: "intent://{{path}}#Intent;scheme=smb;package=org.videolan.vlc;end"
+      path_map:
+        "/media": "192.168.178.75/media"
 
 media:
   # Only finished transcode roots. Do not add /media/transcoded itself: it also

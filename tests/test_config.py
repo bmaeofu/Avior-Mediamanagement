@@ -290,40 +290,68 @@ def test_the_stack_passes_every_environment_variable_the_loader_reads() -> None:
         assert name in environment, f"compose.yaml does not forward {name}"
 
 
-def test_the_playback_template_maps_the_container_path() -> None:
+def test_each_platform_gets_its_own_link() -> None:
     from dvbviewer_timer.config import PlaybackConfig
 
     playback = PlaybackConfig(
-        url_template="dvbplay://{{path}}",
-        path_map={"/media": "\\\\192.168.178.75\\media"},
+        targets=[
+            {
+                "name": "desktop",
+                "template": "dvbplay://{{path}}",
+                "path_map": {"/media": "\\\\192.168.178.75\\media"},
+            },
+            {
+                "name": "android",
+                "template": "intent://{{path}}#Intent;scheme=smb;package=org.videolan.vlc;end",
+                "path_map": {"/media": "192.168.178.75/media"},
+            },
+        ]
     )
 
-    assert playback.url_for("/media/tv/FilmeHD7/Film.mkv") == (
-        "dvbplay://\\\\192.168.178.75\\media\\tv\\FilmeHD7\\Film.mkv"
-    )
+    links = playback.urls_for("/media/tv/FilmeHD7/Film.mkv")
+
+    assert links == [
+        {
+            "name": "desktop",
+            "url": "dvbplay://\\\\192.168.178.75\\media\\tv\\FilmeHD7\\Film.mkv",
+        },
+        {
+            "name": "android",
+            "url": "intent://192.168.178.75/media/tv/FilmeHD7/Film.mkv"
+            "#Intent;scheme=smb;package=org.videolan.vlc;end",
+        },
+    ]
 
 
 def test_a_path_outside_the_map_gets_no_link() -> None:
     from dvbviewer_timer.config import PlaybackConfig
 
-    playback = PlaybackConfig(url_template="dvbplay://{{path}}", path_map={"/media": "X"})
+    playback = PlaybackConfig(
+        targets=[{"template": "dvbplay://{{path}}", "path_map": {"/media": "X"}}]
+    )
 
-    assert playback.url_for("/state/library-index.json") is None
-    assert playback.url_for(None) is None
+    assert playback.urls_for("/state/library-index.json") == []
+    assert playback.urls_for(None) == []
 
 
-def test_without_a_template_there_is_no_link() -> None:
+def test_without_a_target_there_is_no_link() -> None:
     from dvbviewer_timer.config import PlaybackConfig
 
-    assert PlaybackConfig().url_for("/media/tv/x.mkv") is None
+    assert PlaybackConfig().urls_for("/media/tv/x.mkv") == []
 
 
 def test_a_windows_share_gets_backslashes_throughout() -> None:
     from dvbviewer_timer.config import PlaybackConfig
 
     playback = PlaybackConfig(
-        url_template="dvbplay://{{path}}",
-        path_map={"/media": "\\\\server\\media"},
+        targets=[
+            {
+                "template": "dvbplay://{{path}}",
+                "path_map": {"/media": "\\\\server\\media"},
+            }
+        ]
     )
 
-    assert playback.url_for("/media/tv/a/b.mkv") == "dvbplay://\\\\server\\media\\tv\\a\\b.mkv"
+    assert playback.urls_for("/media/tv/a/b.mkv") == [
+        {"name": "desktop", "url": "dvbplay://\\\\server\\media\\tv\\a\\b.mkv"}
+    ]

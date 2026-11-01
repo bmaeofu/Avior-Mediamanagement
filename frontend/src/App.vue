@@ -893,16 +893,23 @@ function callResultSummary(call: ChatToolCall): string {
 
 /// Links that hand a recording to the operating system: the service builds the
 /// URL (scheme plus the client's path), the browser only offers the click.
-function playLinks(call: ChatToolCall): { play: string; label: string }[] {
+function playLinks(call: ChatToolCall): { url: string; label: string; platform: string }[] {
   const data = parsedResult(call);
   const rows = Array.isArray(data?.rows) ? data.rows : [];
-  return rows
-    .filter((row) => row && typeof (row as Record<string, unknown>).play === "string")
-    .map((row) => {
-      const entry = row as Record<string, unknown>;
-      const label = String(entry.episode || entry.title || entry.name || "Abspielen");
-      return { play: String(entry.play), label };
-    });
+  const links: { url: string; label: string; platform: string }[] = [];
+  for (const row of rows) {
+    if (!row) continue;
+    const entry = row as Record<string, unknown>;
+    const label = String(entry.episode || entry.title || entry.name || "Abspielen");
+    const targets = Array.isArray(entry.play) ? entry.play : [];
+    for (const target of targets) {
+      const item = target as Record<string, unknown>;
+      if (typeof item.url === "string") {
+        links.push({ url: item.url, label, platform: String(item.name || "") });
+      }
+    }
+  }
+  return links;
 }
 
 function prettyResult(result?: string): string {
@@ -2275,14 +2282,14 @@ onBeforeUnmount(() => {
                         <span class="muted small-note">Abspielen:</span>
                         <v-chip
                           v-for="link in playLinks(call)"
-                          :key="link.play"
+                          :key="link.url"
                           tag="a"
-                          :href="link.play"
+                          :href="link.url"
                           size="small"
                           variant="tonal"
                           color="primary"
                         >
-                          {{ link.label }}
+                          {{ link.label }}<span v-if="link.platform"> · {{ link.platform }}</span>
                         </v-chip>
                       </div>
                       <pre class="error-trace">{{ prettyResult(call.result) }}</pre>

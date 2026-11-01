@@ -390,10 +390,17 @@ the operator clicks a link whose scheme is registered there:
 
 ```yaml
 playback:
-  url_template: "dvbplay://{{path}}"
-  path_map:
-    "/media": "\\\\192.168.178.75\\media"
+  targets:
+    - name: desktop
+      template: "dvbplay://{{path}}"
+      path_map: {"/media": "\\\\192.168.178.75\\media"}
+    - name: android
+      template: "intent://{{path}}#Intent;scheme=smb;package=org.videolan.vlc;end"
+      path_map: {"/media": "192.168.178.75/media"}
 ```
+
+Every target brings its own view of the share, because the desktop wants a UNC
+path and Android a URI.
 
 The service builds that link from the path it already knows (`existing` in a plan
 row, `path` in a library row) - the model never writes one. On a Windows client,

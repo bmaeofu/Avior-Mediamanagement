@@ -520,31 +520,48 @@ class ChatConfig(StrictModel):
         )
 
 
-class PlaybackConfig(StrictModel):
-    """How a recording on the share becomes a link the browser can hand to the OS.
+class PlayTarget(StrictModel):
+    """One client platform: a URL template and how the share looks there."""
 
-    Browsers cannot start a program by themselves, but a click on a link with a
-    registered scheme reaches it. The path inside the container is not the path
-    the client sees, so every prefix in `path_map` is translated first.
-    """
-
-    url_template: str | None = None
+    name: str = "desktop"
+    template: str
     path_map: dict[str, str] = {}
 
     def url_for(self, container_path: str | None) -> str | None:
-        if not self.url_template or not container_path:
+        if not container_path:
             return None
-        mapped = None
         for prefix, target in self.path_map.items():
             if container_path.startswith(prefix):
                 mapped = target.rstrip("\\/") + container_path[len(prefix) :]
                 break
-        if mapped is None:
+        else:
             return None
-        # A Windows client expects backslashes throughout the UNC path.
+        # A UNC path the desktop understands has backslashes throughout; a URI
+        # for an Android intent keeps the forward ones.
         if mapped.startswith("\\\\") or mapped.startswith("\\\\\\\\"):
             mapped = mapped.replace("/", "\\")
-        return self.url_template.replace("{{path}}", mapped)
+        return self.template.replace("{{path}}", mapped)
+
+
+class PlaybackConfig(StrictModel):
+    """How a recording on the share becomes a link the browser can hand to the OS.
+
+    Browsers cannot start a program by themselves, but a click on a link with a
+    registered scheme reaches one. Every target names its own template and its own
+    view of the share - the desktop opens a UNC path, Android hands an intent to
+    VLC - and the interface offers all of them, because only the click knows which
+    device the operator is on.
+    """
+
+    targets: tuple[PlayTarget, ...] = ()
+
+    def urls_for(self, container_path: str | None) -> list[dict[str, str]]:
+        links: list[dict[str, str]] = []
+        for target in self.targets:
+            url = target.url_for(container_path)
+            if url:
+                links.append({"name": target.name, "url": url})
+        return links
 
 
 class AppConfig(StrictModel):
