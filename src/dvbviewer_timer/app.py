@@ -2177,6 +2177,9 @@ def create_app(
             library=library.movies if library is not None else (),
             patterns=service.config.series.episode_patterns,
             limit=limit,
+            # The container runs in UTC; "ahead" has to mean ahead of the
+            # operator's day, not ahead of Greenwich.
+            today=datetime.now(ZoneInfo(service.config.timer.timezone)).date(),
         )
         result["freshness"] = service.freshness()
         return service.with_quality(service.with_play_links(result))

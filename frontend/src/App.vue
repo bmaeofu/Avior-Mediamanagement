@@ -2452,7 +2452,7 @@ onBeforeUnmount(() => {
               </div>
               <v-chip v-if="seriesResult && !seriesResult.reason" variant="tonal">
                 {{ seriesResult.library_count || 0 }} in library · {{ seriesResult.planned_count || 0 }} planned ·
-                {{ seriesResult.airing_count || 0 }} ahead
+                {{ seriesResult.airing_count || 0 }} airings ahead
               </v-chip>
             </section>
 
