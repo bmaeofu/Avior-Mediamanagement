@@ -127,15 +127,28 @@ the model's own window, verified against Ollama: a 4224-token prompt sent with
 `num_ctx: 512` through `/v1` still evaluated 4224 tokens, while `/api` refused it with
 "exceeds the available context size (512 tokens)".
 
-Environment (Komodo):
+Environment (Komodo). The environment wins over the YAML file, so a stack that sets these
+needs no `chat` block at all:
 
-```
-OLLAMA_CHAT_BASE_URL / OLLAMA_CHAT_MODEL / OLLAMA_CHAT_API / OLLAMA_CHAT_NUM_CTX
-OLLAMA_CHAT_FALLBACK_BASE_URL / OLLAMA_CHAT_FALLBACK_MODEL /
-OLLAMA_CHAT_FALLBACK_API / OLLAMA_CHAT_FALLBACK_NUM_CTX
-OLLAMA_CHAT_REASONING_EFFORT / OLLAMA_CHAT_FALLBACK_REASONING_EFFORT
-OLLAMA_CHAT_RESULT_CHARS
-```
+| Variable | Default | What it does | Set it to |
+|---|---|---|---|
+| `OLLAMA_CHAT_BASE_URL` | from YAML | host and port of the chat instance | `http://host:11434` |
+| `OLLAMA_CHAT_MODEL` | from YAML | model that calls tools and writes German prose | a tool-calling model, e.g. `qwen3:8b` |
+| `OLLAMA_CHAT_API` | `openai` | `ollama` posts to `/api/chat`; only that path honours `num_ctx` | `ollama` |
+| `OLLAMA_CHAT_NUM_CTX` | model default | context window of the request, in tokens | `8192`; costs VRAM (qwen3:8b measured: 4k 5.30 GB, 8k 5.63 GB, 16k 6.28 GB) |
+| `OLLAMA_CHAT_REASONING_EFFORT` | model default | how long the model may think; `none` = `think: false` | `none` — the same answer in 1.2–3.4 s instead of 12–37 s |
+| `OLLAMA_CHAT_THINK` | — | another name for the same switch; `false` maps to `none` | leave unset when `…_REASONING_EFFORT` is set |
+| `OLLAMA_CHAT_RESULT_CHARS` | `4000` | how much of one tool result reaches the model | `4000`; the request is trimmed to the window anyway |
+| `OLLAMA_CHAT_HISTORY_MESSAGES` | `12` | how many messages of the thread travel with the next turn | `12` |
+| `OLLAMA_CHAT_FALLBACK_*` | — | second instance, same names; inherits the reasoning switch when it has none | as needed |
+| `OLLAMA_CHAT_TIMEOUT_SECONDS` / `…_SLOW_TIMEOUT_SECONDS` | 30 / 90 | first attempt / retry budget per endpoint | raise for a slow host |
+
+Measured against the running instance: the system prompt costs ~3,000 tokens and the tool
+schemas ~1,500, so an 8k window has ~3,700 left for history and one tool result. Thirty
+messages plus 6,000 characters needed 9,211 tokens — 112 %, and Ollama truncates silently,
+which showed up as the model pairing an episode number with the wrong title. 12 messages
+plus 4,000 characters need 6,957 (85 %). Every request is trimmed to the endpoint's
+`num_ctx` before it is sent, so these values are an upper bound, not a promise.
 
 Without a `chat` block the classifier's pair answers. If an endpoint fails, the next one
 serves the turn, and the reply names it (`served_by`).
