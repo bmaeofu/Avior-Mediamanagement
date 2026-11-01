@@ -161,6 +161,50 @@ def _sidecar_fields(base: str, modified: float) -> tuple[int | None, str | None,
     return year, info_line, duration
 
 
+_INFO_FIELD = re.compile(r"^Info=(.*)$", re.MULTILINE)
+_DESCRIPTION_FIELD = re.compile(r"^Description=(.*)$", re.MULTILINE)
+_YEAR = re.compile(r"(?<!\d)((?:19|20)\d{2})(?!\d)")
+
+
+@lru_cache(maxsize=8192)
+def _sidecar_info_year(base: str, modified: float) -> int | None:
+    """The year a recording's .txt names for itself.
+
+    DVBMS writes the episode title into "Info=" and the production line into the
+    start of "Description=" ("Actionserie, Deutschland 2010|…"). The Info line wins
+    when it carries a year; otherwise the first description field is searched, and
+    only that field - a year later in the plot belongs to the story, not to the
+    recording.
+    """
+    try:
+        text = Path(base + ".txt").read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    info = _INFO_FIELD.search(text)
+    if info is not None:
+        found = _YEAR.search(info.group(1))
+        if found is not None:
+            return int(found.group(1))
+    description = _DESCRIPTION_FIELD.search(text)
+    if description is not None:
+        head = description.group(1).split("|", 1)[0]
+        found = _YEAR.search(head)
+        if found is not None:
+            return int(found.group(1))
+    return None
+
+
+def sidecar_year(recording: Path) -> int | None:
+    """The year from the .txt beside a recording, cached per file version."""
+    base = str(recording.with_suffix(""))
+    txt_path = Path(base + ".txt")
+    try:
+        modified = txt_path.stat().st_mtime
+    except OSError:
+        return None
+    return _sidecar_info_year(base, modified)
+
+
 def _sidecar_year(base: str) -> int | None:
     txt_path = Path(base + ".txt")
     try:

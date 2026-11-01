@@ -74,6 +74,7 @@ from .library import (
     LibraryIndex,
     MovieFile,
     log_facts_for,
+    sidecar_year,
     library_from_payload,
     library_payload,
     log_facts,
@@ -1641,6 +1642,7 @@ class TimerApplication:
                 needs = (
                     not row.get("resolution")
                     or not row.get("duration_minutes")
+                    or not row.get("year")
                     or str(row.get("log_status") or "").casefold() in {"", "unknown"}
                 )
                 if not needs:
@@ -1652,8 +1654,13 @@ class TimerApplication:
                 )
                 if facts is None:
                     # No log beside this recording: say so instead of "unknown",
-                    # which reads like "not read yet".
+                    # which reads like "not read yet". The sidecar is a separate
+                    # file and may still carry the year.
                     row["log_status"] = "missing"
+                    if not row.get("year"):
+                        year = sidecar_year(Path(path_value))
+                        if year:
+                            row["year"] = year
                     continue
                 if facts.width and facts.height and not row.get("resolution"):
                     row["resolution"] = f"{facts.width}x{facts.height}"
@@ -1670,6 +1677,10 @@ class TimerApplication:
                 # trailer is there says nothing about the recording - avior-go's
                 # encoding notes follow it in every complete log.
                 row["log_status"] = "current" if facts.current_format else "outdated"
+                if not row.get("year"):
+                    year = sidecar_year(Path(path_value))
+                    if year:
+                        row["year"] = year
         return result
 
     def with_play_links(self, result: dict[str, object]) -> dict[str, object]:

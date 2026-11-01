@@ -291,3 +291,28 @@ def test_an_old_cache_entry_without_sizes_is_listed_again(tmp_path: Path) -> Non
     index = scan_library([root], directory_cache=cache)
 
     assert index.root_bytes[str(root)] == 2048
+
+
+def test_the_year_comes_from_the_sidecar_info_line_first(tmp_path) -> None:
+    """"Info=" wins; the production line in "Description=" is the fallback."""
+    from dvbviewer_timer.library import sidecar_year
+
+    def recording(name: str, info: str, description: str, with_txt: bool = True) -> Path:
+        video = tmp_path / f"{name}.mkv"
+        video.write_bytes(b"")
+        if with_txt:
+            video.with_suffix(".txt").write_text(
+                f"[0]\nTitle={name}\nInfo={info}\nDescription={description}\n",
+                encoding="utf-8",
+            )
+        return video
+
+    from_info = recording("a", "Deutschland 2019, 45 Min.", "Krankenhausserie|Prosa")
+    from_description = recording("b", "", "Actionserie, Deutschland 2010|Andreas Marthaler")
+    without_year = recording("c", "Ein wahrer Freund", "Dr. Demir arbeitet an seinem Bindungsproblem.")
+    without_txt = recording("d", "", "", with_txt=False)
+
+    assert sidecar_year(from_info) == 2019
+    assert sidecar_year(from_description) == 2010
+    assert sidecar_year(without_year) is None
+    assert sidecar_year(without_txt) is None

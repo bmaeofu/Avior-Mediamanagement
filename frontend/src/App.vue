@@ -2904,6 +2904,7 @@ onBeforeUnmount(() => {
                         <th class="sortable" @click="toggleSeriesSort('number')">Nr.</th>
                         <th class="sortable" @click="toggleSeriesSort('episode')">Episode</th>
                         <th class="sortable" @click="toggleSeriesSort('copies')">Copies</th>
+                        <th>Year</th>
                         <th>Resolution</th><th>File</th>
                       </tr>
                     </thead>
@@ -2925,6 +2926,7 @@ onBeforeUnmount(() => {
                           </v-btn>
                         </td>
                         <td>{{ row.copies }}</td>
+                        <td>{{ row.year || "—" }}</td>
                         <td>{{ row.resolution || "—" }}</td>
                         <td class="series-path">{{ row.path }}</td>
                       </tr>

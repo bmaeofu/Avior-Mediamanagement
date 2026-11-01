@@ -234,6 +234,8 @@ export interface SeriesPlayLink {
 export interface SeriesLibraryRow {
   /** Episode number from the file name; null when the name carries none. */
   number: number | null;
+  /** Year from the .txt sidecar (Info= or the production line); null when absent. */
+  year?: number | null;
   episode: string;
   copies: number;
   path: string;
