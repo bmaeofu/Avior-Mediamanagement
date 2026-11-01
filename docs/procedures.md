@@ -9,6 +9,12 @@ The catalogue is machine-readable at `GET /api/procedures` — a client should r
 from there rather than from a copy that goes stale. This file explains the same thing
 for a human reader.
 
+The vocabulary the model needs — what *Media-Library* means, managed versus foreign
+timers, every `reason` text, and which file or service holds which number — lives in
+[`src/dvbviewer_timer/llm_context.md`](../src/dvbviewer_timer/llm_context.md) and is
+served at `GET /api/llm-context`. It sits inside the package on purpose: the image
+copies only `src/`, and a test fails when a procedure is missing from it.
+
 Every procedure is read-only. Nothing here creates, edits or deletes a timer.
 
 ---
