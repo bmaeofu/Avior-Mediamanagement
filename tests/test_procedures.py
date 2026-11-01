@@ -1119,3 +1119,38 @@ def test_an_old_season_marker_still_belongs_to_the_series() -> None:
     )
 
     assert result["airing_count"] == 1
+
+
+def test_a_playback_request_resolves_to_the_series_it_names() -> None:
+    """"Bitte In aller Freundschaft episode 334 abspielen" is a request, not a name."""
+    from dvbviewer_timer.config import load_config
+
+    patterns = load_config("config.example.yaml", {}).series.episode_patterns
+    library = [
+        recording("In aller Freundschaft (334) - Umwege"),
+        recording("In aller Freundschaft (335) - Geplatzte Träume"),
+    ]
+
+    result = series_episodes(
+        "Bitte In aller Freundschaft episode 334 abspielen",
+        decisions=[],
+        timer_rows=[],
+        library=library,
+        patterns=patterns,
+        today=date(2026, 11, 1),
+    )
+
+    assert result["library_count"] == 2
+    assert result["matched_from"] == "In aller Freundschaft"
+    assert [row["number"] for row in result["library"]] == [334, 335]
+
+
+def test_a_short_word_is_not_offered_as_a_suggestion_for_a_long_sentence() -> None:
+    from dvbviewer_timer.procedures import near_titles
+
+    titles = near_titles(
+        "bitte in aller freundschaft episode 334 abspielen",
+        ["In aller Freundschaft (334) - Umwege", "Er", "N"],
+    )
+
+    assert titles == ["In aller Freundschaft (334) - Umwege"]

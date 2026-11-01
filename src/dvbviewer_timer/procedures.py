@@ -843,6 +843,21 @@ def series_episodes(
     wanted = series_key(name.strip(), patterns)
     if not wanted:
         return {"series": name, "reason": "kein Serienname angegeben"}
+    # "Bitte In aller Freundschaft episode 334 abspielen" is a request, not a
+    # series name. Before giving up, look for a series the library knows inside
+    # the phrase - the operator named it, only the surrounding words are noise.
+    requested = name.strip()
+    matched_from: str | None = None
+    if not any(
+        wanted == series_key(str(movie.path.stem).partition(" - ")[0].strip(), patterns)
+        for movie in library
+    ):
+        for movie in library:
+            head = str(movie.path.stem).partition(" - ")[0].strip()
+            key = series_key(head, patterns)
+            if len(key) >= 6 and key in wanted:
+                wanted, matched_from = key, series_label(head, patterns)
+                break
 
     def parts_of(title: str) -> tuple[str, str]:
         """Split a name into its series part and its episode part.
@@ -980,7 +995,7 @@ def series_episodes(
     planned_page = ordered(planned, "start")
     airing_page = ordered(airing, "start")
     result: dict[str, object] = {
-        "series": series_label(name.strip(), patterns),
+        "series": matched_from or series_label(requested, patterns),
         "key": wanted,
         "library_count": len(library_rows),
         "planned_count": len(planned),
@@ -1002,6 +1017,8 @@ def series_episodes(
             f"{len(library_page)} von {len(library_rows)}. Die Zahl im Zählfeld ist "
             "die vollständige; die letzte gezeigte Zeile ist nicht das Ende."
         )
+    if matched_from:
+        result["matched_from"] = matched_from
     if not library_rows and not planned and not airing:
         suggestions = near_series(wanted, heads, patterns)
         result["suggestions"] = suggestions
@@ -1031,8 +1048,11 @@ def nearest_labelled(
     if not wanted_key or not labelled:
         return []
     close = list(difflib.get_close_matches(wanted_key, list(labelled), n=limit, cutoff=0.75))
+    # The substring rule keeps a dropped letter, but on a whole request sentence
+    # it also collects every short word - "Er", "N" - which is noise.
+    shortest = max(4, int(len(wanted_key) * 0.25))
     for key in labelled:
-        if key in close:
+        if key in close or len(key) < shortest:
             continue
         if wanted_key in key or key in wanted_key:
             close.append(key)
