@@ -192,6 +192,7 @@ _ROW_KEYS = (
     "reason",
     "in_library",
     "episode",
+    "number",
     "copies",
     "play",
     "path",
@@ -304,6 +305,11 @@ Regeln:
     beantwortest du mit `series_episodes`: `library_count` sind die vorhandenen
     Episoden (mit Pfad), `planned_count` die geplanten, `airing_count` die noch
     ausstehenden. Nenne die Zahl aus dem Feld; zähle die Liste nicht selbst nach.
+    Jede Library-Zeile trägt `number` (die Folgennummer aus dem Dateinamen, etwa
+    1000) und `episode` (den Titel). Fragt der Operator nach Nummern, nennst du
+    `number` - niemals eine laufende Nummerierung der Liste, die wie eine
+    Folgennummer aussieht, aber keine ist. `number: null` heißt: der Dateiname
+    trägt keine Nummer; dann nennst du nur den Titel.
     Für einen einzelnen Film ohne Serienbezug genügt `library_search` mit `q`.
 13a. Findet ein Werkzeug nichts, prüfe `suggestions` im Ergebnis. Dort stehen die
     nächstliegenden Namen aus genau der Quelle, die gefragt war - Library, EPG,

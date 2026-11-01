@@ -878,6 +878,11 @@ def series_episodes(
         if entry is None:
             held[key] = {
                 "episode": episode,
+                # The production number sits in the file name - "In aller
+                # Freundschaft (1000) - Ringtausch". Without it the answer can
+                # only count rows, and a running index reads like an episode
+                # number.
+                "number": episode_number(head),
                 "copies": 1,
                 "path": str(movie.path),
                 "resolution": (
@@ -929,6 +934,15 @@ def series_episodes(
         return rows[: max(1, min(limit, 500))]
 
     library_rows = list(held.values())
+    # The library answers "which episodes exist" with numbers, so it is sorted by
+    # number - an alphabetical list of 327 titles is not an inventory.
+    library_rows.sort(
+        key=lambda row: (
+            row.get("number") is None,
+            row.get("number") or 0,
+            str(row.get("episode") or "").casefold(),
+        )
+    )
 
     result: dict[str, object] = {
         "series": series_label(name.strip(), patterns),
@@ -936,7 +950,7 @@ def series_episodes(
         "library_count": len(library_rows),
         "planned_count": len(planned),
         "airing_count": len(airing),
-        "library": ordered(library_rows, "episode"),
+        "library": library_rows[: max(1, min(limit, 500))],
         "planned": ordered(planned, "start"),
         "airing": ordered(airing, "start"),
     }
@@ -1021,6 +1035,12 @@ def with_suggestions(
         )
     )
     return result
+
+
+def episode_number(head: str) -> int | None:
+    """The number in "Serie (1000)" - the production number, not a position."""
+    match = re.search(r"\(\s*(\d{1,6})\s*\)\s*$", head.strip())
+    return int(match.group(1)) if match else None
 
 
 def near_series(

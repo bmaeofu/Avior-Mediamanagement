@@ -931,3 +931,52 @@ def test_including_an_unknown_title_suggests_the_broadcast() -> None:
 
     assert result["matches"] == 0
     assert result["suggestions"] == ["Terra X - Rätsel der Welt"]
+
+
+def test_the_library_list_carries_the_episode_number_it_is_sorted_by() -> None:
+    """"Which episodes do I have" wants numbers, not a position in a list."""
+    from dvbviewer_timer.config import load_config
+
+    patterns = load_config("config.example.yaml", {}).series.episode_patterns
+    library = [
+        recording("In aller Freundschaft (1001) - Herzensbrecher"),
+        recording("In aller Freundschaft (1000) - Ringtausch"),
+        recording("In aller Freundschaft (999) - Überhitzt"),
+    ]
+
+    result = series_episodes(
+        "In aller Freundschaft",
+        decisions=[],
+        timer_rows=[],
+        library=library,
+        patterns=patterns,
+        today=date(2026, 11, 1),
+    )
+
+    assert [row["number"] for row in result["library"]] == [999, 1000, 1001]
+    assert [row["episode"] for row in result["library"]] == [
+        "Überhitzt",
+        "Ringtausch",
+        "Herzensbrecher",
+    ]
+
+
+def test_a_file_without_a_number_reports_none_and_sorts_last() -> None:
+    from dvbviewer_timer.config import load_config
+
+    patterns = load_config("config.example.yaml", {}).series.episode_patterns
+    library = [
+        recording("In aller Freundschaft - Zwei Herzen"),
+        recording("In aller Freundschaft (1000) - Ringtausch"),
+    ]
+
+    result = series_episodes(
+        "In aller Freundschaft",
+        decisions=[],
+        timer_rows=[],
+        library=library,
+        patterns=patterns,
+        today=date(2026, 11, 1),
+    )
+
+    assert [row["number"] for row in result["library"]] == [1000, None]
