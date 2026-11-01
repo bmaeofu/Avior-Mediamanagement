@@ -572,6 +572,34 @@ const timerTextSuggestions = computed(() => {
   }
   return [...values].sort().slice(0, 5000);
 });
+// The timer filter offers the series name on top: "In aller Freundschaft" is what
+// an operator types, and the timers carry the episode titles.
+const timerSeriesSuggestions = ref<string[]>([]);
+let timerSuggestTimer: ReturnType<typeof setTimeout> | null = null;
+
+function refreshTimerSuggestions(value: string): void {
+  if (timerSuggestTimer) clearTimeout(timerSuggestTimer);
+  const needle = (value ?? "").trim();
+  if (needle.length < 2) {
+    timerSeriesSuggestions.value = [];
+    return;
+  }
+  timerSuggestTimer = setTimeout(() => {
+    void getLibrarySuggestions(needle, 10)
+      .then((result) => {
+        timerSeriesSuggestions.value = result.series ?? [];
+      })
+      .catch(() => {
+        timerSeriesSuggestions.value = [];
+      });
+  }, 300);
+}
+
+const timerTextSuggestionItems = computed(() => [
+  ...timerSeriesSuggestions.value,
+  ...timerTextSuggestions.value,
+]);
+
 const timerReasons = computed(() =>
   [...new Set(allTimers.value.map((timer) => timer.reason).filter(Boolean))].sort(),
 );
@@ -2191,6 +2219,7 @@ onBeforeUnmount(() => {
                   clearable
                   hide-no-data
                   no-filter
+                  class="filter-wide"
                   placeholder="Freundschaft"
                   @update:search="(value) => refreshLibrarySuggestions(value ?? '')"
                   @keyup.enter="loadLibrary(true)"
@@ -2326,7 +2355,7 @@ onBeforeUnmount(() => {
             <v-card class="content-card decision-filters">
               <div class="filter-grid">
                 <v-select v-model="filterChannel" :items="decisionChannels" label="Channel" clearable density="compact" hide-details />
-                <v-combobox v-model="filterTitle" :items="decisionSearchValues" label="Title or subtitle" clearable density="compact" hide-details />
+                <v-combobox v-model="filterTitle" :items="decisionSearchValues" label="Title or subtitle" clearable density="compact" hide-details class="filter-wide" />
                 <v-text-field v-model="filterFrom" type="date" label="From" density="compact" hide-details />
                 <v-text-field v-model="filterTo" type="date" label="To" density="compact" hide-details />
                 <v-text-field v-model="filterMinMinutes" type="number" min="0" label="Duration from (min)" density="compact" hide-details />
@@ -2467,11 +2496,13 @@ onBeforeUnmount(() => {
                 />
                 <v-combobox
                   v-model="timerTextFilter"
-                  :items="timerTextSuggestions"
-                  label="Title or subtitle"
+                  :items="timerTextSuggestionItems"
+                  label="Title, subtitle or series"
                   clearable
                   density="compact"
                   hide-details
+                  class="filter-wide"
+                  @update:search="(value) => refreshTimerSuggestions(value ?? '')"
                 />
                 <v-text-field v-model="timerFrom" type="date" label="From" density="compact" hide-details />
                 <v-text-field v-model="timerTo" type="date" label="To" density="compact" hide-details />
@@ -2712,6 +2743,7 @@ onBeforeUnmount(() => {
                   clearable
                   hide-no-data
                   no-filter
+                  class="filter-wide"
                   placeholder="In aller Freundschaft"
                   @update:search="(value) => refreshSeriesSuggestions(value ?? '')"
                   @keyup.enter="onLoadSeries"
@@ -3452,6 +3484,10 @@ h3 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -.015em; }
 .error-trace { margin: 0; font-size: 12px; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--muted, #5b6b60); }
 .decision-filters { margin-bottom: 14px; }
 .filter-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; align-items: center; }
+/* A search field has to show what was typed: twenty characters plus the clear
+   button. One column of the grid is too narrow for that, so it takes two. */
+.filter-grid .filter-wide { grid-column: span 2; min-width: 22em; }
+@media (max-width: 720px) { .filter-grid .filter-wide { grid-column: span 1; min-width: 0; } }
 .include-list { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; }
 .type-filter { max-width: 170px; }
 .edit-toggle { margin: 8px 0 4px; }
