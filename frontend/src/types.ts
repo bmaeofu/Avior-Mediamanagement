@@ -169,6 +169,8 @@ export interface ChatMessage {
   served_by?: ServedBy;
   /** Seconds the model needed for this answer. */
   took_seconds?: number;
+  /** What the tools returned for this answer, so its links stay with it. */
+  tool_calls?: ChatToolCall[];
 }
 
 export interface ChatToolCall {
@@ -264,4 +266,37 @@ export interface SeriesResponse {
   library?: SeriesLibraryRow[];
   planned?: SeriesPlannedRow[];
   airing?: SeriesAiringRow[];
+}
+
+export interface LibraryRow {
+  name: string;
+  genre: string;
+  path: string;
+  width: number | null;
+  height: number | null;
+  audio_channels: number[];
+  log_status: string;
+  duration_minutes: number | null;
+  resolution?: string | null;
+  play?: SeriesPlayLink[];
+}
+
+export interface LibraryResponse {
+  query: string;
+  kind: string;
+  root: string;
+  log_status: string;
+  sort: string;
+  total: number;
+  returned: number;
+  limit: number;
+  offset: number;
+  genres_known: number;
+  recordings: LibraryRow[];
+  roots: string[];
+  log_statuses: string[];
+  hint?: string;
+  suggestions?: string[];
+  scanned_at?: string | null;
+  freshness?: Record<string, unknown>;
 }

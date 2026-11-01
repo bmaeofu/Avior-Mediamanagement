@@ -1203,6 +1203,11 @@ def library_search(
     query: str = "",
     kind: str | None = None,
     limit: int = 50,
+    offset: int = 0,
+    root: str | None = None,
+    log_status: str | None = None,
+    sort: str = "name",
+    roots: Sequence[str] = (),
 ) -> dict[str, object]:
     """The recordings in the index that match a title fragment or a genre.
 
@@ -1222,14 +1227,34 @@ def library_search(
         # recordings whose name does not happen to contain it.
         ignored_query = query.strip()
         needle = ""
+    root_prefix = (root or "").strip().rstrip("/")
+    status_needle = (log_status or "").strip().casefold()
     found = [
         movie
         for movie in movies
         if (not needle or needle in movie.path.stem.casefold())
         and _matches_genre(movie, kind, heads)
+        and (
+            not root_prefix
+            or movie.path.as_posix().startswith(root_prefix + "/")
+            or movie.path.as_posix() == root_prefix
+        )
+        and (not status_needle or movie.log_status.casefold() == status_needle)
     ]
-    found.sort(key=lambda movie: movie.path.stem.casefold())
+    # The library is browsed, so the sort is part of the question: by name for a
+    # list, by length to find the long recordings.
+    if sort == "duration":
+        found.sort(
+            key=lambda movie: (
+                movie.duration_seconds is None,
+                -(movie.duration_seconds or 0.0),
+                movie.path.stem.casefold(),
+            )
+        )
+    else:
+        found.sort(key=lambda movie: movie.path.stem.casefold())
     bounded = max(1, min(limit, 500))
+    start = max(0, offset)
     # The scan records name, resolution and log state. The Info line with the
     # genre lives in the .txt sidecar, which the scan does not open - so a genre
     # question has no data behind it, and the answer must say that instead of
@@ -1250,17 +1275,27 @@ def library_search(
                 round(movie.duration_seconds / 60) if movie.duration_seconds else None
             ),
         }
-        for movie in found[:bounded]
+        for movie in found[start : start + bounded]
     ]
+    # The values the filters can offer, so the interface does not have to know
+    # the layout of the share by heart. The roots are the configured scan paths;
+    # the statuses are whatever the index recorded.
+    statuses = sorted({movie.log_status for movie in movies if movie.log_status})
     result: dict[str, object] = {
         "query": query,
         "ignored_query": ignored_query,
         "kind": kind or "",
+        "root": root or "",
+        "log_status": log_status or "",
+        "sort": sort,
         "total": len(found),
         "returned": len(rows),
         "limit": bounded,
+        "offset": start,
         "genres_known": genres_known,
         "recordings": rows,
+        "roots": [path.rstrip("/") for path in roots],
+        "log_statuses": statuses,
     }
     if kind and not genres_known:
         result["hint"] = (

@@ -11,6 +11,7 @@ import type {
   IncludeRow,
   RunDetail,
   RunSummary,
+  LibraryResponse,
   SeriesResponse,
   StatusResponse,
   TimerResponse,
@@ -278,4 +279,26 @@ export function previewRules(rules: unknown[]): Promise<{ events: number; rules:
 
 export function getSeriesEpisodes(name: string, limit = 300): Promise<SeriesResponse> {
   return request(`/api/series-episodes?name=${encodeURIComponent(name)}&limit=${limit}`);
+}
+
+export interface LibraryQuery {
+  q?: string;
+  kind?: string | null;
+  root?: string | null;
+  logStatus?: string | null;
+  sort?: string;
+  limit?: number;
+  offset?: number;
+}
+
+export function getLibrary(query: LibraryQuery = {}): Promise<LibraryResponse> {
+  const params = new URLSearchParams();
+  if (query.q) params.set("q", query.q);
+  if (query.kind) params.set("kind", query.kind);
+  if (query.root) params.set("root", query.root);
+  if (query.logStatus) params.set("log_status", query.logStatus);
+  if (query.sort) params.set("sort", query.sort);
+  params.set("limit", String(query.limit ?? 100));
+  params.set("offset", String(query.offset ?? 0));
+  return request(`/api/library?${params.toString()}`);
 }

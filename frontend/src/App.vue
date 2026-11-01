@@ -27,6 +27,7 @@ import {
   includeBroadcasts,
   removeInclude,
   getStatus,
+  getLibrary,
   getTimers,
   reconcileNow,
   removeExclusion,
@@ -53,6 +54,7 @@ import type {
   HistoryEntry,
   RunDetail,
   RunSummary,
+  LibraryResponse,
   SeriesResponse,
   StatusResponse,
   TimerResponse,
@@ -856,6 +858,7 @@ async function sendChatMessage(): Promise<void> {
         content: result.reply || "(leere Antwort)",
         served_by: result.served_by,
         took_seconds: result.took_seconds,
+        tool_calls: result.tool_calls,
       },
     ];
     if (result.chat_id) chatId.value = result.chat_id;
@@ -899,6 +902,76 @@ function callResultSummary(call: ChatToolCall): string {
 
 /// Links that hand a recording to the operating system: the service builds the
 /// URL (scheme plus the client's path), the browser only offers the click.
+// The library view: the recording index the last cycle built, with the filters
+// the other lists have. The index is name-only, so the page asks for the
+// resolution of the rows it shows - one log read per visible row, cached.
+const libraryQuery = ref("");
+const libraryGenre = ref<string | null>(null);
+const libraryRoot = ref<string | null>(null);
+const libraryStatus = ref<string | null>(null);
+const librarySort = ref("name");
+const libraryLimit = ref(100);
+const libraryOffset = ref(0);
+const libraryResult = ref<LibraryResponse | null>(null);
+const libraryLoading = ref(false);
+const libraryError = ref("");
+
+async function loadLibrary(resetOffset = false): Promise<void> {
+  if (resetOffset) libraryOffset.value = 0;
+  libraryLoading.value = true;
+  libraryError.value = "";
+  try {
+    libraryResult.value = await getLibrary({
+      q: libraryQuery.value.trim(),
+      kind: libraryGenre.value,
+      root: libraryRoot.value,
+      logStatus: libraryStatus.value,
+      sort: librarySort.value,
+      limit: libraryLimit.value,
+      offset: libraryOffset.value,
+    });
+  } catch (error) {
+    libraryError.value = error instanceof Error ? error.message : String(error);
+  } finally {
+    libraryLoading.value = false;
+  }
+}
+
+function libraryPage(step: number): void {
+  const total = libraryResult.value?.total ?? 0;
+  const next = libraryOffset.value + step * libraryLimit.value;
+  libraryOffset.value = Math.max(0, Math.min(next, Math.max(0, total - 1)));
+  void loadLibrary();
+}
+
+const libraryGenres = computed(() => {
+  const rows = libraryResult.value?.recordings ?? [];
+  return [...new Set(rows.map((row) => row.genre).filter(Boolean))].sort();
+});
+
+const librarySortOptions = [
+  { title: "Title", value: "name" },
+  { title: "Length", value: "duration" },
+];
+
+const libraryPageCount = computed(() => {
+  const total = libraryResult.value?.total ?? 0;
+  return Math.max(1, Math.ceil(total / libraryLimit.value));
+});
+
+const libraryPageNumber = computed(() =>
+  Math.floor(libraryOffset.value / libraryLimit.value) + 1,
+);
+
+function clearLibraryFilters(): void {
+  libraryQuery.value = "";
+  libraryGenre.value = null;
+  libraryRoot.value = null;
+  libraryStatus.value = null;
+  librarySort.value = "name";
+  void loadLibrary(true);
+}
+
 // The series view answers one question the chat used to answer by collecting
 // rows: which episodes of this series exist, which are planned, which air next.
 const seriesName = ref("");
@@ -934,6 +1007,13 @@ async function onLoadSeries() {
   } finally {
     seriesLoading.value = false;
   }
+}
+
+/// The play links of one answer: every tool it called may have carried rows with
+/// a playback URL, and the operator wants them under the answer - not one click
+/// deep inside a collapsed panel.
+function answerPlayLinks(message: ChatMessage): { url: string; label: string; platform: string }[] {
+  return (message.tool_calls ?? []).flatMap((call) => playLinks(call));
 }
 
 function playLinks(call: ChatToolCall): { url: string; label: string; platform: string }[] {
@@ -1021,6 +1101,7 @@ async function continueArchivedChat(id: string): Promise<void> {
       content: message.content,
       served_by: message.served_by,
       took_seconds: message.took_seconds,
+      tool_calls: message.tool_calls,
     }));
     const last = thread.messages[thread.messages.length - 1];
     chatToolCalls.value = last?.tool_calls ?? [];
@@ -1405,6 +1486,7 @@ async function restoreLastChat(): Promise<void> {
 }
 
 onMounted(() => {
+  void loadLibrary();
   void refreshAll();
   void restoreLastChat();
   // The full refresh pulls the timer list and every decision. Thirty seconds
@@ -1852,6 +1934,142 @@ onBeforeUnmount(() => {
               </v-card>
             </div>
             <v-skeleton-loader v-else type="article, article" />
+          </v-window-item>
+
+          <v-window-item value="library">
+            <section class="section-heading">
+              <div>
+                <p class="eyebrow">THE RECORDING INDEX</p>
+                <h2>Media Library</h2>
+                <p class="muted">
+                  Every recording the last scan found under the configured roots. The index reads
+                  names only; the resolution of the visible page comes from the recording log beside
+                  each file.
+                </p>
+              </div>
+              <v-chip variant="tonal">
+                {{ libraryResult?.total ?? 0 }} recordings<template v-if="libraryResult?.scanned_at">
+                  · scanned {{ formatDate(libraryResult.scanned_at) }}</template>
+              </v-chip>
+            </section>
+
+            <v-card class="content-card decision-filters">
+              <div class="filter-grid">
+                <v-text-field
+                  v-model="libraryQuery"
+                  label="Title fragment"
+                  density="compact"
+                  hide-details
+                  clearable
+                  placeholder="Freundschaft"
+                  @keyup.enter="loadLibrary(true)"
+                />
+                <v-combobox
+                  v-model="libraryGenre"
+                  :items="libraryGenres"
+                  label="Genre"
+                  density="compact"
+                  hide-details
+                  clearable
+                />
+                <v-select
+                  v-model="libraryRoot"
+                  :items="libraryResult?.roots ?? []"
+                  label="Root"
+                  density="compact"
+                  hide-details
+                  clearable
+                />
+                <v-select
+                  v-model="libraryStatus"
+                  :items="libraryResult?.log_statuses ?? []"
+                  label="Log status"
+                  density="compact"
+                  hide-details
+                  clearable
+                />
+                <v-select
+                  v-model="librarySort"
+                  :items="librarySortOptions"
+                  label="Sort"
+                  density="compact"
+                  hide-details
+                />
+                <v-select
+                  v-model.number="libraryLimit"
+                  :items="[50, 100, 200, 500]"
+                  label="Rows"
+                  density="compact"
+                  hide-details
+                />
+                <v-btn color="primary" :loading="libraryLoading" @click="loadLibrary(true)">Search</v-btn>
+                <v-btn variant="text" @click="clearLibraryFilters">Clear</v-btn>
+              </div>
+              <p class="muted small-note">
+                {{ libraryResult?.returned ?? 0 }} of {{ libraryResult?.total ?? 0 }} recordings on
+                this page. Genre comes from the directory or the Info line of the sidecar; the
+                index carries no resolution, the visible page reads it from the log.
+              </p>
+            </v-card>
+
+            <v-alert v-if="libraryError" type="error" variant="tonal" density="compact" class="run-error">
+              {{ libraryError }}
+            </v-alert>
+            <v-alert v-if="libraryResult?.hint" type="info" variant="tonal" density="compact" class="run-error">
+              {{ libraryResult.hint }}
+            </v-alert>
+
+            <v-card class="content-card table-card">
+              <div class="card-heading">
+                <div>
+                  <p class="eyebrow">RECORDINGS</p>
+                  <h3>Page {{ libraryPageNumber }} of {{ libraryPageCount }}</h3>
+                </div>
+              </div>
+              <div v-if="!(libraryResult?.recordings ?? []).length" class="empty-state">
+                No recording matches these filters.
+              </div>
+              <div v-else class="table-scroll">
+                <table class="data-table">
+                  <thead>
+                    <tr><th>Title</th><th>Genre</th><th>Resolution</th><th>Length</th><th>Log</th><th>File</th><th></th></tr>
+                  </thead>
+                  <tbody>
+                    <tr v-for="row in libraryResult?.recordings ?? []" :key="row.path">
+                      <td>{{ row.name }}</td>
+                      <td>{{ row.genre || "—" }}</td>
+                      <td>{{ row.resolution || (row.width && row.height ? `${row.width}x${row.height}` : "—") }}</td>
+                      <td>{{ row.duration_minutes ? `${row.duration_minutes} min` : "—" }}</td>
+                      <td>{{ row.log_status || "—" }}</td>
+                      <td class="series-path">{{ row.path }}</td>
+                      <td>
+                        <v-chip
+                          v-for="link in row.play || []"
+                          :key="link.url"
+                          tag="a"
+                          :href="link.url"
+                          size="small"
+                          variant="tonal"
+                          color="primary"
+                          class="play-chip"
+                        >
+                          Play · {{ link.name }}
+                        </v-chip>
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+              <div class="pager-buttons library-pager">
+                <v-btn size="small" variant="text" :disabled="libraryOffset === 0" @click="libraryPage(-1)">Previous</v-btn>
+                <v-btn
+                  size="small"
+                  variant="text"
+                  :disabled="libraryOffset + (libraryResult?.limit ?? 0) >= (libraryResult?.total ?? 0)"
+                  @click="libraryPage(1)"
+                >Next</v-btn>
+              </div>
+            </v-card>
           </v-window-item>
 
           <v-window-item value="decisions">
@@ -2477,6 +2695,23 @@ onBeforeUnmount(() => {
                   <!-- Which instance answered belongs to the answer, not to the thread:
                        several endpoints serve the chat, and a footer only ever
                        named the last one. -->
+                  <div
+                    v-if="message.role === 'assistant' && answerPlayLinks(message).length"
+                    class="chat-tools"
+                  >
+                    <span class="muted small-note">Abspielen:</span>
+                    <v-chip
+                      v-for="link in answerPlayLinks(message)"
+                      :key="link.url"
+                      tag="a"
+                      :href="link.url"
+                      size="small"
+                      variant="tonal"
+                      color="primary"
+                    >
+                      {{ link.label }}<span v-if="link.platform"> · {{ link.platform }}</span>
+                    </v-chip>
+                  </div>
                   <div v-if="message.served_by?.model || message.took_seconds" class="chat-served-by">
                     <span v-if="message.served_by?.model">
                       {{ message.served_by.model }} auf {{ message.served_by.base_url }}
@@ -2969,6 +3204,7 @@ h3 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -.015em; }
 .chat-entry { display: flex; flex-direction: column; }
 .chat-served-by { font-size: 11px; color: #75837b; margin: -2px 0 8px 4px; }
 .suggestion-row { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.library-pager { display: flex; justify-content: flex-end; gap: 8px; padding: 8px 16px 16px; }
 .data-table { width: 100%; border-collapse: collapse; font-size: 12px; text-align: left; }
 .data-table th { padding: 12px 15px; color: #61746b; background: #f7f9f7; font-size: 10px; letter-spacing: .08em; text-transform: uppercase; white-space: nowrap; }
 .data-table td { padding: 14px 15px; border-top: 1px solid #edf1ed; vertical-align: top; min-width: 110px; }

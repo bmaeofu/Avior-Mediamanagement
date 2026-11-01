@@ -113,3 +113,49 @@ def test_a_real_title_fragment_is_kept() -> None:
 
     assert result["total"] == 1
     assert result["ignored_query"] == ""
+
+
+def test_the_library_is_paged_and_the_count_stays_the_total() -> None:
+    """The list is browsed, so a page must not hide how many recordings exist."""
+    first = library_search(LIBRARY, limit=2, offset=0)
+    second = library_search(LIBRARY, limit=2, offset=2)
+
+    assert first["total"] == 4
+    assert first["returned"] == 2
+    assert first["offset"] == 0
+    assert [row["name"] for row in first["recordings"]] == [
+        "Planet Erde",
+        "SOKO Wismar - Geklaut",
+    ]
+    assert second["offset"] == 2
+    assert [row["name"] for row in second["recordings"]] == [
+        "Stralsund - Tote Träume",
+        "Tatort - Der Tod ist einsam",
+    ]
+
+
+def test_the_root_filter_offers_and_applies_the_configured_roots() -> None:
+    result = library_search(LIBRARY, kind="krimi", root="/media/tv", roots=("/media/tv", "/media/transcoded"))
+
+    assert result["total"] == 3
+    assert result["roots"] == ["/media/tv", "/media/transcoded"]
+
+    outside = library_search(LIBRARY, root="/media/transcoded")
+    assert outside["total"] == 0
+
+
+def test_sorting_by_length_puts_the_longest_first() -> None:
+    from dataclasses import replace
+
+    short = replace(LIBRARY[2], duration_seconds=43 * 60)
+    long = replace(LIBRARY[0], duration_seconds=120 * 60)
+    without = replace(LIBRARY[3], duration_seconds=None)
+
+    result = library_search([short, long, without], sort="duration")
+
+    assert [row["name"] for row in result["recordings"]] == [
+        "Stralsund - Tote Träume",
+        "SOKO Wismar - Geklaut",
+        "Planet Erde",
+    ]
+    assert [row["duration_minutes"] for row in result["recordings"]] == [120, 43, None]

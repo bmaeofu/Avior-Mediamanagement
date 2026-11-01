@@ -2053,12 +2053,28 @@ def create_app(
         return {"procedures": procedures_module.catalogue()}
 
     @app.get("/api/library")
-    async def get_library(q: str = "", kind: str | None = None, limit: int = 50):
-        """Search the recording index the last cycle built."""
+    async def get_library(
+        q: str = "",
+        kind: str | None = None,
+        limit: int = 50,
+        offset: int = 0,
+        root: str | None = None,
+        log_status: str | None = None,
+        sort: str = "name",
+    ):
+        """Search and page the recording index the last cycle built."""
         library = service.last_library
         movies = library.movies if library is not None else ()
         result = procedures_module.library_search(
-            movies, query=q, kind=kind, limit=limit
+            movies,
+            query=q,
+            kind=kind,
+            limit=limit,
+            offset=offset,
+            root=root,
+            log_status=log_status,
+            sort=sort,
+            roots=service.config.media.search_paths,
         )
         result["freshness"] = service.freshness()
         result["scanned_at"] = (
@@ -2066,7 +2082,9 @@ def create_app(
             if service.last_library_scanned_at
             else None
         )
-        return service.with_play_links(result)
+        # The page is what the operator reads, so its resolution comes from the
+        # log beside each file - the index itself is name-only.
+        return service.with_quality(service.with_play_links(result))
 
     @app.get("/api/play-helper.cmd", response_class=PlainTextResponse)
     async def get_play_helper():
