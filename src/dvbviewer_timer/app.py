@@ -543,6 +543,7 @@ class TimerApplication:
         self.last_scan_errors: tuple[str, ...] = ()
         self.last_scanned_roots: tuple[str, ...] = ()
         self.last_root_counts: dict[str, int] = {}
+        self.last_root_bytes: dict[str, int] = {}
         # The exclusion lists that shape a name, filled by the next cycle.
         self._filename_exclusions: tuple[tuple[str, ...], tuple[str, ...]] = ((), ())
         self._log_includes: tuple[str, ...] = ()
@@ -820,6 +821,9 @@ class TimerApplication:
             self.last_scanned_roots = tuple(Path(root).as_posix() for root in library.scanned_roots)
             self.last_root_counts = {
                 Path(root).as_posix(): count for root, count in library.root_counts.items()
+            }
+            self.last_root_bytes = {
+                Path(root).as_posix(): size for root, size in library.root_bytes.items()
             }
             if scan_library:
                 self.last_library = library
@@ -1259,6 +1263,7 @@ class TimerApplication:
             "scan_errors": self.last_scan_errors,
             "scanned_roots": self.last_scanned_roots,
             "root_counts": self.last_root_counts,
+            "root_bytes": self.last_root_bytes,
             "library_movies": self.last_library_count,
             "library_scanned_at": self.last_library_scanned_at,
             "epg_refreshed_at": self.epg_refreshed_at,

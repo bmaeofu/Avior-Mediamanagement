@@ -10,6 +10,7 @@ export interface StatusResponse {
   scan_errors: string[];
   scanned_roots: string[];
   root_counts: Record<string, number>;
+  root_bytes: Record<string, number>;
   library_movies: number;
   library_scanned_at: string | null;
   phase: string;

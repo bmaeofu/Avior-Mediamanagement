@@ -41,6 +41,9 @@ class LibraryIndex:
     scanned_roots: tuple[str, ...] = ()
     # Recording count per root, so the GUI can show where a scan is stuck.
     root_counts: dict[str, int] = field(default_factory=dict)
+    # Bytes per root, summed from the sizes the directory listing already holds.
+    # The listing is cached, so this costs nothing per cycle.
+    root_bytes: dict[str, int] = field(default_factory=dict)
     scanned_at: datetime | None = None
     # Every normalised name key (canonical key and aliases) mapped to the entries
     # that answer to it. Built once so a lookup does not scan the whole library.
@@ -399,6 +402,7 @@ def scan_library(
     errors: list[str] = []
     scanned_roots: list[str] = []
     root_counts: dict[str, int] = {}
+    root_bytes: dict[str, int] = {}
     for root in roots:
         if not root.is_dir():
             errors.append(f"library root is not accessible: {root}")
@@ -425,9 +429,16 @@ def scan_library(
                 record_walk_error(exc)
                 continue
             cached = (directory_cache or {}).get(key)
-            if isinstance(cached, dict) and cached.get("mtime") == modified:
+            # An entry without sizes predates them; listing the directory again is
+            # cheaper than sizes that stay zero forever.
+            if (
+                isinstance(cached, dict)
+                and cached.get("mtime") == modified
+                and isinstance(cached.get("sizes"), dict)
+            ):
                 files = list(cached.get("files") or ())
                 subdirectories = list(cached.get("dirs") or ())
+                sizes = dict(cached.get("sizes") or {})
             else:
                 try:
                     with os.scandir(directory) as entries:
@@ -437,9 +448,16 @@ def scan_library(
                     continue
                 files = []
                 subdirectories = []
+                sizes = {}
                 for entry in collected:
                     if entry.name.casefold().endswith(".mkv"):
                         files.append(entry.name)
+                        try:
+                            # Windows answers this from the directory listing it
+                            # already read; the size costs no extra round trip.
+                            sizes[entry.name] = entry.stat(follow_symlinks=False).st_size
+                        except OSError as exc:
+                            record_walk_error(exc)
                         continue
                     try:
                         if entry.is_dir(follow_symlinks=False):
@@ -451,7 +469,11 @@ def scan_library(
                         "mtime": modified,
                         "files": files,
                         "dirs": subdirectories,
+                        "sizes": sizes,
                     }
+            root_bytes_total = sum(sizes.get(name, 0) for name in files)
+            root_size = root_bytes.setdefault(str(root), 0) + root_bytes_total
+            root_bytes[str(root)] = root_size
             for name in files:
                 path = Path(directory) / name
                 try:
@@ -475,6 +497,7 @@ def scan_library(
         scan_errors=tuple(errors),
         scanned_roots=tuple(scanned_roots),
         root_counts=root_counts,
+        root_bytes=root_bytes,
         scanned_at=datetime.now().astimezone(),
     )
 
@@ -491,6 +514,7 @@ def library_payload(index: LibraryIndex) -> dict[str, object]:
         "scanned_at": index.scanned_at.isoformat() if index.scanned_at else None,
         "scanned_roots": list(index.scanned_roots),
         "root_counts": dict(index.root_counts),
+        "root_bytes": dict(index.root_bytes),
         "scan_errors": list(index.scan_errors),
         "movies": [
             {
@@ -582,6 +606,7 @@ def library_from_payload(payload: object) -> LibraryIndex | None:
         scan_errors=tuple(payload.get("scan_errors") or ()),
         scanned_roots=tuple(payload.get("scanned_roots") or ()),
         root_counts=dict(payload.get("root_counts") or {}),
+        root_bytes={key: int(value) for key, value in (payload.get("root_bytes") or {}).items()},
         scanned_at=parsed,
     )
 
@@ -592,6 +617,7 @@ def build_index(
     scan_errors: Sequence[str] = (),
     scanned_roots: Sequence[str] = (),
     root_counts: dict[str, int] | None = None,
+    root_bytes: dict[str, int] | None = None,
     scanned_at: datetime | None = None,
 ) -> LibraryIndex:
     """Every lookup table the planner needs, built in one pass.
@@ -620,6 +646,7 @@ def build_index(
         scan_errors=tuple(scan_errors),
         scanned_roots=tuple(scanned_roots),
         root_counts=root_counts or {},
+        root_bytes=root_bytes or {},
         scanned_at=scanned_at,
         by_name_key=by_name,
     )

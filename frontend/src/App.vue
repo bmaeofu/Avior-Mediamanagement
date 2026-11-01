@@ -1305,6 +1305,13 @@ async function runRulePlan(dryRun: boolean): Promise<void> {
   }
 }
 
+/// Sizes in the unit the operator reads: MB below a gigabyte, else one decimal.
+function formatBytes(bytes: number): string {
+  if (bytes >= 1e12) return `${(bytes / 1e12).toFixed(2)} TB`;
+  if (bytes >= 1e9) return `${(bytes / 1e9).toFixed(1)} GB`;
+  return `${Math.round(bytes / 1e6)} MB`;
+}
+
 function formatDate(value: string | null | undefined): string {
   return value ? formatServiceTime(value, config.value?.timer.timezone ?? "Europe/Berlin") : "Not run yet";
 }
@@ -1521,6 +1528,9 @@ onBeforeUnmount(() => {
                     <span class="root-state">
                       <template v-if="scannedRootSet.has(root)">
                         {{ (status?.root_counts?.[root] ?? 0).toLocaleString("de-DE") }} files
+                        <template v-if="status?.root_bytes?.[root]">
+                          · {{ formatBytes(status.root_bytes[root]) }}
+                        </template>
                       </template>
                       <template v-else>{{ status?.last_run_at ? "Not scanned yet" : "Not scanned" }}</template>
                     </span>

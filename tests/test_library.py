@@ -259,3 +259,35 @@ def test_a_new_file_in_a_changed_directory_is_found(tmp_path) -> None:
 
     titles = {movie.path.name for movie in second.movies}
     assert titles == {"Alles gelogen.mkv", "Zweiter Film.mkv"}
+
+
+def test_the_scan_adds_up_the_bytes_per_root(tmp_path: Path) -> None:
+    root = tmp_path / "tv"
+    (root / "FilmeHD").mkdir(parents=True)
+    (root / "FilmeHD" / "Ein Film.mkv").write_bytes(b"x" * 1000)
+    (root / "FilmeHD" / "Ein Film.txt").write_bytes(b"y" * 10)
+
+    cache: dict[str, dict[str, object]] = {}
+    index = scan_library([root], directory_cache=cache)
+
+    assert index.root_bytes[str(root)] == 1000, "only the recording counts, not the sidecar"
+    assert index.root_counts[str(root)] == 1
+
+    # A second scan reads the sizes from the cache instead of the filesystem.
+    again = scan_library([root], directory_cache=cache)
+    assert again.root_bytes[str(root)] == 1000
+
+
+def test_an_old_cache_entry_without_sizes_is_listed_again(tmp_path: Path) -> None:
+    root = tmp_path / "tv"
+    root.mkdir()
+    (root / "Ein Film.mkv").write_bytes(b"z" * 2048)
+
+    cache: dict[str, dict[str, object]] = {}
+    scan_library([root], directory_cache=cache)
+    for entry in cache.values():
+        entry.pop("sizes", None)          # an entry written before this change
+
+    index = scan_library([root], directory_cache=cache)
+
+    assert index.root_bytes[str(root)] == 2048
