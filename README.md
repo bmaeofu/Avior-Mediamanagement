@@ -71,8 +71,9 @@ removes the open conversation after a confirmation. The archive keeps the newest
 threads; a title comes from the first question.
 
 `llm.chat.timeout_seconds` (default 30) is the budget for the first attempt
-against each host, `llm.chat.slow_timeout_seconds` (default 180) the budget for a
-second pass when every host missed the first. A host that holds the model in
+against each host, `llm.chat.slow_timeout_seconds` (default 90) the budget for a
+second pass when every host missed the first. Both are sized for reasoning off:
+the heaviest question - a hundred films over seven days - is measured at 68 s. A host that holds the model in
 memory is tried first, so a cold fallback does not pay the load time for an
 answer the primary could give at once. The reply names the instance and the model
 that produced it.

@@ -334,9 +334,11 @@ llm:
     # Once a host has answered, its own duration decides - 2.5 times that, at
     # least 5 s (a four-second host gets ten) - so a slow list question is not
     # cut off either. Only when every host missed its budget does the long one
-    # apply: a list of a hundred films legitimately needs a minute.
+    # apply. Reasoning is off (`reasoning: none`), so the heaviest question - a
+    # hundred films over seven days - needs about 68 s; ninety leaves margin and
+    # still ends a hung host.
     timeout_seconds: 30
-    slow_timeout_seconds: 180
+    slow_timeout_seconds: 90
     fallback:
       base_url: "http://fallback-host:11434"
       model: "qwen3:8b-iq3_m"

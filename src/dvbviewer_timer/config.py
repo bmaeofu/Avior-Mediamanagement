@@ -485,8 +485,11 @@ class ChatConfig(StrictModel):
     # thirty is either busy or cold, and the next endpoint is tried. Only when
     # every endpoint missed the short budget does the long one apply - a list of
     # a hundred films legitimately needs a minute.
+    # Reasoning is off by design (see `reasoning`), so the largest measured
+    # question - a hundred films over seven days - needs about a minute. Ninety
+    # seconds covers it with margin; anything above that is a hung host.
     timeout_seconds: float = Field(default=30.0, gt=0, le=600)
-    slow_timeout_seconds: float = Field(default=180.0, gt=0, le=900)
+    slow_timeout_seconds: float = Field(default=90.0, gt=0, le=900)
 
     @model_validator(mode="after")
     def validate_endpoint(self) -> "ChatConfig":
