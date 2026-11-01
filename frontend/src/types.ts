@@ -167,6 +167,8 @@ export interface ChatMessage {
   content: string;
   /** Which instance and model wrote this answer. */
   served_by?: ServedBy;
+  /** Seconds the model needed for this answer. */
+  took_seconds?: number;
 }
 
 export interface ChatToolCall {
@@ -189,6 +191,8 @@ export interface ChatResponse {
   reconcile_offer: ChatOffer | null;
   /** The instance and model that produced this answer. */
   served_by?: ServedBy;
+  /** Seconds the model needed for this answer. */
+  took_seconds?: number;
   /** Paths the answer named that no tool result delivered. */
   unverified_paths?: string[];
   /** The archived conversation this turn belongs to. */
@@ -209,6 +213,7 @@ export interface ArchivedMessage {
   content: string;
   tool_calls: ChatToolCall[];
   served_by?: ServedBy;
+  took_seconds?: number;
 }
 
 export interface ChatThread {

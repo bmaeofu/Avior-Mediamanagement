@@ -42,6 +42,9 @@ class ChatMessage:
     # chat, so the fact belongs to the message - a running footer only ever named
     # the last one.
     served_by: dict[str, object] = field(default_factory=dict)
+    # How long the model took for this answer; 0 when it is unknown (an archive
+    # written before the column existed).
+    took_seconds: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -87,6 +90,7 @@ class ChatHistory:
                     content TEXT NOT NULL,
                     tool_calls TEXT NOT NULL DEFAULT '[]',
                     served_by TEXT NOT NULL DEFAULT '',
+                    took_seconds REAL NOT NULL DEFAULT 0,
                     PRIMARY KEY (chat_id, seq)
                 );
                 CREATE INDEX IF NOT EXISTS chat_messages_by_chat
@@ -103,6 +107,10 @@ class ChatHistory:
                 connection.execute(
                     "ALTER TABLE chat_messages ADD COLUMN served_by TEXT NOT NULL DEFAULT ''"
                 )
+            if "took_seconds" not in columns:
+                connection.execute(
+                    "ALTER TABLE chat_messages ADD COLUMN took_seconds REAL NOT NULL DEFAULT 0"
+                )
 
     def _connect(self) -> sqlite3.Connection:
         connection = sqlite3.connect(self.path)
@@ -117,6 +125,7 @@ class ChatHistory:
         reply: str,
         tool_calls: Sequence[dict[str, object]] = (),
         served_by: dict[str, object] | None = None,
+        took_seconds: float = 0.0,
     ) -> str:
         """Store the thread the client holds, plus the answer just written.
 
@@ -129,13 +138,19 @@ class ChatHistory:
                 "role": message.get("role"),
                 "content": message.get("content") or "",
                 "served_by": message.get("served_by") or {},
+                "took_seconds": message.get("took_seconds") or 0.0,
             }
             for message in messages
             if message.get("role") in {"user", "assistant"}
         ]
         if reply:
             thread.append(
-                {"role": "assistant", "content": reply, "served_by": served_by or {}}
+                {
+                    "role": "assistant",
+                    "content": reply,
+                    "served_by": served_by or {},
+                    "took_seconds": took_seconds,
+                }
             )
         thread = thread[-MAX_MESSAGES:]
         now = _now()
@@ -175,11 +190,12 @@ class ChatHistory:
                         message["content"],
                         calls,
                         "" if attribution == "{}" else attribution,
+                        float(message.get("took_seconds") or 0.0),
                     )
                 )
             connection.executemany(
-                "INSERT INTO chat_messages(chat_id, seq, role, content, tool_calls, served_by) "
-                "VALUES (?, ?, ?, ?, ?, ?)",
+                "INSERT INTO chat_messages(chat_id, seq, role, content, tool_calls, served_by, "
+                "took_seconds) VALUES (?, ?, ?, ?, ?, ?, ?)",
                 rows,
             )
             self._prune(connection)
@@ -223,7 +239,7 @@ class ChatHistory:
             if row is None:
                 return None
             messages = connection.execute(
-                "SELECT role, content, tool_calls, served_by FROM chat_messages "
+                "SELECT role, content, tool_calls, served_by, took_seconds FROM chat_messages "
                 "WHERE chat_id = ? ORDER BY seq",
                 (chat_id,),
             ).fetchall()
@@ -238,6 +254,7 @@ class ChatHistory:
                     content=message["content"],
                     tool_calls=json.loads(message["tool_calls"] or "[]"),
                     served_by=json.loads(message["served_by"] or "{}"),
+                    took_seconds=float(message["took_seconds"] or 0.0),
                 )
                 for message in messages
             ),

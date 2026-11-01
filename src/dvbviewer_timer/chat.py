@@ -767,6 +767,10 @@ async def chat(
 
     executed: list[dict[str, object]] = []
     offer: dict[str, object] | None = None
+    # The operator wants to know how long an answer took, and only the turn knows
+    # where it started: a question that needed a tool call and a retry is not the
+    # same wait as one that did not.
+    started = time.perf_counter()
     own_client = client is None
     http = client or httpx.AsyncClient(timeout=slow_timeout)
     if not endpoints:
@@ -826,6 +830,7 @@ async def chat(
                 return {
                     "reply": reply,
                     "unverified_paths": unverified,
+                    "took_seconds": round(time.perf_counter() - started, 2),
                     "tool_calls": executed,
                     "reconcile_offer": offer,
                     "served_by": {
@@ -879,6 +884,7 @@ async def chat(
         return {
             "reply": "Die Frage braucht mehr Schritte, als ich in einem Zug beantworten kann. "
             "Bitte enger fassen, zum Beispiel mit einem Zeitraum oder einem Titel.",
+            "took_seconds": round(time.perf_counter() - started, 2),
             "tool_calls": executed,
             "reconcile_offer": offer,
             "served_by": {

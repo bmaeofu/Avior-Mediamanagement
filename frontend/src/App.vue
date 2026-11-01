@@ -855,6 +855,7 @@ async function sendChatMessage(): Promise<void> {
         role: "assistant",
         content: result.reply || "(leere Antwort)",
         served_by: result.served_by,
+        took_seconds: result.took_seconds,
       },
     ];
     if (result.chat_id) chatId.value = result.chat_id;
@@ -905,6 +906,15 @@ const seriesResult = ref<SeriesResponse | null>(null);
 const seriesLoading = ref(false);
 const seriesError = ref("");
 const seriesLimit = ref(500);
+
+/// "12,4 s" - one decimal up to a minute, then minutes and seconds.
+function formatSeconds(value?: number): string {
+  if (!value || value < 0) return "";
+  if (value < 60) return `${value.toFixed(1).replace(".", ",")} s`;
+  const minutes = Math.floor(value / 60);
+  const seconds = Math.round(value - minutes * 60);
+  return `${minutes} min ${seconds} s`;
+}
 
 function useSuggestion(name: string) {
   seriesName.value = name;
@@ -1010,6 +1020,7 @@ async function continueArchivedChat(id: string): Promise<void> {
       role: message.role,
       content: message.content,
       served_by: message.served_by,
+      took_seconds: message.took_seconds,
     }));
     const last = thread.messages[thread.messages.length - 1];
     chatToolCalls.value = last?.tool_calls ?? [];
@@ -2460,8 +2471,13 @@ onBeforeUnmount(() => {
                   <!-- Which instance answered belongs to the answer, not to the thread:
                        several endpoints serve the chat, and a footer only ever
                        named the last one. -->
-                  <div v-if="message.served_by?.model" class="chat-served-by">
-                    {{ message.served_by.model }} auf {{ message.served_by.base_url }}
+                  <div v-if="message.served_by?.model || message.took_seconds" class="chat-served-by">
+                    <span v-if="message.served_by?.model">
+                      {{ message.served_by.model }} auf {{ message.served_by.base_url }}
+                    </span>
+                    <span v-if="message.took_seconds">
+                      {{ message.served_by?.model ? " · " : "" }}{{ formatSeconds(message.took_seconds) }}
+                    </span>
                   </div>
                 </div>
                 <div v-if="chatToolCalls.length" class="chat-tools">

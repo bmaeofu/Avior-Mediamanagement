@@ -2415,6 +2415,7 @@ def create_app(
             reply=str(result.get("reply") or ""),
             tool_calls=list(result.get("tool_calls") or []),
             served_by=dict(result.get("served_by") or {}),
+            took_seconds=float(result.get("took_seconds") or 0.0),
         )
         result["chat_id"] = chat_id
         result["chat_title"] = title
@@ -2450,6 +2451,7 @@ def create_app(
                     "content": message.content,
                     "tool_calls": message.tool_calls,
                     "served_by": message.served_by,
+                    "took_seconds": message.took_seconds,
                 }
                 for message in thread.messages
             ],

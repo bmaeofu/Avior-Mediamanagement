@@ -501,3 +501,43 @@ def test_the_newest_entries_are_named_instead_of_the_end_of_the_list() -> None:
     assert [row["number"] for row in view["oldest"]] == [1000, 1001, 1002, 1003, 1004]
     # The note is the first key, because the model reads the payload top-down.
     assert list(view)[0] == "note"
+
+
+def test_the_turn_reports_how_long_it_took() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200, json={"message": {"content": "Fertig.", "tool_calls": []}}
+        )
+
+    async def run() -> dict[str, object]:
+        transport = httpx.MockTransport(handler)
+        async with httpx.AsyncClient(transport=transport) as client:
+            return await chat(
+                endpoints=[{"base_url": "http://model:11434", "model": "m", "api": "ollama"}],
+                messages=[{"role": "user", "content": "Hallo"}],
+                run_tool=lambda name, arguments: _no_tool(name, arguments),
+                client=client,
+                now=datetime(2026, 10, 30, 21, 15, tzinfo=BERLIN),
+            )
+
+    result = asyncio.run(run())
+
+    assert isinstance(result["took_seconds"], float)
+    assert result["took_seconds"] >= 0.0
+
+
+def test_the_answer_keeps_its_duration_in_the_archive(tmp_path: Path) -> None:
+    from dvbviewer_timer.chat_history import ChatHistory
+
+    history = ChatHistory(tmp_path / "chats.sqlite")
+    history.save(
+        "chat-1",
+        [{"role": "user", "content": "Wie lange?"}],
+        reply="So lange.",
+        took_seconds=12.5,
+    )
+
+    thread = history.get("chat-1")
+
+    assert thread is not None
+    assert thread.messages[-1].took_seconds == 12.5
