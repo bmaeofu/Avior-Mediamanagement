@@ -38,6 +38,10 @@ class ChatMessage:
     role: str
     content: str
     tool_calls: list[dict[str, object]] = field(default_factory=list)
+    # Which instance and model wrote this answer. Several endpoints serve the
+    # chat, so the fact belongs to the message - a running footer only ever named
+    # the last one.
+    served_by: dict[str, object] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -82,12 +86,23 @@ class ChatHistory:
                     role TEXT NOT NULL,
                     content TEXT NOT NULL,
                     tool_calls TEXT NOT NULL DEFAULT '[]',
+                    served_by TEXT NOT NULL DEFAULT '',
                     PRIMARY KEY (chat_id, seq)
                 );
                 CREATE INDEX IF NOT EXISTS chat_messages_by_chat
                     ON chat_messages(chat_id, seq);
                 """
             )
+            # An archive written before the column existed keeps working: the
+            # rows simply have no attribution.
+            columns = {
+                row["name"]
+                for row in connection.execute("PRAGMA table_info(chat_messages)")
+            }
+            if "served_by" not in columns:
+                connection.execute(
+                    "ALTER TABLE chat_messages ADD COLUMN served_by TEXT NOT NULL DEFAULT ''"
+                )
 
     def _connect(self) -> sqlite3.Connection:
         connection = sqlite3.connect(self.path)
@@ -101,15 +116,27 @@ class ChatHistory:
         *,
         reply: str,
         tool_calls: Sequence[dict[str, object]] = (),
+        served_by: dict[str, object] | None = None,
     ) -> str:
-        """Store the thread the client holds, plus the answer just written."""
+        """Store the thread the client holds, plus the answer just written.
+
+        The client sends back the messages it holds, so their attribution has to
+        survive the round trip; the answer written now gets the attribution of
+        this turn.
+        """
         thread = [
-            {"role": message.get("role"), "content": message.get("content") or ""}
+            {
+                "role": message.get("role"),
+                "content": message.get("content") or "",
+                "served_by": message.get("served_by") or {},
+            }
             for message in messages
             if message.get("role") in {"user", "assistant"}
         ]
         if reply:
-            thread.append({"role": "assistant", "content": reply})
+            thread.append(
+                {"role": "assistant", "content": reply, "served_by": served_by or {}}
+            )
         thread = thread[-MAX_MESSAGES:]
         now = _now()
         with self._connect() as connection:
@@ -135,10 +162,24 @@ class ChatHistory:
                     if index == len(thread) - 1 and message["role"] == "assistant"
                     else "[]"
                 )
-                rows.append((chat_id, index, message["role"], message["content"], calls))
+                attribution = (
+                    json.dumps(message.get("served_by") or {}, ensure_ascii=False)
+                    if message["role"] == "assistant"
+                    else "{}"
+                )
+                rows.append(
+                    (
+                        chat_id,
+                        index,
+                        message["role"],
+                        message["content"],
+                        calls,
+                        "" if attribution == "{}" else attribution,
+                    )
+                )
             connection.executemany(
-                "INSERT INTO chat_messages(chat_id, seq, role, content, tool_calls) "
-                "VALUES (?, ?, ?, ?, ?)",
+                "INSERT INTO chat_messages(chat_id, seq, role, content, tool_calls, served_by) "
+                "VALUES (?, ?, ?, ?, ?, ?)",
                 rows,
             )
             self._prune(connection)
@@ -182,7 +223,7 @@ class ChatHistory:
             if row is None:
                 return None
             messages = connection.execute(
-                "SELECT role, content, tool_calls FROM chat_messages "
+                "SELECT role, content, tool_calls, served_by FROM chat_messages "
                 "WHERE chat_id = ? ORDER BY seq",
                 (chat_id,),
             ).fetchall()
@@ -196,6 +237,7 @@ class ChatHistory:
                     role=message["role"],
                     content=message["content"],
                     tool_calls=json.loads(message["tool_calls"] or "[]"),
+                    served_by=json.loads(message["served_by"] or "{}"),
                 )
                 for message in messages
             ),

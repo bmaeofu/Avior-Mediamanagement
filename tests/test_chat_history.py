@@ -94,3 +94,27 @@ def test_a_long_question_is_cut_for_the_title(tmp_path: Path) -> None:
 
     assert title.endswith("…")
     assert len(title) <= 71
+
+
+def test_each_answer_keeps_the_instance_that_wrote_it(tmp_path: Path) -> None:
+    """Several endpoints serve the chat; a running footer only named the last."""
+    history = ChatHistory(tmp_path / "chats.sqlite")
+    first = {"model": "qwen3:8b", "base_url": "http://192.168.178.65:11434"}
+    second = {"model": "gpt-6-luna", "base_url": "http://192.168.178.40:11434"}
+
+    history.save("chat-1", [{"role": "user", "content": "Wer?"}], reply="Ich.", served_by=first)
+    history.save(
+        "chat-1",
+        [
+            {"role": "user", "content": "Wer?"},
+            {"role": "assistant", "content": "Ich.", "served_by": first},
+            {"role": "user", "content": "Und jetzt?"},
+        ],
+        reply="Jetzt ich.",
+        served_by=second,
+    )
+
+    thread = history.get("chat-1")
+
+    assert thread is not None
+    assert [message.served_by for message in thread.messages] == [{}, first, {}, second]

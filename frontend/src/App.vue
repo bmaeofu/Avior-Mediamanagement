@@ -205,7 +205,6 @@ const chatToolCalls = ref<ChatToolCall[]>([]);
 const chatOffer = ref<ChatOffer | null>(null);
 // Which instance answered: with a primary and a fallback host this is the one
 // fact an operator wants when an answer looks worse than usual.
-const chatServedBy = ref<{ base_url?: string; model?: string; api?: string } | null>(null);
 // The archived conversation the current thread belongs to; null until the first
 // answer creates one.
 const chatId = ref<string | null>(null);
@@ -852,12 +851,15 @@ async function sendChatMessage(): Promise<void> {
     const result = await sendChat(chatMessages.value, chatId.value);
     chatMessages.value = [
       ...chatMessages.value,
-      { role: "assistant", content: result.reply || "(leere Antwort)" },
+      {
+        role: "assistant",
+        content: result.reply || "(leere Antwort)",
+        served_by: result.served_by,
+      },
     ];
     if (result.chat_id) chatId.value = result.chat_id;
     chatToolCalls.value = result.tool_calls ?? [];
     chatOffer.value = result.reconcile_offer ?? null;
-    chatServedBy.value = result.served_by ?? null;
   } catch (error) {
     chatError.value = errorMessage(error);
   } finally {
@@ -1007,6 +1009,7 @@ async function continueArchivedChat(id: string): Promise<void> {
     chatMessages.value = thread.messages.map((message) => ({
       role: message.role,
       content: message.content,
+      served_by: message.served_by,
     }));
     const last = thread.messages[thread.messages.length - 1];
     chatToolCalls.value = last?.tool_calls ?? [];
@@ -2441,17 +2444,16 @@ onBeforeUnmount(() => {
                 · „Haben wir Stralsund - Tote Träume?“ · „Wann wurde zuletzt geplant?“
               </div>
               <div v-else class="chat-log">
-                <div
-                  v-for="(message, index) in chatMessages"
-                  :key="index"
-                  :class="['chat-bubble', message.role === 'user' ? 'chat-user' : 'chat-assistant']"
-                >{{ message.content }}</div>
-                <div v-if="chatServedBy" class="chat-tools">
-                  <span class="muted small-note">
-                    Antwort von
-                    <strong>{{ chatServedBy.model }}</strong>
-                    auf {{ chatServedBy.base_url }}
-                  </span>
+                <div v-for="(message, index) in chatMessages" :key="index" class="chat-entry">
+                  <div :class="['chat-bubble', message.role === 'user' ? 'chat-user' : 'chat-assistant']">
+                    {{ message.content }}
+                  </div>
+                  <!-- Which instance answered belongs to the answer, not to the thread:
+                       several endpoints serve the chat, and a footer only ever
+                       named the last one. -->
+                  <div v-if="message.served_by?.model" class="chat-served-by">
+                    {{ message.served_by.model }} auf {{ message.served_by.base_url }}
+                  </div>
                 </div>
                 <div v-if="chatToolCalls.length" class="chat-tools">
                   <span class="muted small-note">Grundlage:</span>
@@ -2932,6 +2934,8 @@ h3 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -.015em; }
 .table-scroll { width: 100%; overflow: auto; }
 .series-path { font-size: 12px; color: #5d6b62; word-break: break-all; max-width: 380px; }
 .play-chip { margin: 2px 4px 2px 0; }
+.chat-entry { display: flex; flex-direction: column; }
+.chat-served-by { font-size: 11px; color: #75837b; margin: -2px 0 8px 4px; }
 .suggestion-row { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 .data-table { width: 100%; border-collapse: collapse; font-size: 12px; text-align: left; }
 .data-table th { padding: 12px 15px; color: #61746b; background: #f7f9f7; font-size: 10px; letter-spacing: .08em; text-transform: uppercase; white-space: nowrap; }

@@ -156,9 +156,17 @@ export interface ExcludedSeries {
   source?: "config" | "operator";
 }
 
+export interface ServedBy {
+  base_url?: string;
+  model?: string;
+  api?: string;
+}
+
 export interface ChatMessage {
   role: "user" | "assistant";
   content: string;
+  /** Which instance and model wrote this answer. */
+  served_by?: ServedBy;
 }
 
 export interface ChatToolCall {
@@ -180,7 +188,7 @@ export interface ChatResponse {
   tool_calls: ChatToolCall[];
   reconcile_offer: ChatOffer | null;
   /** The instance and model that produced this answer. */
-  served_by?: { base_url?: string; model?: string; api?: string };
+  served_by?: ServedBy;
   /** The archived conversation this turn belongs to. */
   chat_id?: string;
   chat_title?: string;
@@ -198,6 +206,7 @@ export interface ArchivedMessage {
   role: "user" | "assistant";
   content: string;
   tool_calls: ChatToolCall[];
+  served_by?: ServedBy;
 }
 
 export interface ChatThread {
