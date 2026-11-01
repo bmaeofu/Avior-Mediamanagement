@@ -130,13 +130,23 @@ PROCEDURES: list[dict[str, object]] = [
         "path": "/api/plan-summary",
         "summary": "What the last plan did with every airing, and why.",
         "description": (
-            "Answers 'how many recordings are prevented because a copy exists', "
-            "'how many hit the timer cap' and 'why is nothing recorded for X'. "
-            "Counts the last plan by its action (add, keep, skip, unresolved, "
-            "not-applicable) and groups the skips by their reason. No parameters."
+            "Counts the last plan. The question names the field: "
+            "'prevented because an acceptable copy exists' -> "
+            "prevented_by_acceptable_copy; 'prevented by the timer cap' -> "
+            "prevented_by_timer_cap; 'prevented because it had started' -> "
+            "prevented_by_started_airing; 'newly planned' -> added; 'timer already "
+            "exists' -> kept. `decisions` is the number of airings in the snapshot, "
+            "not a number of recordings - never use it as an answer about "
+            "recordings. No parameters."
         ),
         "parameters": [],
         "returns": {
+            "prevented_by_acceptable_copy": "airings not recorded because an acceptable copy is in the library - this is the answer to that question",
+            "prevented_by_acceptable_copy_detail": "the same count split by resolution",
+            "prevented_by_timer_cap": "airings not recorded because the movie already has its two timers",
+            "prevented_by_started_airing": "airings that had already started",
+            "added": "timers this plan creates",
+            "kept": "airings whose timer already exists",
             "decisions": "airings in the snapshot",
             "by_action": "how many airings each action got",
             "skipped_by_reason": "the skip reasons with their counts",
@@ -740,7 +750,21 @@ def plan_summary(decisions: Iterable[Mapping[str, object]]) -> dict[str, object]
             reasons[reason[:160]] += 1
         if action == "skip" and reason:
             skipped[reason[:160]] += 1
+    # The questions people actually ask, answered as a single number. Asking the
+    # model to add two entries of a nested dict went wrong: it reported the
+    # airing count as "planned films" and invented the rest.
+    copy_reasons = {
+        reason: count
+        for reason, count in skipped.items()
+        if reason.startswith("an existing copy already matches")
+    }
     return {
+        "prevented_by_acceptable_copy": sum(copy_reasons.values()),
+        "prevented_by_acceptable_copy_detail": copy_reasons,
+        "prevented_by_timer_cap": skipped.get("max_open_timers_per_movie reached", 0),
+        "prevented_by_started_airing": skipped.get("airing started before this plan", 0),
+        "added": actions.get("add", 0),
+        "kept": actions.get("keep", 0),
         "decisions": sum(actions.values()),
         "by_action": dict(actions.most_common()),
         "skipped_by_reason": dict(skipped.most_common()),

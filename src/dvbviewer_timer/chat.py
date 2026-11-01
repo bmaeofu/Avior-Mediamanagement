@@ -246,9 +246,13 @@ Regeln:
     gefiltert, nichts selbst zu filtern. Etikettiere nicht alle Zeilen einzeln -
     dabei verrutschen die Angaben. Zwei Werkzeugaufrufe selbst zusammenzurechnen
     geht regelmäßig schief; nimm die Zählung aus dem einen Ergebnis.
-    Fragen nach Zahlen des Plans ("wie viele Aufnahmen werden dadurch verhindert",
-    "wie viele scheitern am Timer-Limit") beantwortest du mit `plan_summary`;
-    dort stehen die Aktionen und die Skip-Gründe mit ihren Anzahlen.
+    Fragen nach Zahlen des Plans beantwortest du mit `plan_summary` und nimmst die
+    Zahl direkt aus dem Feld, das die Frage benennt:
+    "verhindert, weil eine Kopie vorhanden ist" -> `prevented_by_acceptable_copy`,
+    "am Timer-Limit" -> `prevented_by_timer_cap`, "neu aufgenommen" -> `added`,
+    "Timer existiert schon" -> `kept`. `decisions` ist die Zahl der Sendungen im
+    Snapshot und niemals eine Antwort über Aufnahmen - nenne sie nicht, wenn nicht
+    danach gefragt ist. Rechne nichts zusammen, leite nichts ab.
     Filme, die trotz vorhandener Aufnahme geplant sind, erklärt `reason` (z. B.
     ein Qualitätsmarker im Log); die Verteilung steht in `reasons`.
     Die Antwort beginnt mit "Von X geplanten Filmen sind Y neu." - X aus `count`,
