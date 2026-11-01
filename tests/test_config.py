@@ -355,3 +355,33 @@ def test_a_windows_share_gets_backslashes_throughout() -> None:
     assert playback.urls_for("/media/tv/a/b.mkv") == [
         {"name": "desktop", "url": "dvbplay://\\\\server\\media\\tv\\a\\b.mkv"}
     ]
+
+
+def test_the_stack_environment_sets_the_chat_limits(tmp_path) -> None:
+    """Komodo sets these; unused names in the environment are silent traps."""
+    import shutil
+
+    from dvbviewer_timer.config import load_config
+
+    config = tmp_path / "config.yaml"
+    shutil.copy("config.example.yaml", config)
+    config.write_text(
+        config.read_text(encoding="utf-8").replace("result_chars: 4000", "result_chars: 9000"),
+        encoding="utf-8",
+    )
+
+    loaded = load_config(
+        config,
+        {
+            "OLLAMA_CHAT_MODEL": "qwen3:8b",
+            "OLLAMA_CHAT_RESULT_CHARS": "4000",
+            "OLLAMA_CHAT_HISTORY_MESSAGES": "12",
+            "OLLAMA_CHAT_THINK": "false",
+        },
+    )
+
+    assert loaded.llm.result_chars == 4000
+    assert loaded.llm.history_messages == 12
+    assert loaded.llm.chat is not None
+    assert loaded.llm.chat.model == "qwen3:8b"
+    assert loaded.llm.chat.reasoning == "none"

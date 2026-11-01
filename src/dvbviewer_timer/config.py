@@ -653,6 +653,20 @@ def load_config(path: str | Path, environ: Mapping[str, str] | None = None) -> A
         chat["timeout_seconds"] = env["OLLAMA_CHAT_TIMEOUT_SECONDS"]
     if env.get("OLLAMA_CHAT_SLOW_TIMEOUT_SECONDS"):
         chat["slow_timeout_seconds"] = env["OLLAMA_CHAT_SLOW_TIMEOUT_SECONDS"]
+    # "think: false" is what Ollama calls it; the environment of an existing
+    # stack carries that name, so both spellings set the same field.
+    think = (env.get("OLLAMA_CHAT_THINK") or "").strip().lower()
+    if think in {"false", "0", "no", "off"}:
+        chat["reasoning"] = "none"
+    elif think in {"true", "1", "yes", "on"} and not chat.get("reasoning"):
+        chat["reasoning"] = None
+    # What one tool result may carry and how much of a thread travels along. The
+    # stack sets these; before, only the YAML honoured them, so a value in the
+    # environment looked set and did nothing.
+    if env.get("OLLAMA_CHAT_RESULT_CHARS"):
+        llm["result_chars"] = env["OLLAMA_CHAT_RESULT_CHARS"]
+    if env.get("OLLAMA_CHAT_HISTORY_MESSAGES"):
+        llm["history_messages"] = env["OLLAMA_CHAT_HISTORY_MESSAGES"]
     # Same switch the shared library uses for its plot comparison: the chat has
     # its own value, and OLLAMA_REASONING_EFFORT applies to both.
     effort = (

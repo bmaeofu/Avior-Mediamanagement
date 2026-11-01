@@ -394,6 +394,82 @@ def _extremes(
     ]
 
 
+# Measured against the running model: German prose plus JSON costs ~3.4 characters
+# per token. Leaving a fifth of the window free keeps the answer itself inside it.
+_CHARS_PER_TOKEN = 3.4
+_WINDOW_SHARE = 0.8
+
+
+def fit_conversation(
+    conversation: list[dict[str, object]],
+    tools: Sequence[Mapping[str, object]],
+    num_ctx: int | None,
+) -> int:
+    """Drop the oldest turns until the request fits the window; return what is left.
+
+    Ollama truncates silently at the limit, and a cut payload is what produced
+    "episode 334 - Schadensbegrenzung": the rows were there, half of them did not
+    arrive. Trimming happens in pairs - a user message with its answer and tool
+    results - so no tool message is left without the call that asked for it.
+    """
+    if not num_ctx:
+        return 0
+    budget_chars = int(num_ctx * _CHARS_PER_TOKEN * _WINDOW_SHARE)
+    removed = 0
+    while True:
+        used = sum(len(str(message.get("content") or "")) for message in conversation)
+        used += len(json.dumps(tools, ensure_ascii=False, default=str))
+        if used <= budget_chars:
+            return removed
+        # The system prompt is the first message and stays; drop the oldest turn
+        # after it, up to (not including) the newest user message.
+        start = 1 if conversation and conversation[0].get("role") == "system" else 0
+        end = start
+        # One block = a user message with everything that followed until the next
+        # user message: its answer and the tool results that answer asked for.
+        while end < len(conversation) and conversation[end].get("role") != "user":
+            end += 1
+        if end < len(conversation):
+            end += 1
+            while end < len(conversation) and conversation[end].get("role") != "user":
+                end += 1
+        # Never cut into the newest user turn: it is the question being answered.
+        newest_user = max(
+            (index for index, message in enumerate(conversation) if message.get("role") == "user"),
+            default=0,
+        )
+        end = min(end, newest_user)
+        if end <= start:
+            return removed
+        del conversation[start:end]
+        removed += end - start
+
+
+def tool_budget(
+    limit_chars: int,
+    conversation: Sequence[Mapping[str, object]],
+    tools: Sequence[Mapping[str, object]],
+    num_ctx: int | None = None,
+) -> int:
+    """How many characters a tool result may carry in this exact request.
+
+    Ollama truncates silently when the prompt exceeds `num_ctx`, and a truncated
+    payload is what made the model pair episode 334 with the title of row 3. The
+    window is known, so the budget is computed instead of configured: what the
+    system prompt, the tool schemas and the history already need comes off the
+    top, and the result gets the rest.
+    """
+    if not num_ctx:
+        return limit_chars
+    used = sum(
+        len(str(message.get("content") or ""))
+        for message in conversation
+        if message.get("role") != "tool"
+    ) + len(json.dumps(tools, ensure_ascii=False, default=str))
+    room = int(num_ctx * _CHARS_PER_TOKEN * _WINDOW_SHARE) - used
+    return max(1200, min(limit_chars, room))
+
+
 def tool_content(result: Mapping[str, object], limit_chars: int) -> str:
     """The tool message for the model, always valid JSON.
 
@@ -864,6 +940,10 @@ async def chat(
             # Re-ordered every round: an endpoint that just timed out is tried
             # last in the next one, so its budget is not spent twice.
             ordered = await _preferred(http, endpoints, ready_timeout, load_timeout)
+            # The window is known per endpoint, so the request is made to fit it
+            # instead of hoping the configured limits do. Trimming keeps the
+            # newest turns, which is what a follow-up refers to.
+            fit_conversation(conversation, tools, ordered[active].get("num_ctx") if ordered else None)
             choice: dict[str, object] | None = None
             last_error: Exception | None = None
             # First the short budget against every endpoint: an average answer
@@ -978,7 +1058,15 @@ async def chat(
                 )
                 message: dict[str, object] = {
                     "role": "tool",
-                    "content": tool_content(result, result_chars),
+                    "content": tool_content(
+                        result,
+                        tool_budget(
+                            result_chars,
+                            conversation,
+                            tools,
+                            ordered[active].get("num_ctx"),
+                        ),
+                    ),
                 }
                 if endpoints[active].get("api") == "ollama":
                     message["tool_name"] = name

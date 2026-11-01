@@ -642,3 +642,28 @@ def test_a_correction_round_fixes_the_pairing() -> None:
 
     assert calls == {"tool": 1, "corrected": 1}
     assert result["reply"] == "In aller Freundschaft (334) - Umwege liegt vor."
+
+
+def test_a_long_thread_is_trimmed_to_the_window_before_the_request() -> None:
+    """The window is known, so the request is made to fit instead of truncated."""
+    from dvbviewer_timer.chat import fit_conversation
+
+    tools = [{"type": "function", "function": {"name": "t", "description": "y" * 500}}]
+    conversation: list[dict[str, object]] = [{"role": "system", "content": "s" * 10630}]
+    for index in range(10):
+        conversation.append({"role": "user", "content": f"frage {index} " + "x" * 900})
+        conversation.append({"role": "assistant", "content": f"antwort {index} " + "y" * 900})
+    conversation.append({"role": "user", "content": "bitte episode 334 abspielen"})
+
+    removed = fit_conversation(conversation, tools, 8192)
+
+    used = sum(len(str(message.get("content") or "")) for message in conversation)
+    used += len(json.dumps(tools))
+    assert removed > 0
+    assert used / 3.4 < 8192 * 0.8
+    # The system prompt and the newest question survive; a tool message never
+    # ends up without the call that produced it.
+    assert conversation[0]["role"] == "system"
+    assert conversation[-1]["content"] == "bitte episode 334 abspielen"
+    roles = [message["role"] for message in conversation]
+    assert roles.count("user") == roles.count("assistant") + 1
