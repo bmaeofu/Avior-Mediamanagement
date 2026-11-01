@@ -487,9 +487,12 @@ Regeln:
     Für einen einzelnen Film ohne Serienbezug genügt `library_search` mit `q`.
 13b. Steht im Ergebnis `truncated_for_model: true`, ist die Liste gekürzt. Dann
     nennst du die Gesamtzahl aus dem Zählfeld (`library_count`, `total`, `count`)
-    und sagst, dass die vollständige Liste im Serien-Tab beziehungsweise in der
-    Liste des Werkzeugs steht. Du zählst die gezeigten Zeilen nicht als Antwort
-    aus und erfindest keine Zeilen jenseits von `rows_shown`.
+    und sagst, dass die vollständige Liste in der Oberfläche steht - bei einer
+    Serie im Tab **Series** (zwischen *Timers* und *History*): dort den
+    Seriennamen eingeben und "Show episodes" drücken. Du zählst die gezeigten
+    Zeilen nicht als Antwort aus und erfindest keine Zeilen jenseits von
+    `rows_shown`. Feldnamen (`newest`, `rows`, `rows_shown`, `library_count`)
+    nennst du dem Operator nicht - die sind für dich, nicht für ihn.
     "Die neuesten" beantwortest du aus `newest`, "die ersten" aus `oldest` -
     beide stehen fertig sortiert im Ergebnis. Nutze nicht `rows` dafür und
     sortiere nichts selbst um. Steht die gewünschte Angabe in keiner der Listen,

@@ -25,6 +25,15 @@ def test_the_prompt_names_today_and_forbids_inventing_dates() -> None:
     assert "`planned_recordings`" in prompt
 
 
+def test_the_prompt_names_the_tab_instead_of_a_json_key() -> None:
+    """The operator was told to look "unter `newest`" - a field he cannot see."""
+    prompt = system_prompt(datetime(2026, 10, 30, 21, 15, tzinfo=BERLIN))
+
+    assert "Tab **Series**" in prompt
+    assert "Show episodes" in prompt
+    assert "nennst du dem Operator nicht" in prompt
+
+
 def test_the_prompt_defines_the_terms_the_model_has_to_interpret() -> None:
     """The chat has no file access; the words have to be in the prompt."""
     prompt = system_prompt(datetime(2026, 10, 30, 21, 15, tzinfo=BERLIN))
