@@ -980,3 +980,38 @@ def test_a_file_without_a_number_reports_none_and_sorts_last() -> None:
     )
 
     assert [row["number"] for row in result["library"]] == [1000, None]
+
+
+def test_a_spin_off_file_inside_a_series_folder_counts_for_its_own_series() -> None:
+    """"In aller Freundschaft - Die jungen Ärzte (120) - …" is not an episode of
+    In aller Freundschaft: the segment with the number is the series."""
+    from dvbviewer_timer.config import load_config
+
+    patterns = load_config("config.example.yaml", {}).series.episode_patterns
+    library = [
+        recording("In aller Freundschaft (1000) - Ringtausch"),
+        recording("In aller Freundschaft - Die jungen Ärzte (120) - Versteckte Wunden"),
+    ]
+
+    parent = series_episodes(
+        "In aller Freundschaft",
+        decisions=[],
+        timer_rows=[],
+        library=library,
+        patterns=patterns,
+        today=date(2026, 11, 1),
+    )
+    spin_off = series_episodes(
+        "Die jungen Ärzte",
+        decisions=[],
+        timer_rows=[],
+        library=library,
+        patterns=patterns,
+        today=date(2026, 11, 1),
+    )
+
+    assert parent["library_count"] == 1
+    assert [row["number"] for row in parent["library"]] == [1000]
+    assert spin_off["library_count"] == 1
+    assert spin_off["library"][0]["number"] == 120
+    assert spin_off["library"][0]["episode"] == "Versteckte Wunden"

@@ -844,22 +844,37 @@ def series_episodes(
     if not wanted:
         return {"series": name, "reason": "kein Serienname angegeben"}
 
+    def parts_of(title: str) -> tuple[str, str]:
+        """Split a name into its series part and its episode part.
+
+        A plain recording is "Serie (1000) - Folge". Inside a series folder there
+        are files like "In aller Freundschaft - Die jungen Ärzte (120) -
+        Versteckte Wunden": the first segment is the folder's series, the second
+        is the one that carries the episode number. The segment with the marker
+        is therefore the series - not simply the first one, which made seven
+        episodes of one series count as episodes of another.
+        """
+        segments = [segment.strip() for segment in title.split(" - ") if segment.strip()]
+        if not segments:
+            return title, ""
+        position = next(
+            (
+                index
+                for index, segment in enumerate(segments)
+                if re.search(r"\(\s*\d{1,6}\s*\)\s*$", segment)
+            ),
+            0,
+        )
+        head = segments[position]
+        rest = " - ".join(segments[position + 1 :]).strip()
+        rest = re.sub(r"\s*\([^)]*\)\s*$", "", rest)
+        return head, rest.strip(" -:.,;")
+
     def head_of(title: str) -> str:
-        """The series part: a recording is "Serie - Folge", an airing may only
-        carry the episode mark."""
-        return title.partition(" - ")[0].strip() or title
+        return parts_of(title)[0]
 
     def episode_of(title: str) -> str:
-        """The episode part of "Serie - Folge", without Avior's tier suffix."""
-        _head, separator, rest = title.partition(" - ")
-        if not separator:
-            return ""
-        name = rest.strip()
-        if not name:
-            return ""
-        # "Duell in Amsterdam - (2017)" carries the year as a trailing group.
-        name = re.sub(r"\s*\([^)]*\)\s*$", "", name)
-        return name.strip(" -:.,;")
+        return parts_of(title)[1]
 
     # Every head seen in this pass, so an empty answer can name the series the
     # operator probably meant: "freundchaft" misses by one letter, and a service
