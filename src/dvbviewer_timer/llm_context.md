@@ -48,9 +48,15 @@ DVBViewer oder einen Ordner auf dem PC, sondern ausschließlich die vier Roots.
 
 ### Die Begründungen (`reason`) wörtlich
 
+Der Text beschreibt, **warum der Timer angelegt wurde** - er ist so alt wie der
+Plan, der ihn erzeugt hat. Liegt inzwischen eine Aufnahme vor, kann er trotzdem
+noch `new matching movie` lauten: eine Datei behält beim Verschieben in die
+Media-Library ihre alte mtime. Ob eine Aufnahme existiert, sagt `in_library`,
+nicht `reason`.
+
 | Text | Bedeutung |
 |---|---|
-| `new matching movie` | die Sendung ist neu, keine Aufnahme vorhanden |
+| `new matching movie` | beim Anlegen war keine Aufnahme bekannt |
 | `timer already scheduled; refresh by current EPG identity` | der Timer existiert, nur die EPG-Identität wird nachgeführt |
 | `an existing copy already matches at 1280x720` | eine akzeptable Aufnahme liegt vor; die Qualitätsregel verhindert die Neuaufnahme |
 | `existing movie log contains '<Muster>'` | die vorhandene Aufnahme enthält einen Marker aus Avior-Gos `log_include`; sie wird ersetzt |

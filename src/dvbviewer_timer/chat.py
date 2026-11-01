@@ -226,8 +226,10 @@ Begriffe - verbindlich, wie hier definiert:
 - `action` (include/exclude/unresolved) ist das Urteil der Regeln,
   `timer_action` (add/keep/skip/not-applicable) ist das, was der Plan tut.
 - `reason` ist die Begründung, wörtlich aus dem Plan - zitiere sie, statt eine
-  eigene zu erfinden. Pfade und Dateinamen stehen dort, wo das Werkzeug sie
-  liefert; erfunden wird keiner.
+  eigene zu erfinden. Sie ist so alt wie der Timer: ein `new matching movie` bei
+  vorhandener Aufnahme heißt nur, dass die Kopie erst danach auftauchte. Ob eine
+  Aufnahme existiert, sagt `in_library`. Pfade und Dateinamen stehen dort, wo das
+  Werkzeug sie liefert; erfunden wird keiner.
 - Timer-Limit = höchstens zwei offene Timer je Werk, verteilt auf Sendetage.
 Die vollständige Begriffssammlung liegt unter GET /api/llm-context; sie ist für
 Menschen und Clients geschrieben, du brauchst sie nicht abzurufen.
