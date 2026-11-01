@@ -9,6 +9,8 @@ configured from the running service instead of a copy that goes stale.
 
 from __future__ import annotations
 
+import difflib
+
 import re
 import collections
 from collections import defaultdict
@@ -853,9 +855,16 @@ def series_episodes(
         name = re.sub(r"\s*\([^)]*\)\s*$", "", name)
         return name.strip(" -:.,;")
 
+    # Every head seen in this pass, so an empty answer can name the series the
+    # operator probably meant: "freundchaft" misses by one letter, and a service
+    # that answers "0 recordings" to that is wrong in the most expensive way.
+    heads: list[str] = []
+
     held: dict[str, dict[str, object]] = {}
     for movie in library:
-        if series_key(head_of(movie.path.stem), patterns) != wanted:
+        head = head_of(movie.path.stem)
+        heads.append(head)
+        if series_key(head, patterns) != wanted:
             continue
         episode = episode_of(movie.path.stem) or movie.path.stem
         key = normalize_title(episode)
@@ -875,6 +884,7 @@ def series_episodes(
     planned: list[dict[str, object]] = []
     for timer in timer_rows:
         title = str(timer.get("title") or "")
+        heads.append(head_of(title))
         if series_key(head_of(title), patterns) != wanted:
             continue
         if timer.get("recording"):
@@ -893,6 +903,7 @@ def series_episodes(
         event = entry.get("event")
         if not isinstance(event, EpgEvent):
             continue
+        heads.append(head_of(event.title))
         if series_key(head_of(event.title), patterns) != wanted:
             continue
         if event.start.date() < day:
@@ -913,7 +924,7 @@ def series_episodes(
 
     library_rows = list(held.values())
 
-    return {
+    result: dict[str, object] = {
         "series": series_label(name.strip(), patterns),
         "key": wanted,
         "library_count": len(library_rows),
@@ -923,6 +934,46 @@ def series_episodes(
         "planned": ordered(planned, "start"),
         "airing": ordered(airing, "start"),
     }
+    if not library_rows and not planned and not airing:
+        suggestions = near_series(wanted, heads, patterns)
+        result["suggestions"] = suggestions
+        result["hint"] = (
+            f"Keine Serie {result['series']!r} in Library, EPG oder Timern. "
+            + (
+                "Gemeint ist vermutlich: " + ", ".join(suggestions) + "."
+                if suggestions
+                else "Kein ähnlicher Name gefunden."
+            )
+        )
+    return result
+
+
+def near_series(
+    wanted: str, heads: Iterable[str], patterns: Sequence[object], limit: int = 5
+) -> list[str]:
+    """Series names close to a key that matched nothing.
+
+    A misspelt name ("freundchaft") produced a clean zero, which reads like an
+    empty library. Similarity is measured on the same keys the lookup uses, so a
+    suggestion is never a name this function would not find again.
+    """
+    labels: dict[str, str] = {}
+    for head in heads:
+        key = series_key(head, patterns)
+        if key and key not in labels:
+            labels[key] = series_label(head, patterns)
+    if not wanted or not labels:
+        return []
+    close = list(difflib.get_close_matches(wanted, list(labels), n=limit, cutoff=0.75))
+    # A dropped letter also survives as a substring - "freundschaft" contains
+    # "freundschaft", "in aller freundschaft" contains the truncated form.
+    for key in labels:
+        if key in close:
+            continue
+        if wanted in key or key in wanted:
+            close.append(key)
+    ordered_keys = sorted(close, key=lambda key: -difflib.SequenceMatcher(None, wanted, key).ratio())
+    return [labels[key] for key in ordered_keys[:limit]]
 
 
 def resolve_include(

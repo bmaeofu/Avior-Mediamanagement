@@ -236,6 +236,8 @@ export interface SeriesResponse {
   series: string;
   key?: string;
   reason?: string;
+  suggestions?: string[];
+  hint?: string;
   library_count?: number;
   planned_count?: number;
   airing_count?: number;

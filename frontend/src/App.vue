@@ -904,6 +904,11 @@ const seriesLoading = ref(false);
 const seriesError = ref("");
 const seriesLimit = ref(300);
 
+function useSuggestion(name: string) {
+  seriesName.value = name;
+  void onLoadSeries();
+}
+
 async function onLoadSeries() {
   const name = seriesName.value.trim();
   if (!name) return;
@@ -2255,6 +2260,27 @@ onBeforeUnmount(() => {
             <v-alert v-if="seriesResult?.reason" type="info" variant="tonal" density="compact" class="run-error">
               {{ seriesResult.reason }}
             </v-alert>
+            <v-alert
+              v-else-if="(seriesResult?.suggestions || []).length"
+              type="warning"
+              variant="tonal"
+              density="compact"
+              class="run-error"
+            >
+              <div>Keine Serie „{{ seriesResult?.series }}“ gefunden. Gemeint ist vermutlich:</div>
+              <div class="suggestion-row">
+                <v-chip
+                  v-for="name in seriesResult?.suggestions || []"
+                  :key="name"
+                  size="small"
+                  variant="tonal"
+                  color="primary"
+                  @click="useSuggestion(name)"
+                >
+                  {{ name }}
+                </v-chip>
+              </div>
+            </v-alert>
 
             <template v-if="seriesResult && !seriesResult.reason">
               <v-card class="content-card table-card">
@@ -2906,6 +2932,7 @@ h3 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -.015em; }
 .table-scroll { width: 100%; overflow: auto; }
 .series-path { font-size: 12px; color: #5d6b62; word-break: break-all; max-width: 380px; }
 .play-chip { margin: 2px 4px 2px 0; }
+.suggestion-row { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 .data-table { width: 100%; border-collapse: collapse; font-size: 12px; text-align: left; }
 .data-table th { padding: 12px 15px; color: #61746b; background: #f7f9f7; font-size: 10px; letter-spacing: .08em; text-transform: uppercase; white-space: nowrap; }
 .data-table td { padding: 14px 15px; border-top: 1px solid #edf1ed; vertical-align: top; min-width: 110px; }

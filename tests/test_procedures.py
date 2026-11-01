@@ -825,3 +825,47 @@ def test_an_unknown_series_returns_empty_lists() -> None:
     assert result["library_count"] == 0
     assert result["planned_count"] == 0
     assert result["airing_count"] == 0
+
+
+def test_a_misspelt_series_name_names_the_series_it_meant() -> None:
+    """A typo must not read as an empty library."""
+    from dvbviewer_timer.config import load_config
+
+    patterns = load_config("config.example.yaml", {}).series.episode_patterns
+    library = [
+        recording("In aller Freundschaft (1000) - Ringtausch"),
+        recording("In aller Freundschaft (1001) - Herzensbrecher"),
+        recording("Ein anderer Film"),
+    ]
+
+    result = series_episodes(
+        "In aller Freudnschaft",
+        decisions=[],
+        timer_rows=[],
+        library=library,
+        patterns=patterns,
+        today=date(2026, 11, 1),
+    )
+
+    assert result["library_count"] == 0
+    assert result["suggestions"] == ["In aller Freundschaft"]
+    assert "In aller Freundschaft" in str(result["hint"])
+
+
+def test_a_correct_name_suggests_nothing() -> None:
+    from dvbviewer_timer.config import load_config
+
+    patterns = load_config("config.example.yaml", {}).series.episode_patterns
+    library = [recording("In aller Freundschaft (1000) - Ringtausch")]
+
+    result = series_episodes(
+        "In aller Freundschaft",
+        decisions=[],
+        timer_rows=[],
+        library=library,
+        patterns=patterns,
+        today=date(2026, 11, 1),
+    )
+
+    assert result["library_count"] == 1
+    assert "suggestions" not in result

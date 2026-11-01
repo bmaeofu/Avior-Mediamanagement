@@ -174,6 +174,13 @@ _VIEW_KEYS = (
     "scanned_at",
     "genres_known",
     "freshness",
+    "series",
+    "key",
+    "library_count",
+    "planned_count",
+    "airing_count",
+    "suggestions",
+    "reason",
 )
 _ROW_KEYS = (
     "name",
@@ -187,6 +194,10 @@ _ROW_KEYS = (
     "episode",
     "copies",
     "play",
+    "path",
+    "resolution",
+    "rule",
+    "plan",
 )
 
 
@@ -194,7 +205,7 @@ def result_view(result: Mapping[str, object], rows: int = 15) -> dict[str, objec
     view: dict[str, object] = {
         key: result[key] for key in _VIEW_KEYS if key in result
     }
-    for key in ("recordings", "timers", "matches"):
+    for key in ("recordings", "timers", "matches", "library", "planned", "airing"):
         value = result.get(key)
         if isinstance(value, list):
             view["rows"] = [
@@ -294,6 +305,9 @@ Regeln:
     Episoden (mit Pfad), `planned_count` die geplanten, `airing_count` die noch
     ausstehenden. Nenne die Zahl aus dem Feld; zähle die Liste nicht selbst nach.
     Für einen einzelnen Film ohne Serienbezug genügt `library_search` mit `q`.
+    Liefert das Ergebnis `suggestions`, ist der Name falsch geschrieben oder die
+    Serie heißt anders: nenne die vorgeschlagenen Namen und frage nach, statt
+    "0 Aufnahmen" zu antworten.
 13. "Wird <Sendung> aufgenommen?" ist die Frage nach einem Timer: beantworte sie
     mit `lookup` aus `timer.planned` (`true` = geplant, `false` = nicht geplant),
     nie aus dem Titel allein. Sagt der Operator danach "bitte dann aufnehmen" oder
