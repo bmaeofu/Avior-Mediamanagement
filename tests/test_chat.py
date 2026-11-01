@@ -379,8 +379,11 @@ def test_a_large_tool_result_reaches_the_model_as_valid_json() -> None:
     assert parsed["truncated_for_model"] is True
     assert parsed["library_count"] == 327
     assert parsed["rows_of"] == 327
-    assert parsed["rows_shown"] == len(parsed["rows"]) < 327
+    assert parsed["rows_shown"] == len(parsed["rows"]) + len(parsed["rows_tail"])
+    assert parsed["rows_shown"] < 327
     assert parsed["rows"][0]["number"] == 1000
+    # "Die neuesten" is a common question, so the end of the list travels too.
+    assert parsed["rows_tail"][-1]["number"] == 1326
 
 
 def test_a_small_tool_result_is_passed_through_unchanged() -> None:

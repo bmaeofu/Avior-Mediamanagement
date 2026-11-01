@@ -202,18 +202,32 @@ _ROW_KEYS = (
 )
 
 
-def result_view(result: Mapping[str, object], rows: int = 15) -> dict[str, object]:
+def result_view(
+    result: Mapping[str, object], rows: int = 15, tail: int = 0
+) -> dict[str, object]:
+    """The rows an operator should see, in a shape that fits a panel.
+
+    `tail` adds the last rows as well. "Die neuesten" is a common question, and a
+    list that only carries its beginning made the model invent the end: asked for
+    the newest episodes it produced "Die letzte Chance (Nachspiel 7)" - numbers
+    and titles that exist nowhere.
+    """
     view: dict[str, object] = {
         key: result[key] for key in _VIEW_KEYS if key in result
     }
     for key in ("recordings", "timers", "matches", "library", "planned", "airing"):
         value = result.get(key)
         if isinstance(value, list):
-            view["rows"] = [
-                {name: row[name] for name in _ROW_KEYS if name in row}
-                for row in value[:rows]
-                if isinstance(row, Mapping)
-            ]
+            def cut(items: list[object]) -> list[dict[str, object]]:
+                return [
+                    {name: row[name] for name in _ROW_KEYS if name in row}
+                    for row in items
+                    if isinstance(row, Mapping)
+                ]
+
+            view["rows"] = cut(value[:rows])
+            if tail:
+                view["rows_tail"] = cut(value[-tail:])
             view["rows_of"] = len(value)
             break
     if "error" in result:
@@ -235,19 +249,25 @@ def tool_content(result: Mapping[str, object], limit_chars: int) -> str:
     if len(full) <= limit_chars:
         return full
     for rows in (80, 50, 30, 15, 8, 3):
-        view = result_view(result, rows=rows)
-        shown = len(view.get("rows") or [])
+        head = max(1, rows // 2)
+        view = result_view(result, rows=head, tail=rows - head)
+        shown = len(view.get("rows") or []) + len(view.get("rows_tail") or [])
         view["rows_shown"] = shown
         view["truncated_for_model"] = True
         view["note"] = (
-            f"Nur {shown} von {view.get('rows_of', shown)} Zeilen sind hier gezeigt. "
+            f"Nur {shown} von {view.get('rows_of', shown)} Zeilen sind hier gezeigt: "
+            "`rows` sind die ersten, `rows_tail` die letzten in der Sortierreihenfolge "
+            "(Library nach Folgennummer, Timer und Sendungen nach Startzeit). "
             "Nenne die Gesamtzahl aus dem Zählfeld und verweise für die vollständige "
-            "Liste auf die Oberfläche; zähle die gezeigten Zeilen nicht als Antwort aus."
+            "Liste auf die Oberfläche. Zeilen außerhalb dieser beiden Listen existieren "
+            "für dich nicht: erfinde weder Nummern noch Titel."
         )
         text_out = json.dumps(view, ensure_ascii=False, default=str)
         if len(text_out) <= limit_chars:
             return text_out
-    return json.dumps(result_view(result, rows=3), ensure_ascii=False, default=str)
+    return json.dumps(
+        result_view(result, rows=2, tail=2), ensure_ascii=False, default=str
+    )
 
 # The date is part of the prompt because a small model has no clock: asked what
 # airs tonight, it posted a window for October 2023 and reported "nothing on
@@ -345,6 +365,10 @@ Regeln:
     und sagst, dass die vollständige Liste im Serien-Tab beziehungsweise in der
     Liste des Werkzeugs steht. Du zählst die gezeigten Zeilen nicht als Antwort
     aus und erfindest keine Zeilen jenseits von `rows_shown`.
+    "Die neuesten" beantwortest du aus `rows_tail` (die letzten der
+    Sortierreihenfolge), "die ersten" aus `rows`. Steht die gewünschte Angabe in
+    keiner der beiden Listen, sagst du das - erfundene Nummern oder Titel wie
+    "Folge 716 (Nachspiel 3)" sind die schlechteste mögliche Antwort.
 13a. Findet ein Werkzeug nichts, prüfe `suggestions` im Ergebnis. Dort stehen die
     nächstliegenden Namen aus genau der Quelle, die gefragt war - Library, EPG,
     Timer. Ist die Liste gefüllt, ist der Name in der Frage falsch geschrieben
