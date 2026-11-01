@@ -1154,3 +1154,28 @@ def test_a_short_word_is_not_offered_as_a_suggestion_for_a_long_sentence() -> No
     )
 
     assert titles == ["In aller Freundschaft (334) - Umwege"]
+
+
+def test_each_episode_row_names_number_and_title_in_one_string() -> None:
+    """Given 334 and "Schadensbegrenzung" separately, the model paired them."""
+    from dvbviewer_timer.config import load_config
+
+    patterns = load_config("config.example.yaml", {}).series.episode_patterns
+    library = [
+        recording("In aller Freundschaft (3) - Schadensbegrenzung"),
+        recording("In aller Freundschaft (334) - Umwege"),
+    ]
+
+    result = series_episodes(
+        "In aller Freundschaft",
+        decisions=[],
+        timer_rows=[],
+        library=library,
+        patterns=patterns,
+        today=date(2026, 11, 1),
+    )
+
+    assert [row["title"] for row in result["library"]] == [
+        "In aller Freundschaft (3) - Schadensbegrenzung",
+        "In aller Freundschaft (334) - Umwege",
+    ]

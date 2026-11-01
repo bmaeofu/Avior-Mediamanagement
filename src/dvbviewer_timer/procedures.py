@@ -906,13 +906,22 @@ def series_episodes(
         key = normalize_title(episode)
         entry = held.get(key)
         if entry is None:
+            number = episode_number(head)
             held[key] = {
                 "episode": episode,
                 # The production number sits in the file name - "In aller
                 # Freundschaft (1000) - Ringtausch". Without it the answer can
                 # only count rows, and a running index reads like an episode
                 # number.
-                "number": episode_number(head),
+                "number": number,
+                # Number and title in one string. Given separately, a small model
+                # paired "334" with the title of the first row and reported
+                # "Episode 334 - Schadensbegrenzung", which is episode 3.
+                "title": (
+                    f"{series_label(head, patterns)} ({number}) - {episode}"
+                    if number is not None and episode
+                    else episode
+                ),
                 "copies": 1,
                 "path": str(movie.path),
                 "resolution": (

@@ -520,8 +520,14 @@ Regeln:
     Als `name` übergibst du **nur den Serientitel**, nicht den Satz: aus "Bitte
     In aller Freundschaft episode 334 abspielen" wird `name: "In aller
     Freundschaft"`. Enthält das Ergebnis die gesuchte Episode, ist sie vorhanden -
-    behaupte nie das Gegenteil. Steht in `suggestions` ein Name, der zur Frage
-    passt, rufst du das Werkzeug damit erneut auf, statt den Operator zu fragen.
+    behaupte nie das Gegenteil, auch wenn der Titel in der Frage anders
+    geschrieben ist (Groß-/Kleinschreibung, „umwege" statt „Umwege"). Steht in
+    `suggestions` ein Name, der zur Frage passt, rufst du das Werkzeug damit
+    erneut auf, statt den Operator zu fragen.
+    Eine Folge nennst du mit dem Feld `title` **wörtlich**, so wie es in der Zeile
+    steht - nicht aus `number` und `episode` zusammengesetzt. Genau das hat
+    "Episode 334 - Schadensbegrenzung" ergeben, und Schadensbegrenzung ist
+    Episode 3.
 13a. Findet ein Werkzeug nichts, prüfe `suggestions` im Ergebnis. Dort stehen die
     nächstliegenden Namen aus genau der Quelle, die gefragt war - Library, EPG,
     Timer. Ist die Liste gefüllt, ist der Name in der Frage falsch geschrieben
