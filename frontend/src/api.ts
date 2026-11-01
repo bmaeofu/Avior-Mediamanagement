@@ -302,3 +302,7 @@ export function getLibrary(query: LibraryQuery = {}): Promise<LibraryResponse> {
   params.set("offset", String(query.offset ?? 0));
   return request(`/api/library?${params.toString()}`);
 }
+
+export function getLibrarySuggestions(q: string, limit = 20): Promise<{ titles: string[] }> {
+  return request(`/api/library/suggest?q=${encodeURIComponent(q)}&limit=${limit}`);
+}

@@ -28,6 +28,7 @@ import {
   removeInclude,
   getStatus,
   getLibrary,
+  getLibrarySuggestions,
   getTimers,
   reconcileNow,
   removeExclusion,
@@ -981,6 +982,21 @@ watch(activeTab, (tab) => {
   }
 });
 
+/// Clicking a column header is the other way to choose an order - the select and
+/// the header share the same state, so both show the same order.
+function toggleLibrarySort(): void {
+  librarySort.value = librarySort.value === "name-desc" ? "name" : "name-desc";
+  void loadLibrary();
+}
+
+function toggleSeriesSort(field: "number" | "episode" | "copies"): void {
+  if (field === "number") {
+    seriesSort.value = seriesSort.value === "number" ? "number-desc" : "number";
+    return;
+  }
+  seriesSort.value = field === "copies" ? "copies" : "episode";
+}
+
 function libraryPage(step: number): void {
   const total = libraryResult.value?.total ?? 0;
   const next = libraryOffset.value + step * libraryLimit.value;
@@ -996,6 +1012,29 @@ const libraryGenres = computed(() => {
 // Length is deliberately not offered: the index is name-only, so every row
 // carries no duration at all and the order would be a silent name sort. The
 // length is only read for the rows of a page, after the order was decided.
+// Completion while typing, the way the timer list offers the values in use. The
+// index is far too large to send once, so the service answers a fragment.
+const libraryTitleSuggestions = ref<string[]>([]);
+let librarySuggestTimer: ReturnType<typeof setTimeout> | null = null;
+
+function refreshLibrarySuggestions(value: string): void {
+  if (librarySuggestTimer) clearTimeout(librarySuggestTimer);
+  const needle = (value ?? "").trim();
+  if (needle.length < 2) {
+    libraryTitleSuggestions.value = [];
+    return;
+  }
+  librarySuggestTimer = setTimeout(() => {
+    void getLibrarySuggestions(needle)
+      .then((result) => {
+        libraryTitleSuggestions.value = result.titles;
+      })
+      .catch(() => {
+        libraryTitleSuggestions.value = [];
+      });
+  }, 250);
+}
+
 const librarySortOptions = [
   { title: "Title A–Z", value: "name" },
   { title: "Title Z–A", value: "name-desc" },
@@ -1036,6 +1075,12 @@ const seriesSortOptions = [
   { title: "Title A–Z", value: "episode" },
   { title: "Most copies", value: "copies" },
 ];
+const seriesPlannedSort = ref("start");
+const seriesPlannedSortOptions = [
+  { title: "Start ascending", value: "start" },
+  { title: "Start descending", value: "start-desc" },
+  { title: "Channel", value: "channel" },
+];
 const seriesAirSort = ref("start");
 const seriesAirSortOptions = [
   { title: "Start ascending", value: "start" },
@@ -1072,6 +1117,25 @@ const sortedSeriesLibrary = computed(() => {
       return rows.sort((a, b) => byNumber(a.number, b.number));
   }
 });
+
+function sortByStartOrChannel<T extends { start?: string | null; channel?: string | null }>(
+  rows: T[],
+  mode: string,
+): T[] {
+  const byStart = (a: T, b: T) => String(a.start ?? "").localeCompare(String(b.start ?? ""));
+  if (mode === "start-desc") return rows.sort((a, b) => byStart(b, a));
+  if (mode === "channel") {
+    return rows.sort(
+      (a, b) =>
+        String(a.channel ?? "").localeCompare(String(b.channel ?? ""), "de") || byStart(a, b),
+    );
+  }
+  return rows.sort(byStart);
+}
+
+const sortedSeriesPlanned = computed(() =>
+  sortByStartOrChannel([...(seriesResult.value?.planned ?? [])], seriesPlannedSort.value),
+);
 
 const sortedSeriesAirings = computed(() => {
   const rows = [...(seriesResult.value?.airing ?? [])];
@@ -2080,13 +2144,16 @@ onBeforeUnmount(() => {
 
             <v-card class="content-card decision-filters">
               <div class="filter-grid">
-                <v-text-field
+                <v-combobox
                   v-model="libraryQuery"
+                  :items="libraryTitleSuggestions"
                   label="Title fragment"
                   density="compact"
                   hide-details
                   clearable
+                  hide-no-data
                   placeholder="Freundschaft"
+                  @update:search="refreshLibrarySuggestions"
                   @keyup.enter="loadLibrary(true)"
                 />
                 <v-combobox
@@ -2163,7 +2230,16 @@ onBeforeUnmount(() => {
               <div v-else class="table-scroll">
                 <table class="data-table">
                   <thead>
-                    <tr><th>Title</th><th>Genre</th><th>Resolution</th><th>Length</th><th>Log</th><th>File</th><th></th></tr>
+                    <tr>
+                      <th class="sortable" @click="toggleLibrarySort()">
+                        Title
+                        <v-icon
+                          :icon="librarySort === 'name-desc' ? 'mdi-sort-alphabetical-descending' : 'mdi-sort-alphabetical-ascending'"
+                          size="14"
+                        />
+                      </th>
+                      <th>Genre</th><th>Resolution</th><th>Length</th><th>Log</th><th>File</th><th></th>
+                    </tr>
                   </thead>
                   <tbody>
                     <tr v-for="row in libraryResult?.recordings ?? []" :key="row.path">
@@ -2689,7 +2765,14 @@ onBeforeUnmount(() => {
                 <div v-if="!(seriesResult.library || []).length" class="empty-state">No recording of this series in the index.</div>
                 <div v-else class="table-scroll">
                   <table class="data-table">
-                    <thead><tr><th>Nr.</th><th>Episode</th><th>Copies</th><th>Resolution</th><th>File</th></tr></thead>
+                    <thead>
+                      <tr>
+                        <th class="sortable" @click="toggleSeriesSort('number')">Nr.</th>
+                        <th class="sortable" @click="toggleSeriesSort('episode')">Episode</th>
+                        <th class="sortable" @click="toggleSeriesSort('copies')">Copies</th>
+                        <th>Resolution</th><th>File</th>
+                      </tr>
+                    </thead>
                     <tbody>
                       <tr v-for="row in sortedSeriesLibrary" :key="row.path">
                         <td class="series-number">{{ row.number ?? "—" }}</td>
@@ -2722,13 +2805,27 @@ onBeforeUnmount(() => {
                     <p class="eyebrow">RECORDED BY A TIMER</p>
                     <h3>Planned or running — {{ seriesResult.planned_count || 0 }}</h3>
                   </div>
+                  <v-select
+                    v-model="seriesPlannedSort"
+                    :items="seriesPlannedSortOptions"
+                    label="Sort"
+                    density="compact"
+                    hide-details
+                    class="play-target"
+                  />
                 </div>
                 <div v-if="!(seriesResult.planned || []).length" class="empty-state">No timer for this series.</div>
                 <div v-else class="table-scroll">
                   <table class="data-table">
-                    <thead><tr><th>Start</th><th>Channel</th><th>Title</th></tr></thead>
+                    <thead>
+                      <tr>
+                        <th class="sortable" @click="seriesPlannedSort = seriesPlannedSort === 'start' ? 'start-desc' : 'start'">Start</th>
+                        <th class="sortable" @click="seriesPlannedSort = 'channel'">Channel</th>
+                        <th>Title</th>
+                      </tr>
+                    </thead>
                     <tbody>
-                      <tr v-for="row in seriesResult.planned" :key="`${row.start}-${row.channel}-${row.title}`">
+                      <tr v-for="row in sortedSeriesPlanned" :key="`${row.start}-${row.channel}-${row.title}`">
                         <td>{{ row.start ? formatDate(row.start) : "—" }}</td>
                         <td>{{ row.channel || "—" }}</td>
                         <td>{{ row.title }}</td>
@@ -2756,7 +2853,13 @@ onBeforeUnmount(() => {
                 <div v-if="!(seriesResult.airing || []).length" class="empty-state">No upcoming airing in the snapshot.</div>
                 <div v-else class="table-scroll">
                   <table class="data-table">
-                    <thead><tr><th>Start</th><th>Channel</th><th>Title</th><th>Rule decision</th><th>Timer plan</th></tr></thead>
+                    <thead>
+                      <tr>
+                        <th class="sortable" @click="seriesAirSort = seriesAirSort === 'start' ? 'start-desc' : 'start'">Start</th>
+                        <th class="sortable" @click="seriesAirSort = 'channel'">Channel</th>
+                        <th>Title</th><th>Rule decision</th><th>Timer plan</th>
+                      </tr>
+                    </thead>
                     <tbody>
                       <tr v-for="row in sortedSeriesAirings" :key="`${row.start}-${row.channel}-${row.title}`">
                         <td>{{ row.start ? formatDate(row.start) : "—" }}</td>
@@ -3373,6 +3476,8 @@ h3 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -.015em; }
 .chat-served-by { font-size: 11px; color: #75837b; margin: -2px 0 8px 4px; }
 .suggestion-row { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 .library-pager { display: flex; justify-content: flex-end; gap: 8px; padding: 8px 16px 16px; }
+.data-table th.sortable { cursor: pointer; user-select: none; white-space: nowrap; }
+.data-table th.sortable:hover { color: #1f4d3a; }
 .play-target { max-width: 170px; }
 .chat-target { display: flex; justify-content: flex-end; margin-bottom: 8px; }
 .chat-recordings { margin: 4px 0 10px 4px; }

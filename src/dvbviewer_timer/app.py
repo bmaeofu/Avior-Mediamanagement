@@ -2133,6 +2133,13 @@ def create_app(
         # log beside each file - the index itself is name-only.
         return service.with_quality(service.with_play_links(result))
 
+    @app.get("/api/library/suggest")
+    async def get_library_suggest(q: str = "", limit: int = 20):
+        """Completion for the title field: the names that contain what was typed."""
+        library = service.last_library
+        movies = library.movies if library is not None else ()
+        return procedures_module.library_suggest(movies, q, limit)
+
     @app.get("/api/play-helper.cmd", response_class=PlainTextResponse)
     async def get_play_helper():
         """The installer for the dvbplay:// scheme on a Windows client.

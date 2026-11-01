@@ -175,3 +175,14 @@ def test_the_two_other_orders_work_on_the_named_field() -> None:
         "Stralsund - Tote Träume",
         "SOKO Wismar - Geklaut",
     ]
+
+
+def test_the_title_field_offers_completions_from_the_index() -> None:
+    """Typing three letters must not require knowing the exact file name."""
+    from dvbviewer_timer.procedures import library_suggest
+
+    titles = library_suggest(LIBRARY, "freund", limit=2)["titles"]
+
+    assert titles == []
+    assert library_suggest(LIBRARY, "tote", limit=5)["titles"] == ["Stralsund - Tote Träume"]
+    assert library_suggest(LIBRARY, "", limit=5)["titles"] == []

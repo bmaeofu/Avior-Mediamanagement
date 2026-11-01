@@ -1339,6 +1339,42 @@ def library_search(
     return result
 
 
+def library_suggest(
+    movies: Iterable[MovieFile], query: str, limit: int = 20
+) -> dict[str, object]:
+    """Titles that contain the typed fragment, for a completion list.
+
+    The library is 67,000 files; offering what the operator typed back to him is
+    no help. A prefix or fragment search over the names answers in milliseconds
+    and is what the other lists do with their own values.
+    """
+    needle = query.strip().casefold()
+    bounded = max(1, min(limit, 50))
+    if not needle:
+        return {"query": query, "titles": []}
+    # Short fragments match thousands of titles; suggest from a word boundary so
+    # "freund" offers "Die Freundschaft…" rather than "Freundschaftsdienst" only.
+    starts: list[str] = []
+    contains: list[str] = []
+    for movie in movies:
+        name = movie.path.stem
+        folded = name.casefold()
+        if needle not in folded:
+            continue
+        if folded.startswith(needle) or any(
+            part.startswith(needle) for part in folded.replace("-", " ").split()
+        ):
+            starts.append(name)
+        else:
+            contains.append(name)
+        if len(starts) >= bounded:
+            break
+    titles = sorted(starts, key=str.casefold)[:bounded]
+    if len(titles) < bounded:
+        titles += sorted(contains, key=str.casefold)[: bounded - len(titles)]
+    return {"query": query, "titles": titles}
+
+
 def planned(
     timer_rows: Iterable[Mapping[str, object]],
     *,
