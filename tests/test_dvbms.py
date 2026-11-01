@@ -5,9 +5,10 @@ from datetime import datetime
 from urllib.parse import parse_qs
 
 import httpx
+import pytest
 
 from dvbviewer_timer.domain import Channel, EpgEvent, TimerOptions
-from dvbviewer_timer.dvbms import DvbmsClient
+from dvbviewer_timer.dvbms import DvbmsClient, DvbmsError
 
 
 CHANNEL_XML = """<?xml version="1.0" encoding="utf-8"?>
@@ -218,3 +219,30 @@ def test_add_timer_accepts_the_empty_body_dvbms_sends_on_success() -> None:
         "/api/timeradd.html",
         "/api/timerdelete.html",
     ]
+
+
+def test_a_connect_timeout_names_the_host_and_the_budget() -> None:
+    """The operator saw "ConnectTimeout('')" and nothing else."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectTimeout("", request=request)
+
+    client = DvbmsClient(
+        "http://192.168.178.103:8089",
+        timeout_seconds=20.0,
+        transport=httpx.MockTransport(handler),
+    )
+
+    async def run():
+        try:
+            await client.get_timers()
+        finally:
+            await client.close()
+
+    with pytest.raises(DvbmsError) as caught:
+        asyncio.run(run())
+
+    message = str(caught.value)
+    assert "http://192.168.178.103:8089" in message
+    assert "20.0s" in message
+    assert "never reached the server" in message

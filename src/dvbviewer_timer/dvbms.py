@@ -54,9 +54,7 @@ class DvbmsClient:
             response = await self._client.get(path, params=params)
             response.raise_for_status()
         except httpx.HTTPError as exc:
-            # repr() keeps the exception type visible when str() is empty, which
-            # httpx timeout exceptions sometimes are.
-            raise DvbmsError(f"DVBMS request failed for {path}: {exc!r}") from exc
+            raise DvbmsError(self._failure(path, exc)) from exc
         if empty_on_success and not response.content.strip():
             # Nothing to parse; the caller verifies the change against the list.
             return ET.Element("empty")
@@ -64,6 +62,37 @@ class DvbmsClient:
             return ET.fromstring(response.content)
         except ET.ParseError as exc:
             raise DvbmsError(f"DVBMS returned invalid XML for {path}: {exc!r}") from exc
+
+    def _failure(self, path: str, exc: httpx.HTTPError) -> str:
+        """Name what failed, where, and after how long.
+
+        httpx timeout exceptions stringify to an empty string, so
+        `ConnectTimeout('')` was all an operator saw - no host, no port, no
+        duration. The message now says which of the two failures happened: the
+        connection was never established (network, wrong host, server down) or it
+        was established and the server stayed silent (server busy, huge answer).
+        """
+        base = str(self._client.base_url).rstrip("/")
+        connect = self._client.timeout.connect
+        read = self._client.timeout.read
+        kind = type(exc).__name__
+        if isinstance(exc, httpx.ConnectTimeout):
+            return (
+                f"DVBMS request failed for {path}: no connection to {base} within "
+                f"{connect}s. The request never reached the server - check the host, "
+                f"the port and that this container can reach it."
+            )
+        if isinstance(exc, httpx.ConnectError):
+            return (
+                f"DVBMS request failed for {path}: {base} refused or dropped the "
+                f"connection ({exc or kind})."
+            )
+        if isinstance(exc, httpx.ReadTimeout):
+            return (
+                f"DVBMS request failed for {path}: {base} accepted the connection but "
+                f"sent nothing within {read}s."
+            )
+        return f"DVBMS request failed for {path} at {base}: {kind}: {exc!r}"
 
     async def get_channels(self, group: str) -> list[Channel]:
         root = await self._get_xml("/api/getchannelsxml.html", {"group": group})
