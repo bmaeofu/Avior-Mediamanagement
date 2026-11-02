@@ -131,6 +131,11 @@ def event_info_line_and_year(event: EpgEvent) -> tuple[str | None, int | None]:
     return _info_line_and_year(event.subtitle, event.description)
 
 
+def txt_info_line_and_year(info_line: str, description: str) -> tuple[str | None, int | None]:
+    """The same parse for a DVBViewer `.txt`, which carries both lines verbatim."""
+    return _info_line_and_year(info_line, description)
+
+
 @lru_cache(maxsize=16384)
 def _info_line_and_year(subtitle: str, description: str) -> tuple[str | None, int | None]:
     """Parse the Info line and release year, memoised per distinct input.

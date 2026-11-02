@@ -88,6 +88,7 @@ from .library import (
 from . import chat as chat_module
 from .maintenance import (
     MoveOutcome,
+    PoolPolicy,
     PoolScan,
     move_to_archive,
     scan_pool as scan_pool_folder,
@@ -95,7 +96,7 @@ from .maintenance import (
 from . import procedures as procedures_module
 from .planner import (
     RECURRENCE_DAYS,
-    _quality_tier_index,
+    quality_tier_index,
     DesiredTimerSet,
     _existing_copies_status,
     plan_movie_timers,
@@ -1505,7 +1506,7 @@ class TimerApplication:
         read_log = self.log_reader or self._default_log_reader()
         # Built once: the same tier lookup the planner uses, so a copy stored as
         # "Film (720p, STEREO)" counts as the recording too.
-        quality_tiers = _quality_tier_index(
+        quality_tiers = quality_tier_index(
             library.movies, self.config.media.quality_tier_pattern
         )
         # A foreign timer can duplicate a broadcast this service already
@@ -1743,14 +1744,21 @@ class TimerApplication:
     def _pool_scan(self) -> PoolScan:
         """Scan the pool with the tolerance the quality policy already uses."""
         pool = self.config.maintenance.recording_pool
+        name_excludes, subtitle_excludes = self._filename_exclusions
         return scan_pool_folder(
             Path(pool.source),
             Path(pool.archive_path),
             self.last_library,
-            runtime_tolerance_percent=self.config.quality.duration_tolerance_percent,
-            # The same strip patterns the planner uses, so the pool and the
-            # planner agree on what counts as the same work.
-            strip_patterns=self.duplicate_policy.strip_patterns,
+            # The same rules the planner matches an airing with, so the pool and
+            # the plan agree on which library name a recording answers to.
+            PoolPolicy(
+                runtime_tolerance_percent=self.config.quality.duration_tolerance_percent,
+                strip_patterns=self.duplicate_policy.strip_patterns,
+                name_excludes=tuple(name_excludes),
+                subtitle_excludes=tuple(subtitle_excludes),
+                episode_patterns=tuple(self.config.series.episode_patterns),
+                quality_tier_pattern=self.config.media.quality_tier_pattern,
+            ),
         )
 
     def pool_scan(self) -> PoolScan | None:

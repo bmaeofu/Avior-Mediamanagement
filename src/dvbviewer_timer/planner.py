@@ -81,7 +81,7 @@ def plan_movie_timers(
     }
     quality_config = log_quality or LogQualityConfig()
     channel_resolutions = channel_resolutions or {}
-    quality_tiers = _quality_tier_index(library.movies, quality_tier_pattern)
+    quality_tiers = quality_tier_index(library.movies, quality_tier_pattern)
     if duplicate_policy is not None and duplicate_policy.strip_patterns:
         # One pass over the library, so the Avior comparison key is not rebuilt
         # for every airing.
@@ -603,7 +603,7 @@ _QUALITY_TIER = re.compile(
 )
 
 
-def _quality_tier_index(
+def quality_tier_index(
     movies: Sequence[MovieFile], pattern: str | None = None
 ) -> dict[str, tuple[MovieFile, ...]]:
     """Recordings of the same film that carry a quality tier in their name.

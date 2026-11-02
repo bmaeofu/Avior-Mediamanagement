@@ -15,7 +15,18 @@ from datetime import datetime
 from pathlib import Path
 from typing import Iterable, Sequence
 
-from .library import LibraryIndex, MovieFile, duplicate_key, normalize_title, read_text_file
+from .avior_filename import build_avior_output_name
+from .library import (
+    LibraryIndex,
+    MovieFile,
+    duplicate_key,
+    movie_year,
+    name_keys,
+    read_text_file,
+    series_episode_title_only,
+)
+from .planner import quality_tier_index
+from .rules import episode_marker, txt_info_line_and_year
 
 # DVBViewer's naming scheme %event_%year-%date-%time-%station.
 POOL_NAME = re.compile(
@@ -48,6 +59,8 @@ class PoolRecording:
     size: int
     duration: str | None = None
     plot: str | None = None
+    info_line: str | None = None
+    year: int | None = None
 
 
 def parse_runtime(value: str | None) -> int | None:
@@ -157,6 +170,9 @@ def read_pool_recording(source: Path, stem: str) -> PoolRecording | None:
     if not files:
         return None
     fields = sidecar_fields(source / f"{stem}.txt")
+    info_line, year = txt_info_line_and_year(
+        fields.get("Info", ""), fields.get("Description", "")
+    )
     return PoolRecording(
         stem=stem,
         title=title,
@@ -166,6 +182,8 @@ def read_pool_recording(source: Path, stem: str) -> PoolRecording | None:
         size=sum(entry.stat().st_size for entry in files),
         duration=fields.get("Duration"),
         plot=(fields.get("Description") or None),
+        info_line=info_line,
+        year=year,
     )
 
 
@@ -194,23 +212,125 @@ def avior_index(movies: Sequence[MovieFile], strip_patterns: Sequence[str]) -> d
     return {key: tuple(entries) for key, entries in index.items()}
 
 
+@dataclass(frozen=True)
+class PoolPolicy:
+    """The rules that decide which library name a pool recording answers to.
+
+    Filled from the same sources the planner uses: Avior's filename exclusions
+    and strip patterns, the configured episode markers and the runtime tolerance.
+    """
+
+    runtime_tolerance_percent: int = DEFAULT_RUNTIME_TOLERANCE_PERCENT
+    strip_patterns: tuple[str, ...] = ()
+    name_excludes: tuple[str, ...] = ()
+    subtitle_excludes: tuple[str, ...] = ()
+    episode_patterns: tuple[object, ...] = ()
+    quality_tier_pattern: str | None = None
+
+
+@dataclass(frozen=True)
+class PoolIdentity:
+    """The names the library would store this recording under."""
+
+    name: str
+    keys: tuple[str, ...]
+    strip_keys: tuple[str, ...]
+    year: int | None
+
+
+def pool_identity(recording: PoolRecording, policy: PoolPolicy) -> PoolIdentity:
+    """Build the name Avior-Go would have written, exactly as the planner does.
+
+    The EPG title alone is not the identity: Avior-Go appends the Info line
+    ("Tatort - Borowski") and only keeps it when it says something. A series
+    recorded without an episode marker sits in the library without one, so the
+    reduced name is a second key. The release year is part of the identity for a
+    film and meaningless for an episode - the same rule the planner applies.
+    """
+    name = build_avior_output_name(
+        recording.title,
+        recording.info_line or "",
+        name_excludes=policy.name_excludes,
+        subtitle_excludes=policy.subtitle_excludes,
+    ) or recording.title
+
+    keys = list(name_keys(name))
+    episode_only = series_episode_title_only(name)
+    if episode_only:
+        keys.extend(name_keys(episode_only))
+
+    strip_keys: tuple[str, ...] = ()
+    if policy.strip_patterns:
+        strip_key = duplicate_key(name, policy.strip_patterns)
+        strip_keys = (strip_key,) if strip_key else ()
+
+    year = recording.year
+    # A series carries the episode name in its Info line and the production year
+    # beside it; that year is not part of the identity.
+    if year is not None and episode_marker(name, policy.episode_patterns):
+        year = None
+
+    return PoolIdentity(
+        name=name,
+        keys=tuple(dict.fromkeys(keys)),
+        strip_keys=strip_keys,
+        year=year,
+    )
+
+
+def library_candidates(
+    index: LibraryIndex,
+    identity: PoolIdentity,
+    by_avior: dict[str, tuple[MovieFile, ...]],
+    tiers: dict[str, tuple[MovieFile, ...]],
+) -> list[MovieFile]:
+    """Every library entry that answers to one of the identity's names."""
+    found: dict[str, MovieFile] = {}
+
+    def add(movies: Sequence[MovieFile]) -> None:
+        for movie in movies:
+            found.setdefault(str(movie.path), movie)
+
+    for key in identity.keys:
+        add(index.by_name_key.get(key, ()))
+        add(tiers.get(key, ()))
+    for key in identity.strip_keys:
+        add(by_avior.get(key, ()))
+
+    if identity.year is None:
+        return list(found.values())
+
+    same_year = [movie for movie in found.values() if movie_year(movie) in (None, identity.year)]
+    if same_year:
+        return same_year
+
+    # The bare name belongs to a film from another year, so Avior-Go would have
+    # written "Name (YYYY)". Look for that, the same second step the planner takes.
+    for key in identity.keys:
+        for movie in index.by_name_key.get(f"{key}{identity.year}", ()):
+            if movie_year(movie) in (None, identity.year):
+                found.setdefault(str(movie.path), movie)
+    return [movie for movie in found.values() if movie_year(movie) in (None, identity.year)]
+
+
 def scan_pool(
     source: Path,
     archive: Path,
     index: LibraryIndex,
-    runtime_tolerance_percent: int = DEFAULT_RUNTIME_TOLERANCE_PERCENT,
-    strip_patterns: Sequence[str] = (),
+    policy: PoolPolicy | None = None,
 ) -> PoolScan:
     """Match every recording in the pool against the library index.
 
     Read-only: the scan reports what *could* be moved and why, and leaves the
     decision to the operator.
 
-    The name is matched twice: by the app's own key and - when Avior's strip
-    patterns are known - by Avior-Go's comparison key, so a pool file that
-    Avior-Go would call a duplicate is found even when its library name dropped
-    a prefix. The runtime and plot checks stay the same for both lookups.
+    The name is formed exactly as the planner forms it - Avior's output name
+    from the EPG title and its Info line, with the episode-marker reduction, the
+    strip patterns and the release year - and then matched against the library
+    index. Runtime and plot decide afterwards whether the recording is really
+    the same content.
     """
+    policy = policy or PoolPolicy()
     recordings: list[PoolRecording] = []
     matches: list[PoolMatch] = []
     errors: list[str] = []
@@ -223,7 +343,10 @@ def scan_pool(
     except OSError as exc:
         return PoolScan(source=source, archive=archive, errors=(f"{source}: {exc}",))
 
-    by_avior = avior_index(index.movies, strip_patterns) if strip_patterns else {}
+    by_avior = (
+        avior_index(index.movies, policy.strip_patterns) if policy.strip_patterns else {}
+    )
+    tiers = quality_tier_index(index.movies, policy.quality_tier_pattern)
 
     for entry in entries:
         if not entry.is_file() or not entry.name.endswith(".ts") or entry.name.endswith(".INFO.log"):
@@ -233,14 +356,8 @@ def scan_pool(
             continue
         recordings.append(recording)
 
-        found = list(index.by_name_key.get(normalize_title(recording.title)) or ())
-        if by_avior:
-            # Avior-Go compares the name with its strip patterns removed; the
-            # same rule finds "Mars" for a pool file called "Terra X - Mars".
-            seen = {str(movie.path) for movie in found}
-            for movie in by_avior.get(duplicate_key(f"{recording.title}.mkv", strip_patterns), ()):
-                if str(movie.path) not in seen:
-                    found.append(movie)
+        identity = pool_identity(recording, policy)
+        found = library_candidates(index, identity, by_avior, tiers)
         for movie in found:
             library_txt = movie.path.with_suffix(".txt")
             library_fields = sidecar_fields(library_txt)
@@ -253,7 +370,7 @@ def scan_pool(
                     runtime_close=_runtimes_close(
                         parse_runtime(recording.duration),
                         parse_runtime(library_fields.get("Duration")),
-                        runtime_tolerance_percent,
+                        policy.runtime_tolerance_percent,
                     ),
                     same_plot=_same_plot(recording.plot, _plot_of(library_txt)),
                 )
