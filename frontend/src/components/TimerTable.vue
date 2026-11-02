@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t, tServer } from "../i18n";
 import type { TimerRecord } from "../types";
 import { formatServiceTime, formatServiceTimeOnly } from "../time";
 import { timerDurationMinutes } from "../timerPolicy";
@@ -27,7 +28,7 @@ function formatSlot(timer: TimerRecord): string {
 // Only the journal holds the exact EPG slot. Anything else is the stored timer
 // window, which includes the padding and may be wider than the programme.
 function slotNote(timer: TimerRecord): string {
-  return timer.epg_source === "journal" ? "" : "timer window";
+  return timer.epg_source === "journal" ? "" : t("timer window");
 }
 
 // The runtime the EPG announced, in the same window the overview shows.
@@ -39,15 +40,15 @@ function runtime(timer: TimerRecord): string {
 </script>
 
 <template>
-  <div v-if="!items.length" class="empty-state">No timers in this group.</div>
+  <div v-if="!items.length" class="empty-state">{{ t("No timers in this group.") }}</div>
   <div v-else class="table-scroll">
     <table class="data-table timer-overview">
       <thead>
         <tr>
-          <th>Programme</th>
-          <th>Channel and slot</th>
-          <th>Programmed because</th>
-          <th>State</th>
+          <th>{{ t("Programme") }}</th>
+          <th>{{ t("Channel and slot") }}</th>
+          <th>{{ t("Programmed because") }}</th>
+          <th>{{ t("State") }}</th>
           <th></th>
         </tr>
       </thead>
@@ -60,7 +61,7 @@ function runtime(timer: TimerRecord): string {
                  foreign timer as well. -->
             <span v-if="timer.file_name" class="table-subtitle">{{ timer.file_name }}</span>
             <span v-else-if="timer.subtitle" class="table-subtitle">{{ timer.subtitle }}</span>
-            <span class="table-subtitle">{{ timer.movie_key ?? "Movie identity unresolved" }}</span>
+            <span class="table-subtitle">{{ timer.movie_key ?? t("Movie identity unresolved") }}</span>
           </td>
           <td>
             {{ timer.channel_name }}
@@ -71,10 +72,10 @@ function runtime(timer: TimerRecord): string {
               <template v-if="slotNote(timer)"> · {{ slotNote(timer) }}</template>
             </span>
           </td>
-          <td class="reason-cell">{{ timer.reason || "—" }}</td>
+          <td class="reason-cell">{{ tServer(timer.reason) || "—" }}</td>
           <td>
             <v-chip size="small" :color="timer.recording ? 'warning' : timer.open ? 'success' : 'secondary'" variant="tonal">
-              {{ timer.recording ? "Recording" : timer.open ? "Scheduled" : "Completed" }}
+              {{ t(timer.recording ? "Recording" : timer.open ? "Scheduled" : "Completed") }}
             </v-chip>
           </td>
           <td class="row-actions">
@@ -91,19 +92,17 @@ function runtime(timer: TimerRecord): string {
               :title="timer.existing || ''"
               @click="emit('play', timer)"
             >
-              Play
-            </v-btn>
+              {{ t("Play") }}</v-btn>
             <v-btn
               v-if="timer.description"
               size="x-small"
               variant="outlined"
               color="primary"
               prepend-icon="mdi-text-box-outline"
-              title="Description of this airing"
+              :title="t('Description of this airing')"
               @click="emit('desc', timer)"
             >
-              DESC
-            </v-btn>
+              {{ t("DESC") }}</v-btn>
             <v-btn
               v-if="timer.existing"
               size="x-small"
@@ -112,8 +111,7 @@ function runtime(timer: TimerRecord): string {
               :title="timer.existing"
               @click="emit('text', timer)"
             >
-              RECINFO
-            </v-btn>
+              {{ t("RECINFO") }}</v-btn>
             <v-btn
               size="x-small"
               variant="outlined"
@@ -121,8 +119,7 @@ function runtime(timer: TimerRecord): string {
               prepend-icon="mdi-minus-circle-outline"
               @click="emit('exclude', timer)"
             >
-              Exclude
-            </v-btn>
+              {{ t("Exclude") }}</v-btn>
           </td>
         </tr>
       </tbody>

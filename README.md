@@ -444,6 +444,23 @@ itself, capped at 500 kB. The path must be a recording the last scan found -
 anything else is refused with 404, so the endpoint cannot be used to read files
 outside the library.
 
+## Language
+
+The GUI speaks **English** and **German**. The switch sits in the top bar (`EN` ·
+`DE`); the choice is kept in the browser, so the next visit opens in the same
+language. A fresh browser starts in whatever `navigator.language` asks for —
+German for `de-*`, English otherwise.
+
+Nothing is fetched or configured for this: the English text is the key of a
+static map (`frontend/src/i18n.ts`, `frontend/src/i18n.de.ts`). A string that
+has no German entry falls back to English, so a new label can never render
+empty, and a test keeps the placeholders of both languages identical
+(`{count}` in English stays `{count}` in German).
+
+Server-written text — reasons, timer actions, log states — is translated on the
+client as well (`tServer`), because the backend cannot know the locale of a
+request. Rule ids, channel names and file names stay as they are.
+
 ## Buttons and status
 
 Every list offers the same actions with the same look, so an action is never

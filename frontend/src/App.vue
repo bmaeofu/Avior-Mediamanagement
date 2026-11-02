@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { useLocale } from "vuetify";
+import { LOCALES, locale, setLocale, t, tServer } from "./i18n";
 import {
   deleteDuplicateTimers,
   deleteExternalTimers,
@@ -95,6 +97,9 @@ const tabs = [
   { value: "chat", title: "Chat", icon: "mdi-chat-question-outline" },
 ];
 const activeTab = ref("overview");
+const dateLocale = computed(() => (locale.value === "de" ? "de-DE" : "en-GB"));
+const vuetifyLocale = useLocale();
+watch(locale, (value) => { vuetifyLocale.current.value = value; }, { immediate: true });
 const status = ref<StatusResponse | null>(null);
 const config = ref<AppConfig | null>(null);
 const configYaml = ref("");
@@ -266,11 +271,11 @@ function matchesTypeFilter(isSeries: boolean, filter: "all" | "series" | "films"
 
 // EPG filters: the decisions list carries every reviewed event, so it is
 // narrowed before rendering.
-const typeOptions = [
-  { title: "All types", value: "all" },
-  { title: "Series only", value: "series" },
-  { title: "Films only", value: "films" },
-];
+const typeOptions = computed(() => [
+  { title: t("All types"), value: "all" },
+  { title: t("Series only"), value: "series" },
+  { title: t("Films only"), value: "films" },
+]);
 const DECISION_LIMIT = 200;
 const filterChannel = ref<string | null>(null);
 const filterTitle = ref<string>("");
@@ -283,16 +288,16 @@ const decisionTypeFilter = ref<"all" | "series" | "films">("all");
 const filterRuleAction = ref<string>("all");
 const filterTimerPlan = ref<string>("all");
 const ruleActionOptions = computed(() => [
-  { title: "Any decision", value: "all" },
+  { title: t("Any decision"), value: "all" },
   ...[...new Set(decisions.value.map((item) => item.action))].sort().map((value) => ({
-    title: value,
+    title: tServer(value),
     value,
   })),
 ]);
 const timerPlanOptions = computed(() => [
-  { title: "Any plan", value: "all" },
+  { title: t("Any plan"), value: "all" },
   ...[...new Set(decisions.value.map((item) => item.timer_action))].sort().map((value) => ({
-    title: value,
+    title: tServer(value),
     value,
   })),
 ]);
@@ -637,10 +642,10 @@ const selectedTimers = computed(() =>
   timerList.value === "external" ? openExternal.value : openManaged.value,
 );
 const timerListTitle = computed(() => {
-  if (timerList.value === "managed") return "Application owned";
-  if (timerList.value === "external") return "Read only";
-  if (timerList.value === "caps") return "Per-movie cap and date coverage";
-  return "Excluded series";
+  if (timerList.value === "managed") return t("Application owned");
+  if (timerList.value === "external") return t("Read only");
+  if (timerList.value === "caps") return t("Per-movie cap and date coverage");
+  return t("Excluded series");
 });
 const timerPageCount = computed(() =>
   Math.max(1, Math.ceil(selectedTimers.value.length / TIMER_PAGE_SIZE)),
@@ -676,8 +681,8 @@ watch(decisionTypeFilter, () => { /* filter is reactive through the computed */ 
 watch(timerPageCount, (count) => { if (timerPage.value >= count) timerPage.value = count - 1; });
 const problemList = computed(() => Object.entries(apiErrors.value).map(([area, message]) => ({ area, message })));
 const connectionLabel = computed(() => {
-  if (apiErrors.value.channels) return "Unavailable";
-  return channelApiAvailable.value ? "Connected" : "Checking";
+  if (apiErrors.value.channels) return t("Unavailable");
+  return channelApiAvailable.value ? t("Connected") : t("Checking");
 });
 const connectionColor = computed(() => {
   if (apiErrors.value.channels) return "error";
@@ -685,10 +690,10 @@ const connectionColor = computed(() => {
 });
 const aviorLabel = computed(() => {
   switch (status.value?.avior_go_status) {
-    case "connected": return "Connected";
-    case "error": return "Unavailable";
-    case "not-configured": return "Configure";
-    default: return "Checking";
+    case "connected": return t("Connected");
+    case "error": return t("Unavailable");
+    case "not-configured": return t("Configure");
+    default: return t("Checking");
   }
 });
 const aviorColor = computed(() => {
@@ -1049,22 +1054,26 @@ const libraryStatus = ref<string | null>(null);
 // the filter bar says so; a server-side length filter would have to read every
 // log on the share first.
 const libraryDays = ref<number | null>(null);
-const libraryDayOptions = [
-  { title: "Any time", value: null },
-  { title: "last 7 days", value: 7 },
-  { title: "last 30 days", value: 30 },
-  { title: "last 90 days", value: 90 },
-];
+const libraryDayOptions = computed(() => [
+  { title: t("Any time"), value: null },
+  { title: t("last 7 days"), value: 7 },
+  { title: t("last 30 days"), value: 30 },
+  { title: t("last 90 days"), value: 90 },
+]);
 const libraryLengthRange = ref<string | null>(null);
-const libraryLengthRanges = [
-  { title: "Any length", value: "" },
-  { title: "up to 30 min", value: "0-30" },
-  { title: "30 – 60 min", value: "30-60" },
-  { title: "60 – 90 min", value: "60-90" },
-  { title: "90 – 120 min", value: "90-120" },
-  { title: "over 120 min", value: "120-100000" },
-];
-const libraryLogStatuses = ["current", "outdated", "missing"];
+const libraryLengthRanges = computed(() => [
+  { title: t("Any length"), value: "" },
+  { title: t("up to 30 min"), value: "0-30" },
+  { title: t("30 – 60 min"), value: "30-60" },
+  { title: t("60 – 90 min"), value: "60-90" },
+  { title: t("90 – 120 min"), value: "90-120" },
+  { title: t("over 120 min"), value: "120-100000" },
+]);
+const libraryLogStatuses = computed(() => [
+  { title: t("current"), value: "current" },
+  { title: t("outdated"), value: "outdated" },
+  { title: t("missing"), value: "missing" },
+]);
 const libraryLimit = ref(100);
 const libraryOffset = ref(0);
 const libraryResult = ref<LibraryResponse | null>(null);
@@ -1201,7 +1210,7 @@ const librarySortLabel = computed(() => {
   const field = librarySortField.value;
   if (!field) return "";
   const order = librarySortDescending.value ? "descending" : "ascending";
-  return `Sorted by ${field} (${order}) within the loaded rows.`;
+  return t("Sorted by {field} ({order}) within the loaded rows.", { field, order: t(order) });
 });
 
 const libraryGenres = computed(() => {
@@ -1294,16 +1303,16 @@ function refreshSeriesSuggestions(value: string): void {
   }, 300);
 }
 
-const librarySortOptions = [
-  { title: "Title", value: "title" },
-  { title: "Genre", value: "genre" },
-  { title: "Recorded", value: "recorded" },
-  { title: "Resolution", value: "resolution" },
-  { title: "Audio", value: "audio" },
-  { title: "Length", value: "length" },
-  { title: "Log", value: "log" },
-  { title: "Errors", value: "errors" },
-];
+const librarySortOptions = computed(() => [
+  { title: t("Title"), value: "title" },
+  { title: t("Genre"), value: "genre" },
+  { title: t("Recorded"), value: "recorded" },
+  { title: t("Resolution"), value: "resolution" },
+  { title: t("Audio"), value: "audio" },
+  { title: t("Length"), value: "length" },
+  { title: t("Log"), value: "log" },
+  { title: t("Errors"), value: "errors" },
+]);
 
 const libraryPageCount = computed(() => {
   const total = libraryResult.value?.total ?? 0;
@@ -1971,33 +1980,46 @@ onBeforeUnmount(() => {
           <div class="brand-lockup">
             <div class="brand-mark"><v-icon icon="mdi-television-play" size="24" /></div>
             <div>
-              <div class="eyebrow">DVBViewer Media Server</div>
-              <h1>Timer Control</h1>
+              <div class="eyebrow">{{ t("DVBViewer Media Server") }}</div>
+              <h1>{{ t("Timer Control") }}</h1>
             </div>
           </div>
           <div class="topbar-actions">
-            <v-chip :color="connectionColor" variant="tonal" prepend-icon="mdi-lan-connect">DVBMS {{ connectionLabel }}</v-chip>
-            <v-chip :color="aviorColor" variant="tonal" prepend-icon="mdi-database-cog-outline">Avior DB {{ aviorLabel }}</v-chip>
-            <v-chip :color="statusColor" variant="tonal" prepend-icon="mdi-circle-medium">{{ status?.status ?? "not-run" }}</v-chip>
-            <v-btn icon="mdi-refresh" variant="text" :loading="refreshing" aria-label="Refresh all data" @click="refreshAll" />
+            <v-chip :color="connectionColor" variant="tonal" prepend-icon="mdi-lan-connect">{{ t("DVBMS {state}", { state: connectionLabel }) }}</v-chip>
+            <v-chip :color="aviorColor" variant="tonal" prepend-icon="mdi-database-cog-outline">{{ t("Avior DB {state}", { state: aviorLabel }) }}</v-chip>
+            <v-chip :color="statusColor" variant="tonal" prepend-icon="mdi-circle-medium">{{ t(status?.status ?? "not-run") }}</v-chip>
+            <v-btn-toggle
+              :model-value="locale"
+              density="compact"
+              variant="outlined"
+              divided
+              mandatory
+              class="locale-switch"
+              @update:model-value="(value) => value && setLocale(value)"
+            >
+              <v-btn v-for="entry in LOCALES" :key="entry.value" :value="entry.value" size="small" :title="entry.label">
+                {{ entry.short }}
+              </v-btn>
+            </v-btn-toggle>
+            <v-btn icon="mdi-refresh" variant="text" :loading="refreshing" :aria-label="t('Refresh all data')" @click="refreshAll" />
           </div>
         </header>
 
         <div v-if="status?.status === 'running'" class="run-band">
           <v-progress-linear indeterminate color="primary" height="3" />
           <div class="run-band-body">
-            <span class="run-band-stage">{{ status?.phase || "starting" }}</span>
+            <span class="run-band-stage">{{ t(status?.phase || "starting") }}</span>
             <span v-if="status?.phase_detail" class="run-band-detail">{{ status.phase_detail }}</span>
             <span v-if="status?.phase_since" class="run-band-since">{{ phaseElapsed }}</span>
           </div>
         </div>
 
         <v-alert v-if="problemList.length" class="message-alert" type="warning" variant="tonal" density="comfortable">
-          <div class="alert-title">Some service data could not be refreshed.</div>
+          <div class="alert-title">{{ t("Some service data could not be refreshed.") }}</div>
           <div v-for="problem in problemList" :key="problem.area" class="alert-line">
             <strong>{{ problem.area }}:</strong> {{ problem.message }}
-            <span v-if="lastUpdated[problem.area]"> Last successful refresh: {{ formatDate(lastUpdated[problem.area]) }}.</span>
-            <span v-else> No successful response yet.</span>
+            <span v-if="lastUpdated[problem.area]"> {{ t("Last successful refresh: {when}.", { when: formatDate(lastUpdated[problem.area]) }) }}</span>
+            <span v-else> {{ t("No successful response yet.") }}</span>
           </div>
         </v-alert>
         <v-snackbar v-model="actionSnackbar" :color="actionError ? 'error' : 'success'" :timeout="6000" location="top">
@@ -2011,7 +2033,7 @@ onBeforeUnmount(() => {
         <v-alert v-if="status?.last_error" type="error" variant="tonal" class="run-error" density="compact">
           <div class="run-error-title">{{ status.last_error }}</div>
           <v-expansion-panels v-if="status.last_error_detail" variant="accordion" class="error-detail">
-            <v-expansion-panel title="Details" elevation="0">
+            <v-expansion-panel :title="t('Details')" elevation="0">
               <v-expansion-panel-text>
                 <pre class="error-trace">{{ status.last_error_detail }}</pre>
               </v-expansion-panel-text>
@@ -2020,16 +2042,16 @@ onBeforeUnmount(() => {
         </v-alert>
 
         <v-tabs v-model="activeTab" class="section-tabs" color="primary" align-tabs="start" show-arrows>
-          <v-tab v-for="tab in tabs" :key="tab.value" :value="tab.value" :prepend-icon="tab.icon">{{ tab.title }}</v-tab>
+          <v-tab v-for="tab in tabs" :key="tab.value" :value="tab.value" :prepend-icon="tab.icon">{{ t(tab.title) }}</v-tab>
         </v-tabs>
 
         <v-window v-model="activeTab" class="content-window">
           <v-window-item value="overview">
             <section class="section-heading">
               <div>
-                <p class="eyebrow">AUTOMATIC SELECTION</p>
-                <h2>System overview</h2>
-                <p class="muted">Monitoring and policy status. Matching events proceed automatically; no per-event approval is required.</p>
+                <p class="eyebrow">{{ t("AUTOMATIC SELECTION") }}</p>
+                <h2>{{ t("System overview") }}</h2>
+                <p class="muted">{{ t("Monitoring and policy status. Matching events proceed automatically; no per-event approval is required.") }}</p>
               </div>
               <div class="heading-actions">
                 <v-btn
@@ -2039,8 +2061,7 @@ onBeforeUnmount(() => {
                   :disabled="rulePlanMode !== null"
                   @click="runRulePlan(true)"
                 >
-                  Preview rule change
-                </v-btn>
+                  {{ t("Preview rule change") }}</v-btn>
                 <v-btn
                   variant="outlined"
                   color="primary"
@@ -2049,9 +2070,8 @@ onBeforeUnmount(() => {
                   :disabled="rulePlanMode !== null"
                   @click="runRulePlan(false)"
                 >
-                  Apply rule change
-                </v-btn>
-                <v-btn color="primary" prepend-icon="mdi-sync" :loading="reconciling" @click="runReconciliation">Reconcile now</v-btn>
+                  {{ t("Apply rule change") }}</v-btn>
+                <v-btn color="primary" prepend-icon="mdi-sync" :loading="reconciling" @click="runReconciliation">{{ t("Reconcile now") }}</v-btn>
               </div>
             </section>
 
@@ -2065,19 +2085,19 @@ onBeforeUnmount(() => {
               @click:close="rulePlan = null"
             >
               <div class="run-error-title">
-                {{ rulePlan.mode === "preview" ? "Preview of the current rules - nothing was written" : "Rules applied" }}
+                {{ t(rulePlan.mode === "preview" ? "Preview of the current rules - nothing was written" : "Rules applied") }}
               </div>
               <p>
-                {{ rulePlan.result.timers_added }} timers to add,
-                {{ rulePlan.result.timers_edited }} to update,
-                {{ rulePlan.result.timers_deleted }} to remove,
-                {{ rulePlan.result.timers_skipped }} unchanged.
+                {{ t("{count} to add,", { count: rulePlan.result.timers_added }) }}
+                {{ t("{count} to update,", { count: rulePlan.result.timers_edited }) }}
+                {{ t("{count} to remove,", { count: rulePlan.result.timers_deleted }) }}
+                {{ t("{count} unchanged.", { count: rulePlan.result.timers_skipped }) }}
               </p>
               <ul v-if="rulePlan.result.reconciliation_conflicts.length" class="channel-list">
                 <li v-for="conflict in rulePlan.result.reconciliation_conflicts" :key="conflict">{{ conflict }}</li>
               </ul>
               <p class="muted">
-                EPG snapshot and library were reused: no scan, no EPG fetch, {{ rulePlan.result.phase_timings.commit?.toFixed(1) ?? "0.0" }} s for the commit.
+                {{ t("EPG snapshot and library were reused: no scan, no EPG fetch, {seconds} s for the commit.", { seconds: rulePlan.result.phase_timings.commit?.toFixed(1) ?? "0.0" }) }}
               </p>
             </v-alert>
 
@@ -2089,7 +2109,7 @@ onBeforeUnmount(() => {
               class="run-error"
               density="compact"
             >
-              <div class="run-error-title">Configured channels are not in the Media Server</div>
+              <div class="run-error-title">{{ t("Configured channels are not in the Media Server") }}</div>
               <ul class="channel-list">
                 <li v-for="name in status.unavailable_channels" :key="name">{{ name }}</li>
               </ul>
@@ -2097,26 +2117,26 @@ onBeforeUnmount(() => {
 
             <div class="metric-grid">
               <v-card class="metric-card">
-                <div class="metric-top"><span>Media Server</span><v-icon icon="mdi-server-network" /></div>
+                <div class="metric-top"><span>{{ t("Media Server") }}</span><v-icon icon="mdi-server-network" /></div>
                 <div class="metric-value" :class="`text-${connectionColor}`">{{ connectionLabel }}</div>
-                <div class="metric-foot">{{ config?.server.base_url ?? "URL not configured" }}</div>
+                <div class="metric-foot">{{ config?.server.base_url ?? t("URL not configured") }}</div>
               </v-card>
               <v-card class="metric-card">
-                <div class="metric-top"><span>EPG events reviewed</span><v-icon icon="mdi-calendar-search" /></div>
+                <div class="metric-top"><span>{{ t("EPG events reviewed") }}</span><v-icon icon="mdi-calendar-search" /></div>
                 <div class="metric-value">{{ status?.epg_events_seen ?? 0 }}</div>
                 <div class="metric-foot">
                   {{ status?.epg_refreshed_at
-                     ? `EPG fetched ${new Date(status.epg_refreshed_at).toLocaleString("de-DE")}`
-                     : "EPG not fetched yet" }}
+                     ? t("EPG fetched {when}", { when: new Date(status.epg_refreshed_at).toLocaleString(dateLocale) })
+                     : t("EPG not fetched yet") }}
                 </div>
               </v-card>
               <v-card class="metric-card">
-                <div class="metric-top"><span>Managed timers</span><v-icon icon="mdi-timer-check-outline" /></div>
+                <div class="metric-top"><span>{{ t("Managed timers") }}</span><v-icon icon="mdi-timer-check-outline" /></div>
                 <div class="metric-value">{{ timers.managed.length }}</div>
-                <div class="metric-foot">{{ timers.external.length }} external timers left untouched</div>
+                <div class="metric-foot">{{ t("{count} external timers left untouched", { count: timers.external.length }) }}</div>
               </v-card>
               <v-card class="metric-card">
-                <div class="metric-top"><span>Last reconciliation</span><v-icon icon="mdi-clock-outline" /></div>
+                <div class="metric-top"><span>{{ t("Last reconciliation") }}</span><v-icon icon="mdi-clock-outline" /></div>
                 <div class="metric-value metric-date">{{ formatDate(status?.last_run_at) }}</div>
                 <div class="metric-foot">{{ status?.last_error ?? "Latest service result" }}</div>
               </v-card>
@@ -2125,9 +2145,9 @@ onBeforeUnmount(() => {
             <div class="overview-grid">
               <v-card class="content-card">
                 <div class="card-heading">
-                  <div><p class="eyebrow">LIBRARY</p><h3>Configured movie roots</h3></div>
+                  <div><p class="eyebrow">{{ t("LIBRARY") }}</p><h3>{{ t("Configured movie roots") }}</h3></div>
                   <v-chip size="small" :color="status?.scan_errors.length ? 'warning' : 'success'" variant="tonal">
-                    {{ status?.scan_errors.length ? "Needs attention" : status?.library_scanned_at ? `${(status?.library_movies ?? 0).toLocaleString("de-DE")} recordings` : "Waiting for scan" }}
+                    {{ status?.scan_errors.length ? t("Needs attention") : status?.library_scanned_at ? t("{count} recordings", { count: (status?.library_movies ?? 0).toLocaleString(dateLocale) }) : t("Waiting for scan") }}
                   </v-chip>
                 </div>
                 <div v-if="config?.media.search_paths.length" class="root-list">
@@ -2136,36 +2156,36 @@ onBeforeUnmount(() => {
                     <span class="root-path">{{ root }}</span>
                     <span class="root-state">
                       <template v-if="scannedRootSet.has(root)">
-                        {{ (status?.root_counts?.[root] ?? 0).toLocaleString("de-DE") }} files
+                        {{ t("{count} files", { count: (status?.root_counts?.[root] ?? 0).toLocaleString(dateLocale) }) }}
                         <template v-if="status?.root_bytes?.[root]">
                           · {{ formatBytes(status.root_bytes[root]) }}
                         </template>
                       </template>
-                      <template v-else>{{ status?.last_run_at ? "Not scanned yet" : "Not scanned" }}</template>
+                      <template v-else>{{ t(status?.last_run_at ? "Not scanned yet" : "Not scanned") }}</template>
                     </span>
                   </div>
                 </div>
-                <div v-else class="empty-state">Configure at least one movie root.</div>
+                <div v-else class="empty-state">{{ t("Configure at least one movie root.") }}</div>
                 <v-alert v-for="error in status?.scan_errors ?? []" :key="error" class="root-error" type="error" variant="tonal" density="compact">{{ error }}</v-alert>
               </v-card>
 
               <v-card class="content-card">
                 <div class="card-heading">
-                  <div><p class="eyebrow">LATEST RUN</p><h3>Reconciliation result</h3></div>
+                  <div><p class="eyebrow">{{ t("LATEST RUN") }}</p><h3>{{ t("Reconciliation result") }}</h3></div>
                   <v-chip size="small" :color="statusColor" variant="tonal">{{ status?.status ?? "not-run" }}</v-chip>
                 </div>
                 <div v-if="status?.status === 'running'" class="phase-live">
-                  <strong>{{ status?.phase || "working" }}</strong>
+                  <strong>{{ t(status?.phase || "working") }}</strong>
                   <span v-if="status?.phase_detail"> · {{ status.phase_detail }}</span>
                 </div>
                 <div class="run-counts">
-                  <div><strong>{{ status?.timers_added ?? 0 }}</strong><span>added</span></div>
-                  <div><strong>{{ status?.timers_edited ?? 0 }}</strong><span>edited</span></div>
-                  <div><strong>{{ status?.timers_deleted ?? 0 }}</strong><span>removed</span></div>
-                  <div><strong>{{ status?.timers_skipped ?? 0 }}</strong><span>skipped</span></div>
+                  <div><strong>{{ status?.timers_added ?? 0 }}</strong><span>{{ t("added") }}</span></div>
+                  <div><strong>{{ status?.timers_edited ?? 0 }}</strong><span>{{ t("edited") }}</span></div>
+                  <div><strong>{{ status?.timers_deleted ?? 0 }}</strong><span>{{ t("removed") }}</span></div>
+                  <div><strong>{{ status?.timers_skipped ?? 0 }}</strong><span>{{ t("skipped") }}</span></div>
                 </div>
                 <v-alert v-for="conflict in status?.reconciliation_conflicts ?? []" :key="conflict" class="root-error" type="warning" variant="tonal" density="compact">{{ conflict }}</v-alert>
-                <p v-if="!status?.reconciliation_conflicts.length && !status?.last_error" class="muted small-note">Managed timers are reconciled against current EPG and library data.</p>
+                <p v-if="!status?.reconciliation_conflicts.length && !status?.last_error" class="muted small-note">{{ t("Managed timers are reconciled against current EPG and library data.") }}</p>
                 <div v-if="status?.phase_timings && Object.keys(status.phase_timings).length" class="phase-timings">
                   <span v-for="(seconds, phase) in status.phase_timings" :key="phase" class="phase-item">
                     {{ phase }} {{ seconds.toFixed(1) }}s
@@ -2178,24 +2198,22 @@ onBeforeUnmount(() => {
           <v-window-item value="configuration">
             <section class="section-heading">
               <div>
-                <p class="eyebrow">AUTOMATION POLICY</p>
-                <h2>Configuration</h2>
-                <p class="muted">Edit the channel whitelist, film rules, library roots, quality policy, and timer defaults.</p>
+                <p class="eyebrow">{{ t("AUTOMATION POLICY") }}</p>
+                <h2>{{ t("Configuration") }}</h2>
+                <p class="muted">{{ t("Edit the channel whitelist, film rules, library roots, quality policy, and timer defaults.") }}</p>
               </div>
-              <v-btn color="primary" prepend-icon="mdi-content-save-check-outline" :disabled="!config || !configEditing" :loading="saving" @click="saveConfirmation = true">Save and apply</v-btn>
+              <v-btn color="primary" prepend-icon="mdi-content-save-check-outline" :disabled="!config || !configEditing" :loading="saving" @click="saveConfirmation = true">{{ t("Save and apply") }}</v-btn>
             </section>
 
             <v-alert v-if="configError" class="config-alert" type="error" variant="tonal">{{ configError }}</v-alert>
             <v-alert class="config-alert" type="info" variant="tonal" density="compact">
-              Server credentials remain in environment secrets. A valid save stores the configuration; the next scheduled cycle applies it.
-            </v-alert>
+              {{ t("Server credentials remain in environment secrets. A valid save stores the configuration; the next scheduled cycle applies it.") }}</v-alert>
 
             <v-alert v-if="!configEditing" class="config-alert" type="info" variant="tonal" density="compact">
-              Read-only view. Editing is off; turning it on reloads the file from disk, so the form starts from the state that is really there.
-            </v-alert>
+              {{ t("Read-only view. Editing is off; turning it on reloads the file from disk, so the form starts from the state that is really there.") }}</v-alert>
             <v-switch
               v-model="configEditing"
-              label="Edit configuration"
+              :label="t('Edit configuration')"
               color="primary"
               hide-details
               inset
@@ -2206,20 +2224,20 @@ onBeforeUnmount(() => {
             <div v-if="config" class="config-layout" :class="{ 'config-readonly': !configEditing }">
               <div class="config-sections">
                 <v-card class="content-card">
-                  <div class="card-heading"><div><p class="eyebrow">CONNECTION</p><h3>Media Server</h3></div><v-icon icon="mdi-server-outline" /></div>
-                  <v-text-field v-model="config.server.base_url" label="Base URL" placeholder="http://dvbms:8089" />
-                  <v-text-field v-model="config.avior_go.mongo_url" label="Avior MongoDB URL" placeholder="mongodb://192.168.178.75:27017" />
-                  <v-text-field v-model="config.avior_go.database" label="Database" />
-                  <v-text-field v-model.number="config.avior_go.timeout_seconds" type="number" min="1" max="60" label="Connection timeout (s)" />
-                  <p class="muted small-note">Read-only `name_exclude` and `sub_exclude` collections (`Name` field) supply the live filename filters.</p>
+                  <div class="card-heading"><div><p class="eyebrow">{{ t("CONNECTION") }}</p><h3>{{ t("Media Server") }}</h3></div><v-icon icon="mdi-server-outline" /></div>
+                  <v-text-field v-model="config.server.base_url" :label="t('Base URL')" :placeholder="t('http://dvbms:8089')" />
+                  <v-text-field v-model="config.avior_go.mongo_url" :label="t('Avior MongoDB URL')" :placeholder="t('mongodb://192.168.178.75:27017')" />
+                  <v-text-field v-model="config.avior_go.database" :label="t('Database')" />
+                  <v-text-field v-model.number="config.avior_go.timeout_seconds" type="number" min="1" max="60" :label="t('Connection timeout (s)')" />
+                  <p class="muted small-note">{{ t("Read-only `name_exclude` and `sub_exclude` collections (`Name` field) supply the live filename filters.") }}</p>
                   <div class="credential-note"><v-icon icon="mdi-lock-check-outline" size="18" />
-                    {{ config.server.authenticated ? "Credentials are supplied securely by the service environment." : "No authenticated credentials are configured." }}
+                    {{ t(config.server.authenticated ? "Credentials are supplied securely by the service environment." : "No authenticated credentials are configured.") }}
                   </div>
                 </v-card>
 
                 <v-card class="content-card">
-                  <div class="card-heading"><div><p class="eyebrow">CHANNEL WHITELIST</p><h3>Allowed HD channels</h3></div><v-chip size="small" variant="tonal">{{ config.channels.length }} selected</v-chip></div>
-                  <p class="muted small-note">Only checked channels are scanned. New DVBMS channels are never added implicitly.</p>
+                  <div class="card-heading"><div><p class="eyebrow">{{ t("CHANNEL WHITELIST") }}</p><h3>{{ t("Allowed HD channels") }}</h3></div><v-chip size="small" variant="tonal">{{ config.channels.length }} selected</v-chip></div>
+                  <p class="muted small-note">{{ t("Only checked channels are scanned. New DVBMS channels are never added implicitly.") }}</p>
                   <div v-if="uniqueChannels.length" class="channel-grid">
                     <v-checkbox
                       v-for="entry in uniqueChannels"
@@ -2231,50 +2249,47 @@ onBeforeUnmount(() => {
                       @update:model-value="setAllowed(entry, $event)"
                     />
                   </div>
-                  <v-alert v-else type="warning" variant="tonal" density="compact">No DVBMS channels are available. Check the service connection.</v-alert>
+                  <v-alert v-else type="warning" variant="tonal" density="compact">{{ t("No DVBMS channels are available. Check the service connection.") }}</v-alert>
                   <div v-if="config.channels.some((item) => !uniqueChannels.some((entry) => entry.channel.channel_id === item.channel_id))" class="orphan-channels">
-                    Configured channel IDs not currently returned by DVBMS are retained until removed or restored.
-                  </div>
+                    {{ t("Configured channel IDs not currently returned by DVBMS are retained until removed or restored.") }}</div>
                 </v-card>
 
                 <v-card class="content-card">
-                  <div class="card-heading"><div><p class="eyebrow">MOVIE LIBRARY</p><h3>Recursive search paths</h3></div><v-icon icon="mdi-folder-search-outline" /></div>
+                  <div class="card-heading"><div><p class="eyebrow">{{ t("MOVIE LIBRARY") }}</p><h3>{{ t("Recursive search paths") }}</h3></div><v-icon icon="mdi-folder-search-outline" /></div>
                   <div v-for="(path, index) in config.media.search_paths" :key="index" :data-path-index="index" class="path-row">
-                    <v-text-field v-model="config.media.search_paths[index]" label="Container path" hide-details />
+                    <v-text-field v-model="config.media.search_paths[index]" :label="t('Container path')" hide-details />
                     <v-btn icon="mdi-delete-outline" variant="text" color="error" aria-label="Remove search path" @click="removeSearchPath(index)" />
                   </div>
                   <div class="path-add">
-                    <v-text-field v-model="pathToAdd" label="Add a path under /media" hide-details @keyup.enter="addSearchPath" />
-                    <v-btn variant="tonal" prepend-icon="mdi-plus" @click="addSearchPath">Add path</v-btn>
+                    <v-text-field v-model="pathToAdd" :label="t('Add a path under /media')" hide-details @keyup.enter="addSearchPath" />
+                    <v-btn variant="tonal" prepend-icon="mdi-plus" @click="addSearchPath">{{ t("Add path") }}</v-btn>
                   </div>
-                  <p class="muted small-note">Only .mkv files are inspected. All paths must remain under the read-only /media mount.</p>
+                  <p class="muted small-note">{{ t("Only .mkv files are inspected. All paths must remain under the read-only /media mount.") }}</p>
                 </v-card>
 
                 <v-card class="content-card">
                   <div class="card-heading">
-                    <div><p class="eyebrow">FILM CLASSIFICATION</p><h3>Film rules</h3></div>
+                    <div><p class="eyebrow">{{ t("FILM CLASSIFICATION") }}</p><h3>{{ t("Film rules") }}</h3></div>
                     <div class="rule-actions">
-                      <v-btn variant="text" size="small" :loading="previewing" @click="refreshRuleMatches">Count matches</v-btn>
-                      <v-btn variant="tonal" size="small" prepend-icon="mdi-plus" @click="addRule">Add rule</v-btn>
+                      <v-btn variant="text" size="small" :loading="previewing" @click="refreshRuleMatches">{{ t("Count matches") }}</v-btn>
+                      <v-btn variant="tonal" size="small" prepend-icon="mdi-plus" @click="addRule">{{ t("Add rule") }}</v-btn>
                     </div>
                   </div>
                   <p class="muted small-note">
-                    Rules run deterministically over EPG fields. New rules start disabled; an optional LLM only classifies unresolved events.
-                    “Count matches” runs the rules against the current EPG snapshot, so a condition that never fires is visible before saving.
-                  </p>
-                  <v-text-field v-model="ruleSearch" label="Filter rules by id, decision or value" density="compact" hide-details clearable class="rule-search" />
-                  <div v-if="!config.film_rules.length" class="empty-state">No rules configured. Automatic scheduling remains disabled until a rule is added.</div>
+                    {{ t("Rules run deterministically over EPG fields. New rules start disabled; an optional LLM only classifies unresolved events. “Count matches” runs the rules against the current EPG snapshot, so a condition that never fires is visible before saving.") }}</p>
+                  <v-text-field v-model="ruleSearch" :label="t('Filter rules by id, decision or value')" density="compact" hide-details clearable class="rule-search" />
+                  <div v-if="!config.film_rules.length" class="empty-state">{{ t("No rules configured. Automatic scheduling remains disabled until a rule is added.") }}</div>
                   <v-card v-for="entry in visibleRules" :key="entry.index" :data-rule-id="entry.rule.id" class="rule-card" variant="outlined">
                     <div class="rule-heading">
-                      <v-text-field v-model="entry.rule.id" label="Rule ID" hide-details />
-                      <v-select v-model="entry.rule.decision" :items="ruleDecisions" label="Decision" hide-details />
-                      <v-select v-model="entry.rule.mode" :items="ruleModes" label="Match mode" hide-details />
-                      <v-switch v-model="entry.rule.enabled" label="Enabled" color="primary" hide-details inset />
+                      <v-text-field v-model="entry.rule.id" :label="t('Rule ID')" hide-details />
+                      <v-select v-model="entry.rule.decision" :items="ruleDecisions" :label="t('Decision')" hide-details />
+                      <v-select v-model="entry.rule.mode" :items="ruleModes" :label="t('Match mode')" hide-details />
+                      <v-switch v-model="entry.rule.enabled" :label="t('Enabled')" color="primary" hide-details inset />
                       <v-chip v-if="ruleMatches[entry.index]" size="small" :color="ruleMatches[entry.index].matches ? 'success' : 'warning'" variant="tonal"
                               :title="ruleMatches[entry.index].examples.join('\n')">
-                        {{ ruleMatches[entry.index].matches }} match(es)
+                        {{ t("{count} match(es)", { count: ruleMatches[entry.index].matches }) }}
                       </v-chip>
-                      <v-chip v-if="ruleMatchErrors[entry.index]" size="small" color="error" variant="tonal" :title="ruleMatchErrors[entry.index]">invalid</v-chip>
+                      <v-chip v-if="ruleMatchErrors[entry.index]" size="small" color="error" variant="tonal" :title="ruleMatchErrors[entry.index]">{{ t("invalid") }}</v-chip>
                       <v-btn icon="mdi-content-copy" variant="text" aria-label="Duplicate rule" @click="duplicateRule(entry.index)" />
                       <v-btn icon="mdi-delete-outline" variant="text" color="error" aria-label="Remove rule" @click="askRemoveRule(entry.index)" />
                     </div>
@@ -2285,12 +2300,12 @@ onBeforeUnmount(() => {
                         :hint="fieldHints[condition.field] ?? ''"
                         :persistent-hint="Boolean(fieldHints[condition.field])"
                         :hide-details="!fieldHints[condition.field]"
-                        label="EPG field"
+                        :label="t('EPG field')"
                       />
-                      <v-select v-model="condition.operator" :items="conditionOperators" label="Operator" hide-details />
+                      <v-select v-model="condition.operator" :items="conditionOperators" :label="t('Operator')" hide-details />
                       <v-textarea
                         v-model="condition.value"
-                        label="Value"
+                        :label="t('Value')"
                         rows="1"
                         auto-grow
                         :hint="condition.field === 'content_code'
@@ -2307,7 +2322,7 @@ onBeforeUnmount(() => {
                         variant="text"
                         prepend-icon="mdi-format-list-bulleted"
                         @click="openValueDialog(entry.rule, condition)"
-                      >Values</v-btn>
+                      >{{ t("Values") }}</v-btn>
                       <v-menu v-if="condition.field === 'content_code'" location="bottom start">
                         <template #activator="{ props }">
                           <v-btn
@@ -2320,9 +2335,9 @@ onBeforeUnmount(() => {
                         </template>
                         <v-card class="content-code-help" max-width="380">
                           <v-card-text>
-                            <p class="eyebrow">DVB CONTENT CODES</p>
+                            <p class="eyebrow">{{ t("DVB CONTENT CODES") }}</p>
                             <table class="data-table">
-                              <thead><tr><th>Decimal</th><th>Hex</th><th>Genre</th></tr></thead>
+                              <thead><tr><th>{{ t("Decimal") }}</th><th>{{ t("Hex") }}</th><th>{{ t("Genre") }}</th></tr></thead>
                               <tbody>
                                 <tr
                                   v-for="row in contentCodeTable"
@@ -2336,58 +2351,55 @@ onBeforeUnmount(() => {
                               </tbody>
                             </table>
                             <p class="muted small-note">
-                              The high nibble names the genre, the low nibble is the broadcaster's
-                              sub-genre; broadcasters map it loosely, so only the coarse category
-                              is reliable.
-                            </p>
+                              {{ t("The high nibble names the genre, the low nibble is the broadcaster's sub-genre; broadcasters map it loosely, so only the coarse category is reliable.") }}</p>
                           </v-card-text>
                         </v-card>
                       </v-menu>
                       <v-btn icon="mdi-close" variant="text" aria-label="Remove condition" @click="removeCondition(entry.rule, conditionIndex)" />
                     </div>
-                    <v-btn variant="text" size="small" prepend-icon="mdi-plus" @click="addCondition(entry.rule)">Add condition</v-btn>
+                    <v-btn variant="text" size="small" prepend-icon="mdi-plus" @click="addCondition(entry.rule)">{{ t("Add condition") }}</v-btn>
                   </v-card>
                 </v-card>
 
                 <v-card class="content-card">
-                  <div class="card-heading"><div><p class="eyebrow">QUALITY POLICY</p><h3>Duplicate and quality thresholds</h3></div><v-icon icon="mdi-shield-check-outline" /></div>
+                  <div class="card-heading"><div><p class="eyebrow">{{ t("QUALITY POLICY") }}</p><h3>{{ t("Duplicate and quality thresholds") }}</h3></div><v-icon icon="mdi-shield-check-outline" /></div>
                   <div class="field-grid">
-                    <v-text-field v-model.number="config.quality.duration_tolerance_percent" type="number" min="0" max="100" label="Runtime identity / completeness tolerance (%)" />
+                    <v-text-field v-model.number="config.quality.duration_tolerance_percent" type="number" min="0" max="100" :label="t('Runtime identity / completeness tolerance (%)')" />
                   </div>
-                  <p class="muted small-note">The tolerance gates sidecar-runtime identity and recorded-duration completeness. Unknown metadata remains unknown. Resolution and audio refreshes are decided by the recording log against the EPG, not by a threshold.</p>
+                  <p class="muted small-note">{{ t("The tolerance gates sidecar-runtime identity and recorded-duration completeness. Unknown metadata remains unknown. Resolution and audio refreshes are decided by the recording log against the EPG, not by a threshold.") }}</p>
                 </v-card>
 
                 <v-card class="content-card">
-                  <div class="card-heading"><div><p class="eyebrow">TIMER POLICY</p><h3>Scheduling defaults</h3></div><v-icon icon="mdi-timer-cog-outline" /></div>
+                  <div class="card-heading"><div><p class="eyebrow">{{ t("TIMER POLICY") }}</p><h3>{{ t("Scheduling defaults") }}</h3></div><v-icon icon="mdi-timer-cog-outline" /></div>
                   <div class="field-grid">
-                    <v-text-field v-model.number="config.timer.max_open_timers_per_movie" type="number" min="1" label="Maximum open timers per movie" />
-                    <v-text-field v-model.number="config.timer.pre_minutes" type="number" min="0" label="Padding before (minutes)" />
-                    <v-text-field v-model.number="config.timer.post_minutes" type="number" min="0" label="Padding after (minutes)" />
-                    <v-text-field v-model.number="config.timer.priority" type="number" min="0" max="100" label="Timer priority" />
-                    <v-text-field v-model="config.timer.recording_folder" label="Recording folder" />
-                    <v-select v-model="config.timer.recording_format" :items="timerFormats" label="Recording format" />
-                    <v-text-field v-model="config.timer.after_process" label="After-process command" />
-                    <v-text-field v-model="config.timer.reconciliation_interval_seconds" type="number" min="30" label="Reconcile interval (seconds)" />
-                    <v-text-field v-model="config.timer.timezone" label="IANA timezone" placeholder="Europe/Berlin" />
+                    <v-text-field v-model.number="config.timer.max_open_timers_per_movie" type="number" min="1" :label="t('Maximum open timers per movie')" />
+                    <v-text-field v-model.number="config.timer.pre_minutes" type="number" min="0" :label="t('Padding before (minutes)')" />
+                    <v-text-field v-model.number="config.timer.post_minutes" type="number" min="0" :label="t('Padding after (minutes)')" />
+                    <v-text-field v-model.number="config.timer.priority" type="number" min="0" max="100" :label="t('Timer priority')" />
+                    <v-text-field v-model="config.timer.recording_folder" :label="t('Recording folder')" />
+                    <v-select v-model="config.timer.recording_format" :items="timerFormats" :label="t('Recording format')" />
+                    <v-text-field v-model="config.timer.after_process" :label="t('After-process command')" />
+                    <v-text-field v-model="config.timer.reconciliation_interval_seconds" type="number" min="30" :label="t('Reconcile interval (seconds)')" />
+                    <v-text-field v-model="config.timer.timezone" :label="t('IANA timezone')" :placeholder="t('Europe/Berlin')" />
                   </div>
                 </v-card>
 
                 <v-card class="content-card">
-                  <div class="card-heading"><div><p class="eyebrow">OPTIONAL CLASSIFIER</p><h3>LLM settings</h3></div><v-switch v-model="config.llm.enabled" label="Enabled" color="primary" hide-details inset /></div>
+                  <div class="card-heading"><div><p class="eyebrow">{{ t("OPTIONAL CLASSIFIER") }}</p><h3>{{ t("LLM settings") }}</h3></div><v-switch v-model="config.llm.enabled" :label="t('Enabled')" color="primary" hide-details inset /></div>
                   <div class="field-grid">
-                    <v-text-field v-model="config.llm.base_url" label="OpenAI-compatible base URL" :disabled="!config.llm.enabled" />
-                    <v-text-field v-model="config.llm.model" label="Model" :disabled="!config.llm.enabled" />
-                    <v-text-field v-model.number="config.llm.minimum_confidence" type="number" min="0" max="1" step="0.01" label="Minimum confidence" :disabled="!config.llm.enabled" />
+                    <v-text-field v-model="config.llm.base_url" :label="t('OpenAI-compatible base URL')" :disabled="!config.llm.enabled" />
+                    <v-text-field v-model="config.llm.model" :label="t('Model')" :disabled="!config.llm.enabled" />
+                    <v-text-field v-model.number="config.llm.minimum_confidence" type="number" min="0" max="1" step="0.01" :label="t('Minimum confidence')" :disabled="!config.llm.enabled" />
                   </div>
-                  <p class="muted small-note">LLM credentials use the optional LLM_API_KEY environment secret. The classifier cannot mutate timers.</p>
+                  <p class="muted small-note">{{ t("LLM credentials use the optional LLM_API_KEY environment secret. The classifier cannot mutate timers.") }}</p>
                 </v-card>
               </div>
 
               <v-card class="yaml-card">
-                <div class="card-heading"><div><p class="eyebrow">ADVANCED</p><h3>Validated YAML</h3></div><v-btn size="small" variant="tonal" @click="applyYamlToForm">Apply to form</v-btn></div>
-                <p class="muted small-note">Changes in the form update this document. To edit YAML directly, apply it to the form before saving.</p>
+                <div class="card-heading"><div><p class="eyebrow">{{ t("ADVANCED") }}</p><h3>{{ t("Validated YAML") }}</h3></div><v-btn size="small" variant="tonal" @click="applyYamlToForm">{{ t("Apply to form") }}</v-btn></div>
+                <p class="muted small-note">{{ t("Changes in the form update this document. To edit YAML directly, apply it to the form before saving.") }}</p>
                 <v-textarea v-model="configYaml" class="yaml-editor" auto-grow rows="32" spellcheck="false" aria-label="Configuration YAML" />
-                <v-btn block color="primary" prepend-icon="mdi-content-save-check-outline" :loading="saving" @click="saveConfirmation = true">Save and apply configuration</v-btn>
+                <v-btn block color="primary" prepend-icon="mdi-content-save-check-outline" :loading="saving" @click="saveConfirmation = true">{{ t("Save and apply configuration") }}</v-btn>
               </v-card>
             </div>
             <v-skeleton-loader v-else type="article, article" />
@@ -2396,17 +2408,14 @@ onBeforeUnmount(() => {
           <v-window-item value="library">
             <section class="section-heading">
               <div>
-                <p class="eyebrow">THE RECORDING INDEX</p>
-                <h2>Media Library</h2>
+                <p class="eyebrow">{{ t("THE RECORDING INDEX") }}</p>
+                <h2>{{ t("Media Library") }}</h2>
                 <p class="muted">
-                  Every recording the last scan found under the configured roots. The index reads
-                  names only; the resolution of the visible page comes from the recording log beside
-                  each file.
-                </p>
+                  {{ t("Every recording the last scan found under the configured roots. The index reads names only; the resolution of the visible page comes from the recording log beside each file.") }}</p>
               </div>
               <v-chip variant="tonal">
-                {{ libraryResult?.total ?? 0 }} recordings<template v-if="libraryResult?.scanned_at">
-                  · scanned {{ formatDate(libraryResult.scanned_at) }}</template>
+                {{ t("{count} recordings", { count: libraryResult?.total ?? 0 }) }}<template v-if="libraryResult?.scanned_at">
+                  · {{ t("scanned {when}", { when: formatDate(libraryResult.scanned_at) }) }}</template>
               </v-chip>
             </section>
 
@@ -2415,21 +2424,21 @@ onBeforeUnmount(() => {
                 <v-combobox
                   v-model="libraryQuery"
                   :items="librarySuggestionItems"
-                  label="Title or series"
+                  :label="t('Title or series')"
                   density="compact"
                   hide-details
                   clearable
                   hide-no-data
                   no-filter
                   class="filter-wide"
-                  placeholder="Freundschaft"
+                  :placeholder="t('Freundschaft')"
                   @update:search="(value) => refreshLibrarySuggestions(value ?? '')"
                   @keyup.enter="loadLibrary(true)"
                 />
                 <v-combobox
                   v-model="libraryGenre"
                   :items="libraryGenres"
-                  label="Genre"
+                  :label="t('Genre')"
                   density="compact"
                   hide-details
                   clearable
@@ -2437,7 +2446,7 @@ onBeforeUnmount(() => {
                 <v-select
                   v-model="libraryRoot"
                   :items="libraryResult?.roots ?? []"
-                  label="Root"
+                  :label="t('Root')"
                   density="compact"
                   hide-details
                   clearable
@@ -2445,7 +2454,7 @@ onBeforeUnmount(() => {
                 <v-select
                   v-model="libraryStatus"
                   :items="libraryLogStatuses"
-                  label="Log status"
+                  :label="t('Log status')"
                   density="compact"
                   hide-details
                   clearable
@@ -2453,21 +2462,21 @@ onBeforeUnmount(() => {
                 <v-select
                   v-model="libraryDays"
                   :items="libraryDayOptions"
-                  label="Added"
+                  :label="t('Added')"
                   density="compact"
                   hide-details
                 />
                 <v-select
                   v-model="libraryLengthRange"
                   :items="libraryLengthRanges"
-                  label="Length"
+                  :label="t('Length')"
                   density="compact"
                   hide-details
                 />
                 <v-select
                   v-model="librarySortField"
                   :items="librarySortOptions"
-                  label="Sort by"
+                  :label="t('Sort by')"
                   density="compact"
                   hide-details
                   clearable
@@ -2481,35 +2490,31 @@ onBeforeUnmount(() => {
                   class="sort-direction"
                   @update:model-value="(value) => { librarySortDescending = value === 'desc'; }"
                 >
-                  <v-btn value="asc" size="small" title="Ascending">
+                  <v-btn value="asc" size="small" :title="t('Ascending')">
                     <v-icon icon="mdi-sort-ascending" size="16" />
                   </v-btn>
-                  <v-btn value="desc" size="small" title="Descending">
+                  <v-btn value="desc" size="small" :title="t('Descending')">
                     <v-icon icon="mdi-sort-descending" size="16" />
                   </v-btn>
                 </v-btn-toggle>
                 <v-select
                   v-model.number="libraryLimit"
                   :items="[50, 100, 200, 500]"
-                  label="Rows"
+                  :label="t('Rows')"
                   density="compact"
                   hide-details
                 />
                 <PlaybackTarget v-if="playTargetNames.length" v-model="playTarget" :targets="playTargetNames" />
-                <v-btn color="primary" :loading="libraryLoading" @click="loadLibrary(true)">Search</v-btn>
-                <v-btn variant="text" @click="clearLibraryFilters">Clear</v-btn>
+                <v-btn color="primary" :loading="libraryLoading" @click="loadLibrary(true)">{{ t("Search") }}</v-btn>
+                <v-btn variant="text" @click="clearLibraryFilters">{{ t("Clear") }}</v-btn>
               </div>
               <p class="muted small-note">
                 <template v-if="librarySortLabel">{{ librarySortLabel }} </template>
-                {{ visibleLibraryRows.length }} of {{ libraryResult?.returned ?? 0 }} loaded rows
-                match · {{ libraryResult?.total ?? 0 }} recordings in total. Genre comes from the
-                directory or the Info line of the sidecar. Resolution, length and log state are read
-                from the log of each loaded row, so the two filters for them apply to what is loaded,
-                not to the whole index.
+                {{ t("{shown} of {loaded} loaded rows match · {total} recordings in total. Genre comes from the directory or the Info line of the sidecar. Resolution, length and log state are read from the log of each loaded row, so the two filters for them apply to what is loaded, not to the whole index.", { shown: visibleLibraryRows.length, loaded: libraryResult?.returned ?? 0, total: libraryResult?.total ?? 0 }) }}
               </p>
               <v-alert v-if="libraryError" type="warning" variant="tonal" density="compact" class="run-error">
                 {{ libraryError }}
-                <v-btn size="small" variant="text" @click="loadLibrary()">Retry</v-btn>
+                <v-btn size="small" variant="text" @click="loadLibrary()">{{ t("Retry") }}</v-btn>
               </v-alert>
             </v-card>
 
@@ -2520,37 +2525,34 @@ onBeforeUnmount(() => {
             <v-card class="content-card table-card">
               <div class="card-heading">
                 <div>
-                  <p class="eyebrow">RECORDINGS</p>
-                  <h3>Page {{ libraryPageNumber }} of {{ libraryPageCount }}</h3>
+                  <p class="eyebrow">{{ t("RECORDINGS") }}</p>
+                  <h3>{{ t("Page {page} of {pages}", { page: libraryPageNumber, pages: libraryPageCount }) }}</h3>
                 </div>
               </div>
-              <div v-if="libraryLoading && !libraryResult" class="empty-state">Loading the index…</div>
+              <div v-if="libraryLoading && !libraryResult" class="empty-state">{{ t("Loading the index…") }}</div>
               <div v-else-if="libraryError" class="empty-state">
-                The list could not be loaded — see the message above.
-              </div>
+                {{ t("The list could not be loaded — see the message above.") }}</div>
               <div v-else-if="!(libraryResult?.recordings ?? []).length" class="empty-state">
-                No recording matches these filters.
-              </div>
+                {{ t("No recording matches these filters.") }}</div>
               <div v-else class="table-scroll">
                 <table class="data-table">
                   <thead>
                     <tr>
                       <th class="sortable" @click="sortLibraryBy('title')">
-                        Title
-                        <v-icon
+                        {{ t("Title") }}<v-icon
                           v-if="librarySortField === 'title'"
                           :icon="librarySortDescending ? 'mdi-arrow-down' : 'mdi-arrow-up'"
                           size="14"
                         />
                       </th>
-                      <th class="sortable" @click="sortLibraryBy('genre')">Genre</th>
-                      <th class="sortable" @click="sortLibraryBy('recorded')">Recorded</th>
-                      <th class="sortable" @click="sortLibraryBy('resolution')">Resolution</th>
-                      <th class="sortable" @click="sortLibraryBy('audio')">Audio</th>
-                      <th class="sortable" @click="sortLibraryBy('length')">Length</th>
-                      <th class="sortable" @click="sortLibraryBy('log')">Log</th>
-                      <th class="sortable" @click="sortLibraryBy('errors')">Errors</th>
-                      <th>File</th><th></th>
+                      <th class="sortable" @click="sortLibraryBy('genre')">{{ t("Genre") }}</th>
+                      <th class="sortable" @click="sortLibraryBy('recorded')">{{ t("Recorded") }}</th>
+                      <th class="sortable" @click="sortLibraryBy('resolution')">{{ t("Resolution") }}</th>
+                      <th class="sortable" @click="sortLibraryBy('audio')">{{ t("Audio") }}</th>
+                      <th class="sortable" @click="sortLibraryBy('length')">{{ t("Length") }}</th>
+                      <th class="sortable" @click="sortLibraryBy('log')">{{ t("Log") }}</th>
+                      <th class="sortable" @click="sortLibraryBy('errors')">{{ t("Errors") }}</th>
+                      <th>{{ t("File") }}</th><th></th>
                     </tr>
                   </thead>
                   <tbody>
@@ -2561,7 +2563,7 @@ onBeforeUnmount(() => {
                       <td>{{ row.resolution || (row.width && row.height ? `${row.width}x${row.height}` : "—") }}</td>
                       <td>{{ row.audio || "—" }}</td>
                       <td>{{ row.duration_minutes ? `${row.duration_minutes} min` : "—" }}</td>
-                      <td>{{ row.log_status || "—" }}</td>
+                      <td>{{ tServer(row.log_status) || "—" }}</td>
                       <td :class="{ 'error-count': (row.errors ?? 0) > 0 }">
                         {{ row.errors === null || row.errors === undefined ? "—" : row.errors }}
                       </td>
@@ -2577,8 +2579,7 @@ onBeforeUnmount(() => {
                           :title="row.path"
                           @click="play(row)"
                         >
-                          Play
-                        </v-btn>
+                          {{ t("Play") }}</v-btn>
                         <v-btn
                           size="x-small"
                           variant="outlined"
@@ -2587,8 +2588,7 @@ onBeforeUnmount(() => {
                           :title="`Description of ${row.name}`"
                           @click="openSidecars(row.path, 'description')"
                         >
-                          DESC
-                        </v-btn>
+                          {{ t("DESC") }}</v-btn>
                         <v-btn
                           size="x-small"
                           variant="outlined"
@@ -2596,21 +2596,20 @@ onBeforeUnmount(() => {
                           :title="`Text files beside ${row.name}`"
                           @click="openSidecars(row.path)"
                         >
-                          RECINFO
-                        </v-btn>
+                          {{ t("RECINFO") }}</v-btn>
                       </td>
                     </tr>
                   </tbody>
                 </table>
               </div>
               <div class="pager-buttons library-pager">
-                <v-btn size="small" variant="text" :disabled="libraryOffset === 0" @click="libraryPage(-1)">Previous</v-btn>
+                <v-btn size="small" variant="text" :disabled="libraryOffset === 0" @click="libraryPage(-1)">{{ t("Previous") }}</v-btn>
                 <v-btn
                   size="small"
                   variant="text"
                   :disabled="libraryOffset + (libraryResult?.limit ?? 0) >= (libraryResult?.total ?? 0)"
                   @click="libraryPage(1)"
-                >Next</v-btn>
+                >{{ t("Next") }}</v-btn>
               </div>
             </v-card>
 
@@ -2618,44 +2617,43 @@ onBeforeUnmount(() => {
 
           <v-window-item value="decisions">
             <section class="section-heading">
-              <div><p class="eyebrow">COMPLETE EPG SNAPSHOT</p><h2>Candidate decisions</h2><p class="muted">Rule explanations and the automatic timer-plan outcome for every reviewed event.</p></div>
-              <v-chip variant="tonal">{{ decisions.length }} event{{ decisions.length === 1 ? "" : "s" }}</v-chip>
+              <div><p class="eyebrow">{{ t("COMPLETE EPG SNAPSHOT") }}</p><h2>{{ t("Candidate decisions") }}</h2><p class="muted">{{ t("Rule explanations and the automatic timer-plan outcome for every reviewed event.") }}</p></div>
+              <v-chip variant="tonal">{{ t("{count} events", { count: decisions.length }) }}</v-chip>
             </section>
 
             <v-card class="content-card decision-filters">
               <div class="filter-grid">
-                <v-select v-model="filterChannel" :items="decisionChannels" label="Channel" clearable density="compact" hide-details />
-                <v-combobox v-model="filterTitle" :items="decisionSearchValues" label="Title or subtitle" clearable density="compact" hide-details class="filter-wide" />
-                <v-text-field v-model="filterFrom" type="date" label="From" density="compact" hide-details />
-                <v-text-field v-model="filterTo" type="date" label="To" density="compact" hide-details />
-                <v-text-field v-model="filterMinMinutes" type="number" min="0" label="Duration from (min)" density="compact" hide-details />
-                <v-text-field v-model="filterMaxMinutes" type="number" min="0" label="Duration to (min)" density="compact" hide-details />
-                <v-select v-model="decisionTypeFilter" :items="typeOptions" item-title="title" item-value="value" label="Type" density="compact" hide-details />
-                <v-select v-model="filterRuleAction" :items="ruleActionOptions" item-title="title" item-value="value" label="Rule decision" density="compact" hide-details />
-                <v-select v-model="filterTimerPlan" :items="timerPlanOptions" item-title="title" item-value="value" label="Timer plan" density="compact" hide-details />
-                <v-btn variant="text" @click="filterChannel = null; filterTitle = ''; filterFrom = ''; filterTo = ''; filterMinMinutes = ''; filterMaxMinutes = ''; decisionTypeFilter = 'all'; filterRuleAction = 'all'; filterTimerPlan = 'all'">Clear</v-btn>
+                <v-select v-model="filterChannel" :items="decisionChannels" :label="t('Channel')" clearable density="compact" hide-details />
+                <v-combobox v-model="filterTitle" :items="decisionSearchValues" :label="t('Title or subtitle')" clearable density="compact" hide-details class="filter-wide" />
+                <v-text-field v-model="filterFrom" type="date" :label="t('From')" density="compact" hide-details />
+                <v-text-field v-model="filterTo" type="date" :label="t('To')" density="compact" hide-details />
+                <v-text-field v-model="filterMinMinutes" type="number" min="0" :label="t('Duration from (min)')" density="compact" hide-details />
+                <v-text-field v-model="filterMaxMinutes" type="number" min="0" :label="t('Duration to (min)')" density="compact" hide-details />
+                <v-select v-model="decisionTypeFilter" :items="typeOptions" item-title="title" item-value="value" :label="t('Type')" density="compact" hide-details />
+                <v-select v-model="filterRuleAction" :items="ruleActionOptions" item-title="title" item-value="value" :label="t('Rule decision')" density="compact" hide-details />
+                <v-select v-model="filterTimerPlan" :items="timerPlanOptions" item-title="title" item-value="value" :label="t('Timer plan')" density="compact" hide-details />
+                <v-btn variant="text" @click="filterChannel = null; filterTitle = ''; filterFrom = ''; filterTo = ''; filterMinMinutes = ''; filterMaxMinutes = ''; decisionTypeFilter = 'all'; filterRuleAction = 'all'; filterTimerPlan = 'all'">{{ t("Clear") }}</v-btn>
                 <v-btn color="primary" :disabled="!selectedIncludable.length" @click="onIncludeSelected">
-                  Include {{ selectedIncludable.length || "" }} selected
+                  {{ t("Include {count} selected", { count: selectedIncludable.length || "" }) }}
                 </v-btn>
               </div>
               <p class="muted small-note">
-                {{ filteredDecisions.length }} of {{ decisions.length }} events match.
-                <template v-if="filteredDecisions.length > DECISION_LIMIT"> Showing the first {{ DECISION_LIMIT }}; narrow the filters to see the rest.</template>
-                Included broadcasts are recorded on their own, whatever the rules decide.
-              </p>
+                {{ t("{shown} of {total} events match.", { shown: filteredDecisions.length, total: decisions.length }) }}
+                <template v-if="filteredDecisions.length > DECISION_LIMIT"> {{ t("Showing the first {limit}; narrow the filters to see the rest.", { limit: DECISION_LIMIT }) }}</template>
+                {{ t("Included broadcasts are recorded on their own, whatever the rules decide.") }}</p>
               <v-alert v-if="includeError" type="error" variant="tonal" density="compact" class="run-error">{{ includeError }}</v-alert>
               <v-alert v-if="includeNotice" type="info" variant="tonal" density="compact" class="run-error">{{ includeNotice }}</v-alert>
               <div v-if="includes.length" class="include-list">
-                <span class="muted small-note">{{ includes.length }} broadcast{{ includes.length === 1 ? "" : "s" }} on the include list.</span>
-                <v-btn size="small" variant="text" @click="activeTab = 'includes'">Open the include list</v-btn>
+                <span class="muted small-note">{{ t("{count} broadcasts on the include list.", { count: includes.length }) }}</span>
+                <v-btn size="small" variant="text" @click="activeTab = 'includes'">{{ t("Open the include list") }}</v-btn>
               </div>
             </v-card>
 
             <v-card class="content-card table-card">
-              <div v-if="!filteredDecisions.length" class="empty-state">No decisions match these filters.</div>
+              <div v-if="!filteredDecisions.length" class="empty-state">{{ t("No decisions match these filters.") }}</div>
               <div v-else class="table-scroll">
                 <table class="data-table">
-                  <thead><tr><th></th><th>Event</th><th>Channel</th><th>Runtime</th><th>Rule decision</th><th>Timer plan</th><th>Explanation</th></tr></thead>
+                  <thead><tr><th></th><th>{{ t("Event") }}</th><th>{{ t("Channel") }}</th><th>{{ t("Runtime") }}</th><th>{{ t("Rule decision") }}</th><th>{{ t("Timer plan") }}</th><th>{{ t("Explanation") }}</th></tr></thead>
                   <tbody>
                     <tr v-for="item in visibleDecisions" :key="`${item.event.channel_id}-${item.event.event_id}-${item.event.pdc}-${item.event.start}`">
                       <td>
@@ -2676,8 +2674,8 @@ onBeforeUnmount(() => {
                       <td class="runtime-cell">{{ decisionRuntime(item) }}</td>
                       <td>
                         <v-chip size="small" :color="actionColor(item.action)" variant="tonal">{{ item.action }}</v-chip>
-                        <span class="table-subtitle">{{ item.origin === "llm" ? "LLM-derived" : item.origin === "rules" ? "Deterministic rule" : item.origin === "operator" ? "Operator override" : item.origin === "series" ? "Same series as an included episode" : item.origin === "library" ? "Series already in the library" : "Unresolved" }}
-                          <span v-if='item.origin === "llm" && item.confidence !== null'> · Confidence {{ Math.round(item.confidence * 100) }}%</span>
+                        <span class="table-subtitle">{{ t(item.origin === "llm" ? "LLM-derived" : item.origin === "rules" ? "Deterministic rule" : item.origin === "operator" ? "Operator override" : item.origin === "series" ? "Same series as an included episode" : item.origin === "library" ? "Series already in the library" : "Unresolved") }}
+                          <span v-if='item.origin === "llm" && item.confidence !== null'> · {{ t("Confidence {percent}%", { percent: Math.round(item.confidence * 100) }) }}</span>
                         </span>
                         <v-btn
                           v-if="item.included"
@@ -2685,7 +2683,7 @@ onBeforeUnmount(() => {
                           variant="text"
                           prepend-icon="mdi-check"
                           disabled
-                        >Included</v-btn>
+                        >{{ t("Included") }}</v-btn>
                         <v-btn
                           v-else
                           size="small"
@@ -2693,7 +2691,7 @@ onBeforeUnmount(() => {
                           prepend-icon="mdi-plus"
                           :disabled="!item.movie_key"
                           @click="onIncludeBroadcast(item)"
-                        >Include</v-btn>
+                        >{{ t("Include") }}</v-btn>
                         <v-btn
                           size="small"
                           variant="text"
@@ -2701,13 +2699,13 @@ onBeforeUnmount(() => {
                           prepend-icon="mdi-cancel"
                           :disabled="!item.event.title"
                           @click="onExcludeBroadcast(item)"
-                        >Exclude</v-btn>
+                        >{{ t("Exclude") }}</v-btn>
                       </td>
                       <td>
-                        <v-chip size="small" :color="actionColor(item.timer_action)" variant="tonal">{{ item.timer_action }}</v-chip>
-                        <span class="table-subtitle">{{ item.file_name || item.movie_key || "No canonical identity" }}</span>
+                        <v-chip size="small" :color="actionColor(item.timer_action)" variant="tonal">{{ tServer(item.timer_action) }}</v-chip>
+                        <span class="table-subtitle">{{ item.file_name || item.movie_key || t("No canonical identity") }}</span>
                       </td>
-                      <td><strong>{{ item.reason }}</strong><span class="table-subtitle">{{ item.timer_reason }}</span></td>
+                      <td><strong>{{ tServer(item.reason) }}</strong><span class="table-subtitle">{{ tServer(item.timer_reason) }}</span></td>
                     </tr>
                   </tbody>
                 </table>
@@ -2717,16 +2715,16 @@ onBeforeUnmount(() => {
 
           <v-window-item value="includes">
             <section class="section-heading">
-              <div><p class="eyebrow">INCLUDE LIST</p><h2>Broadcasts recorded without a rule</h2><p class="muted">One row per title, alphabetically. An included broadcast is recorded whatever the rules decide, except when its series is excluded.</p></div>
-              <v-chip variant="tonal">{{ includes.length }} entr{{ includes.length === 1 ? "y" : "ies" }}</v-chip>
+              <div><p class="eyebrow">{{ t("INCLUDE LIST") }}</p><h2>{{ t("Broadcasts recorded without a rule") }}</h2><p class="muted">{{ t("One row per title, alphabetically. An included broadcast is recorded whatever the rules decide, except when its series is excluded.") }}</p></div>
+              <v-chip variant="tonal">{{ t("{count} entries", { count: includes.length }) }}</v-chip>
             </section>
             <v-alert v-if="includeError" type="error" variant="tonal" density="compact" class="run-error">{{ includeError }}</v-alert>
             <v-alert v-if="includeNotice" type="info" variant="tonal" density="compact" class="run-error">{{ includeNotice }}</v-alert>
             <v-card class="content-card table-card">
-              <div v-if="!includes.length" class="empty-state">Nothing on the include list. Pick a broadcast in the EPG decisions view.</div>
+              <div v-if="!includes.length" class="empty-state">{{ t("Nothing on the include list. Pick a broadcast in the EPG decisions view.") }}</div>
               <div v-else class="table-scroll">
                 <table class="data-table">
-                  <thead><tr><th>Title</th><th>Type</th><th>Airings</th><th>Next</th><th>Channel</th><th>Plan</th><th>Added</th><th></th></tr></thead>
+                  <thead><tr><th>{{ t("Title") }}</th><th>{{ t("Type") }}</th><th>{{ t("Airings") }}</th><th>{{ t("Next") }}</th><th>{{ t("Channel") }}</th><th>{{ t("Plan") }}</th><th>{{ t("Added") }}</th><th></th></tr></thead>
                   <tbody>
                     <tr v-for="entry in includes" :key="entry.key">
                       <td>{{ entry.label }}<span class="table-subtitle">{{ entry.key }}</span></td>
@@ -2740,7 +2738,7 @@ onBeforeUnmount(() => {
                       </td>
                       <td>{{ formatDate(entry.created_at) }}</td>
                       <td>
-                        <v-btn size="small" variant="text" color="error" @click="onRemoveInclude(entry.key)">Remove</v-btn>
+                        <v-btn size="small" variant="text" color="error" @click="onRemoveInclude(entry.key)">{{ t("Remove") }}</v-btn>
                       </td>
                     </tr>
                   </tbody>
@@ -2751,15 +2749,15 @@ onBeforeUnmount(() => {
 
           <v-window-item value="timers">
             <section class="section-heading">
-              <div><p class="eyebrow">LIVE DVBMS TIMER LIST</p><h2>Scheduled timers</h2><p class="muted">Only confirmed app-managed timers are reconciled. Manual and legacy timers remain untouched.</p></div>
-              <v-chip variant="tonal">{{ timers.managed.length }} managed · {{ timers.external.length }} external</v-chip>
+              <div><p class="eyebrow">{{ t("LIVE DVBMS TIMER LIST") }}</p><h2>{{ t("Scheduled timers") }}</h2><p class="muted">{{ t("Only confirmed app-managed timers are reconciled. Manual and legacy timers remain untouched.") }}</p></div>
+              <v-chip variant="tonal">{{ t("{managed} managed · {external} external", { managed: timers.managed.length, external: timers.external.length }) }}</v-chip>
             </section>
             <v-card v-if="timerList === 'managed' || timerList === 'external'" class="content-card decision-filters">
               <div class="filter-grid">
                 <v-combobox
                   v-model="timerChannelFilter"
                   :items="timerChannels"
-                  label="Channel"
+                  :label="t('Channel')"
                   clearable
                   density="compact"
                   hide-details
@@ -2767,38 +2765,37 @@ onBeforeUnmount(() => {
                 <v-combobox
                   v-model="timerTextFilter"
                   :items="timerTextSuggestionItems"
-                  label="Title, subtitle or series"
+                  :label="t('Title, subtitle or series')"
                   clearable
                   density="compact"
                   hide-details
                   class="filter-wide"
                   @update:search="(value) => refreshTimerSuggestions(value ?? '')"
                 />
-                <v-text-field v-model="timerFrom" type="date" label="From" density="compact" hide-details />
-                <v-text-field v-model="timerTo" type="date" label="To" density="compact" hide-details />
-                <v-text-field v-model="timerMinMinutes" type="number" min="0" label="Duration from (min)" density="compact" hide-details />
-                <v-text-field v-model="timerMaxMinutes" type="number" min="0" label="Duration to (min)" density="compact" hide-details />
+                <v-text-field v-model="timerFrom" type="date" :label="t('From')" density="compact" hide-details />
+                <v-text-field v-model="timerTo" type="date" :label="t('To')" density="compact" hide-details />
+                <v-text-field v-model="timerMinMinutes" type="number" min="0" :label="t('Duration from (min)')" density="compact" hide-details />
+                <v-text-field v-model="timerMaxMinutes" type="number" min="0" :label="t('Duration to (min)')" density="compact" hide-details />
                 <v-combobox
                   v-model="timerReasonFilter"
                   :items="timerReasons"
-                  label="Programmed because"
+                  :label="t('Programmed because')"
                   clearable
                   density="compact"
                   hide-details
                 />
-                <v-btn variant="text" :disabled="!timerFilterActive" @click="clearTimerFilters">Clear</v-btn>
+                <v-btn variant="text" :disabled="!timerFilterActive" @click="clearTimerFilters">{{ t("Clear") }}</v-btn>
               </div>
               <p class="muted small-note">
-                {{ selectedTimers.length }} of {{ timerBaseCount }} open timers match.
-                <template v-if="timerFilterActive"> The switch above shows matching / total.</template>
-                Channel, title and reason offer the values in use and also accept typed text.
-              </p>
+                {{ t("{selected} of {total} open timers match.", { selected: selectedTimers.length, total: timerBaseCount }) }}
+                <template v-if="timerFilterActive"> {{ t("The switch above shows matching / total.") }}</template>
+                {{ t("Channel, title and reason offer the values in use and also accept typed text.") }}</p>
             </v-card>
 
             <v-card class="content-card table-card">
               <div class="card-heading timer-list-heading">
                 <div>
-                  <p class="eyebrow">TIMER OVERVIEW</p>
+                  <p class="eyebrow">{{ t("TIMER OVERVIEW") }}</p>
                   <h3>{{ timerListTitle }}</h3>
                 </div>
                 <v-select
@@ -2806,37 +2803,37 @@ onBeforeUnmount(() => {
                   :items="typeOptions"
                   item-title="title"
                   item-value="value"
-                  label="Type"
+                  :label="t('Type')"
                   density="compact"
                   hide-details
                   class="type-filter"
                 />
                 <v-btn-toggle v-model="timerList" mandatory divided density="comfortable" variant="outlined">
                   <v-btn value="managed">
-                    Managed · {{ timersAvailable ? openManaged.length : "?" }}<template v-if="timersAvailable && timerFilterActive"> / {{ openManagedAll.length }}</template>
+                    {{ t("Managed · {count}", { count: timersAvailable ? openManaged.length : "?" }) }}<template v-if="timersAvailable && timerFilterActive"> / {{ openManagedAll.length }}</template>
                   </v-btn>
                   <v-btn value="external">
-                    External · {{ timersAvailable ? openExternal.length : "?" }}<template v-if="timersAvailable && timerFilterActive"> / {{ openExternalAll.length }}</template>
+                    {{ t("External · {count}", { count: timersAvailable ? openExternal.length : "?" }) }}<template v-if="timersAvailable && timerFilterActive"> / {{ openExternalAll.length }}</template>
                   </v-btn>
-                  <v-btn value="caps">Caps · {{ timersAvailable ? timerGroups.length : "?" }}</v-btn>
-                  <v-btn value="excluded">Excluded · {{ exclusions.length }}</v-btn>
+                  <v-btn value="caps">{{ t("Caps · {count}", { count: timersAvailable ? timerGroups.length : "?" }) }}</v-btn>
+                  <v-btn value="excluded">{{ t("Excluded · {count}", { count: exclusions.length }) }}</v-btn>
                 </v-btn-toggle>
-                <v-btn size="small" variant="text" @click="onDeleteDuplicates">Remove duplicate timers</v-btn>
+                <v-btn size="small" variant="text" @click="onDeleteDuplicates">{{ t("Remove duplicate timers") }}</v-btn>
               </div>
 
               <v-alert v-if="!timersAvailable" type="warning" variant="tonal" density="compact" class="run-error">
-                <div class="run-error-title">The timer list could not be read</div>
+                <div class="run-error-title">{{ t("The timer list could not be read") }}</div>
                 <div class="muted small-note">{{ apiErrors.timers }}</div>
-                <div class="muted small-note">The counts above show "?" until a refresh succeeds. Reload once the running cycle has finished.</div>
+                <div class="muted small-note">{{ t("The counts above show \"?\" until a refresh succeeds. Reload once the running cycle has finished.") }}</div>
               </v-alert>
 
               <v-card v-if="timerList === 'external'" class="content-card decision-filters">
                 <div class="card-heading">
                   <div>
-                    <p class="eyebrow">CAPACITY</p>
-                    <h3>Redundant foreign timers</h3>
+                    <p class="eyebrow">{{ t("CAPACITY") }}</p>
+                    <h3>{{ t("Redundant foreign timers") }}</h3>
                   </div>
-                  <v-btn size="small" variant="text" :loading="checkingRedundant" @click="onCheckRedundant">Check</v-btn>
+                  <v-btn size="small" variant="text" :loading="checkingRedundant" @click="onCheckRedundant">{{ t("Check") }}</v-btn>
                   <v-btn
                     size="small"
                     variant="text"
@@ -2844,22 +2841,18 @@ onBeforeUnmount(() => {
                     :loading="deletingExternal"
                     :disabled="!openExternalAll.length"
                     @click="deleteExternalDialog = true"
-                  >Delete all {{ openExternalAll.length }}</v-btn>
+                  >{{ t("Delete all {count}", { count: openExternalAll.length }) }}</v-btn>
                 </div>
                 <p class="muted small-note">
-                  A foreign timer is redundant when a managed timer already records the same
-                  broadcast, or when the library holds that recording in a quality that passes
-                  the policy.
-                </p>
+                  {{ t("A foreign timer is redundant when a managed timer already records the same broadcast, or when the library holds that recording in a quality that passes the policy.") }}</p>
                 <template v-if="redundantExternal">
-                  <p v-if="!redundantExternal.count" class="muted small-note">No redundant foreign timer found.</p>
+                  <p v-if="!redundantExternal.count" class="muted small-note">{{ t("No redundant foreign timer found.") }}</p>
                   <template v-else>
                     <p class="muted small-note">
-                      <strong>{{ redundantExternal.count }}</strong> foreign timer(s) would record something that is already there.
-                    </p>
+                      <strong>{{ redundantExternal.count }}</strong> {{ t("foreign timer(s) would record something that is already there.") }}</p>
                     <div class="table-scroll">
                       <table class="data-table">
-                        <thead><tr><th>Timer</th><th>Start</th><th>Why it is redundant</th></tr></thead>
+                        <thead><tr><th>{{ t("Timer") }}</th><th>{{ t("Start") }}</th><th>{{ t("Why it is redundant") }}</th></tr></thead>
                         <tbody>
                           <tr v-for="entry in redundantExternal.examples" :key="entry.timer_id">
                             <td>{{ entry.title }}</td>
@@ -2870,34 +2863,28 @@ onBeforeUnmount(() => {
                       </table>
                     </div>
                     <v-btn color="warning" variant="tonal" size="small" :loading="deletingRedundant" @click="deleteRedundantDialog = true">
-                      Delete {{ redundantExternal.count }} timer(s)
+                      {{ t("Delete {count} timer(s)", { count: redundantExternal.count }) }}
                     </v-btn>
                   </template>
                 </template>
               </v-card>
 
               <v-alert v-if="unreportedCount" type="warning" variant="tonal" density="compact" class="run-error">
-                <div class="run-error-title">{{ unreportedCount }} managed timer(s) carry no recorded reason</div>
+                <div class="run-error-title">{{ t("{count} managed timer(s) carry no recorded reason", { count: unreportedCount }) }}</div>
                 <div class="muted small-note">
-                  The journal entry for these timers could not be matched: DVBMS reissued their ids, so the stored reason is
-                  not found. Deleting and recreating them restores it. The count uses the same lookup as the deletion, so
-                  both always agree.
-                </div>
-                <v-btn size="small" variant="text" class="purge-button" @click="confirmPurge = true">Delete and recreate</v-btn>
+                  {{ t("The journal entry for these timers could not be matched: DVBMS reissued their ids, so the stored reason is not found. Deleting and recreating them restores it. The count uses the same lookup as the deletion, so both always agree.") }}</div>
+                <v-btn size="small" variant="text" class="purge-button" @click="confirmPurge = true">{{ t("Delete and recreate") }}</v-btn>
               </v-alert>
 
               <v-dialog v-model="confirmPurge" max-width="460">
                 <v-card>
-                  <v-card-title>Delete {{ unreportedCount }} timer(s) without a reason?</v-card-title>
+                  <v-card-title>{{ t("Delete {count} timer(s) without a reason?", { count: unreportedCount }) }}</v-card-title>
                   <v-card-text>
-                    Each managed timer is removed through the journaled delete path. Nothing runs
-                    after this click: the next scheduled cycle plans the airings that are still
-                    wanted again, this time with their reason.
-                  </v-card-text>
+                    {{ t("Each managed timer is removed through the journaled delete path. Nothing runs after this click: the next scheduled cycle plans the airings that are still wanted again, this time with their reason.") }}</v-card-text>
                   <v-card-actions>
                     <v-spacer />
-                    <v-btn variant="text" @click="confirmPurge = false">Cancel</v-btn>
-                    <v-btn color="warning" :loading="purging" @click="onPurgeUnreported">Delete</v-btn>
+                    <v-btn variant="text" @click="confirmPurge = false">{{ t("Cancel") }}</v-btn>
+                    <v-btn color="warning" :loading="purging" @click="onPurgeUnreported">{{ t("Delete") }}</v-btn>
                   </v-card-actions>
                 </v-card>
               </v-dialog>
@@ -2906,36 +2893,32 @@ onBeforeUnmount(() => {
               <v-alert v-if="exclusionNotice" type="info" variant="tonal" density="compact" class="run-error">{{ exclusionNotice }}</v-alert>
 
               <template v-if="timerList === 'excluded'">
-                <p class="muted small-note">Excluded series are never scheduled, whichever rule would match. A deleted exclusion makes the series eligible again on the next cycle.</p>
+                <p class="muted small-note">{{ t("Excluded series are never scheduled, whichever rule would match. A deleted exclusion makes the series eligible again on the next cycle.") }}</p>
                 <div class="filter-grid exclusion-add">
                   <v-text-field
                     v-model="newExclusionName"
-                    label="Series or magazine name"
+                    :label="t('Series or magazine name')"
                     density="compact"
                     hide-details
-                    placeholder="NaturNah"
+                    :placeholder="t('NaturNah')"
                     @keyup.enter="onAddExclusionByName"
                   />
                   <v-btn color="primary" :loading="addingExclusion" :disabled="!newExclusionName.trim()" @click="onAddExclusionByName">
-                    Exclude
-                  </v-btn>
+                    {{ t("Exclude") }}</v-btn>
                 </div>
                 <p class="muted small-note">
-                  A name covers its issues as well: excluding <em>NaturNah</em> also covers
-                  <em>NaturNah: Die Robbenwächter</em>. The separator after the name is what keeps a
-                  different programme starting with the same words untouched.
-                </p>
-                <div v-if="!exclusions.length" class="empty-state">No series excluded.</div>
+                  {{ t("A name covers its issues as well: excluding") }}<em>{{ t("NaturNah") }}</em> {{ t("also covers") }}<em>{{ t("NaturNah: Die Robbenwächter") }}</em>{{ t(". The separator after the name is what keeps a different programme starting with the same words untouched.") }}</p>
+                <div v-if="!exclusions.length" class="empty-state">{{ t("No series excluded.") }}</div>
                 <div v-else class="table-scroll">
                   <table class="data-table">
-                    <thead><tr><th>Series</th><th>Identity</th><th></th></tr></thead>
+                    <thead><tr><th>{{ t("Series") }}</th><th>{{ t("Identity") }}</th><th></th></tr></thead>
                     <tbody>
                       <tr v-for="entry in exclusions" :key="entry.key">
                         <td><strong>{{ entry.label }}</strong></td>
                         <td class="muted small-note">{{ entry.key }}</td>
                         <td>
-                          <v-chip v-if="entry.source === 'config'" size="small" variant="text" prepend-icon="mdi-file-cog-outline">from config</v-chip>
-                          <v-btn v-else size="small" variant="text" prepend-icon="mdi-close" @click="onRemoveExclusion(entry.key)">Remove</v-btn>
+                          <v-chip v-if="entry.source === 'config'" size="small" variant="text" prepend-icon="mdi-file-cog-outline">{{ t("from config") }}</v-chip>
+                          <v-btn v-else size="small" variant="text" prepend-icon="mdi-close" @click="onRemoveExclusion(entry.key)">{{ t("Remove") }}</v-btn>
                         </td>
                       </tr>
                     </tbody>
@@ -2955,18 +2938,18 @@ onBeforeUnmount(() => {
                 <div v-if="selectedTimers.length > TIMER_PAGE_SIZE" class="table-pager">
                   <span class="muted small-note">{{ timerPageLabel }}</span>
                   <div class="pager-buttons">
-                    <v-btn size="small" variant="text" :disabled="timerPage === 0" @click="timerPage--">Previous</v-btn>
-                    <v-btn size="small" variant="text" :disabled="timerPage >= timerPageCount - 1" @click="timerPage++">Next</v-btn>
+                    <v-btn size="small" variant="text" :disabled="timerPage === 0" @click="timerPage--">{{ t("Previous") }}</v-btn>
+                    <v-btn size="small" variant="text" :disabled="timerPage >= timerPageCount - 1" @click="timerPage++">{{ t("Next") }}</v-btn>
                   </div>
                 </div>
               </template>
 
               <template v-else>
-                <p class="muted small-note">Managed and external timers count toward the cap. Date coverage uses DVBMS service dates; unresolved movie identities are shown as unknown.</p>
-                <div v-if="!timerGroups.length" class="empty-state">No active or future timers.</div>
+                <p class="muted small-note">{{ t("Managed and external timers count toward the cap. Date coverage uses DVBMS service dates; unresolved movie identities are shown as unknown.") }}</p>
+                <div v-if="!timerGroups.length" class="empty-state">{{ t("No active or future timers.") }}</div>
                 <div v-else class="table-scroll">
                   <table class="data-table">
-                    <thead><tr><th>Movie identity</th><th>Open timers / cap</th><th>Service dates</th><th>Policy state</th></tr></thead>
+                    <thead><tr><th>{{ t("Movie identity") }}</th><th>{{ t("Open timers / cap") }}</th><th>{{ t("Service dates") }}</th><th>{{ t("Policy state") }}</th></tr></thead>
                     <tbody>
                       <tr v-for="group in capPageRows" :key="group.id">
                         <td><strong>{{ group.label }}</strong></td>
@@ -2976,7 +2959,7 @@ onBeforeUnmount(() => {
                           </v-chip>
                         </td>
                         <td>{{ group.serviceDates.join(", ") }}</td>
-                        <td>{{ !group.identityKnown ? "Identity unresolved" : group.cap === null ? "Cap unavailable" : group.openCount > group.cap ? "Over cap" : group.openCount === group.cap ? "At cap" : "Within cap" }}</td>
+                        <td>{{ t(!group.identityKnown ? "Identity unresolved" : group.cap === null ? "Cap unavailable" : group.openCount > group.cap ? "Over cap" : group.openCount === group.cap ? "At cap" : "Within cap") }}</td>
                       </tr>
                     </tbody>
                   </table>
@@ -2984,8 +2967,8 @@ onBeforeUnmount(() => {
                 <div v-if="timerGroups.length > CAP_PAGE_SIZE" class="table-pager">
                   <span class="muted small-note">{{ capPageLabel }}</span>
                   <div class="pager-buttons">
-                    <v-btn size="small" variant="text" :disabled="capPage === 0" @click="capPage--">Previous</v-btn>
-                    <v-btn size="small" variant="text" :disabled="capPage >= capPageCount - 1" @click="capPage++">Next</v-btn>
+                    <v-btn size="small" variant="text" :disabled="capPage === 0" @click="capPage--">{{ t("Previous") }}</v-btn>
+                    <v-btn size="small" variant="text" :disabled="capPage >= capPageCount - 1" @click="capPage++">{{ t("Next") }}</v-btn>
                   </div>
                 </div>
               </template>
@@ -2995,17 +2978,13 @@ onBeforeUnmount(() => {
           <v-window-item value="series">
             <section class="section-heading">
               <div>
-                <p class="eyebrow">ONE SERIES, EVERY EPISODE</p>
-                <h2>Series episodes</h2>
+                <p class="eyebrow">{{ t("ONE SERIES, EVERY EPISODE") }}</p>
+                <h2>{{ t("Series episodes") }}</h2>
                 <p class="muted">
-                  What the library holds, what a timer records, what airs next — grouped by the
-                  same series key the planner uses, so a file called "Serie - Folge" and an airing
-                  called "Serie (716)" land in the same list.
-                </p>
+                  {{ t("What the library holds, what a timer records, what airs next — grouped by the same series key the planner uses, so a file called \"Serie - Folge\" and an airing called \"Serie (716)\" land in the same list.") }}</p>
               </div>
               <v-chip v-if="seriesResult && !seriesResult.reason" variant="tonal">
-                {{ seriesResult.library_count || 0 }} in library · {{ seriesResult.planned_count || 0 }} planned ·
-                {{ seriesResult.airing_count || 0 }} airings ahead
+                {{ t("{library} in library · {planned} planned · {airing} airings ahead", { library: seriesResult.library_count || 0, planned: seriesResult.planned_count || 0, airing: seriesResult.airing_count || 0 }) }}
               </v-chip>
             </section>
 
@@ -3014,14 +2993,14 @@ onBeforeUnmount(() => {
                 <v-combobox
                   v-model="seriesName"
                   :items="seriesNameSuggestions"
-                  label="Series name"
+                  :label="t('Series name')"
                   density="compact"
                   hide-details
                   clearable
                   hide-no-data
                   no-filter
                   class="filter-wide"
-                  placeholder="In aller Freundschaft"
+                  :placeholder="t('In aller Freundschaft')"
                   @update:search="(value) => refreshSeriesSuggestions(value ?? '')"
                   @keyup.enter="onLoadSeries"
                 />
@@ -3030,13 +3009,12 @@ onBeforeUnmount(() => {
                   type="number"
                   min="1"
                   max="500"
-                  label="Rows per list"
+                  :label="t('Rows per list')"
                   density="compact"
                   hide-details
                 />
                 <v-btn color="primary" :loading="seriesLoading" :disabled="!seriesName.trim()" @click="onLoadSeries">
-                  Show episodes
-                </v-btn>
+                  {{ t("Show episodes") }}</v-btn>
               </div>
               <v-alert
                 v-if="seriesResult?.truncated"
@@ -3048,12 +3026,7 @@ onBeforeUnmount(() => {
                 {{ seriesResult.hint }}
               </v-alert>
               <p class="muted small-note">
-                The name is matched the way the planner matches it, ignoring case: the series is the
-                segment that carries the episode number, so a file called
-                "Serie - Ableger (120) - Folge" counts for the spin-off, not for "Serie". Ask for
-                "In aller Freundschaft", not for an episode title. The three lists come from the last
-                cycle's snapshot — a timer created after it shows up once the cycle ran.
-              </p>
+                {{ t("The name is matched the way the planner matches it, ignoring case: the series is the segment that carries the episode number, so a file called \"Serie - Ableger (120) - Folge\" counts for the spin-off, not for \"Serie\". Ask for \"In aller Freundschaft\", not for an episode title. The three lists come from the last cycle's snapshot — a timer created after it shows up once the cycle ran.") }}</p>
             </v-card>
 
             <v-alert
@@ -3063,10 +3036,7 @@ onBeforeUnmount(() => {
               density="compact"
               class="run-error"
             >
-              No playback target is configured, so no "▶" button appears next to a recording.
-              Add a `playback.targets` block in the Configuration tab — the first target decides
-              what a click hands to the operating system.
-            </v-alert>
+              {{ t("No playback target is configured, so no \"▶\" button appears next to a recording. Add a `playback.targets` block in the Configuration tab — the first target decides what a click hands to the operating system.") }}</v-alert>
             <v-alert v-if="seriesError" type="error" variant="tonal" density="compact" class="run-error">{{ seriesError }}</v-alert>
             <v-alert v-if="seriesResult?.reason" type="info" variant="tonal" density="compact" class="run-error">
               {{ seriesResult.reason }}
@@ -3078,7 +3048,7 @@ onBeforeUnmount(() => {
               density="compact"
               class="run-error"
             >
-              <div>Keine Serie „{{ seriesResult?.series }}“ gefunden. Gemeint ist vermutlich:</div>
+              <div>{{ t("No series “{name}” found. Did you mean:", { name: seriesResult?.series ?? "" }) }}</div>
               <div class="suggestion-row">
                 <v-chip
                   v-for="name in seriesResult?.suggestions || []"
@@ -3097,36 +3067,34 @@ onBeforeUnmount(() => {
               <v-card class="content-card table-card">
                 <div class="card-heading">
                   <div>
-                    <p class="eyebrow">IN THE LIBRARY</p>
-                    <h3>{{ seriesResult.series }} — {{ seriesResult.library_count || 0 }} episodes</h3>
+                    <p class="eyebrow">{{ t("IN THE LIBRARY") }}</p>
+                    <h3>{{ t("{series} — {count} episodes", { series: seriesResult.series, count: seriesResult.library_count || 0 }) }}</h3>
                     <p class="muted small-note">
-                      Nr. = the number from the file name. "—" means the file carries none; those rows
-                      sort last.
-                    </p>
+                      {{ t("Nr. = the number from the file name. \"—\" means the file carries none; those rows sort last.") }}</p>
                   </div>
                   <v-select
                     v-model="seriesSort"
                     :items="seriesSortOptions"
-                    label="Sort"
+                    :label="t('Sort')"
                     density="compact"
                     hide-details
                     class="play-target"
                   />
                   <PlaybackTarget v-if="playTargetNames.length" v-model="playTarget" :targets="playTargetNames" />
                 </div>
-                <div v-if="!(seriesResult.library || []).length" class="empty-state">No recording of this series in the index.</div>
+                <div v-if="!(seriesResult.library || []).length" class="empty-state">{{ t("No recording of this series in the index.") }}</div>
                 <div v-else class="table-scroll">
                   <table class="data-table">
                     <thead>
                       <tr>
-                        <th class="sortable" @click="toggleSeriesSort('number')">Nr.</th>
-                        <th class="sortable" @click="toggleSeriesSort('episode')">Episode</th>
-                        <th class="sortable" @click="toggleSeriesSort('copies')">Copies</th>
-                        <th>Year</th>
-                        <th>Recorded</th>
-                        <th>Resolution</th>
-                        <th>Length</th>
-                        <th>File</th>
+                        <th class="sortable" @click="toggleSeriesSort('number')">{{ t("Nr.") }}</th>
+                        <th class="sortable" @click="toggleSeriesSort('episode')">{{ t("Episode") }}</th>
+                        <th class="sortable" @click="toggleSeriesSort('copies')">{{ t("Copies") }}</th>
+                        <th>{{ t("Year") }}</th>
+                        <th>{{ t("Recorded") }}</th>
+                        <th>{{ t("Resolution") }}</th>
+                        <th>{{ t("Length") }}</th>
+                        <th>{{ t("File") }}</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -3144,8 +3112,7 @@ onBeforeUnmount(() => {
                             :title="row.path"
                             @click="play(row)"
                           >
-                            Play
-                          </v-btn>
+                            {{ t("Play") }}</v-btn>
                           <v-btn
                             size="x-small"
                             variant="outlined"
@@ -3154,8 +3121,7 @@ onBeforeUnmount(() => {
                             :title="`Description of ${row.path}`"
                             @click="openSidecars(row.path, 'description')"
                           >
-                            DESC
-                          </v-btn>
+                            {{ t("DESC") }}</v-btn>
                           <v-btn
                             size="x-small"
                             variant="outlined"
@@ -3163,8 +3129,7 @@ onBeforeUnmount(() => {
                             :title="`Text files beside ${row.path}`"
                             @click="openSidecars(row.path)"
                           >
-                            RECINFO
-                          </v-btn>
+                            {{ t("RECINFO") }}</v-btn>
                         </td>
                         <td>{{ row.copies }}</td>
                         <td>{{ row.year || "—" }}</td>
@@ -3181,26 +3146,26 @@ onBeforeUnmount(() => {
               <v-card class="content-card table-card">
                 <div class="card-heading">
                   <div>
-                    <p class="eyebrow">RECORDED BY A TIMER</p>
-                    <h3>Planned or running — {{ seriesResult.planned_count || 0 }}</h3>
+                    <p class="eyebrow">{{ t("RECORDED BY A TIMER") }}</p>
+                    <h3>{{ t("Planned or running — {count}", { count: seriesResult.planned_count || 0 }) }}</h3>
                   </div>
                   <v-select
                     v-model="seriesPlannedSort"
                     :items="seriesPlannedSortOptions"
-                    label="Sort"
+                    :label="t('Sort')"
                     density="compact"
                     hide-details
                     class="play-target"
                   />
                 </div>
-                <div v-if="!(seriesResult.planned || []).length" class="empty-state">No timer for this series.</div>
+                <div v-if="!(seriesResult.planned || []).length" class="empty-state">{{ t("No timer for this series.") }}</div>
                 <div v-else class="table-scroll">
                   <table class="data-table">
                     <thead>
                       <tr>
-                        <th class="sortable" @click="seriesPlannedSort = seriesPlannedSort === 'start' ? 'start-desc' : 'start'">Start</th>
-                        <th class="sortable" @click="seriesPlannedSort = 'channel'">Channel</th>
-                        <th>Title</th>
+                        <th class="sortable" @click="seriesPlannedSort = seriesPlannedSort === 'start' ? 'start-desc' : 'start'">{{ t("Start") }}</th>
+                        <th class="sortable" @click="seriesPlannedSort = 'channel'">{{ t("Channel") }}</th>
+                        <th>{{ t("Title") }}</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -3217,26 +3182,26 @@ onBeforeUnmount(() => {
               <v-card class="content-card table-card">
                 <div class="card-heading">
                   <div>
-                    <p class="eyebrow">IN THE GUIDE</p>
-                    <h3>Airing ahead — {{ seriesResult.airing_count || 0 }}</h3>
+                    <p class="eyebrow">{{ t("IN THE GUIDE") }}</p>
+                    <h3>{{ t("Airing ahead — {count}", { count: seriesResult.airing_count || 0 }) }}</h3>
                   </div>
                   <v-select
                     v-model="seriesAirSort"
                     :items="seriesAirSortOptions"
-                    label="Sort"
+                    :label="t('Sort')"
                     density="compact"
                     hide-details
                     class="play-target"
                   />
                 </div>
-                <div v-if="!(seriesResult.airing || []).length" class="empty-state">No upcoming airing in the snapshot.</div>
+                <div v-if="!(seriesResult.airing || []).length" class="empty-state">{{ t("No upcoming airing in the snapshot.") }}</div>
                 <div v-else class="table-scroll">
                   <table class="data-table">
                     <thead>
                       <tr>
-                        <th class="sortable" @click="seriesAirSort = seriesAirSort === 'start' ? 'start-desc' : 'start'">Start</th>
-                        <th class="sortable" @click="seriesAirSort = 'channel'">Channel</th>
-                        <th>Title</th><th>Rule decision</th><th>Timer plan</th>
+                        <th class="sortable" @click="seriesAirSort = seriesAirSort === 'start' ? 'start-desc' : 'start'">{{ t("Start") }}</th>
+                        <th class="sortable" @click="seriesAirSort = 'channel'">{{ t("Channel") }}</th>
+                        <th>{{ t("Title") }}</th><th>{{ t("Rule decision") }}</th><th>{{ t("Timer plan") }}</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -3262,10 +3227,10 @@ onBeforeUnmount(() => {
 
           <v-window-item value="chat">
             <section class="section-heading">
-              <div><p class="eyebrow">FRAGEN AN DEN DIENST</p><h2>Chat</h2><p class="muted">Fragen zu geplanten Aufnahmen, zur Bibliothek und zum Dienst selbst. Jede Antwort stützt sich auf eine der vorbereiteten Abfragen; welche benutzt wurde, steht darunter. Jeder Verlauf wird archiviert.</p></div>
+              <div><p class="eyebrow">{{ t("QUESTIONS FOR THE SERVICE") }}</p><h2>{{ t("Chat") }}</h2><p class="muted">{{ t("Questions about scheduled recordings, the library and the service itself. Every answer rests on one of the prepared queries; which one was used is noted below it. Every conversation is archived.") }}</p></div>
               <div class="heading-actions">
-                <v-btn variant="outlined" prepend-icon="mdi-plus" @click="newChat" :disabled="!chatMessages.length">New chat</v-btn>
-                <v-btn variant="outlined" prepend-icon="mdi-history" @click="openChatPicker">Continue chat</v-btn>
+                <v-btn variant="outlined" prepend-icon="mdi-plus" @click="newChat" :disabled="!chatMessages.length">{{ t("New chat") }}</v-btn>
+                <v-btn variant="outlined" prepend-icon="mdi-history" @click="openChatPicker">{{ t("Continue chat") }}</v-btn>
                 <v-btn
                   variant="outlined"
                   color="error"
@@ -3273,17 +3238,16 @@ onBeforeUnmount(() => {
                   :disabled="!chatMessages.length"
                   @click="chatDeleteConfirm = true"
                 >
-                  Delete chat
-                </v-btn>
+                  {{ t("Delete chat") }}</v-btn>
               </div>
             </section>
 
             <v-dialog v-model="chatPicker" max-width="640">
               <v-card>
-                <v-card-title>Archived conversations</v-card-title>
+                <v-card-title>{{ t("Archived conversations") }}</v-card-title>
                 <v-card-text>
-                  <div v-if="chatPickerLoading && !chatArchive.length" class="empty-state">Loading…</div>
-                  <div v-else-if="!chatArchive.length" class="empty-state">No conversation archived yet.</div>
+                  <div v-if="chatPickerLoading && !chatArchive.length" class="empty-state">{{ t("Loading…") }}</div>
+                  <div v-else-if="!chatArchive.length" class="empty-state">{{ t("No conversation archived yet.") }}</div>
                   <v-list v-else density="compact" class="chat-archive">
                     <v-list-item
                       v-for="entry in chatArchive"
@@ -3301,21 +3265,20 @@ onBeforeUnmount(() => {
                 </v-card-text>
                 <v-card-actions>
                   <v-spacer />
-                  <v-btn variant="text" @click="chatPicker = false">Close</v-btn>
+                  <v-btn variant="text" @click="chatPicker = false">{{ t("Close") }}</v-btn>
                 </v-card-actions>
               </v-card>
             </v-dialog>
 
             <v-dialog v-model="chatDeleteConfirm" max-width="480">
               <v-card>
-                <v-card-title>Delete this conversation?</v-card-title>
+                <v-card-title>{{ t("Delete this conversation?") }}</v-card-title>
                 <v-card-text>
-                  The archived thread is removed from the service. Other conversations stay.
-                </v-card-text>
+                  {{ t("The archived thread is removed from the service. Other conversations stay.") }}</v-card-text>
                 <v-card-actions>
                   <v-spacer />
-                  <v-btn variant="text" @click="chatDeleteConfirm = false">Cancel</v-btn>
-                  <v-btn color="error" variant="flat" @click="deleteCurrentChat">Delete</v-btn>
+                  <v-btn variant="text" @click="chatDeleteConfirm = false">{{ t("Cancel") }}</v-btn>
+                  <v-btn color="error" variant="flat" @click="deleteCurrentChat">{{ t("Delete") }}</v-btn>
                 </v-card-actions>
               </v-card>
             </v-dialog>
@@ -3325,9 +3288,7 @@ onBeforeUnmount(() => {
                 <PlaybackTarget v-model="playTarget" :targets="playTargetNames" />
               </div>
               <div v-if="!chatMessages.length" class="empty-state">
-                Beispiele: „Welche Krimis werden nächste Woche aufgenommen?“
-                · „Haben wir Stralsund - Tote Träume?“ · „Wann wurde zuletzt geplant?“
-              </div>
+                {{ t("Examples: “Which crime dramas get recorded next week?” · “Do we have Stralsund - Tote Träume?” · “When was the last plan?”") }}</div>
               <div v-else class="chat-log">
                 <div v-for="(message, index) in chatMessages" :key="index" class="chat-entry">
                   <div :class="['chat-bubble', message.role === 'user' ? 'chat-user' : 'chat-assistant']">
@@ -3358,13 +3319,12 @@ onBeforeUnmount(() => {
                         color="primary"
                         @click="play(recording)"
                       >
-                        Play
-                      </v-btn>
+                        {{ t("Play") }}</v-btn>
                     </div>
                   </div>
                   <div v-if="message.served_by?.model || message.took_seconds" class="chat-served-by">
                     <span v-if="message.served_by?.model">
-                      {{ message.served_by.model }} auf {{ message.served_by.base_url }}
+                      {{ t("{model} on {url}", { model: message.served_by.model ?? "", url: message.served_by.base_url ?? "" }) }}
                     </span>
                     <span v-if="message.took_seconds">
                       {{ message.served_by?.model ? " · " : "" }}{{ formatSeconds(message.took_seconds) }}
@@ -3372,7 +3332,7 @@ onBeforeUnmount(() => {
                   </div>
                 </div>
                 <div v-if="chatToolCalls.length" class="chat-tools">
-                  <span class="muted small-note">Grundlage:</span>
+                  <span class="muted small-note">{{ t("Basis:") }}</span>
                   <v-chip
                     v-for="call in chatToolCalls"
                     :key="call.name + JSON.stringify(call.arguments)"
@@ -3396,7 +3356,7 @@ onBeforeUnmount(() => {
                   >
                     <v-expansion-panel-text>
                       <div v-if="playLinks(call).length" class="chat-tools">
-                        <span class="muted small-note">Play:</span>
+                        <span class="muted small-note">{{ t("Play:") }}</span>
                         <v-chip
                           v-for="link in playLinks(call)"
                           :key="link.url"
@@ -3419,22 +3379,21 @@ onBeforeUnmount(() => {
 
               <v-card v-if="chatOffer" variant="tonal" class="chat-offer">
                 <v-card-text>
-                  <strong>Datenlage ist nicht aktuell.</strong>
+                  <strong>{{ t("Data is out of date.") }}</strong>
                   <span v-if="chatOffer.freshness?.reasons?.length"> {{ chatOffer.freshness.reasons.join("; ") }}.</span>
-                  Ein Abgleich dauert {{ chatOffer.estimate?.label || "unbekannt" }}.
+                  {{ t("A reconciliation takes {duration}.", { duration: chatOffer.estimate?.label || t("unknown") }) }}
                 </v-card-text>
                 <v-card-actions>
                   <v-btn color="primary" :loading="chatReconciling" @click="startChatReconcile">
-                    Jetzt abgleichen
-                  </v-btn>
-                  <v-btn variant="text" @click="chatOffer = null">Nicht jetzt</v-btn>
+                    {{ t("Reconcile now") }}</v-btn>
+                  <v-btn variant="text" @click="chatOffer = null">{{ t("Not now") }}</v-btn>
                 </v-card-actions>
               </v-card>
 
               <div class="chat-input">
                 <v-textarea
                   v-model="chatInput"
-                  label="Frage"
+                  :label="t('Question')"
                   rows="2"
                   auto-grow
                   density="compact"
@@ -3442,22 +3401,21 @@ onBeforeUnmount(() => {
                   @keydown.enter.exact.prevent="sendChatMessage"
                 />
                 <v-btn color="primary" :loading="chatSending" :disabled="!chatInput.trim()" @click="sendChatMessage">
-                  Senden
-                </v-btn>
+                  {{ t("Send") }}</v-btn>
               </div>
             </v-card>
           </v-window-item>
 
           <v-window-item value="history">
             <section class="section-heading">
-              <div><p class="eyebrow">RECONCILIATION RUNS</p><h2>Run history</h2><p class="muted">One row per cycle. Open a run to see its phase timings, its conflicts and the timer operations it performed.</p></div>
-              <v-chip variant="tonal">{{ runs.length }} run{{ runs.length === 1 ? "" : "s" }}</v-chip>
+              <div><p class="eyebrow">{{ t("RECONCILIATION RUNS") }}</p><h2>{{ t("Run history") }}</h2><p class="muted">{{ t("One row per cycle. Open a run to see its phase timings, its conflicts and the timer operations it performed.") }}</p></div>
+              <v-chip variant="tonal">{{ t("{count} runs", { count: runs.length }) }}</v-chip>
             </section>
             <v-card class="content-card table-card">
-              <div v-if="!runs.length" class="empty-state">No cycle has been recorded yet.</div>
+              <div v-if="!runs.length" class="empty-state">{{ t("No cycle has been recorded yet.") }}</div>
               <div v-else class="table-scroll">
                 <table class="data-table">
-                  <thead><tr><th>Started</th><th>Duration</th><th>Status</th><th>Trigger</th><th>Added</th><th>Edited</th><th>Deleted</th><th>Skipped</th><th>Managed</th><th>Events</th><th>Library</th></tr></thead>
+                  <thead><tr><th>{{ t("Started") }}</th><th>{{ t("Duration") }}</th><th>{{ t("Status") }}</th><th>{{ t("Trigger") }}</th><th>{{ t("Added") }}</th><th>{{ t("Edited") }}</th><th>{{ t("Deleted") }}</th><th>{{ t("Skipped") }}</th><th>{{ t("Managed") }}</th><th>{{ t("Events") }}</th><th>{{ t("Library") }}</th></tr></thead>
                   <tbody>
                     <tr v-for="run in runs" :key="run.run_id" class="clickable-row" @click="openRun(run.run_id)">
                       <td>{{ formatDate(run.started_at) }}</td>
@@ -3478,14 +3436,14 @@ onBeforeUnmount(() => {
             </v-card>
 
             <section class="section-heading">
-              <div><p class="eyebrow">PERSISTENT MUTATION JOURNAL</p><h2>Timer operations</h2><p class="muted">The newest entries of the durable journal across all runs. Sensitive payloads are not exposed.</p></div>
-              <v-chip variant="tonal">{{ history.length }} entr{{ history.length === 1 ? "y" : "ies" }}</v-chip>
+              <div><p class="eyebrow">{{ t("PERSISTENT MUTATION JOURNAL") }}</p><h2>{{ t("Timer operations") }}</h2><p class="muted">{{ t("The newest entries of the durable journal across all runs. Sensitive payloads are not exposed.") }}</p></div>
+              <v-chip variant="tonal">{{ t("{count} entries", { count: history.length }) }}</v-chip>
             </section>
             <v-card class="content-card table-card">
-              <div v-if="!history.length" class="empty-state">No timer mutations have been recorded yet.</div>
+              <div v-if="!history.length" class="empty-state">{{ t("No timer mutations have been recorded yet.") }}</div>
               <div v-else class="table-scroll">
                 <table class="data-table">
-                  <thead><tr><th>Updated</th><th>Action</th><th>Outcome</th><th>Movie</th><th>Operation / event</th></tr></thead>
+                  <thead><tr><th>{{ t("Updated") }}</th><th>{{ t("Action") }}</th><th>{{ t("Outcome") }}</th><th>{{ t("Movie") }}</th><th>{{ t("Operation / event") }}</th></tr></thead>
                   <tbody>
                     <tr v-for="entry in history" :key="entry.operation_id">
                       <td>{{ formatDate(entry.updated_at) }}</td>
@@ -3521,14 +3479,12 @@ onBeforeUnmount(() => {
                 </v-card-title>
                 <v-card-text>
                   <div v-if="!sidecarKinds.length && !sidecarLoading" class="empty-state">
-                    No text file beside this recording.
-                  </div>
+                    {{ t("No text file beside this recording.") }}</div>
                   <div
                     v-else-if="sidecarKinds.length && !sidecarKind && !sidecarLoading"
                     class="empty-state"
                   >
-                    This recording carries no description and no text file.
-                  </div>
+                    {{ t("This recording carries no description and no text file.") }}</div>
                   <template v-else>
                     <v-btn-toggle v-model="sidecarKind" mandatory density="compact" class="sidecar-kinds">
                       <v-btn
@@ -3552,28 +3508,28 @@ onBeforeUnmount(() => {
 
 
         <footer class="page-footer">
-          <span>Last refresh: {{ formatDate(lastUpdated.status) }}</span>
-          <span>Automatic timer policy · Europe/Berlin configurable · media mounted read-only</span>
+          <span>{{ t("Last refresh: {when}", { when: formatDate(lastUpdated.status) }) }}</span>
+          <span>{{ t("Automatic timer policy · Europe/Berlin configurable · media mounted read-only") }}</span>
         </footer>
       </div>
 
       <v-dialog v-model="saveConfirmation" max-width="520">
         <v-card class="confirm-card">
-          <v-card-title>Apply automatic scheduling configuration?</v-card-title>
-          <v-card-text>Saving validates and persists this policy. No run starts; the next scheduled cycle applies it. Only timers confirmed as app-managed can be edited or removed.</v-card-text>
+          <v-card-title>{{ t("Apply automatic scheduling configuration?") }}</v-card-title>
+          <v-card-text>{{ t("Saving validates and persists this policy. No run starts; the next scheduled cycle applies it. Only timers confirmed as app-managed can be edited or removed.") }}</v-card-text>
           <v-card-actions>
             <v-spacer />
-            <v-btn variant="text" @click="saveConfirmation = false">Cancel</v-btn>
-            <v-btn color="primary" :loading="saving" @click="applyConfig">Save and apply</v-btn>
+            <v-btn variant="text" @click="saveConfirmation = false">{{ t("Cancel") }}</v-btn>
+            <v-btn color="primary" :loading="saving" @click="applyConfig">{{ t("Save and apply") }}</v-btn>
           </v-card-actions>
         </v-card>
       </v-dialog>
 
       <v-dialog v-model="runDialog" max-width="900">
         <v-card class="confirm-card">
-          <v-card-title>Cycle {{ runDetail?.run_id.slice(0, 8) ?? "" }}</v-card-title>
+          <v-card-title>{{ t("Cycle {id}", { id: runDetail?.run_id.slice(0, 8) ?? "" }) }}</v-card-title>
           <v-card-text>
-            <div v-if="runLoading" class="empty-state">Loading…</div>
+            <div v-if="runLoading" class="empty-state">{{ t("Loading…") }}</div>
             <div v-else-if="runDetail">
               <p class="muted small-note">
                 {{ formatDate(runDetail.started_at) }} · {{ runDetail.trigger }} ·
@@ -3581,42 +3537,42 @@ onBeforeUnmount(() => {
               </p>
               <table class="data-table">
                 <tbody>
-                  <tr><th>Duration</th><td>{{ runDuration(runDetail) }}</td><th>Events</th><td>{{ runDetail.epg_events ?? "—" }}</td></tr>
-                  <tr><th>Added</th><td>{{ runDetail.added }}</td><th>Edited</th><td>{{ runDetail.edited }}</td></tr>
-                  <tr><th>Deleted</th><td>{{ runDetail.deleted }}</td><th>Skipped</th><td>{{ runDetail.skipped }}</td></tr>
-                  <tr><th>Managed timers</th><td>{{ runDetail.managed_timers ?? "—" }}</td><th>Library</th><td>{{ runDetail.library_movies ?? "—" }}</td></tr>
-                  <tr><th>Conflicts</th><td>{{ runDetail.conflicts.length }}</td><th></th><td></td></tr>
+                  <tr><th>{{ t("Duration") }}</th><td>{{ runDuration(runDetail) }}</td><th>{{ t("Events") }}</th><td>{{ runDetail.epg_events ?? "—" }}</td></tr>
+                  <tr><th>{{ t("Added") }}</th><td>{{ runDetail.added }}</td><th>{{ t("Edited") }}</th><td>{{ runDetail.edited }}</td></tr>
+                  <tr><th>{{ t("Deleted") }}</th><td>{{ runDetail.deleted }}</td><th>{{ t("Skipped") }}</th><td>{{ runDetail.skipped }}</td></tr>
+                  <tr><th>{{ t("Managed timers") }}</th><td>{{ runDetail.managed_timers ?? "—" }}</td><th>{{ t("Library") }}</th><td>{{ runDetail.library_movies ?? "—" }}</td></tr>
+                  <tr><th>{{ t("Conflicts") }}</th><td>{{ runDetail.conflicts.length }}</td><th></th><td></td></tr>
                 </tbody>
               </table>
 
-              <p class="eyebrow" style="margin-top: 16px">PHASES</p>
+              <p class="eyebrow" style="margin-top: 16px">{{ t("PHASES") }}</p>
               <div class="table-scroll">
                 <table class="data-table">
-                  <thead><tr><th>Phase</th><th>Seconds</th></tr></thead>
+                  <thead><tr><th>{{ t("Phase") }}</th><th>{{ t("Seconds") }}</th></tr></thead>
                   <tbody>
                     <tr v-for="(seconds, phase) in runDetail.sections" :key="phase">
                       <td>{{ phase }}</td><td>{{ seconds.toFixed(2) }}</td>
                     </tr>
-                    <tr v-if="!Object.keys(runDetail.sections).length"><td colspan="2">No timings recorded.</td></tr>
+                    <tr v-if="!Object.keys(runDetail.sections).length"><td colspan="2">{{ t("No timings recorded.") }}</td></tr>
                   </tbody>
                 </table>
               </div>
 
               <div v-if="runDetail.error">
-                <p class="eyebrow" style="margin-top: 16px">ERROR</p>
+                <p class="eyebrow" style="margin-top: 16px">{{ t("ERROR") }}</p>
                 <p class="error-text">{{ runDetail.error }}</p>
                 <pre v-if="runDetail.error_detail" class="run-trace">{{ runDetail.error_detail }}</pre>
               </div>
 
               <div v-if="runDetail.conflicts.length">
-                <p class="eyebrow" style="margin-top: 16px">CONFLICTS</p>
+                <p class="eyebrow" style="margin-top: 16px">{{ t("CONFLICTS") }}</p>
                 <ul class="run-conflicts"><li v-for="conflict in runDetail.conflicts" :key="conflict">{{ conflict }}</li></ul>
               </div>
 
-              <p class="eyebrow" style="margin-top: 16px">OPERATIONS ({{ runDetail.operations.length }})</p>
+              <p class="eyebrow" style="margin-top: 16px">{{ t("OPERATIONS ({count})", { count: runDetail.operations.length }) }}</p>
               <div class="table-scroll">
                 <table class="data-table">
-                  <thead><tr><th>Action</th><th>Outcome</th><th>Movie</th><th>Event</th></tr></thead>
+                  <thead><tr><th>{{ t("Action") }}</th><th>{{ t("Outcome") }}</th><th>{{ t("Movie") }}</th><th>{{ t("Event") }}</th></tr></thead>
                   <tbody>
                     <tr v-for="operation in runDetail.operations" :key="operation.operation_id">
                       <td><v-chip size="small" variant="tonal">{{ operation.action }}</v-chip></td>
@@ -3624,7 +3580,7 @@ onBeforeUnmount(() => {
                       <td>{{ operation.movie_key }}</td>
                       <td>{{ operation.event_key }}</td>
                     </tr>
-                    <tr v-if="!runDetail.operations.length"><td colspan="4">This cycle changed no timer.</td></tr>
+                    <tr v-if="!runDetail.operations.length"><td colspan="4">{{ t("This cycle changed no timer.") }}</td></tr>
                   </tbody>
                 </table>
               </div>
@@ -3632,19 +3588,17 @@ onBeforeUnmount(() => {
           </v-card-text>
           <v-card-actions>
             <v-spacer />
-            <v-btn variant="text" @click="runDialog = false">Close</v-btn>
+            <v-btn variant="text" @click="runDialog = false">{{ t("Close") }}</v-btn>
           </v-card-actions>
         </v-card>
       </v-dialog>
 
       <v-dialog v-model="valueDialog" max-width="720">
         <v-card class="confirm-card">
-          <v-card-title>Values of “{{ valueDialogRule?.id }}”</v-card-title>
+          <v-card-title>{{ t("Values of “{rule}”", { rule: valueDialogRule?.id ?? "" }) }}</v-card-title>
           <v-card-text>
             <p class="muted small-note">
-              Each entry is one alternative of the pattern. Existing entries are kept verbatim;
-              a new one is escaped, so a literal never becomes a pattern by accident.
-            </p>
+              {{ t("Each entry is one alternative of the pattern. Existing entries are kept verbatim; a new one is escaped, so a literal never becomes a pattern by accident.") }}</p>
             <div class="value-list">
               <v-chip
                 v-for="(alternative, index) in valueDraft"
@@ -3656,24 +3610,22 @@ onBeforeUnmount(() => {
               >{{ alternative }}</v-chip>
             </div>
             <div class="filter-grid value-add">
-              <v-text-field v-model="newValue" label="Add value" density="compact" hide-details @keyup.enter="addValue" />
-              <v-switch v-model="newValueWordStart" label="Word start (\b)" density="compact" hide-details inset />
-              <v-switch v-model="newValueSuffix" label="Allow suffix (\w*)" density="compact" hide-details inset />
-              <v-btn variant="tonal" :disabled="!newValue.trim()" @click="addValue">Add</v-btn>
+              <v-text-field v-model="newValue" :label="t('Add value')" density="compact" hide-details @keyup.enter="addValue" />
+              <v-switch v-model="newValueWordStart" :label="t('Word start (\\b)')" density="compact" hide-details inset />
+              <v-switch v-model="newValueSuffix" :label="t('Allow suffix (\\w*)')" density="compact" hide-details inset />
+              <v-btn variant="tonal" :disabled="!newValue.trim()" @click="addValue">{{ t("Add") }}</v-btn>
             </div>
             <v-divider class="my-4" />
-            <p class="eyebrow">ASSISTED DRAFT</p>
+            <p class="eyebrow">{{ t("ASSISTED DRAFT") }}</p>
             <p class="muted small-note">
-              Describe what the pattern should match and give one or two examples. A local model
-              drafts the pattern; the service compiles it and checks every example before you apply it.
-            </p>
-            <v-text-field v-model="assistDescription" label="What should match?" density="compact" hide-details class="mb-2" />
+              {{ t("Describe what the pattern should match and give one or two examples. A local model drafts the pattern; the service compiles it and checks every example before you apply it.") }}</p>
+            <v-text-field v-model="assistDescription" :label="t('What should match?')" density="compact" hide-details class="mb-2" />
             <div v-for="(example, index) in assistExamples" :key="index" class="filter-grid mb-2">
-              <v-text-field v-model="example.text" label="Example title" density="compact" hide-details />
-              <v-switch v-model="example.match" label="must match" density="compact" hide-details inset />
+              <v-text-field v-model="example.text" :label="t('Example title')" density="compact" hide-details />
+              <v-switch v-model="example.match" :label="t('must match')" density="compact" hide-details inset />
             </div>
-            <v-btn variant="text" size="small" prepend-icon="mdi-plus" @click="assistExamples.push({ text: '', match: true })">Add example</v-btn>
-            <v-btn color="primary" variant="tonal" size="small" :loading="assistLoading" :disabled="!assistDescription.trim()" @click="onSuggestRegex">Suggest pattern</v-btn>
+            <v-btn variant="text" size="small" prepend-icon="mdi-plus" @click="assistExamples.push({ text: '', match: true })">{{ t("Add example") }}</v-btn>
+            <v-btn color="primary" variant="tonal" size="small" :loading="assistLoading" :disabled="!assistDescription.trim()" @click="onSuggestRegex">{{ t("Suggest pattern") }}</v-btn>
             <v-alert v-if="assistError" type="error" variant="tonal" density="compact" class="mt-2">{{ assistError }}</v-alert>
             <template v-if="assistResult">
               <v-alert :type="assistResult.valid ? 'success' : 'error'" variant="tonal" density="compact" class="mt-2">
@@ -3681,7 +3633,7 @@ onBeforeUnmount(() => {
                 <div v-if="assistResult.error" class="muted small-note">{{ assistResult.error }}</div>
               </v-alert>
               <div v-for="(check, index) in assistResult.examples" :key="index" class="muted small-note">
-                {{ check.ok ? "ok  " : "fail" }} · {{ check.text }} · expected {{ check.expected ? "match" : "no match" }}, got {{ check.actual ? "match" : "no match" }}
+                {{ t(check.ok ? "ok" : "fail") }} · {{ check.text }} · {{ t("expected {wanted}, got {actual}", { wanted: t(check.expected ? "match" : "no match"), actual: t(check.actual ? "match" : "no match") }) }}
               </div>
               <v-btn
                 class="mt-2"
@@ -3691,63 +3643,54 @@ onBeforeUnmount(() => {
                 @click="applySuggestedPattern"
               >
                 {{ assistResult.examples.some((check) => !check.ok)
-                  ? `Use these values anyway (${assistResult.examples.filter((check) => !check.ok).length} example(s) fail)`
-                  : "Use these values" }}
+                  ? t("Use these values anyway ({count} example(s) fail)", { count: assistResult.examples.filter((check) => !check.ok).length })
+                  : t("Use these values") }}
               </v-btn>
             </template>
           </v-card-text>
           <v-card-actions>
-            <v-btn variant="text" @click="valueDialog = false">Cancel</v-btn>
+            <v-btn variant="text" @click="valueDialog = false">{{ t("Cancel") }}</v-btn>
             <v-spacer />
-            <v-btn color="primary" @click="applyValues">Apply values</v-btn>
+            <v-btn color="primary" @click="applyValues">{{ t("Apply values") }}</v-btn>
           </v-card-actions>
         </v-card>
       </v-dialog>
 
       <v-dialog v-model="deleteExternalDialog" max-width="540">
         <v-card class="confirm-card">
-          <v-card-title>Delete all {{ openExternalAll.length }} external timers?</v-card-title>
+          <v-card-title>{{ t("Delete all {count} external timers?", { count: openExternalAll.length }) }}</v-card-title>
           <v-card-text>
-            These timers were not created by this service. They come from saved searches or from
-            another client, and DVBMS cannot recreate them. The next reconciliation schedules the
-            airings your rules want as managed timers again.
-          </v-card-text>
+            {{ t("These timers were not created by this service. They come from saved searches or from another client, and DVBMS cannot recreate them. The next reconciliation schedules the airings your rules want as managed timers again.") }}</v-card-text>
           <v-card-actions>
             <v-spacer />
-            <v-btn variant="text" @click="deleteExternalDialog = false">Cancel</v-btn>
-            <v-btn color="error" :loading="deletingExternal" @click="onDeleteAllExternal">Delete timers</v-btn>
+            <v-btn variant="text" @click="deleteExternalDialog = false">{{ t("Cancel") }}</v-btn>
+            <v-btn color="error" :loading="deletingExternal" @click="onDeleteAllExternal">{{ t("Delete timers") }}</v-btn>
           </v-card-actions>
         </v-card>
       </v-dialog>
 
       <v-dialog v-model="deleteRedundantDialog" max-width="520">
         <v-card class="confirm-card">
-          <v-card-title>Delete {{ redundantExternal?.count }} external timer(s)?</v-card-title>
+          <v-card-title>{{ t("Delete {count} external timer(s)?", { count: redundantExternal?.count ?? "" }) }}</v-card-title>
           <v-card-text>
-            These timers were not created by this service — they come from saved searches in DVBMS.
-            They are listed because a managed timer already records the same broadcast, or because
-            the library holds that recording in a quality that passes the policy. Deleting them is
-            not reversible here; DVBMS cannot recreate them.
-          </v-card-text>
+            {{ t("These timers were not created by this service — they come from saved searches in DVBMS. They are listed because a managed timer already records the same broadcast, or because the library holds that recording in a quality that passes the policy. Deleting them is not reversible here; DVBMS cannot recreate them.") }}</v-card-text>
           <v-card-actions>
             <v-spacer />
-            <v-btn variant="text" @click="deleteRedundantDialog = false">Cancel</v-btn>
-            <v-btn color="error" :loading="deletingRedundant" @click="onDeleteRedundant">Delete timers</v-btn>
+            <v-btn variant="text" @click="deleteRedundantDialog = false">{{ t("Cancel") }}</v-btn>
+            <v-btn color="error" :loading="deletingRedundant" @click="onDeleteRedundant">{{ t("Delete timers") }}</v-btn>
           </v-card-actions>
         </v-card>
       </v-dialog>
 
       <v-dialog v-model="deleteRuleDialog" max-width="460">
         <v-card class="confirm-card">
-          <v-card-title>Delete rule “{{ pendingRuleDelete?.id }}”?</v-card-title>
+          <v-card-title>{{ t("Delete rule “{rule}”?", { rule: pendingRuleDelete?.id ?? "" }) }}</v-card-title>
           <v-card-text>
-            The rule is removed from the editor only. The configuration keeps it until you press
-            “Save and apply”, so cancel is enough to keep it.
-          </v-card-text>
+            {{ t("The rule is removed from the editor only. The configuration keeps it until you press “Save and apply”, so cancel is enough to keep it.") }}</v-card-text>
           <v-card-actions>
             <v-spacer />
-            <v-btn variant="text" @click="deleteRuleDialog = false; pendingRuleDelete = null">Cancel</v-btn>
-            <v-btn color="error" @click="confirmRemoveRule">Delete rule</v-btn>
+            <v-btn variant="text" @click="deleteRuleDialog = false; pendingRuleDelete = null">{{ t("Cancel") }}</v-btn>
+            <v-btn color="error" @click="confirmRemoveRule">{{ t("Delete rule") }}</v-btn>
           </v-card-actions>
         </v-card>
       </v-dialog>
@@ -3755,23 +3698,25 @@ onBeforeUnmount(() => {
       <v-dialog v-model="leaveDialog" max-width="520" persistent>
         <v-card class="confirm-card">
           <v-card-title>
-            {{ leaveTarget === "edit" ? "Stop editing and discard your changes?" : "Save your changes before leaving?" }}
+            {{ t(leaveTarget === "edit" ? "Stop editing and discard your changes?" : "Save your changes before leaving?") }}
           </v-card-title>
           <v-card-text>
             {{
-              leaveTarget === "edit"
-                ? "Turning the editor off reloads the file from disk and drops what you typed."
-                : "The configuration has unsaved changes. Saving applies them to the file and keeps them; discarding reloads the file and drops what you typed."
+              t(
+                leaveTarget === "edit"
+                  ? "Turning the editor off reloads the file from disk and drops what you typed."
+                  : "The configuration has unsaved changes. Saving applies them to the file and keeps them; discarding reloads the file and drops what you typed.",
+              )
             }}
           </v-card-text>
           <v-card-actions>
-            <v-btn variant="text" @click="leaveDialog = false; pendingTab = null">Stay here</v-btn>
+            <v-btn variant="text" @click="leaveDialog = false; pendingTab = null">{{ t("Stay here") }}</v-btn>
             <v-spacer />
             <v-btn variant="text" color="error" @click="onLeaveDiscarding">
-              {{ leaveTarget === "edit" ? "Discard and stop editing" : "Discard and leave" }}
+              {{ t(leaveTarget === "edit" ? "Discard and stop editing" : "Discard and leave") }}
             </v-btn>
             <v-btn color="primary" :loading="saving" @click="onLeaveSaving">
-              {{ leaveTarget === "edit" ? "Save and stop editing" : "Save and leave" }}
+              {{ t(leaveTarget === "edit" ? "Save and stop editing" : "Save and leave") }}
             </v-btn>
           </v-card-actions>
         </v-card>

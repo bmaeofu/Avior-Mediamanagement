@@ -1,10 +1,17 @@
 import { createApp } from "vue";
 import { createVuetify } from "vuetify";
+import { de, en } from "vuetify/locale";
+import { locale as uiLocale } from "./i18n";
 import "@mdi/font/css/materialdesignicons.css";
 import "vuetify/styles";
 import App from "./App.vue";
 
 const vuetify = createVuetify({
+  locale: {
+    locale: uiLocale.value,
+    fallback: "en",
+    messages: { de, en },
+  },
   theme: {
     defaultTheme: "timerLight",
     themes: {
