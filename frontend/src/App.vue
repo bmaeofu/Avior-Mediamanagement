@@ -981,7 +981,7 @@ const sidecarText = ref("");
 const sidecarLoading = ref(false);
 const sidecarError = ref("");
 
-async function openSidecars(path: string): Promise<void> {
+async function openSidecars(path: string, preferred?: string): Promise<void> {
   sidecarOpen.value = true;
   sidecarPath.value = path;
   sidecarKinds.value = [];
@@ -991,7 +991,9 @@ async function openSidecars(path: string): Promise<void> {
   try {
     const result = await getLibrarySidecars(path);
     sidecarKinds.value = result.kinds;
-    if (result.kinds.length) await showSidecar(result.kinds[0]);
+    // DESC opens at the plot; RECINFO at the first file beside the recording.
+    const start = preferred && result.kinds.includes(preferred) ? preferred : result.kinds[0];
+    if (start) await showSidecar(start);
   } catch (error) {
     sidecarError.value = errorMessage(error);
   } finally {
@@ -2566,10 +2568,18 @@ onBeforeUnmount(() => {
                         <v-btn
                           size="x-small"
                           variant="text"
+                          :title="`Description of ${row.name}`"
+                          @click="openSidecars(row.path, 'description')"
+                        >
+                          DESC
+                        </v-btn>
+                        <v-btn
+                          size="x-small"
+                          variant="text"
                           :title="`Text files beside ${row.name}`"
                           @click="openSidecars(row.path)"
                         >
-                          Text
+                          RECINFO
                         </v-btn>
                       </td>
                     </tr>
@@ -3119,10 +3129,18 @@ onBeforeUnmount(() => {
                           <v-btn
                             size="x-small"
                             variant="text"
+                            :title="`Description of ${row.path}`"
+                            @click="openSidecars(row.path, 'description')"
+                          >
+                            DESC
+                          </v-btn>
+                          <v-btn
+                            size="x-small"
+                            variant="text"
                             :title="`Text files beside ${row.path}`"
                             @click="openSidecars(row.path)"
                           >
-                            Text
+                            RECINFO
                           </v-btn>
                         </td>
                         <td>{{ row.copies }}</td>
@@ -3468,6 +3486,12 @@ onBeforeUnmount(() => {
                 <v-card-text>
                   <div v-if="!sidecarKinds.length && !sidecarLoading" class="empty-state">
                     No text file beside this recording.
+                  </div>
+                  <div
+                    v-else-if="sidecarKinds.length && !sidecarKind && !sidecarLoading"
+                    class="empty-state"
+                  >
+                    This recording carries no description and no text file.
                   </div>
                   <template v-else>
                     <v-btn-toggle v-model="sidecarKind" mandatory density="compact" class="sidecar-kinds">
