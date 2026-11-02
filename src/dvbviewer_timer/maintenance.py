@@ -491,6 +491,18 @@ class ShortRecording:
     def too_short(self) -> bool:
         return self.shortfall_seconds > self.tolerance_minutes * 60
 
+    @property
+    def video_path(self) -> Path | None:
+        """The recording itself, without the sidecars that share its stem."""
+        return next(
+            (
+                entry
+                for entry in self.files
+                if entry.name.endswith(".ts") and not entry.name.endswith(".INFO.log")
+            ),
+            None,
+        )
+
 
 @dataclass(frozen=True)
 class ShortMatch:

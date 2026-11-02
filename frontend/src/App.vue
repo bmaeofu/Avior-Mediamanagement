@@ -2799,6 +2799,7 @@ onBeforeUnmount(() => {
                           <th>{{ t("Recorded") }}</th>
                           <th>{{ t("Missing") }}</th>
                           <th>{{ t("Tolerance") }}</th>
+                          <th></th>
                         </tr>
                       </thead>
                       <tbody>
@@ -2817,6 +2818,30 @@ onBeforeUnmount(() => {
                           <td>{{ formatDuration(entry.recorded_seconds) }}</td>
                           <td><strong class="text-error">{{ formatDuration(entry.shortfall_seconds) }}</strong></td>
                           <td>{{ formatDuration(entry.tolerance_minutes * 60) }}</td>
+                          <td>
+                            <v-btn
+                              v-if="playUrl(entry)"
+                              size="x-small"
+                              variant="tonal"
+                              color="primary"
+                              prepend-icon="mdi-play"
+                              class="play-chip"
+                              :title="entry.path"
+                              @click="play(entry)"
+                            >
+                              {{ t("Play") }}</v-btn>
+                            <v-btn
+                              v-if="entry.path"
+                              size="x-small"
+                              variant="outlined"
+                              color="primary"
+                              prepend-icon="mdi-file-document-multiple-outline"
+                              class="play-chip"
+                              :title="`Text files beside ${entry.title}`"
+                              @click="openSidecars(entry.path)"
+                            >
+                              {{ t("RECINFO") }}</v-btn>
+                          </td>
                         </tr>
                       </tbody>
                     </table>

@@ -524,6 +524,19 @@ scan if the library changed. `GET /api/maintenance/pools` reports the scan of
 every configured pool, `POST /api/maintenance/pools/move` takes `source` and
 `stems` and moves them into that pool's archive.
 
+The rows offer a play button where a playback target covers the path. The pool
+is not under `/media`, so its prefix belongs in the map:
+
+```yaml
+playback:
+  targets:
+    - name: desktop
+      template: "dvbplay://{{path}}"
+      path_map:
+        "/media": '192.168.178.75/media'
+        "/recording_pool": '192.168.178.75/recording_pool'
+```
+
 ## Recordings that ran too short
 
 A second task in the same tab compares what was recorded with what its `.txt`

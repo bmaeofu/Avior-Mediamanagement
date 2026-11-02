@@ -1623,6 +1623,30 @@ class TimerApplication:
             owners_by_signature,
         )
 
+    def pool_recording(self, path: str) -> Path | None:
+        """A recording inside one of the configured pool folders.
+
+        The sidecar reader must not be talked into reading an arbitrary path, so
+        only a file under a pool source or archive is accepted - the same rule
+        `known_recording` applies to the library.
+        """
+        if not path:
+            return None
+        candidate = Path(path)
+        for pool in (
+            *self.config.maintenance.recording_pools,
+            *self.config.maintenance.short_pools,
+        ):
+            for folder in (pool.source, pool.archive_path):
+                if not folder:
+                    continue
+                try:
+                    candidate.resolve().relative_to(Path(folder).resolve())
+                except (OSError, ValueError):
+                    continue
+                return candidate if candidate.is_file() else None
+        return None
+
     def known_recording(self, path: str) -> Path | None:
         """The index entry for a path, so a sidecar read cannot leave the library.
 
@@ -1817,6 +1841,7 @@ class TimerApplication:
 
     def short_report(self, scan: ShortScan) -> dict[str, object]:
         def row(entry: object) -> dict[str, object]:
+            video = entry.video_path
             return {
                 "stem": entry.stem,
                 "title": entry.title,
@@ -1824,17 +1849,22 @@ class TimerApplication:
                 "recorded_at": entry.recorded_at.isoformat(),
                 "size": entry.size,
                 "files": [item.name for item in entry.files],
+                # The recording as it lies in the pool. Forward slashes keep the
+                # string comparable with the configured path_map on every host.
+                "path": video.as_posix() if video is not None else None,
                 "planned_seconds": entry.planned_seconds,
                 "recorded_seconds": entry.recorded_seconds,
                 "shortfall_seconds": entry.shortfall_seconds,
                 "tolerance_minutes": entry.tolerance_minutes,
             }
 
-        return {
-            "too_short": [row(entry) for entry in scan.too_short],
-            "skipped": [{"stem": stem, "reason": reason} for stem, reason in scan.skipped],
-            "errors": list(scan.errors),
-        }
+        return self.with_play_links(
+            {
+                "too_short": [row(entry) for entry in scan.too_short],
+                "skipped": [{"stem": stem, "reason": reason} for stem, reason in scan.skipped],
+                "errors": list(scan.errors),
+            }
+        )
 
     def move_short_recordings(self, source: str, stems: Sequence[str]) -> dict[str, object]:
         """Move recordings that ran too short into their pool's archive."""
@@ -1892,7 +1922,7 @@ class TimerApplication:
         """
         if not self.config.playback.targets:
             return result
-        for key in ("library", "existing", "new", "timers", "recordings"):
+        for key in ("library", "existing", "new", "timers", "recordings", "too_short"):
             rows = result.get(key)
             if not isinstance(rows, list):
                 continue
@@ -2384,7 +2414,7 @@ def create_app(
     @app.get("/api/library/sidecars")
     async def get_library_sidecars(path: str):
         """Which text files sit beside one recording."""
-        recording = service.known_recording(path)
+        recording = service.known_recording(path) or service.pool_recording(path)
         if recording is None:
             raise HTTPException(status_code=404, detail=f"unknown recording: {path}")
         return {"path": path, "kinds": sidecar_kinds(recording)}
@@ -2392,7 +2422,7 @@ def create_app(
     @app.get("/api/library/sidecar", response_class=PlainTextResponse)
     async def get_library_sidecar(path: str, kind: str):
         """The text of one sidecar: log, DVBMS info, scraper NFO, plot."""
-        recording = service.known_recording(path)
+        recording = service.known_recording(path) or service.pool_recording(path)
         if recording is None:
             raise HTTPException(status_code=404, detail=f"unknown recording: {path}")
         if kind not in sidecar_kinds(recording):

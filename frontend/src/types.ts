@@ -330,7 +330,9 @@ export interface PoolEntry {
   year?: number | null;
   library_path?: string;
   library_size?: number;
-  play?: Record<string, string>;
+  // The recording as it lies in the pool, used for the play link.
+  path?: string | null;
+  play?: SeriesPlayLink[];
 }
 
 export interface ShortEntry extends PoolEntry {
