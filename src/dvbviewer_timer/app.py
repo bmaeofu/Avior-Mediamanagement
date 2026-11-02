@@ -1662,6 +1662,8 @@ class TimerApplication:
                     or not row.get("duration_minutes")
                     or not row.get("year")
                     or not row.get("recorded_at")
+                    or "errors" not in row
+                    or "audio" not in row
                     or str(row.get("log_status") or "").casefold() in {"", "unknown"}
                 )
                 if not needs:
@@ -1677,6 +1679,7 @@ class TimerApplication:
                     # file and may still carry the year.
                     row["log_status"] = "missing"
                     row["errors"] = None
+                    row["audio"] = None
                     if not row.get("year"):
                         year = sidecar_year(Path(path_value))
                         if year:
@@ -1706,6 +1709,13 @@ class TimerApplication:
                 # What the planner also looks at: a log with errors is why a
                 # recording is repeated, so the number belongs next to its state.
                 row["errors"] = facts.errors
+                # The planner compares the audio layout; the column shows the same
+                # answer: 5.1 or 2.0, and nothing when the log does not say.
+                row["audio"] = (
+                    None
+                    if facts.multichannel is None
+                    else ("5.1" if facts.multichannel else "2.0")
+                )
                 if not row.get("year"):
                     year = sidecar_year(Path(path_value))
                     if year:

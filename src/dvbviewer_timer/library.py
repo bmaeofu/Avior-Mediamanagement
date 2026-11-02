@@ -15,6 +15,21 @@ from movie_metadata.metadata import extract_txt_metadata
 # again - the operator's rule, and Avior-Go re-encodes to .mkv.
 LIBRARY_SUFFIXES = (".mkv", ".mp4")
 
+# DVBMS writes its logs in the Windows code page, not in UTF-8: "erzählt" arrived
+# as "erzählt" and every reading with errors="replace" produced "erz�hlt".
+_TEXT_ENCODINGS = ("utf-8", "cp1252", "latin-1")
+
+
+def read_text_file(path: Path) -> str:
+    """Read a sidecar or log, however the writer encoded it."""
+    raw = path.read_bytes()
+    for encoding in _TEXT_ENCODINGS:
+        try:
+            return raw.decode(encoding)
+        except UnicodeDecodeError:
+            continue
+    return raw.decode("utf-8", errors="replace")
+
 from .log_metadata import RecordingMetadata
 
 from .log_metadata import LogFacts, RecordingMetadata, parse_log_facts
@@ -223,22 +238,80 @@ def sidecar_path(recording: Path, kind: str) -> Path | None:
     return base.parent / (base.name + suffix)
 
 
+_DESCRIPTION_LINE = re.compile(r"^Description=(.*)$", re.MULTILINE)
+
+
+_START_LINE = re.compile(r"^\s*\d{1,2}:\d{2}:\d{2}\s+Start", re.MULTILINE)
+
+
+def _description_from_log(recording: Path) -> str | None:
+    """The plot an old-format log carries in its header.
+
+    Those logs print the station and date, the title with its time window, the
+    country and year, and then the description - all before the first
+    "HH:MM:SS Start" line. The longest paragraph of that header is the plot.
+    """
+    log_path = recording.with_suffix(".log")
+    try:
+        text = read_text_file(log_path)
+    except OSError:
+        return None
+    start = _START_LINE.search(text)
+    header = text[: start.start()] if start is not None else ""
+    paragraphs = [
+        " ".join(block.split())
+        for block in re.split(r"\n\s*\n", header)
+        if block.strip()
+    ]
+    if len(paragraphs) < 2:
+        return None
+    longest = max(paragraphs, key=len)
+    return longest if len(longest) >= 40 else None
+
+
+def _sidecar_description(recording: Path) -> str | None:
+    """The plot: from the .txt, or from the .log when there is no sidecar.
+
+    "|" separates the fields inside a DVBMS description, so it becomes a line
+    break; an old recording has only its log to tell the story.
+    """
+    candidate = sidecar_path(recording, "txt")
+    if candidate is not None and candidate.is_file():
+        try:
+            text = read_text_file(candidate)
+        except OSError:
+            text = ""
+        match = _DESCRIPTION_LINE.search(text)
+        value = match.group(1).strip() if match is not None else ""
+        if value:
+            return value.replace("|", "\n")
+    return _description_from_log(recording)
+
+
 def sidecar_kinds(recording: Path) -> list[str]:
-    """Which sidecars exist, in the order the interface offers them."""
-    return [
+    """Which sidecars exist, in the order the interface offers them.
+
+    "description" is not a file: it is the plot inside the .txt, offered as its
+    own entry because that is the text an operator wants to read.
+    """
+    kinds = [
         kind
         for kind in SIDECAR_KINDS
         if (candidate := sidecar_path(recording, kind)) is not None and candidate.is_file()
     ]
+    if _sidecar_description(recording) is not None:
+        kinds.append("description")
+    return kinds
 
 
 def read_sidecar(recording: Path, kind: str, limit: int = 512_000) -> str:
     """The text of one sidecar, capped so a huge log cannot flood the interface."""
+    if kind == "description":
+        return (_sidecar_description(recording) or "")[:limit]
     candidate = sidecar_path(recording, kind)
     if candidate is None:
         raise ValueError(f"unknown sidecar kind: {kind}")
-    with candidate.open("r", encoding="utf-8", errors="replace") as handle:
-        return handle.read(limit)
+    return read_text_file(candidate)[:limit]
 
 
 _DATE_FIELD = re.compile(r"^Date=(\d{2})\.(\d{2})\.(\d{4})", re.MULTILINE)
@@ -288,7 +361,7 @@ def _log_recorded_at(path: str, modified: float) -> str | None:
     clock time, which this pattern cannot confuse with a date.
     """
     try:
-        text = Path(path).read_text(encoding="utf-8", errors="replace")
+        text = read_text_file(Path(path))
     except OSError:
         return None
     head = text.split("Start", 1)[0]
@@ -338,7 +411,7 @@ def _log_facts_cached(
     include_terms: tuple[str, ...],
 ) -> LogFacts | None:
     try:
-        text = Path(path).read_text(encoding="utf-8", errors="replace")
+        text = read_text_file(Path(path))
     except OSError:
         return None
     return parse_log_facts(

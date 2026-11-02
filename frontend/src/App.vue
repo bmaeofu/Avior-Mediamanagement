@@ -999,6 +999,18 @@ async function openSidecars(path: string): Promise<void> {
   }
 }
 
+/// "description" is the plot inside the .txt or .log; the others are files.
+function sidecarLabel(kind: string): string {
+  const labels: Record<string, string> = {
+    txt: "Info",
+    log: "Log",
+    nfo: "NFO",
+    plot: "Scraper",
+    description: "Description",
+  };
+  return labels[kind] ?? kind;
+}
+
 async function showSidecar(kind: string): Promise<void> {
   sidecarKind.value = kind;
   sidecarLoading.value = true;
@@ -1095,7 +1107,15 @@ function libraryPage(step: number): void {
 // The columns that need the file (resolution, length, log, errors) are only known
 // for the rows on this page, so a click on their header orders the loaded rows -
 // the server order above decides which rows are loaded at all.
-type LibrarySortField = "title" | "genre" | "recorded" | "resolution" | "length" | "log" | "errors";
+type LibrarySortField =
+  | "title"
+  | "genre"
+  | "recorded"
+  | "resolution"
+  | "audio"
+  | "length"
+  | "log"
+  | "errors";
 const librarySortField = ref<LibrarySortField | null>(null);
 const librarySortDescending = ref(false);
 
@@ -1125,6 +1145,8 @@ const visibleLibraryRows = computed(() => {
           return row.recorded_at || "9999-99-99";
         case "resolution":
           return resolutionScore(row.resolution) || (row.width ?? 0) * (row.height ?? 0);
+        case "audio":
+          return row.audio || "";
         case "length":
           return row.duration_minutes ?? -1;
         case "log":
@@ -1262,6 +1284,7 @@ const librarySortOptions = [
   { title: "Genre", value: "genre" },
   { title: "Recorded", value: "recorded" },
   { title: "Resolution", value: "resolution" },
+  { title: "Audio", value: "audio" },
   { title: "Length", value: "length" },
   { title: "Log", value: "log" },
   { title: "Errors", value: "errors" },
@@ -2508,6 +2531,7 @@ onBeforeUnmount(() => {
                       <th class="sortable" @click="sortLibraryBy('genre')">Genre</th>
                       <th class="sortable" @click="sortLibraryBy('recorded')">Recorded</th>
                       <th class="sortable" @click="sortLibraryBy('resolution')">Resolution</th>
+                      <th class="sortable" @click="sortLibraryBy('audio')">Audio</th>
                       <th class="sortable" @click="sortLibraryBy('length')">Length</th>
                       <th class="sortable" @click="sortLibraryBy('log')">Log</th>
                       <th class="sortable" @click="sortLibraryBy('errors')">Errors</th>
@@ -2520,6 +2544,7 @@ onBeforeUnmount(() => {
                       <td>{{ row.genre || "—" }}</td>
                       <td>{{ row.recorded_at || "—" }}</td>
                       <td>{{ row.resolution || (row.width && row.height ? `${row.width}x${row.height}` : "—") }}</td>
+                      <td>{{ row.audio || "—" }}</td>
                       <td>{{ row.duration_minutes ? `${row.duration_minutes} min` : "—" }}</td>
                       <td>{{ row.log_status || "—" }}</td>
                       <td :class="{ 'error-count': (row.errors ?? 0) > 0 }">
@@ -2581,7 +2606,7 @@ onBeforeUnmount(() => {
                         size="small"
                         @click="showSidecar(kind)"
                       >
-                        {{ kind }}
+                        {{ sidecarLabel(kind) }}
                       </v-btn>
                     </v-btn-toggle>
                     <v-alert v-if="sidecarError" type="error" variant="tonal" density="compact">

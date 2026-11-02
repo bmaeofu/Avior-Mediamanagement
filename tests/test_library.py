@@ -385,3 +385,34 @@ def test_a_sidecar_read_is_capped(tmp_path: Path) -> None:
     (tmp_path / "Gross.log").write_text("x" * 5000, encoding="utf-8")
 
     assert len(read_sidecar(video, "log", limit=100)) == 100
+
+
+def test_the_description_comes_from_the_sidecar_and_falls_back_to_the_log(tmp_path) -> None:
+    """Old recordings have only their log to tell the story."""
+    from dvbviewer_timer.library import read_sidecar, sidecar_kinds
+
+    with_txt = tmp_path / "Mit Text.mkv"
+    with_txt.write_bytes(b"")
+    (tmp_path / "Mit Text.txt").write_text(
+        "[0]\nTitle=X\nInfo=Krimi\n"
+        "Description=Krimi, Deutschland 2019|Ein Ermittler kehrt zur\u00fcck.\n",
+        encoding="latin-1",
+    )
+
+    only_log = tmp_path / "Nur Log.mkv"
+    only_log.write_bytes(b"")
+    (tmp_path / "Nur Log.log").write_text(
+        "arte HD 30.01.2010\n\n1492: Der Kolumbus-Effekt!\n20:15..21:45\n\n"
+        "Deutschland 2009\n\n"
+        "\"1492\" erz\u00e4hlt die Geschichte von Amerika und Europa und erkl\u00e4rt, "
+        "welche Auswirkungen die Begegnung hatte.\n\n20:10:04 Start\n",
+        encoding="latin-1",
+    )
+
+    assert "description" in sidecar_kinds(with_txt)
+    assert read_sidecar(with_txt, "description") == (
+        "Krimi, Deutschland 2019\nEin Ermittler kehrt zur\u00fcck."
+    )
+    # The log is latin-1; the umlauts must survive.
+    assert "erz\u00e4hlt die Geschichte" in read_sidecar(only_log, "description")
+    assert "20:10:04" not in read_sidecar(only_log, "description")
