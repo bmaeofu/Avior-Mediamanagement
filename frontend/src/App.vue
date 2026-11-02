@@ -579,10 +579,7 @@ let timerSuggestTimer: ReturnType<typeof setTimeout> | null = null;
 
 function refreshTimerSuggestions(value: string): void {
   if (timerSuggestTimer) clearTimeout(timerSuggestTimer);
-  // The raw text goes into the model, the trimmed one to the service: assigning
-  // the trimmed value back removed the space the operator had just typed.
-  const typed = value ?? "";
-  const needle = typed.trim();
+  const needle = (value ?? "").trim();
   if (needle.length < 2) {
     timerSeriesSuggestions.value = [];
     return;
@@ -1094,7 +1091,10 @@ let librarySuggestTimer: ReturnType<typeof setTimeout> | null = null;
 /// the 300 ms pause keeps a fast typist from flooding it.
 function refreshLibrarySuggestions(value: string): void {
   if (librarySuggestTimer) clearTimeout(librarySuggestTimer);
-  const needle = (value ?? "").trim();
+  // The raw text stays in the model, the trimmed one goes to the service:
+  // assigning the trimmed value back removed the space just typed.
+  const typed = value ?? "";
+  const needle = typed.trim();
   if (needle.length < 2) {
     libraryTitleSuggestions.value = [];
     librarySeriesSuggestions.value = [];
