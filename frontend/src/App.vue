@@ -2782,7 +2782,7 @@ onBeforeUnmount(() => {
                           />
                         </td>
                         <td>
-                          <strong>{{ entry.title }}</strong>
+                          <strong>{{ entry.name || entry.title }}</strong>
                           <span class="table-subtitle">{{ entry.channel }} · {{ formatDate(entry.recorded_at) }} · {{ entry.duration }}</span>
                         </td>
                         <td>{{ formatBytes(entry.size) }}</td>
