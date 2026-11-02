@@ -33,6 +33,8 @@ import {
   getLibrarySidecar,
   getLibrarySidecars,
   getLibrarySuggestions,
+  getPoolReport,
+  movePoolRecordings,
   getTimers,
   reconcileNow,
   removeExclusion,
@@ -60,6 +62,8 @@ import type {
   RunDetail,
   RunSummary,
   LibraryResponse,
+  PoolEntry,
+  PoolReport,
   SeriesResponse,
   StatusResponse,
   TimerRecord,
@@ -90,6 +94,7 @@ const tabs = [
   { value: "configuration", title: "Configuration", icon: "mdi-tune-variant" },
   { value: "library", title: "Media Library", icon: "mdi-filmstrip-box-multiple" },
   { value: "decisions", title: "EPG decisions", icon: "mdi-format-list-checks" },
+  { value: "clean", title: "Clean Recording drive", icon: "mdi-broom" },
   { value: "includes", title: "Includes", icon: "mdi-playlist-star" },
   { value: "timers", title: "Timers", icon: "mdi-timer-outline" },
   { value: "series", title: "Series", icon: "mdi-television-classic" },
@@ -97,6 +102,16 @@ const tabs = [
   { value: "chat", title: "Chat", icon: "mdi-chat-question-outline" },
 ];
 const activeTab = ref("overview");
+// Housekeeping: every task is one card in the "Clean Recording drive" tab, so
+// another one is a new section next to the pool scan, not a new tab.
+const poolReport = ref<PoolReport | null>(null);
+const poolLoading = ref(false);
+const poolError = ref("");
+const poolSelection = ref<string[]>([]);
+const poolMoveDialog = ref(false);
+const poolMoving = ref(false);
+const poolMoveResult = ref<{ moved: number; freed: number; skipped: string[] } | null>(null);
+
 const dateLocale = computed(() => (locale.value === "de" ? "de-DE" : "en-GB"));
 const vuetifyLocale = useLocale();
 watch(locale, (value) => { vuetifyLocale.current.value = value; }, { immediate: true });
@@ -1923,10 +1938,57 @@ async function runRulePlan(dryRun: boolean): Promise<void> {
 }
 
 /// Sizes in the unit the operator reads: MB below a gigabyte, else one decimal.
+async function scanPool(): Promise<void> {
+  poolLoading.value = true;
+  poolError.value = "";
+  poolMoveResult.value = null;
+  try {
+    poolReport.value = await getPoolReport();
+    poolSelection.value = [];
+  } catch (error) {
+    poolError.value = error instanceof Error ? error.message : String(error);
+  } finally {
+    poolLoading.value = false;
+  }
+}
+
+function togglePoolStem(stem: string): void {
+  poolSelection.value = poolSelection.value.includes(stem)
+    ? poolSelection.value.filter((entry) => entry !== stem)
+    : [...poolSelection.value, stem];
+}
+
+function toggleAllPool(): void {
+  const duplicates = poolReport.value?.duplicates ?? [];
+  poolSelection.value = poolSelection.value.length === duplicates.length ? [] : duplicates.map((entry) => entry.stem);
+}
+
+async function applyPoolMove(): Promise<void> {
+  poolMoving.value = true;
+  poolError.value = "";
+  try {
+    const result = await movePoolRecordings(poolSelection.value);
+    poolMoveResult.value = {
+      moved: result.moved.length,
+      freed: result.freed,
+      skipped: result.skipped.map((entry) => `${entry.stem}: ${entry.reason}`),
+    };
+    poolMoveDialog.value = false;
+    await scanPool();
+  } catch (error) {
+    poolError.value = error instanceof Error ? error.message : String(error);
+  } finally {
+    poolMoving.value = false;
+  }
+}
+
 function formatBytes(bytes: number): string {
   if (bytes >= 1e12) return `${(bytes / 1e12).toFixed(2)} TB`;
   if (bytes >= 1e9) return `${(bytes / 1e9).toFixed(1)} GB`;
-  return `${Math.round(bytes / 1e6)} MB`;
+  // Logs and text files are a few kilobytes; "0 MB" would read like an empty file.
+  if (bytes >= 1e6) return `${Math.round(bytes / 1e6)} MB`;
+  if (bytes >= 1e3) return `${Math.round(bytes / 1e3)} KB`;
+  return `${bytes} B`;
 }
 
 function formatDate(value: string | null | undefined): string {
@@ -2613,6 +2675,148 @@ onBeforeUnmount(() => {
               </div>
             </v-card>
 
+          </v-window-item>
+
+          <v-window-item value="clean">
+            <section class="section-heading">
+              <div>
+                <p class="eyebrow">{{ t("CLEAN RECORDING DRIVE") }}</p>
+                <h2>{{ t("Housekeeping") }}</h2>
+                <p class="muted">
+                  {{ t("Tasks that tidy the recording pool. Nothing is deleted: a recording the library already holds is moved into the archive folder, so a move can be undone by hand. Each task keeps its own section here as more are added.") }}
+                </p>
+              </div>
+              <v-chip v-if="poolReport?.ready" variant="tonal">{{ t("{count} recording(s) in the pool", { count: poolReport.recordings ?? 0 }) }}</v-chip>
+            </section>
+
+            <v-alert v-if="poolError" type="error" variant="tonal" density="compact" class="message-alert">{{ poolError }}</v-alert>
+            <v-alert v-if="poolMoveResult" type="success" variant="tonal" density="compact" class="message-alert" closable @click:close="poolMoveResult = null">
+              <div>{{ t("Moved {count} recording(s), {size} free.", { count: poolMoveResult.moved, size: formatBytes(poolMoveResult.freed) }) }}</div>
+              <div v-for="line in poolMoveResult.skipped" :key="line" class="table-subtitle">{{ line }}</div>
+            </v-alert>
+
+            <!-- Task: duplicate recordings in the pool. -->
+            <v-card class="content-card">
+              <div class="card-heading">
+                <div>
+                  <p class="eyebrow">{{ t("TASK") }}</p>
+                  <h3>{{ t("Duplicate recordings in the pool") }}</h3>
+                  <p class="muted">
+                    {{ t("A recording counts as duplicate only when the library holds the same film with the same runtime and the same plot. Another episode of the same series keeps a different plot and stays in the pool for review.") }}
+                  </p>
+                </div>
+                <v-btn color="primary" prepend-icon="mdi-magnify" :loading="poolLoading" @click="scanPool">{{ t("Scan pool") }}</v-btn>
+              </div>
+
+              <div class="pool-paths">
+                <v-chip size="small" variant="tonal">{{ t("Pool: {path}", { path: poolReport?.source || config?.maintenance?.recording_pool?.source || t("not configured") }) }}</v-chip>
+                <v-chip size="small" variant="tonal">{{ t("Archive: {path}", { path: poolReport?.archive || config?.maintenance?.recording_pool?.archive || t("next to the pool") }) }}</v-chip>
+              </div>
+
+              <v-alert v-if="poolReport && !poolReport.ready" type="info" variant="tonal" density="compact" class="run-error">
+                {{ tServer(poolReport.reason) || t("Not ready yet.") }}
+              </v-alert>
+
+              <template v-if="poolReport?.ready">
+                <div class="pool-summary">
+                  <v-chip variant="tonal" color="success">{{ t("Duplicates: {count}", { count: poolReport.duplicates.length }) }}</v-chip>
+                  <v-chip variant="tonal" color="warning">{{ t("For review: {count}", { count: poolReport.candidates.length }) }}</v-chip>
+                  <v-chip variant="tonal">{{ t("Unique: {count}", { count: poolReport.unique.length }) }}</v-chip>
+                  <v-btn variant="text" size="small" :disabled="!poolReport.duplicates.length" @click="toggleAllPool">
+                    {{ poolSelection.length === poolReport.duplicates.length ? t("Select none") : t("Select all") }}
+                  </v-btn>
+                </div>
+
+                <div v-if="!poolReport.duplicates.length" class="empty-state">{{ t("No duplicate in the pool.") }}</div>
+                <div v-else class="table-scroll">
+                  <table class="data-table">
+                    <thead>
+                      <tr>
+                        <th></th>
+                        <th>{{ t("Title") }}</th>
+                        <th>{{ t("Size") }}</th>
+                        <th>{{ t("In the library") }}</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      <tr v-for="entry in poolReport.duplicates" :key="entry.stem">
+                        <td>
+                          <v-checkbox-btn
+                            :model-value="poolSelection.includes(entry.stem)"
+                            @update:model-value="togglePoolStem(entry.stem)"
+                          />
+                        </td>
+                        <td>
+                          <strong>{{ entry.title }}</strong>
+                          <span class="table-subtitle">{{ entry.channel }} · {{ formatDate(entry.recorded_at) }} · {{ entry.duration }}</span>
+                        </td>
+                        <td>{{ formatBytes(entry.size) }}</td>
+                        <td>
+                          {{ entry.library_path }}
+                          <span class="table-subtitle">{{ t("{size}, {duration}", { size: formatBytes(entry.library_size ?? 0), duration: entry.library_duration ?? "—" }) }}</span>
+                        </td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+
+                <div class="pool-actions">
+                  <v-btn
+                    color="primary"
+                    prepend-icon="mdi-archive-arrow-down-outline"
+                    :disabled="!poolSelection.length || poolMoving"
+                    @click="poolMoveDialog = true"
+                  >
+                    {{ t("Move {count} to the archive", { count: poolSelection.length }) }}
+                  </v-btn>
+                </div>
+
+                <template v-if="poolReport.candidates.length">
+                  <h4 class="pool-heading">{{ t("Kept for review") }}</h4>
+                  <div class="table-scroll">
+                    <table class="data-table">
+                      <thead>
+                        <tr>
+                          <th>{{ t("Recording") }}</th>
+                          <th>{{ t("Size") }}</th>
+                          <th>{{ t("In the library") }}</th>
+                          <th>{{ t("Why it stays") }}</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        <tr v-for="entry in poolReport.candidates" :key="entry.stem">
+                          <td>
+                            <strong>{{ entry.title }}</strong>
+                            <span class="table-subtitle">{{ entry.channel }} · {{ formatDate(entry.recorded_at) }} · {{ entry.duration }}</span>
+                          </td>
+                          <td>{{ formatBytes(entry.size) }}</td>
+                          <td>
+                            {{ entry.library_path }}
+                            <span class="table-subtitle">{{ t("{size}, {duration}", { size: formatBytes(entry.library_size ?? 0), duration: entry.library_duration ?? "—" }) }}</span>
+                          </td>
+                          <td class="reason-cell">{{ tServer(entry.reason) }}</td>
+                        </tr>
+                      </tbody>
+                    </table>
+                  </div>
+                </template>
+              </template>
+            </v-card>
+
+            <v-dialog v-model="poolMoveDialog" max-width="620" persistent>
+              <v-card class="confirm-card">
+                <v-card-title>{{ t("Move {count} recording(s) into the archive?", { count: poolSelection.length }) }}</v-card-title>
+                <v-card-text>
+                  <p>{{ t("The files leave the pool and land in the archive folder with their logs and text files. Nothing is deleted; a move can be undone by hand.") }}</p>
+                  <p class="muted small-note">{{ poolSelection.join(" · ") }}</p>
+                </v-card-text>
+                <v-card-actions>
+                  <v-btn variant="text" @click="poolMoveDialog = false">{{ t("Cancel") }}</v-btn>
+                  <v-spacer />
+                  <v-btn color="primary" :loading="poolMoving" @click="applyPoolMove">{{ t("Move to the archive") }}</v-btn>
+                </v-card-actions>
+              </v-card>
+            </v-dialog>
           </v-window-item>
 
           <v-window-item value="decisions">
@@ -3819,6 +4023,10 @@ h3 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -.015em; }
 .small-note { font-size: 12px; margin-top: 10px; }
 .message-alert, .config-alert { margin: 0 0 14px; }
 .alert-title { font-weight: 750; margin-bottom: 4px; }
+.pool-paths { display: flex; flex-wrap: wrap; gap: 8px; margin: 4px 0 12px; }
+.pool-summary { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 12px; }
+.pool-actions { display: flex; justify-content: flex-end; margin-top: 12px; }
+.pool-heading { font-size: 15px; font-weight: 700; margin: 22px 0 8px; }
 .alert-line { font-size: 12px; margin-top: 3px; overflow-wrap: anywhere; }
 .config-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(350px, .8fr); align-items: start; gap: 16px; }
 .config-sections { display: grid; gap: 14px; }

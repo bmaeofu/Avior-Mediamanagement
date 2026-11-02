@@ -478,6 +478,40 @@ A button appears only when it can do something: Play needs a recording (a timer'
 recording only exists once it ran), DESC needs a known plot, RECINFO needs a file
 beside the recording.
 
+## Cleaning the recording drive
+
+The tab **Clean Recording drive** holds housekeeping tasks that work on the share
+and never on `/media`. The first task is *Duplicate recordings in the pool*: it
+compares the folder DVBViewer writes failed recordings into against the library
+index and moves what the library already holds.
+
+```yaml
+maintenance:
+  recording_pool:
+    source: "/recording_pool/TooManyErrors"
+    archive: "/recording_pool/TooManyErrors/_archive"   # default: next to the pool
+```
+
+The compose file mounts the share as `/recording_pool:rw` — the only writable
+path besides `/config` and `/state`; the media roots stay read-only.
+
+**A recording counts as duplicate only when the library holds the same film with
+the same runtime *and* the same plot.** Both values come from the `.txt` beside
+each file, so two episodes of one series are not confused with each other, and a
+different cut is not thrown away. Everything that matches on the name alone but
+fails on runtime or plot stays in the pool and is listed under *Kept for review*
+with the reason.
+
+A move carries every file of the recording — `.ts`, `.log`, `.ts.INFO.log`,
+`.txt` — so the archive never holds half a recording. Nothing is deleted and
+nothing is overwritten: an existing file in the archive blocks the move instead.
+The move re-scans first, so a recording that became unique since the browser
+loaded the list cannot be moved by a stale click.
+
+Both actions are read from the index of the last cycle; run one cycle after a
+scan if the library changed. `GET /api/maintenance/pool` reports the scan,
+`POST /api/maintenance/pool/move` moves the given stems.
+
 ## What the library indexes
 
 `.mkv` and `.mp4` under the configured roots. Both are searched, listed and

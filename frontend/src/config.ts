@@ -75,6 +75,14 @@ export interface AppConfig {
     model?: string | null;
     minimum_confidence?: number | null;
   };
+  // Housekeeping works on the share, not on /media: the pool folder DVBViewer
+  // writes into and the folder a redundant recording is moved to.
+  maintenance?: {
+    recording_pool?: {
+      source?: string;
+      archive?: string;
+    };
+  };
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

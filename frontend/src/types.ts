@@ -317,3 +317,40 @@ export interface LibraryResponse {
   scanned_at?: string | null;
   freshness?: Record<string, unknown>;
 }
+
+export interface PoolEntry {
+  stem: string;
+  title: string;
+  channel: string;
+  recorded_at: string;
+  size: number;
+  duration: string | null;
+  files?: string[];
+  library_path?: string;
+  library_size?: number;
+  library_duration?: string | null;
+  identical?: boolean;
+  reason?: string;
+  play?: Record<string, string>;
+}
+
+export interface PoolReport {
+  configured: boolean;
+  ready: boolean;
+  source: string;
+  archive: string;
+  reason?: string;
+  scanned_at?: string | null;
+  recordings?: number;
+  duplicates: PoolEntry[];
+  candidates: PoolEntry[];
+  unique: PoolEntry[];
+  errors: string[];
+}
+
+export interface PoolMoveResult {
+  moved: { stem: string; files: string[]; bytes: number; target: string }[];
+  skipped: { stem: string; reason: string }[];
+  errors: { stem: string; error: string }[];
+  freed: number;
+}

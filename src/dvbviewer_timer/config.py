@@ -579,6 +579,40 @@ class PlaybackConfig(StrictModel):
         return links
 
 
+class RecordingPoolConfig(StrictModel):
+    """The working folder DVBViewer leaves failed recordings in.
+
+    Housekeeping reads from `source` and moves redundant files to `archive`.
+    Both live on the share, not in `/media`: the media roots stay read-only for
+    everything except the library scan.
+    """
+
+    source: str = ""
+    archive: str = ""
+
+    @field_validator("source", "archive")
+    @classmethod
+    def clean_path(cls, value: str) -> str:
+        return value.strip().rstrip("/")
+
+    @property
+    def configured(self) -> bool:
+        return bool(self.source)
+
+    @property
+    def archive_path(self) -> str:
+        """Where a moved recording lands; defaults to a folder inside the pool."""
+        if self.archive:
+            return self.archive
+        return f"{self.source}/_archive" if self.source else ""
+
+
+class MaintenanceConfig(StrictModel):
+    """Housekeeping tasks, each one explicit and skippable by leaving it empty."""
+
+    recording_pool: RecordingPoolConfig = RecordingPoolConfig()
+
+
 class AppConfig(StrictModel):
     server: ServerConfig
     playback: PlaybackConfig = PlaybackConfig()
@@ -600,6 +634,7 @@ class AppConfig(StrictModel):
     timer: TimerConfig
     llm: LlmConfig = LlmConfig()
     avior_go: AviorGoConfig = AviorGoConfig()
+    maintenance: MaintenanceConfig = MaintenanceConfig()
 
     @field_validator("channels")
     @classmethod

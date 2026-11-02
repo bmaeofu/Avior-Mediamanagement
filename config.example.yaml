@@ -403,3 +403,11 @@ llm:
   base_url: null
   model: null
   minimum_confidence: null
+# Housekeeping: the pool folder DVBViewer writes failed recordings into and the
+# folder a redundant recording is moved to. Leave source empty to hide the task.
+# Both paths live in the container; the compose file mounts the share as
+# /recording_pool. Nothing here is ever deleted.
+maintenance:
+  recording_pool:
+    source: ""
+    archive: ""

@@ -43,6 +43,9 @@ services:
       - "${DVBVIEWER_TIMER_PORT:-10015}:8080"
     volumes:
       - /mnt/user/media:/media:ro
+      # Housekeeping moves redundant recordings out of the DVBViewer pool; it
+      # needs write access, which the read-only media mount must never give.
+      - /mnt/user/recording_pool:/recording_pool:rw
       - /mnt/user/appdata/dvbviewer_timer/config:/config:rw
       - /mnt/user/appdata/dvbviewer_timer/state:/state:rw
       # Optional: the genre tables of move_transcoded. media.genre_rules points

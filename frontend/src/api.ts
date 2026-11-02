@@ -12,6 +12,8 @@ import type {
   RunDetail,
   RunSummary,
   LibraryResponse,
+  PoolMoveResult,
+  PoolReport,
   SeriesResponse,
   StatusResponse,
   TimerResponse,
@@ -324,4 +326,16 @@ export async function getLibrarySidecar(path: string, kind: string): Promise<str
     throw new Error(`Request failed (${response.status})`);
   }
   return response.text();
+}
+
+export function getPoolReport(): Promise<PoolReport> {
+  return request("/api/maintenance/pool");
+}
+
+export function movePoolRecordings(stems: string[]): Promise<PoolMoveResult> {
+  return request("/api/maintenance/pool/move", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ stems }),
+  });
 }

@@ -86,6 +86,12 @@ from .library import (
     scan_library,
 )
 from . import chat as chat_module
+from .maintenance import (
+    MoveOutcome,
+    PoolScan,
+    move_to_archive,
+    scan_pool as scan_pool_folder,
+)
 from . import procedures as procedures_module
 from .planner import (
     RECURRENCE_DAYS,
@@ -183,6 +189,10 @@ class ChatRequest(BaseModel):
     # Continue an archived conversation. Absent starts a new one, whose id comes
     # back in the response and is sent along with every later turn.
     chat_id: str | None = None
+
+
+class PoolMoveRequest(BaseModel):
+    stems: list[str]
 
 
 class ConfigUpdate(BaseModel):
@@ -1730,6 +1740,75 @@ class TimerApplication:
                         row["recorded_at"] = recorded_at
         return result
 
+    def pool_scan(self) -> PoolScan | None:
+        """Scan the recording pool against the index the last cycle built."""
+        pool = self.config.maintenance.recording_pool
+        if not pool.configured or self.last_library is None:
+            return None
+        return scan_pool_folder(Path(pool.source), Path(pool.archive_path), self.last_library)
+
+    def pool_report(self, scan: PoolScan) -> dict[str, object]:
+        def row(match: object) -> dict[str, object]:
+            recording = match.recording
+            return {
+                "stem": recording.stem,
+                "title": recording.title,
+                "channel": recording.channel,
+                "recorded_at": recording.recorded_at.isoformat(),
+                "size": recording.size,
+                "files": [entry.name for entry in recording.files],
+                "duration": recording.duration,
+                "library_path": str(match.library_path),
+                "library_size": match.library_size,
+                "library_duration": match.library_duration,
+                "identical": match.identical,
+                "reason": match.reason,
+            }
+
+        return self.with_play_links(
+            {
+                "duplicates": [row(match) for match in scan.duplicates],
+                "candidates": [row(match) for match in scan.candidates],
+                "unique": [
+                    {
+                        "stem": recording.stem,
+                        "title": recording.title,
+                        "channel": recording.channel,
+                        "recorded_at": recording.recorded_at.isoformat(),
+                        "size": recording.size,
+                    }
+                    for recording in scan.unique
+                ],
+                "errors": list(scan.errors),
+            }
+        )
+
+    def move_pool_recordings(self, stems: Sequence[str]) -> dict[str, object]:
+        """Move confirmed duplicates to the archive folder; never delete."""
+        pool = self.config.maintenance.recording_pool
+        if not pool.configured:
+            raise ConfigError("maintenance.recording_pool.source is not configured")
+        if self.last_library is None:
+            raise ConfigError("the library index has not been built yet")
+        # A fresh scan, not the one the browser saw: a file that became unique
+        # since then must not move.
+        scan = scan_pool_folder(Path(pool.source), Path(pool.archive_path), self.last_library)
+        outcome: MoveOutcome = move_to_archive(scan, stems)
+        return {
+            "moved": [
+                {
+                    "stem": item.stem,
+                    "files": list(item.files),
+                    "bytes": item.bytes,
+                    "target": str(item.target),
+                }
+                for item in outcome.moved
+            ],
+            "skipped": [{"stem": stem, "reason": reason} for stem, reason in outcome.skipped],
+            "errors": [{"stem": stem, "error": error} for stem, error in outcome.errors],
+            "freed": outcome.freed,
+        }
+
     def with_play_links(self, result: dict[str, object]) -> dict[str, object]:
         """Add a `play` link to every row that names a recording.
 
@@ -2249,6 +2328,46 @@ def create_app(
             return await asyncio.to_thread(read_sidecar, recording, kind)
         except OSError as exc:
             raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+    @app.get("/api/maintenance/pool")
+    async def get_maintenance_pool():
+        """What sits in the recording pool and what the library already holds."""
+        pool = service.config.maintenance.recording_pool
+        scan = service.pool_scan()
+        if scan is None:
+            return {
+                "configured": pool.configured,
+                "ready": False,
+                "source": pool.source,
+                "archive": pool.archive_path,
+                "reason": (
+                    "maintenance.recording_pool.source is not configured"
+                    if not pool.configured
+                    else "the library index has not been built yet - run a cycle first"
+                ),
+                "duplicates": [],
+                "candidates": [],
+                "unique": [],
+                "errors": [],
+            }
+        report = service.pool_report(scan)
+        return {
+            "configured": True,
+            "ready": True,
+            "source": str(scan.source),
+            "archive": str(scan.archive),
+            "scanned_at": scan.scanned_at.isoformat() if scan.scanned_at else None,
+            "recordings": len(scan.recordings),
+            **report,
+        }
+
+    @app.post("/api/maintenance/pool/move")
+    async def post_maintenance_pool_move(payload: PoolMoveRequest):
+        """Move the confirmed duplicates into the archive folder."""
+        try:
+            return service.move_pool_recordings(payload.stems)
+        except ConfigError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
 
     @app.get("/api/library/suggest")
     async def get_library_suggest(q: str = "", limit: int = 20):

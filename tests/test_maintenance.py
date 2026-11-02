@@ -1,0 +1,180 @@
+from __future__ import annotations
+
+from datetime import datetime
+from pathlib import Path
+
+from dvbviewer_timer.library import LibraryIndex, MovieFile
+from dvbviewer_timer.maintenance import move_to_archive, scan_pool
+
+
+def sidecar(path: Path, duration: str, plot: str) -> None:
+    path.write_text(
+        "[General]\nVersion=1.1\n\n[Media]\nCreated=01.11.2026 20:15:07\nChannel=arte HD (deu)\n\n"
+        f"[0]\nId=343\nDate=01.11.2026\nTime=20:15:00\nDuration={duration}\nTitle=Rebecca\n"
+        f"Info=Spielfilm USA 1940\nDescription={plot}\n",
+        encoding="utf-8",
+    )
+
+
+def pool_recording(folder: Path, stem: str, duration: str, plot: str, size: int = 1000) -> None:
+    (folder / f"{stem}.ts").write_bytes(b"\0" * size)
+    (folder / f"{stem}.log").write_text("arte HD (deu) 01/11/2026\n", encoding="utf-8")
+    (folder / f"{stem}.ts.INFO.log").write_text("info\n", encoding="utf-8")
+    sidecar(folder / f"{stem}.txt", duration, plot)
+
+
+def movie(path: Path, duration: str, plot: str) -> MovieFile:
+    sidecar(path.with_suffix(".txt"), duration, plot)
+    path.write_bytes(b"\0" * 500)
+    return MovieFile(
+        path=path,
+        canonical_key="rebecca",
+        aliases=(),
+        year=1940,
+        log_status="current",
+        metadata=None,
+        duration_seconds=None,
+        width=1920,
+        height=1080,
+        audio_codecs=("ac3",),
+        audio_channels=(2,),
+    )
+
+
+def index_with(*movies: MovieFile) -> LibraryIndex:
+    by_key: dict[str, tuple[MovieFile, ...]] = {}
+    for entry in movies:
+        by_key[entry.canonical_key] = (*by_key.get(entry.canonical_key, ()), entry)
+    return LibraryIndex(
+        movies=tuple(movies),
+        by_canonical_key=by_key,
+        scan_errors=(),
+        by_name_key=by_key,
+    )
+
+
+def make_index(tmp_path: Path, duration: str = "02:05:00", plot: str = "Hitchcocks schwärzestes Märchen") -> LibraryIndex:
+    library = tmp_path / "library" / "Rebecca.mkv"
+    library.parent.mkdir(parents=True, exist_ok=True)
+    return index_with(movie(library, duration, plot))
+
+
+PLOT = "Hitchcocks schwärzestes Märchen"
+
+
+def test_identical_runtime_and_plot_counts_as_duplicate(tmp_path: Path) -> None:
+    pool = tmp_path / "pool"
+    pool.mkdir()
+    pool_recording(pool, "Rebecca_2026-11-01-20-13-06-arte HD (deu)", "02:05:00", PLOT)
+
+    scan = scan_pool(pool, pool / "_archive", make_index(tmp_path))
+
+    assert len(scan.recordings) == 1
+    assert [match.recording.title for match in scan.duplicates] == ["Rebecca"]
+    assert scan.candidates == ()
+    assert scan.duplicates[0].library_path.name == "Rebecca.mkv"
+
+
+def test_same_series_but_other_plot_is_only_a_candidate(tmp_path: Path) -> None:
+    pool = tmp_path / "pool"
+    pool.mkdir()
+    pool_recording(pool, "Rebecca_2026-11-01-20-13-06-arte HD (deu)", "02:05:00", "Ein anderer Fall")
+
+    scan = scan_pool(pool, pool / "_archive", make_index(tmp_path))
+
+    assert scan.duplicates == ()
+    assert len(scan.candidates) == 1
+    assert scan.candidates[0].reason == "same runtime, different plot - another episode of the series"
+
+
+def test_other_runtime_is_only_a_candidate(tmp_path: Path) -> None:
+    pool = tmp_path / "pool"
+    pool.mkdir()
+    pool_recording(pool, "Rebecca_2026-11-01-20-13-06-arte HD (deu)", "02:15:00", PLOT)
+
+    scan = scan_pool(pool, pool / "_archive", make_index(tmp_path))
+
+    assert scan.duplicates == ()
+    assert scan.candidates[0].reason == "different runtime - another cut or another airing"
+
+
+def test_recording_without_library_entry_stays_unique(tmp_path: Path) -> None:
+    pool = tmp_path / "pool"
+    pool.mkdir()
+    pool_recording(pool, "Fremdes_2026-11-01-20-13-06-arte HD (deu)", "01:00:00", PLOT)
+
+    scan = scan_pool(pool, pool / "_archive", make_index(tmp_path))
+
+    assert scan.matches == ()
+    assert [entry.title for entry in scan.unique] == ["Fremdes"]
+
+
+def test_missing_pool_folder_is_reported_not_raised(tmp_path: Path) -> None:
+    scan = scan_pool(tmp_path / "nope", tmp_path / "archive", make_index(tmp_path))
+
+    assert scan.recordings == ()
+    assert "pool folder not available" in scan.errors[0]
+
+
+def test_move_carries_every_sibling_into_the_archive(tmp_path: Path) -> None:
+    pool = tmp_path / "pool"
+    pool.mkdir()
+    stem = "Rebecca_2026-11-01-20-13-06-arte HD (deu)"
+    pool_recording(pool, stem, "02:05:00", PLOT)
+    archive = tmp_path / "archive"
+    scan = scan_pool(pool, archive, make_index(tmp_path))
+
+    outcome = move_to_archive(scan, [stem])
+
+    assert [item.stem for item in outcome.moved] == [stem]
+    assert sorted(item.name for item in pool.iterdir()) == []
+    assert sorted(entry.name for entry in archive.iterdir()) == [
+        f"{stem}.log",
+        f"{stem}.ts",
+        f"{stem}.ts.INFO.log",
+        f"{stem}.txt",
+    ]
+    assert outcome.freed > 0
+
+
+def test_move_refuses_a_candidate_that_is_not_identical(tmp_path: Path) -> None:
+    pool = tmp_path / "pool"
+    pool.mkdir()
+    stem = "Rebecca_2026-11-01-20-13-06-arte HD (deu)"
+    pool_recording(pool, stem, "02:15:00", PLOT)
+    scan = scan_pool(pool, tmp_path / "archive", make_index(tmp_path))
+
+    outcome = move_to_archive(scan, [stem])
+
+    assert outcome.moved == ()
+    assert outcome.skipped[0][1].startswith("different runtime")
+    assert (pool / f"{stem}.ts").exists()
+
+
+def test_move_never_overwrites_an_archived_recording(tmp_path: Path) -> None:
+    pool = tmp_path / "pool"
+    pool.mkdir()
+    stem = "Rebecca_2026-11-01-20-13-06-arte HD (deu)"
+    pool_recording(pool, stem, "02:05:00", PLOT)
+    archive = tmp_path / "archive"
+    archive.mkdir()
+    (archive / f"{stem}.ts").write_bytes(b"older")
+    scan = scan_pool(pool, archive, make_index(tmp_path))
+
+    outcome = move_to_archive(scan, [stem])
+
+    assert outcome.moved == ()
+    assert outcome.skipped[0][1].startswith("already in the archive")
+    assert (archive / f"{stem}.ts").read_bytes() == b"older"
+    assert (pool / f"{stem}.ts").exists()
+
+
+def test_move_ignores_unknown_stems(tmp_path: Path) -> None:
+    pool = tmp_path / "pool"
+    pool.mkdir()
+    scan = scan_pool(pool, tmp_path / "archive", make_index(tmp_path))
+
+    outcome = move_to_archive(scan, ["gibt-es-nicht"])
+
+    assert outcome.moved == ()
+    assert outcome.skipped == (("gibt-es-nicht", "not in the last scan"),)
