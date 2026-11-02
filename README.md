@@ -472,9 +472,59 @@ time the scan stores, the same field the "Added" filter uses; a recording whose
 time is unknown never matches a `dm:` term.
 
 Supported is what the library can answer. Everything has more, and these are
-deliberately absent: `ext:` (every file is an `.mkv`), wildcards `*` and `?`,
-`regex:`, `content:` and `size:` — the size is in the index but not in the rows a
-search returns.
+deliberately absent: `ext:`, wildcards `*` and `?`, `regex:`, `content:` and
+`size:` — the size is in the index but not in the rows a search returns.
+
+### What each field searches
+
+| Field | Searches | Understands |
+|---|---|---|
+| Media Library · Title or series | file name, with `path:` the full path | all of the above |
+| Media Library · Genre / Root / Log status / Added | a separate filter each | — |
+| Series · Series name | the series part of the file name and of the EPG title | terms, `\|`, `!`, quotes |
+| Timers · Title, subtitle or series | title and subtitle of every timer | terms, `\|`, `!`, quotes |
+| EPG decisions · Title or subtitle | title and subtitle of every airing | terms, `\|`, `!`, quotes |
+
+The three lists that filter in the browser search the text they show; `path:` and
+`dm:` would have nothing to compare there, which is why they only work in the
+Media Library and in the chat tools.
+
+### Examples
+
+Media Library:
+
+| Query | Finds |
+|---|---|
+| `wilsberg jahre` | every Wilsberg whose name also carries "jahre" |
+| `wilsberg\|tatort` | every Wilsberg and every Tatort |
+| `!wilsberg dm:7d` | what arrived in the last week, Wilsberg excluded |
+| `path:FilmeHD3` | everything stored in that folder |
+| `"in aller freund" dm:2026-10` | the series, limited to October's arrivals |
+
+Series:
+
+| Query | Finds |
+|---|---|
+| `in aller` | the series *In aller Freundschaft* — two terms, both in the name |
+| `wilsberg\|tatort` | whichever of the two the name contains |
+| `!wilsberg in aller` | series whose name carries both words but not "wilsberg" |
+
+Timers and EPG decisions:
+
+| Query | Finds |
+|---|---|
+| `tatort` | every timer or airing that carries the word |
+| `polizeiruf\|tatort` | either of the two |
+| `tatort !wiederholung` | Tatort rows without "wiederholung" |
+| `"die sendung mit der maus"` | the phrase as one piece |
+
+Chat:
+
+| Question | Call the model makes |
+|---|---|
+| "welche Spielfilme kamen diese Woche" | `library_search(kind="spielfilm", days=7)` |
+| "gibt es Wilsberg-Folgen von letzter Woche" | `library_search(q="wilsberg", days=7)` |
+| "läuft heute Tatort" | `lookup(q="tatort")` |
 
 ## The Media Library tab
 
