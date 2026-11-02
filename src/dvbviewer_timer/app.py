@@ -1752,7 +1752,6 @@ class TimerApplication:
             # The same rules the planner matches an airing with, so the pool and
             # the plan agree on which library name a recording answers to.
             PoolPolicy(
-                runtime_tolerance_percent=self.config.quality.duration_tolerance_percent,
                 strip_patterns=self.duplicate_policy.strip_patterns,
                 name_excludes=tuple(name_excludes),
                 subtitle_excludes=tuple(subtitle_excludes),
@@ -1781,17 +1780,15 @@ class TimerApplication:
                 "size": recording.size,
                 "files": [entry.name for entry in recording.files],
                 "duration": recording.duration,
+                "name": match.name,
+                "year": match.year,
                 "library_path": str(match.library_path),
                 "library_size": match.library_size,
-                "library_duration": match.library_duration,
-                "identical": match.identical,
-                "reason": match.reason,
             }
 
         return self.with_play_links(
             {
                 "duplicates": [row(match) for match in scan.duplicates],
-                "candidates": [row(match) for match in scan.candidates],
                 "unique": [
                     {
                         "stem": recording.stem,
@@ -2369,7 +2366,6 @@ def create_app(
                     else "the library index has not been built yet - run a cycle first"
                 ),
                 "duplicates": [],
-                "candidates": [],
                 "unique": [],
                 "errors": [],
             }

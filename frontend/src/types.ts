@@ -326,11 +326,10 @@ export interface PoolEntry {
   size: number;
   duration: string | null;
   files?: string[];
+  name?: string;
+  year?: number | null;
   library_path?: string;
   library_size?: number;
-  library_duration?: string | null;
-  identical?: boolean;
-  reason?: string;
   play?: Record<string, string>;
 }
 
@@ -343,7 +342,6 @@ export interface PoolReport {
   scanned_at?: string | null;
   recordings?: number;
   duplicates: PoolEntry[];
-  candidates: PoolEntry[];
   unique: PoolEntry[];
   errors: string[];
 }

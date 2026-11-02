@@ -2702,7 +2702,7 @@ onBeforeUnmount(() => {
                   <p class="eyebrow">{{ t("TASK") }}</p>
                   <h3>{{ t("Duplicate recordings in the pool") }}</h3>
                   <p class="muted">
-                    {{ t("A recording counts as duplicate only when the library holds the same film with a comparable runtime and the same plot. Another episode of the same series has a different plot and stays in the pool for review.") }}
+                    {{ t("A recording counts as duplicate when the library already holds the name Avior-Go would write for it: title and subtitle through its exclusion lists, prefixes and banners dropped, the release year as the only further distinction. Nothing else is compared.") }}
                   </p>
                 </div>
                 <v-btn color="primary" prepend-icon="mdi-magnify" :loading="poolLoading" @click="scanPool">{{ t("Scan pool") }}</v-btn>
@@ -2720,7 +2720,6 @@ onBeforeUnmount(() => {
               <template v-if="poolReport?.ready">
                 <div class="pool-summary">
                   <v-chip variant="tonal" color="success">{{ t("Duplicates: {count}", { count: poolReport.duplicates.length }) }}</v-chip>
-                  <v-chip variant="tonal" color="warning">{{ t("For review: {count}", { count: poolReport.candidates.length }) }}</v-chip>
                   <v-chip variant="tonal">{{ t("Unique: {count}", { count: poolReport.unique.length }) }}</v-chip>
                   <v-btn variant="text" size="small" :disabled="!poolReport.duplicates.length" @click="toggleAllPool">
                     {{ poolSelection.length === poolReport.duplicates.length ? t("Select none") : t("Select all") }}
@@ -2753,7 +2752,7 @@ onBeforeUnmount(() => {
                         <td>{{ formatBytes(entry.size) }}</td>
                         <td>
                           {{ entry.library_path }}
-                          <span class="table-subtitle">{{ t("{size}, {duration}", { size: formatBytes(entry.library_size ?? 0), duration: entry.library_duration ?? "—" }) }}</span>
+                          <span class="table-subtitle">{{ formatBytes(entry.library_size ?? 0) }}</span>
                         </td>
                       </tr>
                     </tbody>
@@ -2771,35 +2770,6 @@ onBeforeUnmount(() => {
                   </v-btn>
                 </div>
 
-                <template v-if="poolReport.candidates.length">
-                  <h4 class="pool-heading">{{ t("Kept for review") }}</h4>
-                  <div class="table-scroll">
-                    <table class="data-table">
-                      <thead>
-                        <tr>
-                          <th>{{ t("Recording") }}</th>
-                          <th>{{ t("Size") }}</th>
-                          <th>{{ t("In the library") }}</th>
-                          <th>{{ t("Why it stays") }}</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        <tr v-for="entry in poolReport.candidates" :key="entry.stem">
-                          <td>
-                            <strong>{{ entry.title }}</strong>
-                            <span class="table-subtitle">{{ entry.channel }} · {{ formatDate(entry.recorded_at) }} · {{ entry.duration }}</span>
-                          </td>
-                          <td>{{ formatBytes(entry.size) }}</td>
-                          <td>
-                            {{ entry.library_path }}
-                            <span class="table-subtitle">{{ t("{size}, {duration}", { size: formatBytes(entry.library_size ?? 0), duration: entry.library_duration ?? "—" }) }}</span>
-                          </td>
-                          <td class="reason-cell">{{ tServer(entry.reason) }}</td>
-                        </tr>
-                      </tbody>
-                    </table>
-                  </div>
-                </template>
               </template>
             </v-card>
 
