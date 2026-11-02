@@ -634,6 +634,10 @@ def _existing_copies_status(
     quality: QualityConfig,
     policy: DuplicatePolicy | None = None,
 ) -> tuple[bool, bool, str, MovieFile | None, frozenset[str] | None]:
+    # Only .mkv is an acceptable existing copy. An .mp4 of the same film is in the
+    # library for searching and playing, but it must not stop a recording - the
+    # operator's rule, and Avior-Go writes .mkv.
+    movies = [movie for movie in movies if movie.path.suffix.casefold() == ".mkv"]
     if not movies:
         return False, False, "new matching movie", None, None
     checks = [

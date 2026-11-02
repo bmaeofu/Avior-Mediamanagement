@@ -429,6 +429,14 @@ view with as many rows as the budget allows, the counts, `rows_of`, `rows_shown`
 and `truncated_for_model: true`. Measured on a live result of 106 060 characters:
 30 of 327 rows, 5 720 characters, valid JSON.
 
+## What the library indexes
+
+`.mkv` and `.mp4` under the configured roots. Both are searched, listed and
+playable; only `.mkv` counts as an existing acceptable copy when the planner
+decides whether an airing is recorded again. An `.mp4` of the same film therefore
+shows up in the Media Library without stopping a recording - Avior-Go writes
+`.mkv`, and that is the copy the comparison is about.
+
 ## The search field
 
 The Media Library searches the way Everything does, because that is the syntax the

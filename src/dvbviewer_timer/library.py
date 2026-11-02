@@ -10,6 +10,11 @@ from typing import Sequence
 
 from movie_metadata.metadata import extract_txt_metadata
 
+# What the index holds. Both are searchable and playable; only .mkv counts as an
+# existing acceptable copy when the planner decides whether an airing is recorded
+# again - the operator's rule, and Avior-Go re-encodes to .mkv.
+LIBRARY_SUFFIXES = (".mkv", ".mp4")
+
 from .log_metadata import RecordingMetadata
 
 from .log_metadata import LogFacts, RecordingMetadata, parse_log_facts
@@ -556,7 +561,7 @@ def scan_library(
                 sizes = {}
                 modified_times = {}
                 for entry in collected:
-                    if entry.name.casefold().endswith(".mkv"):
+                    if entry.name.casefold().endswith(LIBRARY_SUFFIXES):
                         files.append(entry.name)
                         try:
                             # Windows answers this from the directory listing it

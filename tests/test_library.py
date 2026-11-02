@@ -17,7 +17,7 @@ def test_scan_indexes_every_mkv_by_file_name(tmp_path: Path) -> None:
     movie_dir = tv / "FilmeHD" / "FilmeHD7"
     movie = make_recording(movie_dir, "Alles gelogen (2024) - Spielfilm Deutschland 2024")
     make_recording(movie_dir, "Zweiter Film")
-    (movie_dir / "ignore.mp4").write_bytes(b"not scanned")
+    (movie_dir / "ignore.txt").write_bytes(b"not scanned")
 
     index = scan_library([tv])
 
@@ -25,6 +25,21 @@ def test_scan_indexes_every_mkv_by_file_name(tmp_path: Path) -> None:
     assert len(index.movies) == 2
     assert movie in {entry.path for entry in index.movies}
     assert index.scan_errors == ()
+
+
+def test_scan_indexes_mp4_although_it_is_never_an_acceptable_copy(tmp_path: Path) -> None:
+    """Searchable and playable, but the planner compares .mkv only."""
+    tv = tmp_path / "media" / "tv"
+    movie_dir = tv / "FilmeHD" / "FilmeHD7"
+    mkv = make_recording(movie_dir, "Ein Film")
+    mp4 = movie_dir / "Ein Film.mp4"
+    mp4.write_bytes(b"")
+
+    index = scan_library([tv])
+
+    # Both are indexed; that an .mp4 never stops a recording is checked in the
+    # planner tests, against the rule itself rather than a copy of it.
+    assert {entry.path for entry in index.movies} == {mkv, mp4}
 
 
 def test_scan_does_not_open_sidecars(tmp_path: Path) -> None:

@@ -1203,3 +1203,33 @@ def test_a_rule_can_ask_for_every_audio_track() -> None:
         log_reader=reader(),
     )
     assert plain.intents[0].all_audio_tracks is None
+
+
+def test_an_mp4_copy_does_not_count_as_an_existing_recording() -> None:
+    """The library holds .mp4 for searching; only .mkv stops a recording."""
+    from dvbviewer_timer.planner import _existing_copies_status
+
+    as_mp4 = replace(library_movie(), path=Path("/media/tv/FilmeHD/Alles gelogen.mp4"))
+    event = epg_event(21)
+
+    force, accepted, reason, _best, _keys = _existing_copies_status(
+        [as_mp4], [event], {}, reader(), quality()
+    )
+
+    assert accepted is False
+    assert force is False
+    assert reason == "new matching movie"
+
+
+def test_the_mkv_beside_it_still_counts() -> None:
+    from dvbviewer_timer.planner import _existing_copies_status
+
+    as_mp4 = replace(library_movie(), path=Path("/media/tv/FilmeHD/Alles gelogen.mp4"))
+    as_mkv = library_movie()
+    event = epg_event(21)
+
+    _force, accepted, _reason, _best, _keys = _existing_copies_status(
+        [as_mp4, as_mkv], [event], {}, reader(), quality()
+    )
+
+    assert accepted is True
