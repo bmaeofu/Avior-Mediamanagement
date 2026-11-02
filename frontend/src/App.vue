@@ -28,6 +28,8 @@ import {
   removeInclude,
   getStatus,
   getLibrary,
+  getLibrarySidecar,
+  getLibrarySidecars,
   getLibrarySuggestions,
   getTimers,
   reconcileNow,
@@ -968,6 +970,48 @@ function playUrl(row: { play?: { name: string; url: string }[] }): string | null
 function play(row: { play?: { name: string; url: string }[] }): void {
   const url = playUrl(row);
   if (url) window.location.href = url;
+}
+
+// The text files beside a recording: DVBMS info, recording log, scraper NFO and
+// plot. Read on demand, and only for a recording the index knows.
+const sidecarOpen = ref(false);
+const sidecarPath = ref("");
+const sidecarKinds = ref<string[]>([]);
+const sidecarKind = ref("");
+const sidecarText = ref("");
+const sidecarLoading = ref(false);
+const sidecarError = ref("");
+
+async function openSidecars(path: string): Promise<void> {
+  sidecarOpen.value = true;
+  sidecarPath.value = path;
+  sidecarKinds.value = [];
+  sidecarText.value = "";
+  sidecarError.value = "";
+  sidecarLoading.value = true;
+  try {
+    const result = await getLibrarySidecars(path);
+    sidecarKinds.value = result.kinds;
+    if (result.kinds.length) await showSidecar(result.kinds[0]);
+  } catch (error) {
+    sidecarError.value = errorMessage(error);
+  } finally {
+    sidecarLoading.value = false;
+  }
+}
+
+async function showSidecar(kind: string): Promise<void> {
+  sidecarKind.value = kind;
+  sidecarLoading.value = true;
+  sidecarError.value = "";
+  try {
+    sidecarText.value = await getLibrarySidecar(sidecarPath.value, kind);
+  } catch (error) {
+    sidecarText.value = "";
+    sidecarError.value = errorMessage(error);
+  } finally {
+    sidecarLoading.value = false;
+  }
 }
 
 const libraryQuery = ref("");
@@ -2397,7 +2441,7 @@ onBeforeUnmount(() => {
                       <td>{{ row.duration_minutes ? `${row.duration_minutes} min` : "—" }}</td>
                       <td>{{ row.log_status || "—" }}</td>
                       <td class="series-path">{{ row.path }}</td>
-                      <td>
+                      <td class="row-actions">
                         <v-btn
                           v-if="playUrl(row)"
                           size="x-small"
@@ -2408,6 +2452,14 @@ onBeforeUnmount(() => {
                           @click="play(row)"
                         >
                           Play
+                        </v-btn>
+                        <v-btn
+                          size="x-small"
+                          variant="text"
+                          :title="`Text files beside ${row.name}`"
+                          @click="openSidecars(row.path)"
+                        >
+                          Text
                         </v-btn>
                       </td>
                     </tr>
@@ -2424,6 +2476,37 @@ onBeforeUnmount(() => {
                 >Next</v-btn>
               </div>
             </v-card>
+
+            <v-dialog v-model="sidecarOpen" max-width="900">
+              <v-card>
+                <v-card-title class="sidecar-title">
+                  <span>{{ sidecarPath.split(/[\\/]/).pop() }}</span>
+                  <v-btn icon="mdi-close" variant="text" size="small" @click="sidecarOpen = false" />
+                </v-card-title>
+                <v-card-text>
+                  <div v-if="!sidecarKinds.length && !sidecarLoading" class="empty-state">
+                    No text file beside this recording.
+                  </div>
+                  <template v-else>
+                    <v-btn-toggle v-model="sidecarKind" mandatory density="compact" class="sidecar-kinds">
+                      <v-btn
+                        v-for="kind in sidecarKinds"
+                        :key="kind"
+                        :value="kind"
+                        size="small"
+                        @click="showSidecar(kind)"
+                      >
+                        {{ kind }}
+                      </v-btn>
+                    </v-btn-toggle>
+                    <v-alert v-if="sidecarError" type="error" variant="tonal" density="compact">
+                      {{ sidecarError }}
+                    </v-alert>
+                    <pre v-else class="sidecar-text">{{ sidecarText }}</pre>
+                  </template>
+                </v-card-text>
+              </v-card>
+            </v-dialog>
           </v-window-item>
 
           <v-window-item value="decisions">
@@ -3637,6 +3720,23 @@ h3 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -.015em; }
 .chat-served-by { font-size: 11px; color: #75837b; margin: -2px 0 8px 4px; }
 .suggestion-row { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 .library-pager { display: flex; justify-content: flex-end; gap: 8px; padding: 8px 16px 16px; }
+.row-actions { white-space: nowrap; }
+.row-actions .v-btn { margin-left: 2px; }
+.sidecar-title { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.sidecar-kinds { margin-bottom: 10px; flex-wrap: wrap; }
+.sidecar-text {
+  max-height: 60vh;
+  overflow: auto;
+  margin: 0;
+  padding: 12px;
+  background: #f4f7f5;
+  border: 1px solid #dfe7e1;
+  border-radius: 6px;
+  font-size: 12px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
 .data-table th.sortable { cursor: pointer; user-select: none; white-space: nowrap; }
 .data-table th.sortable:hover { color: #1f4d3a; }
 .play-target { max-width: 170px; }

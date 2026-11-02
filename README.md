@@ -429,6 +429,18 @@ view with as many rows as the budget allows, the counts, `rows_of`, `rows_shown`
 and `truncated_for_model: true`. Measured on a live result of 106 060 characters:
 30 of 327 rows, 5 720 characters, valid JSON.
 
+## The text files beside a recording
+
+Every recording has siblings: `<name>.txt` (DVBMS's metadata), `<name>.log` (the
+recording log), `<name>.nfo` and `<name>.plot.txt` (the scraper's result). The
+Media Library shows a **Text** button per row; it opens the ones that exist, and
+switching between them costs one request each.
+
+`GET /api/library/sidecar?path=…&kind=txt|log|nfo|plot` answers with the file
+itself, capped at 500 kB. The path must be a recording the last scan found -
+anything else is refused with 404, so the endpoint cannot be used to read files
+outside the library.
+
 ## What the library indexes
 
 `.mkv` and `.mp4` under the configured roots. Both are searched, listed and

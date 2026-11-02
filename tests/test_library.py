@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from dvbviewer_timer.library import name_keys, normalize_title, scan_library
 
 
@@ -353,3 +355,33 @@ def test_the_recording_date_comes_before_the_file_creation(tmp_path) -> None:
     assert sidecar_recorded_at(only_created) == "2026-10-06"
     assert sidecar_recorded_at(neither) is None
     assert sidecar_recorded_at(without_txt) is None
+
+
+def test_the_sidecars_of_a_recording_are_found_and_read(tmp_path: Path) -> None:
+    """The siblings of an .mkv: DVBMS info, log, scraper NFO and plot."""
+    from dvbviewer_timer.library import read_sidecar, sidecar_kinds
+
+    video = tmp_path / "Ein Film.mkv"
+    video.write_bytes(b"")
+    (tmp_path / "Ein Film.txt").write_text("Info=X", encoding="utf-8")
+    (tmp_path / "Ein Film.log").write_text("Timer Name: X", encoding="utf-8")
+    (tmp_path / "Ein Film.plot.txt").write_text("NFO: X", encoding="utf-8")
+
+    assert sidecar_kinds(video) == ["txt", "log", "plot"]
+    assert read_sidecar(video, "plot") == "NFO: X"
+    # An unknown kind is a programming error; a known one that is missing is a
+    # missing file - the endpoint checks the list before it reads.
+    with pytest.raises(ValueError):
+        read_sidecar(video, "bogus")
+    with pytest.raises(FileNotFoundError):
+        read_sidecar(video, "nfo")
+
+
+def test_a_sidecar_read_is_capped(tmp_path: Path) -> None:
+    from dvbviewer_timer.library import read_sidecar
+
+    video = tmp_path / "Gross.mkv"
+    video.write_bytes(b"")
+    (tmp_path / "Gross.log").write_text("x" * 5000, encoding="utf-8")
+
+    assert len(read_sidecar(video, "log", limit=100)) == 100

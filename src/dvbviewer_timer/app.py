@@ -74,6 +74,8 @@ from .library import (
     LibraryIndex,
     MovieFile,
     log_facts_for,
+    read_sidecar,
+    sidecar_kinds,
     sidecar_recorded_at,
     sidecar_year,
     library_from_payload,
@@ -1604,6 +1606,20 @@ class TimerApplication:
             owners_by_signature,
         )
 
+    def known_recording(self, path: str) -> Path | None:
+        """The index entry for a path, so a sidecar read cannot leave the library.
+
+        Only a recording the last scan found has sidecars worth reading; anything
+        else is refused instead of being read from disk.
+        """
+        library = self.last_library
+        if library is None or not path:
+            return None
+        for movie in library.movies:
+            if str(movie.path) == path:
+                return movie.path
+        return None
+
     def path_exists(self, path: str) -> bool:
         """Does this path name a recording in the index?
 
@@ -2168,6 +2184,29 @@ def create_app(
         # The page is what the operator reads, so its resolution comes from the
         # log beside each file - the index itself is name-only.
         return service.with_quality(service.with_play_links(result))
+
+    @app.get("/api/library/sidecars")
+    async def get_library_sidecars(path: str):
+        """Which text files sit beside one recording."""
+        recording = service.known_recording(path)
+        if recording is None:
+            raise HTTPException(status_code=404, detail=f"unknown recording: {path}")
+        return {"path": path, "kinds": sidecar_kinds(recording)}
+
+    @app.get("/api/library/sidecar", response_class=PlainTextResponse)
+    async def get_library_sidecar(path: str, kind: str):
+        """The text of one sidecar: log, DVBMS info, scraper NFO, plot."""
+        recording = service.known_recording(path)
+        if recording is None:
+            raise HTTPException(status_code=404, detail=f"unknown recording: {path}")
+        if kind not in sidecar_kinds(recording):
+            raise HTTPException(
+                status_code=404, detail=f"no {kind} beside this recording"
+            )
+        try:
+            return await asyncio.to_thread(read_sidecar, recording, kind)
+        except OSError as exc:
+            raise HTTPException(status_code=500, detail=str(exc)) from exc
 
     @app.get("/api/library/suggest")
     async def get_library_suggest(q: str = "", limit: int = 20):

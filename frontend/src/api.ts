@@ -311,3 +311,17 @@ export function getLibrarySuggestions(
 ): Promise<{ series: string[]; titles: string[] }> {
   return request(`/api/library/suggest?q=${encodeURIComponent(q)}&limit=${limit}`);
 }
+
+export function getLibrarySidecars(path: string): Promise<{ kinds: string[] }> {
+  return request(`/api/library/sidecars?path=${encodeURIComponent(path)}`);
+}
+
+/// Plain text, not JSON: the answer is the file itself.
+export async function getLibrarySidecar(path: string, kind: string): Promise<string> {
+  const url = `/api/library/sidecar?path=${encodeURIComponent(path)}&kind=${encodeURIComponent(kind)}`;
+  const response = await fetch(url, { headers: { Accept: "text/plain" } });
+  if (!response.ok) {
+    throw new Error(`Request failed (${response.status})`);
+  }
+  return response.text();
+}

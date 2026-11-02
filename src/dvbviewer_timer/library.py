@@ -203,6 +203,44 @@ def _sidecar_info_year(base: str, modified: float) -> int | None:
     return None
 
 
+# The text files that sit beside a recording. "plot" is the scraper's summary,
+# which DVBMS writes as "<name>.plot.txt" - a second suffix, hence the explicit
+# mapping instead of Path.with_suffix.
+SIDECAR_KINDS: dict[str, str] = {
+    "txt": ".txt",
+    "log": ".log",
+    "nfo": ".nfo",
+    "plot": ".plot.txt",
+}
+
+
+def sidecar_path(recording: Path, kind: str) -> Path | None:
+    """The sidecar of one kind beside a recording, or None for an unknown kind."""
+    suffix = SIDECAR_KINDS.get(kind)
+    if suffix is None:
+        return None
+    base = recording.with_suffix("")
+    return base.parent / (base.name + suffix)
+
+
+def sidecar_kinds(recording: Path) -> list[str]:
+    """Which sidecars exist, in the order the interface offers them."""
+    return [
+        kind
+        for kind in SIDECAR_KINDS
+        if (candidate := sidecar_path(recording, kind)) is not None and candidate.is_file()
+    ]
+
+
+def read_sidecar(recording: Path, kind: str, limit: int = 512_000) -> str:
+    """The text of one sidecar, capped so a huge log cannot flood the interface."""
+    candidate = sidecar_path(recording, kind)
+    if candidate is None:
+        raise ValueError(f"unknown sidecar kind: {kind}")
+    with candidate.open("r", encoding="utf-8", errors="replace") as handle:
+        return handle.read(limit)
+
+
 _DATE_FIELD = re.compile(r"^Date=(\d{2})\.(\d{2})\.(\d{4})", re.MULTILINE)
 _CREATED_FIELD = re.compile(r"^Created=(\d{2})\.(\d{2})\.(\d{4})", re.MULTILINE)
 
