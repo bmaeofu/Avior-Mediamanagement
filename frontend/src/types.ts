@@ -74,6 +74,8 @@ export interface TimerRecord {
   recording: boolean;
   movie_key: string | null;
   file_name: string;
+  /** Path of the recording in the library, when it already exists. */
+  existing?: string | null;
   open: boolean;
   channel_name: string;
   subtitle: string;

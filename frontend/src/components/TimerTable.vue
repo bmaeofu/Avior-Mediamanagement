@@ -7,7 +7,7 @@ const props = withDefaults(defineProps<{ items: TimerRecord[]; timezone?: string
   timezone: "Europe/Berlin",
 });
 
-const emit = defineEmits<{ exclude: [timer: TimerRecord] }>();
+const emit = defineEmits<{ exclude: [timer: TimerRecord]; text: [timer: TimerRecord] }>();
 
 function formatDate(value: string): string {
   return formatServiceTime(value, props.timezone);
@@ -72,7 +72,18 @@ function runtime(timer: TimerRecord): string {
               {{ timer.recording ? "Recording" : timer.open ? "Scheduled" : "Completed" }}
             </v-chip>
           </td>
-          <td>
+          <td class="row-actions">
+            <!-- Only when the library already holds this recording: the text
+                 files belong to the file, not to the timer. -->
+            <v-btn
+              v-if="timer.existing"
+              size="small"
+              variant="text"
+              :title="timer.existing"
+              @click="emit('text', timer)"
+            >
+              Text
+            </v-btn>
             <v-btn size="small" variant="text" @click="emit('exclude', timer)">Exclude</v-btn>
           </td>
         </tr>
@@ -82,6 +93,7 @@ function runtime(timer: TimerRecord): string {
 </template>
 
 <style scoped>
+.row-actions { white-space: nowrap; }
 .reason-cell {
   max-width: 340px;
   white-space: normal;

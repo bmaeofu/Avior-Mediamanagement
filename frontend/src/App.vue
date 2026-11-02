@@ -2587,36 +2587,6 @@ onBeforeUnmount(() => {
               </div>
             </v-card>
 
-            <v-dialog v-model="sidecarOpen" max-width="900">
-              <v-card>
-                <v-card-title class="sidecar-title">
-                  <span>{{ sidecarPath.split(/[\\/]/).pop() }}</span>
-                  <v-btn icon="mdi-close" variant="text" size="small" @click="sidecarOpen = false" />
-                </v-card-title>
-                <v-card-text>
-                  <div v-if="!sidecarKinds.length && !sidecarLoading" class="empty-state">
-                    No text file beside this recording.
-                  </div>
-                  <template v-else>
-                    <v-btn-toggle v-model="sidecarKind" mandatory density="compact" class="sidecar-kinds">
-                      <v-btn
-                        v-for="kind in sidecarKinds"
-                        :key="kind"
-                        :value="kind"
-                        size="small"
-                        @click="showSidecar(kind)"
-                      >
-                        {{ sidecarLabel(kind) }}
-                      </v-btn>
-                    </v-btn-toggle>
-                    <v-alert v-if="sidecarError" type="error" variant="tonal" density="compact">
-                      {{ sidecarError }}
-                    </v-alert>
-                    <pre v-else class="sidecar-text">{{ sidecarText }}</pre>
-                  </template>
-                </v-card-text>
-              </v-card>
-            </v-dialog>
           </v-window-item>
 
           <v-window-item value="decisions">
@@ -2947,7 +2917,12 @@ onBeforeUnmount(() => {
               </template>
 
               <template v-else-if="timerList !== 'caps'">
-                <TimerTable :items="timerPageRows" :timezone="config?.timer.timezone ?? 'Europe/Berlin'" @exclude="onExcludeTimer" />
+                <TimerTable
+                  :items="timerPageRows"
+                  :timezone="config?.timer.timezone ?? 'Europe/Berlin'"
+                  @exclude="onExcludeTimer"
+                  @text="(timer) => timer.existing && openSidecars(timer.existing)"
+                />
                 <div v-if="selectedTimers.length > TIMER_PAGE_SIZE" class="table-pager">
                   <span class="muted small-note">{{ timerPageLabel }}</span>
                   <div class="pager-buttons">
@@ -3140,6 +3115,14 @@ onBeforeUnmount(() => {
                             @click="play(row)"
                           >
                             Play
+                          </v-btn>
+                          <v-btn
+                            size="x-small"
+                            variant="text"
+                            :title="`Text files beside ${row.path}`"
+                            @click="openSidecars(row.path)"
+                          >
+                            Text
                           </v-btn>
                         </td>
                         <td>{{ row.copies }}</td>
@@ -3476,6 +3459,37 @@ onBeforeUnmount(() => {
             </v-card>
           </v-window-item>
         </v-window>
+        <v-dialog v-model="sidecarOpen" max-width="900">
+              <v-card>
+                <v-card-title class="sidecar-title">
+                  <span>{{ sidecarPath.split(/[\\/]/).pop() }}</span>
+                  <v-btn icon="mdi-close" variant="text" size="small" @click="sidecarOpen = false" />
+                </v-card-title>
+                <v-card-text>
+                  <div v-if="!sidecarKinds.length && !sidecarLoading" class="empty-state">
+                    No text file beside this recording.
+                  </div>
+                  <template v-else>
+                    <v-btn-toggle v-model="sidecarKind" mandatory density="compact" class="sidecar-kinds">
+                      <v-btn
+                        v-for="kind in sidecarKinds"
+                        :key="kind"
+                        :value="kind"
+                        size="small"
+                        @click="showSidecar(kind)"
+                      >
+                        {{ sidecarLabel(kind) }}
+                      </v-btn>
+                    </v-btn-toggle>
+                    <v-alert v-if="sidecarError" type="error" variant="tonal" density="compact">
+                      {{ sidecarError }}
+                    </v-alert>
+                    <pre v-else class="sidecar-text">{{ sidecarText }}</pre>
+                  </template>
+                </v-card-text>
+              </v-card>
+            </v-dialog>
+
 
         <footer class="page-footer">
           <span>Last refresh: {{ formatDate(lastUpdated.status) }}</span>

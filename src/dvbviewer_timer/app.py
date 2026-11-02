@@ -2081,6 +2081,17 @@ def create_app(
                     name_excludes,
                     subtitle_excludes,
                 )
+            # Does the library already hold this recording? The name Avior-Go will
+            # write decides it, and the path lets the interface offer its text files.
+            library = service.last_library
+            existing: str | None = None
+            if library is not None:
+                generated = value.get("file_name") or timer.title
+                for movie in library.by_name_key.get(normalize_title(str(generated)), ()):
+                    if movie.path.suffix.casefold() == ".mkv":
+                        existing = str(movie.path)
+                        break
+            value["existing"] = existing
             value["open"] = timer.recording or timer.start > now
             value["channel_name"] = channel_names.get(timer.channel_id, timer.channel_id)
             payload = payloads.get(event_key_by_timer.get(timer.timer_id, ""), {})
