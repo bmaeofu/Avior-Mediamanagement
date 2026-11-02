@@ -14,6 +14,7 @@ import type {
   LibraryResponse,
   PoolMoveResult,
   PoolReport,
+  PoolTasks,
   SeriesResponse,
   StatusResponse,
   TimerResponse,
@@ -328,14 +329,14 @@ export async function getLibrarySidecar(path: string, kind: string): Promise<str
   return response.text();
 }
 
-export function getPoolReport(): Promise<PoolReport> {
-  return request("/api/maintenance/pool");
+export function getPoolReports(): Promise<PoolTasks> {
+  return request("/api/maintenance/pools");
 }
 
-export function movePoolRecordings(stems: string[]): Promise<PoolMoveResult> {
-  return request("/api/maintenance/pool/move", {
+export function movePoolRecordings(source: string, stems: string[]): Promise<PoolMoveResult> {
+  return request("/api/maintenance/pools/move", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ stems }),
+    body: JSON.stringify({ source, stems }),
   });
 }

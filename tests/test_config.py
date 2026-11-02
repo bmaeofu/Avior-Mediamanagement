@@ -458,3 +458,68 @@ def test_the_fallback_honours_a_think_switch_of_its_own(tmp_path) -> None:
     )
 
     assert loaded.llm.chat.fallback.reasoning == "none"
+
+
+def test_every_pool_folder_is_one_task_with_its_own_archive(tmp_path: Path) -> None:
+    config = tmp_path / "config.yaml"
+    config.write_text(
+        """
+server:
+  base_url: "http://dvbms:8089"
+quality:
+  duration_tolerance_percent: 20
+  resolution_min_improvement_percent: 20
+  audio_accuracy: "medium"
+timer:
+  max_open_timers_per_movie: 2
+  pre_minutes: 2
+  post_minutes: 2
+  recording_folder: "Auto"
+  recording_format: 2
+  priority: 50
+maintenance:
+  recording_pools:
+    - source: "/recording_pool/a"
+      archive: "/recording_pool/a/_archive"
+    - source: "/recording_pool/b"
+""",
+        encoding="utf-8",
+    )
+
+    loaded = load_config(config)
+
+    assert [pool.source for pool in loaded.maintenance.recording_pools] == [
+        "/recording_pool/a",
+        "/recording_pool/b",
+    ]
+    # Without an archive of its own, a pool moves into a folder beside itself.
+    assert loaded.maintenance.pool("/recording_pool/b").archive_path == "/recording_pool/b/_archive"
+
+
+def test_a_pool_folder_may_not_appear_twice(tmp_path: Path) -> None:
+    config = tmp_path / "config.yaml"
+    config.write_text(
+        """
+server:
+  base_url: "http://dvbms:8089"
+quality:
+  duration_tolerance_percent: 20
+  resolution_min_improvement_percent: 20
+  audio_accuracy: "medium"
+timer:
+  max_open_timers_per_movie: 2
+  pre_minutes: 2
+  post_minutes: 2
+  recording_folder: "Auto"
+  recording_format: 2
+  priority: 50
+maintenance:
+  recording_pools:
+    - source: "/recording_pool/a"
+    - source: "/recording_pool/a"
+""",
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ConfigError):
+        load_config(config)

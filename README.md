@@ -487,10 +487,15 @@ index and moves what the library already holds.
 
 ```yaml
 maintenance:
-  recording_pool:
-    source: "/recording_pool/TooManyErrors"
-    archive: "/recording_pool/TooManyErrors/_archive"   # default: next to the pool
+  recording_pools:
+    - source: "/recording_pool/TooManyErrors"
+      archive: "/recording_pool/TooManyErrors/_archive"   # default: next to the pool
+    - source: "/recording_pool/rec_too_short"
+      archive: "/recording_pool/rec_too_short/_archive"
 ```
+
+Every entry is one task in the tab with its own archive; a folder is scanned and
+moved independently of the others.
 
 The compose file mounts the share as `/recording_pool:rw` — the only writable
 path besides `/config` and `/state`; the media roots stay read-only.
@@ -515,8 +520,9 @@ The move re-scans first, so a recording that became unique since the browser
 loaded the list cannot be moved by a stale click.
 
 Both actions are read from the index of the last cycle; run one cycle after a
-scan if the library changed. `GET /api/maintenance/pool` reports the scan,
-`POST /api/maintenance/pool/move` moves the given stems.
+scan if the library changed. `GET /api/maintenance/pools` reports the scan of
+every configured pool, `POST /api/maintenance/pools/move` takes `source` and
+`stems` and moves them into that pool's archive.
 
 ## What the library indexes
 

@@ -608,9 +608,22 @@ class RecordingPoolConfig(StrictModel):
 
 
 class MaintenanceConfig(StrictModel):
-    """Housekeeping tasks, each one explicit and skippable by leaving it empty."""
+    """Housekeeping tasks. Every pool folder is one task with its own archive."""
 
-    recording_pool: RecordingPoolConfig = RecordingPoolConfig()
+    recording_pools: tuple[RecordingPoolConfig, ...] = ()
+
+    @field_validator("recording_pools")
+    @classmethod
+    def unique_pool_sources(
+        cls, values: tuple[RecordingPoolConfig, ...]
+    ) -> tuple[RecordingPoolConfig, ...]:
+        sources = [pool.source for pool in values if pool.configured]
+        if len(sources) != len(set(sources)):
+            raise ValueError("duplicate recording pool source")
+        return values
+
+    def pool(self, source: str) -> RecordingPoolConfig | None:
+        return next((pool for pool in self.recording_pools if pool.source == source), None)
 
 
 class AppConfig(StrictModel):

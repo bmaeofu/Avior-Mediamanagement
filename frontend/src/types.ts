@@ -346,6 +346,10 @@ export interface PoolReport {
   errors: string[];
 }
 
+export interface PoolTasks {
+  tasks: PoolReport[];
+}
+
 export interface PoolMoveResult {
   moved: { stem: string; files: string[]; bytes: number; target: string }[];
   skipped: { stem: string; reason: string }[];

@@ -408,6 +408,10 @@ llm:
 # Both paths live in the container; the compose file mounts the share as
 # /recording_pool. Nothing here is ever deleted.
 maintenance:
-  recording_pool:
-    source: ""
-    archive: ""
+  # One entry per pool folder. Each task scans its own folder and moves what the
+  # library already holds into its own archive (default: <source>/_archive).
+  recording_pools:
+    - source: "/recording_pool/TooManyErrors"
+      archive: "/recording_pool/TooManyErrors/_archive"
+    - source: "/recording_pool/rec_too_short"
+      archive: "/recording_pool/rec_too_short/_archive"

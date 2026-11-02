@@ -193,6 +193,7 @@ class ChatRequest(BaseModel):
 
 
 class PoolMoveRequest(BaseModel):
+    source: str
     stems: list[str]
 
 
@@ -1741,9 +1742,8 @@ class TimerApplication:
                         row["recorded_at"] = recorded_at
         return result
 
-    def _pool_scan(self) -> PoolScan:
-        """Scan the pool with the tolerance the quality policy already uses."""
-        pool = self.config.maintenance.recording_pool
+    def _pool_scan(self, pool: RecordingPoolConfig) -> PoolScan:
+        """Scan one pool folder with the name rules the planner uses."""
         name_excludes, subtitle_excludes = self._filename_exclusions
         return scan_pool_folder(
             Path(pool.source),
@@ -1762,12 +1762,12 @@ class TimerApplication:
             ),
         )
 
-    def pool_scan(self) -> PoolScan | None:
-        """Scan the recording pool against the index the last cycle built."""
-        pool = self.config.maintenance.recording_pool
-        if not pool.configured or self.last_library is None:
+    def pool_scan(self, source: str) -> PoolScan | None:
+        """Scan one configured pool against the index the last cycle built."""
+        pool = self.config.maintenance.pool(source)
+        if pool is None or not pool.configured or self.last_library is None:
             return None
-        return self._pool_scan()
+        return self._pool_scan(pool)
 
     def pool_report(self, scan: PoolScan) -> dict[str, object]:
         def row(match: object) -> dict[str, object]:
@@ -1803,16 +1803,16 @@ class TimerApplication:
             }
         )
 
-    def move_pool_recordings(self, stems: Sequence[str]) -> dict[str, object]:
-        """Move confirmed duplicates to the archive folder; never delete."""
-        pool = self.config.maintenance.recording_pool
-        if not pool.configured:
-            raise ConfigError("maintenance.recording_pool.source is not configured")
+    def move_pool_recordings(self, source: str, stems: Sequence[str]) -> dict[str, object]:
+        """Move confirmed duplicates of one pool into that pool's archive."""
+        pool = self.config.maintenance.pool(source)
+        if pool is None or not pool.configured:
+            raise ConfigError(f"no maintenance.recording_pools entry for {source}")
         if self.last_library is None:
             raise ConfigError("the library index has not been built yet")
         # A fresh scan, not the one the browser saw: a file that became unique
         # since then must not move.
-        scan = self._pool_scan()
+        scan = self._pool_scan(pool)
         outcome: MoveOutcome = move_to_archive(scan, stems)
         return {
             "moved": [
@@ -2349,42 +2349,49 @@ def create_app(
         except OSError as exc:
             raise HTTPException(status_code=500, detail=str(exc)) from exc
 
-    @app.get("/api/maintenance/pool")
-    async def get_maintenance_pool():
-        """What sits in the recording pool and what the library already holds."""
-        pool = service.config.maintenance.recording_pool
-        scan = service.pool_scan()
-        if scan is None:
-            return {
-                "configured": pool.configured,
-                "ready": False,
-                "source": pool.source,
-                "archive": pool.archive_path,
-                "reason": (
-                    "maintenance.recording_pool.source is not configured"
-                    if not pool.configured
-                    else "the library index has not been built yet - run a cycle first"
-                ),
-                "duplicates": [],
-                "unique": [],
-                "errors": [],
-            }
-        report = service.pool_report(scan)
-        return {
-            "configured": True,
-            "ready": True,
-            "source": str(scan.source),
-            "archive": str(scan.archive),
-            "scanned_at": scan.scanned_at.isoformat() if scan.scanned_at else None,
-            "recordings": len(scan.recordings),
-            **report,
-        }
+    @app.get("/api/maintenance/pools")
+    async def get_maintenance_pools():
+        """Every configured pool folder, with what the library already holds."""
+        tasks = []
+        for pool in service.config.maintenance.recording_pools:
+            scan = service.pool_scan(pool.source)
+            if scan is None:
+                tasks.append(
+                    {
+                        "configured": pool.configured,
+                        "ready": False,
+                        "source": pool.source,
+                        "archive": pool.archive_path,
+                        "reason": (
+                            "maintenance.recording_pools is not configured"
+                            if not pool.configured
+                            else "the library index has not been built yet - run a cycle first"
+                        ),
+                        "duplicates": [],
+                        "unique": [],
+                        "errors": [],
+                    }
+                )
+                continue
+            report = service.pool_report(scan)
+            tasks.append(
+                {
+                    "configured": True,
+                    "ready": True,
+                    "source": str(scan.source),
+                    "archive": str(scan.archive),
+                    "scanned_at": scan.scanned_at.isoformat() if scan.scanned_at else None,
+                    "recordings": len(scan.recordings),
+                    **report,
+                }
+            )
+        return {"tasks": tasks}
 
-    @app.post("/api/maintenance/pool/move")
+    @app.post("/api/maintenance/pools/move")
     async def post_maintenance_pool_move(payload: PoolMoveRequest):
-        """Move the confirmed duplicates into the archive folder."""
+        """Move the confirmed duplicates of one pool into that pool's archive."""
         try:
-            return service.move_pool_recordings(payload.stems)
+            return service.move_pool_recordings(payload.source, payload.stems)
         except ConfigError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
 
