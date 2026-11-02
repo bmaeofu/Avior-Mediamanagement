@@ -76,6 +76,8 @@ export interface TimerRecord {
   file_name: string;
   /** Path of the recording in the library, when it already exists. */
   existing?: string | null;
+  /** Playback links for that recording, one per configured target. */
+  play?: SeriesPlayLink[];
   open: boolean;
   channel_name: string;
   subtitle: string;

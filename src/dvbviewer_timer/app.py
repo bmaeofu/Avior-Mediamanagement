@@ -2167,12 +2167,15 @@ def create_app(
             )
             return value
 
-        return {
+        payload: dict[str, object] = {
             "managed": [timer_view(timer) for timer in timers if timer.timer_id in managed_ids],
             "external": [
                 timer_view(timer) for timer in timers if timer.timer_id not in managed_ids
             ],
         }
+        # A timer whose recording already exists gets the same playback links the
+        # library rows carry, so both lists offer the same actions.
+        return service.with_play_links(payload)
 
     async def all_timer_rows() -> list[dict[str, object]]:
         payload = await get_timers()

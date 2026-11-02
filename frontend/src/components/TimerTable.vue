@@ -11,6 +11,7 @@ const emit = defineEmits<{
   exclude: [timer: TimerRecord];
   text: [timer: TimerRecord];
   desc: [timer: TimerRecord];
+  play: [timer: TimerRecord];
 }>();
 
 function formatDate(value: string): string {
@@ -77,27 +78,51 @@ function runtime(timer: TimerRecord): string {
             </v-chip>
           </td>
           <td class="row-actions">
-            <!-- Only when the library already holds this recording: the text
-                 files belong to the file, not to the timer. -->
+            <!-- Same actions and the same look as the library lists: tonal for
+                 the one that starts something, outlined for the rest. Only shown
+                 when they can do something - the files belong to the recording,
+                 the plot to the airing. -->
             <v-btn
-              v-if="timer.existing"
-              size="small"
-              variant="text"
-              :title="timer.existing"
-              @click="emit('text', timer)"
+              v-if="(timer.play ?? []).length"
+              size="x-small"
+              variant="tonal"
+              color="primary"
+              prepend-icon="mdi-play"
+              :title="timer.existing || ''"
+              @click="emit('play', timer)"
             >
-              Text
+              Play
             </v-btn>
             <v-btn
               v-if="timer.description"
-              size="small"
-              variant="text"
+              size="x-small"
+              variant="outlined"
+              color="primary"
+              prepend-icon="mdi-text-box-outline"
               title="Description of this airing"
               @click="emit('desc', timer)"
             >
               DESC
             </v-btn>
-            <v-btn size="small" variant="text" @click="emit('exclude', timer)">Exclude</v-btn>
+            <v-btn
+              v-if="timer.existing"
+              size="x-small"
+              variant="outlined"
+              prepend-icon="mdi-file-document-multiple-outline"
+              :title="timer.existing"
+              @click="emit('text', timer)"
+            >
+              RECINFO
+            </v-btn>
+            <v-btn
+              size="x-small"
+              variant="outlined"
+              color="error"
+              prepend-icon="mdi-minus-circle-outline"
+              @click="emit('exclude', timer)"
+            >
+              Exclude
+            </v-btn>
           </td>
         </tr>
       </tbody>

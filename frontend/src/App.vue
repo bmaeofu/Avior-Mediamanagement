@@ -2572,6 +2572,7 @@ onBeforeUnmount(() => {
                           size="x-small"
                           variant="tonal"
                           color="primary"
+                          prepend-icon="mdi-play"
                           class="play-chip"
                           :title="row.path"
                           @click="play(row)"
@@ -2580,7 +2581,9 @@ onBeforeUnmount(() => {
                         </v-btn>
                         <v-btn
                           size="x-small"
-                          variant="text"
+                          variant="outlined"
+                          color="primary"
+                          prepend-icon="mdi-text-box-outline"
                           :title="`Description of ${row.name}`"
                           @click="openSidecars(row.path, 'description')"
                         >
@@ -2588,7 +2591,8 @@ onBeforeUnmount(() => {
                         </v-btn>
                         <v-btn
                           size="x-small"
-                          variant="text"
+                          variant="outlined"
+                          prepend-icon="mdi-file-document-multiple-outline"
                           :title="`Text files beside ${row.name}`"
                           @click="openSidecars(row.path)"
                         >
@@ -2946,6 +2950,7 @@ onBeforeUnmount(() => {
                   @exclude="onExcludeTimer"
                   @text="(timer) => timer.existing && openSidecars(timer.existing)"
                   @desc="showTimerDescription"
+                  @play="play"
                 />
                 <div v-if="selectedTimers.length > TIMER_PAGE_SIZE" class="table-pager">
                   <span class="muted small-note">{{ timerPageLabel }}</span>
@@ -3134,6 +3139,7 @@ onBeforeUnmount(() => {
                             size="x-small"
                             variant="tonal"
                             color="primary"
+                            prepend-icon="mdi-play"
                             class="play-chip"
                             :title="row.path"
                             @click="play(row)"
@@ -3142,7 +3148,9 @@ onBeforeUnmount(() => {
                           </v-btn>
                           <v-btn
                             size="x-small"
-                            variant="text"
+                            variant="outlined"
+                            color="primary"
+                            prepend-icon="mdi-text-box-outline"
                             :title="`Description of ${row.path}`"
                             @click="openSidecars(row.path, 'description')"
                           >
@@ -3150,7 +3158,8 @@ onBeforeUnmount(() => {
                           </v-btn>
                           <v-btn
                             size="x-small"
-                            variant="text"
+                            variant="outlined"
+                            prepend-icon="mdi-file-document-multiple-outline"
                             :title="`Text files beside ${row.path}`"
                             @click="openSidecars(row.path)"
                           >

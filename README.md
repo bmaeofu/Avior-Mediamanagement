@@ -444,6 +444,23 @@ itself, capped at 500 kB. The path must be a recording the last scan found -
 anything else is refused with 404, so the endpoint cannot be used to read files
 outside the library.
 
+## Buttons and status
+
+Every list offers the same actions with the same look, so an action is never
+mistaken for a value:
+
+| Control | Shape | Meaning |
+|---|---|---|
+| **Play** | filled (tonal), primary, with a play icon | starts the recording |
+| **DESC** | outlined, with a text icon | the plot — from the `.txt`, the `.log` header or the EPG |
+| **RECINFO** | outlined, with a document icon | the text files beside the recording |
+| **Exclude** | outlined, red | removes the timer (Timers only) |
+| `Scheduled` · `Recording` · `Completed` | **chip**, pill-shaped | a state, not an action |
+
+A button appears only when it can do something: Play needs a recording (a timer's
+recording only exists once it ran), DESC needs a known plot, RECINFO needs a file
+beside the recording.
+
 ## What the library indexes
 
 `.mkv` and `.mp4` under the configured roots. Both are searched, listed and
