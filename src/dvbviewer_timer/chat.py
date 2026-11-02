@@ -198,6 +198,11 @@ _ROW_KEYS = (
     "play",
     "path",
     "resolution",
+    "duration_minutes",
+    "recorded_at",
+    "year",
+    "log_status",
+    "errors",
     "rule",
     "plan",
 )

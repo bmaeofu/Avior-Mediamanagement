@@ -3094,7 +3094,10 @@ onBeforeUnmount(() => {
                         <th class="sortable" @click="toggleSeriesSort('episode')">Episode</th>
                         <th class="sortable" @click="toggleSeriesSort('copies')">Copies</th>
                         <th>Year</th>
-                        <th>Resolution</th><th>File</th>
+                        <th>Recorded</th>
+                        <th>Resolution</th>
+                        <th>Length</th>
+                        <th>File</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -3116,7 +3119,9 @@ onBeforeUnmount(() => {
                         </td>
                         <td>{{ row.copies }}</td>
                         <td>{{ row.year || "—" }}</td>
+                        <td>{{ row.recorded_at || "—" }}</td>
                         <td>{{ row.resolution || "—" }}</td>
+                        <td>{{ row.duration_minutes ? `${row.duration_minutes} min` : "—" }}</td>
                         <td class="series-path">{{ row.path }}</td>
                       </tr>
                     </tbody>
