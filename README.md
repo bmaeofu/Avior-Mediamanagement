@@ -429,6 +429,23 @@ view with as many rows as the budget allows, the counts, `rows_of`, `rows_shown`
 and `truncated_for_model: true`. Measured on a live result of 106 060 characters:
 30 of 327 rows, 5 720 characters, valid JSON.
 
+## The search field
+
+The Media Library searches like Everything does, because that is the syntax the
+operator already knows:
+
+| Input | Meaning |
+|---|---|
+| `wilsberg jahre` | both terms must match (whitespace separates them) |
+| `wilsberg\|tatort` | either term |
+| `!trailer` | not this term |
+| `"in aller freund"` | a phrase, spaces included |
+| `path:FilmeHD3` | match the full path instead of the file name |
+| `dm:7d`, `dm:today`, `dm:2026-10` | changed within the window (the scan stores the file time) |
+
+Plain words match anywhere in the name, case-insensitively. `q` from the chat tool
+uses the same parser, so "wilsberg dm:7d" works there too.
+
 ## The Media Library tab
 
 The recording index the last scan built, browsable with the filters the other

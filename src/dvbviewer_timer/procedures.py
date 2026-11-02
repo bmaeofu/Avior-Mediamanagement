@@ -1279,11 +1279,13 @@ def library_search(
     needle = query.strip().casefold()
     heads = _series_heads(movies) if kind else None
     ignored_query = ""
+    effective_query = query
     if kind and needle in _GENRE_WORDS:
         # The word only repeats the genre; filtering titles by it drops the
         # recordings whose name does not happen to contain it.
         ignored_query = query.strip()
         needle = ""
+        effective_query = ""
     root_prefix = (root or "").strip().rstrip("/")
     status_needle = (log_status or "").strip().casefold()
     # "added in the last N days" is a question about the file, and the scan takes
@@ -1296,7 +1298,9 @@ def library_search(
         movie
         for movie in movies
         if (cutoff is None or (movie.modified or 0) >= cutoff)
-        and (not needle or needle in movie.path.stem.casefold())
+        and match_library_query(
+            movie.path.stem, movie.path.as_posix(), movie.modified, effective_query
+        )
         and _matches_genre(movie, kind, heads)
         and (
             not root_prefix
@@ -1386,6 +1390,102 @@ def library_search(
             result, query, (movie.path.stem for movie in movies), "der Library"
         )
     return result
+
+
+_DAY_WINDOW = re.compile(r"^(\d{1,4})\s*(?:d|days?|tage?n?)$", re.IGNORECASE)
+_ISO_DAY = re.compile(r"^(\d{4})-(\d{2})(?:-(\d{2}))?$")
+
+
+def _query_terms(query: str) -> list[str]:
+    """Split a search into terms, keeping quoted phrases together.
+
+    The field behaves like Everything's: whitespace separates terms that must all
+    match, quotes keep a phrase with spaces in one piece.
+    """
+    terms: list[str] = []
+    current: list[str] = []
+    quoted = False
+    for character in query:
+        if character == '"':
+            quoted = not quoted
+            continue
+        if character.isspace() and not quoted:
+            if current:
+                terms.append("".join(current))
+                current = []
+            continue
+        current.append(character)
+    if current:
+        terms.append("".join(current))
+    return terms
+
+
+def _term_matches(
+    term: str, name: str, path: str, modified: float | None, now: float
+) -> bool:
+    negate = term.startswith("!")
+    if negate:
+        term = term[1:]
+    if not term:
+        return True
+    field = "name"
+    lowered = term.casefold()
+    if lowered.startswith("path:"):
+        field, term = "path", term[5:]
+    elif lowered.startswith("dm:"):
+        field, term = "modified", term[3:]
+    elif lowered.startswith("year:"):
+        field, term = "year", term[5:]
+
+    if field == "name":
+        haystack = name.casefold()
+    elif field == "path":
+        haystack = path.casefold()
+    elif field == "year":
+        hit = any(
+            alternative in path.casefold() for alternative in (term.strip("()"),)
+        )
+        return hit != negate
+    else:
+        # dm:windows are ranges, not text: "dm:7d", "dm:today", "dm:2026-10".
+        value = term.strip().casefold()
+        if modified is None:
+            return negate is False and False
+        if value in {"today", "heute"}:
+            hit = now - modified <= 86400
+        elif _DAY_WINDOW.match(value):
+            days = int(_DAY_WINDOW.match(value).group(1))
+            hit = now - modified <= days * 86400
+        elif _ISO_DAY.match(value):
+            year, month, day = _ISO_DAY.match(value).groups()
+            prefix = f"{year}-{month}" + (f"-{day}" if day else "")
+            stamp = time.strftime("%Y-%m-%d", time.localtime(modified))
+            hit = stamp.startswith(prefix)
+        else:
+            hit = False
+        return hit != negate
+
+    alternatives = [part.casefold() for part in term.split("|")]
+    hit = any(alternative in haystack for alternative in alternatives if alternative)
+    if not any(alternatives):
+        return True
+    return hit != negate
+
+
+def match_library_query(
+    name: str, path: str, modified: float | None, query: str, now: float | None = None
+) -> bool:
+    """Everything-like matching over one recording: all terms must match.
+
+    "wilsberg dm:7d" finds Wilsberg files that changed in the last week;
+    "wilsberg|tatort !trailer" is an alternation with an exclusion. Without a
+    query everything matches, so the caller can pass it unconditionally.
+    """
+    terms = _query_terms(query)
+    if not terms:
+        return True
+    moment = time.time() if now is None else now
+    return all(_term_matches(term, name, path, modified, moment) for term in terms)
 
 
 def library_suggest(

@@ -242,3 +242,44 @@ def test_genre_and_window_combine() -> None:
     # window and the genre are applied together, not one instead of the other.
     assert films_only["total"] <= everything["total"]
     assert all(row["name"] != old_film.path.stem for row in films_only["recordings"])
+
+
+def test_the_search_field_understands_several_terms() -> None:
+    """"tatort einsam" must find the recording that carries both words."""
+    both = library_search(LIBRARY, query="tatort einsam")
+    one_missing = library_search(LIBRARY, query="tatort planet")
+
+    assert both["total"] == 1
+    assert one_missing["total"] == 0
+
+
+def test_alternation_and_exclusion_work() -> None:
+    either = library_search(LIBRARY, query="tatort|stralsund")
+    without = library_search(LIBRARY, query="freundschaft !tatort")
+
+    assert either["total"] == 2
+    # "freundschaft" steht in keinem Titel der Fixture, "!tatort" schließt den
+    # Tatort aus: das Ergebnis ist leer, und das ist die Aussage des Tests.
+    assert without["total"] == 0
+
+
+def test_a_quoted_phrase_stays_one_term() -> None:
+    quoted = library_search(LIBRARY, query='"Der Tod ist einsam"')
+    unquoted = library_search(LIBRARY, query='toter hund')
+
+    assert quoted["total"] == 1
+    assert unquoted["total"] == 0
+
+
+def test_a_date_window_inside_the_query_filters_by_modification_time() -> None:
+    import time
+    from dataclasses import replace
+
+    now = time.time()
+    fresh = replace(LIBRARY[0], modified=now - 2 * 86400)
+    stale = replace(LIBRARY[1], modified=now - 30 * 86400)
+
+    result = library_search([fresh, stale], query="dm:7d")
+
+    assert result["total"] == 1
+    assert [row["name"] for row in result["recordings"]] == [fresh.path.stem]

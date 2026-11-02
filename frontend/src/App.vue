@@ -579,7 +579,10 @@ let timerSuggestTimer: ReturnType<typeof setTimeout> | null = null;
 
 function refreshTimerSuggestions(value: string): void {
   if (timerSuggestTimer) clearTimeout(timerSuggestTimer);
-  const needle = (value ?? "").trim();
+  // The raw text goes into the model, the trimmed one to the service: assigning
+  // the trimmed value back removed the space the operator had just typed.
+  const typed = value ?? "";
+  const needle = typed.trim();
   if (needle.length < 2) {
     timerSeriesSuggestions.value = [];
     return;
@@ -1108,8 +1111,9 @@ function refreshLibrarySuggestions(value: string): void {
         libraryTitleSuggestions.value = [];
       });
     // The combobox updates its model on selection, not on every keystroke; the
-    // search needs the typed text now.
-    libraryQuery.value = needle;
+    // search needs the typed text now - untrimmed, so the field keeps what was
+    // typed. loadLibrary trims for the request.
+    libraryQuery.value = typed;
     void loadLibrary(true);
   }, 300);
 }
