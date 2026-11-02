@@ -87,10 +87,21 @@ def test_same_series_but_other_plot_is_only_a_candidate(tmp_path: Path) -> None:
     assert scan.candidates[0].reason == "same runtime, different plot - another episode of the series"
 
 
+def test_slot_length_within_the_tolerance_is_a_duplicate(tmp_path: Path) -> None:
+    """Two airings of one film differ by minutes; the EPG never repeats itself."""
+    pool = tmp_path / "pool"
+    pool.mkdir()
+    pool_recording(pool, "Rebecca_2026-11-01-20-13-06-arte HD (deu)", "02:12:00", PLOT)
+
+    scan = scan_pool(pool, pool / "_archive", make_index(tmp_path))
+
+    assert len(scan.duplicates) == 1
+
+
 def test_other_runtime_is_only_a_candidate(tmp_path: Path) -> None:
     pool = tmp_path / "pool"
     pool.mkdir()
-    pool_recording(pool, "Rebecca_2026-11-01-20-13-06-arte HD (deu)", "02:15:00", PLOT)
+    pool_recording(pool, "Rebecca_2026-11-01-20-13-06-arte HD (deu)", "02:45:00", PLOT)
 
     scan = scan_pool(pool, pool / "_archive", make_index(tmp_path))
 
@@ -141,7 +152,7 @@ def test_move_refuses_a_candidate_that_is_not_identical(tmp_path: Path) -> None:
     pool = tmp_path / "pool"
     pool.mkdir()
     stem = "Rebecca_2026-11-01-20-13-06-arte HD (deu)"
-    pool_recording(pool, stem, "02:15:00", PLOT)
+    pool_recording(pool, stem, "02:45:00", PLOT)
     scan = scan_pool(pool, tmp_path / "archive", make_index(tmp_path))
 
     outcome = move_to_archive(scan, [stem])

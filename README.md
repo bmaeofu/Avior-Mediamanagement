@@ -496,9 +496,12 @@ The compose file mounts the share as `/recording_pool:rw` — the only writable
 path besides `/config` and `/state`; the media roots stay read-only.
 
 **A recording counts as duplicate only when the library holds the same film with
-the same runtime *and* the same plot.** Both values come from the `.txt` beside
-each file, so two episodes of one series are not confused with each other, and a
-different cut is not thrown away. Everything that matches on the name alone but
+a comparable runtime *and* the same plot.** Both values come from the `.txt`
+beside each file, so two episodes of one series are not confused with each other,
+and a different cut is not thrown away. Comparable means within
+`quality.duration_tolerance_percent` — two airings of one film never carry the
+same EPG slot (01:30 one year, 01:35 the next), and an exact match would keep
+every re-airing in the pool. Everything that matches on the name alone but
 fails on runtime or plot stays in the pool and is listed under *Kept for review*
 with the reason.
 

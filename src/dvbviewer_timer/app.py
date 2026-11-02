@@ -1740,12 +1740,22 @@ class TimerApplication:
                         row["recorded_at"] = recorded_at
         return result
 
+    def _pool_scan(self) -> PoolScan:
+        """Scan the pool with the tolerance the quality policy already uses."""
+        pool = self.config.maintenance.recording_pool
+        return scan_pool_folder(
+            Path(pool.source),
+            Path(pool.archive_path),
+            self.last_library,
+            runtime_tolerance_percent=self.config.quality.duration_tolerance_percent,
+        )
+
     def pool_scan(self) -> PoolScan | None:
         """Scan the recording pool against the index the last cycle built."""
         pool = self.config.maintenance.recording_pool
         if not pool.configured or self.last_library is None:
             return None
-        return scan_pool_folder(Path(pool.source), Path(pool.archive_path), self.last_library)
+        return self._pool_scan()
 
     def pool_report(self, scan: PoolScan) -> dict[str, object]:
         def row(match: object) -> dict[str, object]:
@@ -1792,7 +1802,7 @@ class TimerApplication:
             raise ConfigError("the library index has not been built yet")
         # A fresh scan, not the one the browser saw: a file that became unique
         # since then must not move.
-        scan = scan_pool_folder(Path(pool.source), Path(pool.archive_path), self.last_library)
+        scan = self._pool_scan()
         outcome: MoveOutcome = move_to_archive(scan, stems)
         return {
             "moved": [

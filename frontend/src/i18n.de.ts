@@ -487,7 +487,7 @@ export const de: Record<string, string> = {
   "{count} recording(s) in the pool": "{count} Aufnahme(n) im Pool",
   "TASK": "AUFGABE",
   "Duplicate recordings in the pool": "Doppelte Aufnahmen im Pool",
-  "A recording counts as duplicate only when the library holds the same film with the same runtime and the same plot. Another episode of the same series keeps a different plot and stays in the pool for review.": "Eine Aufnahme gilt nur dann als Duplikat, wenn die Bibliothek denselben Film mit derselben Laufzeit und derselben Beschreibung hat. Eine andere Folge derselben Serie hat eine andere Beschreibung und bleibt zur Prüfung im Pool.",
+  "A recording counts as duplicate only when the library holds the same film with the same runtime and the same plot. Another episode of the same series keeps a different plot and stays in the pool for review.": "Eine Aufnahme gilt nur dann als Duplikat, wenn die Bibliothek denselben Film mit vergleichbarer Laufzeit und derselben Beschreibung hat. Eine andere Folge derselben Serie hat eine andere Beschreibung und bleibt zur Prüfung im Pool.",
   "Scan pool": "Pool durchsuchen",
   "Archive: {path}": "Archiv: {path}",
   "not configured": "nicht konfiguriert",

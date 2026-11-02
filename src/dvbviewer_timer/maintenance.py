@@ -30,6 +30,11 @@ SIDECAR_SUFFIXES = (".log", ".ts.INFO.log", ".txt")
 # tells two cuts apart. Both must agree before a file counts as redundant.
 PLOT_PREFIX = 60
 
+# Two airings of the same film never carry the same slot length: the EPG says
+# 01:30 for one and 01:35 for the next. Only a gap beyond this share of the
+# longer runtime counts as a different cut.
+DEFAULT_RUNTIME_TOLERANCE_PERCENT = 20
+
 
 @dataclass(frozen=True)
 class PoolRecording:
@@ -45,6 +50,17 @@ class PoolRecording:
     plot: str | None = None
 
 
+def parse_runtime(value: str | None) -> int | None:
+    """Seconds of a DVBViewer `HH:MM:SS`, or None when the sidecar has none."""
+    if not value:
+        return None
+    parts = value.strip().split(":")
+    if len(parts) != 3 or not all(part.isdigit() for part in parts):
+        return None
+    hours, minutes, seconds = (int(part) for part in parts)
+    return hours * 3600 + minutes * 60 + seconds
+
+
 @dataclass(frozen=True)
 class PoolMatch:
     """A pool recording next to the library entry that already holds it."""
@@ -53,19 +69,19 @@ class PoolMatch:
     library_path: Path
     library_size: int
     library_duration: str | None
-    same_duration: bool
+    runtime_close: bool
     same_plot: bool
 
     @property
     def identical(self) -> bool:
         """Only a recording whose runtime *and* plot both match counts as redundant."""
-        return self.same_duration and self.same_plot
+        return self.runtime_close and self.same_plot
 
     @property
     def reason(self) -> str:
         if self.identical:
-            return "same film, same runtime, same plot"
-        if self.same_duration:
+            return "same film, comparable runtime, same plot"
+        if self.runtime_close:
             return "same runtime, different plot - another episode of the series"
         return "different runtime - another cut or another airing"
 
@@ -165,7 +181,12 @@ def _same_plot(left: str | None, right: str | None) -> bool:
     return left[:PLOT_PREFIX].casefold() == right[:PLOT_PREFIX].casefold()
 
 
-def scan_pool(source: Path, archive: Path, index: LibraryIndex) -> PoolScan:
+def scan_pool(
+    source: Path,
+    archive: Path,
+    index: LibraryIndex,
+    runtime_tolerance_percent: int = DEFAULT_RUNTIME_TOLERANCE_PERCENT,
+) -> PoolScan:
     """Match every recording in the pool against the library index.
 
     Read-only: the scan reports what *could* be moved and why, and leaves the
@@ -194,14 +215,18 @@ def scan_pool(source: Path, archive: Path, index: LibraryIndex) -> PoolScan:
         found = index.by_name_key.get(normalize_title(recording.title)) or ()
         for movie in found:
             library_txt = movie.path.with_suffix(".txt")
+            library_fields = sidecar_fields(library_txt)
             matches.append(
                 PoolMatch(
                     recording=recording,
                     library_path=movie.path,
                     library_size=_safe_size(movie.path),
-                    library_duration=sidecar_fields(library_txt).get("Duration"),
-                    same_duration=bool(recording.duration)
-                    and recording.duration == sidecar_fields(library_txt).get("Duration"),
+                    library_duration=library_fields.get("Duration"),
+                    runtime_close=_runtimes_close(
+                        parse_runtime(recording.duration),
+                        parse_runtime(library_fields.get("Duration")),
+                        runtime_tolerance_percent,
+                    ),
                     same_plot=_same_plot(recording.plot, _plot_of(library_txt)),
                 )
             )
@@ -214,6 +239,14 @@ def scan_pool(source: Path, archive: Path, index: LibraryIndex) -> PoolScan:
         errors=tuple(errors),
         scanned_at=datetime.now().astimezone(),
     )
+
+
+def _runtimes_close(left: int | None, right: int | None, tolerance_percent: int) -> bool:
+    """Two slot lengths describe the same film when they differ by less than the tolerance."""
+    if not left or not right:
+        return False
+    longer = max(left, right)
+    return abs(left - right) * 100 <= longer * tolerance_percent
 
 
 def _safe_size(path: Path) -> int:

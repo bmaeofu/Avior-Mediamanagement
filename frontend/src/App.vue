@@ -2702,7 +2702,7 @@ onBeforeUnmount(() => {
                   <p class="eyebrow">{{ t("TASK") }}</p>
                   <h3>{{ t("Duplicate recordings in the pool") }}</h3>
                   <p class="muted">
-                    {{ t("A recording counts as duplicate only when the library holds the same film with the same runtime and the same plot. Another episode of the same series keeps a different plot and stays in the pool for review.") }}
+                    {{ t("A recording counts as duplicate only when the library holds the same film with a comparable runtime and the same plot. Another episode of the same series has a different plot and stays in the pool for review.") }}
                   </p>
                 </div>
                 <v-btn color="primary" prepend-icon="mdi-magnify" :loading="poolLoading" @click="scanPool">{{ t("Scan pool") }}</v-btn>
