@@ -39,7 +39,19 @@ SIDECAR_SUFFIXES = (".log", ".ts.INFO.log", ".txt")
 
 # The plot is what tells two episodes of the same series apart, the runtime what
 # tells two cuts apart. Both must agree before a file counts as redundant.
-PLOT_PREFIX = 60
+#
+# Compared as word sets, not as a prefix: a broadcaster rewrites a description
+# between airings, reorders its sentences or leads with another scene, and a
+# truncated string comparison would then call the same film a different one.
+# Measured on the pairs in the pool: two airings of one film share 100% of their
+# words, two episodes of one series 11%.
+PLOT_SIMILARITY_THRESHOLD = 0.5
+
+# Below this many shared words the overlap says nothing, whatever the ratio: a
+# description of three words matches everything or nothing.
+PLOT_MIN_SHARED_TOKENS = 3
+
+_WORD = re.compile(r"\w+", re.UNICODE)
 
 # Two airings of the same film never carry the same slot length: the EPG says
 # 01:30 for one and 01:35 for the next. Only a gap beyond this share of the
@@ -188,15 +200,33 @@ def read_pool_recording(source: Path, stem: str) -> PoolRecording | None:
 
 
 def _plot_of(path: Path) -> str | None:
-    fields = sidecar_fields(path)
-    plot = fields.get("Description")
-    return plot[:PLOT_PREFIX] if plot else None
+    return sidecar_fields(path).get("Description") or None
+
+
+def plot_tokens(text: str | None) -> set[str]:
+    """The words of a description that carry meaning.
+
+    Short words are dropped - "der", "die", "und" appear in every sentence and
+    would make two unrelated episodes look similar.
+    """
+    if not text:
+        return set()
+    return {word for word in _WORD.findall(text.casefold()) if len(word) >= 4}
+
+
+def plot_similarity(left: set[str], right: set[str]) -> float:
+    """Share of shared words, 0 when either side has nothing to compare."""
+    if len(left) < PLOT_MIN_SHARED_TOKENS or len(right) < PLOT_MIN_SHARED_TOKENS:
+        return 0.0
+    return len(left & right) / len(left | right)
 
 
 def _same_plot(left: str | None, right: str | None) -> bool:
-    if not left or not right:
-        return False
-    return left[:PLOT_PREFIX].casefold() == right[:PLOT_PREFIX].casefold()
+    """Same content when the descriptions share most of their words.
+
+    Missing text on either side is *not* a match: the caller keeps such a file.
+    """
+    return plot_similarity(plot_tokens(left), plot_tokens(right)) >= PLOT_SIMILARITY_THRESHOLD
 
 
 def avior_index(movies: Sequence[MovieFile], strip_patterns: Sequence[str]) -> dict[str, tuple[MovieFile, ...]]:

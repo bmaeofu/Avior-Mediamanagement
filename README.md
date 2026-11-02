@@ -498,7 +498,10 @@ path besides `/config` and `/state`; the media roots stay read-only.
 **A recording counts as duplicate only when the library holds the same film with
 a comparable runtime *and* the same plot.** Both values come from the `.txt`
 beside each file, so two episodes of one series are not confused with each other,
-and a different cut is not thrown away. Comparable means within
+and a different cut is not thrown away. The plot is compared as a **word set**,
+not as a text: a broadcaster rewrites and reorders a description between airings,
+and 50 % shared words is what separates the cases measured here (one film, two
+airings: 100 %; two episodes of one series: 11 %). Comparable means within
 `quality.duration_tolerance_percent` — two airings of one film never carry the
 same EPG slot (01:30 one year, 01:35 the next), and an exact match would keep
 every re-airing in the pool. Everything that matches on the name alone but

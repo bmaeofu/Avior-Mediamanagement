@@ -295,3 +295,47 @@ def test_a_different_year_is_not_the_same_film(tmp_path: Path) -> None:
     scan = scan_folder(pool, pool / "_archive", index)
 
     assert scan.matches == ()
+
+
+def test_reworded_and_reordered_description_still_counts_as_the_same_film(tmp_path: Path) -> None:
+    """A broadcaster rewrites its text between airings; the words stay the same."""
+    pool = tmp_path / "pool"
+    pool.mkdir()
+    stem = "Rebecca_2026-11-01-20-13-06-arte HD (deu)"
+    pool_recording(
+        pool,
+        stem,
+        "02:05:00",
+        "Eine junge Amerikanerin heiratet einen Witwer. Auf Manderley ist seine tote Frau allgegenwärtig.",
+    )
+    index = make_index(
+        tmp_path,
+        "02:05:00",
+        "Auf Manderley ist seine tote Frau allgegenwärtig. Eine junge Amerikanerin heiratet einen Witwer.",
+    )
+
+    scan = scan_folder(pool, pool / "_archive", index)
+
+    assert len(scan.duplicates) == 1
+
+
+def test_a_partially_rewritten_description_with_another_focus_stays_for_review(tmp_path: Path) -> None:
+    pool = tmp_path / "pool"
+    pool.mkdir()
+    stem = "Rebecca_2026-11-01-20-13-06-arte HD (deu)"
+    pool_recording(
+        pool,
+        stem,
+        "02:05:00",
+        "In dieser Folge kommt Uwe B. an Bord des Hausboots. Er sucht dringend Hilfe nach einem Unfall.",
+    )
+    index = make_index(
+        tmp_path,
+        "02:05:00",
+        "In dieser Folge kommt Sabine B. an Bord der Praxis. Ihre Erkrankung nennt sie selbst mysteriös.",
+    )
+
+    scan = scan_folder(pool, pool / "_archive", index)
+
+    assert scan.duplicates == ()
+    assert len(scan.candidates) == 1
