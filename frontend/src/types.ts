@@ -282,6 +282,8 @@ export interface LibraryRow {
   resolution?: string | null;
   /** Recording day from the .txt sidecar, ISO date. */
   recorded_at?: string | null;
+  /** Errors the recording log reports; null when there is no log. */
+  errors?: number | null;
   play?: SeriesPlayLink[];
 }
 

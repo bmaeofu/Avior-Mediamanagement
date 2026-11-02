@@ -2710,3 +2710,41 @@ def test_a_library_row_reads_its_facts_from_the_log(tmp_path) -> None:
         (None, None, "outdated"),
         (None, None, "missing"),
     ]
+
+
+def test_the_library_row_reports_the_errors_of_its_log(tmp_path) -> None:
+    """The planner repeats a recording because its log has errors; show the count."""
+    import asyncio
+
+    from dvbviewer_timer.app import create_app
+
+    config_path = tmp_path / "config.yaml"
+    write_config(config_path)
+    app = create_app(config_path, tmp_path / "state", client=FakeDvbms(), library_scanner=empty_library, start_scheduler=False)  # type: ignore[arg-type]
+
+    def make(name: str, log: str | None) -> Path:
+        video = tmp_path / f"{name}.mkv"
+        video.write_bytes(b"")
+        if log is not None:
+            video.with_suffix(".log").write_text(log, encoding="utf-8")
+        return video
+
+    header = (
+        "Device: Tvheadend:9983 1\nEventID: 1, PDC: 0x1\nTimer Name: X\n"
+        "Timer Start: 05/09/2024 20:13:00\nTimer Duration: 01:34:00\n"
+    )
+    clean = make("clean", header + "20:15:38 / 00:00:01 (~ 2 MB) Errors: 0\nTotal Size: 1\n")
+    faulty = make("faulty", header + "20:15:38 / 00:00:01 (~ 2 MB) Errors: 3\nTotal Size: 1\n")
+    silent = make("silent", None)
+
+    async def run():
+        async with app.router.lifespan_context(app):
+            rows = [
+                {"name": "clean", "path": str(clean)},
+                {"name": "faulty", "path": str(faulty)},
+                {"name": "silent", "path": str(silent)},
+            ]
+            enriched = app.state.timer_service.with_quality({"recordings": rows})
+            return [row["errors"] for row in enriched["recordings"]]
+
+    assert asyncio.run(run()) == [0, 3, None]

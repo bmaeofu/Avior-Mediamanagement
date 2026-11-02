@@ -2428,7 +2428,7 @@ onBeforeUnmount(() => {
                           size="14"
                         />
                       </th>
-                      <th>Genre</th><th>Recorded</th><th>Resolution</th><th>Length</th><th>Log</th><th>File</th><th></th>
+                      <th>Genre</th><th>Recorded</th><th>Resolution</th><th>Length</th><th>Log</th><th>Errors</th><th>File</th><th></th>
                     </tr>
                   </thead>
                   <tbody>
@@ -2439,6 +2439,9 @@ onBeforeUnmount(() => {
                       <td>{{ row.resolution || (row.width && row.height ? `${row.width}x${row.height}` : "—") }}</td>
                       <td>{{ row.duration_minutes ? `${row.duration_minutes} min` : "—" }}</td>
                       <td>{{ row.log_status || "—" }}</td>
+                      <td :class="{ 'error-count': (row.errors ?? 0) > 0 }">
+                        {{ row.errors === null || row.errors === undefined ? "—" : row.errors }}
+                      </td>
                       <td class="series-path">{{ row.path }}</td>
                       <td class="row-actions">
                         <v-btn
@@ -3720,6 +3723,7 @@ h3 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -.015em; }
 .suggestion-row { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 .library-pager { display: flex; justify-content: flex-end; gap: 8px; padding: 8px 16px 16px; }
 .row-actions { white-space: nowrap; }
+.error-count { color: #b3261e; font-weight: 600; }
 .row-actions .v-btn { margin-left: 2px; }
 .sidecar-title { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .sidecar-kinds { margin-bottom: 10px; flex-wrap: wrap; }

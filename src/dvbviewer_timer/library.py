@@ -577,11 +577,15 @@ def scan_library(
                 continue
             cached = (directory_cache or {}).get(key)
             # An entry without sizes predates them; listing the directory again is
-            # cheaper than sizes that stay zero forever.
+            # cheaper than sizes that stay zero forever. The same goes for the
+            # modification times: a cache written before they existed would keep
+            # every file's date at "unknown", and "dm:" would silently match
+            # nothing for that folder.
             if (
                 isinstance(cached, dict)
                 and cached.get("mtime") == modified
                 and isinstance(cached.get("sizes"), dict)
+                and isinstance(cached.get("modified"), dict)
             ):
                 files = list(cached.get("files") or ())
                 subdirectories = list(cached.get("dirs") or ())

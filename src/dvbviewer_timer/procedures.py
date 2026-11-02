@@ -1396,7 +1396,16 @@ def library_search(
         "roots": [path.rstrip("/") for path in roots],
         "log_statuses": statuses,
     }
-    if kind and not genres_known:
+    problems = query_problems(effective_query)
+    if problems:
+        result["ignored_terms"] = problems
+        result["hint"] = (
+            "Diese Begriffe konnte die Suche nicht anwenden: "
+            + ", ".join(problems)
+            + ". Für das Alter einer Datei gilt `dm:7d`, `dm:today`, `dm:2025`, "
+            "`dm:2025-08` oder `dm:2025-08-20`."
+        )
+    elif kind and not genres_known:
         result["hint"] = (
             "No recording in the index carries a genre: neither the Info line of "
             "the .txt sidecar nor a genre directory (KrimiHD, DokHD, FilmeHD) is "
@@ -1411,7 +1420,32 @@ def library_search(
 
 
 _DAY_WINDOW = re.compile(r"^(\d{1,4})\s*(?:d|days?|tage?n?)$", re.IGNORECASE)
-_ISO_DAY = re.compile(r"^(\d{4})-(\d{2})(?:-(\d{2}))?$")
+_ISO_DAY = re.compile(r"^(\d{4})(?:-(\d{2})(?:-(\d{2}))?)?$")
+
+
+def _dm_hit(value: str, modified: float | None, now: float) -> bool | None:
+    """True/False for a usable dm: window, None when the value means nothing.
+
+    "dm:2025", "dm:2025-08", "dm:2025-08-20", "dm:7d" and "dm:today" are windows.
+    Anything else must not silently drop every row: an unrecognised value is
+    reported as an ignored term instead of filtering with False.
+    """
+    value = value.strip().casefold()
+    if value in {"today", "heute"}:
+        return modified is not None and now - modified <= 86400
+    if window := _DAY_WINDOW.match(value):
+        return (
+            modified is not None and now - modified <= int(window.group(1)) * 86400
+        )
+    if iso := _ISO_DAY.match(value):
+        year, month, day = iso.groups()
+        prefix = year + (f"-{month}" if month else "") + (f"-{day}" if day else "")
+        # A window needs a timestamp; without one the row cannot match.
+        return (
+            modified is not None
+            and time.strftime("%Y-%m-%d", time.localtime(modified)).startswith(prefix)
+        )
+    return None
 
 
 def _query_terms(query: str) -> list[str]:
@@ -1458,22 +1492,12 @@ def _term_matches(
     elif field == "path":
         haystack = path.casefold()
     else:
-        # dm:windows are ranges, not text: "dm:7d", "dm:today", "dm:2026-10".
-        value = term.strip().casefold()
-        if modified is None:
-            return negate is False and False
-        if value in {"today", "heute"}:
-            hit = now - modified <= 86400
-        elif _DAY_WINDOW.match(value):
-            days = int(_DAY_WINDOW.match(value).group(1))
-            hit = now - modified <= days * 86400
-        elif _ISO_DAY.match(value):
-            year, month, day = _ISO_DAY.match(value).groups()
-            prefix = f"{year}-{month}" + (f"-{day}" if day else "")
-            stamp = time.strftime("%Y-%m-%d", time.localtime(modified))
-            hit = stamp.startswith(prefix)
-        else:
-            hit = False
+        # dm: windows are ranges, not text: "dm:7d", "dm:today", "dm:2026-10".
+        hit = _dm_hit(term, modified, now)
+        if hit is None:
+            # A value this parser does not know must not swallow the result: it
+            # counts as no term, and query_problems() reports it.
+            return True
         return hit != negate
 
     alternatives = [part.casefold() for part in term.split("|")]
@@ -1481,6 +1505,22 @@ def _term_matches(
     if not any(alternatives):
         return True
     return hit != negate
+
+
+def query_problems(query: str) -> list[str]:
+    """Terms the search could not apply, so the answer can say so.
+
+    "dm:irgendwas" is a window the parser does not know. Ignoring it silently
+    would look like "nothing found" for a different reason than the operator
+    thinks.
+    """
+    problems: list[str] = []
+    for term in _query_terms(query):
+        body = term[1:] if term.startswith("!") else term
+        if body.casefold().startswith("dm:"):
+            if _dm_hit(body[3:], time.time(), time.time()) is None:
+                problems.append(term)
+    return problems
 
 
 def match_query(

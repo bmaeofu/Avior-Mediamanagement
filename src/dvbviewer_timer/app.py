@@ -1675,6 +1675,7 @@ class TimerApplication:
                     # which reads like "not read yet". The sidecar is a separate
                     # file and may still carry the year.
                     row["log_status"] = "missing"
+                    row["errors"] = None
                     if not row.get("year"):
                         year = sidecar_year(Path(path_value))
                         if year:
@@ -1699,6 +1700,9 @@ class TimerApplication:
                 # trailer is there says nothing about the recording - avior-go's
                 # encoding notes follow it in every complete log.
                 row["log_status"] = "current" if facts.current_format else "outdated"
+                # What the planner also looks at: a log with errors is why a
+                # recording is repeated, so the number belongs next to its state.
+                row["errors"] = facts.errors
                 if not row.get("year"):
                     year = sidecar_year(Path(path_value))
                     if year:

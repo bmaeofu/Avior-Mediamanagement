@@ -465,7 +465,7 @@ where a file is searched.
 | `!trailer` | not this term |
 | `"in aller freund"` | a phrase, spaces and all |
 | `path:FilmeHD3` | match the full path, not just the file name |
-| `dm:7d` · `dm:today` · `dm:2026-10` · `dm:2026-10-31` | changed within that window |
+| `dm:7d` · `dm:today` · `dm:2026` · `dm:2026-10` · `dm:2026-10-31` | changed within that window |
 
 Plain words match anywhere in the name and ignore case. `dm:` is the modification
 time the scan stores, the same field the "Added" filter uses; a recording whose
@@ -533,9 +533,11 @@ lists have: title fragment, genre, root, log status, sort (title or length), pag
 size and paging. `total` is always the number of matching recordings, never the
 page — the page is what `returned` counts.
 
-The index is name-only by design, so three columns are filled from the recording
-log of each row on the visible page (one read per file, cached per file version):
-resolution, recorded length and the state of the log.
+The index is name-only by design, so the columns that need the files are filled
+from the recording log of each row on the visible page (one read per file, cached
+per file version): resolution, recorded length, the state of the log and the number
+of errors it reports. A missing log shows "—", a log with errors shows the count in
+red.
 
 | Log state | Meaning |
 |---|---|
