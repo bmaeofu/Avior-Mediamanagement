@@ -1434,18 +1434,11 @@ def _term_matches(
         field, term = "path", term[5:]
     elif lowered.startswith("dm:"):
         field, term = "modified", term[3:]
-    elif lowered.startswith("year:"):
-        field, term = "year", term[5:]
 
     if field == "name":
         haystack = name.casefold()
     elif field == "path":
         haystack = path.casefold()
-    elif field == "year":
-        hit = any(
-            alternative in path.casefold() for alternative in (term.strip("()"),)
-        )
-        return hit != negate
     else:
         # dm:windows are ranges, not text: "dm:7d", "dm:today", "dm:2026-10".
         value = term.strip().casefold()

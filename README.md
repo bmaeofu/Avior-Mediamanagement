@@ -431,20 +431,27 @@ and `truncated_for_model: true`. Measured on a live result of 106 060 characters
 
 ## The search field
 
-The Media Library searches like Everything does, because that is the syntax the
-operator already knows:
+The Media Library searches the way Everything does, because that is the syntax the
+operator already knows. The chat tool `library_search` uses the same parser, so
+`q: "wilsberg dm:7d"` works there as well.
 
 | Input | Meaning |
 |---|---|
-| `wilsberg jahre` | both terms must match (whitespace separates them) |
-| `wilsberg\|tatort` | either term |
+| `wilsberg jahre` | every term must match — whitespace separates them |
+| `wilsberg\|tatort` | either term (the `\|` is a plain `|`) |
 | `!trailer` | not this term |
-| `"in aller freund"` | a phrase, spaces included |
-| `path:FilmeHD3` | match the full path instead of the file name |
-| `dm:7d`, `dm:today`, `dm:2026-10` | changed within the window (the scan stores the file time) |
+| `"in aller freund"` | a phrase, spaces and all |
+| `path:FilmeHD3` | match the full path, not just the file name |
+| `dm:7d` · `dm:today` · `dm:2026-10` · `dm:2026-10-31` | changed within that window |
 
-Plain words match anywhere in the name, case-insensitively. `q` from the chat tool
-uses the same parser, so "wilsberg dm:7d" works there too.
+Plain words match anywhere in the name and ignore case. `dm:` is the modification
+time the scan stores, the same field the "Added" filter uses; a recording whose
+time is unknown never matches a `dm:` term.
+
+Supported is what the library can answer. Everything has more, and these are
+deliberately absent: `ext:` (every file is an `.mkv`), wildcards `*` and `?`,
+`regex:`, `content:` and `size:` — the size is in the index but not in the rows a
+search returns.
 
 ## The Media Library tab
 
