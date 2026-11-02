@@ -6,11 +6,14 @@ from pathlib import Path
 
 from dvbviewer_timer.library import LibraryIndex, MovieFile
 from dvbviewer_timer.maintenance import (
+    DEFAULT_TOLERANCE,
     PoolPolicy,
     move_to_archive,
     pool_identity,
     read_pool_recording,
     scan_pool,
+    scan_short,
+    tolerance_for,
 )
 
 
@@ -235,3 +238,73 @@ def test_a_different_year_is_not_the_same_film(tmp_path: Path) -> None:
     scan = scan_folder(pool, pool / "_archive", index)
 
     assert scan.matches == ()
+
+
+def short_recording(folder: Path, stem: str, planned: str, recorded: str) -> None:
+    (folder / f"{stem}.ts").write_bytes(b"\0" * 1000)
+    (folder / f"{stem}.txt").write_text(
+        f"[General]\nVersion=1.1\n\n[Media]\nChannel=arte HD (deu)\n\n[0]\nDuration={planned}\nTitle=X\n",
+        encoding="utf-8",
+    )
+    (folder / f"{stem}.log").write_text(
+        "arte HD (deu) 01/11/2026\n"
+        "20:13:06 / 00:00:00 (~ 0,00 MB) Start\n"
+        f"21:00:00 / {recorded} (~ 10,00 MB) Stop\n",
+        encoding="utf-8",
+    )
+
+
+def test_tolerance_grows_with_the_planned_length() -> None:
+    bands = [(5, 2), (10, 2), (11, 3), (45, 3), (60, 3), (61, 4), (88, 4), (90, 4), (91, 5), (120, 5), (121, 6), (135, 6)]
+
+    assert [tolerance_for(minutes * 60, DEFAULT_TOLERANCE).minutes for minutes, _ in bands] == [
+        expected for _, expected in bands
+    ]
+
+
+def test_recording_shorter_than_its_tolerance_is_flagged(tmp_path: Path) -> None:
+    pool = tmp_path / "pool"
+    pool.mkdir()
+    short_recording(pool, "Kurz_2026-11-01-20-13-06-arte HD (deu)", "00:45:00", "00:31:00")
+
+    scan = scan_short(pool, tmp_path / "archive")
+
+    assert len(scan.recordings) == 1
+    assert [entry.title for entry in scan.too_short] == ["Kurz"]
+    assert scan.too_short[0].shortfall_seconds == 14 * 60
+
+
+def test_a_shortfall_within_the_tolerance_is_kept(tmp_path: Path) -> None:
+    pool = tmp_path / "pool"
+    pool.mkdir()
+    short_recording(pool, "Fast_2026-11-01-20-13-06-arte HD (deu)", "00:45:00", "00:42:30")
+
+    scan = scan_short(pool, tmp_path / "archive")
+
+    assert scan.too_short == ()
+    assert [entry.title for entry in scan.kept] == ["Fast"]
+
+
+def test_a_recording_without_sidecar_data_is_skipped_not_moved(tmp_path: Path) -> None:
+    pool = tmp_path / "pool"
+    pool.mkdir()
+    (pool / "Ohne_2026-11-01-20-13-06-arte HD (deu).ts").write_bytes(b"\0" * 10)
+
+    scan = scan_short(pool, tmp_path / "archive")
+
+    assert scan.recordings == ()
+    assert scan.skipped[0][1].startswith("no planned duration")
+
+
+def test_moving_a_short_recording_carries_its_files(tmp_path: Path) -> None:
+    pool = tmp_path / "pool"
+    pool.mkdir()
+    stem = "Kurz_2026-11-01-20-13-06-arte HD (deu)"
+    short_recording(pool, stem, "00:45:00", "00:31:00")
+    archive = tmp_path / "archive"
+    scan = scan_short(pool, archive)
+
+    outcome = move_to_archive(scan, [stem])
+
+    assert [item.stem for item in outcome.moved] == [stem]
+    assert sorted(entry.name for entry in archive.iterdir()) == [f"{stem}.log", f"{stem}.ts", f"{stem}.txt"]

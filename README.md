@@ -524,6 +524,40 @@ scan if the library changed. `GET /api/maintenance/pools` reports the scan of
 every configured pool, `POST /api/maintenance/pools/move` takes `source` and
 `stems` and moves them into that pool's archive.
 
+## Recordings that ran too short
+
+A second task in the same tab compares what was recorded with what its `.txt`
+planned:
+
+```
+planned   = Duration=… in the .txt          (from the EPG)
+recorded  = last elapsed value in the .log  (what DVBViewer actually wrote)
+shortfall = planned - recorded
+```
+
+The accepted shortfall grows with the slot, so a five minute gap is fatal for a
+45 minute episode and harmless for a two hour film:
+
+```yaml
+maintenance:
+  short_pools:
+    - source: "/recording_pool/NewFileTooShort"
+      archive: "/recording_pool/.Recycle.Bin/NewFileTooShort"
+      tolerance:
+        - { below_minutes: 10, minutes: 2 }    # up to 10 min  -> 2 min
+        - { below_minutes: 60, minutes: 3 }    # up to 60 min  -> 3 min
+        - { below_minutes: 90, minutes: 4 }    # up to 90 min  -> 4 min
+        - { below_minutes: 120, minutes: 5 }   # up to 120 min -> 5 min
+        - { minutes: 6 }                       # longer       -> 6 min
+```
+
+The bands are inclusive. A recording is moved when `shortfall > tolerance`; one
+inside the tolerance stays, and so does one whose `.txt` or `.log` cannot be
+read — the task reports those under "could not be measured" instead of guessing.
+
+Live first run on `/recording_pool/NewFileTooShort`: 52 recordings, 13 flagged,
+39 kept.
+
 ## What the library indexes
 
 `.mkv` and `.mp4` under the configured roots. Both are searched, listed and

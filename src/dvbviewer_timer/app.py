@@ -90,8 +90,11 @@ from .maintenance import (
     MoveOutcome,
     PoolPolicy,
     PoolScan,
+    ShortScan,
+    ShortTolerance,
     move_to_archive,
     scan_pool as scan_pool_folder,
+    scan_short,
 )
 from . import procedures as procedures_module
 from .planner import (
@@ -193,6 +196,7 @@ class ChatRequest(BaseModel):
 
 
 class PoolMoveRequest(BaseModel):
+    kind: str = "duplicate"
     source: str
     stems: list[str]
 
@@ -1803,6 +1807,57 @@ class TimerApplication:
             }
         )
 
+    def short_scan(self, pool: ShortPoolConfig) -> ShortScan:
+        """Compare what a pool recorded with the slot its sidecar planned."""
+        rules = tuple(
+            ShortTolerance(minutes=entry.minutes, below_minutes=entry.below_minutes)
+            for entry in pool.tolerance
+        )
+        return scan_short(Path(pool.source), Path(pool.archive_path), rules)
+
+    def short_report(self, scan: ShortScan) -> dict[str, object]:
+        def row(entry: object) -> dict[str, object]:
+            return {
+                "stem": entry.stem,
+                "title": entry.title,
+                "channel": entry.channel,
+                "recorded_at": entry.recorded_at.isoformat(),
+                "size": entry.size,
+                "files": [item.name for item in entry.files],
+                "planned_seconds": entry.planned_seconds,
+                "recorded_seconds": entry.recorded_seconds,
+                "shortfall_seconds": entry.shortfall_seconds,
+                "tolerance_minutes": entry.tolerance_minutes,
+            }
+
+        return {
+            "too_short": [row(entry) for entry in scan.too_short],
+            "skipped": [{"stem": stem, "reason": reason} for stem, reason in scan.skipped],
+            "errors": list(scan.errors),
+        }
+
+    def move_short_recordings(self, source: str, stems: Sequence[str]) -> dict[str, object]:
+        """Move recordings that ran too short into their pool's archive."""
+        pool = self.config.maintenance.short_pool(source)
+        if pool is None or not pool.configured:
+            raise ConfigError(f"no maintenance.short_pools entry for {source}")
+        scan = self.short_scan(pool)
+        outcome: MoveOutcome = move_to_archive(scan, stems)
+        return {
+            "moved": [
+                {
+                    "stem": item.stem,
+                    "files": list(item.files),
+                    "bytes": item.bytes,
+                    "target": str(item.target),
+                }
+                for item in outcome.moved
+            ],
+            "skipped": [{"stem": stem, "reason": reason} for stem, reason in outcome.skipped],
+            "errors": [{"stem": stem, "error": error} for stem, error in outcome.errors],
+            "freed": outcome.freed,
+        }
+
     def move_pool_recordings(self, source: str, stems: Sequence[str]) -> dict[str, object]:
         """Move confirmed duplicates of one pool into that pool's archive."""
         pool = self.config.maintenance.pool(source)
@@ -2351,13 +2406,15 @@ def create_app(
 
     @app.get("/api/maintenance/pools")
     async def get_maintenance_pools():
-        """Every configured pool folder, with what the library already holds."""
+        """Every configured housekeeping task with its current finding."""
         tasks = []
+
         for pool in service.config.maintenance.recording_pools:
             scan = service.pool_scan(pool.source)
             if scan is None:
                 tasks.append(
                     {
+                        "kind": "duplicate",
                         "configured": pool.configured,
                         "ready": False,
                         "source": pool.source,
@@ -2373,24 +2430,43 @@ def create_app(
                     }
                 )
                 continue
-            report = service.pool_report(scan)
             tasks.append(
                 {
+                    "kind": "duplicate",
                     "configured": True,
                     "ready": True,
-                    "source": str(scan.source),
-                    "archive": str(scan.archive),
+                    "source": pool.source,
+                    "archive": pool.archive_path,
                     "scanned_at": scan.scanned_at.isoformat() if scan.scanned_at else None,
                     "recordings": len(scan.recordings),
-                    **report,
+                    **service.pool_report(scan),
                 }
             )
+
+        for pool in service.config.maintenance.short_pools:
+            scan = service.short_scan(pool)
+            tasks.append(
+                {
+                    "kind": "short",
+                    "configured": pool.configured,
+                    "ready": not scan.errors,
+                    "source": pool.source,
+                    "archive": pool.archive_path,
+                    "scanned_at": scan.scanned_at.isoformat() if scan.scanned_at else None,
+                    "recordings": len(scan.recordings),
+                    "reason": "; ".join(scan.errors) or None,
+                    **service.short_report(scan),
+                }
+            )
+
         return {"tasks": tasks}
 
     @app.post("/api/maintenance/pools/move")
     async def post_maintenance_pool_move(payload: PoolMoveRequest):
-        """Move the confirmed duplicates of one pool into that pool's archive."""
+        """Move the recordings the task flagged into that pool's archive."""
         try:
+            if payload.kind == "short":
+                return service.move_short_recordings(payload.source, payload.stems)
             return service.move_pool_recordings(payload.source, payload.stems)
         except ConfigError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc

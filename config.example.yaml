@@ -410,6 +410,18 @@ llm:
 maintenance:
   # One entry per pool folder. Each task scans its own folder and moves what the
   # library already holds into its own archive (default: <source>/_archive).
+  # Broken recordings: shorter than the slot in the .txt by more than the
+  # tolerance that belongs to the planned length.
+  short_pools:
+    - source: "/recording_pool/NewFileTooShort"
+      archive: "/recording_pool/.Recycle.Bin/NewFileTooShort"
+      tolerance:
+        - { below_minutes: 10, minutes: 2 }
+        - { below_minutes: 60, minutes: 3 }
+        - { below_minutes: 90, minutes: 4 }
+        - { below_minutes: 120, minutes: 5 }
+        - { minutes: 6 }
+  # Duplicates: the library already holds the name Avior-Go would write.
   recording_pools:
     - source: "/recording_pool/TooManyErrors"
       archive: "/recording_pool/.Recycle.Bin/TooManyErrors"

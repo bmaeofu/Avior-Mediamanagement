@@ -579,13 +579,8 @@ class PlaybackConfig(StrictModel):
         return links
 
 
-class RecordingPoolConfig(StrictModel):
-    """The working folder DVBViewer leaves failed recordings in.
-
-    Housekeeping reads from `source` and moves redundant files to `archive`.
-    Both live on the share, not in `/media`: the media roots stay read-only for
-    everything except the library scan.
-    """
+class PoolFolder(StrictModel):
+    """A working folder DVBViewer leaves recordings in, and its archive."""
 
     source: str = ""
     archive: str = ""
@@ -607,23 +602,72 @@ class RecordingPoolConfig(StrictModel):
         return f"{self.source}/_archive" if self.source else ""
 
 
+class RecordingPoolConfig(PoolFolder):
+    """The pool whose recordings are matched against the library by name."""
+
+
+class ShortToleranceConfig(StrictModel):
+    """Accepted shortfall for one band of planned lengths.
+
+    `below_minutes` is exclusive and may be left out on the last entry, which
+    then catches everything longer.
+    """
+
+    minutes: int = Field(ge=0)
+    below_minutes: int | None = Field(default=None, ge=1)
+
+    @model_validator(mode="after")
+    def bands_ascend(self) -> "ShortToleranceConfig":
+        return self
+
+
+class ShortPoolConfig(PoolFolder):
+    """A pool whose recordings are checked against the duration in their .txt."""
+
+    # The defaults are the operating rule: the longer the slot, the more slack a
+    # recording may lose before it counts as broken.
+    tolerance: tuple[ShortToleranceConfig, ...] = (
+        ShortToleranceConfig(below_minutes=10, minutes=2),
+        ShortToleranceConfig(below_minutes=60, minutes=3),
+        ShortToleranceConfig(below_minutes=90, minutes=4),
+        ShortToleranceConfig(below_minutes=120, minutes=5),
+        ShortToleranceConfig(minutes=6),
+    )
+
+    @field_validator("tolerance")
+    @classmethod
+    def single_catch_all(
+        cls, values: tuple[ShortToleranceConfig, ...]
+    ) -> tuple[ShortToleranceConfig, ...]:
+        if not values:
+            raise ValueError("tolerance needs at least one entry")
+        if sum(1 for entry in values if entry.below_minutes is None) > 1:
+            raise ValueError("only the last tolerance entry may omit below_minutes")
+        return values
+
+
 class MaintenanceConfig(StrictModel):
     """Housekeeping tasks. Every pool folder is one task with its own archive."""
 
+    # Duplicates: the library already holds the name Avior-Go would write.
     recording_pools: tuple[RecordingPoolConfig, ...] = ()
+    # Broken recordings: recorded shorter than the slot in the .txt by more than
+    # the accepted tolerance.
+    short_pools: tuple[ShortPoolConfig, ...] = ()
 
-    @field_validator("recording_pools")
+    @field_validator("recording_pools", "short_pools")
     @classmethod
-    def unique_pool_sources(
-        cls, values: tuple[RecordingPoolConfig, ...]
-    ) -> tuple[RecordingPoolConfig, ...]:
+    def unique_pool_sources(cls, values: tuple[PoolFolder, ...]) -> tuple[PoolFolder, ...]:
         sources = [pool.source for pool in values if pool.configured]
         if len(sources) != len(set(sources)):
-            raise ValueError("duplicate recording pool source")
+            raise ValueError("duplicate pool source")
         return values
 
     def pool(self, source: str) -> RecordingPoolConfig | None:
         return next((pool for pool in self.recording_pools if pool.source == source), None)
+
+    def short_pool(self, source: str) -> ShortPoolConfig | None:
+        return next((pool for pool in self.short_pools if pool.source == source), None)
 
 
 class AppConfig(StrictModel):

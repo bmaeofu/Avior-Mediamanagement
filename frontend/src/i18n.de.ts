@@ -514,4 +514,14 @@ export const de: Record<string, string> = {
   "{size} will be free.": "{size} werden frei.",
   "The service reported no pool folder.": "Der Dienst hat keinen Pool-Ordner gemeldet.",
   "Clean Recording drive": "Aufnahmeplatte aufräumen",
+  "Tasks that tidy the recording pools. Nothing is deleted: every match is moved into its archive folder, so a move can be undone by hand. Each configured folder is one task with its own directory.": "Aufgaben, die die Aufnahme-Pools aufräumen. Nichts wird gelöscht: jeder Treffer wird in den Archivordner seines Pools verschoben, sodass sich ein Verschieben von Hand rückgängig machen lässt. Jeder konfigurierte Ordner ist eine Aufgabe mit eigenem Verzeichnis.",
+  "RECORDINGS TOO SHORT IN THE POOL": "ZU KURZE AUFNAHMEN IM POOL",
+  "A recording counts as too short when it ran shorter than the duration in its .txt by more than the tolerance for that length. Short slots tolerate less than long ones; a borderline recording stays in the pool.":
+    "Eine Aufnahme gilt als zu kurz, wenn sie mehr als die Toleranz für ihre Länge kürzer gelaufen ist als die Duration in ihrer .txt. Kurze Sendeplätze vertragen weniger als lange; eine grenzwertige Aufnahme bleibt im Pool.",
+  "Too short: {count}": "Zu kurz: {count}",
+  "No recording ran too short.": "Keine Aufnahme ist zu kurz gelaufen.",
+  "Planned": "Geplant",
+  "Missing": "Fehlt",
+  "Tolerance": "Toleranz",
+  "{count} recording(s) could not be measured and stay.": "{count} Aufnahme(n) ließen sich nicht messen und bleiben.",
 };

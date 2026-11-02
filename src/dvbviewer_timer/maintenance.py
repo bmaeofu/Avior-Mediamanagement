@@ -353,12 +353,13 @@ class MoveOutcome:
         return sum(item.bytes for item in self.moved)
 
 
-def move_to_archive(scan: PoolScan, stems: Iterable[str]) -> MoveOutcome:
+def move_to_archive(scan: PoolScan | ShortScan, stems: Iterable[str]) -> MoveOutcome:
     """Move the given recordings - all their files - into the archive folder.
 
-    Only recordings the scan matched are moved: the request carries stems, not
-    paths, so a stale request can never move a file that has since become
-    unique. Nothing is overwritten and nothing is deleted.
+    Used by both tasks: a duplicate the library already holds, and a recording
+    that ran shorter than its slot. Only stems the scan returned for a move are
+    accepted, so a stale request can never move a file that has since become
+    fine. Nothing is overwritten and nothing is deleted.
     """
     wanted = list(dict.fromkeys(stems))
     moved: list[MovedRecording] = []
@@ -399,3 +400,187 @@ def move_to_archive(scan: PoolScan, stems: Iterable[str]) -> MoveOutcome:
             moved.append(MovedRecording(stem=stem, files=tuple(moved_files), bytes=size, target=archive))
 
     return MoveOutcome(moved=tuple(moved), skipped=tuple(skipped), errors=tuple(errors))
+
+
+# "13:41:21 / 00:48:20 (~ 4279,34 MB) Stop" - the elapsed value is what was recorded.
+ELAPSED = re.compile(r"^\s*\d{2}:\d{2}:\d{2} / (\d{2}:\d{2}:\d{2}) ", re.MULTILINE)
+
+# "[0] Duration=00:45:00" - the slot DVBMS planned.
+PLANNED = re.compile(r"^Duration=(\d{2}:\d{2}:\d{2})\r?$", re.MULTILINE)
+
+
+def hms_seconds(value: str) -> int | None:
+    parts = value.split(":")
+    if len(parts) != 3 or not all(part.isdigit() for part in parts):
+        return None
+    hours, minutes, seconds = (int(part) for part in parts)
+    return hours * 3600 + minutes * 60 + seconds
+
+
+def recorded_seconds(log_path: Path) -> int | None:
+    """How long the log says the recording ran: its last elapsed value."""
+    if not log_path.is_file():
+        return None
+    matches = ELAPSED.findall(read_text_file(log_path))
+    if not matches:
+        return None
+    return hms_seconds(matches[-1])
+
+
+def planned_seconds(txt_path: Path) -> int | None:
+    """The slot length from the sidecar, which DVBMS took from the EPG."""
+    if not txt_path.is_file():
+        return None
+    match = PLANNED.search(read_text_file(txt_path))
+    return hms_seconds(match.group(1)) if match else None
+
+
+@dataclass(frozen=True)
+class ShortTolerance:
+    """Accepted shortfall for one band of planned lengths.
+
+    `below_minutes` is exclusive; a rule without it catches everything longer.
+    """
+
+    minutes: int
+    below_minutes: int | None = None
+
+    def applies(self, planned: int) -> bool:
+        # Inclusive: "up to 10 minutes" covers a 10 minute slot, and the last
+        # rule without a limit catches everything longer.
+        return self.below_minutes is None or planned <= self.below_minutes * 60
+
+
+DEFAULT_TOLERANCE = (
+    ShortTolerance(below_minutes=10, minutes=2),
+    ShortTolerance(below_minutes=60, minutes=3),
+    ShortTolerance(below_minutes=90, minutes=4),
+    ShortTolerance(below_minutes=120, minutes=5),
+    ShortTolerance(minutes=6),
+)
+
+
+def tolerance_for(planned: int, rules: Sequence[ShortTolerance]) -> ShortTolerance:
+    """The first band whose limit the planned length stays below."""
+    ordered = sorted(rules, key=lambda rule: rule.below_minutes or 10**9)
+    for rule in ordered:
+        if rule.applies(planned):
+            return rule
+    return ordered[-1]
+
+
+@dataclass(frozen=True)
+class ShortRecording:
+    """One recording that ran shorter than its slot."""
+
+    stem: str
+    title: str
+    channel: str
+    recorded_at: datetime
+    files: tuple[Path, ...]
+    size: int
+    planned_seconds: int
+    recorded_seconds: int
+    tolerance_minutes: int
+
+    @property
+    def shortfall_seconds(self) -> int:
+        return self.planned_seconds - self.recorded_seconds
+
+    @property
+    def too_short(self) -> bool:
+        return self.shortfall_seconds > self.tolerance_minutes * 60
+
+
+@dataclass(frozen=True)
+class ShortMatch:
+    """The scan result for one recording: a move candidate or a kept file."""
+
+    recording: ShortRecording
+    reason: str
+
+
+@dataclass(frozen=True)
+class ShortScan:
+    source: Path
+    archive: Path
+    recordings: tuple[ShortRecording, ...] = ()
+    kept: tuple[ShortRecording, ...] = ()
+    skipped: tuple[tuple[str, str], ...] = ()
+    errors: tuple[str, ...] = ()
+    scanned_at: datetime | None = None
+
+    @property
+    def too_short(self) -> tuple[ShortRecording, ...]:
+        return tuple(entry for entry in self.recordings if entry.too_short)
+
+    def match_for(self, stem: str) -> ShortMatch | None:
+        entry = next((item for item in self.recordings if item.stem == stem), None)
+        if entry is None or not entry.too_short:
+            return None
+        return ShortMatch(recording=entry, reason="shorter than the tolerance")
+
+
+def scan_short(
+    source: Path,
+    archive: Path,
+    rules: Sequence[ShortTolerance] = DEFAULT_TOLERANCE,
+) -> ShortScan:
+    """Compare what was recorded with what the sidecar planned.
+
+    Read-only. The accepted shortfall grows with the slot length, so a five
+    minute gap matters for a 45 minute episode and not for a 150 minute film.
+    """
+    if not source.is_dir():
+        return ShortScan(source=source, archive=archive, errors=(f"pool folder not available: {source}",))
+
+    try:
+        entries = sorted(source.iterdir())
+    except OSError as exc:
+        return ShortScan(source=source, archive=archive, errors=(f"{source}: {exc}",))
+
+    recordings: list[ShortRecording] = []
+    skipped: list[tuple[str, str]] = []
+
+    for entry in entries:
+        if not entry.is_file() or not entry.name.endswith(".ts") or entry.name.endswith(".INFO.log"):
+            continue
+        stem = entry.name[:-3]
+        parsed = parse_pool_name(entry.name)
+        if parsed is None:
+            skipped.append((stem, "unexpected file name"))
+            continue
+        title, channel, recorded_at = parsed
+
+        planned = planned_seconds(source / f"{stem}.txt")
+        actual = recorded_seconds(source / f"{stem}.log")
+        if planned is None or actual is None:
+            skipped.append((stem, "no planned duration in the .txt or no runtime in the .log"))
+            continue
+        if planned <= 0:
+            skipped.append((stem, "planned duration is zero"))
+            continue
+
+        files = siblings_of(source, stem)
+        recordings.append(
+            ShortRecording(
+                stem=stem,
+                title=title,
+                channel=channel,
+                recorded_at=recorded_at,
+                files=files,
+                size=sum(item.stat().st_size for item in files),
+                planned_seconds=planned,
+                recorded_seconds=actual,
+                tolerance_minutes=tolerance_for(planned, rules).minutes,
+            )
+        )
+
+    return ShortScan(
+        source=source,
+        archive=archive,
+        recordings=tuple(recordings),
+        kept=tuple(entry for entry in recordings if not entry.too_short),
+        skipped=tuple(skipped),
+        scanned_at=datetime.now().astimezone(),
+    )

@@ -63,7 +63,7 @@ import type {
   RunSummary,
   LibraryResponse,
   PoolEntry,
-  PoolReport,
+  PoolTask,
   SeriesResponse,
   StatusResponse,
   TimerRecord,
@@ -109,7 +109,7 @@ watch(activeTab, (tab) => {
 });
 // Housekeeping: every task is one card in the "Clean Recording drive" tab, so
 // another one is a new section next to the pool scan, not a new tab.
-const poolReports = ref<PoolReport[]>([]);
+const poolReports = ref<PoolTask[]>([]);
 const poolScanned = ref(false);
 const poolConfigured = computed(
   () => (config.value?.maintenance?.recording_pools?.length ?? 0) > 0,
@@ -118,7 +118,7 @@ const poolLoading = ref(false);
 const poolError = ref("");
 // One selection per pool folder, keyed by its source path.
 const poolSelection = ref<Record<string, string[]>>({});
-const poolMoveDialog = ref<string | null>(null);
+const poolMoveTask = ref<PoolTask | null>(null);
 const poolMoving = ref(false);
 const poolMoveResult = ref<{ moved: number; freed: number; skipped: string[] } | null>(null);
 
@@ -1963,49 +1963,68 @@ async function scanPools(): Promise<void> {
   }
 }
 
-function poolSelectionFor(source: string): string[] {
-  return poolSelection.value[source] ?? [];
+function poolKey(task: PoolTask): string {
+  return `${task.kind}:${task.source}`;
 }
 
-function togglePoolStem(source: string, stem: string): void {
-  const current = poolSelectionFor(source);
+function poolRows(task: PoolTask): string[] {
+  return task.kind === "short"
+    ? (task.too_short ?? []).map((entry) => entry.stem)
+    : (task.duplicates ?? []).map((entry) => entry.stem);
+}
+
+function poolSelectionFor(task: PoolTask): string[] {
+  return poolSelection.value[poolKey(task)] ?? [];
+}
+
+function togglePoolStem(task: PoolTask, stem: string): void {
+  const key = poolKey(task);
+  const current = poolSelection.value[key] ?? [];
   poolSelection.value = {
     ...poolSelection.value,
-    [source]: current.includes(stem) ? current.filter((entry) => entry !== stem) : [...current, stem],
+    [key]: current.includes(stem) ? current.filter((entry) => entry !== stem) : [...current, stem],
   };
 }
 
-function toggleAllPool(source: string, duplicates: PoolEntry[]): void {
-  const current = poolSelectionFor(source);
-  poolSelection.value = {
-    ...poolSelection.value,
-    [source]: current.length === duplicates.length ? [] : duplicates.map((entry) => entry.stem),
-  };
+function toggleAllPool(task: PoolTask): void {
+  const key = poolKey(task);
+  const rows = poolRows(task);
+  const current = poolSelection.value[key] ?? [];
+  poolSelection.value = { ...poolSelection.value, [key]: current.length === rows.length ? [] : rows };
 }
 
-function poolArchivedSize(source: string): number {
-  return (poolReports.value.find((report) => report.source === source)?.duplicates ?? [])
-    .filter((entry) => poolSelectionFor(source).includes(entry.stem))
+function poolSelectedSize(task: PoolTask): number {
+  const rows = task.kind === "short" ? task.too_short ?? [] : task.duplicates ?? [];
+  return rows
+    .filter((entry) => poolSelectionFor(task).includes(entry.stem))
     .reduce((sum, entry) => sum + entry.size, 0);
 }
 
-async function applyPoolMove(source: string): Promise<void> {
+async function applyPoolMove(task: PoolTask): Promise<void> {
   poolMoving.value = true;
   poolError.value = "";
   try {
-    const result = await movePoolRecordings(source, poolSelectionFor(source));
+    const result = await movePoolRecordings(task.kind, task.source, poolSelectionFor(task));
     poolMoveResult.value = {
       moved: result.moved.length,
       freed: result.freed,
       skipped: result.skipped.map((entry) => `${entry.stem}: ${entry.reason}`),
     };
-    poolMoveDialog.value = null;
+    poolMoveTask.value = null;
     await scanPools();
   } catch (error) {
     poolError.value = error instanceof Error ? error.message : String(error);
   } finally {
     poolMoving.value = false;
   }
+}
+
+function formatDuration(seconds: number | null | undefined): string {
+  if (seconds === null || seconds === undefined) return "—";
+  const hours = Math.floor(seconds / 3600);
+  const minutes = Math.floor((seconds % 3600) / 60);
+  const rest = Math.round(seconds % 60);
+  return `${String(hours).padStart(2, "0")}:${String(minutes).padStart(2, "0")}:${String(rest).padStart(2, "0")}`;
 }
 
 function formatBytes(bytes: number): string {
@@ -2709,7 +2728,7 @@ onBeforeUnmount(() => {
                 <p class="eyebrow">{{ t("CLEAN RECORDING DRIVE") }}</p>
                 <h2>{{ t("Housekeeping") }}</h2>
                 <p class="muted">
-                  {{ t("Tasks that tidy the recording pools. Nothing is deleted: a recording the library already holds is moved to recording_pool\\.Recycle.Bin, so a move can be undone by hand. Each configured folder is one task with its own directory in recording_pool\\.Recycle.Bin.") }}
+                  {{ t("Tasks that tidy the recording pools. Nothing is deleted: every match is moved into its archive folder, so a move can be undone by hand. Each configured folder is one task with its own directory.") }}
                 </p>
               </div>
               <v-btn color="primary" prepend-icon="mdi-magnify" :loading="poolLoading" @click="scanPools">{{ t("Scan pools") }}</v-btn>
@@ -2727,99 +2746,149 @@ onBeforeUnmount(() => {
                 : t("No pool folder configured. Add maintenance.recording_pools to the configuration.") }}
             </div>
 
-            <v-card v-for="report in poolReports" :key="report.source" class="content-card">
+            <v-card v-for="task in poolReports" :key="poolKey(task)" class="content-card">
               <div class="card-heading">
                 <div>
-                  <p class="eyebrow">{{ t("DUPLICATE RECORDINGS IN THE POOL") }}</p>
-                  <h3>{{ report.source }}</h3>
+                  <p class="eyebrow">
+                    {{ task.kind === "short" ? t("RECORDINGS TOO SHORT IN THE POOL") : t("DUPLICATE RECORDINGS IN THE POOL") }}
+                  </p>
+                  <h3>{{ task.source }}</h3>
                   <p class="muted">
-                    {{ t("A recording counts as duplicate when the library already holds the name Avior-Go would write for it: title and subtitle through its exclusion lists, prefixes and banners dropped, the release year as the only further distinction. Nothing else is compared.") }}
+                    {{ task.kind === "short"
+                      ? t("A recording counts as too short when it ran shorter than the duration in its .txt by more than the tolerance for that length. Short slots tolerate less than long ones; a borderline recording stays in the pool.")
+                      : t("A recording counts as duplicate when the library already holds the name Avior-Go would write for it: title and subtitle through its exclusion lists, prefixes and banners dropped, the release year as the only further distinction. Nothing else is compared.") }}
                   </p>
                 </div>
               </div>
 
               <div class="pool-paths">
-                <v-chip size="small" variant="tonal">{{ t("Pool: {path}", { path: report.source || t("not configured") }) }}</v-chip>
-                <v-chip size="small" variant="tonal">{{ t("Archive: {path}", { path: report.archive || t("next to the pool") }) }}</v-chip>
+                <v-chip size="small" variant="tonal">{{ t("Pool: {path}", { path: task.source || t("not configured") }) }}</v-chip>
+                <v-chip size="small" variant="tonal">{{ t("Archive: {path}", { path: task.archive || t("next to the pool") }) }}</v-chip>
               </div>
 
-              <v-alert v-if="!report.ready" type="info" variant="tonal" density="compact" class="run-error">
-                {{ tServer(report.reason) || t("Not ready yet.") }}
+              <v-alert v-if="task.reason" type="info" variant="tonal" density="compact" class="run-error">
+                {{ tServer(task.reason) }}
               </v-alert>
 
-              <template v-if="report.ready">
+              <template v-if="task.ready">
                 <div class="pool-summary">
-                  <v-chip variant="tonal">{{ t("{count} recording(s) in the pool", { count: report.recordings ?? 0 }) }}</v-chip>
-                  <v-chip variant="tonal" color="success">{{ t("Duplicates: {count}", { count: report.duplicates.length }) }}</v-chip>
-                  <v-chip variant="tonal">{{ t("Unique: {count}", { count: report.unique.length }) }}</v-chip>
+                  <v-chip variant="tonal">{{ t("{count} recording(s) in the pool", { count: task.recordings ?? 0 }) }}</v-chip>
+                  <v-chip v-if="task.kind === 'short'" variant="tonal" color="success">{{ t("Too short: {count}", { count: (task.too_short ?? []).length }) }}</v-chip>
+                  <v-chip v-else variant="tonal" color="success">{{ t("Duplicates: {count}", { count: (task.duplicates ?? []).length }) }}</v-chip>
+                  <v-chip v-if="task.kind !== 'short'" variant="tonal">{{ t("Unique: {count}", { count: (task.unique ?? []).length }) }}</v-chip>
                   <v-btn
                     variant="text"
                     size="small"
-                    :disabled="!report.duplicates.length"
-                    @click="toggleAllPool(report.source, report.duplicates)"
+                    :disabled="!poolRows(task).length"
+                    @click="toggleAllPool(task)"
                   >
-                    {{ poolSelectionFor(report.source).length === report.duplicates.length ? t("Select none") : t("Select all") }}
+                    {{ poolSelectionFor(task).length === poolRows(task).length ? t("Select none") : t("Select all") }}
                   </v-btn>
                 </div>
 
-                <div v-if="!report.duplicates.length" class="empty-state">{{ t("No duplicate in the pool.") }}</div>
-                <div v-else class="table-scroll">
-                  <table class="data-table">
-                    <thead>
-                      <tr>
-                        <th></th>
-                        <th>{{ t("Title") }}</th>
-                        <th>{{ t("Size") }}</th>
-                        <th>{{ t("In the library") }}</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      <tr v-for="entry in report.duplicates" :key="entry.stem">
-                        <td>
-                          <v-checkbox-btn
-                            :model-value="poolSelectionFor(report.source).includes(entry.stem)"
-                            @update:model-value="togglePoolStem(report.source, entry.stem)"
-                          />
-                        </td>
-                        <td>
-                          <strong>{{ entry.name || entry.title }}</strong>
-                          <span class="table-subtitle">{{ entry.channel }} · {{ formatDate(entry.recorded_at) }} · {{ entry.duration }}</span>
-                        </td>
-                        <td>{{ formatBytes(entry.size) }}</td>
-                        <td>
-                          {{ entry.library_path }}
-                          <span class="table-subtitle">{{ formatBytes(entry.library_size ?? 0) }}</span>
-                        </td>
-                      </tr>
-                    </tbody>
-                  </table>
-                </div>
+                <!-- Task: recordings that ran shorter than their slot. -->
+                <template v-if="task.kind === 'short'">
+                  <div v-if="!(task.too_short ?? []).length" class="empty-state">{{ t("No recording ran too short.") }}</div>
+                  <div v-else class="table-scroll">
+                    <table class="data-table">
+                      <thead>
+                        <tr>
+                          <th></th>
+                          <th>{{ t("Title") }}</th>
+                          <th>{{ t("Planned") }}</th>
+                          <th>{{ t("Recorded") }}</th>
+                          <th>{{ t("Missing") }}</th>
+                          <th>{{ t("Tolerance") }}</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        <tr v-for="entry in task.too_short" :key="entry.stem">
+                          <td>
+                            <v-checkbox-btn
+                              :model-value="poolSelectionFor(task).includes(entry.stem)"
+                              @update:model-value="togglePoolStem(task, entry.stem)"
+                            />
+                          </td>
+                          <td>
+                            <strong>{{ entry.title }}</strong>
+                            <span class="table-subtitle">{{ entry.channel }} · {{ formatDate(entry.recorded_at) }}</span>
+                          </td>
+                          <td>{{ formatDuration(entry.planned_seconds) }}</td>
+                          <td>{{ formatDuration(entry.recorded_seconds) }}</td>
+                          <td><strong class="text-error">{{ formatDuration(entry.shortfall_seconds) }}</strong></td>
+                          <td>{{ formatDuration(entry.tolerance_minutes * 60) }}</td>
+                        </tr>
+                      </tbody>
+                    </table>
+                  </div>
+                </template>
+
+                <!-- Task: recordings the library already holds. -->
+                <template v-else>
+                  <div v-if="!(task.duplicates ?? []).length" class="empty-state">{{ t("No duplicate in the pool.") }}</div>
+                  <div v-else class="table-scroll">
+                    <table class="data-table">
+                      <thead>
+                        <tr>
+                          <th></th>
+                          <th>{{ t("Title") }}</th>
+                          <th>{{ t("Size") }}</th>
+                          <th>{{ t("In the library") }}</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        <tr v-for="entry in task.duplicates" :key="entry.stem">
+                          <td>
+                            <v-checkbox-btn
+                              :model-value="poolSelectionFor(task).includes(entry.stem)"
+                              @update:model-value="togglePoolStem(task, entry.stem)"
+                            />
+                          </td>
+                          <td>
+                            <strong>{{ entry.name || entry.title }}</strong>
+                            <span class="table-subtitle">{{ entry.channel }} · {{ formatDate(entry.recorded_at) }} · {{ entry.duration }}</span>
+                          </td>
+                          <td>{{ formatBytes(entry.size) }}</td>
+                          <td>
+                            {{ entry.library_path }}
+                            <span class="table-subtitle">{{ formatBytes(entry.library_size ?? 0) }}</span>
+                          </td>
+                        </tr>
+                      </tbody>
+                    </table>
+                  </div>
+                </template>
 
                 <div class="pool-actions">
                   <v-btn
                     color="primary"
                     prepend-icon="mdi-archive-arrow-down-outline"
-                    :disabled="!poolSelectionFor(report.source).length || poolMoving"
-                    @click="poolMoveDialog = report.source"
+                    :disabled="!poolSelectionFor(task).length || poolMoving"
+                    @click="poolMoveTask = task"
                   >
-                    {{ t("Move {count} to the archive", { count: poolSelectionFor(report.source).length }) }}
+                    {{ t("Move {count} to the archive", { count: poolSelectionFor(task).length }) }}
                   </v-btn>
+                </div>
+
+                <div v-if="(task.skipped ?? []).length" class="muted small-note">
+                  {{ t("{count} recording(s) could not be measured and stay.", { count: (task.skipped ?? []).length }) }}
                 </div>
               </template>
             </v-card>
 
-            <v-dialog :model-value="poolMoveDialog !== null" max-width="620" persistent @update:model-value="(value) => { if (!value) poolMoveDialog = null; }">
+            <v-dialog :model-value="poolMoveTask !== null" max-width="620" persistent @update:model-value="(value) => { if (!value) poolMoveTask = null; }">
               <v-card class="confirm-card">
-                <v-card-title>{{ t("Move {count} recording(s) into the archive?", { count: poolMoveDialog ? poolSelectionFor(poolMoveDialog).length : 0 }) }}</v-card-title>
+                <v-card-title>{{ t("Move {count} recording(s) into the archive?", { count: poolMoveTask ? poolSelectionFor(poolMoveTask).length : 0 }) }}</v-card-title>
                 <v-card-text>
                   <p>{{ t("The files leave the pool and land in the archive folder with their logs and text files. Nothing is deleted; a move can be undone by hand.") }}</p>
-                  <p class="muted small-note">{{ poolMoveDialog }}</p>
-                  <p class="muted small-note">{{ t("{size} will be free.", { size: formatBytes(poolMoveDialog ? poolArchivedSize(poolMoveDialog) : 0) }) }}</p>
+                  <p class="muted small-note">{{ poolMoveTask?.source }}</p>
+                  <p class="muted small-note">{{ poolMoveTask?.archive }}</p>
+                  <p class="muted small-note">{{ t("{size} will be free.", { size: formatBytes(poolMoveTask ? poolSelectedSize(poolMoveTask) : 0) }) }}</p>
                 </v-card-text>
                 <v-card-actions>
-                  <v-btn variant="text" @click="poolMoveDialog = null">{{ t("Cancel") }}</v-btn>
+                  <v-btn variant="text" @click="poolMoveTask = null">{{ t("Cancel") }}</v-btn>
                   <v-spacer />
-                  <v-btn color="primary" :loading="poolMoving" @click="poolMoveDialog && applyPoolMove(poolMoveDialog)">
+                  <v-btn color="primary" :loading="poolMoving" @click="poolMoveTask && applyPoolMove(poolMoveTask)">
                     {{ t("Move to the archive") }}
                   </v-btn>
                 </v-card-actions>

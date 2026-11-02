@@ -13,7 +13,7 @@ import type {
   RunSummary,
   LibraryResponse,
   PoolMoveResult,
-  PoolReport,
+  PoolTask,
   PoolTasks,
   SeriesResponse,
   StatusResponse,
@@ -333,10 +333,14 @@ export function getPoolReports(): Promise<PoolTasks> {
   return request("/api/maintenance/pools");
 }
 
-export function movePoolRecordings(source: string, stems: string[]): Promise<PoolMoveResult> {
+export function movePoolRecordings(
+  kind: string,
+  source: string,
+  stems: string[],
+): Promise<PoolMoveResult> {
   return request("/api/maintenance/pools/move", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ source, stems }),
+    body: JSON.stringify({ kind, source, stems }),
   });
 }

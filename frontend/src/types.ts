@@ -333,21 +333,31 @@ export interface PoolEntry {
   play?: Record<string, string>;
 }
 
-export interface PoolReport {
+export interface ShortEntry extends PoolEntry {
+  planned_seconds: number;
+  recorded_seconds: number;
+  shortfall_seconds: number;
+  tolerance_minutes: number;
+}
+
+export interface PoolTask {
+  kind: "duplicate" | "short";
   configured: boolean;
   ready: boolean;
   source: string;
   archive: string;
-  reason?: string;
+  reason?: string | null;
   scanned_at?: string | null;
   recordings?: number;
-  duplicates: PoolEntry[];
-  unique: PoolEntry[];
+  duplicates?: PoolEntry[];
+  unique?: PoolEntry[];
+  too_short?: ShortEntry[];
+  skipped?: { stem: string; reason: string }[];
   errors: string[];
 }
 
 export interface PoolTasks {
-  tasks: PoolReport[];
+  tasks: PoolTask[];
 }
 
 export interface PoolMoveResult {
