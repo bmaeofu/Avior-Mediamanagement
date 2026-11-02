@@ -434,9 +434,12 @@ and `truncated_for_model: true`. Measured on a live result of 106 060 characters
 Every recording has siblings: `<name>.txt` (DVBMS's metadata), `<name>.log` (the
 recording log), `<name>.nfo` and `<name>.plot.txt` (the scraper's result). The
 Media Library shows a **Text** button per row; it opens the ones that exist, and
-switching between them costs one request each.
+switching between them costs one request each. A fifth entry, **Description**, is
+not a file: it is the plot ("Description=" in the .txt, "|" turned into line
+breaks), and for recordings without a sidecar the paragraph the old log carries in
+its header.
 
-`GET /api/library/sidecar?path=…&kind=txt|log|nfo|plot` answers with the file
+`GET /api/library/sidecar?path=…&kind=txt|log|nfo|plot|description` answers with the file
 itself, capped at 500 kB. The path must be a recording the last scan found -
 anything else is refused with 404, so the endpoint cannot be used to read files
 outside the library.
