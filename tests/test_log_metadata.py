@@ -218,3 +218,44 @@ def test_mpeg_audio_without_a_layout_counts_as_stereo() -> None:
     parsed = facts(log)
 
     assert parsed.multichannel is False
+
+
+def test_the_old_log_format_states_resolution_and_the_broadcast_window() -> None:
+    """The pre-"Timer Name:" format: "Video: 16:9 / 1280x720" and "20:15..21:45"."""
+    from dvbviewer_timer.log_metadata import parse_log_facts
+
+    text = (
+        "arte HD 30.01.2010\n\n1492: Der Kolumbus-Effekt!\n20:15..21:45\n\n"
+        "Deutschland 2009\n\n20:10:04 Start\n"
+        "20:10:06 Video: 16:9 / 1280x720 @1,2 MB\n"
+        "20:10:06 Audio: AC3 2/0 / 256 kbps / 48 khz @1,2 MB\n"
+        "20:10:25 Errors: 1 @29,3 MB\n"
+    )
+
+    facts = parse_log_facts(
+        text, resolution_pattern=r"\b(\d{3,4}x\d{3,4})\b", audio_window_seconds=25
+    )
+
+    assert facts.current_format is False
+    assert (facts.width, facts.height) == (1280, 720)
+    assert facts.duration_seconds == 90 * 60
+
+
+def test_the_current_format_still_reads_its_own_lines() -> None:
+    from dvbviewer_timer.log_metadata import parse_log_facts
+
+    text = (
+        "Device: Tvheadend:9983 1\nEventID: 1, PDC: 0x1\nTimer Name: X\n"
+        "Timer Start: 05/09/2024 20:13:00\nTimer Duration: 01:34:00\n"
+        "20:15:38 / 00:00:01 (~ 2 MB) PID 6110: H.264 Video, 16:9, 1920x1080, 50 fps\n"
+        "21:44:10 / 01:28:33 (~ 9186 MB) Stop\nTotal Size: 1\n"
+    )
+
+    facts = parse_log_facts(
+        text, resolution_pattern=r"\b(\d{3,4}x\d{3,4})\b", audio_window_seconds=25
+    )
+
+    assert facts.current_format is True
+    assert (facts.width, facts.height) == (1920, 1080)
+    # The elapsed stamp wins over any window the header might state.
+    assert facts.duration_seconds == 1 * 3600 + 28 * 60 + 33

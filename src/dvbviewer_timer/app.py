@@ -74,6 +74,7 @@ from .library import (
     LibraryIndex,
     MovieFile,
     log_facts_for,
+    log_recorded_at,
     read_sidecar,
     sidecar_kinds,
     sidecar_recorded_at,
@@ -1681,7 +1682,9 @@ class TimerApplication:
                         if year:
                             row["year"] = year
                     if not row.get("recorded_at"):
-                        recorded_at = sidecar_recorded_at(Path(path_value))
+                        recorded_at = sidecar_recorded_at(
+                            Path(path_value)
+                        ) or log_recorded_at(Path(path_value))
                         if recorded_at:
                             row["recorded_at"] = recorded_at
                     continue
@@ -1708,7 +1711,11 @@ class TimerApplication:
                     if year:
                         row["year"] = year
                 if not row.get("recorded_at"):
-                    recorded_at = sidecar_recorded_at(Path(path_value))
+                    # The sidecar states it; the old recordings have no sidecar and
+                    # carry the day in the log's first line instead.
+                    recorded_at = sidecar_recorded_at(Path(path_value)) or log_recorded_at(
+                        Path(path_value)
+                    )
                     if recorded_at:
                         row["recorded_at"] = recorded_at
         return result

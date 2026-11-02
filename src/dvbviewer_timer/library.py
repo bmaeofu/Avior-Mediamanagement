@@ -276,6 +276,39 @@ def sidecar_recorded_at(recording: Path) -> str | None:
     return _sidecar_recorded_at(base, modified)
 
 
+_LOG_DATE = re.compile(r"\b(\d{2})\.(\d{2})\.(\d{4})\b")
+
+
+@lru_cache(maxsize=8192)
+def _log_recorded_at(path: str, modified: float) -> str | None:
+    """The day from the log's header - "arte HD 30.01.2010".
+
+    Recordings without a .txt sidecar (the old ones) carry their date only there.
+    The first date in the file is the recording day; everything after "Start" is
+    clock time, which this pattern cannot confuse with a date.
+    """
+    try:
+        text = Path(path).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    head = text.split("Start", 1)[0]
+    match = _LOG_DATE.search(head)
+    if match is None:
+        return None
+    day, month, year = match.groups()
+    return f"{year}-{month}-{day}"
+
+
+def log_recorded_at(recording: Path) -> str | None:
+    """The recording date from the .log, when no .txt states it."""
+    log_path = recording.with_suffix(".log")
+    try:
+        modified = log_path.stat().st_mtime
+    except OSError:
+        return None
+    return _log_recorded_at(str(log_path), modified)
+
+
 def sidecar_year(recording: Path) -> int | None:
     """The year from the .txt beside a recording, cached per file version."""
     base = str(recording.with_suffix(""))

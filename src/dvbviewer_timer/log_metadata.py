@@ -10,7 +10,12 @@ _RECORDED_LENGTH_RE = re.compile(r"Recorded/Length:\s*(-?\d+)m/(-?\d+)m")
 _EVENT_RE = re.compile(r"^\s*EventID:\s*([^,\s]+)(?:,\s*PDC:\s*(\S+))?", re.MULTILINE)
 _TIMER_NAME_RE = re.compile(r"^\s*Timer Name:\s*(.+?)\s*$", re.MULTILINE)
 _TOTAL_SIZE_RE = re.compile(r"^\s*Total Size:.*?\(([\d,]+) Bytes\)\s*$", re.MULTILINE)
-_VIDEO_RE = re.compile(r"^.*\bPID\s+\d+:.*\bVideo\b.*$", re.MULTILINE)
+# The current format prints one line per stream ("PID 6110: H.264 Video, 16:9,
+# 1280x720"); the older one prints "Video: 16:9 / 1280x720" without a PID. Both
+# carry the resolution the config's pattern looks for.
+_VIDEO_RE = re.compile(
+    r"^.*(?:\bPID\s+\d+:.*\bVideo\b|\bVideo:).*$", re.MULTILINE
+)
 _AUDIO_RE = re.compile(r"^.*\bPID\s+\d+:.*\bAudio\b.*$", re.MULTILINE)
 
 # The current recording format is identified by its header: named fields, each
@@ -33,6 +38,8 @@ LOG_COMPLETE_MARKER = "Total Size:"
 # Counted the way avior-dedup does: every "Errors: <n>" anywhere in the log.
 _ERRORS_ANY_RE = re.compile(r"Errors:\s*(\d+)")
 _ELAPSED_RE = re.compile(r"/\s*(\d+):(\d+):(\d+)")
+# The old format states the broadcast window in its header: "20:15..21:45".
+_BROADCAST_WINDOW = re.compile(r"\b(\d{1,2}):(\d{2})\s*\.\.\s*(\d{1,2}):(\d{2})\b")
 
 
 def is_current_log_format(text: str) -> bool:
@@ -53,6 +60,20 @@ def count_log_errors(text: str) -> int:
         except ValueError:
             continue
     return total
+
+
+def _broadcast_seconds(text: str) -> int | None:
+    """The length the old format states as a window: "20:15..21:45" -> 5400 s."""
+    match = _BROADCAST_WINDOW.search(text)
+    if match is None:
+        return None
+    start_hours, start_minutes, end_hours, end_minutes = (
+        int(part) for part in match.groups()
+    )
+    start = start_hours * 60 + start_minutes
+    end = end_hours * 60 + end_minutes
+    minutes = end - start if end >= start else end + 24 * 60 - start
+    return minutes * 60 if 0 < minutes <= 24 * 60 else None
 
 
 def _elapsed_seconds_max(text: str) -> int | None:
@@ -171,7 +192,7 @@ def parse_log_facts(
         errors=count_log_errors(text),
         width=resolution[0] if resolution else None,
         height=resolution[1] if resolution else None,
-        duration_seconds=_elapsed_seconds_max(text),
+        duration_seconds=_elapsed_seconds_max(text) or _broadcast_seconds(text),
         multichannel=multichannel,
         include_hits=hits,
     )
