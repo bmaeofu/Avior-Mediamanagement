@@ -2748,3 +2748,26 @@ def test_the_library_row_reports_the_errors_of_its_log(tmp_path) -> None:
             return [row["errors"] for row in enriched["recordings"]]
 
     assert asyncio.run(run()) == [0, 3, None]
+
+
+def test_a_managed_timer_carries_the_plot_of_its_airing(tmp_path) -> None:
+    """The overview shows the plot while the airing is in the snapshot."""
+    config_path = tmp_path / "config.yaml"
+    write_config(config_path)
+    dvbms = FakeDvbms()
+    dvbms.event = replace(
+        dvbms.event,
+        description="Wilsberg ermittelt in einem Fall von 196 Grad.",
+    )
+    app = create_app(config_path, tmp_path / "state", client=dvbms, library_scanner=empty_library, start_scheduler=False)
+
+    async def run():
+        async with app.router.lifespan_context(app):
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as web:
+                await web.post("/api/reconcile")
+                payload = (await web.get("/api/timers")).json()
+                return [timer.get("description") for timer in payload["managed"]]
+
+    descriptions = asyncio.run(run())
+
+    assert descriptions and descriptions[0] == "Wilsberg ermittelt in einem Fall von 196 Grad."

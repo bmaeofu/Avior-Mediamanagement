@@ -2096,6 +2096,13 @@ def create_app(
             value["channel_name"] = channel_names.get(timer.channel_id, timer.channel_id)
             payload = payloads.get(event_key_by_timer.get(timer.timer_id, ""), {})
             value["subtitle"] = payload.get("subtitle") or ""
+            # The plot: from the snapshot while the airing is in it, otherwise
+            # from the journal entry written when the timer was created.
+            value["description"] = (
+                matched_event.description
+                if matched_event is not None and matched_event.description
+                else payload.get("description") or ""
+            )
             # The journal keeps the exact EPG slot. A timer itself stores the
             # padded window, and a foreign timer's padding is unknown. When the
             # broadcaster moves a programme the timer is edited but the journal

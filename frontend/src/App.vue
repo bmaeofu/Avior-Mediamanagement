@@ -60,6 +60,7 @@ import type {
   LibraryResponse,
   SeriesResponse,
   StatusResponse,
+  TimerRecord,
   TimerResponse,
 } from "./types";
 import TimerTable from "./components/TimerTable.vue";
@@ -969,6 +970,18 @@ function playUrl(row: { play?: { name: string; url: string }[] }): string | null
 function play(row: { play?: { name: string; url: string }[] }): void {
   const url = playUrl(row);
   if (url) window.location.href = url;
+}
+
+// A timer's plot comes from the EPG snapshot or from the journal, not from a file
+// - the recording it describes may not exist yet.
+const timerDescription = ref<{ title: string; subtitle: string; text: string } | null>(null);
+
+function showTimerDescription(timer: TimerRecord): void {
+  timerDescription.value = {
+    title: timer.title,
+    subtitle: timer.subtitle || "",
+    text: timer.description || "",
+  };
 }
 
 // The text files beside a recording: DVBMS info, recording log, scraper NFO and
@@ -2932,6 +2945,7 @@ onBeforeUnmount(() => {
                   :timezone="config?.timer.timezone ?? 'Europe/Berlin'"
                   @exclude="onExcludeTimer"
                   @text="(timer) => timer.existing && openSidecars(timer.existing)"
+                  @desc="showTimerDescription"
                 />
                 <div v-if="selectedTimers.length > TIMER_PAGE_SIZE" class="table-pager">
                   <span class="muted small-note">{{ timerPageLabel }}</span>
@@ -3477,6 +3491,19 @@ onBeforeUnmount(() => {
             </v-card>
           </v-window-item>
         </v-window>
+        <v-dialog :model-value="timerDescription !== null" max-width="760" @update:model-value="timerDescription = null">
+          <v-card v-if="timerDescription">
+            <v-card-title class="sidecar-title">
+              <span>{{ timerDescription.title }}</span>
+              <v-btn icon="mdi-close" variant="text" size="small" @click="timerDescription = null" />
+            </v-card-title>
+            <v-card-text>
+              <p v-if="timerDescription.subtitle" class="muted small-note">{{ timerDescription.subtitle }}</p>
+              <pre class="sidecar-text">{{ timerDescription.text }}</pre>
+            </v-card-text>
+          </v-card>
+        </v-dialog>
+
         <v-dialog v-model="sidecarOpen" max-width="900">
               <v-card>
                 <v-card-title class="sidecar-title">

@@ -7,7 +7,11 @@ const props = withDefaults(defineProps<{ items: TimerRecord[]; timezone?: string
   timezone: "Europe/Berlin",
 });
 
-const emit = defineEmits<{ exclude: [timer: TimerRecord]; text: [timer: TimerRecord] }>();
+const emit = defineEmits<{
+  exclude: [timer: TimerRecord];
+  text: [timer: TimerRecord];
+  desc: [timer: TimerRecord];
+}>();
 
 function formatDate(value: string): string {
   return formatServiceTime(value, props.timezone);
@@ -83,6 +87,15 @@ function runtime(timer: TimerRecord): string {
               @click="emit('text', timer)"
             >
               Text
+            </v-btn>
+            <v-btn
+              v-if="timer.description"
+              size="small"
+              variant="text"
+              title="Description of this airing"
+              @click="emit('desc', timer)"
+            >
+              DESC
             </v-btn>
             <v-btn size="small" variant="text" @click="emit('exclude', timer)">Exclude</v-btn>
           </td>

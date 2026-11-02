@@ -873,6 +873,9 @@ def _event_payload(event: EpgEvent, movie_key: str, reason: str = "") -> dict[st
         "pdc": event.pdc,
         "title": event.title,
         "subtitle": event.subtitle,
+        # The plot travels with the timer: months later the airing has left the
+        # EPG snapshot, and the overview still has something to show.
+        "description": event.description,
         "start": event.start.isoformat(),
         "stop": event.stop.isoformat(),
     }

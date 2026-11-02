@@ -79,6 +79,8 @@ export interface TimerRecord {
   open: boolean;
   channel_name: string;
   subtitle: string;
+  /** The airing's plot, from the snapshot or the journal. */
+  description?: string;
   epg_start: string;
   epg_stop: string;
   epg_source: "journal" | "derived" | "timer";
