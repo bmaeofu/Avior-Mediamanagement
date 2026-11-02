@@ -1758,6 +1758,8 @@ class TimerApplication:
                 subtitle_excludes=tuple(subtitle_excludes),
                 episode_patterns=tuple(self.config.series.episode_patterns),
                 quality_tier_pattern=self.config.media.quality_tier_pattern,
+                series_prefixes=tuple(self.config.media.series_prefixes),
+                series_banners=tuple(self.config.media.series_banners),
             ),
         )
 

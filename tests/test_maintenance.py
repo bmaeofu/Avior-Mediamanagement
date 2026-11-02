@@ -339,3 +339,43 @@ def test_a_partially_rewritten_description_with_another_focus_stays_for_review(t
 
     assert scan.duplicates == ()
     assert len(scan.candidates) == 1
+
+
+def test_a_banner_in_the_pool_name_is_dropped_like_the_library_did(tmp_path: Path) -> None:
+    """The library answers to the short name; the pool name may still carry it."""
+    pool = tmp_path / "pool"
+    pool.mkdir()
+    stem = "Heiter bis tödlich - Zwischen den Zeilen (7) - Elvis lebt_2026-11-01-20-13-06-WDR HD (AC3,deu)"
+    pool_recording(pool, stem, "00:45:00", PLOT)
+
+    library = tmp_path / "library" / "Zwischen den Zeilen (7) - Elvis lebt.mkv"
+    library.parent.mkdir(parents=True, exist_ok=True)
+    short = MovieFile(
+        path=library,
+        canonical_key="zwischendenzeilen7elvislebt",
+        aliases=(),
+        year=None,
+        log_status="current",
+        metadata=None,
+        duration_seconds=None,
+        width=1920,
+        height=1080,
+        audio_codecs=("ac3",),
+        audio_channels=(2,),
+    )
+    sidecar(library.with_suffix(".txt"), "00:45:00", PLOT)
+    library.write_bytes(b"\0" * 500)
+
+    without = scan_folder(pool, pool / "_archive", index_with(short))
+    with_prefix = scan_folder(
+        pool,
+        pool / "_archive",
+        index_with(short),
+        PoolPolicy(
+            subtitle_excludes=("Spielfilm",),
+            series_prefixes=(r"^heiter\s+bis\s+t[oö]dlich\s*-?\s*",),
+        ),
+    )
+
+    assert without.duplicates == ()
+    assert len(with_prefix.duplicates) == 1

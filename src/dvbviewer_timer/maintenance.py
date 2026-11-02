@@ -24,6 +24,8 @@ from .library import (
     name_keys,
     read_text_file,
     series_episode_title_only,
+    strip_series_banner,
+    strip_series_prefix,
 )
 from .planner import quality_tier_index
 from .rules import episode_marker, txt_info_line_and_year
@@ -256,6 +258,11 @@ class PoolPolicy:
     subtitle_excludes: tuple[str, ...] = ()
     episode_patterns: tuple[object, ...] = ()
     quality_tier_pattern: str | None = None
+    # Broadcasters prepend a banner ("Heiter bis tödlich - …") that Avior-Go may
+    # drop. The library side answers to the short name through an alias; these
+    # let the pool side do the same when its own name carries the banner.
+    series_prefixes: tuple[str, ...] = ()
+    series_banners: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -288,6 +295,14 @@ def pool_identity(recording: PoolRecording, policy: PoolPolicy) -> PoolIdentity:
     episode_only = series_episode_title_only(name)
     if episode_only:
         keys.extend(name_keys(episode_only))
+    # The pool name can carry a banner the library name dropped, so the reduced
+    # name is a key as well - the mirror image of the library-side alias.
+    stripped = strip_series_prefix(name, policy.series_prefixes)
+    if stripped:
+        keys.extend(name_keys(stripped))
+    for candidate in strip_series_banner(name, policy.series_banners):
+        if candidate:
+            keys.extend(name_keys(candidate))
 
     strip_keys: tuple[str, ...] = ()
     if policy.strip_patterns:
