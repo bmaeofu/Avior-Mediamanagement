@@ -412,6 +412,6 @@ maintenance:
   # library already holds into its own archive (default: <source>/_archive).
   recording_pools:
     - source: "/recording_pool/TooManyErrors"
-      archive: "/recording_pool/TooManyErrors/_archive"
+      archive: "/recording_pool/.Recycle.Bin/TooManyErrors"
     - source: "/recording_pool/rec_too_short"
-      archive: "/recording_pool/rec_too_short/_archive"
+      archive: "/recording_pool/.Recycle.Bin/rec_too_short"

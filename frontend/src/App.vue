@@ -2709,7 +2709,7 @@ onBeforeUnmount(() => {
                 <p class="eyebrow">{{ t("CLEAN RECORDING DRIVE") }}</p>
                 <h2>{{ t("Housekeeping") }}</h2>
                 <p class="muted">
-                  {{ t("Tasks that tidy the recording pools. Nothing is deleted: a recording the library already holds is moved into that pool's archive folder, so a move can be undone by hand. Each configured folder is one task with its own archive.") }}
+                  {{ t("Tasks that tidy the recording pools. Nothing is deleted: a recording the library already holds is moved to recording_pool\\.Recycle.Bin, so a move can be undone by hand. Each configured folder is one task with its own directory in recording_pool\\.Recycle.Bin.") }}
                 </p>
               </div>
               <v-btn color="primary" prepend-icon="mdi-magnify" :loading="poolLoading" @click="scanPools">{{ t("Scan pools") }}</v-btn>

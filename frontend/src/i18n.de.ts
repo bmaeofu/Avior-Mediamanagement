@@ -507,7 +507,7 @@ export const de: Record<string, string> = {
   "Move to the archive": "Ins Archiv verschieben",
   "Moved {count} recording(s), {size} free.": "{count} Aufnahme(n) verschoben, {size} frei.",
   "same film, same runtime, same plot": "derselbe Film, dieselbe Laufzeit, dieselbe Beschreibung",
-  "Tasks that tidy the recording pools. Nothing is deleted: a recording the library already holds is moved into that pool's archive folder, so a move can be undone by hand. Each configured folder is one task with its own archive.": "Aufgaben, die die Aufnahme-Pools aufräumen. Nichts wird gelöscht: Eine Aufnahme, die die Bibliothek bereits hat, wird in den Archivordner ihres Pools verschoben, sodass sich ein Verschieben von Hand rückgängig machen lässt. Jeder konfigurierte Ordner ist eine Aufgabe mit eigenem Archiv.",
+  "Tasks that tidy the recording pools. Nothing is deleted: a recording the library already holds is moved to recording_pool\\.Recycle.Bin, so a move can be undone by hand. Each configured folder is one task with its own directory in recording_pool\\.Recycle.Bin.": "Aufgaben, die die Aufnahme-Pools aufräumen. Nichts wird gelöscht: Eine Aufnahme, die die Bibliothek bereits hat, wird nach recording_pool\\.Recycle.Bin verschoben, sodass sich ein Verschieben von Hand rückgängig machen lässt. Jeder konfigurierte Ordner ist eine Aufgabe mit eigenem Verzeichnis in recording_pool\\.Recycle.Bin",
   "Scan pools": "Pools durchsuchen",
   "No pool folder configured. Add maintenance.recording_pools to the configuration.": "Kein Pool-Ordner konfiguriert. Ergänze maintenance.recording_pools in der Konfiguration.",
   "DUPLICATE RECORDINGS IN THE POOL": "DOPPELTE AUFNAHMEN IM POOL",

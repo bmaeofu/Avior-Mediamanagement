@@ -489,9 +489,9 @@ index and moves what the library already holds.
 maintenance:
   recording_pools:
     - source: "/recording_pool/TooManyErrors"
-      archive: "/recording_pool/TooManyErrors/_archive"   # default: next to the pool
+      archive: "/recording_pool/.Recycle.Bin/TooManyErrors"   # default: <source>/_archive
     - source: "/recording_pool/rec_too_short"
-      archive: "/recording_pool/rec_too_short/_archive"
+      archive: "/recording_pool/.Recycle.Bin/rec_too_short"
 ```
 
 Every entry is one task in the tab with its own archive; a folder is scanned and
