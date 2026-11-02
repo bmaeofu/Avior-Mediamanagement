@@ -15,7 +15,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Iterable, Sequence
 
-from .library import LibraryIndex, normalize_title, read_text_file
+from .library import LibraryIndex, MovieFile, duplicate_key, normalize_title, read_text_file
 
 # DVBViewer's naming scheme %event_%year-%date-%time-%station.
 POOL_NAME = re.compile(
@@ -181,16 +181,35 @@ def _same_plot(left: str | None, right: str | None) -> bool:
     return left[:PLOT_PREFIX].casefold() == right[:PLOT_PREFIX].casefold()
 
 
+def avior_index(movies: Sequence[MovieFile], strip_patterns: Sequence[str]) -> dict[str, tuple[MovieFile, ...]]:
+    """Avior-Go's comparison keys over the library.
+
+    The library names are Avior's own, so this is the key the planner uses when
+    it decides whether an airing is already recorded. The pool keeps DVBViewer's
+    naming scheme, which is why the narrow lookup below runs first.
+    """
+    index: dict[str, list[MovieFile]] = {}
+    for movie in movies:
+        index.setdefault(duplicate_key(movie.path.name, strip_patterns), []).append(movie)
+    return {key: tuple(entries) for key, entries in index.items()}
+
+
 def scan_pool(
     source: Path,
     archive: Path,
     index: LibraryIndex,
     runtime_tolerance_percent: int = DEFAULT_RUNTIME_TOLERANCE_PERCENT,
+    strip_patterns: Sequence[str] = (),
 ) -> PoolScan:
     """Match every recording in the pool against the library index.
 
     Read-only: the scan reports what *could* be moved and why, and leaves the
     decision to the operator.
+
+    The name is matched twice: by the app's own key and - when Avior's strip
+    patterns are known - by Avior-Go's comparison key, so a pool file that
+    Avior-Go would call a duplicate is found even when its library name dropped
+    a prefix. The runtime and plot checks stay the same for both lookups.
     """
     recordings: list[PoolRecording] = []
     matches: list[PoolMatch] = []
@@ -204,6 +223,8 @@ def scan_pool(
     except OSError as exc:
         return PoolScan(source=source, archive=archive, errors=(f"{source}: {exc}",))
 
+    by_avior = avior_index(index.movies, strip_patterns) if strip_patterns else {}
+
     for entry in entries:
         if not entry.is_file() or not entry.name.endswith(".ts") or entry.name.endswith(".INFO.log"):
             continue
@@ -212,7 +233,14 @@ def scan_pool(
             continue
         recordings.append(recording)
 
-        found = index.by_name_key.get(normalize_title(recording.title)) or ()
+        found = list(index.by_name_key.get(normalize_title(recording.title)) or ())
+        if by_avior:
+            # Avior-Go compares the name with its strip patterns removed; the
+            # same rule finds "Mars" for a pool file called "Terra X - Mars".
+            seen = {str(movie.path) for movie in found}
+            for movie in by_avior.get(duplicate_key(f"{recording.title}.mkv", strip_patterns), ()):
+                if str(movie.path) not in seen:
+                    found.append(movie)
         for movie in found:
             library_txt = movie.path.with_suffix(".txt")
             library_fields = sidecar_fields(library_txt)

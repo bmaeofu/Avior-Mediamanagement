@@ -1748,6 +1748,9 @@ class TimerApplication:
             Path(pool.archive_path),
             self.last_library,
             runtime_tolerance_percent=self.config.quality.duration_tolerance_percent,
+            # The same strip patterns the planner uses, so the pool and the
+            # planner agree on what counts as the same work.
+            strip_patterns=self.duplicate_policy.strip_patterns,
         )
 
     def pool_scan(self) -> PoolScan | None:

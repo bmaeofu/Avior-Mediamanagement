@@ -189,3 +189,35 @@ def test_move_ignores_unknown_stems(tmp_path: Path) -> None:
 
     assert outcome.moved == ()
     assert outcome.skipped == (("gibt-es-nicht", "not in the last scan"),)
+
+
+def test_strip_pattern_finds_a_library_name_that_dropped_the_prefix(tmp_path: Path) -> None:
+    """Avior-Go compares after stripping, so "Terra X - Mars" matches "Mars.mkv"."""
+    pool = tmp_path / "pool"
+    pool.mkdir()
+    pool_recording(pool, "Terra X - Mars_2026-11-01-20-13-06-arte HD (deu)", "00:45:00", PLOT)
+
+    library = tmp_path / "library" / "Mars.mkv"
+    library.parent.mkdir(parents=True, exist_ok=True)
+    mars = MovieFile(
+        path=library,
+        canonical_key="mars",
+        aliases=(),
+        year=None,
+        log_status="current",
+        metadata=None,
+        duration_seconds=None,
+        width=1920,
+        height=1080,
+        audio_codecs=("ac3",),
+        audio_channels=(2,),
+    )
+    sidecar(library.with_suffix(".txt"), "00:45:00", PLOT)
+    library.write_bytes(b"\0" * 500)
+    index = index_with(mars)
+
+    without = scan_pool(pool, pool / "_archive", index)
+    with_pattern = scan_pool(pool, pool / "_archive", index, strip_patterns=(r"^Terra X\s*-\s*",))
+
+    assert without.duplicates == ()
+    assert len(with_pattern.duplicates) == 1
