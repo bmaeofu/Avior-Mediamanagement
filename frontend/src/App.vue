@@ -1038,7 +1038,6 @@ const libraryLengthRanges = [
   { title: "over 120 min", value: "120-100000" },
 ];
 const libraryLogStatuses = ["current", "outdated", "missing"];
-const librarySort = ref("name");
 const libraryLimit = ref(100);
 const libraryOffset = ref(0);
 const libraryResult = ref<LibraryResponse | null>(null);
@@ -1055,7 +1054,9 @@ async function loadLibrary(resetOffset = false): Promise<void> {
       kind: libraryGenre.value,
       root: libraryRoot.value,
       logStatus: libraryStatus.value,
-      sort: librarySort.value,
+      // The server order decides which rows are paged in; the column order below
+      // decides how they are shown. Title is the one field both can provide.
+      sort: librarySortField.value === "title" && librarySortDescending.value ? "name-desc" : "name",
       days: libraryDays.value,
       limit: libraryLimit.value,
       offset: libraryOffset.value,
@@ -1075,12 +1076,6 @@ watch(activeTab, (tab) => {
   }
 });
 
-/// Clicking a column header is the other way to choose an order - the select and
-/// the header share the same state, so both show the same order.
-function toggleLibrarySort(): void {
-  librarySort.value = librarySort.value === "name-desc" ? "name" : "name-desc";
-  void loadLibrary();
-}
 
 function toggleSeriesSort(field: "number" | "episode" | "copies"): void {
   if (field === "number") {
@@ -1097,8 +1092,59 @@ function libraryPage(step: number): void {
   void loadLibrary();
 }
 
+// The columns that need the file (resolution, length, log, errors) are only known
+// for the rows on this page, so a click on their header orders the loaded rows -
+// the server order above decides which rows are loaded at all.
+type LibrarySortField = "title" | "genre" | "recorded" | "resolution" | "length" | "log" | "errors";
+const librarySortField = ref<LibrarySortField | null>(null);
+const librarySortDescending = ref(false);
+
+function sortLibraryBy(field: LibrarySortField): void {
+  if (librarySortField.value === field) {
+    librarySortDescending.value = !librarySortDescending.value;
+  } else {
+    librarySortField.value = field;
+    librarySortDescending.value = false;
+  }
+}
+
+function resolutionScore(value?: string | null): number {
+  const match = (value ?? "").match(/(\d{3,4})x(\d{3,4})/);
+  return match ? Number(match[1]) * Number(match[2]) : 0;
+}
+
 const visibleLibraryRows = computed(() => {
-  const rows = libraryResult.value?.recordings ?? [];
+  const rows = [...(libraryResult.value?.recordings ?? [])];
+  const field = librarySortField.value;
+  if (field) {
+    const key = (row: (typeof rows)[number]): string | number => {
+      switch (field) {
+        case "genre":
+          return (row.genre || "").toLowerCase();
+        case "recorded":
+          return row.recorded_at || "9999-99-99";
+        case "resolution":
+          return resolutionScore(row.resolution) || (row.width ?? 0) * (row.height ?? 0);
+        case "length":
+          return row.duration_minutes ?? -1;
+        case "log":
+          return row.log_status || "";
+        case "errors":
+          return row.errors ?? -1;
+        default:
+          return row.name.toLowerCase();
+      }
+    };
+    rows.sort((left, right) => {
+      const a = key(left);
+      const b = key(right);
+      const order = typeof a === "number" && typeof b === "number"
+        ? a - b
+        : String(a).localeCompare(String(b), "de");
+      return librarySortDescending.value ? -order : order;
+    });
+    return rows;
+  }
   const range = libraryLengthRange.value ?? "";
   const [minText, maxText] = range.split("-");
   const min = minText ? Number.parseInt(minText, 10) : null;
@@ -1113,6 +1159,12 @@ const visibleLibraryRows = computed(() => {
     if (max !== null && minutes > max) return false;
     return true;
   });
+});
+const librarySortLabel = computed(() => {
+  const field = librarySortField.value;
+  if (!field) return "";
+  const order = librarySortDescending.value ? "descending" : "ascending";
+  return `Sorted by ${field} (${order}) within the loaded rows.`;
 });
 
 const libraryGenres = computed(() => {
@@ -1206,8 +1258,13 @@ function refreshSeriesSuggestions(value: string): void {
 }
 
 const librarySortOptions = [
-  { title: "Title A–Z", value: "name" },
-  { title: "Title Z–A", value: "name-desc" },
+  { title: "Title", value: "title" },
+  { title: "Genre", value: "genre" },
+  { title: "Recorded", value: "recorded" },
+  { title: "Resolution", value: "resolution" },
+  { title: "Length", value: "length" },
+  { title: "Log", value: "log" },
+  { title: "Errors", value: "errors" },
 ];
 
 const libraryPageCount = computed(() => {
@@ -1226,7 +1283,8 @@ function clearLibraryFilters(): void {
   libraryStatus.value = null;
   libraryDays.value = null;
   libraryLengthRange.value = null;
-  librarySort.value = "name";
+  librarySortField.value = null;
+  librarySortDescending.value = false;
   void loadLibrary(true);
 }
 
@@ -2369,12 +2427,29 @@ onBeforeUnmount(() => {
                   hide-details
                 />
                 <v-select
-                  v-model="librarySort"
+                  v-model="librarySortField"
                   :items="librarySortOptions"
-                  label="Sort"
+                  label="Sort by"
                   density="compact"
                   hide-details
+                  clearable
                 />
+                <v-btn-toggle
+                  :model-value="librarySortDescending ? 'desc' : 'asc'"
+                  mandatory
+                  divided
+                  density="compact"
+                  variant="outlined"
+                  class="sort-direction"
+                  @update:model-value="(value) => { librarySortDescending = value === 'desc'; }"
+                >
+                  <v-btn value="asc" size="small" title="Ascending">
+                    <v-icon icon="mdi-sort-ascending" size="16" />
+                  </v-btn>
+                  <v-btn value="desc" size="small" title="Descending">
+                    <v-icon icon="mdi-sort-descending" size="16" />
+                  </v-btn>
+                </v-btn-toggle>
                 <v-select
                   v-model.number="libraryLimit"
                   :items="[50, 100, 200, 500]"
@@ -2387,6 +2462,7 @@ onBeforeUnmount(() => {
                 <v-btn variant="text" @click="clearLibraryFilters">Clear</v-btn>
               </div>
               <p class="muted small-note">
+                <template v-if="librarySortLabel">{{ librarySortLabel }} </template>
                 {{ visibleLibraryRows.length }} of {{ libraryResult?.returned ?? 0 }} loaded rows
                 match · {{ libraryResult?.total ?? 0 }} recordings in total. Genre comes from the
                 directory or the Info line of the sidecar. Resolution, length and log state are read
@@ -2421,14 +2497,21 @@ onBeforeUnmount(() => {
                 <table class="data-table">
                   <thead>
                     <tr>
-                      <th class="sortable" @click="toggleLibrarySort()">
+                      <th class="sortable" @click="sortLibraryBy('title')">
                         Title
                         <v-icon
-                          :icon="librarySort === 'name-desc' ? 'mdi-sort-alphabetical-descending' : 'mdi-sort-alphabetical-ascending'"
+                          v-if="librarySortField === 'title'"
+                          :icon="librarySortDescending ? 'mdi-arrow-down' : 'mdi-arrow-up'"
                           size="14"
                         />
                       </th>
-                      <th>Genre</th><th>Recorded</th><th>Resolution</th><th>Length</th><th>Log</th><th>Errors</th><th>File</th><th></th>
+                      <th class="sortable" @click="sortLibraryBy('genre')">Genre</th>
+                      <th class="sortable" @click="sortLibraryBy('recorded')">Recorded</th>
+                      <th class="sortable" @click="sortLibraryBy('resolution')">Resolution</th>
+                      <th class="sortable" @click="sortLibraryBy('length')">Length</th>
+                      <th class="sortable" @click="sortLibraryBy('log')">Log</th>
+                      <th class="sortable" @click="sortLibraryBy('errors')">Errors</th>
+                      <th>File</th><th></th>
                     </tr>
                   </thead>
                   <tbody>

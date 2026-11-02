@@ -529,8 +529,15 @@ Chat:
 ## The Media Library tab
 
 The recording index the last scan built, browsable with the filters the other
-lists have: title fragment, genre, root, log status, sort (title or length), page
-size and paging. `total` is always the number of matching recordings, never the
+lists have: title fragment, genre, root, log status, length, arrival window, page
+size and paging.
+
+Every column can be ordered: click its header to sort ascending, click again for
+descending, or pick the field and the arrow in the toolbar. Title is the one field
+the *server* can order, so it also decides which rows a page holds; genre,
+recorded, resolution, length, log and errors are read from the file per row and
+therefore order what is loaded. The line under the filters says which of the two is
+in effect. `total` is always the number of matching recordings, never the
 page — the page is what `returned` counts.
 
 The index is name-only by design, so the columns that need the files are filled
