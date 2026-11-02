@@ -512,4 +512,6 @@ export const de: Record<string, string> = {
   "No pool folder configured. Add maintenance.recording_pools to the configuration.": "Kein Pool-Ordner konfiguriert. Ergänze maintenance.recording_pools in der Konfiguration.",
   "DUPLICATE RECORDINGS IN THE POOL": "DOPPELTE AUFNAHMEN IM POOL",
   "{size} will be free.": "{size} werden frei.",
+  "The service reported no pool folder.": "Der Dienst hat keinen Pool-Ordner gemeldet.",
+  "Clean Recording drive": "Aufnahmeplatte aufräumen",
 };

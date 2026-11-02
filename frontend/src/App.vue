@@ -102,9 +102,18 @@ const tabs = [
   { value: "chat", title: "Chat", icon: "mdi-chat-question-outline" },
 ];
 const activeTab = ref("overview");
+// The tab is useless without a scan, and an empty list must not read as
+// "nothing configured": scan once when the tab is opened.
+watch(activeTab, (tab) => {
+  if (tab === "clean" && !poolScanned.value && !poolLoading.value) void scanPools();
+});
 // Housekeeping: every task is one card in the "Clean Recording drive" tab, so
 // another one is a new section next to the pool scan, not a new tab.
 const poolReports = ref<PoolReport[]>([]);
+const poolScanned = ref(false);
+const poolConfigured = computed(
+  () => (config.value?.maintenance?.recording_pools?.length ?? 0) > 0,
+);
 const poolLoading = ref(false);
 const poolError = ref("");
 // One selection per pool folder, keyed by its source path.
@@ -1946,6 +1955,7 @@ async function scanPools(): Promise<void> {
   try {
     poolReports.value = (await getPoolReports()).tasks;
     poolSelection.value = {};
+    poolScanned.value = true;
   } catch (error) {
     poolError.value = error instanceof Error ? error.message : String(error);
   } finally {
@@ -2711,8 +2721,10 @@ onBeforeUnmount(() => {
               <div v-for="line in poolMoveResult.skipped" :key="line" class="table-subtitle">{{ line }}</div>
             </v-alert>
 
-            <div v-if="!poolReports.length" class="empty-state">
-              {{ t("No pool folder configured. Add maintenance.recording_pools to the configuration.") }}
+            <div v-if="poolScanned && !poolReports.length" class="empty-state">
+              {{ poolConfigured
+                ? t("The service reported no pool folder.")
+                : t("No pool folder configured. Add maintenance.recording_pools to the configuration.") }}
             </div>
 
             <v-card v-for="report in poolReports" :key="report.source" class="content-card">

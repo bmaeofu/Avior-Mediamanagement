@@ -78,10 +78,10 @@ export interface AppConfig {
   // Housekeeping works on the share, not on /media: the pool folder DVBViewer
   // writes into and the folder a redundant recording is moved to.
   maintenance?: {
-    recording_pool?: {
+    recording_pools?: {
       source?: string;
       archive?: string;
-    };
+    }[];
   };
 }
 
