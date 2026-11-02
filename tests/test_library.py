@@ -416,3 +416,25 @@ def test_the_description_comes_from_the_sidecar_and_falls_back_to_the_log(tmp_pa
     # The log is latin-1; the umlauts must survive.
     assert "erz\u00e4hlt die Geschichte" in read_sidecar(only_log, "description")
     assert "20:10:04" not in read_sidecar(only_log, "description")
+
+
+def test_the_description_separators_become_clean_lines(tmp_path) -> None:
+    """"a |b" must not leave a trailing space, and an empty segment keeps its line."""
+    from dvbviewer_timer.library import read_sidecar
+
+    video = tmp_path / "Auftauchen.mkv"
+    video.write_bytes(b"")
+    (tmp_path / "Auftauchen.txt").write_text(
+        "[0]\nTitle=X\n"
+        "Description=Erotikfilm, Deutschland 2006 |Nadja st\u00fcrmt durchs Leben. |"
+        " |Darsteller: |Nadja - Henriette Heinze\n",
+        encoding="latin-1",
+    )
+
+    assert read_sidecar(video, "description") == (
+        "Erotikfilm, Deutschland 2006\n"
+        "Nadja st\u00fcrmt durchs Leben.\n"
+        "\n"
+        "Darsteller:\n"
+        "Nadja - Henriette Heinze"
+    )

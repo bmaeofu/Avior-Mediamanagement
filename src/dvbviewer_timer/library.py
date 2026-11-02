@@ -284,7 +284,10 @@ def _sidecar_description(recording: Path) -> str | None:
         match = _DESCRIPTION_LINE.search(text)
         value = match.group(1).strip() if match is not None else ""
         if value:
-            return value.replace("|", "\n")
+            # DVBMS separates the fields with " |", so a bare replace leaves a
+            # trailing space on every line. Splitting and stripping yields the
+            # paragraphs as they were meant, blank line included.
+            return "\n".join(part.strip() for part in value.split("|"))
     return _description_from_log(recording)
 
 
