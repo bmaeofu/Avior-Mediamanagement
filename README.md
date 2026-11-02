@@ -451,9 +451,12 @@ shows up in the Media Library without stopping a recording - Avior-Go writes
 
 ## The search field
 
-The Media Library searches the way Everything does, because that is the syntax the
-operator already knows. The chat tool `library_search` uses the same parser, so
-`q: "wilsberg dm:7d"` works there as well.
+Every text field searches the way Everything does, because that is the syntax the
+operator already knows: the Media Library, the Series name field, the timer list,
+the EPG decisions and the chat tools `library_search`, `lookup` and
+`planned_recordings`. The timer and decision lists filter in the browser and
+support the term operators; `path:` and `dm:` need a file, so they only exist
+where a file is searched.
 
 | Input | Meaning |
 |---|---|

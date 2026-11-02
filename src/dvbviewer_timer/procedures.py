@@ -606,7 +606,7 @@ def lookup(
     works: dict[str, _Work] = defaultdict(lambda: _Work("", ""))
 
     def work_for(title: str) -> _Work | None:
-        if needle not in title.casefold():
+        if not match_query(query, name=title):
             return None
         key = _work_key(title, tier_pattern)
         if not key:
@@ -854,12 +854,27 @@ def series_episodes(
     wanted = series_key(name.strip(), patterns)
     if not wanted:
         return {"series": name, "reason": "kein Serienname angegeben"}
+
+    def head_matches(head: str) -> bool:
+        """The series key, or the same search syntax the library field uses.
+
+        "in aller" as two terms finds the series whose name carries both; the key
+        comparison alone would answer "kein Treffer" because no series is called
+        that.
+        """
+        if series_key(head, patterns) == wanted:
+            return True
+        return bool(name.strip()) and match_query(name, name=head)
     # "Bitte In aller Freundschaft episode 334 abspielen" is a request, not a
     # series name. Before giving up, look for a series the library knows inside
     # the phrase - the operator named it, only the surrounding words are noise.
     requested = name.strip()
     matched_from: str | None = None
-    if not any(
+    # The sentence fallback below looks for a series name inside the phrase. It
+    # must not run when the phrase uses the search syntax: "!wilsberg in aller"
+    # would otherwise lose its exclusion to the first name it contains.
+    uses_syntax = any(character in requested for character in '!"|:')
+    if not uses_syntax and not any(
         wanted == series_key(str(movie.path.stem).partition(" - ")[0].strip(), patterns)
         for movie in library
     ):
@@ -911,7 +926,7 @@ def series_episodes(
     for movie in library:
         head = head_of(movie.path.stem)
         heads.append(head)
-        if series_key(head, patterns) != wanted:
+        if not head_matches(head):
             continue
         episode = episode_of(movie.path.stem) or movie.path.stem
         key = normalize_title(episode)
@@ -981,7 +996,7 @@ def series_episodes(
             continue
         head = event_head(event.title)
         heads.append(head)
-        if series_key(head, patterns) != wanted:
+        if not head_matches(head):
             continue
         if event.start.date() < day:
             continue
@@ -1298,8 +1313,11 @@ def library_search(
         movie
         for movie in movies
         if (cutoff is None or (movie.modified or 0) >= cutoff)
-        and match_library_query(
-            movie.path.stem, movie.path.as_posix(), movie.modified, effective_query
+        and match_query(
+            effective_query,
+            name=movie.path.stem,
+            path=movie.path.as_posix(),
+            modified=movie.modified,
         )
         and _matches_genre(movie, kind, heads)
         and (
@@ -1465,8 +1483,13 @@ def _term_matches(
     return hit != negate
 
 
-def match_library_query(
-    name: str, path: str, modified: float | None, query: str, now: float | None = None
+def match_query(
+    query: str,
+    *,
+    name: str,
+    path: str = "",
+    modified: float | None = None,
+    now: float | None = None,
 ) -> bool:
     """Everything-like matching over one recording: all terms must match.
 
@@ -1478,7 +1501,9 @@ def match_library_query(
     if not terms:
         return True
     moment = time.time() if now is None else now
-    return all(_term_matches(term, name, path, modified, moment) for term in terms)
+    return all(
+        _term_matches(term, name, path or name, modified, moment) for term in terms
+    )
 
 
 def library_suggest(
@@ -1584,8 +1609,8 @@ def planned(
         if channel_needle and channel_needle not in room.casefold():
             continue
         if title_needle:
-            label = f"{timer.get('title') or ''} {timer.get('subtitle') or ''}".casefold()
-            if title_needle not in label:
+            label = f"{timer.get('title') or ''} {timer.get('subtitle') or ''}"
+            if not match_query(query, name=label):
                 continue
         entry = (
             {

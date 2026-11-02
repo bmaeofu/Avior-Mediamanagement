@@ -63,6 +63,7 @@ import type {
   TimerResponse,
 } from "./types";
 import TimerTable from "./components/TimerTable.vue";
+import { matchesQuery } from "./searchQuery";
 import PlaybackTarget from "./components/PlaybackTarget.vue";
 import { formatServiceTime } from "./time";
 import {
@@ -326,7 +327,7 @@ const filteredDecisions = computed(() => {
   const channel = filterChannel.value;
   // EPG titles carry runs of spaces ("Gov't  Mule"); collapse them so a search
   // typed with one space still finds the airing.
-  const title = filterTitle.value.trim().replace(/\s+/g, " ").toLowerCase();
+  const title = filterTitle.value.trim();
   const from = filterFrom.value;
   const to = filterTo.value;
   return decisions.value.filter((item) => {
@@ -337,10 +338,8 @@ const filteredDecisions = computed(() => {
     if (channel && (item.event.channel_name || item.event.channel_id) !== channel) return false;
     // Title and subtitle together, like the timer filters: the episode name
     // often lives in the subtitle, so searching only the title missed it.
-    const haystack = `${item.event.title} ${item.event.subtitle ?? ""}`
-      .toLowerCase()
-      .replace(/\s+/g, " ");
-    if (title && !haystack.includes(title)) return false;
+    const haystack = `${item.event.title} ${item.event.subtitle ?? ""}`.replace(/\s+/g, " ");
+    if (title && !matchesQuery(haystack, title)) return false;
     if (from && day < from) return false;
     if (to && day > to) return false;
     const minimum = filterMinMinutes.value.trim();

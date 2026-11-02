@@ -1,4 +1,5 @@
 import type { TimerRecord } from "./types";
+import { matchesQuery } from "./searchQuery";
 
 export interface TimerMovieGroup {
   id: string;
@@ -110,10 +111,10 @@ export function matchesTimerFilters(timer: TimerRecord, filters: TimerFilters): 
   const channel = filters.channel?.trim().toLowerCase();
   if (channel && !timer.channel_name.toLowerCase().includes(channel)) return false;
 
-  const text = filters.text.trim().toLowerCase();
+  const text = filters.text.trim();
   // EPG titles carry runs of spaces; collapse them so a single space finds them.
-  const haystack = `${timer.title} ${timer.subtitle}`.toLowerCase().replace(/\s+/g, " ");
-  if (text && !haystack.includes(text.replace(/\s+/g, " "))) return false;
+  const haystack = `${timer.title} ${timer.subtitle}`.replace(/\s+/g, " ");
+  if (text && !matchesQuery(haystack, text)) return false;
 
   // DVBMS dates are naive local service time, which is what the overview shows.
   const day = (timer.epg_start || "").slice(0, 10);
