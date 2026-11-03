@@ -184,7 +184,11 @@ async def reconcile_timers(
         owner_and_timer = _reusable_managed_timer(
             intent.movie_key, managed_timers(), cache.index(), assigned_event_keys
         )
-        if owner_and_timer is not None and not owner_and_timer[1].recording:
+        if (
+            owner_and_timer is not None
+            and not owner_and_timer[1].recording
+            and not _slot_is_running(owner_and_timer[1])
+        ):
             owner, existing = owner_and_timer
             if dry_run:
                 report.edited += 1
@@ -409,7 +413,8 @@ async def _submit_timer_edit(
     the add path uses.
     """
     current = cache.index().find_owner(owner)
-    if current is None or current.recording:
+    # An edit restarts the timer in DVBMS, which cuts a running recording short.
+    if current is None or current.recording or _slot_is_running(current):
         return None
     event_key = _event_key(event)
     payload = _event_payload(event, movie_key, reason)

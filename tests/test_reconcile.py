@@ -819,3 +819,30 @@ def test_a_timer_whose_slot_has_ended_is_deleted(tmp_path) -> None:
 
     assert result.deleted == 1
     assert client.deleted_ids == ["78"]
+
+
+def test_an_edit_never_touches_a_timer_inside_its_slot(tmp_path) -> None:
+    """An edit restarts the timer; while the slot runs that cuts a recording."""
+    from datetime import datetime, timezone
+
+    now = datetime.now(timezone.utc).astimezone()
+    live_event = event("event-now", "pdc-now", now - timedelta(minutes=5))
+    live_event = replace(live_event, stop=now + timedelta(minutes=40))
+    live_timer = replace(timer(live_event, "79"), stop=now + timedelta(minutes=40))
+
+    registry = TimerRegistry(tmp_path / "timer-state.sqlite")
+    operation = TimerOperation("seed", "channel-1|event-now|pdc-now", "allesgelogen:2024", "add", "{}")
+    registry.record_pending(operation)
+    registry.commit_operation("seed", live_timer)
+
+    later = event("event-later", "pdc-later", now + timedelta(hours=6))
+    client = StatefulDvbms([live_timer])
+    desired = DesiredTimerSet((add_intent(later),), ())
+
+    result = asyncio.run(reconcile_timers(client, registry, desired, options()))
+
+    assert client.edit_calls == 0
+    assert client.add_calls == 1
+    # The running timer is left alone; the new airing gets a timer of its own.
+    ids = [current.timer_id for current in client.timers]
+    assert ids[0] == "79" and len(ids) == 2
