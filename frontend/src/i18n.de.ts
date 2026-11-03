@@ -538,4 +538,11 @@ export const de: Record<string, string> = {
   "manual": "manuell",
   "replan": "Regeländerung",
   "library-scan": "Bibliotheks-Scan",
+  "SEARCH EVERYWHERE": "ÜBERALL SUCHEN",
+  "Library, recording drive and timers": "Bibliothek, Aufnahme-Laufwerk und Timer",
+  "Title, series or file name": "Titel, Serie oder Dateiname",
+  "MEDIA LIBRARY": "MEDIENBIBLIOTHEK",
+  "RECORDING DRIVE": "AUFNAHME-LAUFWERK",
+  "TIMERS": "TIMER",
+  "Nothing there.": "Dort nichts gefunden.",
 };

@@ -63,6 +63,7 @@ import type {
   RunDetail,
   RunSummary,
   LibraryResponse,
+  LibraryRow,
   PoolEntry,
   PoolTask,
   SeriesResponse,
@@ -112,6 +113,13 @@ watch(activeTab, (tab) => {
 const poolReports = ref<PoolTask[]>([]);
 // Sub-navigation inside the Timer planning tab.
 const planSection = ref<"decisions" | "includes" | "exclusions">("decisions");
+// One search over the library, the pool and the timers; the groups below the
+// overview answer the same question the tabs do, without switching tabs.
+const globalQuery = ref("");
+const globalLoading = ref(false);
+const globalLibrary = ref<LibraryRow[]>([]);
+const globalRecordings = ref<LibraryRow[]>([]);
+const globalError = ref("");
 const poolScanned = ref(false);
 const poolConfigured = computed(
   () => (config.value?.maintenance?.recording_pools?.length ?? 0) > 0,
@@ -2059,6 +2067,45 @@ function formatDuration(seconds: number | null | undefined): string {
   return `${String(hours).padStart(2, "0")}:${String(minutes).padStart(2, "0")}:${String(rest).padStart(2, "0")}`;
 }
 
+const globalTimerHits = computed(() => {
+  const needle = globalQuery.value.trim();
+  if (!needle) return [] as TimerRecord[];
+  const seen = new Set<string>();
+  const hits: TimerRecord[] = [];
+  for (const timer of [...timers.value.managed, ...timers.value.external]) {
+    if (!matchesQuery(`${timer.title} ${timer.subtitle ?? ""} ${timer.file_name ?? ""}`, needle)) continue;
+    if (seen.has(timer.timer_id)) continue;
+    seen.add(timer.timer_id);
+    hits.push(timer);
+  }
+  return hits.sort((left, right) => left.start.localeCompare(right.start)).slice(0, 20);
+});
+
+let globalTimer: number | undefined;
+
+async function runGlobalSearch(): Promise<void> {
+  const needle = globalQuery.value.trim();
+  globalError.value = "";
+  if (!needle) {
+    globalLibrary.value = [];
+    globalRecordings.value = [];
+    return;
+  }
+  if (globalTimer) clearTimeout(globalTimer);
+  globalTimer = window.setTimeout(async () => {
+    globalLoading.value = true;
+    try {
+      const result = await getLibrary({ q: needle, limit: 20, pending: true });
+      globalLibrary.value = result.recordings;
+      globalRecordings.value = result.pending ?? [];
+    } catch (error) {
+      globalError.value = error instanceof Error ? error.message : String(error);
+    } finally {
+      globalLoading.value = false;
+    }
+  }, 250);
+}
+
 async function rescanLibraryRoots(roots: string[], automatic: boolean): Promise<boolean> {
   if (libraryRescanning.value) return false;
   libraryRescanning.value = true;
@@ -2232,6 +2279,90 @@ onBeforeUnmount(() => {
               </div>
             </section>
 
+
+            <v-card class="content-card global-search">
+              <div class="card-heading">
+                <div>
+                  <p class="eyebrow">{{ t("SEARCH EVERYWHERE") }}</p>
+                  <h3>{{ t("Library, recording drive and timers") }}</h3>
+                </div>
+              </div>
+              <v-text-field
+                v-model="globalQuery"
+                :label="t('Title, series or file name')"
+                density="compact"
+                hide-details
+                clearable
+                prepend-inner-icon="mdi-magnify"
+                :loading="globalLoading"
+                @update:model-value="runGlobalSearch"
+              />
+
+              <v-alert v-if="globalError" type="error" variant="tonal" density="compact" class="run-error">{{ globalError }}</v-alert>
+
+              <template v-if="globalQuery.trim()">
+                <section class="global-group">
+                  <p class="eyebrow">{{ t("MEDIA LIBRARY") }}<span class="muted small-note"> · {{ globalLibrary.length }}</span></p>
+                  <div v-if="!globalLibrary.length" class="muted small-note">{{ t("Nothing there.") }}</div>
+                  <div v-else class="table-scroll">
+                    <table class="data-table">
+                      <tbody>
+                        <tr v-for="row in globalLibrary" :key="row.path">
+                          <td><strong>{{ row.name }}</strong><span class="table-subtitle">{{ row.path }}</span></td>
+                          <td>{{ row.recorded_at ? formatDate(row.recorded_at) : "—" }}</td>
+                          <td>
+                            <v-btn v-if="playUrl(row)" size="x-small" variant="tonal" color="primary" prepend-icon="mdi-play" @click="play(row)">{{ t("Play") }}</v-btn>
+                            <v-btn size="x-small" variant="outlined" color="primary" prepend-icon="mdi-file-document-multiple-outline" @click="openSidecars(row.path)">{{ t("RECINFO") }}</v-btn>
+                          </td>
+                        </tr>
+                      </tbody>
+                    </table>
+                  </div>
+                </section>
+
+                <section class="global-group">
+                  <p class="eyebrow">{{ t("RECORDING DRIVE") }}<span class="muted small-note"> · {{ globalRecordings.length }}</span></p>
+                  <div v-if="!globalRecordings.length" class="muted small-note">{{ t("Nothing there.") }}</div>
+                  <div v-else class="table-scroll">
+                    <table class="data-table">
+                      <tbody>
+                        <tr v-for="row in globalRecordings" :key="row.path">
+                          <td><strong>{{ row.name }}</strong><span class="table-subtitle">{{ row.path }}</span></td>
+                          <td>{{ row.recorded_at ? formatDate(row.recorded_at) : "—" }}</td>
+                          <td>
+                            <v-btn v-if="playUrl(row)" size="x-small" variant="tonal" color="primary" prepend-icon="mdi-play" @click="play(row)">{{ t("Play") }}</v-btn>
+                            <v-btn size="x-small" variant="outlined" color="primary" prepend-icon="mdi-file-document-multiple-outline" @click="openSidecars(row.path)">{{ t("RECINFO") }}</v-btn>
+                          </td>
+                        </tr>
+                      </tbody>
+                    </table>
+                  </div>
+                </section>
+
+                <section class="global-group">
+                  <p class="eyebrow">{{ t("TIMERS") }}<span class="muted small-note"> · {{ globalTimerHits.length }}</span></p>
+                  <div v-if="!globalTimerHits.length" class="muted small-note">{{ t("Nothing there.") }}</div>
+                  <div v-else class="table-scroll">
+                    <table class="data-table">
+                      <tbody>
+                        <tr v-for="timer in globalTimerHits" :key="timer.timer_id">
+                          <td>
+                            <strong>{{ timer.file_name || timer.title }}</strong>
+                            <span class="table-subtitle">{{ timer.channel_name }} · {{ formatDate(timer.start) }}</span>
+                          </td>
+                          <td>
+                            <v-chip size="small" variant="tonal">{{ t(timer.recording ? "Recording" : timer.open ? "Scheduled" : "Completed") }}</v-chip>
+                          </td>
+                          <td>
+                            <v-btn size="small" variant="text" prepend-icon="mdi-text-box-outline" :disabled="!timer.description" @click="showTimerDescription(timer)">{{ t("DESC") }}</v-btn>
+                          </td>
+                        </tr>
+                      </tbody>
+                    </table>
+                  </div>
+                </section>
+              </template>
+            </v-card>
 
             <v-alert
               v-if="status?.unavailable_channels?.length"
@@ -4264,6 +4395,9 @@ h3 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -.015em; }
 .small-note { font-size: 12px; margin-top: 10px; }
 .message-alert, .config-alert { margin: 0 0 14px; }
 .alert-title { font-weight: 750; margin-bottom: 4px; }
+.global-search { margin-top: 16px; }
+.global-group { margin-top: 14px; }
+.global-group .eyebrow { margin-bottom: 6px; }
 .library-head-actions { display: flex; align-items: center; gap: 10px; }
 .pool-hits { padding: 4px 0 12px; }
 .pool-paths { display: flex; flex-wrap: wrap; gap: 8px; margin: 4px 0 12px; }

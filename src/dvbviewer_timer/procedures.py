@@ -306,9 +306,10 @@ PROCEDURES: list[dict[str, object]] = [
         "summary": "Search the recordings the service holds.",
         "description": (
             "Searches the library index built by the last cycle: file name, "
-            "resolution, audio channels and log state. Read-only; the index is "
-            "rebuilt every cycle, so a recording added minutes ago may still be "
-            "missing until the next one."
+            "resolution, audio channels and log state. Recordings that are still "
+            "in the recording pool are included with log_status 'pending' and the "
+            "name Avior-Go will give them - say so in an answer ('recorded, not "
+            "yet in the library'). Read-only."
         ),
         "parameters": [
             {

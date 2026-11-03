@@ -2490,6 +2490,7 @@ def create_app(
         log_status: str | None = None,
         sort: str = "name",
         days: int | None = None,
+        pending: bool = False,
     ):
         """Search and page the recording index the last cycle built."""
         library = service.last_library
@@ -2515,7 +2516,7 @@ def create_app(
         # The page is what the operator reads, so its resolution comes from the
         # log beside each file - the index itself is name-only.
         result = service.with_quality(service.with_play_links(result))
-        if not result.get("recordings") and not result.get("total"):
+        if pending or (not result.get("recordings") and not result.get("total")):
             # 400 files over the share: the pool list is built in a thread, the
             # request waits once per cache window.
             pending_movies = await asyncio.to_thread(service.pending_movies)
@@ -2748,7 +2749,12 @@ def create_app(
         """Run one procedure for the chat, with the service's own data."""
         today = datetime.now(ZoneInfo(service.config.timer.timezone)).date()
         library = service.last_library
-        movies = library.movies if library is not None else ()
+        # The pool is searched too, exactly as the Media Library does: a recording
+        # that arrived an hour ago is not in the index yet, and answering "we do
+        # not have it" would be wrong. Such rows carry log_status "pending" and
+        # never reach the planner - it reads last_library alone.
+        pool = await asyncio.to_thread(service.pending_movies)
+        movies = tuple(library.movies if library is not None else ()) + tuple(pool)
         # An argument the procedure does not document used to vanish without a
         # trace: "which episodes are planned" passed a title filter the procedure
         # did not have, and the answer claimed there were no timers at all.

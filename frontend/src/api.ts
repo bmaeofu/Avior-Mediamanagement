@@ -293,6 +293,8 @@ export interface LibraryQuery {
   days?: number | null;
   limit?: number;
   offset?: number;
+  // Include the pool files as well, even when the library has hits.
+  pending?: boolean;
 }
 
 export function getLibrary(query: LibraryQuery = {}): Promise<LibraryResponse> {
@@ -303,6 +305,7 @@ export function getLibrary(query: LibraryQuery = {}): Promise<LibraryResponse> {
   if (query.logStatus) params.set("log_status", query.logStatus);
   if (query.sort) params.set("sort", query.sort);
   if (query.days) params.set("days", String(query.days));
+  if (query.pending) params.set("pending", "true");
   params.set("limit", String(query.limit ?? 100));
   params.set("offset", String(query.offset ?? 0));
   return request(`/api/library?${params.toString()}`);
