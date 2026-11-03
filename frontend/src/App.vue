@@ -2221,52 +2221,9 @@ onBeforeUnmount(() => {
                 <p class="muted">{{ t("Monitoring and policy status. Matching events proceed automatically; no per-event approval is required.") }}</p>
               </div>
               <div class="heading-actions">
-                <v-btn
-                  variant="outlined"
-                  prepend-icon="mdi-eye-outline"
-                  :loading="rulePlanMode === 'preview'"
-                  :disabled="rulePlanMode !== null"
-                  @click="runRulePlan(true)"
-                >
-                  {{ t("Preview rule change") }}</v-btn>
-                <v-btn
-                  variant="outlined"
-                  color="primary"
-                  prepend-icon="mdi-playlist-check"
-                  :loading="rulePlanMode === 'apply'"
-                  :disabled="rulePlanMode !== null"
-                  @click="runRulePlan(false)"
-                >
-                  {{ t("Apply rule change") }}</v-btn>
                 <v-btn color="primary" prepend-icon="mdi-sync" :loading="reconciling" @click="runReconciliation">{{ t("Reconcile now") }}</v-btn>
               </div>
             </section>
-
-            <v-alert
-              v-if="rulePlan"
-              :type="rulePlan.mode === 'preview' ? 'info' : 'success'"
-              variant="tonal"
-              class="run-error"
-              density="compact"
-              closable
-              @click:close="rulePlan = null"
-            >
-              <div class="run-error-title">
-                {{ t(rulePlan.mode === "preview" ? "Preview of the current rules - nothing was written" : "Rules applied") }}
-              </div>
-              <p>
-                {{ t("{count} to add,", { count: rulePlan.result.timers_added }) }}
-                {{ t("{count} to update,", { count: rulePlan.result.timers_edited }) }}
-                {{ t("{count} to remove,", { count: rulePlan.result.timers_deleted }) }}
-                {{ t("{count} unchanged.", { count: rulePlan.result.timers_skipped }) }}
-              </p>
-              <ul v-if="rulePlan.result.reconciliation_conflicts.length" class="channel-list">
-                <li v-for="conflict in rulePlan.result.reconciliation_conflicts" :key="conflict">{{ conflict }}</li>
-              </ul>
-              <p class="muted">
-                {{ t("EPG snapshot and library were reused: no scan, no EPG fetch, {seconds} s for the commit.", { seconds: rulePlan.result.phase_timings.commit?.toFixed(1) ?? "0.0" }) }}
-              </p>
-            </v-alert>
 
 
             <v-alert
@@ -2369,8 +2326,57 @@ onBeforeUnmount(() => {
                 <h2>{{ t("Configuration") }}</h2>
                 <p class="muted">{{ t("Edit the channel whitelist, film rules, library roots, quality policy, and timer defaults.") }}</p>
               </div>
-              <v-btn color="primary" prepend-icon="mdi-content-save-check-outline" :disabled="!config || !configEditing" :loading="saving" @click="saveConfirmation = true">{{ t("Save and apply") }}</v-btn>
+              <div class="heading-actions">
+                <v-btn color="primary" prepend-icon="mdi-content-save-check-outline" :disabled="!config || !configEditing" :loading="saving" @click="saveConfirmation = true">{{ t("Save and apply") }}</v-btn>
+                <v-btn
+                  variant="outlined"
+                  prepend-icon="mdi-eye-outline"
+                  :loading="rulePlanMode === 'preview'"
+                  :disabled="rulePlanMode !== null || configDirty"
+                  :title="configDirty ? t('Save the configuration first') : ''"
+                  @click="runRulePlan(true)"
+                >
+                  {{ t("Preview rule change") }}</v-btn>
+                <v-btn
+                  variant="outlined"
+                  color="primary"
+                  prepend-icon="mdi-playlist-check"
+                  :loading="rulePlanMode === 'apply'"
+                  :disabled="rulePlanMode !== null || configDirty"
+                  :title="configDirty ? t('Save the configuration first') : ''"
+                  @click="runRulePlan(false)"
+                >
+                  {{ t("Apply rule change") }}</v-btn>
+              </div>
             </section>
+
+            <v-alert
+              v-if="rulePlan"
+              :type="rulePlan.mode === 'preview' ? 'info' : 'success'"
+              variant="tonal"
+              class="run-error"
+              density="compact"
+              closable
+              @click:close="rulePlan = null"
+            >
+              <div class="run-error-title">
+                {{ t(rulePlan.mode === "preview" ? "Preview of the current rules - nothing was written" : "Rules applied") }}
+              </div>
+              <p>
+                {{ t("{count} to add,", { count: rulePlan.result.timers_added }) }}
+                {{ t("{count} to update,", { count: rulePlan.result.timers_edited }) }}
+                {{ t("{count} to remove,", { count: rulePlan.result.timers_deleted }) }}
+                {{ t("{count} unchanged.", { count: rulePlan.result.timers_skipped }) }}
+              </p>
+              <ul v-if="rulePlan.result.reconciliation_conflicts.length" class="channel-list">
+                <li v-for="conflict in rulePlan.result.reconciliation_conflicts" :key="conflict">{{ conflict }}</li>
+              </ul>
+              <p class="muted">
+                {{ t("EPG snapshot and library were reused: no scan, no EPG fetch, {seconds} s for the commit.", { seconds: rulePlan.result.phase_timings.commit?.toFixed(1) ?? "0.0" }) }}
+              </p>
+            </v-alert>
+
+
 
             <v-alert v-if="configError" class="config-alert" type="error" variant="tonal">{{ configError }}</v-alert>
             <v-alert class="config-alert" type="info" variant="tonal" density="compact">

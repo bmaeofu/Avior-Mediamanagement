@@ -529,4 +529,5 @@ export const de: Record<string, string> = {
   "Nothing found — rescanned the transcoded folders: {count} recordings in {seconds} s.": "Nichts gefunden – transkodierte Ordner neu gescannt: {count} Aufnahmen in {seconds} s.",
   "RECORDED, NOT IN THE LIBRARY YET": "AUFGENOMMEN, NOCH NICHT IN DER BIBLIOTHEK",
   "These files are still in the recording pool. Avior-Go has not converted them, so the index does not know them — the names shown are the names it will write.": "Diese Dateien liegen noch im Aufnahme-Pool. Avior-Go hat sie noch nicht umgewandelt, der Index kennt sie also nicht — die gezeigten Namen sind die, die er schreiben wird.",
+  "Save the configuration first": "Zuerst die Konfiguration speichern",
 };
