@@ -2994,6 +2994,7 @@ onBeforeUnmount(() => {
                 />
                 <v-select
                   v-model="libraryDays"
+                  class="filter-select"
                   :items="libraryDayOptions"
                   :label="t('Added')"
                   density="compact"
@@ -3030,6 +3031,7 @@ onBeforeUnmount(() => {
                 />
                 <v-select
                   v-model="librarySortField"
+                  class="filter-select"
                   :items="librarySortOptions"
                   :label="t('Sort by')"
                   density="compact"
@@ -3678,7 +3680,15 @@ onBeforeUnmount(() => {
               <v-window-item value="decisions">
                 <section class="section-heading">
                   <div><h2>{{ t("Candidate decisions") }} <span class="eyebrow">{{ t("COMPLETE EPG SNAPSHOT") }}</span></h2><p class="muted">{{ t("Rule explanations and the automatic timer-plan outcome for every reviewed event.") }}</p></div>
-                  <v-chip variant="tonal">{{ t("{count} events", { count: decisions.length }) }}</v-chip>
+                  <div class="heading-actions">
+                    <!-- The include list is a second count, so it sits beside the
+                         first one instead of adding a row under the filters. -->
+                    <div v-if="includes.length" class="include-list heading-include">
+                      <span class="muted small-note">{{ t("{count} broadcasts on the include list.", { count: includes.length }) }}</span>
+                      <v-btn size="small" variant="text" @click="activeTab = 'includes'">{{ t("Open the include list") }}</v-btn>
+                    </div>
+                    <v-chip variant="tonal">{{ t("{count} events", { count: decisions.length }) }}</v-chip>
+                  </div>
                 </section>
 
                 <v-card class="content-card decision-filters">
@@ -3692,10 +3702,7 @@ onBeforeUnmount(() => {
                     <v-select v-model="decisionTypeFilter" :items="typeOptions" item-title="title" item-value="value" :label="t('Type')" density="compact" hide-details />
                     <v-select v-model="filterRuleAction" :items="ruleActionOptions" item-title="title" item-value="value" :label="t('Rule decision')" density="compact" hide-details />
                     <v-select v-model="filterTimerPlan" :items="timerPlanOptions" item-title="title" item-value="value" :label="t('Timer plan')" density="compact" hide-details />
-                    <v-btn icon="mdi-filter-remove-outline" variant="text" size="small" :title="t('Clear filters')" :aria-label="t('Clear filters')" @click="filterChannel = null; filterTitle = ''; filterFrom = ''; filterTo = ''; filterMinMinutes = ''; filterMaxMinutes = ''; decisionTypeFilter = 'all'; filterRuleAction = 'all'; filterTimerPlan = 'all'">{{ t("Clear") }}</v-btn>
-                    <v-btn class="filter-action" color="primary" :disabled="!selectedIncludable.length" @click="onIncludeSelected">
-                      {{ t("Include {count}", { count: selectedIncludable.length }) }}
-                    </v-btn>
+                    <v-btn icon="mdi-filter-remove-outline" variant="text" size="small" :title="t('Clear filters')" :aria-label="t('Clear filters')" @click="filterChannel = null; filterTitle = ''; filterFrom = ''; filterTo = ''; filterMinMinutes = ''; filterMaxMinutes = ''; decisionTypeFilter = 'all'; filterRuleAction = 'all'; filterTimerPlan = 'all'" />
                   </div>
                   <p class="muted small-note">
                     {{ t("{shown} of {total} events match.", { shown: filteredDecisions.length, total: decisions.length }) }}
@@ -3703,13 +3710,17 @@ onBeforeUnmount(() => {
                     {{ t("Included broadcasts are recorded on their own, whatever the rules decide.") }}</p>
                   <v-alert v-if="includeError" type="error" variant="tonal" density="compact" class="run-error">{{ includeError }}</v-alert>
                   <v-alert v-if="includeNotice" type="info" variant="tonal" density="compact" class="run-error">{{ includeNotice }}</v-alert>
-                  <div v-if="includes.length" class="include-list">
-                    <span class="muted small-note">{{ t("{count} broadcasts on the include list.", { count: includes.length }) }}</span>
-                    <v-btn size="small" variant="text" @click="activeTab = 'includes'">{{ t("Open the include list") }}</v-btn>
-                  </div>
                 </v-card>
 
                 <v-card class="content-card table-card">
+                  <!-- The action belongs to the table it acts on, like the timer
+                       actions in the timer list heading. -->
+                  <div class="card-heading">
+                    <p class="eyebrow">{{ t("EPG DECISIONS") }}</p>
+                    <v-btn class="filter-action" color="primary" :disabled="!selectedIncludable.length" @click="onIncludeSelected">
+                      {{ t("Include {count}", { count: selectedIncludable.length }) }}
+                    </v-btn>
+                  </div>
                   <div v-if="!filteredDecisions.length" class="empty-state">{{ t("No decisions match these filters.") }}</div>
                   <div v-else class="table-scroll">
                     <table class="data-table">
@@ -4615,12 +4626,15 @@ h3 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -.015em; }
 /* One row for a whole filter bar: the fields take the width their content
    needs instead of splitting the row into equal columns. */
 .filter-grid { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
-.filter-grid > * { flex: 1 1 138px; min-width: 0; }
+.filter-grid > * { flex: 1 1 126px; min-width: 0; }
 /* Four digits need less room than a date, a title or a reason. */
 .filter-grid .filter-narrow { flex: 1 1 88px; max-width: 132px; }
 /* A year carries four digits and a label as long as the duration: it needs
    its own width or the label is cut off. */
 .filter-grid .filter-year { flex: 1 1 112px; }
+/* A select whose label is a sentence ("Added", "Sort by") needs the room
+   its text asks for. */
+.filter-grid .filter-select { flex: 1 1 148px; }
 .filter-grid .filter-date { flex: 0 1 140px; }
 .filter-grid > .v-btn, .filter-grid > .v-btn-toggle, .filter-grid .filter-action { flex: 0 0 auto; }
 /* A search field has to show what was typed: twenty characters plus the clear
@@ -4638,6 +4652,8 @@ h3 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -.015em; }
 .filter-grid input[type="number"] { appearance: textfield; -moz-appearance: textfield; }
 @media (max-width: 720px) { .filter-grid .filter-wide { flex: 1 1 100%; } }
 .include-list { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; }
+.heading-include { margin: 0; }
+.heading-include .small-note { margin-top: 0; }
 .type-filter { max-width: 170px; }
 .edit-toggle { margin: 8px 0 4px; }
 .config-readonly { pointer-events: none; opacity: 0.7; }
