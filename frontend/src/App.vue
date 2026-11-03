@@ -4690,7 +4690,8 @@ h3 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -.015em; }
 .data-table th.sortable { cursor: pointer; user-select: none; white-space: nowrap; }
 .data-table th.sortable:hover { color: var(--accent); }
 .global-group { margin-top: 9px; }
-.global-group .eyebrow { margin-bottom: 3px; }
+.global-group .eyebrow { margin-bottom: 3px; font-size: 14px; letter-spacing: .04em; }
+.global-group .eyebrow .small-note { font-size: 13px; letter-spacing: 0; }
 .library-head-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
 .pool-hits { padding: 4px 0 12px; }
 .pool-paths { display: flex; flex-wrap: wrap; gap: 6px; margin-left: auto; justify-content: flex-end; }
