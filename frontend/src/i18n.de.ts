@@ -545,4 +545,5 @@ export const de: Record<string, string> = {
   "RECORDING DRIVE": "AUFNAHME-LAUFWERK",
   "TIMERS": "TIMER",
   "Nothing there.": "Dort nichts gefunden.",
+  "All": "Alle",
 };

@@ -38,4 +38,9 @@ const vuetify = createVuetify({
   },
 });
 
-createApp(App).use(vuetify).mount("#app");
+const app = createApp(App);
+// A failed render must not stay invisible: log it with the phase Vue reports.
+app.config.errorHandler = (error, _instance, info) => {
+  console.error("[vue]", info, error);
+};
+app.use(vuetify).mount("#app");

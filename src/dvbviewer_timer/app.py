@@ -1789,7 +1789,7 @@ class TimerApplication:
         library of thousands of recordings look like an index of names.
         """
         quality = self.config.media.log_quality
-        for key in ("library", "recordings"):
+        for key in ("library", "recordings", "pending"):
             rows = result.get(key)
             if not isinstance(rows, list):
                 continue

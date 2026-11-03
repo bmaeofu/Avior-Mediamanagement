@@ -98,7 +98,6 @@ const tabs = [
   { value: "decisions", title: "Timer planning", icon: "mdi-format-list-checks" },
   { value: "clean", title: "Clean Recording drive", icon: "mdi-broom" },
   { value: "timers", title: "Timers", icon: "mdi-timer-outline" },
-  { value: "series", title: "Series", icon: "mdi-television-classic" },
   { value: "history", title: "History", icon: "mdi-history" },
   { value: "chat", title: "Chat", icon: "mdi-chat-question-outline" },
 ];
@@ -113,6 +112,8 @@ watch(activeTab, (tab) => {
 const poolReports = ref<PoolTask[]>([]);
 // Sub-navigation inside the Timer planning tab.
 const planSection = ref<"decisions" | "includes" | "exclusions">("decisions");
+// Media Library: the whole index and the series view.
+const librarySection = ref<"all" | "series">("all");
 // One search over the library, the pool and the timers; the groups below the
 // overview answer the same question the tabs do, without switching tabs.
 const globalQuery = ref("");
@@ -120,6 +121,18 @@ const globalLoading = ref(false);
 const globalLibrary = ref<LibraryRow[]>([]);
 const globalRecordings = ref<LibraryRow[]>([]);
 const globalError = ref("");
+// The same filters the Media Library offers, applied to the hits of one search.
+const globalFrom = ref("");
+const globalTo = ref("");
+const globalGenre = ref<string | null>(null);
+const globalMinMinutes = ref("");
+const globalMaxMinutes = ref("");
+const globalSortField = ref<"name" | "genre" | "recorded" | "length">("name");
+const globalSortDescending = ref(false);
+
+const globalGenres = computed(() =>
+  [...new Set([...globalLibrary.value, ...globalRecordings.value].map((row) => row.genre).filter(Boolean))].sort(),
+);
 const poolScanned = ref(false);
 const poolConfigured = computed(
   () => (config.value?.maintenance?.recording_pools?.length ?? 0) > 0,
@@ -2072,7 +2085,7 @@ const globalTimerHits = computed(() => {
   if (!needle) return [] as TimerRecord[];
   const seen = new Set<string>();
   const hits: TimerRecord[] = [];
-  for (const timer of [...timers.value.managed, ...timers.value.external]) {
+  for (const timer of [...(timers.value.managed ?? []), ...(timers.value.external ?? [])]) {
     if (!matchesQuery(`${timer.title} ${timer.subtitle ?? ""} ${timer.file_name ?? ""}`, needle)) continue;
     if (seen.has(timer.timer_id)) continue;
     seen.add(timer.timer_id);
@@ -2082,6 +2095,81 @@ const globalTimerHits = computed(() => {
 });
 
 let globalTimer: number | undefined;
+
+function onGlobalQuery(value: string | null): void {
+  // v-model and a second @update:model-value listener compile to the same prop;
+  // the explicit one wins and the model never changes. One handler does both.
+  globalQuery.value = value ?? "";
+  void runGlobalSearch();
+}
+
+function globalFiltersRow(row: LibraryRow): boolean {
+  const day = (row.recorded_at ?? "").slice(0, 10);
+  if (globalFrom.value && (!day || day < globalFrom.value)) return false;
+  if (globalTo.value && (!day || day > globalTo.value)) return false;
+  const genre = (globalGenre.value ?? "").trim().toLowerCase();
+  if (genre && !(row.genre ?? "").toLowerCase().includes(genre)) return false;
+  const minutes = row.duration_minutes ?? null;
+  const min = globalMinMinutes.value.trim() ? Number(globalMinMinutes.value) : null;
+  const max = globalMaxMinutes.value.trim() ? Number(globalMaxMinutes.value) : null;
+  if (min !== null && !Number.isNaN(min) && (minutes === null || minutes < min)) return false;
+  if (max !== null && !Number.isNaN(max) && (minutes === null || minutes > max)) return false;
+  return true;
+}
+
+function globalSortValue(row: LibraryRow): string | number {
+  switch (globalSortField.value) {
+    case "genre":
+      return (row.genre ?? "").toLowerCase();
+    case "recorded":
+      return row.recorded_at ?? "";
+    case "length":
+      return row.duration_minutes ?? -1;
+    default:
+      return (row.name ?? "").toLowerCase();
+  }
+}
+
+function globalSort(rows: LibraryRow[]): LibraryRow[] {
+  const factor = globalSortDescending.value ? -1 : 1;
+  return [...rows].sort((left, right) => {
+    const a = globalSortValue(left);
+    const b = globalSortValue(right);
+    return a < b ? -factor : a > b ? factor : 0;
+  });
+}
+
+const globalLibraryRows = computed(() => globalSort(globalLibrary.value.filter(globalFiltersRow)));
+const globalRecordingRows = computed(() => globalSort(globalRecordings.value.filter(globalFiltersRow)));
+
+function toggleGlobalSort(field: "name" | "genre" | "recorded" | "length"): void {
+  if (globalSortField.value === field) {
+    globalSortDescending.value = !globalSortDescending.value;
+    return;
+  }
+  globalSortField.value = field;
+  globalSortDescending.value = false;
+}
+
+function clearGlobalFilters(): void {
+  globalFrom.value = "";
+  globalTo.value = "";
+  globalGenre.value = null;
+  globalMinMinutes.value = "";
+  globalMaxMinutes.value = "";
+}
+
+// The date range applies to a timer's start; genre and length do not exist there.
+const globalTimerRows = computed(() => {
+  const from = globalFrom.value;
+  const to = globalTo.value;
+  return globalTimerHits.value.filter((timer) => {
+    const day = (timer.start ?? "").slice(0, 10);
+    if (from && (!day || day < from)) return false;
+    if (to && (!day || day > to)) return false;
+    return true;
+  });
+});
 
 async function runGlobalSearch(): Promise<void> {
   const needle = globalQuery.value.trim();
@@ -2288,31 +2376,51 @@ onBeforeUnmount(() => {
                 </div>
               </div>
               <v-text-field
-                v-model="globalQuery"
+                :model-value="globalQuery"
                 :label="t('Title, series or file name')"
                 density="compact"
                 hide-details
                 clearable
                 prepend-inner-icon="mdi-magnify"
                 :loading="globalLoading"
-                @update:model-value="runGlobalSearch"
+                @update:model-value="onGlobalQuery"
               />
+              <div class="filter-grid global-filters">
+                <v-text-field v-model="globalFrom" type="date" :label="t('From')" density="compact" hide-details />
+                <v-text-field v-model="globalTo" type="date" :label="t('To')" density="compact" hide-details />
+                <v-combobox v-model="globalGenre" :items="globalGenres" :label="t('Genre')" density="compact" hide-details clearable />
+                <v-text-field v-model="globalMinMinutes" type="number" min="0" :label="t('Duration from (min)')" density="compact" hide-details />
+                <v-text-field v-model="globalMaxMinutes" type="number" min="0" :label="t('Duration to (min)')" density="compact" hide-details />
+                <v-btn variant="text" @click="clearGlobalFilters">{{ t("Clear") }}</v-btn>
+              </div>
 
               <v-alert v-if="globalError" type="error" variant="tonal" density="compact" class="run-error">{{ globalError }}</v-alert>
 
               <template v-if="globalQuery.trim()">
                 <section class="global-group">
-                  <p class="eyebrow">{{ t("MEDIA LIBRARY") }}<span class="muted small-note"> · {{ globalLibrary.length }}</span></p>
-                  <div v-if="!globalLibrary.length" class="muted small-note">{{ t("Nothing there.") }}</div>
+                  <p class="eyebrow">{{ t("MEDIA LIBRARY") }}<span class="muted small-note"> · {{ globalLibraryRows.length }}</span></p>
+                  <div v-if="!globalLibraryRows.length" class="muted small-note">{{ t("Nothing there.") }}</div>
                   <div v-else class="table-scroll">
                     <table class="data-table">
+                      <thead>
+                        <tr>
+                          <th class="sortable" @click="toggleGlobalSort('name')">{{ t("Name") }}<v-icon v-if="globalSortField === 'name'" :icon="globalSortDescending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th>
+                          <th class="sortable" @click="toggleGlobalSort('genre')">{{ t("Genre") }}<v-icon v-if="globalSortField === 'genre'" :icon="globalSortDescending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th>
+                          <th class="sortable" @click="toggleGlobalSort('recorded')">{{ t("Recorded") }}<v-icon v-if="globalSortField === 'recorded'" :icon="globalSortDescending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th>
+                          <th class="sortable" @click="toggleGlobalSort('length')">{{ t("Length") }}<v-icon v-if="globalSortField === 'length'" :icon="globalSortDescending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th>
+                          <th></th>
+                        </tr>
+                      </thead>
                       <tbody>
-                        <tr v-for="row in globalLibrary" :key="row.path">
+                        <tr v-for="row in globalLibraryRows" :key="row.path">
                           <td><strong>{{ row.name }}</strong><span class="table-subtitle">{{ row.path }}</span></td>
+                          <td>{{ row.genre || "—" }}</td>
                           <td>{{ row.recorded_at ? formatDate(row.recorded_at) : "—" }}</td>
+                          <td>{{ row.duration_minutes ? `${row.duration_minutes} min` : "—" }}</td>
                           <td>
                             <v-btn v-if="playUrl(row)" size="x-small" variant="tonal" color="primary" prepend-icon="mdi-play" @click="play(row)">{{ t("Play") }}</v-btn>
-                            <v-btn size="x-small" variant="outlined" color="primary" prepend-icon="mdi-file-document-multiple-outline" @click="openSidecars(row.path)">{{ t("RECINFO") }}</v-btn>
+                            <v-btn size="x-small" variant="outlined" color="primary" prepend-icon="mdi-text-box-outline" :title="`Description of ${row.name}`" @click="openSidecars(row.path, 'description')">{{ t("DESC") }}</v-btn>
+                            <v-btn size="x-small" variant="outlined" prepend-icon="mdi-file-document-multiple-outline" :title="`Text files beside ${row.name}`" @click="openSidecars(row.path)">{{ t("RECINFO") }}</v-btn>
                           </td>
                         </tr>
                       </tbody>
@@ -2321,17 +2429,29 @@ onBeforeUnmount(() => {
                 </section>
 
                 <section class="global-group">
-                  <p class="eyebrow">{{ t("RECORDING DRIVE") }}<span class="muted small-note"> · {{ globalRecordings.length }}</span></p>
-                  <div v-if="!globalRecordings.length" class="muted small-note">{{ t("Nothing there.") }}</div>
+                  <p class="eyebrow">{{ t("RECORDING DRIVE") }}<span class="muted small-note"> · {{ globalRecordingRows.length }}</span></p>
+                  <div v-if="!globalRecordingRows.length" class="muted small-note">{{ t("Nothing there.") }}</div>
                   <div v-else class="table-scroll">
                     <table class="data-table">
+                      <thead>
+                        <tr>
+                          <th class="sortable" @click="toggleGlobalSort('name')">{{ t("Name") }}<v-icon v-if="globalSortField === 'name'" :icon="globalSortDescending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th>
+                          <th class="sortable" @click="toggleGlobalSort('genre')">{{ t("Genre") }}<v-icon v-if="globalSortField === 'genre'" :icon="globalSortDescending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th>
+                          <th class="sortable" @click="toggleGlobalSort('recorded')">{{ t("Recorded") }}<v-icon v-if="globalSortField === 'recorded'" :icon="globalSortDescending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th>
+                          <th class="sortable" @click="toggleGlobalSort('length')">{{ t("Length") }}<v-icon v-if="globalSortField === 'length'" :icon="globalSortDescending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th>
+                          <th></th>
+                        </tr>
+                      </thead>
                       <tbody>
-                        <tr v-for="row in globalRecordings" :key="row.path">
+                        <tr v-for="row in globalRecordingRows" :key="row.path">
                           <td><strong>{{ row.name }}</strong><span class="table-subtitle">{{ row.path }}</span></td>
+                          <td>{{ row.genre || "—" }}</td>
                           <td>{{ row.recorded_at ? formatDate(row.recorded_at) : "—" }}</td>
+                          <td>{{ row.duration_minutes ? `${row.duration_minutes} min` : "—" }}</td>
                           <td>
                             <v-btn v-if="playUrl(row)" size="x-small" variant="tonal" color="primary" prepend-icon="mdi-play" @click="play(row)">{{ t("Play") }}</v-btn>
-                            <v-btn size="x-small" variant="outlined" color="primary" prepend-icon="mdi-file-document-multiple-outline" @click="openSidecars(row.path)">{{ t("RECINFO") }}</v-btn>
+                            <v-btn size="x-small" variant="outlined" color="primary" prepend-icon="mdi-text-box-outline" :title="`Description of ${row.name}`" @click="openSidecars(row.path, 'description')">{{ t("DESC") }}</v-btn>
+                            <v-btn size="x-small" variant="outlined" prepend-icon="mdi-file-document-multiple-outline" :title="`Text files beside ${row.name}`" @click="openSidecars(row.path)">{{ t("RECINFO") }}</v-btn>
                           </td>
                         </tr>
                       </tbody>
@@ -2340,12 +2460,12 @@ onBeforeUnmount(() => {
                 </section>
 
                 <section class="global-group">
-                  <p class="eyebrow">{{ t("TIMERS") }}<span class="muted small-note"> · {{ globalTimerHits.length }}</span></p>
+                  <p class="eyebrow">{{ t("TIMERS") }}<span class="muted small-note"> · {{ globalTimerRows.length }}</span></p>
                   <div v-if="!globalTimerHits.length" class="muted small-note">{{ t("Nothing there.") }}</div>
                   <div v-else class="table-scroll">
                     <table class="data-table">
                       <tbody>
-                        <tr v-for="timer in globalTimerHits" :key="timer.timer_id">
+                        <tr v-for="timer in globalTimerRows" :key="timer.timer_id">
                           <td>
                             <strong>{{ timer.file_name || timer.title }}</strong>
                             <span class="table-subtitle">{{ timer.channel_name }} · {{ formatDate(timer.start) }}</span>
@@ -2717,6 +2837,12 @@ onBeforeUnmount(() => {
           </v-window-item>
 
           <v-window-item value="library">
+            <v-tabs v-model="librarySection" class="section-tabs" color="primary" density="comfortable" align-tabs="start">
+              <v-tab value="all">{{ t("All") }}</v-tab>
+              <v-tab value="series">{{ t("Series") }}</v-tab>
+            </v-tabs>
+            <v-window v-model="librarySection" class="content-window">
+              <v-window-item value="all">
             <section class="section-heading">
               <div>
                 <p class="eyebrow">{{ t("THE RECORDING INDEX") }}</p>
@@ -2975,6 +3101,257 @@ onBeforeUnmount(() => {
               </div>
             </v-card>
 
+          </v-window-item>
+              <v-window-item value="series">
+            <section class="section-heading">
+              <div>
+                <p class="eyebrow">{{ t("ONE SERIES, EVERY EPISODE") }}</p>
+                <h2>{{ t("Series episodes") }}</h2>
+                <p class="muted">
+                  {{ t("What the library holds, what a timer records, what airs next — grouped by the same series key the planner uses, so a file called \"Serie - Folge\" and an airing called \"Serie (716)\" land in the same list.") }}</p>
+              </div>
+              <v-chip v-if="seriesResult && !seriesResult.reason" variant="tonal">
+                {{ t("{library} in library · {planned} planned · {airing} airings ahead", { library: seriesResult.library_count || 0, planned: seriesResult.planned_count || 0, airing: seriesResult.airing_count || 0 }) }}
+              </v-chip>
+            </section>
+
+            <v-card class="content-card decision-filters">
+              <div class="filter-grid">
+                <v-combobox
+                  v-model="seriesName"
+                  :items="seriesNameSuggestions"
+                  :label="t('Series name')"
+                  density="compact"
+                  hide-details
+                  clearable
+                  hide-no-data
+                  no-filter
+                  class="filter-wide"
+                  :placeholder="t('In aller Freundschaft')"
+                  @update:search="(value) => refreshSeriesSuggestions(value ?? '')"
+                  @keyup.enter="onLoadSeries"
+                />
+                <v-text-field
+                  v-model.number="seriesLimit"
+                  type="number"
+                  min="1"
+                  max="500"
+                  :label="t('Rows per list')"
+                  density="compact"
+                  hide-details
+                />
+                <v-btn color="primary" :loading="seriesLoading" :disabled="!seriesName.trim()" @click="onLoadSeries">
+                  {{ t("Show episodes") }}</v-btn>
+              </div>
+              <v-alert
+                v-if="seriesResult?.truncated"
+                type="warning"
+                variant="tonal"
+                density="compact"
+                class="run-error"
+              >
+                {{ seriesResult.hint }}
+              </v-alert>
+              <p class="muted small-note">
+                {{ t("The name is matched the way the planner matches it, ignoring case: the series is the segment that carries the episode number, so a file called \"Serie - Ableger (120) - Folge\" counts for the spin-off, not for \"Serie\". Ask for \"In aller Freundschaft\", not for an episode title. The three lists come from the last cycle's snapshot — a timer created after it shows up once the cycle ran.") }}</p>
+            </v-card>
+
+            <v-alert
+              v-if="!(config?.playback?.targets ?? []).length"
+              type="info"
+              variant="tonal"
+              density="compact"
+              class="run-error"
+            >
+              {{ t("No playback target is configured, so no \"▶\" button appears next to a recording. Add a `playback.targets` block in the Configuration tab — the first target decides what a click hands to the operating system.") }}</v-alert>
+            <v-alert v-if="seriesError" type="error" variant="tonal" density="compact" class="run-error">{{ seriesError }}</v-alert>
+            <v-alert v-if="seriesResult?.reason" type="info" variant="tonal" density="compact" class="run-error">
+              {{ seriesResult.reason }}
+            </v-alert>
+            <v-alert
+              v-else-if="(seriesResult?.suggestions || []).length"
+              type="warning"
+              variant="tonal"
+              density="compact"
+              class="run-error"
+            >
+              <div>{{ t("No series “{name}” found. Did you mean:", { name: seriesResult?.series ?? "" }) }}</div>
+              <div class="suggestion-row">
+                <v-chip
+                  v-for="name in seriesResult?.suggestions || []"
+                  :key="name"
+                  size="small"
+                  variant="tonal"
+                  color="primary"
+                  @click="useSuggestion(name)"
+                >
+                  {{ name }}
+                </v-chip>
+              </div>
+            </v-alert>
+
+            <template v-if="seriesResult && !seriesResult.reason">
+              <v-card class="content-card table-card">
+                <div class="card-heading">
+                  <div>
+                    <p class="eyebrow">{{ t("IN THE LIBRARY") }}</p>
+                    <h3>{{ t("{series} — {count} episodes", { series: seriesResult.series, count: seriesResult.library_count || 0 }) }}</h3>
+                    <p class="muted small-note">
+                      {{ t("Nr. = the number from the file name. \"—\" means the file carries none; those rows sort last.") }}</p>
+                  </div>
+                  <v-select
+                    v-model="seriesSort"
+                    :items="seriesSortOptions"
+                    :label="t('Sort')"
+                    density="compact"
+                    hide-details
+                    class="play-target"
+                  />
+                  <PlaybackTarget v-if="playTargetNames.length" v-model="playTarget" :targets="playTargetNames" />
+                </div>
+                <div v-if="!(seriesResult.library || []).length" class="empty-state">{{ t("No recording of this series in the index.") }}</div>
+                <div v-else class="table-scroll">
+                  <table class="data-table">
+                    <thead>
+                      <tr>
+                        <th class="sortable" @click="toggleSeriesSort('number')">{{ t("Nr.") }}</th>
+                        <th class="sortable" @click="toggleSeriesSort('episode')">{{ t("Episode") }}</th>
+                        <th class="sortable" @click="toggleSeriesSort('copies')">{{ t("Copies") }}</th>
+                        <th>{{ t("Year") }}</th>
+                        <th>{{ t("Recorded") }}</th>
+                        <th>{{ t("Resolution") }}</th>
+                        <th>{{ t("Length") }}</th>
+                        <th>{{ t("File") }}</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      <tr v-for="row in sortedSeriesLibrary" :key="row.path">
+                        <td class="series-number">{{ row.number ?? "—" }}</td>
+                        <td>
+                          {{ row.episode }}
+                          <v-btn
+                            v-if="playUrl(row)"
+                            size="x-small"
+                            variant="tonal"
+                            color="primary"
+                            prepend-icon="mdi-play"
+                            class="play-chip"
+                            :title="row.path"
+                            @click="play(row)"
+                          >
+                            {{ t("Play") }}</v-btn>
+                          <v-btn
+                            size="x-small"
+                            variant="outlined"
+                            color="primary"
+                            prepend-icon="mdi-text-box-outline"
+                            :title="`Description of ${row.path}`"
+                            @click="openSidecars(row.path, 'description')"
+                          >
+                            {{ t("DESC") }}</v-btn>
+                          <v-btn
+                            size="x-small"
+                            variant="outlined"
+                            prepend-icon="mdi-file-document-multiple-outline"
+                            :title="`Text files beside ${row.path}`"
+                            @click="openSidecars(row.path)"
+                          >
+                            {{ t("RECINFO") }}</v-btn>
+                        </td>
+                        <td>{{ row.copies }}</td>
+                        <td>{{ row.year || "—" }}</td>
+                        <td>{{ row.recorded_at || "—" }}</td>
+                        <td>{{ row.resolution || "—" }}</td>
+                        <td>{{ row.duration_minutes ? `${row.duration_minutes} min` : "—" }}</td>
+                        <td class="series-path">{{ row.path }}</td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+              </v-card>
+
+              <v-card class="content-card table-card">
+                <div class="card-heading">
+                  <div>
+                    <p class="eyebrow">{{ t("RECORDED BY A TIMER") }}</p>
+                    <h3>{{ t("Planned or running — {count}", { count: seriesResult.planned_count || 0 }) }}</h3>
+                  </div>
+                  <v-select
+                    v-model="seriesPlannedSort"
+                    :items="seriesPlannedSortOptions"
+                    :label="t('Sort')"
+                    density="compact"
+                    hide-details
+                    class="play-target"
+                  />
+                </div>
+                <div v-if="!(seriesResult.planned || []).length" class="empty-state">{{ t("No timer for this series.") }}</div>
+                <div v-else class="table-scroll">
+                  <table class="data-table">
+                    <thead>
+                      <tr>
+                        <th class="sortable" @click="seriesPlannedSort = seriesPlannedSort === 'start' ? 'start-desc' : 'start'">{{ t("Start") }}</th>
+                        <th class="sortable" @click="seriesPlannedSort = 'channel'">{{ t("Channel") }}</th>
+                        <th>{{ t("Title") }}</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      <tr v-for="row in sortedSeriesPlanned" :key="`${row.start}-${row.channel}-${row.title}`">
+                        <td>{{ row.start ? formatDate(row.start) : "—" }}</td>
+                        <td>{{ row.channel || "—" }}</td>
+                        <td>{{ row.title }}</td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+              </v-card>
+
+              <v-card class="content-card table-card">
+                <div class="card-heading">
+                  <div>
+                    <p class="eyebrow">{{ t("IN THE GUIDE") }}</p>
+                    <h3>{{ t("Airing ahead — {count}", { count: seriesResult.airing_count || 0 }) }}</h3>
+                  </div>
+                  <v-select
+                    v-model="seriesAirSort"
+                    :items="seriesAirSortOptions"
+                    :label="t('Sort')"
+                    density="compact"
+                    hide-details
+                    class="play-target"
+                  />
+                </div>
+                <div v-if="!(seriesResult.airing || []).length" class="empty-state">{{ t("No upcoming airing in the snapshot.") }}</div>
+                <div v-else class="table-scroll">
+                  <table class="data-table">
+                    <thead>
+                      <tr>
+                        <th class="sortable" @click="seriesAirSort = seriesAirSort === 'start' ? 'start-desc' : 'start'">{{ t("Start") }}</th>
+                        <th class="sortable" @click="seriesAirSort = 'channel'">{{ t("Channel") }}</th>
+                        <th>{{ t("Title") }}</th><th>{{ t("Rule decision") }}</th><th>{{ t("Timer plan") }}</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      <tr v-for="row in sortedSeriesAirings" :key="`${row.start}-${row.channel}-${row.title}`">
+                        <td>{{ row.start ? formatDate(row.start) : "—" }}</td>
+                        <td>{{ row.channel || "—" }}</td>
+                        <td>{{ row.title }}</td>
+                        <td>
+                          <v-chip v-if="row.rule" size="small" :color="actionColor(row.rule)" variant="tonal">{{ row.rule }}</v-chip>
+                          <span v-else class="muted">—</span>
+                        </td>
+                        <td>
+                          <v-chip v-if="row.plan" size="small" :color="actionColor(row.plan)" variant="tonal">{{ row.plan }}</v-chip>
+                          <span v-else class="muted">—</span>
+                        </td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+              </v-card>
+            </template>
+          </v-window-item>
+            </v-window>
           </v-window-item>
 
           <v-window-item value="clean">
@@ -3548,255 +3925,7 @@ onBeforeUnmount(() => {
             </v-card>
           </v-window-item>
 
-          <v-window-item value="series">
-            <section class="section-heading">
-              <div>
-                <p class="eyebrow">{{ t("ONE SERIES, EVERY EPISODE") }}</p>
-                <h2>{{ t("Series episodes") }}</h2>
-                <p class="muted">
-                  {{ t("What the library holds, what a timer records, what airs next — grouped by the same series key the planner uses, so a file called \"Serie - Folge\" and an airing called \"Serie (716)\" land in the same list.") }}</p>
-              </div>
-              <v-chip v-if="seriesResult && !seriesResult.reason" variant="tonal">
-                {{ t("{library} in library · {planned} planned · {airing} airings ahead", { library: seriesResult.library_count || 0, planned: seriesResult.planned_count || 0, airing: seriesResult.airing_count || 0 }) }}
-              </v-chip>
-            </section>
-
-            <v-card class="content-card decision-filters">
-              <div class="filter-grid">
-                <v-combobox
-                  v-model="seriesName"
-                  :items="seriesNameSuggestions"
-                  :label="t('Series name')"
-                  density="compact"
-                  hide-details
-                  clearable
-                  hide-no-data
-                  no-filter
-                  class="filter-wide"
-                  :placeholder="t('In aller Freundschaft')"
-                  @update:search="(value) => refreshSeriesSuggestions(value ?? '')"
-                  @keyup.enter="onLoadSeries"
-                />
-                <v-text-field
-                  v-model.number="seriesLimit"
-                  type="number"
-                  min="1"
-                  max="500"
-                  :label="t('Rows per list')"
-                  density="compact"
-                  hide-details
-                />
-                <v-btn color="primary" :loading="seriesLoading" :disabled="!seriesName.trim()" @click="onLoadSeries">
-                  {{ t("Show episodes") }}</v-btn>
-              </div>
-              <v-alert
-                v-if="seriesResult?.truncated"
-                type="warning"
-                variant="tonal"
-                density="compact"
-                class="run-error"
-              >
-                {{ seriesResult.hint }}
-              </v-alert>
-              <p class="muted small-note">
-                {{ t("The name is matched the way the planner matches it, ignoring case: the series is the segment that carries the episode number, so a file called \"Serie - Ableger (120) - Folge\" counts for the spin-off, not for \"Serie\". Ask for \"In aller Freundschaft\", not for an episode title. The three lists come from the last cycle's snapshot — a timer created after it shows up once the cycle ran.") }}</p>
-            </v-card>
-
-            <v-alert
-              v-if="!(config?.playback?.targets ?? []).length"
-              type="info"
-              variant="tonal"
-              density="compact"
-              class="run-error"
-            >
-              {{ t("No playback target is configured, so no \"▶\" button appears next to a recording. Add a `playback.targets` block in the Configuration tab — the first target decides what a click hands to the operating system.") }}</v-alert>
-            <v-alert v-if="seriesError" type="error" variant="tonal" density="compact" class="run-error">{{ seriesError }}</v-alert>
-            <v-alert v-if="seriesResult?.reason" type="info" variant="tonal" density="compact" class="run-error">
-              {{ seriesResult.reason }}
-            </v-alert>
-            <v-alert
-              v-else-if="(seriesResult?.suggestions || []).length"
-              type="warning"
-              variant="tonal"
-              density="compact"
-              class="run-error"
-            >
-              <div>{{ t("No series “{name}” found. Did you mean:", { name: seriesResult?.series ?? "" }) }}</div>
-              <div class="suggestion-row">
-                <v-chip
-                  v-for="name in seriesResult?.suggestions || []"
-                  :key="name"
-                  size="small"
-                  variant="tonal"
-                  color="primary"
-                  @click="useSuggestion(name)"
-                >
-                  {{ name }}
-                </v-chip>
-              </div>
-            </v-alert>
-
-            <template v-if="seriesResult && !seriesResult.reason">
-              <v-card class="content-card table-card">
-                <div class="card-heading">
-                  <div>
-                    <p class="eyebrow">{{ t("IN THE LIBRARY") }}</p>
-                    <h3>{{ t("{series} — {count} episodes", { series: seriesResult.series, count: seriesResult.library_count || 0 }) }}</h3>
-                    <p class="muted small-note">
-                      {{ t("Nr. = the number from the file name. \"—\" means the file carries none; those rows sort last.") }}</p>
-                  </div>
-                  <v-select
-                    v-model="seriesSort"
-                    :items="seriesSortOptions"
-                    :label="t('Sort')"
-                    density="compact"
-                    hide-details
-                    class="play-target"
-                  />
-                  <PlaybackTarget v-if="playTargetNames.length" v-model="playTarget" :targets="playTargetNames" />
-                </div>
-                <div v-if="!(seriesResult.library || []).length" class="empty-state">{{ t("No recording of this series in the index.") }}</div>
-                <div v-else class="table-scroll">
-                  <table class="data-table">
-                    <thead>
-                      <tr>
-                        <th class="sortable" @click="toggleSeriesSort('number')">{{ t("Nr.") }}</th>
-                        <th class="sortable" @click="toggleSeriesSort('episode')">{{ t("Episode") }}</th>
-                        <th class="sortable" @click="toggleSeriesSort('copies')">{{ t("Copies") }}</th>
-                        <th>{{ t("Year") }}</th>
-                        <th>{{ t("Recorded") }}</th>
-                        <th>{{ t("Resolution") }}</th>
-                        <th>{{ t("Length") }}</th>
-                        <th>{{ t("File") }}</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      <tr v-for="row in sortedSeriesLibrary" :key="row.path">
-                        <td class="series-number">{{ row.number ?? "—" }}</td>
-                        <td>
-                          {{ row.episode }}
-                          <v-btn
-                            v-if="playUrl(row)"
-                            size="x-small"
-                            variant="tonal"
-                            color="primary"
-                            prepend-icon="mdi-play"
-                            class="play-chip"
-                            :title="row.path"
-                            @click="play(row)"
-                          >
-                            {{ t("Play") }}</v-btn>
-                          <v-btn
-                            size="x-small"
-                            variant="outlined"
-                            color="primary"
-                            prepend-icon="mdi-text-box-outline"
-                            :title="`Description of ${row.path}`"
-                            @click="openSidecars(row.path, 'description')"
-                          >
-                            {{ t("DESC") }}</v-btn>
-                          <v-btn
-                            size="x-small"
-                            variant="outlined"
-                            prepend-icon="mdi-file-document-multiple-outline"
-                            :title="`Text files beside ${row.path}`"
-                            @click="openSidecars(row.path)"
-                          >
-                            {{ t("RECINFO") }}</v-btn>
-                        </td>
-                        <td>{{ row.copies }}</td>
-                        <td>{{ row.year || "—" }}</td>
-                        <td>{{ row.recorded_at || "—" }}</td>
-                        <td>{{ row.resolution || "—" }}</td>
-                        <td>{{ row.duration_minutes ? `${row.duration_minutes} min` : "—" }}</td>
-                        <td class="series-path">{{ row.path }}</td>
-                      </tr>
-                    </tbody>
-                  </table>
-                </div>
-              </v-card>
-
-              <v-card class="content-card table-card">
-                <div class="card-heading">
-                  <div>
-                    <p class="eyebrow">{{ t("RECORDED BY A TIMER") }}</p>
-                    <h3>{{ t("Planned or running — {count}", { count: seriesResult.planned_count || 0 }) }}</h3>
-                  </div>
-                  <v-select
-                    v-model="seriesPlannedSort"
-                    :items="seriesPlannedSortOptions"
-                    :label="t('Sort')"
-                    density="compact"
-                    hide-details
-                    class="play-target"
-                  />
-                </div>
-                <div v-if="!(seriesResult.planned || []).length" class="empty-state">{{ t("No timer for this series.") }}</div>
-                <div v-else class="table-scroll">
-                  <table class="data-table">
-                    <thead>
-                      <tr>
-                        <th class="sortable" @click="seriesPlannedSort = seriesPlannedSort === 'start' ? 'start-desc' : 'start'">{{ t("Start") }}</th>
-                        <th class="sortable" @click="seriesPlannedSort = 'channel'">{{ t("Channel") }}</th>
-                        <th>{{ t("Title") }}</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      <tr v-for="row in sortedSeriesPlanned" :key="`${row.start}-${row.channel}-${row.title}`">
-                        <td>{{ row.start ? formatDate(row.start) : "—" }}</td>
-                        <td>{{ row.channel || "—" }}</td>
-                        <td>{{ row.title }}</td>
-                      </tr>
-                    </tbody>
-                  </table>
-                </div>
-              </v-card>
-
-              <v-card class="content-card table-card">
-                <div class="card-heading">
-                  <div>
-                    <p class="eyebrow">{{ t("IN THE GUIDE") }}</p>
-                    <h3>{{ t("Airing ahead — {count}", { count: seriesResult.airing_count || 0 }) }}</h3>
-                  </div>
-                  <v-select
-                    v-model="seriesAirSort"
-                    :items="seriesAirSortOptions"
-                    :label="t('Sort')"
-                    density="compact"
-                    hide-details
-                    class="play-target"
-                  />
-                </div>
-                <div v-if="!(seriesResult.airing || []).length" class="empty-state">{{ t("No upcoming airing in the snapshot.") }}</div>
-                <div v-else class="table-scroll">
-                  <table class="data-table">
-                    <thead>
-                      <tr>
-                        <th class="sortable" @click="seriesAirSort = seriesAirSort === 'start' ? 'start-desc' : 'start'">{{ t("Start") }}</th>
-                        <th class="sortable" @click="seriesAirSort = 'channel'">{{ t("Channel") }}</th>
-                        <th>{{ t("Title") }}</th><th>{{ t("Rule decision") }}</th><th>{{ t("Timer plan") }}</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      <tr v-for="row in sortedSeriesAirings" :key="`${row.start}-${row.channel}-${row.title}`">
-                        <td>{{ row.start ? formatDate(row.start) : "—" }}</td>
-                        <td>{{ row.channel || "—" }}</td>
-                        <td>{{ row.title }}</td>
-                        <td>
-                          <v-chip v-if="row.rule" size="small" :color="actionColor(row.rule)" variant="tonal">{{ row.rule }}</v-chip>
-                          <span v-else class="muted">—</span>
-                        </td>
-                        <td>
-                          <v-chip v-if="row.plan" size="small" :color="actionColor(row.plan)" variant="tonal">{{ row.plan }}</v-chip>
-                          <span v-else class="muted">—</span>
-                        </td>
-                      </tr>
-                    </tbody>
-                  </table>
-                </div>
-              </v-card>
-            </template>
-          </v-window-item>
+          
 
           <v-window-item value="chat">
             <section class="section-heading">
@@ -4396,6 +4525,9 @@ h3 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -.015em; }
 .message-alert, .config-alert { margin: 0 0 14px; }
 .alert-title { font-weight: 750; margin-bottom: 4px; }
 .global-search { margin-top: 16px; }
+.global-filters { margin-top: 10px; }
+.data-table th.sortable { cursor: pointer; user-select: none; white-space: nowrap; }
+.data-table th.sortable:hover { color: var(--accent); }
 .global-group { margin-top: 14px; }
 .global-group .eyebrow { margin-bottom: 6px; }
 .library-head-actions { display: flex; align-items: center; gap: 10px; }
