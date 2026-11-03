@@ -4,15 +4,26 @@ import type { TimerRecord } from "../types";
 import { formatServiceTime, formatServiceTimeOnly } from "../time";
 import { timerDurationMinutes } from "../timerPolicy";
 
-const props = withDefaults(defineProps<{ items: TimerRecord[]; timezone?: string }>(), {
-  timezone: "Europe/Berlin",
-});
+const props = withDefaults(
+  defineProps<{
+    items: TimerRecord[];
+    timezone?: string;
+    sortField?: "start" | "year" | null;
+    sortDescending?: boolean;
+  }>(),
+  {
+    timezone: "Europe/Berlin",
+    sortField: null,
+    sortDescending: false,
+  },
+);
 
 const emit = defineEmits<{
   exclude: [timer: TimerRecord];
   text: [timer: TimerRecord];
   desc: [timer: TimerRecord];
   play: [timer: TimerRecord];
+  sort: [field: "start" | "year"];
 }>();
 
 function formatDate(value: string): string {
@@ -46,6 +57,10 @@ function runtime(timer: TimerRecord): string {
       <thead>
         <tr>
           <th>{{ t("Programme") }}</th>
+          <th class="sortable" @click="emit('sort', 'year')">
+            {{ t("Year") }}
+            <v-icon v-if="sortField === 'year'" :icon="sortDescending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" />
+          </th>
           <th>{{ t("Channel and slot") }}</th>
           <th>{{ t("Programmed because") }}</th>
           <th>{{ t("State") }}</th>
@@ -59,10 +74,11 @@ function runtime(timer: TimerRecord): string {
             <!-- The name Avior-Go will write: it carries the episode title for a
                  series and the Info line for a film, and it is computed for a
                  foreign timer as well. -->
-            <span v-if="timer.file_name" class="table-subtitle">{{ timer.file_name }}<template v-if="timer.year"> · {{ timer.year }}</template></span>
+            <span v-if="timer.file_name" class="table-subtitle">{{ timer.file_name }}</span>
             <span v-else-if="timer.subtitle" class="table-subtitle">{{ timer.subtitle }}</span>
             <span class="table-subtitle">{{ timer.movie_key ?? t("Movie identity unresolved") }}</span>
           </td>
+          <td>{{ timer.year ?? "—" }}</td>
           <td>
             {{ timer.channel_name }}
             <span class="table-subtitle">{{ formatDate(timer.epg_start) }}</span>

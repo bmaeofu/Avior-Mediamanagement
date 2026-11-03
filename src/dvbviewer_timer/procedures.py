@@ -1288,6 +1288,8 @@ def library_search(
     sort: str = "name",
     roots: Sequence[str] = (),
     days: int | None = None,
+    year_from: int | None = None,
+    year_to: int | None = None,
 ) -> dict[str, object]:
     """The recordings in the index that match a title fragment or a genre.
 
@@ -1334,6 +1336,16 @@ def library_search(
             or movie.path.as_posix() == root_prefix
         )
         and (not status_needle or movie.log_status.casefold() == status_needle)
+        # The release year comes from the file name or the sidecar. A row without
+        # one cannot satisfy a year question, so it drops out of the range.
+        and (
+            year_from is None
+            or (movie.year is not None and movie.year >= year_from)
+        )
+        and (
+            year_to is None
+            or (movie.year is not None and movie.year <= year_to)
+        )
     ]
     # The library is browsed, so the sort is part of the question. The index is
     # name-only, so name is the one order it can guarantee; length is accepted for
@@ -1352,6 +1364,22 @@ def library_search(
             key=lambda movie: (
                 movie.duration_seconds is None,
                 movie.duration_seconds or 0.0,
+                movie.path.stem.casefold(),
+            )
+        )
+    elif sort == "year":
+        found.sort(
+            key=lambda movie: (
+                movie.year is None,
+                movie.year or 0,
+                movie.path.stem.casefold(),
+            )
+        )
+    elif sort == "year-desc":
+        found.sort(
+            key=lambda movie: (
+                movie.year is None,
+                -(movie.year or 0),
                 movie.path.stem.casefold(),
             )
         )

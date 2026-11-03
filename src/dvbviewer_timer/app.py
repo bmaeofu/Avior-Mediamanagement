@@ -2504,6 +2504,8 @@ def create_app(
         sort: str = "name",
         days: int | None = None,
         pending: bool = False,
+        year_from: int | None = None,
+        year_to: int | None = None,
     ):
         """Search and page the recording index the last cycle built."""
         library = service.last_library
@@ -2519,6 +2521,8 @@ def create_app(
             sort=sort,
             roots=service.config.media.search_paths,
             days=days,
+            year_from=year_from,
+            year_to=year_to,
         )
         result["freshness"] = service.freshness()
         result["scanned_at"] = (
@@ -2546,6 +2550,8 @@ def create_app(
                 sort=sort,
                 roots=service.config.media.pending_paths,
                 days=days,
+                year_from=year_from,
+                year_to=year_to,
             )
             if pending.get("recordings"):
                 pending_movies_rows = service.with_play_links(

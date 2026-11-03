@@ -892,6 +892,37 @@ def test_a_library_search_with_hits_carries_no_suggestions() -> None:
     assert "suggestions" not in result
 
 
+def test_a_library_year_range_keeps_only_the_matching_release_years() -> None:
+    """A year question drops undated rows instead of guessing a year for them."""
+    movies = [
+        replace(recording("Wilsberg - Tote Hose"), year=2011),
+        replace(recording("Wilsberg - Einfach weg"), year=2026),
+        replace(recording("Wunderschön"), year=2019),
+        recording("Ohne Jahr"),
+    ]
+
+    assert library_search(movies, year_from=2020)["total"] == 1
+    assert library_search(movies, year_to=2015)["total"] == 1
+    assert library_search(movies, year_from=2010, year_to=2020)["total"] == 2
+    assert library_search(movies)["total"] == 4
+
+
+def test_a_library_year_sort_puts_undated_rows_last() -> None:
+    """The sort orders by release year and never mixes the undated rows in."""
+    movies = [
+        replace(recording("Wilsberg - Einfach weg"), year=2026),
+        recording("Ohne Jahr"),
+        replace(recording("Wunderschön"), year=2019),
+        replace(recording("Wilsberg - Tote Hose"), year=2011),
+    ]
+
+    ascending = [row["year"] for row in library_search(movies, sort="year")["recordings"]]
+    descending = [row["year"] for row in library_search(movies, sort="year-desc")["recordings"]]
+
+    assert ascending == [2011, 2019, 2026, None]
+    assert descending == [2026, 2019, 2011, None]
+
+
 def test_lookup_on_a_typo_suggests_the_epg_title() -> None:
     start = datetime(2026, 11, 3, 20, 15)
     decisions = [decision("In aller Freundschaft (1154)", "", start)]

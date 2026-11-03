@@ -60,6 +60,8 @@ export interface TimerFilters {
   minMinutes: string;
   maxMinutes: string;
   reason: string;
+  yearFrom: string;
+  yearTo: string;
 }
 
 export const emptyTimerFilters: TimerFilters = {
@@ -70,6 +72,8 @@ export const emptyTimerFilters: TimerFilters = {
   minMinutes: "",
   maxMinutes: "",
   reason: "",
+  yearFrom: "",
+  yearTo: "",
 };
 
 export function hasTimerFilters(filters: TimerFilters): boolean {
@@ -80,6 +84,8 @@ export function hasTimerFilters(filters: TimerFilters): boolean {
     !!filters.to ||
     !!filters.minMinutes ||
     !!filters.maxMinutes ||
+    !!filters.yearFrom ||
+    !!filters.yearTo ||
     !!filters.reason.trim()
   );
 }
@@ -128,6 +134,17 @@ export function matchesTimerFilters(timer: TimerRecord, filters: TimerFilters): 
     if (minutes === null) return false;
     if (minimum !== null && minutes < minimum) return false;
     if (maximum !== null && minutes > maximum) return false;
+  }
+
+  // The release year, from the EPG Info line or the journal. A timer without one
+  // cannot answer a year question, so it drops out of the range.
+  const yearMinimum = numberOrNull(filters.yearFrom);
+  const yearMaximum = numberOrNull(filters.yearTo);
+  if (yearMinimum !== null || yearMaximum !== null) {
+    const year = timer.year ?? null;
+    if (year === null) return false;
+    if (yearMinimum !== null && year < yearMinimum) return false;
+    if (yearMaximum !== null && year > yearMaximum) return false;
   }
 
   const reason = filters.reason.trim().toLowerCase();

@@ -606,6 +606,8 @@ const timerTo = ref<string>("");
 const timerMinMinutes = ref<string>("");
 const timerMaxMinutes = ref<string>("");
 const timerReasonFilter = ref<string>("");
+const timerYearFrom = ref<string>("");
+const timerYearTo = ref<string>("");
 const timerFilters = computed<TimerFilters>(() => ({
   channel: timerChannelFilter.value,
   text: timerTextFilter.value ?? "",
@@ -614,6 +616,8 @@ const timerFilters = computed<TimerFilters>(() => ({
   minMinutes: timerMinMinutes.value ?? "",
   maxMinutes: timerMaxMinutes.value ?? "",
   reason: timerReasonFilter.value ?? "",
+  yearFrom: timerYearFrom.value ?? "",
+  yearTo: timerYearTo.value ?? "",
 }));
 const timerFilterActive = computed(() => hasTimerFilters(timerFilters.value));
 const allTimers = computed(() => [...timers.value.managed, ...timers.value.external]);
@@ -668,6 +672,8 @@ function clearTimerFilters() {
   timerMinMinutes.value = emptyTimerFilters.minMinutes;
   timerMaxMinutes.value = emptyTimerFilters.maxMinutes;
   timerReasonFilter.value = emptyTimerFilters.reason;
+  timerYearFrom.value = emptyTimerFilters.yearFrom;
+  timerYearTo.value = emptyTimerFilters.yearTo;
 }
 const openManagedAll = computed(() =>
   timers.value.managed.filter(
@@ -688,6 +694,36 @@ const openExternal = computed(() =>
 const timerBaseCount = computed(() =>
   timerList.value === "external" ? openExternalAll.value.length : openManagedAll.value.length,
 );
+// The year is only known for the loaded timers, so it sorts the visible list.
+// Everything else keeps the order the server delivered (slot, then channel).
+const timerSortField = ref<"start" | "year" | null>(null);
+const timerSortDescending = ref(false);
+
+function sortTimers(field: "start" | "year"): void {
+  if (timerSortField.value === field) {
+    if (field === "year") {
+      timerSortDescending.value = !timerSortDescending.value;
+      return;
+    }
+    timerSortField.value = null;
+    timerSortDescending.value = false;
+    return;
+  }
+  timerSortField.value = field;
+  timerSortDescending.value = field === "year" ? false : true;
+}
+
+const selectedTimersSorted = computed(() => {
+  const rows = [...selectedTimers.value];
+  if (timerSortField.value !== "year") return rows;
+  rows.sort((left, right) => {
+    const a = left.year ?? -1;
+    const b = right.year ?? -1;
+    return timerSortDescending.value ? b - a : a - b;
+  });
+  return rows;
+});
+
 const selectedTimers = computed(() =>
   timerList.value === "external" ? openExternal.value : openManaged.value,
 );
@@ -702,7 +738,7 @@ const timerPageCount = computed(() =>
 );
 const timerPageRows = computed(() => {
   const start = Math.min(timerPage.value, timerPageCount.value - 1) * TIMER_PAGE_SIZE;
-  return selectedTimers.value.slice(start, start + TIMER_PAGE_SIZE);
+  return selectedTimersSorted.value.slice(start, start + TIMER_PAGE_SIZE);
 });
 const timerPageLabel = computed(() => {
   if (!selectedTimers.value.length) return "No entries";
@@ -1111,6 +1147,10 @@ const libraryDayOptions = computed(() => [
   { title: t("last 90 days"), value: 90 },
 ]);
 const libraryLengthRange = ref<string | null>(null);
+// Release year: read from the file name or the sidecar, so the filter runs in
+// the index and not on the visible page.
+const libraryYearFrom = ref<string>("");
+const libraryYearTo = ref<string>("");
 const libraryLengthRanges = computed(() => [
   { title: t("Any length"), value: "" },
   { title: t("up to 30 min"), value: "0-30" },
@@ -1136,6 +1176,15 @@ const libraryRescanNote = ref("");
 const libraryAutoScanned = ref("");
 const TRANSCODED_ROOTS = ["/media/transcoded/SD", "/media/transcoded/HD720", "/media/transcoded/HD1080"];
 
+// One place decides which order the server may produce.
+function librarySortKey(): string {
+  if (librarySortField.value === "year") {
+    return librarySortDescending.value ? "year-desc" : "year";
+  }
+  if (librarySortField.value === "title" && librarySortDescending.value) return "name-desc";
+  return "name";
+}
+
 async function loadLibrary(resetOffset = false): Promise<void> {
   if (resetOffset) libraryOffset.value = 0;
   libraryLoading.value = true;
@@ -1148,8 +1197,10 @@ async function loadLibrary(resetOffset = false): Promise<void> {
       logStatus: libraryStatus.value,
       // The server order decides which rows are paged in; the column order below
       // decides how they are shown. Title is the one field both can provide.
-      sort: librarySortField.value === "title" && librarySortDescending.value ? "name-desc" : "name",
+      sort: librarySortKey(),
       days: libraryDays.value,
+      yearFrom: Number(libraryYearFrom.value) || null,
+      yearTo: Number(libraryYearTo.value) || null,
       limit: libraryLimit.value,
       offset: libraryOffset.value,
     });
@@ -1219,17 +1270,22 @@ type LibrarySortField =
   | "audio"
   | "length"
   | "log"
-  | "errors";
+  | "errors"
+  | "year";
 const librarySortField = ref<LibrarySortField | null>(null);
 const librarySortDescending = ref(false);
 
 function sortLibraryBy(field: LibrarySortField): void {
+  const wasYear = librarySortField.value === "year";
   if (librarySortField.value === field) {
     librarySortDescending.value = !librarySortDescending.value;
   } else {
     librarySortField.value = field;
     librarySortDescending.value = false;
   }
+  // The year is indexed for every hit, so the server decides which rows make up
+  // the page. Without the reload the visible page would keep the old selection.
+  if (field === "year" || wasYear) void loadLibrary(true);
 }
 
 function resolutionScore(value?: string | null): number {
@@ -1257,6 +1313,9 @@ const visibleLibraryRows = computed(() => {
           return row.log_status || "";
         case "errors":
           return row.errors ?? -1;
+        case "year":
+          // A row without a year sorts behind the dated ones, like the length.
+          return row.year ?? -1;
         default:
           return row.name.toLowerCase();
       }
@@ -1392,6 +1451,7 @@ const librarySortOptions = computed(() => [
   { title: t("Length"), value: "length" },
   { title: t("Log"), value: "log" },
   { title: t("Errors"), value: "errors" },
+  { title: t("Year"), value: "year" },
 ]);
 
 const libraryPageCount = computed(() => {
@@ -1410,6 +1470,8 @@ function clearLibraryFilters(): void {
   libraryStatus.value = null;
   libraryDays.value = null;
   libraryLengthRange.value = null;
+  libraryYearFrom.value = "";
+  libraryYearTo.value = "";
   librarySortField.value = null;
   librarySortDescending.value = false;
   void loadLibrary(true);
@@ -2939,6 +3001,26 @@ onBeforeUnmount(() => {
                   density="compact"
                   hide-details
                 />
+                <v-text-field
+                  v-model="libraryYearFrom"
+                  type="number"
+                  min="1888"
+                  :label="t('Year from')"
+                  density="compact"
+                  hide-details
+                  clearable
+                  @update:model-value="loadLibrary(true)"
+                />
+                <v-text-field
+                  v-model="libraryYearTo"
+                  type="number"
+                  min="1888"
+                  :label="t('Year to')"
+                  density="compact"
+                  hide-details
+                  clearable
+                  @update:model-value="loadLibrary(true)"
+                />
                 <v-select
                   v-model="libraryLengthRange"
                   :items="libraryLengthRanges"
@@ -3058,7 +3140,7 @@ onBeforeUnmount(() => {
                         />
                       </th>
                       <th class="sortable" @click="sortLibraryBy('genre')">{{ t("Genre") }}</th>
-                      <th>{{ t("Year") }}</th>
+                      <th class="sortable" @click="sortLibraryBy('year')">{{ t("Year") }}<v-icon v-if="librarySortField === 'year'" :icon="librarySortDescending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th>
                       <th class="sortable" @click="sortLibraryBy('recorded')">{{ t("Recorded") }}</th>
                       <th class="sortable" @click="sortLibraryBy('resolution')">{{ t("Resolution") }}</th>
                       <th class="sortable" @click="sortLibraryBy('audio')">{{ t("Audio") }}</th>
@@ -3788,6 +3870,8 @@ onBeforeUnmount(() => {
                 <v-text-field v-model="timerTo" type="date" :label="t('To')" density="compact" hide-details />
                 <v-text-field v-model="timerMinMinutes" type="number" min="0" :label="t('Duration from (min)')" density="compact" hide-details />
                 <v-text-field v-model="timerMaxMinutes" type="number" min="0" :label="t('Duration to (min)')" density="compact" hide-details />
+                <v-text-field v-model="timerYearFrom" type="number" min="1888" :label="t('Year from')" density="compact" hide-details clearable />
+                <v-text-field v-model="timerYearTo" type="number" min="1888" :label="t('Year to')" density="compact" hide-details clearable />
                 <v-combobox
                   v-model="timerReasonFilter"
                   :items="timerReasons"
@@ -3908,6 +3992,9 @@ onBeforeUnmount(() => {
                 <TimerTable
                   :items="timerPageRows"
                   :timezone="config?.timer.timezone ?? 'Europe/Berlin'"
+                  :sort-field="timerSortField"
+                  :sort-descending="timerSortDescending"
+                  @sort="sortTimers"
                   @exclude="onExcludeTimer"
                   @text="(timer) => timer.existing && openSidecars(timer.existing)"
                   @desc="showTimerDescription"
