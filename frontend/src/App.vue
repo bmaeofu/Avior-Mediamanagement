@@ -129,7 +129,7 @@ const globalMinMinutes = ref("");
 const globalMaxMinutes = ref("");
 const globalYearFrom = ref("");
 const globalYearTo = ref("");
-const globalSortField = ref<"name" | "genre" | "recorded" | "length">("name");
+const globalSortField = ref<"name" | "genre" | "recorded" | "length" | "audio">("name");
 const globalSortDescending = ref(false);
 
 const globalGenres = computed(() =>
@@ -2194,6 +2194,9 @@ function globalSortValue(row: LibraryRow): string | number {
       return row.recorded_at ?? "";
     case "length":
       return row.duration_minutes ?? -1;
+    case "audio":
+      // Rows without a log carry no codec; they sort behind the known ones.
+      return (row.audio ?? "").toLowerCase();
     default:
       return (row.name ?? "").toLowerCase();
   }
@@ -2211,7 +2214,7 @@ function globalSort(rows: LibraryRow[]): LibraryRow[] {
 const globalLibraryRows = computed(() => globalSort(globalLibrary.value.filter(globalFiltersRow)));
 const globalRecordingRows = computed(() => globalSort(globalRecordings.value.filter(globalFiltersRow)));
 
-function toggleGlobalSort(field: "name" | "genre" | "recorded" | "length"): void {
+function toggleGlobalSort(field: "name" | "genre" | "recorded" | "length" | "audio"): void {
   if (globalSortField.value === field) {
     globalSortDescending.value = !globalSortDescending.value;
     return;
@@ -2490,6 +2493,7 @@ onBeforeUnmount(() => {
                           <th>{{ t("Year") }}</th>
                           <th class="sortable" @click="toggleGlobalSort('recorded')">{{ t("Recorded") }}<v-icon v-if="globalSortField === 'recorded'" :icon="globalSortDescending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th>
                           <th class="sortable" @click="toggleGlobalSort('length')">{{ t("Length") }}<v-icon v-if="globalSortField === 'length'" :icon="globalSortDescending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th>
+                          <th class="sortable" @click="toggleGlobalSort('audio')">{{ t("Audio") }}<v-icon v-if="globalSortField === 'audio'" :icon="globalSortDescending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th>
                           <th></th>
                         </tr>
                       </thead>
@@ -2500,6 +2504,7 @@ onBeforeUnmount(() => {
                           <td>{{ row.year ?? "—" }}</td>
                           <td>{{ row.recorded_at ? formatDate(row.recorded_at) : "—" }}</td>
                           <td>{{ row.duration_minutes ? `${row.duration_minutes} min` : "—" }}</td>
+                          <td>{{ row.audio || "—" }}</td>
                           <td>
                             <v-btn v-if="playUrl(row)" size="x-small" variant="tonal" color="primary" prepend-icon="mdi-play" @click="play(row)">{{ t("Play") }}</v-btn>
                             <v-btn size="x-small" variant="outlined" color="primary" prepend-icon="mdi-text-box-outline" :title="`Description of ${row.name}`" @click="openSidecars(row.path, 'description')">{{ t("DESC") }}</v-btn>
