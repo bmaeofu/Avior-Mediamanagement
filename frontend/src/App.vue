@@ -96,7 +96,6 @@ const tabs = [
   { value: "library", title: "Media Library", icon: "mdi-filmstrip-box-multiple" },
   { value: "decisions", title: "Timer planning", icon: "mdi-format-list-checks" },
   { value: "clean", title: "Clean Recording drive", icon: "mdi-broom" },
-  { value: "includes", title: "Includes", icon: "mdi-playlist-star" },
   { value: "timers", title: "Timers", icon: "mdi-timer-outline" },
   { value: "series", title: "Series", icon: "mdi-television-classic" },
   { value: "history", title: "History", icon: "mdi-history" },
@@ -111,6 +110,8 @@ watch(activeTab, (tab) => {
 // Housekeeping: every task is one card in the "Clean Recording drive" tab, so
 // another one is a new section next to the pool scan, not a new tab.
 const poolReports = ref<PoolTask[]>([]);
+// Sub-navigation inside the Timer planning tab.
+const planSection = ref<"decisions" | "includes" | "exclusions">("decisions");
 const poolScanned = ref(false);
 const poolConfigured = computed(
   () => (config.value?.maintenance?.recording_pools?.length ?? 0) > 0,
@@ -3040,136 +3041,181 @@ onBeforeUnmount(() => {
           </v-window-item>
 
           <v-window-item value="decisions">
-            <section class="section-heading">
-              <div><p class="eyebrow">{{ t("COMPLETE EPG SNAPSHOT") }}</p><h2>{{ t("Candidate decisions") }}</h2><p class="muted">{{ t("Rule explanations and the automatic timer-plan outcome for every reviewed event.") }}</p></div>
-              <v-chip variant="tonal">{{ t("{count} events", { count: decisions.length }) }}</v-chip>
-            </section>
+            <v-tabs v-model="planSection" class="section-tabs" color="primary" density="comfortable" align-tabs="start">
+              <v-tab value="decisions">{{ t("Candidate decisions") }}</v-tab>
+              <v-tab value="includes">{{ t("Include list") }}</v-tab>
+              <v-tab value="exclusions">{{ t("Exclude list") }}</v-tab>
+            </v-tabs>
 
-            <v-card class="content-card decision-filters">
-              <div class="filter-grid">
-                <v-select v-model="filterChannel" :items="decisionChannels" :label="t('Channel')" clearable density="compact" hide-details />
-                <v-combobox v-model="filterTitle" :items="decisionSearchValues" :label="t('Title or subtitle')" clearable density="compact" hide-details class="filter-wide" />
-                <v-text-field v-model="filterFrom" type="date" :label="t('From')" density="compact" hide-details />
-                <v-text-field v-model="filterTo" type="date" :label="t('To')" density="compact" hide-details />
-                <v-text-field v-model="filterMinMinutes" type="number" min="0" :label="t('Duration from (min)')" density="compact" hide-details />
-                <v-text-field v-model="filterMaxMinutes" type="number" min="0" :label="t('Duration to (min)')" density="compact" hide-details />
-                <v-select v-model="decisionTypeFilter" :items="typeOptions" item-title="title" item-value="value" :label="t('Type')" density="compact" hide-details />
-                <v-select v-model="filterRuleAction" :items="ruleActionOptions" item-title="title" item-value="value" :label="t('Rule decision')" density="compact" hide-details />
-                <v-select v-model="filterTimerPlan" :items="timerPlanOptions" item-title="title" item-value="value" :label="t('Timer plan')" density="compact" hide-details />
-                <v-btn variant="text" @click="filterChannel = null; filterTitle = ''; filterFrom = ''; filterTo = ''; filterMinMinutes = ''; filterMaxMinutes = ''; decisionTypeFilter = 'all'; filterRuleAction = 'all'; filterTimerPlan = 'all'">{{ t("Clear") }}</v-btn>
-                <v-btn class="filter-action" color="primary" :disabled="!selectedIncludable.length" @click="onIncludeSelected">
-                  {{ t("Include {count}", { count: selectedIncludable.length }) }}
-                </v-btn>
-              </div>
-              <p class="muted small-note">
-                {{ t("{shown} of {total} events match.", { shown: filteredDecisions.length, total: decisions.length }) }}
-                <template v-if="filteredDecisions.length > DECISION_LIMIT"> {{ t("Showing the first {limit}; narrow the filters to see the rest.", { limit: DECISION_LIMIT }) }}</template>
-                {{ t("Included broadcasts are recorded on their own, whatever the rules decide.") }}</p>
-              <v-alert v-if="includeError" type="error" variant="tonal" density="compact" class="run-error">{{ includeError }}</v-alert>
-              <v-alert v-if="includeNotice" type="info" variant="tonal" density="compact" class="run-error">{{ includeNotice }}</v-alert>
-              <div v-if="includes.length" class="include-list">
-                <span class="muted small-note">{{ t("{count} broadcasts on the include list.", { count: includes.length }) }}</span>
-                <v-btn size="small" variant="text" @click="activeTab = 'includes'">{{ t("Open the include list") }}</v-btn>
-              </div>
-            </v-card>
+            <v-window v-model="planSection" class="content-window">
+              <v-window-item value="decisions">
+                <section class="section-heading">
+                  <div><p class="eyebrow">{{ t("COMPLETE EPG SNAPSHOT") }}</p><h2>{{ t("Candidate decisions") }}</h2><p class="muted">{{ t("Rule explanations and the automatic timer-plan outcome for every reviewed event.") }}</p></div>
+                  <v-chip variant="tonal">{{ t("{count} events", { count: decisions.length }) }}</v-chip>
+                </section>
 
-            <v-card class="content-card table-card">
-              <div v-if="!filteredDecisions.length" class="empty-state">{{ t("No decisions match these filters.") }}</div>
-              <div v-else class="table-scroll">
-                <table class="data-table">
-                  <thead><tr><th></th><th>{{ t("Event") }}</th><th>{{ t("Channel") }}</th><th>{{ t("Runtime") }}</th><th>{{ t("Rule decision") }}</th><th>{{ t("Timer plan") }}</th><th>{{ t("Explanation") }}</th></tr></thead>
-                  <tbody>
-                    <tr v-for="item in visibleDecisions" :key="`${item.event.channel_id}-${item.event.event_id}-${item.event.pdc}-${item.event.start}`">
-                      <td>
-                        <v-checkbox-btn
-                          :model-value="!!item.movie_key && selectedDecisionKeys.includes(item.movie_key)"
-                          :disabled="!item.movie_key"
-                          density="compact"
-                          @update:model-value="toggleDecision(item.movie_key)"
-                        />
-                      </td>
-                      <td>
-                        <strong>{{ item.event.title }}</strong>
-                        <span v-if="item.event.subtitle" class="table-subtitle">{{ item.event.subtitle }}</span>
-                        <span v-if="item.event.description" class="table-subtitle decision-description" :title="item.event.description">{{ item.event.description }}</span>
-                        <span class="table-subtitle">{{ formatDate(item.event.start) }}</span>
-                      </td>
-                      <td>{{ item.event.channel_name || item.event.channel_id }}</td>
-                      <td class="runtime-cell">{{ decisionRuntime(item) }}</td>
-                      <td>
-                        <v-chip size="small" :color="actionColor(item.action)" variant="tonal">{{ item.action }}</v-chip>
-                        <span class="table-subtitle">{{ t(item.origin === "llm" ? "LLM-derived" : item.origin === "rules" ? "Deterministic rule" : item.origin === "operator" ? "Operator override" : item.origin === "series" ? "Same series as an included episode" : item.origin === "library" ? "Series already in the library" : "Unresolved") }}
-                          <span v-if='item.origin === "llm" && item.confidence !== null'> · {{ t("Confidence {percent}%", { percent: Math.round(item.confidence * 100) }) }}</span>
-                        </span>
-                        <v-btn
-                          v-if="item.included"
-                          size="small"
-                          variant="text"
-                          prepend-icon="mdi-check"
-                          disabled
-                        >{{ t("Included") }}</v-btn>
-                        <v-btn
-                          v-else
-                          size="small"
-                          variant="text"
-                          prepend-icon="mdi-plus"
-                          :disabled="!item.movie_key"
-                          @click="onIncludeBroadcast(item)"
-                        >{{ t("Include") }}</v-btn>
-                        <v-btn
-                          size="small"
-                          variant="text"
-                          color="error"
-                          prepend-icon="mdi-cancel"
-                          :disabled="!item.event.title"
-                          @click="onExcludeBroadcast(item)"
-                        >{{ t("Exclude") }}</v-btn>
-                      </td>
-                      <td>
-                        <v-chip size="small" :color="actionColor(item.timer_action)" variant="tonal">{{ tServer(item.timer_action) }}</v-chip>
-                        <span class="table-subtitle">{{ item.file_name || item.movie_key || t("No canonical identity") }}</span>
-                      </td>
-                      <td><strong>{{ tServer(item.reason) }}</strong><span class="table-subtitle">{{ tServer(item.timer_reason) }}</span></td>
-                    </tr>
-                  </tbody>
-                </table>
-              </div>
-            </v-card>
+                <v-card class="content-card decision-filters">
+                  <div class="filter-grid">
+                    <v-select v-model="filterChannel" :items="decisionChannels" :label="t('Channel')" clearable density="compact" hide-details />
+                    <v-combobox v-model="filterTitle" :items="decisionSearchValues" :label="t('Title or subtitle')" clearable density="compact" hide-details class="filter-wide" />
+                    <v-text-field v-model="filterFrom" type="date" :label="t('From')" density="compact" hide-details />
+                    <v-text-field v-model="filterTo" type="date" :label="t('To')" density="compact" hide-details />
+                    <v-text-field v-model="filterMinMinutes" type="number" min="0" :label="t('Duration from (min)')" density="compact" hide-details />
+                    <v-text-field v-model="filterMaxMinutes" type="number" min="0" :label="t('Duration to (min)')" density="compact" hide-details />
+                    <v-select v-model="decisionTypeFilter" :items="typeOptions" item-title="title" item-value="value" :label="t('Type')" density="compact" hide-details />
+                    <v-select v-model="filterRuleAction" :items="ruleActionOptions" item-title="title" item-value="value" :label="t('Rule decision')" density="compact" hide-details />
+                    <v-select v-model="filterTimerPlan" :items="timerPlanOptions" item-title="title" item-value="value" :label="t('Timer plan')" density="compact" hide-details />
+                    <v-btn variant="text" @click="filterChannel = null; filterTitle = ''; filterFrom = ''; filterTo = ''; filterMinMinutes = ''; filterMaxMinutes = ''; decisionTypeFilter = 'all'; filterRuleAction = 'all'; filterTimerPlan = 'all'">{{ t("Clear") }}</v-btn>
+                    <v-btn class="filter-action" color="primary" :disabled="!selectedIncludable.length" @click="onIncludeSelected">
+                      {{ t("Include {count}", { count: selectedIncludable.length }) }}
+                    </v-btn>
+                  </div>
+                  <p class="muted small-note">
+                    {{ t("{shown} of {total} events match.", { shown: filteredDecisions.length, total: decisions.length }) }}
+                    <template v-if="filteredDecisions.length > DECISION_LIMIT"> {{ t("Showing the first {limit}; narrow the filters to see the rest.", { limit: DECISION_LIMIT }) }}</template>
+                    {{ t("Included broadcasts are recorded on their own, whatever the rules decide.") }}</p>
+                  <v-alert v-if="includeError" type="error" variant="tonal" density="compact" class="run-error">{{ includeError }}</v-alert>
+                  <v-alert v-if="includeNotice" type="info" variant="tonal" density="compact" class="run-error">{{ includeNotice }}</v-alert>
+                  <div v-if="includes.length" class="include-list">
+                    <span class="muted small-note">{{ t("{count} broadcasts on the include list.", { count: includes.length }) }}</span>
+                    <v-btn size="small" variant="text" @click="activeTab = 'includes'">{{ t("Open the include list") }}</v-btn>
+                  </div>
+                </v-card>
+
+                <v-card class="content-card table-card">
+                  <div v-if="!filteredDecisions.length" class="empty-state">{{ t("No decisions match these filters.") }}</div>
+                  <div v-else class="table-scroll">
+                    <table class="data-table">
+                      <thead><tr><th></th><th>{{ t("Event") }}</th><th>{{ t("Channel") }}</th><th>{{ t("Runtime") }}</th><th>{{ t("Rule decision") }}</th><th>{{ t("Timer plan") }}</th><th>{{ t("Explanation") }}</th></tr></thead>
+                      <tbody>
+                        <tr v-for="item in visibleDecisions" :key="`${item.event.channel_id}-${item.event.event_id}-${item.event.pdc}-${item.event.start}`">
+                          <td>
+                            <v-checkbox-btn
+                              :model-value="!!item.movie_key && selectedDecisionKeys.includes(item.movie_key)"
+                              :disabled="!item.movie_key"
+                              density="compact"
+                              @update:model-value="toggleDecision(item.movie_key)"
+                            />
+                          </td>
+                          <td>
+                            <strong>{{ item.event.title }}</strong>
+                            <span v-if="item.event.subtitle" class="table-subtitle">{{ item.event.subtitle }}</span>
+                            <span v-if="item.event.description" class="table-subtitle decision-description" :title="item.event.description">{{ item.event.description }}</span>
+                            <span class="table-subtitle">{{ formatDate(item.event.start) }}</span>
+                          </td>
+                          <td>{{ item.event.channel_name || item.event.channel_id }}</td>
+                          <td class="runtime-cell">{{ decisionRuntime(item) }}</td>
+                          <td>
+                            <v-chip size="small" :color="actionColor(item.action)" variant="tonal">{{ item.action }}</v-chip>
+                            <span class="table-subtitle">{{ t(item.origin === "llm" ? "LLM-derived" : item.origin === "rules" ? "Deterministic rule" : item.origin === "operator" ? "Operator override" : item.origin === "series" ? "Same series as an included episode" : item.origin === "library" ? "Series already in the library" : "Unresolved") }}
+                              <span v-if='item.origin === "llm" && item.confidence !== null'> · {{ t("Confidence {percent}%", { percent: Math.round(item.confidence * 100) }) }}</span>
+                            </span>
+                            <v-btn
+                              v-if="item.included"
+                              size="small"
+                              variant="text"
+                              prepend-icon="mdi-check"
+                              disabled
+                            >{{ t("Included") }}</v-btn>
+                            <v-btn
+                              v-else
+                              size="small"
+                              variant="text"
+                              prepend-icon="mdi-plus"
+                              :disabled="!item.movie_key"
+                              @click="onIncludeBroadcast(item)"
+                            >{{ t("Include") }}</v-btn>
+                            <v-btn
+                              size="small"
+                              variant="text"
+                              color="error"
+                              prepend-icon="mdi-cancel"
+                              :disabled="!item.event.title"
+                              @click="onExcludeBroadcast(item)"
+                            >{{ t("Exclude") }}</v-btn>
+                          </td>
+                          <td>
+                            <v-chip size="small" :color="actionColor(item.timer_action)" variant="tonal">{{ tServer(item.timer_action) }}</v-chip>
+                            <span class="table-subtitle">{{ item.file_name || item.movie_key || t("No canonical identity") }}</span>
+                          </td>
+                          <td><strong>{{ tServer(item.reason) }}</strong><span class="table-subtitle">{{ tServer(item.timer_reason) }}</span></td>
+                        </tr>
+                      </tbody>
+                    </table>
+                  </div>
+                </v-card>
+              </v-window-item>
+
+              <v-window-item value="includes">
+                <section class="section-heading">
+                  <div><p class="eyebrow">{{ t("INCLUDE LIST") }}</p><h2>{{ t("Broadcasts recorded without a rule") }}</h2><p class="muted">{{ t("One row per title, alphabetically. An included broadcast is recorded whatever the rules decide, except when its series is excluded.") }}</p></div>
+                  <v-chip variant="tonal">{{ t("{count} entries", { count: includes.length }) }}</v-chip>
+                </section>
+                <v-alert v-if="includeError" type="error" variant="tonal" density="compact" class="run-error">{{ includeError }}</v-alert>
+                <v-alert v-if="includeNotice" type="info" variant="tonal" density="compact" class="run-error">{{ includeNotice }}</v-alert>
+                <v-card class="content-card table-card">
+                  <div v-if="!includes.length" class="empty-state">{{ t("Nothing on the include list. Pick a broadcast in the timer plan view.") }}</div>
+                  <div v-else class="table-scroll">
+                    <table class="data-table">
+                      <thead><tr><th>{{ t("Title") }}</th><th>{{ t("Type") }}</th><th>{{ t("Airings") }}</th><th>{{ t("Next") }}</th><th>{{ t("Channel") }}</th><th>{{ t("Plan") }}</th><th>{{ t("Added") }}</th><th></th></tr></thead>
+                      <tbody>
+                        <tr v-for="entry in includes" :key="entry.key">
+                          <td>{{ entry.label }}<span class="table-subtitle">{{ entry.key }}</span></td>
+                          <td><v-chip size="small" variant="tonal">{{ entry.kind }}</v-chip></td>
+                          <td>{{ entry.airings }}</td>
+                          <td>{{ entry.next_start ? formatDate(entry.next_start) : "—" }}</td>
+                          <td>{{ entry.next_channel || "—" }}</td>
+                          <td>
+                            <v-chip v-if="entry.next_plan" size="small" :color="actionColor(entry.next_plan)" variant="tonal">{{ entry.next_plan }}</v-chip>
+                            <span v-else class="muted">—</span>
+                          </td>
+                          <td>{{ formatDate(entry.created_at) }}</td>
+                          <td>
+                            <v-btn size="small" variant="text" color="error" @click="onRemoveInclude(entry.key)">{{ t("Remove") }}</v-btn>
+                          </td>
+                        </tr>
+                      </tbody>
+                    </table>
+                  </div>
+                </v-card>
+              </v-window-item>
+
+              <v-window-item value="exclusions">
+                    <p class="muted small-note">{{ t("Excluded series are never scheduled, whichever rule would match. A deleted exclusion makes the series eligible again on the next cycle.") }}</p>
+                    <div class="filter-grid exclusion-add">
+                      <v-text-field
+                        v-model="newExclusionName"
+                        :label="t('Series or magazine name')"
+                        density="compact"
+                        hide-details
+                        :placeholder="t('NaturNah')"
+                        @keyup.enter="onAddExclusionByName"
+                      />
+                      <v-btn color="primary" :loading="addingExclusion" :disabled="!newExclusionName.trim()" @click="onAddExclusionByName">
+                        {{ t("Exclude") }}</v-btn>
+                    </div>
+                    <p class="muted small-note">
+                      {{ t("A name covers its issues as well: excluding") }}<em>{{ t("NaturNah") }}</em> {{ t("also covers") }}<em>{{ t("NaturNah: Die Robbenwächter") }}</em>{{ t(". The separator after the name is what keeps a different programme starting with the same words untouched.") }}</p>
+                    <div v-if="!exclusions.length" class="empty-state">{{ t("No series excluded.") }}</div>
+                    <div v-else class="table-scroll">
+                      <table class="data-table">
+                        <thead><tr><th>{{ t("Series") }}</th><th>{{ t("Identity") }}</th><th></th></tr></thead>
+                        <tbody>
+                          <tr v-for="entry in exclusions" :key="entry.key">
+                            <td><strong>{{ entry.label }}</strong></td>
+                            <td class="muted small-note">{{ entry.key }}</td>
+                            <td>
+                              <v-chip v-if="entry.source === 'config'" size="small" variant="text" prepend-icon="mdi-file-cog-outline">{{ t("from config") }}</v-chip>
+                              <v-btn v-else size="small" variant="text" prepend-icon="mdi-close" @click="onRemoveExclusion(entry.key)">{{ t("Remove") }}</v-btn>
+                            </td>
+                          </tr>
+                        </tbody>
+                      </table>
+                    </div>
+              </v-window-item>
+            </v-window>
           </v-window-item>
 
-          <v-window-item value="includes">
-            <section class="section-heading">
-              <div><p class="eyebrow">{{ t("INCLUDE LIST") }}</p><h2>{{ t("Broadcasts recorded without a rule") }}</h2><p class="muted">{{ t("One row per title, alphabetically. An included broadcast is recorded whatever the rules decide, except when its series is excluded.") }}</p></div>
-              <v-chip variant="tonal">{{ t("{count} entries", { count: includes.length }) }}</v-chip>
-            </section>
-            <v-alert v-if="includeError" type="error" variant="tonal" density="compact" class="run-error">{{ includeError }}</v-alert>
-            <v-alert v-if="includeNotice" type="info" variant="tonal" density="compact" class="run-error">{{ includeNotice }}</v-alert>
-            <v-card class="content-card table-card">
-              <div v-if="!includes.length" class="empty-state">{{ t("Nothing on the include list. Pick a broadcast in the timer plan view.") }}</div>
-              <div v-else class="table-scroll">
-                <table class="data-table">
-                  <thead><tr><th>{{ t("Title") }}</th><th>{{ t("Type") }}</th><th>{{ t("Airings") }}</th><th>{{ t("Next") }}</th><th>{{ t("Channel") }}</th><th>{{ t("Plan") }}</th><th>{{ t("Added") }}</th><th></th></tr></thead>
-                  <tbody>
-                    <tr v-for="entry in includes" :key="entry.key">
-                      <td>{{ entry.label }}<span class="table-subtitle">{{ entry.key }}</span></td>
-                      <td><v-chip size="small" variant="tonal">{{ entry.kind }}</v-chip></td>
-                      <td>{{ entry.airings }}</td>
-                      <td>{{ entry.next_start ? formatDate(entry.next_start) : "—" }}</td>
-                      <td>{{ entry.next_channel || "—" }}</td>
-                      <td>
-                        <v-chip v-if="entry.next_plan" size="small" :color="actionColor(entry.next_plan)" variant="tonal">{{ entry.next_plan }}</v-chip>
-                        <span v-else class="muted">—</span>
-                      </td>
-                      <td>{{ formatDate(entry.created_at) }}</td>
-                      <td>
-                        <v-btn size="small" variant="text" color="error" @click="onRemoveInclude(entry.key)">{{ t("Remove") }}</v-btn>
-                      </td>
-                    </tr>
-                  </tbody>
-                </table>
-              </div>
-            </v-card>
-          </v-window-item>
 
           <v-window-item value="timers">
             <section class="section-heading">
@@ -3240,7 +3286,6 @@ onBeforeUnmount(() => {
                     {{ t("External · {count}", { count: timersAvailable ? openExternal.length : "?" }) }}<template v-if="timersAvailable && timerFilterActive"> / {{ openExternalAll.length }}</template>
                   </v-btn>
                   <v-btn value="caps">{{ t("Caps · {count}", { count: timersAvailable ? timerGroups.length : "?" }) }}</v-btn>
-                  <v-btn value="excluded">{{ t("Excluded · {count}", { count: exclusions.length }) }}</v-btn>
                 </v-btn-toggle>
                 <v-btn size="small" variant="text" @click="onDeleteDuplicates">{{ t("Remove duplicate timers") }}</v-btn>
               </div>
@@ -3316,41 +3361,8 @@ onBeforeUnmount(() => {
               <v-alert v-if="exclusionError" type="error" variant="tonal" density="compact" class="run-error">{{ exclusionError }}</v-alert>
               <v-alert v-if="exclusionNotice" type="info" variant="tonal" density="compact" class="run-error">{{ exclusionNotice }}</v-alert>
 
-              <template v-if="timerList === 'excluded'">
-                <p class="muted small-note">{{ t("Excluded series are never scheduled, whichever rule would match. A deleted exclusion makes the series eligible again on the next cycle.") }}</p>
-                <div class="filter-grid exclusion-add">
-                  <v-text-field
-                    v-model="newExclusionName"
-                    :label="t('Series or magazine name')"
-                    density="compact"
-                    hide-details
-                    :placeholder="t('NaturNah')"
-                    @keyup.enter="onAddExclusionByName"
-                  />
-                  <v-btn color="primary" :loading="addingExclusion" :disabled="!newExclusionName.trim()" @click="onAddExclusionByName">
-                    {{ t("Exclude") }}</v-btn>
-                </div>
-                <p class="muted small-note">
-                  {{ t("A name covers its issues as well: excluding") }}<em>{{ t("NaturNah") }}</em> {{ t("also covers") }}<em>{{ t("NaturNah: Die Robbenwächter") }}</em>{{ t(". The separator after the name is what keeps a different programme starting with the same words untouched.") }}</p>
-                <div v-if="!exclusions.length" class="empty-state">{{ t("No series excluded.") }}</div>
-                <div v-else class="table-scroll">
-                  <table class="data-table">
-                    <thead><tr><th>{{ t("Series") }}</th><th>{{ t("Identity") }}</th><th></th></tr></thead>
-                    <tbody>
-                      <tr v-for="entry in exclusions" :key="entry.key">
-                        <td><strong>{{ entry.label }}</strong></td>
-                        <td class="muted small-note">{{ entry.key }}</td>
-                        <td>
-                          <v-chip v-if="entry.source === 'config'" size="small" variant="text" prepend-icon="mdi-file-cog-outline">{{ t("from config") }}</v-chip>
-                          <v-btn v-else size="small" variant="text" prepend-icon="mdi-close" @click="onRemoveExclusion(entry.key)">{{ t("Remove") }}</v-btn>
-                        </td>
-                      </tr>
-                    </tbody>
-                  </table>
-                </div>
-              </template>
 
-              <template v-else-if="timerList !== 'caps'">
+              <template v-if="timerList !== 'caps'">
                 <TimerTable
                   :items="timerPageRows"
                   :timezone="config?.timer.timezone ?? 'Europe/Berlin'"

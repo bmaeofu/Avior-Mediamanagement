@@ -530,4 +530,6 @@ export const de: Record<string, string> = {
   "These files are still in the recording pool. Avior-Go has not converted them, so the index does not know them — the names shown are the names it will write.": "Diese Dateien liegen noch im Aufnahme-Pool. Avior-Go hat sie noch nicht umgewandelt, der Index kennt sie also nicht — die gezeigten Namen sind die, die er schreiben wird.",
   "Save the configuration first": "Zuerst die Konfiguration speichern",
   "Timer planning": "Timer-Planung",
+  "Include list": "Include-Liste",
+  "Exclude list": "Exclude-Liste",
 };
