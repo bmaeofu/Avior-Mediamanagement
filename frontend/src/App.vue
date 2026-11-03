@@ -2463,14 +2463,16 @@ onBeforeUnmount(() => {
                 @update:model-value="onGlobalQuery"
               />
               <div class="filter-grid global-filters">
-                <v-text-field v-model="globalFrom" type="date" autocomplete="off" :label="t('From')" density="compact" hide-details />
-                <v-text-field v-model="globalTo" type="date" autocomplete="off" :label="t('To')" density="compact" hide-details />
+                <v-text-field v-model="globalFrom" type="date" autocomplete="off" :label="t('From')" class="filter-date" density="compact" hide-details />
+                <v-text-field v-model="globalTo" type="date" autocomplete="off" :label="t('To')" class="filter-date" density="compact" hide-details />
                 <v-combobox v-model="globalGenre" :items="globalGenres" :label="t('Genre')" density="compact" hide-details clearable />
-                <v-text-field v-model="globalMinMinutes" type="number" min="0" :label="t('Duration from (min)')" density="compact" hide-details />
-                <v-text-field v-model="globalMaxMinutes" type="number" min="0" :label="t('Duration to (min)')" density="compact" hide-details />
-                <v-text-field v-model="globalYearFrom" type="number" min="1888" :label="t('Year from')" density="compact" hide-details />
-                <v-text-field v-model="globalYearTo" type="number" min="1888" :label="t('Year to')" density="compact" hide-details />
-                <v-btn variant="text" @click="clearGlobalFilters">{{ t("Clear") }}</v-btn>
+                <v-text-field v-model="globalMinMinutes" type="number" min="0" suffix="min" :label="t('Duration from')" class="filter-narrow" density="compact" hide-details />
+                <v-text-field v-model="globalMaxMinutes" type="number" min="0" suffix="min" :label="t('Duration to')" class="filter-narrow" density="compact" hide-details />
+                <v-text-field v-model="globalYearFrom" type="number" min="1888" :label="t('Year from')" class="filter-year" density="compact" hide-details />
+                <v-text-field v-model="globalYearTo" type="number" min="1888" :label="t('Year to')" class="filter-year" density="compact" hide-details />
+                <!-- An icon keeps the whole filter bar on one line: the label cost
+                     as much room as two fields. -->
+                <v-btn icon="mdi-filter-remove-outline" variant="text" size="small" :title="t('Clear filters')" :aria-label="t('Clear filters')" @click="clearGlobalFilters" />
               </div>
 
               <v-alert v-if="globalError" type="error" variant="tonal" density="compact" class="run-error">{{ globalError }}</v-alert>
@@ -2999,6 +3001,7 @@ onBeforeUnmount(() => {
                 />
                 <v-text-field
                   v-model="libraryYearFrom"
+                  class="filter-year"
                   type="number"
                   min="1888"
                   :label="t('Year from')"
@@ -3009,6 +3012,7 @@ onBeforeUnmount(() => {
                 />
                 <v-text-field
                   v-model="libraryYearTo"
+                  class="filter-year"
                   type="number"
                   min="1888"
                   :label="t('Year to')"
@@ -3050,6 +3054,7 @@ onBeforeUnmount(() => {
                 </v-btn-toggle>
                 <v-select
                   v-model.number="libraryLimit"
+                  class="filter-narrow"
                   :items="[50, 100, 200, 500]"
                   :label="t('Rows')"
                   density="compact"
@@ -3057,7 +3062,7 @@ onBeforeUnmount(() => {
                 />
                 <PlaybackTarget v-if="playTargetNames.length" v-model="playTarget" :targets="playTargetNames" />
                 <v-btn color="primary" :loading="libraryLoading" @click="loadLibrary(true)">{{ t("Search") }}</v-btn>
-                <v-btn variant="text" @click="clearLibraryFilters">{{ t("Clear") }}</v-btn>
+                <v-btn icon="mdi-filter-remove-outline" variant="text" size="small" :title="t('Clear filters')" :aria-label="t('Clear filters')" @click="clearLibraryFilters" />
               </div>
               <p class="muted small-note">
                 <template v-if="librarySortLabel">{{ librarySortLabel }} </template>
@@ -3680,14 +3685,14 @@ onBeforeUnmount(() => {
                   <div class="filter-grid">
                     <v-select v-model="filterChannel" :items="decisionChannels" :label="t('Channel')" clearable density="compact" hide-details />
                     <v-combobox v-model="filterTitle" :items="decisionSearchValues" :label="t('Title or subtitle')" clearable density="compact" hide-details class="filter-wide" />
-                    <v-text-field v-model="filterFrom" type="date" :label="t('From')" density="compact" hide-details />
-                    <v-text-field v-model="filterTo" type="date" :label="t('To')" density="compact" hide-details />
-                    <v-text-field v-model="filterMinMinutes" type="number" min="0" :label="t('Duration from (min)')" density="compact" hide-details />
-                    <v-text-field v-model="filterMaxMinutes" type="number" min="0" :label="t('Duration to (min)')" density="compact" hide-details />
+                    <v-text-field v-model="filterFrom" type="date" :label="t('From')" class="filter-date" density="compact" hide-details />
+                    <v-text-field v-model="filterTo" type="date" :label="t('To')" class="filter-date" density="compact" hide-details />
+                    <v-text-field v-model="filterMinMinutes" type="number" min="0" suffix="min" :label="t('Duration from')" density="compact" hide-details />
+                    <v-text-field v-model="filterMaxMinutes" type="number" min="0" suffix="min" :label="t('Duration to')" density="compact" hide-details />
                     <v-select v-model="decisionTypeFilter" :items="typeOptions" item-title="title" item-value="value" :label="t('Type')" density="compact" hide-details />
                     <v-select v-model="filterRuleAction" :items="ruleActionOptions" item-title="title" item-value="value" :label="t('Rule decision')" density="compact" hide-details />
                     <v-select v-model="filterTimerPlan" :items="timerPlanOptions" item-title="title" item-value="value" :label="t('Timer plan')" density="compact" hide-details />
-                    <v-btn variant="text" @click="filterChannel = null; filterTitle = ''; filterFrom = ''; filterTo = ''; filterMinMinutes = ''; filterMaxMinutes = ''; decisionTypeFilter = 'all'; filterRuleAction = 'all'; filterTimerPlan = 'all'">{{ t("Clear") }}</v-btn>
+                    <v-btn icon="mdi-filter-remove-outline" variant="text" size="small" :title="t('Clear filters')" :aria-label="t('Clear filters')" @click="filterChannel = null; filterTitle = ''; filterFrom = ''; filterTo = ''; filterMinMinutes = ''; filterMaxMinutes = ''; decisionTypeFilter = 'all'; filterRuleAction = 'all'; filterTimerPlan = 'all'">{{ t("Clear") }}</v-btn>
                     <v-btn class="filter-action" color="primary" :disabled="!selectedIncludable.length" @click="onIncludeSelected">
                       {{ t("Include {count}", { count: selectedIncludable.length }) }}
                     </v-btn>
@@ -3864,21 +3869,21 @@ onBeforeUnmount(() => {
                   class="filter-wide"
                   @update:search="(value) => refreshTimerSuggestions(value ?? '')"
                 />
-                <v-text-field v-model="timerFrom" type="date" :label="t('From')" density="compact" hide-details />
-                <v-text-field v-model="timerTo" type="date" :label="t('To')" density="compact" hide-details />
-                <v-text-field v-model="timerMinMinutes" type="number" min="0" :label="t('Duration from (min)')" density="compact" hide-details />
-                <v-text-field v-model="timerMaxMinutes" type="number" min="0" :label="t('Duration to (min)')" density="compact" hide-details />
-                <v-text-field v-model="timerYearFrom" type="number" min="1888" :label="t('Year from')" density="compact" hide-details clearable />
-                <v-text-field v-model="timerYearTo" type="number" min="1888" :label="t('Year to')" density="compact" hide-details clearable />
+                <v-text-field v-model="timerFrom" type="date" :label="t('From')" class="filter-date" density="compact" hide-details />
+                <v-text-field v-model="timerTo" type="date" :label="t('To')" class="filter-date" density="compact" hide-details />
+                <v-text-field v-model="timerMinMinutes" type="number" min="0" suffix="min" :label="t('Duration from')" class="filter-narrow" density="compact" hide-details />
+                <v-text-field v-model="timerMaxMinutes" type="number" min="0" suffix="min" :label="t('Duration to')" class="filter-narrow" density="compact" hide-details />
+                <v-text-field v-model="timerYearFrom" type="number" min="1888" :label="t('Year from')" class="filter-year" density="compact" hide-details clearable />
+                <v-text-field v-model="timerYearTo" type="number" min="1888" :label="t('Year to')" class="filter-year" density="compact" hide-details clearable />
                 <v-combobox
                   v-model="timerReasonFilter"
                   :items="timerReasons"
-                  :label="t('Programmed because')"
+                  :label="t('Reason')"
                   clearable
                   density="compact"
                   hide-details
                 />
-                <v-btn variant="text" :disabled="!timerFilterActive" @click="clearTimerFilters">{{ t("Clear") }}</v-btn>
+                <v-btn icon="mdi-filter-remove-outline" variant="text" size="small" :disabled="!timerFilterActive" :title="t('Clear filters')" :aria-label="t('Clear filters')" @click="clearTimerFilters" />
               </div>
               <p class="muted small-note">
                 {{ t("{selected} of {total} open timers match.", { selected: selectedTimers.length, total: timerBaseCount }) }}
@@ -4607,14 +4612,31 @@ h3 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -.015em; }
 .error-detail { margin-top: 6px; background: transparent; }
 .error-trace { margin: 0; font-size: 12px; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--muted, #5b6b60); }
 .decision-filters { margin-bottom: 9px; }
-.filter-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 7px; align-items: center; }
+/* One row for a whole filter bar: the fields take the width their content
+   needs instead of splitting the row into equal columns. */
+.filter-grid { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.filter-grid > * { flex: 1 1 138px; min-width: 0; }
+/* Four digits need less room than a date, a title or a reason. */
+.filter-grid .filter-narrow { flex: 1 1 88px; max-width: 132px; }
+/* A year carries four digits and a label as long as the duration: it needs
+   its own width or the label is cut off. */
+.filter-grid .filter-year { flex: 1 1 112px; }
+.filter-grid .filter-date { flex: 0 1 140px; }
+.filter-grid > .v-btn, .filter-grid > .v-btn-toggle, .filter-grid .filter-action { flex: 0 0 auto; }
 /* A search field has to show what was typed: twenty characters plus the clear
    button. One column of the grid is too narrow for that, so it takes two. */
-.filter-grid .filter-wide { grid-column: span 2; min-width: 22em; }
+.filter-grid .filter-wide { flex: 2 1 250px; min-width: 0; }
 /* A button in the grid keeps its label readable: it may wrap and shrink instead
    of being cut off by the column width. */
+.filter-grid .v-field-label { font-size: 12px; }
+.filter-grid .v-field__append-inner { padding-inline-start: 2px; }
 .filter-grid .filter-action { white-space: normal; height: auto; min-height: 40px; min-width: 0; padding: 6px 12px; line-height: 1.2; }
-@media (max-width: 720px) { .filter-grid .filter-wide { grid-column: span 1; min-width: 0; } }
+/* The stepper arrows of a number field and the clear button would share the
+   same corner; typing is the faster way into a filter anyway. */
+.filter-grid input[type="number"]::-webkit-outer-spin-button,
+.filter-grid input[type="number"]::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+.filter-grid input[type="number"] { appearance: textfield; -moz-appearance: textfield; }
+@media (max-width: 720px) { .filter-grid .filter-wide { flex: 1 1 100%; } }
 .include-list { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; }
 .type-filter { max-width: 170px; }
 .edit-toggle { margin: 8px 0 4px; }

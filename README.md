@@ -472,6 +472,7 @@ mistaken for a value:
 | **DESC** | outlined, with a text icon | the plot — from the `.txt`, the `.log` header or the EPG |
 | **RECINFO** | outlined, with a document icon | the text files beside the recording |
 | **Exclude** | outlined, red | removes the timer (Timers only) |
+| **Clear filters** | icon only, with a tooltip | resets every field of the bar it sits in |
 | `Scheduled` · `Recording` · `Completed` | **chip**, pill-shaped | a state, not an action |
 
 A button appears only when it can do something: Play needs a recording (a timer's
@@ -593,7 +594,13 @@ shows up in the Media Library without stopping a recording - Avior-Go writes
 Every text field searches the way Everything does, because that is the syntax the
 operator already knows: the Media Library, the Series name field, the timer list,
 the timer plan and the chat tools `library_search`, `lookup` and
-`planned_recordings`. The timer and decision lists filter in the browser and
+`planned_recordings`.
+
+A filter bar keeps its fields on one line wherever the window is wide enough. The
+fields carry the width their content needs — four digits for a year, a date for
+`Von`/`Bis`, the rest for a title — and the reset is an icon, so the bar does not
+spend a row on a button. Only a bar with more controls than fit wraps, and then
+without cutting a label. The timer and decision lists filter in the browser and
 support the term operators; `path:` and `dm:` need a file, so they only exist
 where a file is searched.
 
