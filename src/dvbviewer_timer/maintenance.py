@@ -489,14 +489,23 @@ class ShortRecording:
     planned_seconds: int
     recorded_seconds: int
     tolerance_minutes: int
+    # The library copy, when there is one. A broken recording is only redundant
+    # when its content exists elsewhere; the last copy stays in the pool.
+    library_path: Path | None = None
+    library_size: int = 0
 
     @property
     def shortfall_seconds(self) -> int:
         return self.planned_seconds - self.recorded_seconds
 
     @property
-    def too_short(self) -> bool:
+    def below_tolerance(self) -> bool:
         return self.shortfall_seconds > self.tolerance_minutes * 60
+
+    @property
+    def too_short(self) -> bool:
+        """Short *and* already held by the library - the only case worth moving."""
+        return self.below_tolerance and self.library_path is not None
 
     @property
     def video_path(self) -> Path | None:
@@ -545,6 +554,7 @@ def scan_short(
     archive: Path,
     rules: Sequence[ShortTolerance] = DEFAULT_TOLERANCE,
     policy: PoolPolicy | None = None,
+    index: LibraryIndex | None = None,
 ) -> ShortScan:
     """Compare what was recorded with what the sidecar planned.
 
@@ -552,6 +562,11 @@ def scan_short(
     minute gap matters for a 45 minute episode and not for a 150 minute film.
     Each entry carries the name Avior-Go would write, so the list reads like the
     library will read once the file is converted.
+
+    A recording that ran short is only offered when the library already holds it.
+    Moving the last copy of a truncated recording would throw away the only
+    content there is, so without a library entry it stays - and without an index
+    nothing is offered at all.
     """
     policy = policy or PoolPolicy()
     if not source.is_dir():
@@ -564,6 +579,16 @@ def scan_short(
 
     recordings: list[ShortRecording] = []
     skipped: list[tuple[str, str]] = []
+    by_avior = (
+        avior_index(index.movies, policy.strip_patterns)
+        if index is not None and policy.strip_patterns
+        else {}
+    )
+    tiers = (
+        quality_tier_index(index.movies, policy.quality_tier_pattern)
+        if index is not None
+        else {}
+    )
 
     for entry in entries:
         if not entry.is_file() or not entry.name.endswith(".ts") or entry.name.endswith(".INFO.log"):
@@ -603,6 +628,15 @@ def scan_short(
             ),
             policy,
         )
+        library_path: Path | None = None
+        library_size = 0
+        if index is not None:
+            candidates = library_candidates(index, identity, by_avior, tiers)
+            if candidates:
+                best = candidates[0]
+                library_path = best.path
+                library_size = _safe_size(best.path)
+
         recordings.append(
             ShortRecording(
                 stem=stem,
@@ -615,6 +649,8 @@ def scan_short(
                 planned_seconds=planned,
                 recorded_seconds=actual,
                 tolerance_minutes=tolerance_for(planned, rules).minutes,
+                library_path=library_path,
+                library_size=library_size,
             )
         )
 
