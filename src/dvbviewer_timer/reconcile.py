@@ -288,7 +288,7 @@ async def reconcile_timers(
         if owner.movie_key in blocked_movie_keys:
             continue
         current = cache.index().find_owner(owner)
-        if current is not None and current.recording:
+        if current is not None and (current.recording or _slot_is_running(current)):
             report.skipped += 1
             continue
         obsolete.append(owner)
@@ -458,7 +458,7 @@ async def _delete_owned_timer(
     if current is None:
         _commit_delete(registry, owner)
         return True
-    if current.recording:
+    if current.recording or _slot_is_running(current):
         return False
     payload = json.dumps({"timer_id": current.timer_id, "timer_guid": current.guid})
     operation = TimerOperation(uuid.uuid4().hex, owner.event_key, owner.movie_key, "delete", payload)
@@ -509,9 +509,9 @@ async def _delete_owned_timers(
             _commit_delete(registry, owner)
             deleted += 1
             continue
-        if current.recording:
+        if current.recording or _slot_is_running(current):
             failed.append(owner)
-            conflicts.append(f"timer is recording: {owner.movie_key}")
+            conflicts.append(f"timer is running: {owner.movie_key}")
             continue
         payload = json.dumps({"timer_id": current.timer_id, "timer_guid": current.guid})
         operation = TimerOperation(
@@ -785,6 +785,23 @@ def _still_present(
 
 def _slot_key_for(timer: TimerRecord) -> str:
     return f"{timer.channel_id}|{timer.event_id or ''}|{timer.pdc or ''}"
+
+
+def _slot_is_running(timer: TimerRecord, now: datetime | None = None) -> bool:
+    """True while the timer's slot covers this moment.
+
+    DVBMS marks a capturing timer with `<Recording>1</Recording>`, but that flag
+    arrives from the media server and was seen to be 0 while a recording was
+    running. The slot is the second witness: between start and stop a delete
+    would cut a recording short, so such a timer waits for the next cycle.
+    """
+    moment = now or datetime.now().astimezone()
+    start, stop = timer.start, timer.stop
+    if (start.tzinfo is None) != (moment.tzinfo is None):
+        # A naive value cannot be compared with an aware one; compare wall time.
+        start, stop = start.replace(tzinfo=None), stop.replace(tzinfo=None)
+        moment = moment.replace(tzinfo=None)
+    return start <= moment < stop
 
 
 def _timer_for_owner(owner: ManagedTimer, timers: Sequence[TimerRecord]) -> TimerRecord | None:

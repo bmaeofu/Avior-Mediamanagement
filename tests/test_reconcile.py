@@ -774,3 +774,48 @@ def test_a_deleted_timer_is_gone_even_when_a_twin_records_the_same_airing(
     assert client.deleted == ["401308"]
     assert (deleted, failed, conflicts) == (1, [], [])
     assert registry.load_pending_operations() == []
+
+
+def test_a_timer_inside_its_slot_is_never_deleted(tmp_path) -> None:
+    """DVBMS reported the timer as not recording; the slot still protects it."""
+    from datetime import datetime, timezone
+
+    now = datetime.now(timezone.utc).astimezone()
+    running = event("event-now", "pdc-now", now - timedelta(minutes=5))
+    live_timer = timer(running, "77")
+    live_timer = replace(live_timer, stop=now + timedelta(minutes=40))
+    lived = event("event-now", "pdc-now", now - timedelta(minutes=5))
+    lived = replace(lived, stop=now + timedelta(minutes=40))
+
+    registry = TimerRegistry(tmp_path / "timer-state.sqlite")
+    operation = TimerOperation("seed", "channel-1|event-now|pdc-now", "allesgelogen:2024", "add", "{}")
+    registry.record_pending(operation)
+    registry.commit_operation("seed", live_timer)
+    client = StatefulDvbms([live_timer])
+
+    result = asyncio.run(reconcile_timers(client, registry, DesiredTimerSet((), ()), options()))
+
+    assert result.deleted == 0
+    assert client.deleted_ids == []
+    assert [current.timer_id for current in client.timers] == ["77"]
+
+
+def test_a_timer_whose_slot_has_ended_is_deleted(tmp_path) -> None:
+    from datetime import datetime, timezone
+
+    now = datetime.now(timezone.utc).astimezone()
+    past = event("event-past", "pdc-past", now - timedelta(hours=3))
+    past = replace(past, stop=now - timedelta(hours=1))
+    old_timer = timer(past, "78")
+    old_timer = replace(old_timer, stop=now - timedelta(hours=1))
+
+    registry = TimerRegistry(tmp_path / "timer-state.sqlite")
+    operation = TimerOperation("seed", "channel-1|event-past|pdc-past", "allesgelogen:2024", "add", "{}")
+    registry.record_pending(operation)
+    registry.commit_operation("seed", old_timer)
+    client = StatefulDvbms([old_timer])
+
+    result = asyncio.run(reconcile_timers(client, registry, DesiredTimerSet((), ()), options()))
+
+    assert result.deleted == 1
+    assert client.deleted_ids == ["78"]
