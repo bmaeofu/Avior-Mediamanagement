@@ -94,7 +94,7 @@ const tabs = [
   { value: "overview", title: "Overview", icon: "mdi-view-dashboard-outline" },
   { value: "configuration", title: "Configuration", icon: "mdi-tune-variant" },
   { value: "library", title: "Media Library", icon: "mdi-filmstrip-box-multiple" },
-  { value: "decisions", title: "EPG decisions", icon: "mdi-format-list-checks" },
+  { value: "decisions", title: "Timer planning", icon: "mdi-format-list-checks" },
   { value: "clean", title: "Clean Recording drive", icon: "mdi-broom" },
   { value: "includes", title: "Includes", icon: "mdi-playlist-star" },
   { value: "timers", title: "Timers", icon: "mdi-timer-outline" },
@@ -3145,7 +3145,7 @@ onBeforeUnmount(() => {
             <v-alert v-if="includeError" type="error" variant="tonal" density="compact" class="run-error">{{ includeError }}</v-alert>
             <v-alert v-if="includeNotice" type="info" variant="tonal" density="compact" class="run-error">{{ includeNotice }}</v-alert>
             <v-card class="content-card table-card">
-              <div v-if="!includes.length" class="empty-state">{{ t("Nothing on the include list. Pick a broadcast in the EPG decisions view.") }}</div>
+              <div v-if="!includes.length" class="empty-state">{{ t("Nothing on the include list. Pick a broadcast in the timer plan view.") }}</div>
               <div v-else class="table-scroll">
                 <table class="data-table">
                   <thead><tr><th>{{ t("Title") }}</th><th>{{ t("Type") }}</th><th>{{ t("Airings") }}</th><th>{{ t("Next") }}</th><th>{{ t("Channel") }}</th><th>{{ t("Plan") }}</th><th>{{ t("Added") }}</th><th></th></tr></thead>

@@ -174,8 +174,8 @@ export const de: Record<string, string> = {
   "No timers in this group.": "Keine Timer in dieser Gruppe.",
   "No timings recorded.": "Keine Zeiten aufgezeichnet.",
   "No upcoming airing in the snapshot.": "Kein kommender Sendetermin im Snapshot.",
-  "Nothing on the include list. Pick a broadcast in the EPG decisions view.":
-    "Nichts auf der Include-Liste. Wähle eine Sendung in der Ansicht EPG-Entscheidungen.",
+  "Nothing on the include list. Pick a broadcast in the timer plan view.":
+    "Nichts auf der Include-Liste. Wähle eine Sendung in der Ansicht Timer-Planung.",
   'Nr. = the number from the file name. "—" means the file carries none; those rows sort last.':
     "Nr. = die Nummer aus dem Dateinamen. „—“ bedeutet, die Datei trägt keine; solche Zeilen sortieren zuletzt.",
   "ONE SERIES, EVERY EPISODE": "EINE SERIE, ALLE FOLGEN",
@@ -394,7 +394,6 @@ export const de: Record<string, string> = {
   "Delete rule “{rule}”?": "Regel „{rule}“ löschen?",
   "Refresh all data": "Alle Daten aktualisieren",
   "Overview": "Übersicht",
-  "EPG decisions": "EPG-Entscheidungen",
   "Includes": "Include-Liste",
   "Timers": "Timer",
   "History": "Historie",
@@ -530,4 +529,5 @@ export const de: Record<string, string> = {
   "RECORDED, NOT IN THE LIBRARY YET": "AUFGENOMMEN, NOCH NICHT IN DER BIBLIOTHEK",
   "These files are still in the recording pool. Avior-Go has not converted them, so the index does not know them — the names shown are the names it will write.": "Diese Dateien liegen noch im Aufnahme-Pool. Avior-Go hat sie noch nicht umgewandelt, der Index kennt sie also nicht — die gezeigten Namen sind die, die er schreiben wird.",
   "Save the configuration first": "Zuerst die Konfiguration speichern",
+  "Timer planning": "Timer-Planung",
 };

@@ -2,7 +2,7 @@
 ///
 /// Everything's field is the model: whitespace separates terms that must all
 /// match, `|` is an alternation, `!` excludes, quotes keep a phrase. The lists
-/// filtered here (timers, EPG decisions) carry no path and no file time, so
+/// filtered here (timers, timer plan) carry no path and no file time, so
 /// `path:` and `dm:` have nothing to match against - they are ignored rather
 /// than silently matching everything.
 export interface SearchTerm {

@@ -256,7 +256,7 @@ job; the service only decides whether an airing is recorded at all.
 Operator decisions outrank the rules and are stored in the state database, so they survive restarts:
 
 - **Excluded series** — set from the Excluded view or from any timer row. The series identity is the title without its episode marker, so every episode is covered. An exclusion blocks a broadcast even when a rule would include it and even when it was selected by hand.
-- **Included broadcasts** — picked in the EPG decisions view, filtered by channel, title and date range. An included broadcast is recorded whatever the rules decide, except when its series is excluded. Picking an episode includes the whole series, because one episode stands for every episode; a broadcast without an episode marker is included under its own film identity and does not cover anything else.
+- **Included broadcasts** — picked in the timer plan view, filtered by channel, title and date range. An included broadcast is recorded whatever the rules decide, except when its series is excluded. Picking an episode includes the whole series, because one episode stands for every episode; a broadcast without an episode marker is included under its own film identity and does not cover anything else.
 
 The identity gate still runs first: an airing whose EPG Info line carries no release year, or whose `.txt` sidecar does not corroborate title, year and runtime, stays `unresolved` and produces no timer.
 
@@ -583,7 +583,7 @@ shows up in the Media Library without stopping a recording - Avior-Go writes
 
 Every text field searches the way Everything does, because that is the syntax the
 operator already knows: the Media Library, the Series name field, the timer list,
-the EPG decisions and the chat tools `library_search`, `lookup` and
+the timer plan and the chat tools `library_search`, `lookup` and
 `planned_recordings`. The timer and decision lists filter in the browser and
 support the term operators; `path:` and `dm:` need a file, so they only exist
 where a file is searched.
@@ -613,7 +613,7 @@ deliberately absent: `ext:`, wildcards `*` and `?`, `regex:`, `content:` and
 | Media Library · Genre / Root / Log status / Added | a separate filter each | — |
 | Series · Series name | the series part of the file name and of the EPG title | terms, `\|`, `!`, quotes |
 | Timers · Title, subtitle or series | title and subtitle of every timer | terms, `\|`, `!`, quotes |
-| EPG decisions · Title or subtitle | title and subtitle of every airing | terms, `\|`, `!`, quotes |
+| Timer plan · Title or subtitle | title and subtitle of every airing | terms, `\|`, `!`, quotes |
 
 The three lists that filter in the browser search the text they show; `path:` and
 `dm:` would have nothing to compare there, which is why they only work in the
@@ -639,7 +639,7 @@ Series:
 | `wilsberg\|tatort` | whichever of the two the name contains |
 | `!wilsberg in aller` | series whose name carries both words but not "wilsberg" |
 
-Timers and EPG decisions:
+Timers and the timer plan:
 
 | Query | Finds |
 |---|---|
