@@ -344,3 +344,11 @@ export function movePoolRecordings(
     body: JSON.stringify({ kind, source, stems }),
   });
 }
+
+export function rescanLibrary(roots?: string[]): Promise<{ roots: string[]; movies: number; seconds: number }> {
+  return request("/api/library/rescan", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ roots: roots ?? null }),
+  });
+}

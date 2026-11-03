@@ -97,6 +97,7 @@ from .maintenance import (
     scan_short,
 )
 from . import procedures as procedures_module
+from .pending import PendingCache, pending_movies
 from .planner import (
     RECURRENCE_DAYS,
     quality_tier_index,
@@ -193,6 +194,10 @@ class ChatRequest(BaseModel):
     # Continue an archived conversation. Absent starts a new one, whose id comes
     # back in the response and is sent along with every later turn.
     chat_id: str | None = None
+
+
+class LibraryRescanRequest(BaseModel):
+    roots: list[str] | None = None
 
 
 class PoolMoveRequest(BaseModel):
@@ -586,6 +591,9 @@ class TimerApplication:
         # unchanged directory is not listed again, which is what the scan spends
         # its time on.
         self.directory_cache: dict[str, dict[str, object]] = self._load_directories()
+        # Pool files are offered in the search but never in `last_library`.
+        self.pending_cache = PendingCache()
+        self._library_scan_lock = asyncio.Lock()
         self.last_library: LibraryIndex | None = self._load_library()
         self.last_scan_errors: tuple[str, ...] = ()
         self.last_scanned_roots: tuple[str, ...] = ()
@@ -1623,6 +1631,56 @@ class TimerApplication:
             owners_by_signature,
         )
 
+    def pending_movies(self) -> tuple:
+        """Pool recordings the library has not scanned yet, named for a search."""
+        folders = self.config.media.pending_paths
+        if not folders:
+            return ()
+        name_excludes, subtitle_excludes = self._filename_exclusions
+        policy = PoolPolicy(
+            strip_patterns=self.duplicate_policy.strip_patterns,
+            name_excludes=tuple(name_excludes),
+            subtitle_excludes=tuple(subtitle_excludes),
+            episode_patterns=tuple(self.config.series.episode_patterns),
+            quality_tier_pattern=self.config.media.quality_tier_pattern,
+            series_prefixes=tuple(self.config.media.series_prefixes),
+            series_banners=tuple(self.config.media.series_banners),
+        )
+        return self.pending_cache.movies(folders, policy)
+
+    async def rescan_library(self, roots: Sequence[str] | None = None) -> dict[str, object]:
+        """Rescan the media roots and replace the index the search reads.
+
+        A full walk costs ~12 s on the share, so one scan at a time; a second
+        request while it runs waits instead of starting another.
+        """
+        async with self._library_scan_lock:
+            wanted = list(roots or self.config.media.search_paths)
+            started = time.perf_counter()
+            index = await asyncio.to_thread(
+                self.library_scanner,
+                [Path(root) for root in wanted],
+                self.library_cache,
+                series_prefixes=self.config.media.series_prefixes,
+                series_banners=self.config.media.series_banners,
+            )
+            self.last_library = index
+            self.last_library_scanned_at = index.scanned_at
+            self.last_library_count = len(index.movies)
+            self.last_scan_errors = index.scan_errors
+            self.last_scanned_roots = index.scanned_roots
+            self.last_root_counts = index.root_counts
+            self.last_root_bytes = index.root_bytes
+            await self._save_library(index)
+            self.pending_cache.invalidate()
+            return {
+                "roots": wanted,
+                "movies": len(index.movies),
+                "errors": list(index.scan_errors),
+                "seconds": round(time.perf_counter() - started, 1),
+                "scanned_at": index.scanned_at.isoformat() if index.scanned_at else None,
+            }
+
     def pool_recording(self, path: str) -> Path | None:
         """A recording inside one of the configured pool folders.
 
@@ -2409,7 +2467,40 @@ def create_app(
         )
         # The page is what the operator reads, so its resolution comes from the
         # log beside each file - the index itself is name-only.
-        return service.with_quality(service.with_play_links(result))
+        result = service.with_quality(service.with_play_links(result))
+        if not result.get("recordings") and not result.get("total"):
+            # 400 files over the share: the pool list is built in a thread, the
+            # request waits once per cache window.
+            pending_movies = await asyncio.to_thread(service.pending_movies)
+            # Nothing in the library. A recording that is still in the pool is
+            # not a library copy, so it is only shown here - never planned with.
+            pending = procedures_module.library_search(
+                pending_movies,
+                query=q,
+                kind=kind,
+                limit=limit,
+                offset=offset,
+                root=root,
+                log_status=log_status,
+                sort=sort,
+                roots=service.config.media.pending_paths,
+                days=days,
+            )
+            if pending.get("recordings"):
+                pending_movies_rows = service.with_play_links(
+                    {"recordings": pending["recordings"]}
+                )["recordings"]
+                for row in pending_movies_rows:
+                    if isinstance(row, dict):
+                        row["pending"] = True
+                result["pending"] = pending_movies_rows
+        return result
+
+    @app.post("/api/library/rescan")
+    async def post_library_rescan(payload: LibraryRescanRequest | None = None):
+        """Rescan the media roots and answer from the fresh index."""
+        roots = payload.roots if payload is not None else None
+        return await service.rescan_library(roots)
 
     @app.get("/api/library/sidecars")
     async def get_library_sidecars(path: str):

@@ -55,6 +55,10 @@ class MovieFile:
     # directory stat it already performs, so "what arrived this week" costs no
     # extra round trip over the share.
     modified: float | None = None
+    # The name a search should match instead of the file stem. Only a recording
+    # still in the pool needs it: its file carries DVBViewer's scheme, while the
+    # library name Avior-Go will write is built from the sidecar.
+    search_name: str | None = None
 
 
 @dataclass(frozen=True)

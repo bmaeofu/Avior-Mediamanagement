@@ -33,6 +33,7 @@ import {
   getLibrarySidecar,
   getLibrarySidecars,
   getLibrarySuggestions,
+  rescanLibrary,
   getPoolReports,
   movePoolRecordings,
   getTimers,
@@ -1104,6 +1105,12 @@ const libraryOffset = ref(0);
 const libraryResult = ref<LibraryResponse | null>(null);
 const libraryLoading = ref(false);
 const libraryError = ref("");
+// A rescan walks the media roots; the button shows how long it took, and an
+// empty search triggers one automatically - once per query, not per keystroke.
+const libraryRescanning = ref(false);
+const libraryRescanNote = ref("");
+const libraryAutoScanned = ref("");
+const TRANSCODED_ROOTS = ["/media/transcoded/SD", "/media/transcoded/HD720", "/media/transcoded/HD1080"];
 
 async function loadLibrary(resetOffset = false): Promise<void> {
   if (resetOffset) libraryOffset.value = 0;
@@ -1122,10 +1129,34 @@ async function loadLibrary(resetOffset = false): Promise<void> {
       limit: libraryLimit.value,
       offset: libraryOffset.value,
     });
+    await rescanWhenEmpty();
   } catch (error) {
     libraryError.value = error instanceof Error ? error.message : String(error);
   } finally {
     libraryLoading.value = false;
+  }
+}
+
+// A recording that arrived in the last hours is in the library index only after
+// the next scan, so an empty result rescans the folders Avior-Go writes into and
+// asks again - once per query, so a typo costs one walk and not one per letter.
+async function rescanWhenEmpty(): Promise<void> {
+  const result = libraryResult.value;
+  if (!result || result.total > 0 || (result.pending ?? []).length) return;
+  const key = `${libraryQuery.value}|${libraryGenre.value}|${libraryRoot.value}|${libraryStatus.value}`;
+  if (libraryAutoScanned.value === key) return;
+  libraryAutoScanned.value = key;
+  if (await rescanLibraryRoots(TRANSCODED_ROOTS, true)) {
+    libraryResult.value = await getLibrary({
+      q: libraryQuery.value.trim(),
+      kind: libraryGenre.value,
+      root: libraryRoot.value,
+      logStatus: libraryStatus.value,
+      sort: librarySortField.value === "title" && librarySortDescending.value ? "name-desc" : "name",
+      days: libraryDays.value,
+      limit: libraryLimit.value,
+      offset: libraryOffset.value,
+    });
   }
 }
 
@@ -2027,6 +2058,35 @@ function formatDuration(seconds: number | null | undefined): string {
   return `${String(hours).padStart(2, "0")}:${String(minutes).padStart(2, "0")}:${String(rest).padStart(2, "0")}`;
 }
 
+async function rescanLibraryRoots(roots: string[], automatic: boolean): Promise<boolean> {
+  if (libraryRescanning.value) return false;
+  libraryRescanning.value = true;
+  libraryRescanNote.value = "";
+  try {
+    const result = await rescanLibrary(roots);
+    libraryRescanNote.value = automatic
+      ? t("Nothing found — rescanned the transcoded folders: {count} recordings in {seconds} s.", {
+          count: result.movies,
+          seconds: result.seconds,
+        })
+      : t("Rescanned {count} roots: {movies} recordings in {seconds} s.", {
+          count: result.roots.length,
+          movies: result.movies,
+          seconds: result.seconds,
+        });
+    return true;
+  } catch (error) {
+    libraryError.value = error instanceof Error ? error.message : String(error);
+    return false;
+  } finally {
+    libraryRescanning.value = false;
+  }
+}
+
+async function rescanLibraryManually(): Promise<void> {
+  if (await rescanLibraryRoots([], false)) await loadLibrary(false);
+}
+
 function formatBytes(bytes: number): string {
   if (bytes >= 1e12) return `${(bytes / 1e12).toFixed(2)} TB`;
   if (bytes >= 1e9) return `${(bytes / 1e9).toFixed(1)} GB`;
@@ -2520,11 +2580,23 @@ onBeforeUnmount(() => {
                 <p class="muted">
                   {{ t("Every recording the last scan found under the configured roots. The index reads names only; the resolution of the visible page comes from the recording log beside each file.") }}</p>
               </div>
-              <v-chip variant="tonal">
-                {{ t("{count} recordings", { count: libraryResult?.total ?? 0 }) }}<template v-if="libraryResult?.scanned_at">
-                  · {{ t("scanned {when}", { when: formatDate(libraryResult.scanned_at) }) }}</template>
-              </v-chip>
+              <div class="library-head-actions">
+                <v-chip variant="tonal">
+                  {{ t("{count} recordings", { count: libraryResult?.total ?? 0 }) }}<template v-if="libraryResult?.scanned_at">
+                    · {{ t("scanned {when}", { when: formatDate(libraryResult.scanned_at) }) }}</template>
+                </v-chip>
+                <v-btn
+                  variant="outlined"
+                  color="primary"
+                  prepend-icon="mdi-folder-refresh-outline"
+                  :loading="libraryRescanning"
+                  @click="rescanLibraryManually"
+                >
+                  {{ t("Rescan library") }}</v-btn>
+              </div>
             </section>
+
+            <div v-if="libraryRescanNote" class="muted small-note">{{ libraryRescanNote }}</div>
 
             <v-card class="content-card decision-filters">
               <div class="filter-grid">
@@ -2639,8 +2711,47 @@ onBeforeUnmount(() => {
               <div v-if="libraryLoading && !libraryResult" class="empty-state">{{ t("Loading the index…") }}</div>
               <div v-else-if="libraryError" class="empty-state">
                 {{ t("The list could not be loaded — see the message above.") }}</div>
-              <div v-else-if="!(libraryResult?.recordings ?? []).length" class="empty-state">
+              <div v-else-if="!(libraryResult?.recordings ?? []).length && !(libraryResult?.pending ?? []).length" class="empty-state">
                 {{ t("No recording matches these filters.") }}</div>
+              <div v-else-if="!(libraryResult?.recordings ?? []).length" class="pool-hits">
+                <p class="eyebrow">{{ t("RECORDED, NOT IN THE LIBRARY YET") }}</p>
+                <p class="muted small-note">
+                  {{ t("These files are still in the recording pool. Avior-Go has not converted them, so the index does not know them — the names shown are the names it will write.") }}
+                </p>
+                <div class="table-scroll">
+                  <table class="data-table">
+                    <thead>
+                      <tr><th>{{ t("Title") }}</th><th>{{ t("Recorded") }}</th><th></th></tr>
+                    </thead>
+                    <tbody>
+                      <tr v-for="row in libraryResult?.pending ?? []" :key="row.path">
+                        <td>
+                          <strong>{{ row.name }}</strong>
+                          <span class="table-subtitle">{{ row.path }}</span>
+                        </td>
+                        <td>{{ row.recorded_at ? formatDate(row.recorded_at) : "—" }}</td>
+                        <td>
+                          <v-btn
+                            v-if="playUrl(row)"
+                            size="x-small"
+                            variant="tonal"
+                            color="primary"
+                            prepend-icon="mdi-play"
+                            @click="play(row)"
+                          >{{ t("Play") }}</v-btn>
+                          <v-btn
+                            size="x-small"
+                            variant="outlined"
+                            color="primary"
+                            prepend-icon="mdi-file-document-multiple-outline"
+                            @click="openSidecars(row.path)"
+                          >{{ t("RECINFO") }}</v-btn>
+                        </td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+              </div>
               <div v-else class="table-scroll">
                 <table class="data-table">
                   <thead>
@@ -4125,6 +4236,8 @@ h3 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -.015em; }
 .small-note { font-size: 12px; margin-top: 10px; }
 .message-alert, .config-alert { margin: 0 0 14px; }
 .alert-title { font-weight: 750; margin-bottom: 4px; }
+.library-head-actions { display: flex; align-items: center; gap: 10px; }
+.pool-hits { padding: 4px 0 12px; }
 .pool-paths { display: flex; flex-wrap: wrap; gap: 8px; margin: 4px 0 12px; }
 .pool-summary { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 12px; }
 .pool-actions { display: flex; justify-content: flex-end; margin-top: 12px; }

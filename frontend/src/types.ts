@@ -281,6 +281,8 @@ export interface SeriesResponse {
 
 export interface LibraryRow {
   name: string;
+  /** True when the file is still in the pool, not in the library. */
+  pending?: boolean;
   genre: string;
   path: string;
   width: number | null;
@@ -309,6 +311,8 @@ export interface LibraryResponse {
   limit: number;
   offset: number;
   genres_known: number;
+  // Pool files offered only when the library has no hit.
+  pending?: LibraryRow[];
   recordings: LibraryRow[];
   roots: string[];
   log_statuses: string[];

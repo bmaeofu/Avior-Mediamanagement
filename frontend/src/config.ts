@@ -42,6 +42,7 @@ export interface AppConfig {
     // Carried through untouched: the form does not edit them, but a save must
     // not drop them.
     series_prefixes?: string[];
+    pending_paths?: string[];
     series_banners?: string[];
     log_quality?: { resolution_pattern: string; audio_start_window_seconds: number };
   };

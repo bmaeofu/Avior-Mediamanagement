@@ -61,6 +61,19 @@ media:
     - "/media/transcoded/SD"
     - "/media/transcoded/HD720"
     - "/media/transcoded/HD1080"
+  # New recordings still in the pool: searched in the Media Library while the
+  # library has no hit, never used for planning.
+  pending_paths:
+  - /recording_pool/debug
+  - /recording_pool/GNTM
+  - /recording_pool/InsufficientLengthData
+  - /recording_pool/Manual
+  - /recording_pool/NewFileTooShort
+  - /recording_pool/OldFileBetter
+  - /recording_pool/re_encode
+  - /recording_pool/rec_too_short
+  - /recording_pool/recording
+  - /recording_pool/TooManyErrors
   # Optional: the genre tables of move_transcoded, mounted read-only (see
   # compose.yaml). Its series overrides, EPG genre words and filename keywords
   # decide a genre when the recording's directory and the built-in series names

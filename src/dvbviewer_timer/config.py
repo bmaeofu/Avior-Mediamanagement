@@ -98,6 +98,11 @@ class MediaConfig(StrictModel):
     # it here; an unknown genre is ignored.
     genre_keywords: dict[str, tuple[str, ...]] = {}
     log_quality: LogQualityConfig = LogQualityConfig()
+    # Folders DVBViewer writes new recordings into. Their .ts files are offered
+    # in the Media Library search while the library has no hit - named as
+    # Avior-Go will name them - but never enter the index the planner decides on.
+    pending_paths: tuple[str, ...] = ()
+
     # Series banners that broadcasters prepend and the EPG omits, e.g.
     # "Heiter bis toedlich - Morden im Norden (3)". The planner also tries the
     # name with the matching banner removed, so the recording is not booked
@@ -136,6 +141,11 @@ class MediaConfig(StrictModel):
         except re.error as exc:
             raise ValueError(f"invalid quality_tier_pattern {pattern!r}: {exc}") from exc
         return pattern
+
+    @field_validator("pending_paths")
+    @classmethod
+    def clean_pending_paths(cls, values: tuple[str, ...]) -> tuple[str, ...]:
+        return tuple(value.strip().rstrip("/") for value in values if value.strip())
 
     @field_validator("series_prefixes")
     @classmethod

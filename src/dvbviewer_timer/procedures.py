@@ -1315,7 +1315,7 @@ def library_search(
         if (cutoff is None or (movie.modified or 0) >= cutoff)
         and match_query(
             effective_query,
-            name=movie.path.stem,
+            name=movie.search_name or movie.path.stem,
             path=movie.path.as_posix(),
             modified=movie.modified,
         )
@@ -1362,9 +1362,12 @@ def library_search(
     )
     rows = [
         {
-            "name": movie.path.stem,
+            # A pool file carries DVBViewer's scheme; `search_name` holds the name
+            # the library will give it, which is what the operator searched for.
+            "name": movie.search_name or movie.path.stem,
             "genre": movie_genre(movie, heads),
-            "path": str(movie.path),
+            # Forward slashes keep the path comparable with a configured path_map.
+            "path": movie.path.as_posix(),
             "width": movie.width,
             "height": movie.height,
             "audio_channels": list(movie.audio_channels),

@@ -142,13 +142,17 @@ def parse_pool_name(name: str) -> tuple[str, str, datetime] | None:
 
 def siblings_of(source: Path, stem: str) -> tuple[Path, ...]:
     """Every file that belongs to one recording: the .ts and its sidecars."""
-    return tuple(
-        sorted(
-            entry
-            for entry in source.iterdir()
-            if entry.is_file() and (entry.name == f"{stem}.ts" or entry.name.startswith(f"{stem}."))
-        )
-    )
+    found: list[Path] = []
+    for entry in source.iterdir():
+        if entry.name != f"{stem}.ts" and not entry.name.startswith(f"{stem}."):
+            continue
+        try:
+            if entry.is_file():
+                found.append(entry)
+        except OSError:
+            # A file the media server still holds open is not a reader's problem.
+            continue
+    return tuple(sorted(found))
 
 
 def read_pool_recording(source: Path, stem: str) -> PoolRecording | None:
