@@ -3211,9 +3211,17 @@ onBeforeUnmount(() => {
                 <p class="muted">
                   {{ t("What the library holds, what a timer records, what airs next — grouped by the same series key the planner uses, so a file called \"Serie - Folge\" and an airing called \"Serie (716)\" land in the same list.") }}</p>
               </div>
-              <v-chip v-if="seriesResult && !seriesResult.reason" variant="tonal">
+              <div class="library-head-actions">
+                <!-- The switch has to be reachable from both views: the series
+                     view has no other way back to the full index. -->
+                <v-btn-toggle v-model="librarySection" mandatory divided density="compact" variant="outlined" class="section-switch">
+                  <v-btn value="all" size="small">{{ t("All") }}</v-btn>
+                  <v-btn value="series" size="small">{{ t("Series") }}</v-btn>
+                </v-btn-toggle>
+                <v-chip v-if="seriesResult && !seriesResult.reason" variant="tonal">
                 {{ t("{library} in library · {planned} planned · {airing} airings ahead", { library: seriesResult.library_count || 0, planned: seriesResult.planned_count || 0, airing: seriesResult.airing_count || 0 }) }}
-              </v-chip>
+                </v-chip>
+              </div>
             </section>
 
             <v-card class="content-card decision-filters">
