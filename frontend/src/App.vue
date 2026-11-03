@@ -2880,7 +2880,7 @@ onBeforeUnmount(() => {
 
               <div class="pool-paths">
                 <v-chip size="small" variant="tonal">{{ t("Pool: {path}", { path: task.source || t("not configured") }) }}</v-chip>
-                <v-chip size="small" variant="tonal">{{ t("Archive: {path}", { path: task.archive || t("next to the pool") }) }}</v-chip>
+                <v-chip size="small" variant="tonal">{{ t("Recycle bin: {path}", { path: task.archive || t("not configured") }) }}</v-chip>
               </div>
 
               <v-alert v-if="task.reason" type="info" variant="tonal" density="compact" class="run-error">
@@ -3008,7 +3008,7 @@ onBeforeUnmount(() => {
                     :disabled="!poolSelectionFor(task).length || poolMoving"
                     @click="poolMoveTask = task"
                   >
-                    {{ t("Move {count} to the archive", { count: poolSelectionFor(task).length }) }}
+                    {{ t("Move {count} to the recycle bin", { count: poolSelectionFor(task).length }) }}
                   </v-btn>
                 </div>
 
@@ -3020,9 +3020,9 @@ onBeforeUnmount(() => {
 
             <v-dialog :model-value="poolMoveTask !== null" max-width="620" persistent @update:model-value="(value) => { if (!value) poolMoveTask = null; }">
               <v-card class="confirm-card">
-                <v-card-title>{{ t("Move {count} recording(s) into the archive?", { count: poolMoveTask ? poolSelectionFor(poolMoveTask).length : 0 }) }}</v-card-title>
+                <v-card-title>{{ t("Move {count} recording(s) into the recycle bin?", { count: poolMoveTask ? poolSelectionFor(poolMoveTask).length : 0 }) }}</v-card-title>
                 <v-card-text>
-                  <p>{{ t("The files leave the pool and land in the archive folder with their logs and text files. Nothing is deleted; a move can be undone by hand.") }}</p>
+                  <p>{{ t("The files leave the pool and land in the recycle bin with their logs and text files. Nothing is deleted; a move can be undone by hand.") }}</p>
                   <p class="muted small-note">{{ poolMoveTask?.source }}</p>
                   <p class="muted small-note">{{ poolMoveTask?.archive }}</p>
                   <p class="muted small-note">{{ t("{size} will be free.", { size: formatBytes(poolMoveTask ? poolSelectedSize(poolMoveTask) : 0) }) }}</p>
@@ -3031,7 +3031,7 @@ onBeforeUnmount(() => {
                   <v-btn variant="text" @click="poolMoveTask = null">{{ t("Cancel") }}</v-btn>
                   <v-spacer />
                   <v-btn color="primary" :loading="poolMoving" @click="poolMoveTask && applyPoolMove(poolMoveTask)">
-                    {{ t("Move to the archive") }}
+                    {{ t("Move to the recycle bin") }}
                   </v-btn>
                 </v-card-actions>
               </v-card>
