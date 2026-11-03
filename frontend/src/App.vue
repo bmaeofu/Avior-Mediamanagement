@@ -2363,8 +2363,7 @@ onBeforeUnmount(() => {
           <div class="brand-lockup">
             <div class="brand-mark"><v-icon icon="mdi-television-play" size="24" /></div>
             <div>
-              <div class="eyebrow">{{ t("DVBViewer Media Server") }}</div>
-              <h1>{{ t("Timer Control") }}</h1>
+              <h1>{{ t("Timer Control") }} <span class="eyebrow">{{ t("DVBViewer Media Server") }}</span></h1>
             </div>
           </div>
           <div class="topbar-actions">
@@ -2432,8 +2431,7 @@ onBeforeUnmount(() => {
           <v-window-item value="overview">
             <section class="section-heading">
               <div>
-                <p class="eyebrow">{{ t("AUTOMATIC SELECTION") }}</p>
-                <h2>{{ t("System overview") }}</h2>
+                <h2>{{ t("System overview") }} <span class="eyebrow">{{ t("AUTOMATIC SELECTION") }}</span></h2>
                 <p class="muted">{{ t("Monitoring and policy status. Matching events proceed automatically; no per-event approval is required.") }}</p>
               </div>
               <div class="heading-actions">
@@ -2451,8 +2449,7 @@ onBeforeUnmount(() => {
             <v-card class="content-card global-search">
               <div class="card-heading">
                 <div>
-                  <p class="eyebrow">{{ t("SEARCH EVERYWHERE") }}</p>
-                  <h3>{{ t("Library, recording drive and timers") }}</h3>
+                  <h3>{{ t("Library, recording drive and timers") }} <span class="eyebrow">{{ t("SEARCH EVERYWHERE") }}</span></h3>
                 </div>
               </div>
               <v-text-field
@@ -2555,6 +2552,7 @@ onBeforeUnmount(() => {
                           <td>
                             <strong>{{ timer.file_name || timer.title }}</strong>
                             <span class="table-subtitle">{{ timer.channel_name }} · {{ formatDate(timer.start) }}</span>
+                            <span v-if="timer.existing" class="table-subtitle timer-path">{{ timer.existing }}</span>
                           </td>
                           <td>
                             <v-chip size="small" variant="tonal">{{ t(timer.recording ? "Recording" : timer.open ? "Scheduled" : "Completed") }}</v-chip>
@@ -2613,7 +2611,7 @@ onBeforeUnmount(() => {
             <div class="overview-grid">
               <v-card class="content-card">
                 <div class="card-heading">
-                  <div><p class="eyebrow">{{ t("LIBRARY") }}</p><h3>{{ t("Configured movie roots") }}</h3></div>
+                  <div><h3>{{ t("Configured movie roots") }} <span class="eyebrow">{{ t("LIBRARY") }}</span></h3></div>
                   <v-chip size="small" :color="status?.scan_errors.length ? 'warning' : 'success'" variant="tonal">
                     {{ status?.scan_errors.length ? t("Needs attention") : status?.library_scanned_at ? t("{count} recordings", { count: (status?.library_movies ?? 0).toLocaleString(dateLocale) }) : t("Waiting for scan") }}
                   </v-chip>
@@ -2639,7 +2637,7 @@ onBeforeUnmount(() => {
 
               <v-card class="content-card">
                 <div class="card-heading">
-                  <div><p class="eyebrow">{{ t("LATEST RUN") }}</p><h3>{{ t("Reconciliation result") }}</h3></div>
+                  <div><h3>{{ t("Reconciliation result") }} <span class="eyebrow">{{ t("LATEST RUN") }}</span></h3></div>
                   <v-chip size="small" :color="statusColor" variant="tonal">{{ status?.status ?? "not-run" }}</v-chip>
                 </div>
                 <div v-if="status?.status === 'running'" class="phase-live">
@@ -2666,8 +2664,7 @@ onBeforeUnmount(() => {
           <v-window-item value="configuration">
             <section class="section-heading">
               <div>
-                <p class="eyebrow">{{ t("AUTOMATION POLICY") }}</p>
-                <h2>{{ t("Configuration") }}</h2>
+                <h2>{{ t("Configuration") }} <span class="eyebrow">{{ t("AUTOMATION POLICY") }}</span></h2>
                 <p class="muted">{{ t("Edit the channel whitelist, film rules, library roots, quality policy, and timer defaults.") }}</p>
               </div>
               <div class="heading-actions">
@@ -2741,7 +2738,7 @@ onBeforeUnmount(() => {
             <div v-if="config" class="config-layout" :class="{ 'config-readonly': !configEditing }">
               <div class="config-sections">
                 <v-card class="content-card">
-                  <div class="card-heading"><div><p class="eyebrow">{{ t("CONNECTION") }}</p><h3>{{ t("Media Server") }}</h3></div><v-icon icon="mdi-server-outline" /></div>
+                  <div class="card-heading"><div><h3>{{ t("Media Server") }} <span class="eyebrow">{{ t("CONNECTION") }}</span></h3></div><v-icon icon="mdi-server-outline" /></div>
                   <v-text-field v-model="config.server.base_url" :label="t('Base URL')" :placeholder="t('http://dvbms:8089')" />
                   <v-text-field v-model="config.avior_go.mongo_url" :label="t('Avior MongoDB URL')" :placeholder="t('mongodb://192.168.178.75:27017')" />
                   <v-text-field v-model="config.avior_go.database" :label="t('Database')" />
@@ -2753,7 +2750,7 @@ onBeforeUnmount(() => {
                 </v-card>
 
                 <v-card class="content-card">
-                  <div class="card-heading"><div><p class="eyebrow">{{ t("CHANNEL WHITELIST") }}</p><h3>{{ t("Allowed HD channels") }}</h3></div><v-chip size="small" variant="tonal">{{ config.channels.length }} selected</v-chip></div>
+                  <div class="card-heading"><div><h3>{{ t("Allowed HD channels") }} <span class="eyebrow">{{ t("CHANNEL WHITELIST") }}</span></h3></div><v-chip size="small" variant="tonal">{{ config.channels.length }} selected</v-chip></div>
                   <p class="muted small-note">{{ t("Only checked channels are scanned. New DVBMS channels are never added implicitly.") }}</p>
                   <div v-if="uniqueChannels.length" class="channel-grid">
                     <v-checkbox
@@ -2772,7 +2769,7 @@ onBeforeUnmount(() => {
                 </v-card>
 
                 <v-card class="content-card">
-                  <div class="card-heading"><div><p class="eyebrow">{{ t("MOVIE LIBRARY") }}</p><h3>{{ t("Recursive search paths") }}</h3></div><v-icon icon="mdi-folder-search-outline" /></div>
+                  <div class="card-heading"><div><h3>{{ t("Recursive search paths") }} <span class="eyebrow">{{ t("MOVIE LIBRARY") }}</span></h3></div><v-icon icon="mdi-folder-search-outline" /></div>
                   <div v-for="(path, index) in config.media.search_paths" :key="index" :data-path-index="index" class="path-row">
                     <v-text-field v-model="config.media.search_paths[index]" :label="t('Container path')" hide-details />
                     <v-btn icon="mdi-delete-outline" variant="text" color="error" aria-label="Remove search path" @click="removeSearchPath(index)" />
@@ -2786,7 +2783,7 @@ onBeforeUnmount(() => {
 
                 <v-card class="content-card">
                   <div class="card-heading">
-                    <div><p class="eyebrow">{{ t("FILM CLASSIFICATION") }}</p><h3>{{ t("Film rules") }}</h3></div>
+                    <div><h3>{{ t("Film rules") }} <span class="eyebrow">{{ t("FILM CLASSIFICATION") }}</span></h3></div>
                     <div class="rule-actions">
                       <v-btn variant="text" size="small" :loading="previewing" @click="refreshRuleMatches">{{ t("Count matches") }}</v-btn>
                       <v-btn variant="tonal" size="small" prepend-icon="mdi-plus" @click="addRule">{{ t("Add rule") }}</v-btn>
@@ -2879,7 +2876,7 @@ onBeforeUnmount(() => {
                 </v-card>
 
                 <v-card class="content-card">
-                  <div class="card-heading"><div><p class="eyebrow">{{ t("QUALITY POLICY") }}</p><h3>{{ t("Duplicate and quality thresholds") }}</h3></div><v-icon icon="mdi-shield-check-outline" /></div>
+                  <div class="card-heading"><div><h3>{{ t("Duplicate and quality thresholds") }} <span class="eyebrow">{{ t("QUALITY POLICY") }}</span></h3></div><v-icon icon="mdi-shield-check-outline" /></div>
                   <div class="field-grid">
                     <v-text-field v-model.number="config.quality.duration_tolerance_percent" type="number" min="0" max="100" :label="t('Runtime identity / completeness tolerance (%)')" />
                   </div>
@@ -2887,7 +2884,7 @@ onBeforeUnmount(() => {
                 </v-card>
 
                 <v-card class="content-card">
-                  <div class="card-heading"><div><p class="eyebrow">{{ t("TIMER POLICY") }}</p><h3>{{ t("Scheduling defaults") }}</h3></div><v-icon icon="mdi-timer-cog-outline" /></div>
+                  <div class="card-heading"><div><h3>{{ t("Scheduling defaults") }} <span class="eyebrow">{{ t("TIMER POLICY") }}</span></h3></div><v-icon icon="mdi-timer-cog-outline" /></div>
                   <div class="field-grid">
                     <v-text-field v-model.number="config.timer.max_open_timers_per_movie" type="number" min="1" :label="t('Maximum open timers per movie')" />
                     <v-text-field v-model.number="config.timer.pre_minutes" type="number" min="0" :label="t('Padding before (minutes)')" />
@@ -2902,7 +2899,7 @@ onBeforeUnmount(() => {
                 </v-card>
 
                 <v-card class="content-card">
-                  <div class="card-heading"><div><p class="eyebrow">{{ t("OPTIONAL CLASSIFIER") }}</p><h3>{{ t("LLM settings") }}</h3></div><v-switch v-model="config.llm.enabled" :label="t('Enabled')" color="primary" hide-details inset /></div>
+                  <div class="card-heading"><div><h3>{{ t("LLM settings") }} <span class="eyebrow">{{ t("OPTIONAL CLASSIFIER") }}</span></h3></div><v-switch v-model="config.llm.enabled" :label="t('Enabled')" color="primary" hide-details inset /></div>
                   <div class="field-grid">
                     <v-text-field v-model="config.llm.base_url" :label="t('OpenAI-compatible base URL')" :disabled="!config.llm.enabled" />
                     <v-text-field v-model="config.llm.model" :label="t('Model')" :disabled="!config.llm.enabled" />
@@ -2913,7 +2910,7 @@ onBeforeUnmount(() => {
               </div>
 
               <v-card class="yaml-card">
-                <div class="card-heading"><div><p class="eyebrow">{{ t("ADVANCED") }}</p><h3>{{ t("Validated YAML") }}</h3></div><v-btn size="small" variant="tonal" @click="applyYamlToForm">{{ t("Apply to form") }}</v-btn></div>
+                <div class="card-heading"><div><h3>{{ t("Validated YAML") }} <span class="eyebrow">{{ t("ADVANCED") }}</span></h3></div><v-btn size="small" variant="tonal" @click="applyYamlToForm">{{ t("Apply to form") }}</v-btn></div>
                 <p class="muted small-note">{{ t("Changes in the form update this document. To edit YAML directly, apply it to the form before saving.") }}</p>
                 <v-textarea v-model="configYaml" class="yaml-editor" auto-grow rows="32" spellcheck="false" aria-label="Configuration YAML" />
                 <v-btn block color="primary" prepend-icon="mdi-content-save-check-outline" :loading="saving" @click="saveConfirmation = true">{{ t("Save and apply configuration") }}</v-btn>
@@ -2923,20 +2920,19 @@ onBeforeUnmount(() => {
           </v-window-item>
 
           <v-window-item value="library">
-            <v-tabs v-model="librarySection" class="section-tabs" color="primary" density="comfortable" align-tabs="start">
-              <v-tab value="all">{{ t("All") }}</v-tab>
-              <v-tab value="series">{{ t("Series") }}</v-tab>
-            </v-tabs>
             <v-window v-model="librarySection" class="content-window">
               <v-window-item value="all">
             <section class="section-heading">
               <div>
-                <p class="eyebrow">{{ t("THE RECORDING INDEX") }}</p>
-                <h2>{{ t("Media Library") }}</h2>
+                <h2>{{ t("Media Library") }} <span class="eyebrow">{{ t("THE RECORDING INDEX") }}</span></h2>
                 <p class="muted">
                   {{ t("Every recording the last scan found under the configured roots. The index reads names only; the resolution of the visible page comes from the recording log beside each file.") }}</p>
               </div>
               <div class="library-head-actions">
+                <v-btn-toggle v-model="librarySection" mandatory divided density="compact" variant="outlined" class="section-switch">
+                  <v-btn value="all" size="small">{{ t("All") }}</v-btn>
+                  <v-btn value="series" size="small">{{ t("Series") }}</v-btn>
+                </v-btn-toggle>
                 <v-chip variant="tonal">
                   {{ t("{count} recordings", { count: libraryResult?.total ?? 0 }) }}<template v-if="libraryResult?.scanned_at">
                     · {{ t("scanned {when}", { when: formatDate(libraryResult.scanned_at) }) }}</template>
@@ -3079,10 +3075,8 @@ onBeforeUnmount(() => {
 
             <v-card class="content-card table-card">
               <div class="card-heading">
-                <div>
-                  <p class="eyebrow">{{ t("RECORDINGS") }}</p>
-                  <h3>{{ t("Page {page} of {pages}", { page: libraryPageNumber, pages: libraryPageCount }) }}</h3>
-                </div>
+                <p class="eyebrow">{{ t("RECORDINGS") }}</p>
+                <span class="panel-meta">{{ t("Page {page} of {pages}", { page: libraryPageNumber, pages: libraryPageCount }) }}</span>
               </div>
               <div v-if="libraryLoading && !libraryResult" class="empty-state">{{ t("Loading the index…") }}</div>
               <div v-else-if="libraryError" class="empty-state">
@@ -3213,8 +3207,7 @@ onBeforeUnmount(() => {
               <v-window-item value="series">
             <section class="section-heading">
               <div>
-                <p class="eyebrow">{{ t("ONE SERIES, EVERY EPISODE") }}</p>
-                <h2>{{ t("Series episodes") }}</h2>
+                <h2>{{ t("Series episodes") }} <span class="eyebrow">{{ t("ONE SERIES, EVERY EPISODE") }}</span></h2>
                 <p class="muted">
                   {{ t("What the library holds, what a timer records, what airs next — grouped by the same series key the planner uses, so a file called \"Serie - Folge\" and an airing called \"Serie (716)\" land in the same list.") }}</p>
               </div>
@@ -3302,8 +3295,7 @@ onBeforeUnmount(() => {
               <v-card class="content-card table-card">
                 <div class="card-heading">
                   <div>
-                    <p class="eyebrow">{{ t("IN THE LIBRARY") }}</p>
-                    <h3>{{ t("{series} — {count} episodes", { series: seriesResult.series, count: seriesResult.library_count || 0 }) }}</h3>
+                    <h3>{{ t("{series} — {count} episodes", { series: seriesResult.series, count: seriesResult.library_count || 0 }) }} <span class="eyebrow">{{ t("IN THE LIBRARY") }}</span></h3>
                     <p class="muted small-note">
                       {{ t("Nr. = the number from the file name. \"—\" means the file carries none; those rows sort last.") }}</p>
                   </div>
@@ -3381,8 +3373,7 @@ onBeforeUnmount(() => {
               <v-card class="content-card table-card">
                 <div class="card-heading">
                   <div>
-                    <p class="eyebrow">{{ t("RECORDED BY A TIMER") }}</p>
-                    <h3>{{ t("Planned or running — {count}", { count: seriesResult.planned_count || 0 }) }}</h3>
+                    <h3>{{ t("Planned or running — {count}", { count: seriesResult.planned_count || 0 }) }} <span class="eyebrow">{{ t("RECORDED BY A TIMER") }}</span></h3>
                   </div>
                   <v-select
                     v-model="seriesPlannedSort"
@@ -3417,8 +3408,7 @@ onBeforeUnmount(() => {
               <v-card class="content-card table-card">
                 <div class="card-heading">
                   <div>
-                    <p class="eyebrow">{{ t("IN THE GUIDE") }}</p>
-                    <h3>{{ t("Airing ahead — {count}", { count: seriesResult.airing_count || 0 }) }}</h3>
+                    <h3>{{ t("Airing ahead — {count}", { count: seriesResult.airing_count || 0 }) }} <span class="eyebrow">{{ t("IN THE GUIDE") }}</span></h3>
                   </div>
                   <v-select
                     v-model="seriesAirSort"
@@ -3465,8 +3455,7 @@ onBeforeUnmount(() => {
           <v-window-item value="clean">
             <section class="section-heading">
               <div>
-                <p class="eyebrow">{{ t("CLEAN RECORDING DRIVE") }}</p>
-                <h2>{{ t("Housekeeping") }}</h2>
+                <h2>{{ t("Housekeeping") }} <span class="eyebrow">{{ t("CLEAN RECORDING DRIVE") }}</span></h2>
                 <p class="muted">
                   {{ t("Tasks that tidy the recording pools. Nothing is deleted: every match is moved into its archive folder, so a move can be undone by hand. Each configured folder is one task with its own directory.") }}
                 </p>
@@ -3489,10 +3478,12 @@ onBeforeUnmount(() => {
             <v-card v-for="task in poolReports" :key="poolKey(task)" class="content-card">
               <div class="card-heading">
                 <div>
-                  <p class="eyebrow">
-                    {{ task.kind === "short" ? t("RECORDINGS TOO SHORT IN THE POOL") : t("DUPLICATE RECORDINGS IN THE POOL") }}
-                  </p>
-                  <h3>{{ task.source }}</h3>
+                  <h3>
+                    {{ task.source }}
+                    <span class="eyebrow">
+                      {{ task.kind === "short" ? t("RECORDINGS TOO SHORT IN THE POOL") : t("DUPLICATE RECORDINGS IN THE POOL") }}
+                    </span>
+                  </h3>
                   <p class="muted">
                     {{ task.kind === "short"
                       ? t("A recording counts as too short when it ran shorter than the duration in its .txt by more than the tolerance for that length. Short slots tolerate less than long ones; a borderline recording stays in the pool.")
@@ -3674,7 +3665,7 @@ onBeforeUnmount(() => {
             <v-window v-model="planSection" class="content-window">
               <v-window-item value="decisions">
                 <section class="section-heading">
-                  <div><p class="eyebrow">{{ t("COMPLETE EPG SNAPSHOT") }}</p><h2>{{ t("Candidate decisions") }}</h2><p class="muted">{{ t("Rule explanations and the automatic timer-plan outcome for every reviewed event.") }}</p></div>
+                  <div><h2>{{ t("Candidate decisions") }} <span class="eyebrow">{{ t("COMPLETE EPG SNAPSHOT") }}</span></h2><p class="muted">{{ t("Rule explanations and the automatic timer-plan outcome for every reviewed event.") }}</p></div>
                   <v-chip variant="tonal">{{ t("{count} events", { count: decisions.length }) }}</v-chip>
                 </section>
 
@@ -3772,7 +3763,7 @@ onBeforeUnmount(() => {
 
               <v-window-item value="includes">
                 <section class="section-heading">
-                  <div><p class="eyebrow">{{ t("INCLUDE LIST") }}</p><h2>{{ t("Broadcasts recorded without a rule") }}</h2><p class="muted">{{ t("One row per title, alphabetically. An included broadcast is recorded whatever the rules decide, except when its series is excluded.") }}</p></div>
+                  <div><h2>{{ t("Broadcasts recorded without a rule") }} <span class="eyebrow">{{ t("INCLUDE LIST") }}</span></h2><p class="muted">{{ t("One row per title, alphabetically. An included broadcast is recorded whatever the rules decide, except when its series is excluded.") }}</p></div>
                   <v-chip variant="tonal">{{ t("{count} entries", { count: includes.length }) }}</v-chip>
                 </section>
                 <v-alert v-if="includeError" type="error" variant="tonal" density="compact" class="run-error">{{ includeError }}</v-alert>
@@ -3843,7 +3834,7 @@ onBeforeUnmount(() => {
 
           <v-window-item value="timers">
             <section class="section-heading">
-              <div><p class="eyebrow">{{ t("LIVE DVBMS TIMER LIST") }}</p><h2>{{ t("Scheduled timers") }}</h2><p class="muted">{{ t("Only confirmed app-managed timers are reconciled. Manual and legacy timers remain untouched.") }}</p></div>
+              <div><h2>{{ t("Scheduled timers") }} <span class="eyebrow">{{ t("LIVE DVBMS TIMER LIST") }}</span></h2><p class="muted">{{ t("Only confirmed app-managed timers are reconciled. Manual and legacy timers remain untouched.") }}</p></div>
               <v-chip variant="tonal">{{ t("{managed} managed · {external} external", { managed: timers.managed.length, external: timers.external.length }) }}</v-chip>
             </section>
             <v-card v-if="timerList === 'managed' || timerList === 'external'" class="content-card decision-filters">
@@ -3891,8 +3882,7 @@ onBeforeUnmount(() => {
             <v-card class="content-card table-card">
               <div class="card-heading timer-list-heading">
                 <div>
-                  <p class="eyebrow">{{ t("TIMER OVERVIEW") }}</p>
-                  <h3>{{ timerListTitle }}</h3>
+                  <h3>{{ timerListTitle }} <span class="eyebrow">{{ t("TIMER OVERVIEW") }}</span></h3>
                 </div>
                 <v-select
                   v-model="timerTypeFilter"
@@ -3925,8 +3915,7 @@ onBeforeUnmount(() => {
               <v-card v-if="timerList === 'external'" class="content-card decision-filters">
                 <div class="card-heading">
                   <div>
-                    <p class="eyebrow">{{ t("CAPACITY") }}</p>
-                    <h3>{{ t("Redundant foreign timers") }}</h3>
+                    <h3>{{ t("Redundant foreign timers") }} <span class="eyebrow">{{ t("CAPACITY") }}</span></h3>
                   </div>
                   <v-btn size="small" variant="text" :loading="checkingRedundant" @click="onCheckRedundant">{{ t("Check") }}</v-btn>
                   <v-btn
@@ -4044,7 +4033,7 @@ onBeforeUnmount(() => {
 
           <v-window-item value="chat">
             <section class="section-heading">
-              <div><p class="eyebrow">{{ t("QUESTIONS FOR THE SERVICE") }}</p><h2>{{ t("Chat") }}</h2><p class="muted">{{ t("Questions about scheduled recordings, the library and the service itself. Every answer rests on one of the prepared queries; which one was used is noted below it. Every conversation is archived.") }}</p></div>
+              <div><h2>{{ t("Chat") }} <span class="eyebrow">{{ t("QUESTIONS FOR THE SERVICE") }}</span></h2><p class="muted">{{ t("Questions about scheduled recordings, the library and the service itself. Every answer rests on one of the prepared queries; which one was used is noted below it. Every conversation is archived.") }}</p></div>
               <div class="heading-actions">
                 <v-btn variant="outlined" prepend-icon="mdi-plus" @click="newChat" :disabled="!chatMessages.length">{{ t("New chat") }}</v-btn>
                 <v-btn variant="outlined" prepend-icon="mdi-history" @click="openChatPicker">{{ t("Continue chat") }}</v-btn>
@@ -4225,7 +4214,7 @@ onBeforeUnmount(() => {
 
           <v-window-item value="history">
             <section class="section-heading">
-              <div><p class="eyebrow">{{ t("RECONCILIATION RUNS") }}</p><h2>{{ t("Run history") }}</h2><p class="muted">{{ t("One row per cycle. Open a run to see its phase timings, its conflicts and the timer operations it performed.") }}</p></div>
+              <div><h2>{{ t("Run history") }} <span class="eyebrow">{{ t("RECONCILIATION RUNS") }}</span></h2><p class="muted">{{ t("One row per cycle. Open a run to see its phase timings, its conflicts and the timer operations it performed.") }}</p></div>
               <v-chip variant="tonal">{{ t("{count} runs", { count: runs.length }) }}</v-chip>
             </section>
             <v-card class="content-card table-card">
@@ -4253,7 +4242,7 @@ onBeforeUnmount(() => {
             </v-card>
 
             <section class="section-heading">
-              <div><p class="eyebrow">{{ t("PERSISTENT MUTATION JOURNAL") }}</p><h2>{{ t("Timer operations") }}</h2><p class="muted">{{ t("The newest entries of the durable journal across all runs. Sensitive payloads are not exposed.") }}</p></div>
+              <div><h2>{{ t("Timer operations") }} <span class="eyebrow">{{ t("PERSISTENT MUTATION JOURNAL") }}</span></h2><p class="muted">{{ t("The newest entries of the durable journal across all runs. Sensitive payloads are not exposed.") }}</p></div>
               <v-chip variant="tonal">{{ t("{count} entries", { count: history.length }) }}</v-chip>
             </section>
             <v-card class="content-card table-card">
@@ -4362,7 +4351,7 @@ onBeforeUnmount(() => {
                 </tbody>
               </table>
 
-              <p class="eyebrow" style="margin-top: 16px">{{ t("PHASES") }}</p>
+              <p class="eyebrow" style="margin-top: 8px">{{ t("PHASES") }}</p>
               <div class="table-scroll">
                 <table class="data-table">
                   <thead><tr><th>{{ t("Phase") }}</th><th>{{ t("Seconds") }}</th></tr></thead>
@@ -4376,17 +4365,17 @@ onBeforeUnmount(() => {
               </div>
 
               <div v-if="runDetail.error">
-                <p class="eyebrow" style="margin-top: 16px">{{ t("ERROR") }}</p>
+                <p class="eyebrow" style="margin-top: 8px">{{ t("ERROR") }}</p>
                 <p class="error-text">{{ runDetail.error }}</p>
                 <pre v-if="runDetail.error_detail" class="run-trace">{{ runDetail.error_detail }}</pre>
               </div>
 
               <div v-if="runDetail.conflicts.length">
-                <p class="eyebrow" style="margin-top: 16px">{{ t("CONFLICTS") }}</p>
+                <p class="eyebrow" style="margin-top: 8px">{{ t("CONFLICTS") }}</p>
                 <ul class="run-conflicts"><li v-for="conflict in runDetail.conflicts" :key="conflict">{{ conflict }}</li></ul>
               </div>
 
-              <p class="eyebrow" style="margin-top: 16px">{{ t("OPERATIONS ({count})", { count: runDetail.operations.length }) }}</p>
+              <p class="eyebrow" style="margin-top: 8px">{{ t("OPERATIONS ({count})", { count: runDetail.operations.length }) }}</p>
               <div class="table-scroll">
                 <table class="data-table">
                   <thead><tr><th>{{ t("Action") }}</th><th>{{ t("Outcome") }}</th><th>{{ t("Movie") }}</th><th>{{ t("Event") }}</th></tr></thead>
@@ -4560,32 +4549,44 @@ onBeforeUnmount(() => {
 :root { font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; color: #1e2d28; background: #f3f6f3; font-synthesis: none; }
 * { box-sizing: border-box; }
 body { margin: 0; min-width: 320px; background: #f3f6f3; }
-.app-shell { max-width: 1500px; margin: 0 auto; padding: 28px clamp(16px, 3vw, 42px) 22px; }
-.topbar { min-height: 66px; display: flex; justify-content: space-between; align-items: center; gap: 20px; margin-bottom: 24px; }
+.app-shell { max-width: 1500px; margin: 0 auto; padding: 8px clamp(14px, 2.4vw, 30px) 14px; }
+.topbar { min-height: 0; display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 8px; }
 .brand-lockup, .topbar-actions, .metric-top, .card-heading, .section-heading, .root-row, .path-row, .path-add, .rule-heading, .condition-row, .credential-note { display: flex; align-items: center; }
-.brand-lockup { gap: 13px; }
-.brand-mark { width: 46px; height: 46px; border-radius: 15px; display: grid; place-items: center; color: white; background: #176b58; box-shadow: 0 8px 20px #176b5825; }
-.eyebrow { margin: 0 0 5px; font-size: 10px; line-height: 1.3; letter-spacing: .14em; font-weight: 800; color: #6a8077; }
+.brand-lockup { gap: 10px; }
+.brand-mark { width: 34px; height: 34px; border-radius: 11px; display: grid; place-items: center; color: white; background: #176b58; box-shadow: 0 6px 16px #176b5825; }
+.eyebrow { margin: 0; font-size: 10px; line-height: 1.2; letter-spacing: .13em; font-weight: 800; color: #6a8077; }
 h1, h2, h3, p { margin-top: 0; }
-h1 { font-size: 21px; line-height: 1.15; margin: 0; font-weight: 760; letter-spacing: -.025em; }
-h2 { margin: 0 0 6px; font-size: clamp(24px, 3vw, 31px); font-weight: 740; letter-spacing: -.035em; }
+h1 { font-size: 20px; line-height: 1.15; margin: 0; font-weight: 760; letter-spacing: -.025em; white-space: nowrap; }
+h1 .eyebrow { font-size: 9.5px; letter-spacing: .1em; }
+h2 { margin: 0 0 3px; font-size: clamp(19px, 2vw, 24px); font-weight: 740; letter-spacing: -.02em; }
 h3 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -.015em; }
 .topbar-actions { gap: 10px; }
-.section-tabs { border-bottom: 1px solid #dfe7e1; margin-bottom: 24px; }
+.section-tabs { border-bottom: 1px solid #dfe7e1; margin-bottom: 6px; }
+.section-tabs .v-tab.v-btn { height: 34px; min-height: 34px; font-size: 13px; text-transform: none; letter-spacing: 0; }
+.section-tabs .v-tab .v-btn__content { text-transform: none; }
 .content-window { overflow: visible; }
-.section-heading { justify-content: space-between; gap: 18px; margin: 27px 0 18px; }
+.section-heading { justify-content: space-between; gap: 12px; margin: 4px 0 10px; }
+/* The label sits on the title line, so a section costs one line instead of two. */
+.section-heading h2 { display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 9px; }
+.section-heading h2 .eyebrow::before { content: "- "; }
+.card-heading h3 { display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 8px; }
+.card-heading h3 .eyebrow::before { content: "- "; }
+.panel-meta { margin-left: auto; font-size: 11px; color: #6b7d73; font-variant-numeric: tabular-nums; white-space: nowrap; }
+/* The text takes the remaining width; the controls stay in one row. */
+.section-heading > div:first-child { flex: 1 1 auto; min-width: 0; }
+.section-heading > .heading-actions, .section-heading > .library-head-actions { flex: 0 0 auto; flex-wrap: wrap; }
 .heading-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; justify-content: flex-end; }
-.muted { color: #687970; margin-bottom: 0; font-size: 13px; line-height: 1.55; }
-.metric-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; }
+.muted { color: #687970; margin-bottom: 0; font-size: 12.5px; line-height: 1.42; }
+.metric-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
 .metric-card, .content-card, .yaml-card { border: 1px solid #e3eae5; background: #fff; }
-.metric-card { padding: 18px 20px; min-height: 140px; }
+.metric-card { padding: 11px 13px; min-height: 0; }
 .metric-top { justify-content: space-between; color: #60746a; font-size: 12px; font-weight: 650; }
-.metric-value { font-size: 25px; font-weight: 750; margin: 17px 0 5px; letter-spacing: -.035em; }
+.metric-value { font-size: 21px; font-weight: 750; margin: 6px 0 2px; letter-spacing: -.03em; }
 .metric-date { font-size: 14px; letter-spacing: 0; }
 .metric-foot { font-size: 11px; color: #7a8981; overflow-wrap: anywhere; }
-.overview-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-top: 14px; }
-.content-card { padding: 21px; }
-.card-heading { justify-content: space-between; gap: 12px; margin-bottom: 17px; }
+.overview-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 10px; }
+.content-card { padding: 12px 14px; }
+.card-heading { justify-content: space-between; gap: 10px; margin-bottom: 8px; }
 .root-list { display: grid; gap: 12px; }
 .root-row { gap: 10px; min-width: 0; }
 .root-indicator { width: 9px; height: 9px; border-radius: 99px; flex: none; }
@@ -4598,8 +4599,8 @@ h3 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -.015em; }
 .channel-list { margin: 6px 0 0; padding-left: 20px; font-size: 13px; }
 .error-detail { margin-top: 6px; background: transparent; }
 .error-trace { margin: 0; font-size: 12px; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--muted, #5b6b60); }
-.decision-filters { margin-bottom: 14px; }
-.filter-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; align-items: center; }
+.decision-filters { margin-bottom: 9px; }
+.filter-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 7px; align-items: center; }
 /* A search field has to show what was typed: twenty characters plus the clear
    button. One column of the grid is too narrow for that, so it takes two. */
 .filter-grid .filter-wide { grid-column: span 2; min-width: 22em; }
@@ -4619,50 +4620,50 @@ h3 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -.015em; }
 .runtime-cell { white-space: nowrap; font-variant-numeric: tabular-nums; }
 .decision-description { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .purge-button { margin-top: 4px; }
-.timer-list-heading { align-items: center; gap: 12px; flex-wrap: wrap; }
-.table-pager { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding-top: 10px; border-top: 1px solid var(--border, #e3e9e4); margin-top: 10px; }
+.timer-list-heading { align-items: center; gap: 8px; flex-wrap: wrap; }
+.table-pager { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 6px 0; border-top: 1px solid var(--border, #e3e9e4); margin-top: 4px; }
 .pager-buttons { display: flex; gap: 4px; }
 .phase-timings { display: flex; flex-wrap: wrap; gap: 6px 14px; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--border, #e3e9e4); }
 .phase-item { font-size: 11px; color: #6b7d73; font-variant-numeric: tabular-nums; }
-.run-band { margin: 0 0 18px; border-radius: 10px; overflow: hidden; background: #eef6f1; border: 1px solid #cfe3d8; }
-.run-band-body { display: flex; align-items: baseline; gap: 10px; padding: 10px 14px; flex-wrap: wrap; }
+.run-band { margin: 0 0 9px; border-radius: 9px; overflow: hidden; background: #eef6f1; border: 1px solid #cfe3d8; }
+.run-band-body { display: flex; align-items: baseline; gap: 10px; padding: 5px 11px; flex-wrap: wrap; }
 .run-band-stage { font-size: 12px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: #2f7d57; }
 .run-band-detail { font-size: 13px; color: #44614f; }
 .run-band-since { margin-left: auto; font-size: 12px; color: #6b7d73; font-variant-numeric: tabular-nums; }
 .phase-live { margin: 8px 0 4px; font-size: 13px; color: #2f7d57; }
 .phase-live strong { font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; font-size: 11px; }
 .root-error { margin-top: 10px; }
-.run-counts { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin: 6px 0 16px; }
-.run-counts div { display: grid; gap: 3px; padding: 12px 9px; border-radius: 12px; background: #f4f7f4; }
+.run-counts { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin: 4px 0 9px; }
+.run-counts div { display: grid; gap: 2px; padding: 7px 8px; border-radius: 9px; background: #f4f7f4; }
 .run-counts strong { font-size: 19px; }
 .run-counts span { font-size: 11px; color: #718078; }
-.small-note { font-size: 12px; margin-top: 10px; }
-.message-alert, .config-alert { margin: 0 0 14px; }
+.small-note { font-size: 12px; margin-top: 4px; }
+.message-alert, .config-alert { margin: 0 0 9px; }
 .alert-title { font-weight: 750; margin-bottom: 4px; }
-.global-search { margin-top: 16px; }
-.global-filters { margin-top: 10px; }
+.global-search { margin-top: 9px; }
+.global-filters { margin-top: 6px; }
 .data-table th.sortable { cursor: pointer; user-select: none; white-space: nowrap; }
 .data-table th.sortable:hover { color: var(--accent); }
-.global-group { margin-top: 14px; }
-.global-group .eyebrow { margin-bottom: 6px; }
-.library-head-actions { display: flex; align-items: center; gap: 10px; }
+.global-group { margin-top: 9px; }
+.global-group .eyebrow { margin-bottom: 3px; }
+.library-head-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
 .pool-hits { padding: 4px 0 12px; }
 .pool-paths { display: flex; flex-wrap: wrap; gap: 8px; margin: 4px 0 12px; }
 .pool-summary { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 12px; }
 .pool-actions { display: flex; justify-content: flex-end; margin-top: 12px; }
 .pool-heading { font-size: 15px; font-weight: 700; margin: 22px 0 8px; }
 .alert-line { font-size: 12px; margin-top: 3px; overflow-wrap: anywhere; }
-.config-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(350px, .8fr); align-items: start; gap: 16px; }
-.config-sections { display: grid; gap: 14px; }
-.yaml-card { padding: 18px; position: sticky; top: 16px; }
+.config-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(350px, .8fr); align-items: start; gap: 10px; }
+.config-sections { display: grid; gap: 9px; }
+.yaml-card { padding: 13px; position: sticky; top: 10px; }
 .yaml-editor textarea { font-family: ui-monospace, SFMono-Regular, Consolas, monospace !important; font-size: 12px !important; line-height: 1.55 !important; }
 .credential-note { gap: 9px; color: #597166; font-size: 12px; margin: 2px 0 0; }
 .channel-grid { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 3px 12px; }
 .orphan-channels { padding: 10px 12px; background: #fff7e8; border-radius: 10px; font-size: 12px; color: #79551d; margin-top: 12px; }
-.path-row { gap: 8px; margin-bottom: 9px; }
+.path-row { gap: 8px; margin-bottom: 5px; }
 .path-row .v-input, .condition-row .v-input, .rule-heading .v-input { min-width: 0; }
 .path-add { gap: 9px; margin-top: 8px; }
-.rule-card { padding: 14px; margin-top: 12px; border-color: #e1e9e3 !important; }
+.rule-card { padding: 11px; margin-top: 8px; border-color: #e1e9e3 !important; }
 .content-code-help .data-table td { padding: 5px 8px; min-width: 0; }
 .content-code-help .data-table th { padding: 6px 8px; }
 .content-code-current td { background: #e4f1e7; font-weight: 600; }
@@ -4673,19 +4674,20 @@ h3 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -.015em; }
 }
 .rule-heading { gap: 9px; align-items: center; }
 .rule-heading .v-switch { min-width: 98px; }
-.condition-row { gap: 8px; margin: 12px 0 2px; }
+.condition-row { gap: 8px; margin: 7px 0 2px; }
 .field-grid { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 2px 12px; }
-.empty-state { padding: 28px 14px; color: #75837b; font-size: 13px; text-align: center; }
+.empty-state { padding: 14px 12px; color: #75837b; font-size: 12.5px; text-align: center; }
 .table-card { padding: 0; overflow: hidden; }
-.table-card > .card-heading { padding: 20px 21px 0; }
+.table-card > .card-heading { padding: 9px 13px 0; }
 .table-scroll { width: 100%; overflow: auto; }
-.series-path { font-size: 12px; color: #5d6b62; word-break: break-all; max-width: 380px; }
+.series-path { font-size: 11.5px; color: #5d6b62; word-break: break-all; max-width: 560px; }
+.timer-path { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 10.5px; color: #7c8a82; }
 .series-number { font-variant-numeric: tabular-nums; color: #3d4a43; }
 .play-chip { margin: 2px 4px 2px 0; }
 .chat-entry { display: flex; flex-direction: column; }
 .chat-served-by { font-size: 11px; color: #75837b; margin: -2px 0 8px 4px; }
 .suggestion-row { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
-.library-pager { display: flex; justify-content: flex-end; gap: 8px; padding: 8px 16px 16px; }
+.library-pager { display: flex; justify-content: flex-end; gap: 8px; padding: 4px 12px 8px; }
 .row-actions { white-space: nowrap; }
 .error-count { color: #b3261e; font-weight: 600; }
 .row-actions .v-btn { margin-left: 2px; }
@@ -4718,15 +4720,15 @@ h3 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -.015em; }
   color: #75837b;
 }
 .data-table { width: 100%; border-collapse: collapse; font-size: 12px; text-align: left; }
-.data-table th { padding: 12px 15px; color: #61746b; background: #f7f9f7; font-size: 10px; letter-spacing: .08em; text-transform: uppercase; white-space: nowrap; }
-.data-table td { padding: 14px 15px; border-top: 1px solid #edf1ed; vertical-align: top; min-width: 110px; }
-.data-table td:first-child { min-width: 210px; }
+.data-table th { padding: 5px 9px; color: #61746b; background: #f7f9f7; font-size: 10px; letter-spacing: .07em; text-transform: uppercase; white-space: nowrap; }
+.data-table td { padding: 5px 9px; border-top: 1px solid #edf1ed; vertical-align: top; min-width: 84px; }
+.data-table td:first-child { min-width: 170px; }
 .data-table tbody tr:hover { background: #fafcf9; }
-.table-subtitle { display: block; color: #718078; font-size: 11px; line-height: 1.45; margin-top: 5px; overflow-wrap: anywhere; }
+.table-subtitle { display: block; color: #718078; font-size: 11px; line-height: 1.28; margin-top: 1px; overflow-wrap: anywhere; }
 .timer-columns { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; align-items: start; }
 .cap-summary-card { margin-bottom: 14px; }
 .error-text { color: #b42318; }
-.page-footer { display: flex; justify-content: space-between; gap: 12px; padding: 20px 4px 0; color: #77847d; font-size: 11px; }
+.page-footer { display: flex; justify-content: space-between; gap: 12px; padding: 8px 4px 0; color: #77847d; font-size: 11px; }
 .confirm-card { padding: 9px; }
 @media (max-width: 1000px) {
   .metric-grid { grid-template-columns: repeat(2, minmax(0,1fr)); }
@@ -4734,7 +4736,9 @@ h3 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -.015em; }
   .yaml-card { position: static; }
 }
 @media (max-width: 720px) {
-  .app-shell { padding-top: 16px; }
+  .app-shell { padding-top: 8px; }
+  /* On a phone the brand keeps its name: the label would force a third line. */
+  h1 .eyebrow { display: none; }
   .topbar { align-items: flex-start; }
   .topbar-actions { gap: 3px; flex-wrap: wrap; justify-content: flex-end; }
   .topbar-actions .v-chip { font-size: 10px; }

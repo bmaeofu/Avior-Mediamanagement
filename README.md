@@ -478,6 +478,11 @@ A button appears only when it can do something: Play needs a recording (a timer'
 recording only exists once it ran), DESC needs a known plot, RECINFO needs a file
 beside the recording.
 
+A timer row names the file Avior-Go will write and, as soon as the library holds
+that recording, prints its full path beneath it — the file is visible in the list
+instead of only behind DESC. Nothing else in the row is hidden: the plot stays one
+click away because it is long, not because the time or the path are.
+
 ## Cleaning the recording drive
 
 The tab **Clean Recording drive** holds housekeeping tasks that work on the share

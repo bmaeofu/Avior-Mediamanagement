@@ -76,6 +76,9 @@ function runtime(timer: TimerRecord): string {
                  foreign timer as well. -->
             <span v-if="timer.file_name" class="table-subtitle">{{ timer.file_name }}</span>
             <span v-else-if="timer.subtitle" class="table-subtitle">{{ timer.subtitle }}</span>
+            <!-- The full path of the recording that already exists: the reason
+                 the row is suppressed, and where the description lives. -->
+            <span v-if="timer.existing" class="table-subtitle timer-path">{{ timer.existing }}</span>
             <span class="table-subtitle">{{ timer.movie_key ?? t("Movie identity unresolved") }}</span>
           </td>
           <td>{{ timer.year ?? "—" }}</td>
