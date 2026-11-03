@@ -664,7 +664,9 @@ def lookup(
 
     if scope in {"all", "library"}:
         for movie in library:
-            name = movie.path.stem
+            # A pool file carries DVBViewer's scheme; `search_name` is the name
+            # the library will give it, and the one the operator asked for.
+            name = movie.search_name or movie.path.stem
             if needle not in name.casefold():
                 continue
             if not _matches_kind(movie.info_line or "", kind):
@@ -709,6 +711,10 @@ def lookup(
                 "is_series": work.is_series,
                 "library": {
                     "count": len(work.library),
+                    # Still in the recording pool: recorded, but not in the index
+                    # yet - the answer must not call it a library copy.
+                    "pending": bool(work.library)
+                    and all(movie.log_status == "pending" for movie in work.library),
                     "best": (
                         f"{best.width}x{best.height}"
                         if best is not None and best.width and best.height

@@ -576,6 +576,9 @@ Begriffe - verbindlich, wie hier definiert:
 - Werk = Titel (plus Jahr). Eine Serie hat viele Episoden; sie unterscheiden sich
   durch eine Marke wie (716) oder durch den Untertitel.
 - `in_library: true` = das Werk liegt in der Media-Library; `false` = es ist neu.
+  `library.pending: true` heißt: aufgenommen, aber noch im Aufnahme-Pool und
+  nicht in der Bibliothek - sage dann "aufgenommen, noch nicht in der Bibliothek"
+  statt "vorhanden" oder "neu".
 - `action` (include/exclude/unresolved) ist das Urteil der Regeln,
   `timer_action` (add/keep/skip/not-applicable) ist das, was der Plan tut.
 - `reason` ist die Begründung, wörtlich aus dem Plan - zitiere sie, statt eine

@@ -1179,3 +1179,47 @@ def test_each_episode_row_names_number_and_title_in_one_string() -> None:
         "In aller Freundschaft (3) - Schadensbegrenzung",
         "In aller Freundschaft (334) - Umwege",
     ]
+
+
+def test_lookup_finds_a_pool_recording_under_its_library_name() -> None:
+    """A recording still in the pool is recorded, but marked as not in the library."""
+    pool = MovieFile(
+        path=Path("/recording_pool/recording/Christophe Dumaux_2026-11-01-21-48-00-arte HD.ts"),
+        canonical_key="christophedumauxlesaccents",
+        aliases=(),
+        year=None,
+        log_status="pending",
+        metadata=None,
+        duration_seconds=5400.0,
+        width=None,
+        height=None,
+        audio_codecs=(),
+        audio_channels=(),
+        search_name="Christophe Dumaux & Les Accents - Bayreuth Baroque Opera Festival 2026",
+    )
+
+    result = lookup("Bayreuth Baroque", decisions=[], timer_rows=[], library=[pool], scope="library")
+
+    assert result["matches"][0]["verdict"] == "have_it"
+    assert result["matches"][0]["library"]["pending"] is True
+    assert result["matches"][0]["library"]["path"].endswith(".ts")
+
+
+def test_a_library_copy_is_not_marked_pending() -> None:
+    movie = MovieFile(
+        path=Path("/media/tv/DokHD/Beispiel.mkv"),
+        canonical_key="beispiel",
+        aliases=(),
+        year=None,
+        log_status="current",
+        metadata=None,
+        duration_seconds=None,
+        width=1920,
+        height=1080,
+        audio_codecs=("ac3",),
+        audio_channels=(2,),
+    )
+
+    result = lookup("Beispiel", decisions=[], timer_rows=[], library=[movie], scope="library")
+
+    assert result["matches"][0]["library"]["pending"] is False
