@@ -55,7 +55,7 @@ Compose mounts the user share `/mnt/user/media` at `/media` read-only. It mounts
 - `timer.parallel_deletes`: how many obsolete timers are deleted at once. DVBMS rewrites its timer database for every delete, which costs about 0.8 s; four concurrent deletes shorten the cleanup phase to roughly a third. Every delete is still verified against one refreshed timer list afterwards, so an unanswered call stays pending instead of counting as done. `1` restores sequential deletes. Adds and edits always run one at a time: they carry PDC monitoring, where order matters.
 - `timer.timezone`: IANA timezone used to interpret DVBMS's local EPG times; initial example is `Europe/Berlin`.
 - `llm`: disabled by default. When enabled, configure the model URL, model, minimum confidence, and `LLM_API_KEY`. The LLM sees supplied EPG text only and cannot call timer APIs.
-- The Timers view lists only open managed and external entries, one list at a time, with the reason each timer exists and the movie cap. Both the timer lists and the EPG decisions can be narrowed to series or to one-off films; a title counts as a series when any configured `series.episode_patterns` entry matches it, or when it appears on at least three distinct days — `SOKO Wismar` or `Terra X` carry no episode marker, yet no film airs twenty times in three weeks. The API reports which rule applied in `series_basis`. Unresolved identities remain explicit and do not receive a guessed cap assignment. EPG decisions distinguish deterministic rules from LLM-derived classifications.
+- The Timers view lists only open managed and external entries, one list at a time, with the reason each timer exists and the movie cap. Every list shows the release year of the film or episode the timer carries, and both the timer list and the media library filter it as a range (`Jahr von` / `Jahr bis`); a year sort orders the loaded timers, the library asks the server. Both the timer lists and the EPG decisions can be narrowed to series or to one-off films; a title counts as a series when any configured `series.episode_patterns` entry matches it, or when it appears on at least three distinct days — `SOKO Wismar` or `Terra X` carry no episode marker, yet no film airs twenty times in three weeks. The API reports which rule applied in `series_basis`. Unresolved identities remain explicit and do not receive a guessed cap assignment. EPG decisions distinguish deterministic rules from LLM-derived classifications.
 - Existing-film identity is the file name, because Avior-Go derives that name from title and Info line in the first place. The release year refines it for films only: when both sides state a year and they differ, the recording is treated as a different film and the airing is planned. Series are matched by name alone, because their Info line carries the episode name and the year there is the production year, not part of the episode identity. The Info line is not examined separately; `movie_metadata.metadata.extract_txt_metadata()` on the same-stem `.txt` supplies country, year and runtime. A file that cannot be matched by name does not suppress anything.
 
 ### Chat
@@ -659,16 +659,21 @@ Chat:
 ## The Media Library tab
 
 The recording index the last scan built, browsable with the filters the other
-lists have: title fragment, genre, root, log status, length, arrival window, page
-size and paging.
+lists have: title fragment, genre, root, log status, length, arrival window, release
+year (`Jahr von` / `Jahr bis`), page size and paging.
 
 Every column can be ordered: click its header to sort ascending, click again for
-descending, or pick the field and the arrow in the toolbar. Title is the one field
-the *server* can order, so it also decides which rows a page holds; genre,
-recorded, resolution, length, log and errors are read from the file per row and
-therefore order what is loaded. The line under the filters says which of the two is
-in effect. `total` is always the number of matching recordings, never the
+descending, or pick the field and the arrow in the toolbar. Title and release year
+are the fields the *server* can order, so they also decide which rows a page holds;
+genre, recorded, resolution, length, log and errors are read from the file per row
+and therefore order what is loaded. The line under the filters says which of the two
+is in effect. `total` is always the number of matching recordings, never the
 page — the page is what `returned` counts.
+
+The release year comes from the file name (`(2025)`) or the sidecar `Info:` line, so
+it is indexed for every recording: the year range filters the whole result set, not
+only the loaded page. A recording without a year drops out while either year field
+is set, and a year sort lists it after the dated rows.
 
 The index is name-only by design, so the columns that need the files are filled
 from the recording log of each row on the visible page (one read per file, cached
