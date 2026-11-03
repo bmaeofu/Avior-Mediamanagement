@@ -4,7 +4,7 @@ from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
 
-from dvbviewer_timer.library import LibraryIndex, MovieFile, normalize_title
+from dvbviewer_timer.library import LibraryIndex, MovieFile
 from dvbviewer_timer.maintenance import (
     DEFAULT_TOLERANCE,
     PoolPolicy,
@@ -254,31 +254,6 @@ def short_recording(folder: Path, stem: str, planned: str, recorded: str) -> Non
     )
 
 
-def short_index(tmp_path: Path, *names: str) -> LibraryIndex:
-    """A library holding the given names, so a broken recording can be redundant."""
-    movies = []
-    for name in names:
-        path = tmp_path / "library" / f"{name}.mkv"
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(b"\0" * 100)
-        movies.append(
-            MovieFile(
-                path=path,
-                canonical_key=normalize_title(name),
-                aliases=(),
-                year=None,
-                log_status="current",
-                metadata=None,
-                duration_seconds=None,
-                width=None,
-                height=None,
-                audio_codecs=(),
-                audio_channels=(),
-            )
-        )
-    return index_with(*movies)
-
-
 def test_tolerance_grows_with_the_planned_length() -> None:
     bands = [(5, 2), (10, 2), (11, 3), (45, 3), (60, 3), (61, 4), (88, 4), (90, 4), (91, 5), (120, 5), (121, 6), (135, 6)]
 
@@ -292,7 +267,7 @@ def test_recording_shorter_than_its_tolerance_is_flagged(tmp_path: Path) -> None
     pool.mkdir()
     short_recording(pool, "Kurz_2026-11-01-20-13-06-arte HD (deu)", "00:45:00", "00:31:00")
 
-    scan = scan_short(pool, tmp_path / "archive", index=short_index(tmp_path, "Kurz"))
+    scan = scan_short(pool, tmp_path / "archive")
 
     assert len(scan.recordings) == 1
     assert [entry.title for entry in scan.too_short] == ["Kurz"]
@@ -304,7 +279,7 @@ def test_a_shortfall_within_the_tolerance_is_kept(tmp_path: Path) -> None:
     pool.mkdir()
     short_recording(pool, "Fast_2026-11-01-20-13-06-arte HD (deu)", "00:45:00", "00:42:30")
 
-    scan = scan_short(pool, tmp_path / "archive", index=short_index(tmp_path, "Fast"))
+    scan = scan_short(pool, tmp_path / "archive")
 
     assert scan.too_short == ()
     assert [entry.title for entry in scan.kept] == ["Fast"]
@@ -327,7 +302,7 @@ def test_moving_a_short_recording_carries_its_files(tmp_path: Path) -> None:
     stem = "Kurz_2026-11-01-20-13-06-arte HD (deu)"
     short_recording(pool, stem, "00:45:00", "00:31:00")
     archive = tmp_path / "archive"
-    scan = scan_short(pool, archive, index=short_index(tmp_path, "Kurz"))
+    scan = scan_short(pool, archive)
 
     outcome = move_to_archive(scan, [stem])
 
@@ -347,32 +322,17 @@ def test_a_short_recording_carries_the_name_avior_writes(tmp_path: Path) -> None
         encoding="utf-8",
     )
 
-    scan = scan_short(
-        pool, tmp_path / "archive", index=short_index(tmp_path, "mareTV kompakt - Galiciens Musik")
-    )
+    scan = scan_short(pool, tmp_path / "archive")
 
     assert scan.too_short[0].name == "mareTV kompakt - Galiciens Musik"
 
 
-def test_a_broken_recording_without_library_copy_stays(tmp_path: Path) -> None:
-    """The last copy of a truncated recording is never moved."""
+def test_a_broken_recording_is_flagged_without_a_library_copy(tmp_path: Path) -> None:
+    """A recording that stopped early is broken whether or not another copy exists."""
     pool = tmp_path / "pool"
     pool.mkdir()
     short_recording(pool, "Einmalig_2026-11-01-20-13-06-arte HD (deu)", "00:45:00", "00:31:00")
 
-    scan = scan_short(pool, tmp_path / "archive", index=short_index(tmp_path))
-
-    assert [entry.title for entry in scan.recordings] == ["Einmalig"]
-    assert scan.too_short == ()
-    assert [entry.title for entry in scan.kept] == ["Einmalig"]
-
-
-def test_without_an_index_nothing_is_offered(tmp_path: Path) -> None:
-    pool = tmp_path / "pool"
-    pool.mkdir()
-    short_recording(pool, "Kurz_2026-11-01-20-13-06-arte HD (deu)", "00:45:00", "00:31:00")
-
     scan = scan_short(pool, tmp_path / "archive")
 
-    assert scan.recordings
-    assert scan.too_short == ()
+    assert [entry.title for entry in scan.too_short] == ["Einmalig"]

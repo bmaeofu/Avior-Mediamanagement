@@ -1899,11 +1899,7 @@ class TimerApplication:
             for entry in pool.tolerance
         )
         return scan_short(
-            Path(pool.source),
-            Path(pool.archive_path),
-            rules,
-            self._pool_policy(),
-            self.last_library,
+            Path(pool.source), Path(pool.archive_path), rules, self._pool_policy()
         )
 
     def short_report(self, scan: ShortScan) -> dict[str, object]:
@@ -1922,8 +1918,6 @@ class TimerApplication:
                 "path": video.as_posix() if video is not None else None,
                 "planned_seconds": entry.planned_seconds,
                 "recorded_seconds": entry.recorded_seconds,
-                "library_path": str(entry.library_path) if entry.library_path else None,
-                "library_size": entry.library_size,
                 "shortfall_seconds": entry.shortfall_seconds,
                 "tolerance_minutes": entry.tolerance_minutes,
             }
@@ -2577,22 +2571,6 @@ def create_app(
             )
 
         for pool in service.config.maintenance.short_pools:
-            if service.last_library is None:
-                tasks.append(
-                    {
-                        "kind": "short",
-                        "configured": pool.configured,
-                        "ready": False,
-                        "source": pool.source,
-                        "archive": pool.archive_path,
-                        "reason": "the library index has not been built yet - run a cycle first",
-                        "recordings": 0,
-                        "too_short": [],
-                        "skipped": [],
-                        "errors": [],
-                    }
-                )
-                continue
             scan = service.short_scan(pool)
             tasks.append(
                 {

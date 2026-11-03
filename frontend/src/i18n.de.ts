@@ -519,7 +519,7 @@ export const de: Record<string, string> = {
   "A recording counts as too short when it ran shorter than the duration in its .txt by more than the tolerance for that length. Short slots tolerate less than long ones; a borderline recording stays in the pool.":
     "Eine Aufnahme gilt als zu kurz, wenn sie mehr als die Toleranz für ihre Länge kürzer gelaufen ist als die Duration in ihrer .txt. Kurze Sendeplätze vertragen weniger als lange; eine grenzwertige Aufnahme bleibt im Pool.",
   "Too short: {count}": "Zu kurz: {count}",
-  "No recording ran too short while the library already holds it.": "Keine Aufnahme ist zu kurz gelaufen und bereits in der Bibliothek.",
+  "No recording ran too short.": "Keine Aufnahme ist zu kurz gelaufen.",
   "Planned": "Geplant",
   "Missing": "Fehlt",
   "Tolerance": "Toleranz",

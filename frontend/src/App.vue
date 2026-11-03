@@ -2906,7 +2906,7 @@ onBeforeUnmount(() => {
                 <!-- Task: recordings that ran shorter than their slot. -->
                 <template v-if="task.kind === 'short'">
                   <div v-if="!(task.too_short ?? []).length" class="empty-state">
-                    {{ t("No recording ran too short while the library already holds it.") }}</div>
+                    {{ t("No recording ran too short.") }}</div>
                   <div v-else class="table-scroll">
                     <table class="data-table">
                       <thead>
@@ -2917,7 +2917,6 @@ onBeforeUnmount(() => {
                           <th>{{ t("Recorded") }}</th>
                           <th>{{ t("Missing") }}</th>
                           <th>{{ t("Tolerance") }}</th>
-                          <th>{{ t("In the library") }}</th>
                           <th></th>
                         </tr>
                       </thead>
@@ -2937,10 +2936,6 @@ onBeforeUnmount(() => {
                           <td>{{ formatDuration(entry.recorded_seconds) }}</td>
                           <td><strong class="text-error">{{ formatDuration(entry.shortfall_seconds) }}</strong></td>
                           <td>{{ formatDuration(entry.tolerance_minutes * 60) }}</td>
-                          <td>
-                            {{ entry.library_path }}
-                            <span class="table-subtitle">{{ formatBytes(entry.library_size ?? 0) }}</span>
-                          </td>
                           <td>
                             <v-btn
                               v-if="playUrl(entry)"
