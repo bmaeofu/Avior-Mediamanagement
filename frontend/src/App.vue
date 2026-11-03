@@ -2151,6 +2151,11 @@ function toggleGlobalSort(field: "name" | "genre" | "recorded" | "length"): void
   globalSortDescending.value = false;
 }
 
+// "0 von 90" tells the operator that a filter - not the index - hides the hits.
+function globalFilteredLabel(shown: number, total: number): string {
+  return shown === total ? String(shown) : `${shown} / ${total}`;
+}
+
 function clearGlobalFilters(): void {
   globalFrom.value = "";
   globalTo.value = "";
@@ -2386,8 +2391,8 @@ onBeforeUnmount(() => {
                 @update:model-value="onGlobalQuery"
               />
               <div class="filter-grid global-filters">
-                <v-text-field v-model="globalFrom" type="date" :label="t('From')" density="compact" hide-details />
-                <v-text-field v-model="globalTo" type="date" :label="t('To')" density="compact" hide-details />
+                <v-text-field v-model="globalFrom" type="date" autocomplete="off" :label="t('From')" density="compact" hide-details />
+                <v-text-field v-model="globalTo" type="date" autocomplete="off" :label="t('To')" density="compact" hide-details />
                 <v-combobox v-model="globalGenre" :items="globalGenres" :label="t('Genre')" density="compact" hide-details clearable />
                 <v-text-field v-model="globalMinMinutes" type="number" min="0" :label="t('Duration from (min)')" density="compact" hide-details />
                 <v-text-field v-model="globalMaxMinutes" type="number" min="0" :label="t('Duration to (min)')" density="compact" hide-details />
@@ -2398,8 +2403,8 @@ onBeforeUnmount(() => {
 
               <template v-if="globalQuery.trim()">
                 <section class="global-group">
-                  <p class="eyebrow">{{ t("MEDIA LIBRARY") }}<span class="muted small-note"> · {{ globalLibraryRows.length }}</span></p>
-                  <div v-if="!globalLibraryRows.length" class="muted small-note">{{ t("Nothing there.") }}</div>
+                  <p class="eyebrow">{{ t("MEDIA LIBRARY") }}<span class="muted small-note"> · {{ globalFilteredLabel(globalLibraryRows.length, globalLibrary.length) }}</span></p>
+                  <div v-if="!globalLibraryRows.length" class="muted small-note">{{ globalLibrary.length ? t("Hidden by the filters - {count} matches exist.", { count: globalLibrary.length }) : t("Nothing there.") }}</div>
                   <div v-else class="table-scroll">
                     <table class="data-table">
                       <thead>
@@ -2429,8 +2434,8 @@ onBeforeUnmount(() => {
                 </section>
 
                 <section class="global-group">
-                  <p class="eyebrow">{{ t("RECORDING DRIVE") }}<span class="muted small-note"> · {{ globalRecordingRows.length }}</span></p>
-                  <div v-if="!globalRecordingRows.length" class="muted small-note">{{ t("Nothing there.") }}</div>
+                  <p class="eyebrow">{{ t("RECORDING DRIVE") }}<span class="muted small-note"> · {{ globalFilteredLabel(globalRecordingRows.length, globalRecordings.length) }}</span></p>
+                  <div v-if="!globalRecordingRows.length" class="muted small-note">{{ globalRecordings.length ? t("Hidden by the filters - {count} matches exist.", { count: globalRecordings.length }) : t("Nothing there.") }}</div>
                   <div v-else class="table-scroll">
                     <table class="data-table">
                       <thead>

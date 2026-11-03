@@ -546,4 +546,5 @@ export const de: Record<string, string> = {
   "TIMERS": "TIMER",
   "Nothing there.": "Dort nichts gefunden.",
   "All": "Alle",
+  "Hidden by the filters - {count} matches exist.": "Durch die Filter ausgeblendet – {count} Treffer vorhanden.",
 };
