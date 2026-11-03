@@ -308,3 +308,20 @@ def test_moving_a_short_recording_carries_its_files(tmp_path: Path) -> None:
 
     assert [item.stem for item in outcome.moved] == [stem]
     assert sorted(entry.name for entry in archive.iterdir()) == [f"{stem}.log", f"{stem}.ts", f"{stem}.txt"]
+
+
+def test_a_short_recording_carries_the_name_avior_writes(tmp_path: Path) -> None:
+    pool = tmp_path / "pool"
+    pool.mkdir()
+    stem = "mareTV kompakt_2026-11-01-20-13-06-3sat HD (AC3,deu)"
+    short_recording(pool, stem, "00:45:00", "00:31:00")
+    # The sidecar helper of the other tests writes no Info line.
+    (pool / f"{stem}.txt").write_text(
+        "[General]\nVersion=1.1\n\n[Media]\nChannel=3sat HD\n\n[0]\n"
+        "Duration=00:45:00\nTitle=mareTV kompakt\nInfo=Galiciens Musik\n",
+        encoding="utf-8",
+    )
+
+    scan = scan_short(pool, tmp_path / "archive")
+
+    assert scan.too_short[0].name == "mareTV kompakt - Galiciens Musik"

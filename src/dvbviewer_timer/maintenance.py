@@ -479,6 +479,9 @@ class ShortRecording:
 
     stem: str
     title: str
+    # The name Avior-Go will write for this recording; `title` is what DVBViewer
+    # put into the file name.
+    name: str
     channel: str
     recorded_at: datetime
     files: tuple[Path, ...]
@@ -541,12 +544,16 @@ def scan_short(
     source: Path,
     archive: Path,
     rules: Sequence[ShortTolerance] = DEFAULT_TOLERANCE,
+    policy: PoolPolicy | None = None,
 ) -> ShortScan:
     """Compare what was recorded with what the sidecar planned.
 
     Read-only. The accepted shortfall grows with the slot length, so a five
     minute gap matters for a 45 minute episode and not for a 150 minute film.
+    Each entry carries the name Avior-Go would write, so the list reads like the
+    library will read once the file is converted.
     """
+    policy = policy or PoolPolicy()
     if not source.is_dir():
         return ShortScan(source=source, archive=archive, errors=(f"pool folder not available: {source}",))
 
@@ -578,10 +585,29 @@ def scan_short(
             continue
 
         files = siblings_of(source, stem)
+        fields = sidecar_fields(source / f"{stem}.txt")
+        info_line, year = txt_info_line_and_year(
+            fields.get("Info", ""), fields.get("Description", "")
+        )
+        identity = pool_identity(
+            PoolRecording(
+                stem=stem,
+                title=title,
+                channel=channel,
+                recorded_at=recorded_at,
+                files=files,
+                size=0,
+                duration=fields.get("Duration"),
+                info_line=info_line,
+                year=year,
+            ),
+            policy,
+        )
         recordings.append(
             ShortRecording(
                 stem=stem,
                 title=title,
+                name=" ".join(identity.name.split()) or title,
                 channel=channel,
                 recorded_at=recorded_at,
                 files=files,

@@ -2911,7 +2911,7 @@ onBeforeUnmount(() => {
                       <thead>
                         <tr>
                           <th></th>
-                          <th>{{ t("Title") }}</th>
+                          <th>{{ t("Name") }}</th>
                           <th>{{ t("Planned") }}</th>
                           <th>{{ t("Recorded") }}</th>
                           <th>{{ t("Missing") }}</th>
@@ -2928,7 +2928,7 @@ onBeforeUnmount(() => {
                             />
                           </td>
                           <td>
-                            <strong>{{ entry.title }}</strong>
+                            <strong>{{ entry.name || entry.title }}</strong>
                             <span class="table-subtitle">{{ entry.channel }} · {{ formatDate(entry.recorded_at) }}</span>
                           </td>
                           <td>{{ formatDuration(entry.planned_seconds) }}</td>
@@ -2973,7 +2973,7 @@ onBeforeUnmount(() => {
                       <thead>
                         <tr>
                           <th></th>
-                          <th>{{ t("Title") }}</th>
+                          <th>{{ t("Name") }}</th>
                           <th>{{ t("Size") }}</th>
                           <th>{{ t("In the library") }}</th>
                         </tr>

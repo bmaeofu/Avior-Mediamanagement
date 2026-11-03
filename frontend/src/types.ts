@@ -341,6 +341,7 @@ export interface PoolEntry {
 
 export interface ShortEntry extends PoolEntry {
   planned_seconds: number;
+  /** Already inherited from PoolEntry: `name` is the Avior-Go name. */
   recorded_seconds: number;
   shortfall_seconds: number;
   tolerance_minutes: number;

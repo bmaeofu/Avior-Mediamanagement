@@ -1631,13 +1631,10 @@ class TimerApplication:
             owners_by_signature,
         )
 
-    def pending_movies(self) -> tuple:
-        """Pool recordings the library has not scanned yet, named for a search."""
-        folders = self.config.media.pending_paths
-        if not folders:
-            return ()
+    def _pool_policy(self) -> PoolPolicy:
+        """The name rules every housekeeping task shares with the planner."""
         name_excludes, subtitle_excludes = self._filename_exclusions
-        policy = PoolPolicy(
+        return PoolPolicy(
             strip_patterns=self.duplicate_policy.strip_patterns,
             name_excludes=tuple(name_excludes),
             subtitle_excludes=tuple(subtitle_excludes),
@@ -1646,7 +1643,13 @@ class TimerApplication:
             series_prefixes=tuple(self.config.media.series_prefixes),
             series_banners=tuple(self.config.media.series_banners),
         )
-        return self.pending_cache.movies(folders, policy)
+
+    def pending_movies(self) -> tuple:
+        """Pool recordings the library has not scanned yet, named for a search."""
+        folders = self.config.media.pending_paths
+        if not folders:
+            return ()
+        return self.pending_cache.movies(folders, self._pool_policy())
 
     async def rescan_library(self, roots: Sequence[str] | None = None) -> dict[str, object]:
         """Rescan the media roots and replace the index the search reads.
@@ -1895,7 +1898,9 @@ class TimerApplication:
             ShortTolerance(minutes=entry.minutes, below_minutes=entry.below_minutes)
             for entry in pool.tolerance
         )
-        return scan_short(Path(pool.source), Path(pool.archive_path), rules)
+        return scan_short(
+            Path(pool.source), Path(pool.archive_path), rules, self._pool_policy()
+        )
 
     def short_report(self, scan: ShortScan) -> dict[str, object]:
         def row(entry: object) -> dict[str, object]:
@@ -1903,6 +1908,7 @@ class TimerApplication:
             return {
                 "stem": entry.stem,
                 "title": entry.title,
+                "name": entry.name,
                 "channel": entry.channel,
                 "recorded_at": entry.recorded_at.isoformat(),
                 "size": entry.size,
