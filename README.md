@@ -490,6 +490,10 @@ and never on `/media`. The first task is *Duplicate recordings in the pool*: it
 compares the folder DVBViewer writes failed recordings into against the library
 index and moves what the library already holds.
 
+Each task is one card whose heading names the pool folder; the pool and recycle
+bin paths sit as chips at the right end of that heading, so they describe the task
+without a second block above its table.
+
 ```yaml
 maintenance:
   recording_pools:

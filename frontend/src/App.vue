@@ -3477,25 +3477,24 @@ onBeforeUnmount(() => {
 
             <v-card v-for="task in poolReports" :key="poolKey(task)" class="content-card">
               <div class="card-heading">
-                <div>
-                  <h3>
-                    {{ task.source }}
-                    <span class="eyebrow">
-                      {{ task.kind === "short" ? t("RECORDINGS TOO SHORT IN THE POOL") : t("DUPLICATE RECORDINGS IN THE POOL") }}
-                    </span>
-                  </h3>
-                  <p class="muted">
+                <h3>
+                  {{ task.source }}
+                  <span class="eyebrow">
+                    {{ task.kind === "short" ? t("RECORDINGS TOO SHORT IN THE POOL") : t("DUPLICATE RECORDINGS IN THE POOL") }}
+                  </span>
+                </h3>
+                <!-- The two folders stay on the heading line: they are labels for
+                     the task, not a second block above the table. -->
+                <div class="pool-paths">
+                  <v-chip size="small" variant="tonal">{{ t("Pool: {path}", { path: task.source || t("not configured") }) }}</v-chip>
+                  <v-chip size="small" variant="tonal">{{ t("Recycle bin: {path}", { path: task.archive || t("not configured") }) }}</v-chip>
+                </div>
+              </div>
+              <p class="muted">
                     {{ task.kind === "short"
                       ? t("A recording counts as too short when it ran shorter than the duration in its .txt by more than the tolerance for that length. Short slots tolerate less than long ones; a borderline recording stays in the pool.")
                       : t("A recording counts as duplicate when the library already holds the name Avior-Go would write for it: title and subtitle through its exclusion lists, prefixes and banners dropped, the release year as the only further distinction. Nothing else is compared.") }}
                   </p>
-                </div>
-              </div>
-
-              <div class="pool-paths">
-                <v-chip size="small" variant="tonal">{{ t("Pool: {path}", { path: task.source || t("not configured") }) }}</v-chip>
-                <v-chip size="small" variant="tonal">{{ t("Recycle bin: {path}", { path: task.archive || t("not configured") }) }}</v-chip>
-              </div>
 
               <v-alert v-if="task.reason" type="info" variant="tonal" density="compact" class="run-error">
                 {{ tServer(task.reason) }}
@@ -4648,7 +4647,10 @@ h3 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -.015em; }
 .global-group .eyebrow { margin-bottom: 3px; }
 .library-head-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
 .pool-hits { padding: 4px 0 12px; }
-.pool-paths { display: flex; flex-wrap: wrap; gap: 8px; margin: 4px 0 12px; }
+.pool-paths { display: flex; flex-wrap: wrap; gap: 6px; margin-left: auto; justify-content: flex-end; }
+/* A long folder name may push the chips onto their own line instead of
+   overflowing the card. */
+.card-heading { flex-wrap: wrap; row-gap: 4px; }
 .pool-summary { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 12px; }
 .pool-actions { display: flex; justify-content: flex-end; margin-top: 12px; }
 .pool-heading { font-size: 15px; font-weight: 700; margin: 22px 0 8px; }
