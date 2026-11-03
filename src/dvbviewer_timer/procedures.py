@@ -956,6 +956,7 @@ def series_episodes(
                     else episode
                 ),
                 "copies": 1,
+                "year": movie.year,
                 "path": str(movie.path),
                 "resolution": (
                     f"{movie.width}x{movie.height}" if movie.width and movie.height else None
@@ -1373,6 +1374,9 @@ def library_search(
             # the library will give it, which is what the operator searched for.
             "name": movie.search_name or movie.path.stem,
             "genre": movie_genre(movie, heads),
+            # The release year, from the file name or the sidecar. The view shows
+            # it next to the title: two films can share a name.
+            "year": movie.year,
             # Forward slashes keep the path comparable with a configured path_map.
             "path": movie.path.as_posix(),
             "width": movie.width,

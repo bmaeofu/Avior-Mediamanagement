@@ -547,4 +547,6 @@ export const de: Record<string, string> = {
   "Nothing there.": "Dort nichts gefunden.",
   "All": "Alle",
   "Hidden by the filters - {count} matches exist.": "Durch die Filter ausgeblendet – {count} Treffer vorhanden.",
+  "Year from": "Jahr von",
+  "Year to": "Jahr bis",
 };

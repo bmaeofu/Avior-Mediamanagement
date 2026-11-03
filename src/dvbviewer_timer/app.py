@@ -1950,6 +1950,7 @@ class TimerApplication:
                 "stem": entry.stem,
                 "title": entry.title,
                 "name": entry.name,
+                "year": entry.year,
                 "channel": entry.channel,
                 "recorded_at": entry.recorded_at.isoformat(),
                 "size": entry.size,
@@ -2349,6 +2350,18 @@ def create_app(
                 "episode-marker" if marker else "recurring" if repeated else None
             )
             value["movie_key"] = service.movie_key_for_timer(timer, owners, lookup)
+            # The release year: from the airing while it is in the snapshot,
+            # otherwise from the journal entry written when the timer was made.
+            matched_for_year = service.event_for_timer(timer, lookup)
+            year = None
+            if matched_for_year is not None:
+                _info, year = event_info_line_and_year(matched_for_year)
+            if year is None:
+                payload_year = payloads.get(event_key_by_timer.get(timer.timer_id, ""), {}).get(
+                    "year"
+                )
+                year = payload_year if isinstance(payload_year, int) else None
+            value["year"] = year
             # The cap counts the recording, not the series: the name Avior-Go
             # writes carries the episode ("Abenteuer Wildnis - ..."), the movie
             # key carries only the title.

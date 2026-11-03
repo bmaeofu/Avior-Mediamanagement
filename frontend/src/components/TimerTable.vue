@@ -59,7 +59,7 @@ function runtime(timer: TimerRecord): string {
             <!-- The name Avior-Go will write: it carries the episode title for a
                  series and the Info line for a film, and it is computed for a
                  foreign timer as well. -->
-            <span v-if="timer.file_name" class="table-subtitle">{{ timer.file_name }}</span>
+            <span v-if="timer.file_name" class="table-subtitle">{{ timer.file_name }}<template v-if="timer.year"> · {{ timer.year }}</template></span>
             <span v-else-if="timer.subtitle" class="table-subtitle">{{ timer.subtitle }}</span>
             <span class="table-subtitle">{{ timer.movie_key ?? t("Movie identity unresolved") }}</span>
           </td>

@@ -127,6 +127,8 @@ const globalTo = ref("");
 const globalGenre = ref<string | null>(null);
 const globalMinMinutes = ref("");
 const globalMaxMinutes = ref("");
+const globalYearFrom = ref("");
+const globalYearTo = ref("");
 const globalSortField = ref<"name" | "genre" | "recorded" | "length">("name");
 const globalSortDescending = ref(false);
 
@@ -2114,6 +2116,11 @@ function globalFiltersRow(row: LibraryRow): boolean {
   const max = globalMaxMinutes.value.trim() ? Number(globalMaxMinutes.value) : null;
   if (min !== null && !Number.isNaN(min) && (minutes === null || minutes < min)) return false;
   if (max !== null && !Number.isNaN(max) && (minutes === null || minutes > max)) return false;
+  const year = row.year ?? null;
+  const yearFrom = globalYearFrom.value.trim() ? Number(globalYearFrom.value) : null;
+  const yearTo = globalYearTo.value.trim() ? Number(globalYearTo.value) : null;
+  if (yearFrom !== null && !Number.isNaN(yearFrom) && (year === null || year < yearFrom)) return false;
+  if (yearTo !== null && !Number.isNaN(yearTo) && (year === null || year > yearTo)) return false;
   return true;
 }
 
@@ -2162,6 +2169,8 @@ function clearGlobalFilters(): void {
   globalGenre.value = null;
   globalMinMinutes.value = "";
   globalMaxMinutes.value = "";
+  globalYearFrom.value = "";
+  globalYearTo.value = "";
 }
 
 // The date range applies to a timer's start; genre and length do not exist there.
@@ -2188,7 +2197,11 @@ async function runGlobalSearch(): Promise<void> {
   globalTimer = window.setTimeout(async () => {
     globalLoading.value = true;
     try {
-      const result = await getLibrary({ q: needle, limit: 20, pending: true });
+      // The filters below run in the browser, so the page has to hold the whole
+      // match set - 20 rows made "wilsberg" with a date range look empty while
+      // 90 recordings existed. 500 covers a series; beyond that the group says
+      // how many were loaded.
+      const result = await getLibrary({ q: needle, limit: 500, pending: true });
       globalLibrary.value = result.recordings;
       globalRecordings.value = result.pending ?? [];
     } catch (error) {
@@ -2396,6 +2409,8 @@ onBeforeUnmount(() => {
                 <v-combobox v-model="globalGenre" :items="globalGenres" :label="t('Genre')" density="compact" hide-details clearable />
                 <v-text-field v-model="globalMinMinutes" type="number" min="0" :label="t('Duration from (min)')" density="compact" hide-details />
                 <v-text-field v-model="globalMaxMinutes" type="number" min="0" :label="t('Duration to (min)')" density="compact" hide-details />
+                <v-text-field v-model="globalYearFrom" type="number" min="1888" :label="t('Year from')" density="compact" hide-details />
+                <v-text-field v-model="globalYearTo" type="number" min="1888" :label="t('Year to')" density="compact" hide-details />
                 <v-btn variant="text" @click="clearGlobalFilters">{{ t("Clear") }}</v-btn>
               </div>
 
@@ -2411,6 +2426,7 @@ onBeforeUnmount(() => {
                         <tr>
                           <th class="sortable" @click="toggleGlobalSort('name')">{{ t("Name") }}<v-icon v-if="globalSortField === 'name'" :icon="globalSortDescending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th>
                           <th class="sortable" @click="toggleGlobalSort('genre')">{{ t("Genre") }}<v-icon v-if="globalSortField === 'genre'" :icon="globalSortDescending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th>
+                          <th>{{ t("Year") }}</th>
                           <th class="sortable" @click="toggleGlobalSort('recorded')">{{ t("Recorded") }}<v-icon v-if="globalSortField === 'recorded'" :icon="globalSortDescending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th>
                           <th class="sortable" @click="toggleGlobalSort('length')">{{ t("Length") }}<v-icon v-if="globalSortField === 'length'" :icon="globalSortDescending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th>
                           <th></th>
@@ -2420,6 +2436,7 @@ onBeforeUnmount(() => {
                         <tr v-for="row in globalLibraryRows" :key="row.path">
                           <td><strong>{{ row.name }}</strong><span class="table-subtitle">{{ row.path }}</span></td>
                           <td>{{ row.genre || "—" }}</td>
+                          <td>{{ row.year ?? "—" }}</td>
                           <td>{{ row.recorded_at ? formatDate(row.recorded_at) : "—" }}</td>
                           <td>{{ row.duration_minutes ? `${row.duration_minutes} min` : "—" }}</td>
                           <td>
@@ -2442,6 +2459,7 @@ onBeforeUnmount(() => {
                         <tr>
                           <th class="sortable" @click="toggleGlobalSort('name')">{{ t("Name") }}<v-icon v-if="globalSortField === 'name'" :icon="globalSortDescending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th>
                           <th class="sortable" @click="toggleGlobalSort('genre')">{{ t("Genre") }}<v-icon v-if="globalSortField === 'genre'" :icon="globalSortDescending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th>
+                          <th>{{ t("Year") }}</th>
                           <th class="sortable" @click="toggleGlobalSort('recorded')">{{ t("Recorded") }}<v-icon v-if="globalSortField === 'recorded'" :icon="globalSortDescending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th>
                           <th class="sortable" @click="toggleGlobalSort('length')">{{ t("Length") }}<v-icon v-if="globalSortField === 'length'" :icon="globalSortDescending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th>
                           <th></th>
@@ -2451,6 +2469,7 @@ onBeforeUnmount(() => {
                         <tr v-for="row in globalRecordingRows" :key="row.path">
                           <td><strong>{{ row.name }}</strong><span class="table-subtitle">{{ row.path }}</span></td>
                           <td>{{ row.genre || "—" }}</td>
+                          <td>{{ row.year ?? "—" }}</td>
                           <td>{{ row.recorded_at ? formatDate(row.recorded_at) : "—" }}</td>
                           <td>{{ row.duration_minutes ? `${row.duration_minutes} min` : "—" }}</td>
                           <td>
@@ -3039,6 +3058,7 @@ onBeforeUnmount(() => {
                         />
                       </th>
                       <th class="sortable" @click="sortLibraryBy('genre')">{{ t("Genre") }}</th>
+                      <th>{{ t("Year") }}</th>
                       <th class="sortable" @click="sortLibraryBy('recorded')">{{ t("Recorded") }}</th>
                       <th class="sortable" @click="sortLibraryBy('resolution')">{{ t("Resolution") }}</th>
                       <th class="sortable" @click="sortLibraryBy('audio')">{{ t("Audio") }}</th>
@@ -3052,6 +3072,7 @@ onBeforeUnmount(() => {
                     <tr v-for="row in visibleLibraryRows" :key="row.path">
                       <td>{{ row.name }}</td>
                       <td>{{ row.genre || "—" }}</td>
+                      <td>{{ row.year ?? "—" }}</td>
                       <td>{{ row.recorded_at || "—" }}</td>
                       <td>{{ row.resolution || (row.width && row.height ? `${row.width}x${row.height}` : "—") }}</td>
                       <td>{{ row.audio || "—" }}</td>
@@ -3452,6 +3473,7 @@ onBeforeUnmount(() => {
                             <strong>{{ entry.name || entry.title }}</strong>
                             <span class="table-subtitle">{{ entry.channel }} · {{ formatDate(entry.recorded_at) }}</span>
                           </td>
+                          <td>{{ entry.year ?? "—" }}</td>
                           <td>{{ formatDuration(entry.planned_seconds) }}</td>
                           <td>{{ formatDuration(entry.recorded_seconds) }}</td>
                           <td><strong class="text-error">{{ formatDuration(entry.shortfall_seconds) }}</strong></td>
@@ -3511,6 +3533,7 @@ onBeforeUnmount(() => {
                             <strong>{{ entry.name || entry.title }}</strong>
                             <span class="table-subtitle">{{ entry.channel }} · {{ formatDate(entry.recorded_at) }} · {{ entry.duration }}</span>
                           </td>
+                          <td>{{ entry.year ?? "—" }}</td>
                           <td>{{ formatBytes(entry.size) }}</td>
                           <td>
                             {{ entry.library_path }}

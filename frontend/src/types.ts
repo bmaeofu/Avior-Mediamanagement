@@ -63,6 +63,8 @@ export interface DecisionResult {
 
 export interface TimerRecord {
   timer_id: string;
+  /** Release year of the airing, from the EPG or the journal. */
+  year?: number | null;
   guid: string | null;
   channel_id: string;
   event_id: string | null;
@@ -281,6 +283,8 @@ export interface SeriesResponse {
 
 export interface LibraryRow {
   name: string;
+  /** Release year from the file name or the sidecar. */
+  year?: number | null;
   /** True when the file is still in the pool, not in the library. */
   pending?: boolean;
   genre: string;

@@ -482,6 +482,8 @@ class ShortRecording:
     # The name Avior-Go will write for this recording; `title` is what DVBViewer
     # put into the file name.
     name: str
+    # Release year from the sidecar, when it names one.
+    year: int | None
     channel: str
     recorded_at: datetime
     files: tuple[Path, ...]
@@ -614,6 +616,7 @@ def scan_short(
                 stem=stem,
                 title=title,
                 name=" ".join(identity.name.split()) or title,
+                year=identity.year,
                 channel=channel,
                 recorded_at=recorded_at,
                 files=files,

@@ -13,6 +13,7 @@ from .domain import EpgEvent, TimerOptions, TimerRecord
 from .planner import DesiredTimerSet, TimerIntent
 from .registry import ManagedTimer, TimerOperation, TimerRegistry, timer_signature
 from .library import normalize_title
+from .rules import event_info_line_and_year
 
 
 @dataclass
@@ -900,6 +901,9 @@ def _event_payload(event: EpgEvent, movie_key: str, reason: str = "") -> dict[st
         "description": event.description,
         "start": event.start.isoformat(),
         "stop": event.stop.isoformat(),
+        # The release year, so a timer whose airing left the snapshot still
+        # shows which film it is - two films can share a name.
+        "year": event_info_line_and_year(event)[1],
     }
 
 
