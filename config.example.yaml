@@ -421,6 +421,14 @@ maintenance:
         - { below_minutes: 90, minutes: 4 }
         - { below_minutes: 120, minutes: 5 }
         - { minutes: 6 }
+    - source: "/recording_pool/rec_too_short"
+      archive: "/recording_pool/.Recycle.Bin/rec_too_short"
+      tolerance:
+        - { below_minutes: 10, minutes: 2 }
+        - { below_minutes: 60, minutes: 3 }
+        - { below_minutes: 90, minutes: 4 }
+        - { below_minutes: 120, minutes: 5 }
+        - { minutes: 6 }
   # Duplicates: the library already holds the name Avior-Go would write.
   recording_pools:
     - source: "/recording_pool/TooManyErrors"
