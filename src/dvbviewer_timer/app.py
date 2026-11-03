@@ -1660,13 +1660,37 @@ class TimerApplication:
         async with self._library_scan_lock:
             wanted = list(roots or self.config.media.search_paths)
             started = time.perf_counter()
-            index = await asyncio.to_thread(
-                self.library_scanner,
-                [Path(root) for root in wanted],
-                self.library_cache,
-                series_prefixes=self.config.media.series_prefixes,
-                series_banners=self.config.media.series_banners,
-            )
+            # A rescan is a run of its own: the history answers "when was the
+            # index rebuilt, from which roots, and how long did it take".
+            run_id = uuid.uuid4().hex
+            self.run_history.start(run_id, "library-scan")
+            try:
+                index = await asyncio.to_thread(
+                    self.library_scanner,
+                    [Path(root) for root in wanted],
+                    self.library_cache,
+                    series_prefixes=self.config.media.series_prefixes,
+                    series_banners=self.config.media.series_banners,
+                )
+            except Exception as exc:
+                await asyncio.to_thread(
+                    self.run_history.finish,
+                    run_id,
+                    status="error",
+                    error=str(exc),
+                    error_detail=None,
+                    added=0,
+                    edited=0,
+                    deleted=0,
+                    skipped=0,
+                    sections={"scan": round(time.perf_counter() - started, 1)},
+                    conflicts=[],
+                    epg_events=None,
+                    library_movies=None,
+                    managed_timers=None,
+                    operations=[],
+                )
+                raise
             self.last_library = index
             self.last_library_scanned_at = index.scanned_at
             self.last_library_count = len(index.movies)
@@ -1676,6 +1700,23 @@ class TimerApplication:
             self.last_root_bytes = index.root_bytes
             await self._save_library(index)
             self.pending_cache.invalidate()
+            await asyncio.to_thread(
+                self.run_history.finish,
+                run_id,
+                status="ok",
+                error=None,
+                error_detail=None,
+                added=0,
+                edited=0,
+                deleted=0,
+                skipped=0,
+                sections={"scan": round(time.perf_counter() - started, 1)},
+                conflicts=[],
+                epg_events=None,
+                library_movies=len(index.movies),
+                managed_timers=None,
+                operations=[],
+            )
             return {
                 "roots": wanted,
                 "movies": len(index.movies),

@@ -216,7 +216,9 @@ export const de: Record<string, string> = {
   "Read-only view. Editing is off; turning it on reloads the file from disk, so the form starts from the state that is really there.":
     "Schreibgeschützte Ansicht. Bearbeiten ist aus; das Einschalten lädt die Datei von der Platte neu, sodass das Formular vom tatsächlichen Stand ausgeht.",
   "Reconcile interval (seconds)": "Abgleich-Intervall (Sekunden)",
-  "Reconcile now": "Jetzt abgleichen",
+  "Run full cycle": "Vollständigen Lauf starten",
+  "Fetches the EPG, scans the library, applies the rules and writes the timers.":
+    "Ruft das EPG ab, scannt die Bibliothek, wendet die Regeln an und schreibt die Timer.",
   "Reconciliation result": "Abgleichergebnis",
   Recorded: "Aufgenommen",
   "Recording folder": "Aufnahmeordner",
@@ -532,4 +534,8 @@ export const de: Record<string, string> = {
   "Timer planning": "Timer-Planung",
   "Include list": "Include-Liste",
   "Exclude list": "Exclude-Liste",
+  "schedule": "Zeitplan",
+  "manual": "manuell",
+  "replan": "Regeländerung",
+  "library-scan": "Bibliotheks-Scan",
 };

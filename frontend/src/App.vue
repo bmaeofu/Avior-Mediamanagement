@@ -2222,7 +2222,13 @@ onBeforeUnmount(() => {
                 <p class="muted">{{ t("Monitoring and policy status. Matching events proceed automatically; no per-event approval is required.") }}</p>
               </div>
               <div class="heading-actions">
-                <v-btn color="primary" prepend-icon="mdi-sync" :loading="reconciling" @click="runReconciliation">{{ t("Reconcile now") }}</v-btn>
+                <v-btn
+                  color="primary"
+                  prepend-icon="mdi-sync"
+                  :loading="reconciling"
+                  :title="t('Fetches the EPG, scans the library, applies the rules and writes the timers.')"
+                  @click="runReconciliation"
+                >{{ t("Run full cycle") }}</v-btn>
               </div>
             </section>
 
@@ -3821,7 +3827,7 @@ onBeforeUnmount(() => {
                 </v-card-text>
                 <v-card-actions>
                   <v-btn color="primary" :loading="chatReconciling" @click="startChatReconcile">
-                    {{ t("Reconcile now") }}</v-btn>
+                    {{ t("Run full cycle") }}</v-btn>
                   <v-btn variant="text" @click="chatOffer = null">{{ t("Not now") }}</v-btn>
                 </v-card-actions>
               </v-card>
@@ -3857,7 +3863,7 @@ onBeforeUnmount(() => {
                       <td>{{ formatDate(run.started_at) }}</td>
                       <td>{{ runDuration(run) }}</td>
                       <td><v-chip size="small" :color="actionColor(run.status)" variant="tonal">{{ run.status }}</v-chip><span v-if="run.error" class="table-subtitle error-text">{{ run.error }}</span></td>
-                      <td>{{ run.trigger }}</td>
+                      <td>{{ tServer(run.trigger) }}</td>
                       <td>{{ run.added }}</td>
                       <td>{{ run.edited }}</td>
                       <td>{{ run.deleted }}</td>
