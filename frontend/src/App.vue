@@ -3057,8 +3057,8 @@ onBeforeUnmount(() => {
                 <v-select v-model="filterRuleAction" :items="ruleActionOptions" item-title="title" item-value="value" :label="t('Rule decision')" density="compact" hide-details />
                 <v-select v-model="filterTimerPlan" :items="timerPlanOptions" item-title="title" item-value="value" :label="t('Timer plan')" density="compact" hide-details />
                 <v-btn variant="text" @click="filterChannel = null; filterTitle = ''; filterFrom = ''; filterTo = ''; filterMinMinutes = ''; filterMaxMinutes = ''; decisionTypeFilter = 'all'; filterRuleAction = 'all'; filterTimerPlan = 'all'">{{ t("Clear") }}</v-btn>
-                <v-btn color="primary" :disabled="!selectedIncludable.length" @click="onIncludeSelected">
-                  {{ t("Include {count} selected", { count: selectedIncludable.length || "" }) }}
+                <v-btn class="filter-action" color="primary" :disabled="!selectedIncludable.length" @click="onIncludeSelected">
+                  {{ t("Include {count}", { count: selectedIncludable.length }) }}
                 </v-btn>
               </div>
               <p class="muted small-note">
@@ -4210,6 +4210,9 @@ h3 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -.015em; }
 /* A search field has to show what was typed: twenty characters plus the clear
    button. One column of the grid is too narrow for that, so it takes two. */
 .filter-grid .filter-wide { grid-column: span 2; min-width: 22em; }
+/* A button in the grid keeps its label readable: it may wrap and shrink instead
+   of being cut off by the column width. */
+.filter-grid .filter-action { white-space: normal; height: auto; min-height: 40px; min-width: 0; padding: 6px 12px; line-height: 1.2; }
 @media (max-width: 720px) { .filter-grid .filter-wide { grid-column: span 1; min-width: 0; } }
 .include-list { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; }
 .type-filter { max-width: 170px; }
