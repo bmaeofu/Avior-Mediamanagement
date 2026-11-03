@@ -3187,11 +3187,11 @@ onBeforeUnmount(() => {
               </v-window-item>
 
               <v-window-item value="exclusions">
-                    <p class="muted small-note">{{ t("Excluded series are never scheduled, whichever rule would match. A deleted exclusion makes the series eligible again on the next cycle.") }}</p>
+                    <p class="muted small-note">{{ t("An excluded name is never scheduled, whichever rule would match. A deleted exclusion makes it eligible again on the next cycle.") }}</p>
                     <div class="filter-grid exclusion-add">
                       <v-text-field
                         v-model="newExclusionName"
-                        :label="t('Series or magazine name')"
+                        :label="t('Name to exclude')"
                         density="compact"
                         hide-details
                         :placeholder="t('NaturNah')"
@@ -3202,10 +3202,10 @@ onBeforeUnmount(() => {
                     </div>
                     <p class="muted small-note">
                       {{ t("A name covers its issues as well: excluding") }}<em>{{ t("NaturNah") }}</em> {{ t("also covers") }}<em>{{ t("NaturNah: Die Robbenwächter") }}</em>{{ t(". The separator after the name is what keeps a different programme starting with the same words untouched.") }}</p>
-                    <div v-if="!exclusions.length" class="empty-state">{{ t("No series excluded.") }}</div>
+                    <div v-if="!exclusions.length" class="empty-state">{{ t("No name excluded.") }}</div>
                     <div v-else class="table-scroll">
                       <table class="data-table">
-                        <thead><tr><th>{{ t("Series") }}</th><th>{{ t("Identity") }}</th><th></th></tr></thead>
+                        <thead><tr><th>{{ t("Name") }}</th><th>{{ t("Identity") }}</th><th></th></tr></thead>
                         <tbody>
                           <tr v-for="entry in exclusions" :key="entry.key">
                             <td><strong>{{ entry.label }}</strong></td>

@@ -754,7 +754,7 @@ def test_an_operator_exclusion_outranks_an_operator_include(tmp_path: Path) -> N
 
     assert result.json()["timers_added"] == 0
     assert decisions.json()[0]["action"] == "exclude"
-    assert decisions.json()[0]["reason"] == "series excluded by operator"
+    assert decisions.json()[0]["reason"] == "name excluded by operator"
 
 
 def test_including_one_episode_covers_the_whole_series(tmp_path: Path) -> None:
@@ -2063,7 +2063,7 @@ def test_a_configured_exclusion_applies_without_touching_the_registry(tmp_path: 
         {"key": "allesgelogen", "label": "Alles gelogen", "source": "config"}
     ]
     assert decisions.json()[0]["action"] == "exclude"
-    assert "series excluded by operator" in decisions.json()[0]["reason"]
+    assert "name excluded by operator" in decisions.json()[0]["reason"]
 
 
 def test_the_rule_editor_gets_match_counts_from_the_real_engine(tmp_path: Path) -> None:

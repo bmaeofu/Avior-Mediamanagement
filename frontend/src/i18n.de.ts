@@ -106,8 +106,8 @@ export const de: Record<string, string> = {
     "Alle Aufnahmen, die der letzte Scan unter den konfigurierten Ordnern gefunden hat. Der Index liest nur Namen; die Auflösung der sichtbaren Seite stammt aus dem Aufnahme-Log neben jeder Datei.",
   "Example title": "Beispieltitel",
   Exclude: "Ausschließen",
-  "Excluded series are never scheduled, whichever rule would match. A deleted exclusion makes the series eligible again on the next cycle.":
-    "Ausgeschlossene Serien werden nie eingeplant, welche Regel auch treffen würde. Eine gelöschte Ausnahme macht die Serie im nächsten Zyklus wieder wählbar.",
+  "An excluded name is never scheduled, whichever rule would match. A deleted exclusion makes it eligible again on the next cycle.":
+    "Ein ausgeschlossener Name wird nie eingeplant, welche Regel auch treffen würde. Eine gelöschte Ausnahme macht ihn im nächsten Zyklus wieder wählbar.",
   Explanation: "Begründung",
   "FILM CLASSIFICATION": "FILMKLASSIFIKATION",
   File: "Datei",
@@ -166,7 +166,7 @@ export const de: Record<string, string> = {
   "No redundant foreign timer found.": "Kein überflüssiger fremder Timer gefunden.",
   "No rules configured. Automatic scheduling remains disabled until a rule is added.":
     "Keine Regeln konfiguriert. Die automatische Planung bleibt deaktiviert, bis eine Regel hinzugefügt wird.",
-  "No series excluded.": "Keine Serie ausgeschlossen.",
+  "No name excluded.": "Kein Name ausgeschlossen.",
   "No successful response yet.": "Noch keine erfolgreiche Antwort.",
   "No text file beside this recording.": "Keine Textdatei neben dieser Aufnahme.",
   "No timer for this series.": "Kein Timer für diese Serie.",
@@ -252,7 +252,7 @@ export const de: Record<string, string> = {
   Series: "Serien",
   "Series episodes": "Serienfolgen",
   "Series name": "Serienname",
-  "Series or magazine name": "Serien- oder Magazinname",
+  "Name to exclude": "Auszuschließender Name",
   "Server credentials remain in environment secrets. A valid save stores the configuration; the next scheduled cycle applies it.":
     "Server-Zugangsdaten bleiben in Umgebungsgeheimnissen. Ein gültiges Speichern legt die Konfiguration ab; der nächste geplante Zyklus wendet sie an.",
   "Service dates": "Sendedaten",
@@ -451,7 +451,7 @@ export const de: Record<string, string> = {
   "new matching movie": "neuer passender Film",
   "no deterministic film rule matched": "keine deterministische Filmregel traf",
   "series is already in the library; this episode is missing": "Serie ist bereits in der Bibliothek; diese Folge fehlt",
-  "series excluded by operator": "Serie vom Operator ausgeschlossen",
+  "name excluded by operator": "Name vom Operator ausgeschlossen",
   "selected by operator": "vom Operator ausgewählt",
   "not-applicable": "nicht zutreffend",
   "add": "hinzufügen",

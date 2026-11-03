@@ -487,7 +487,7 @@ def _apply_series_exclusion(
     return replace(
         decision,
         action="exclude",
-        reason="series excluded by operator",
+        reason="name excluded by operator",
         confidence=None,
         origin="operator",
     )
