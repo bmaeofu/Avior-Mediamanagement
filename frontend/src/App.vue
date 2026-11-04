@@ -3802,16 +3802,31 @@ onBeforeUnmount(() => {
                       <tbody>
                         <tr v-for="item in visibleDecisions" :key="`${item.event.channel_id}-${item.event.event_id}-${item.event.pdc}-${item.event.start}`">
                           <td class="select-cell">
-                            <v-checkbox-btn
-                              :model-value="!!item.movie_key && selectedDecisionKeys.includes(item.movie_key)"
-                              :disabled="!item.movie_key"
-                              density="compact"
-                              @update:model-value="toggleDecision(item.movie_key)"
-                            />
-                            <!-- The row actions belong with the selection: they are
-                                 the first thing in reach and no longer stack three
-                                 more lines into the rule cell. -->
-                            <div class="row-actions">
+                            <!-- Tick and the three row actions share one line: stacked
+                                 they made every row three buttons tall. -->
+                            <div class="select-row">
+                              <v-checkbox-btn
+                                :model-value="!!item.movie_key && selectedDecisionKeys.includes(item.movie_key)"
+                                :disabled="!item.movie_key"
+                                density="compact"
+                                @update:model-value="toggleDecision(item.movie_key)"
+                              />
+                              <v-btn
+                                v-if="item.included"
+                                size="x-small"
+                                variant="text"
+                                prepend-icon="mdi-check"
+                                disabled
+                              >{{ t("Included") }}</v-btn>
+                              <v-btn
+                                v-else
+                                size="x-small"
+                                variant="text"
+                                color="primary"
+                                prepend-icon="mdi-plus"
+                                :disabled="!item.movie_key"
+                                @click="onIncludeBroadcast(item)"
+                              >{{ t("Include") }}</v-btn>
                               <v-btn
                                 size="x-small"
                                 variant="text"
@@ -3840,23 +3855,6 @@ onBeforeUnmount(() => {
                           <td class="rule-cell">
                             <div class="rule-line">
                               <v-chip size="small" :color="actionColor(item.action)" variant="tonal">{{ item.action }}</v-chip>
-                              <!-- The include state is a chip-sized toggle, not a
-                                   third text line. -->
-                              <v-btn
-                                v-if="item.included"
-                                size="x-small"
-                                variant="text"
-                                prepend-icon="mdi-check"
-                                disabled
-                              >{{ t("Included") }}</v-btn>
-                              <v-btn
-                                v-else
-                                size="x-small"
-                                variant="text"
-                                prepend-icon="mdi-plus"
-                                :disabled="!item.movie_key"
-                                @click="onIncludeBroadcast(item)"
-                              >{{ t("Include") }}</v-btn>
                             </div>
                             <span class="table-subtitle">{{ t(item.origin === "llm" ? "LLM-derived" : item.origin === "rules" ? "Deterministic rule" : item.origin === "operator" ? "Operator override" : item.origin === "series" ? "Same series as an included episode" : item.origin === "library" ? "Series already in the library" : "Unresolved") }}
                               <span v-if='item.origin === "llm" && item.confidence !== null'> · {{ t("Confidence {percent}%", { percent: Math.round(item.confidence * 100) }) }}</span>
@@ -4878,6 +4876,8 @@ h3 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -.015em; }
 .suggestion-row { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 .library-pager { display: flex; justify-content: flex-end; gap: 8px; padding: 4px 12px 8px; }
 .row-actions { white-space: nowrap; }
+.select-cell { white-space: nowrap; }
+.select-row { display: flex; align-items: center; gap: 2px; }
 .error-count { color: #b3261e; font-weight: 600; }
 .row-actions .v-btn { margin-left: 2px; }
 .sidecar-title { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
