@@ -1117,8 +1117,10 @@ def test_an_excluded_title_is_not_reported_as_included(tmp_path: Path) -> None:
     row = decisions.json()[0]
     assert row["excluded"] is True
     assert row["included"] is False
-    # Nothing claims a second list, so no warning is recorded either.
-    assert log.json()["total"] == 0
+    # Nothing claims a second list, so no warning is recorded either. The start
+    # itself writes one INFO line, which is not this test's business.
+    warnings = log.json()["entries"]
+    assert [entry for entry in warnings if entry["level"] in ("warning", "error")] == []
 
 
 def test_an_episode_counts_as_excluded_when_its_series_is(tmp_path: Path) -> None:

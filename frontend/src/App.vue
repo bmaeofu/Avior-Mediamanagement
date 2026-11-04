@@ -1158,29 +1158,22 @@ const bootAreas = computed(() => {
     }));
 });
 
-// Every start leaves exactly one line in the application log, classified by its
-// outcome: ERROR when an area failed, WARNING when it merely took long, INFO when
-// it was unremarkable. The detail keeps the per-area timings, which is what makes
-// a later "it was slow on Monday" searchable.
+// A browser reload is not a service start - the backend keeps running and says so
+// itself. Only a failed or slow load is worth a line here, so pressing F5 does not
+// fill the log with restarts.
 async function reportBoot(): Promise<void> {
   const entries = bootAreas.value;
   if (!entries.length) return;
   const failed = entries.filter((area) => area.state === "error");
   const slowest = entries.reduce((worst, area) => Math.max(worst, area.ms ?? 0), 0);
-  const level: "error" | "warning" | "info" = failed.length
-    ? "error"
-    : slowest > 2000
-      ? "warning"
-      : "info";
+  if (!failed.length && slowest <= 3000) return;
   const message = failed.length
-    ? t("Start with errors")
-    : slowest > 2000
-      ? t("Start took {seconds} s", { seconds: (slowest / 1000).toFixed(1) })
-      : t("Start finished");
+    ? t("Page load with errors")
+    : t("Page load took {seconds} s", { seconds: (slowest / 1000).toFixed(1) });
   const detail = entries
     .map((area) => `${area.label} ${area.ms ?? 0} ms${area.error ? ` — ${area.error}` : ""}`)
     .join(" · ");
-  await recordClientLog(level, "start", message, detail, "startup");
+  await recordClientLog(failed.length ? "error" : "warning", "ui", message, detail, "page-load");
 }
 
 const pendingLabel = computed(() =>

@@ -2545,6 +2545,14 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
+        # The one place that knows a process starts: a browser reload is not one.
+        service.log.record(
+            "info",
+            "service",
+            "Dienst gestartet",
+            key="service-boot",
+            detail=f"{len(service.config.media.search_paths)} Wurzeln · {len(service.config.channels)} Sender",
+        )
         scheduler = asyncio.create_task(service.run_scheduler()) if start_scheduler else None
         try:
             yield
