@@ -2434,8 +2434,13 @@ onBeforeUnmount(() => {
           <v-window-item value="overview">
             <section class="section-heading">
               <div>
-                <h2>{{ t("System overview") }} <span class="eyebrow">{{ t("AUTOMATIC SELECTION") }}</span></h2>
-                <p class="muted">{{ t("Monitoring and policy status. Matching events proceed automatically; no per-event approval is required.") }}</p>
+                <div class="heading-line"><h2>{{ t("System overview") }} <span class="eyebrow">{{ t("Automatic selection") }}</span></h2>
+                <v-menu location="bottom start" offset="6">
+                  <template #activator="{ props }">
+                    <v-btn v-bind="props" class="info-button" icon="mdi-information-outline" variant="text" size="small" :title="t('About this view')" :aria-label="t('About this view')" />
+                  </template>
+                  <v-card class="info-card"><div class="info-text">{{ t("Monitoring and policy status. Matching events proceed automatically; no per-event approval is required.") }}</div></v-card>
+                </v-menu></div>
               </div>
               <div class="heading-actions">
                 <v-btn
@@ -2452,7 +2457,7 @@ onBeforeUnmount(() => {
             <v-card class="content-card global-search">
               <div class="card-heading">
                 <div>
-                  <h3>{{ t("Library, recording drive and timers") }} <span class="eyebrow">{{ t("SEARCH EVERYWHERE") }}</span></h3>
+                  <h3>{{ t("Library, recording drive and timers") }} <span class="eyebrow">{{ t("Search everywhere") }}</span></h3>
                 </div>
               </div>
               <v-text-field
@@ -2618,7 +2623,7 @@ onBeforeUnmount(() => {
             <div class="overview-grid">
               <v-card class="content-card">
                 <div class="card-heading">
-                  <div><h3>{{ t("Configured movie roots") }} <span class="eyebrow">{{ t("LIBRARY") }}</span></h3></div>
+                  <div><h3>{{ t("Configured movie roots") }} <span class="eyebrow">{{ t("Library") }}</span></h3></div>
                   <v-chip size="small" :color="status?.scan_errors.length ? 'warning' : 'success'" variant="tonal">
                     {{ status?.scan_errors.length ? t("Needs attention") : status?.library_scanned_at ? t("{count} recordings", { count: (status?.library_movies ?? 0).toLocaleString(dateLocale) }) : t("Waiting for scan") }}
                   </v-chip>
@@ -2644,7 +2649,7 @@ onBeforeUnmount(() => {
 
               <v-card class="content-card">
                 <div class="card-heading">
-                  <div><h3>{{ t("Reconciliation result") }} <span class="eyebrow">{{ t("LATEST RUN") }}</span></h3></div>
+                  <div><h3>{{ t("Reconciliation result") }} <span class="eyebrow">{{ t("Latest run") }}</span></h3></div>
                   <v-chip size="small" :color="statusColor" variant="tonal">{{ status?.status ?? "not-run" }}</v-chip>
                 </div>
                 <div v-if="status?.status === 'running'" class="phase-live">
@@ -2671,8 +2676,13 @@ onBeforeUnmount(() => {
           <v-window-item value="configuration">
             <section class="section-heading">
               <div>
-                <h2>{{ t("Configuration") }} <span class="eyebrow">{{ t("AUTOMATION POLICY") }}</span></h2>
-                <p class="muted">{{ t("Edit the channel whitelist, film rules, library roots, quality policy, and timer defaults.") }}</p>
+                <div class="heading-line"><h2>{{ t("Configuration") }} <span class="eyebrow">{{ t("Automation policy") }}</span></h2>
+                <v-menu location="bottom start" offset="6">
+                  <template #activator="{ props }">
+                    <v-btn v-bind="props" class="info-button" icon="mdi-information-outline" variant="text" size="small" :title="t('About this view')" :aria-label="t('About this view')" />
+                  </template>
+                  <v-card class="info-card"><div class="info-text">{{ t("Edit the channel whitelist, film rules, library roots, quality policy, and timer defaults.") }}</div></v-card>
+                </v-menu></div>
               </div>
               <div class="heading-actions">
                 <v-btn color="primary" prepend-icon="mdi-content-save-check-outline" :disabled="!config || !configEditing" :loading="saving" @click="saveConfirmation = true">{{ t("Save and apply") }}</v-btn>
@@ -2745,7 +2755,7 @@ onBeforeUnmount(() => {
             <div v-if="config" class="config-layout" :class="{ 'config-readonly': !configEditing }">
               <div class="config-sections">
                 <v-card class="content-card">
-                  <div class="card-heading"><div><h3>{{ t("Media Server") }} <span class="eyebrow">{{ t("CONNECTION") }}</span></h3></div><v-icon icon="mdi-server-outline" /></div>
+                  <div class="card-heading"><div><h3>{{ t("Media Server") }} <span class="eyebrow">{{ t("Connection") }}</span></h3></div><v-icon icon="mdi-server-outline" /></div>
                   <v-text-field v-model="config.server.base_url" :label="t('Base URL')" :placeholder="t('http://dvbms:8089')" />
                   <v-text-field v-model="config.avior_go.mongo_url" :label="t('Avior MongoDB URL')" :placeholder="t('mongodb://192.168.178.75:27017')" />
                   <v-text-field v-model="config.avior_go.database" :label="t('Database')" />
@@ -2757,7 +2767,7 @@ onBeforeUnmount(() => {
                 </v-card>
 
                 <v-card class="content-card">
-                  <div class="card-heading"><div><h3>{{ t("Allowed HD channels") }} <span class="eyebrow">{{ t("CHANNEL WHITELIST") }}</span></h3></div><v-chip size="small" variant="tonal">{{ config.channels.length }} selected</v-chip></div>
+                  <div class="card-heading"><div><h3>{{ t("Allowed HD channels") }} <span class="eyebrow">{{ t("Channel whitelist") }}</span></h3></div><v-chip size="small" variant="tonal">{{ config.channels.length }} selected</v-chip></div>
                   <p class="muted small-note">{{ t("Only checked channels are scanned. New DVBMS channels are never added implicitly.") }}</p>
                   <div v-if="uniqueChannels.length" class="channel-grid">
                     <v-checkbox
@@ -2776,7 +2786,7 @@ onBeforeUnmount(() => {
                 </v-card>
 
                 <v-card class="content-card">
-                  <div class="card-heading"><div><h3>{{ t("Recursive search paths") }} <span class="eyebrow">{{ t("MOVIE LIBRARY") }}</span></h3></div><v-icon icon="mdi-folder-search-outline" /></div>
+                  <div class="card-heading"><div><h3>{{ t("Recursive search paths") }} <span class="eyebrow">{{ t("Movie library") }}</span></h3></div><v-icon icon="mdi-folder-search-outline" /></div>
                   <div v-for="(path, index) in config.media.search_paths" :key="index" :data-path-index="index" class="path-row">
                     <v-text-field v-model="config.media.search_paths[index]" :label="t('Container path')" hide-details />
                     <v-btn icon="mdi-delete-outline" variant="text" color="error" aria-label="Remove search path" @click="removeSearchPath(index)" />
@@ -2790,7 +2800,7 @@ onBeforeUnmount(() => {
 
                 <v-card class="content-card">
                   <div class="card-heading">
-                    <div><h3>{{ t("Film rules") }} <span class="eyebrow">{{ t("FILM CLASSIFICATION") }}</span></h3></div>
+                    <div><h3>{{ t("Film rules") }} <span class="eyebrow">{{ t("Film classification") }}</span></h3></div>
                     <div class="rule-actions">
                       <v-btn variant="text" size="small" :loading="previewing" @click="refreshRuleMatches">{{ t("Count matches") }}</v-btn>
                       <v-btn variant="tonal" size="small" prepend-icon="mdi-plus" @click="addRule">{{ t("Add rule") }}</v-btn>
@@ -2883,7 +2893,7 @@ onBeforeUnmount(() => {
                 </v-card>
 
                 <v-card class="content-card">
-                  <div class="card-heading"><div><h3>{{ t("Duplicate and quality thresholds") }} <span class="eyebrow">{{ t("QUALITY POLICY") }}</span></h3></div><v-icon icon="mdi-shield-check-outline" /></div>
+                  <div class="card-heading"><div><h3>{{ t("Duplicate and quality thresholds") }} <span class="eyebrow">{{ t("Quality policy") }}</span></h3></div><v-icon icon="mdi-shield-check-outline" /></div>
                   <div class="field-grid">
                     <v-text-field v-model.number="config.quality.duration_tolerance_percent" type="number" min="0" max="100" :label="t('Runtime identity / completeness tolerance (%)')" />
                   </div>
@@ -2891,7 +2901,7 @@ onBeforeUnmount(() => {
                 </v-card>
 
                 <v-card class="content-card">
-                  <div class="card-heading"><div><h3>{{ t("Scheduling defaults") }} <span class="eyebrow">{{ t("TIMER POLICY") }}</span></h3></div><v-icon icon="mdi-timer-cog-outline" /></div>
+                  <div class="card-heading"><div><h3>{{ t("Scheduling defaults") }} <span class="eyebrow">{{ t("Timer policy") }}</span></h3></div><v-icon icon="mdi-timer-cog-outline" /></div>
                   <div class="field-grid">
                     <v-text-field v-model.number="config.timer.max_open_timers_per_movie" type="number" min="1" :label="t('Maximum open timers per movie')" />
                     <v-text-field v-model.number="config.timer.pre_minutes" type="number" min="0" :label="t('Padding before (minutes)')" />
@@ -2906,7 +2916,7 @@ onBeforeUnmount(() => {
                 </v-card>
 
                 <v-card class="content-card">
-                  <div class="card-heading"><div><h3>{{ t("LLM settings") }} <span class="eyebrow">{{ t("OPTIONAL CLASSIFIER") }}</span></h3></div><v-switch v-model="config.llm.enabled" :label="t('Enabled')" color="primary" hide-details inset /></div>
+                  <div class="card-heading"><div><h3>{{ t("LLM settings") }} <span class="eyebrow">{{ t("Optional classifier") }}</span></h3></div><v-switch v-model="config.llm.enabled" :label="t('Enabled')" color="primary" hide-details inset /></div>
                   <div class="field-grid">
                     <v-text-field v-model="config.llm.base_url" :label="t('OpenAI-compatible base URL')" :disabled="!config.llm.enabled" />
                     <v-text-field v-model="config.llm.model" :label="t('Model')" :disabled="!config.llm.enabled" />
@@ -2917,7 +2927,7 @@ onBeforeUnmount(() => {
               </div>
 
               <v-card class="yaml-card">
-                <div class="card-heading"><div><h3>{{ t("Validated YAML") }} <span class="eyebrow">{{ t("ADVANCED") }}</span></h3></div><v-btn size="small" variant="tonal" @click="applyYamlToForm">{{ t("Apply to form") }}</v-btn></div>
+                <div class="card-heading"><div><h3>{{ t("Validated YAML") }} <span class="eyebrow">{{ t("Advanced") }}</span></h3></div><v-btn size="small" variant="tonal" @click="applyYamlToForm">{{ t("Apply to form") }}</v-btn></div>
                 <p class="muted small-note">{{ t("Changes in the form update this document. To edit YAML directly, apply it to the form before saving.") }}</p>
                 <v-textarea v-model="configYaml" class="yaml-editor" auto-grow rows="32" spellcheck="false" aria-label="Configuration YAML" />
                 <v-btn block color="primary" prepend-icon="mdi-content-save-check-outline" :loading="saving" @click="saveConfirmation = true">{{ t("Save and apply configuration") }}</v-btn>
@@ -2931,9 +2941,13 @@ onBeforeUnmount(() => {
               <v-window-item value="all">
             <section class="section-heading">
               <div>
-                <h2>{{ t("Media Library") }} <span class="eyebrow">{{ t("THE RECORDING INDEX") }}</span></h2>
-                <p class="muted">
-                  {{ t("Every recording the last scan found under the configured roots. The index reads names only; the resolution of the visible page comes from the recording log beside each file.") }}</p>
+                <div class="heading-line"><h2>{{ t("Media Library") }} <span class="eyebrow">{{ t("The recording index") }}</span></h2>
+                <v-menu location="bottom start" offset="6">
+                  <template #activator="{ props }">
+                    <v-btn v-bind="props" class="info-button" icon="mdi-information-outline" variant="text" size="small" :title="t('About this view')" :aria-label="t('About this view')" />
+                  </template>
+                  <v-card class="info-card"><div class="info-text">{{ t("Every recording the last scan found under the configured roots. The index reads names only; the resolution of the visible page comes from the recording log beside each file.") }}</div></v-card>
+                </v-menu></div>
               </div>
               <div class="library-head-actions">
                 <v-btn-toggle v-model="librarySection" mandatory divided density="compact" variant="outlined" class="section-switch">
@@ -3219,9 +3233,13 @@ onBeforeUnmount(() => {
               <v-window-item value="series">
             <section class="section-heading">
               <div>
-                <h2>{{ t("Series episodes") }} <span class="eyebrow">{{ t("ONE SERIES, EVERY EPISODE") }}</span></h2>
-                <p class="muted">
-                  {{ t("What the library holds, what a timer records, what airs next — grouped by the same series key the planner uses, so a file called \"Serie - Folge\" and an airing called \"Serie (716)\" land in the same list.") }}</p>
+                <div class="heading-line"><h2>{{ t("Series episodes") }} <span class="eyebrow">{{ t("One series, every episode") }}</span></h2>
+                <v-menu location="bottom start" offset="6">
+                  <template #activator="{ props }">
+                    <v-btn v-bind="props" class="info-button" icon="mdi-information-outline" variant="text" size="small" :title="t('About this view')" :aria-label="t('About this view')" />
+                  </template>
+                  <v-card class="info-card"><div class="info-text">{{ t("What the library holds, what a timer records, what airs next — grouped by the same series key the planner uses, so a file called \"Serie - Folge\" and an airing called \"Serie (716)\" land in the same list.") }}</div></v-card>
+                </v-menu></div>
               </div>
               <div class="library-head-actions">
                 <!-- The switch has to be reachable from both views: the series
@@ -3315,7 +3333,7 @@ onBeforeUnmount(() => {
               <v-card class="content-card table-card">
                 <div class="card-heading">
                   <div>
-                    <h3>{{ t("{series} — {count} episodes", { series: seriesResult.series, count: seriesResult.library_count || 0 }) }} <span class="eyebrow">{{ t("IN THE LIBRARY") }}</span></h3>
+                    <h3>{{ t("{series} — {count} episodes", { series: seriesResult.series, count: seriesResult.library_count || 0 }) }} <span class="eyebrow">{{ t("In the library") }}</span></h3>
                     <p class="muted small-note">
                       {{ t("Nr. = the number from the file name. \"—\" means the file carries none; those rows sort last.") }}</p>
                   </div>
@@ -3393,7 +3411,7 @@ onBeforeUnmount(() => {
               <v-card class="content-card table-card">
                 <div class="card-heading">
                   <div>
-                    <h3>{{ t("Planned or running — {count}", { count: seriesResult.planned_count || 0 }) }} <span class="eyebrow">{{ t("RECORDED BY A TIMER") }}</span></h3>
+                    <h3>{{ t("Planned or running — {count}", { count: seriesResult.planned_count || 0 }) }} <span class="eyebrow">{{ t("Recorded by a timer") }}</span></h3>
                   </div>
                   <v-select
                     v-model="seriesPlannedSort"
@@ -3428,7 +3446,7 @@ onBeforeUnmount(() => {
               <v-card class="content-card table-card">
                 <div class="card-heading">
                   <div>
-                    <h3>{{ t("Airing ahead — {count}", { count: seriesResult.airing_count || 0 }) }} <span class="eyebrow">{{ t("IN THE GUIDE") }}</span></h3>
+                    <h3>{{ t("Airing ahead — {count}", { count: seriesResult.airing_count || 0 }) }} <span class="eyebrow">{{ t("In the guide") }}</span></h3>
                   </div>
                   <v-select
                     v-model="seriesAirSort"
@@ -3475,10 +3493,13 @@ onBeforeUnmount(() => {
           <v-window-item value="clean">
             <section class="section-heading">
               <div>
-                <h2>{{ t("Housekeeping") }} <span class="eyebrow">{{ t("CLEAN RECORDING DRIVE") }}</span></h2>
-                <p class="muted">
-                  {{ t("Tasks that tidy the recording pools. Nothing is deleted: every match is moved into its archive folder, so a move can be undone by hand. Each configured folder is one task with its own directory.") }}
-                </p>
+                <div class="heading-line"><h2>{{ t("Housekeeping") }} <span class="eyebrow">{{ t("Clean recording drive") }}</span></h2>
+                <v-menu location="bottom start" offset="6">
+                  <template #activator="{ props }">
+                    <v-btn v-bind="props" class="info-button" icon="mdi-information-outline" variant="text" size="small" :title="t('About this view')" :aria-label="t('About this view')" />
+                  </template>
+                  <v-card class="info-card"><div class="info-text">{{ t("Tasks that tidy the recording pools. Nothing is deleted: every match is moved into its archive folder, so a move can be undone by hand. Each configured folder is one task with its own directory.") }}</div></v-card>
+                </v-menu></div>
               </div>
               <v-btn color="primary" prepend-icon="mdi-magnify" :loading="poolLoading" @click="scanPools">{{ t("Scan pools") }}</v-btn>
             </section>
@@ -3500,7 +3521,7 @@ onBeforeUnmount(() => {
                 <h3>
                   {{ task.source }}
                   <span class="eyebrow">
-                    {{ task.kind === "short" ? t("RECORDINGS TOO SHORT IN THE POOL") : t("DUPLICATE RECORDINGS IN THE POOL") }}
+                    {{ task.kind === "short" ? t("Recordings too short in the pool") : t("Duplicate recordings in the pool") }}
                   </span>
                 </h3>
                 <!-- The two folders stay on the heading line: they are labels for
@@ -3684,7 +3705,13 @@ onBeforeUnmount(() => {
             <v-window v-model="planSection" class="content-window">
               <v-window-item value="decisions">
                 <section class="section-heading">
-                  <div><h2>{{ t("Candidate decisions") }} <span class="eyebrow">{{ t("COMPLETE EPG SNAPSHOT") }}</span></h2><p class="muted">{{ t("Rule explanations and the automatic timer-plan outcome for every reviewed event.") }}</p></div>
+                  <div><div class="heading-line"><h2>{{ t("Candidate decisions") }} <span class="eyebrow">{{ t("Complete EPG snapshot") }}</span></h2>
+                <v-menu location="bottom start" offset="6">
+                  <template #activator="{ props }">
+                    <v-btn v-bind="props" class="info-button" icon="mdi-information-outline" variant="text" size="small" :title="t('About this view')" :aria-label="t('About this view')" />
+                  </template>
+                  <v-card class="info-card"><div class="info-text">{{ t("Rule explanations and the automatic timer-plan outcome for every reviewed event.") }}</div></v-card>
+                </v-menu></div></div>
                   <div class="heading-actions">
                     <!-- The include list is a second count, so it sits beside the
                          first one instead of adding a row under the filters. -->
@@ -3791,7 +3818,13 @@ onBeforeUnmount(() => {
 
               <v-window-item value="includes">
                 <section class="section-heading">
-                  <div><h2>{{ t("Broadcasts recorded without a rule") }} <span class="eyebrow">{{ t("INCLUDE LIST") }}</span></h2><p class="muted">{{ t("One row per title, alphabetically. An included broadcast is recorded whatever the rules decide, except when its series is excluded.") }}</p></div>
+                  <div><div class="heading-line"><h2>{{ t("Broadcasts recorded without a rule") }} <span class="eyebrow">{{ t("Include list") }}</span></h2>
+                <v-menu location="bottom start" offset="6">
+                  <template #activator="{ props }">
+                    <v-btn v-bind="props" class="info-button" icon="mdi-information-outline" variant="text" size="small" :title="t('About this view')" :aria-label="t('About this view')" />
+                  </template>
+                  <v-card class="info-card"><div class="info-text">{{ t("One row per title, alphabetically. An included broadcast is recorded whatever the rules decide, except when its series is excluded.") }}</div></v-card>
+                </v-menu></div></div>
                   <v-chip variant="tonal">{{ t("{count} entries", { count: includes.length }) }}</v-chip>
                 </section>
                 <v-alert v-if="includeError" type="error" variant="tonal" density="compact" class="run-error">{{ includeError }}</v-alert>
@@ -3862,7 +3895,13 @@ onBeforeUnmount(() => {
 
           <v-window-item value="timers">
             <section class="section-heading">
-              <div><h2>{{ t("Scheduled timers") }} <span class="eyebrow">{{ t("LIVE DVBMS TIMER LIST") }}</span></h2><p class="muted">{{ t("Only confirmed app-managed timers are reconciled. Manual and legacy timers remain untouched.") }}</p></div>
+              <div><div class="heading-line"><h2>{{ t("Scheduled timers") }} <span class="eyebrow">{{ t("Live DVBMS timer list") }}</span></h2>
+                <v-menu location="bottom start" offset="6">
+                  <template #activator="{ props }">
+                    <v-btn v-bind="props" class="info-button" icon="mdi-information-outline" variant="text" size="small" :title="t('About this view')" :aria-label="t('About this view')" />
+                  </template>
+                  <v-card class="info-card"><div class="info-text">{{ t("Only confirmed app-managed timers are reconciled. Manual and legacy timers remain untouched.") }}</div></v-card>
+                </v-menu></div></div>
               <v-chip variant="tonal">{{ t("{managed} managed · {external} external", { managed: timers.managed.length, external: timers.external.length }) }}</v-chip>
             </section>
             <v-card v-if="timerList === 'managed' || timerList === 'external'" class="content-card decision-filters">
@@ -3910,7 +3949,7 @@ onBeforeUnmount(() => {
             <v-card class="content-card table-card">
               <div class="card-heading timer-list-heading">
                 <div>
-                  <h3>{{ timerListTitle }} <span class="eyebrow">{{ t("TIMER OVERVIEW") }}</span></h3>
+                  <h3>{{ timerListTitle }} <span class="eyebrow">{{ t("Timer overview") }}</span></h3>
                 </div>
                 <v-select
                   v-model="timerTypeFilter"
@@ -3943,7 +3982,7 @@ onBeforeUnmount(() => {
               <v-card v-if="timerList === 'external'" class="content-card decision-filters">
                 <div class="card-heading">
                   <div>
-                    <h3>{{ t("Redundant foreign timers") }} <span class="eyebrow">{{ t("CAPACITY") }}</span></h3>
+                    <h3>{{ t("Redundant foreign timers") }} <span class="eyebrow">{{ t("Capacity") }}</span></h3>
                   </div>
                   <v-btn size="small" variant="text" :loading="checkingRedundant" @click="onCheckRedundant">{{ t("Check") }}</v-btn>
                   <v-btn
@@ -4061,7 +4100,13 @@ onBeforeUnmount(() => {
 
           <v-window-item value="chat">
             <section class="section-heading">
-              <div><h2>{{ t("Chat") }} <span class="eyebrow">{{ t("QUESTIONS FOR THE SERVICE") }}</span></h2><p class="muted">{{ t("Questions about scheduled recordings, the library and the service itself. Every answer rests on one of the prepared queries; which one was used is noted below it. Every conversation is archived.") }}</p></div>
+              <div><div class="heading-line"><h2>{{ t("Chat") }} <span class="eyebrow">{{ t("Questions for the service") }}</span></h2>
+                <v-menu location="bottom start" offset="6">
+                  <template #activator="{ props }">
+                    <v-btn v-bind="props" class="info-button" icon="mdi-information-outline" variant="text" size="small" :title="t('About this view')" :aria-label="t('About this view')" />
+                  </template>
+                  <v-card class="info-card"><div class="info-text">{{ t("Questions about scheduled recordings, the library and the service itself. Every answer rests on one of the prepared queries; which one was used is noted below it. Every conversation is archived.") }}</div></v-card>
+                </v-menu></div></div>
               <div class="heading-actions">
                 <v-btn variant="outlined" prepend-icon="mdi-plus" @click="newChat" :disabled="!chatMessages.length">{{ t("New chat") }}</v-btn>
                 <v-btn variant="outlined" prepend-icon="mdi-history" @click="openChatPicker">{{ t("Continue chat") }}</v-btn>
@@ -4242,7 +4287,13 @@ onBeforeUnmount(() => {
 
           <v-window-item value="history">
             <section class="section-heading">
-              <div><h2>{{ t("Run history") }} <span class="eyebrow">{{ t("RECONCILIATION RUNS") }}</span></h2><p class="muted">{{ t("One row per cycle. Open a run to see its phase timings, its conflicts and the timer operations it performed.") }}</p></div>
+              <div><div class="heading-line"><h2>{{ t("Run history") }} <span class="eyebrow">{{ t("Reconciliation runs") }}</span></h2>
+                <v-menu location="bottom start" offset="6">
+                  <template #activator="{ props }">
+                    <v-btn v-bind="props" class="info-button" icon="mdi-information-outline" variant="text" size="small" :title="t('About this view')" :aria-label="t('About this view')" />
+                  </template>
+                  <v-card class="info-card"><div class="info-text">{{ t("One row per cycle. Open a run to see its phase timings, its conflicts and the timer operations it performed.") }}</div></v-card>
+                </v-menu></div></div>
               <v-chip variant="tonal">{{ t("{count} runs", { count: runs.length }) }}</v-chip>
             </section>
             <v-card class="content-card table-card">
@@ -4270,7 +4321,13 @@ onBeforeUnmount(() => {
             </v-card>
 
             <section class="section-heading">
-              <div><h2>{{ t("Timer operations") }} <span class="eyebrow">{{ t("PERSISTENT MUTATION JOURNAL") }}</span></h2><p class="muted">{{ t("The newest entries of the durable journal across all runs. Sensitive payloads are not exposed.") }}</p></div>
+              <div><div class="heading-line"><h2>{{ t("Timer operations") }} <span class="eyebrow">{{ t("Persistent mutation journal") }}</span></h2>
+                <v-menu location="bottom start" offset="6">
+                  <template #activator="{ props }">
+                    <v-btn v-bind="props" class="info-button" icon="mdi-information-outline" variant="text" size="small" :title="t('About this view')" :aria-label="t('About this view')" />
+                  </template>
+                  <v-card class="info-card"><div class="info-text">{{ t("The newest entries of the durable journal across all runs. Sensitive payloads are not exposed.") }}</div></v-card>
+                </v-menu></div></div>
               <v-chip variant="tonal">{{ t("{count} entries", { count: history.length }) }}</v-chip>
             </section>
             <v-card class="content-card table-card">
@@ -4590,13 +4647,25 @@ h2 { margin: 0 0 3px; font-size: clamp(19px, 2vw, 24px); font-weight: 740; lette
 h3 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -.015em; }
 .topbar-actions { gap: 10px; }
 .section-tabs { border-bottom: 1px solid #dfe7e1; margin-bottom: 6px; }
-.section-tabs .v-tab.v-btn { height: 34px; min-height: 34px; font-size: 13px; text-transform: none; letter-spacing: 0; }
+.section-tabs .v-tab.v-btn { height: 44px; min-height: 44px; padding-inline: 10px; font-size: clamp(15px, 1.25vw, 19px); text-transform: none; letter-spacing: 0; }
+.section-tabs .v-tab .v-icon { font-size: 20px; }
 .section-tabs .v-tab .v-btn__content { text-transform: none; }
 .content-window { overflow: visible; }
 .section-heading { justify-content: space-between; gap: 12px; margin: 4px 0 10px; }
 /* The label sits on the title line, so a section costs one line instead of two. */
 .section-heading h2 { display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 9px; }
+.heading-line { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.heading-line h2 { min-width: 0; }
+.info-button { opacity: .55; }
+.info-button:hover { opacity: 1; }
+.info-card { max-width: 460px; padding: 10px 13px; }
+.info-text { font-size: 12.5px; line-height: 1.45; color: #3d4a43; }
 .section-heading h2 .eyebrow::before { content: "- "; }
+/* The label describes the title, so it keeps the title's size and gives up
+   only the weight: no capitals, no letter spacing, regular weight. */
+.section-heading h2 .eyebrow, .card-heading h3 .eyebrow {
+  font-size: inherit; font-weight: 400; letter-spacing: 0; text-transform: none;
+}
 .card-heading h3 { display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 8px; }
 .card-heading h3 .eyebrow::before { content: "- "; }
 .panel-meta { margin-left: auto; font-size: 11px; color: #6b7d73; font-variant-numeric: tabular-nums; white-space: nowrap; }
