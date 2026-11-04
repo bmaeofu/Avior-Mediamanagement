@@ -771,6 +771,31 @@ def test_the_log_filters_by_class_and_time(tmp_path: Path) -> None:
     assert log.entries(since="2099-01-01")["total"] == 0
 
 
+def test_a_restart_answers_from_the_saved_index(tmp_path: Path) -> None:
+    """The library is on disk: a new process must not look like an empty scan."""
+    config_path = tmp_path / "config.yaml"
+    write_config(config_path)
+    media = tmp_path / "media"
+    media.mkdir()
+    (media / "Ein Film.mkv").write_bytes(b"\0" * 16)
+
+    async def scan() -> dict:
+        first = create_app(config_path, tmp_path / "state", client=FakeDvbms(), start_scheduler=False)
+        async with first.router.lifespan_context(first):
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=first), base_url="http://test") as web:
+                await web.post("/api/library/rescan", json={"roots": [str(media)]})
+        return {"roots": [str(media)]}
+
+    asyncio.run(scan())
+
+    restarted = create_app(config_path, tmp_path / "state", client=FakeDvbms(), start_scheduler=False)
+    status = restarted.state.timer_service.status()
+
+    assert status["library_movies"] == 1
+    assert list(status["scanned_roots"]) == [str(media)]
+    assert status["root_counts"] == {str(media): 1}
+
+
 def test_the_library_answer_names_roots_the_scan_did_not_cover(tmp_path: Path) -> None:
     """An empty search must not claim the recording does not exist."""
     config_path = tmp_path / "config.yaml"

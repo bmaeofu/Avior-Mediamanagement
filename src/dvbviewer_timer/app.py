@@ -606,10 +606,13 @@ class TimerApplication:
         self._log_facts: dict[str, object | None] = {}
         self._library_scan_lock = asyncio.Lock()
         self.last_library: LibraryIndex | None = self._load_library()
-        self.last_scan_errors: tuple[str, ...] = ()
-        self.last_scanned_roots: tuple[str, ...] = ()
-        self.last_root_counts: dict[str, int] = {}
-        self.last_root_bytes: dict[str, int] = {}
+        # The restored index carries what the last scan saw. Starting from empty
+        # counters made a complete library look like it covered no root at all.
+        restored = self.last_library
+        self.last_scan_errors: tuple[str, ...] = restored.scan_errors if restored else ()
+        self.last_scanned_roots: tuple[str, ...] = restored.scanned_roots if restored else ()
+        self.last_root_counts: dict[str, int] = dict(restored.root_counts) if restored else {}
+        self.last_root_bytes: dict[str, int] = dict(restored.root_bytes) if restored else {}
         # The exclusion lists that shape a name, filled by the next cycle.
         self._filename_exclusions: tuple[tuple[str, ...], tuple[str, ...]] = ((), ())
         self._log_includes: tuple[str, ...] = ()
