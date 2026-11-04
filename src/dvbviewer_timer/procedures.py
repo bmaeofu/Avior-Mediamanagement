@@ -1276,6 +1276,18 @@ def plan_summary(decisions: Iterable[Mapping[str, object]]) -> dict[str, object]
     }
 
 
+def count_known_genres(
+    movies: Iterable[MovieFile], heads: Mapping[str, int] | None = None
+) -> int:
+    """Recordings whose genre the index can name at all.
+
+    The Info line carries one, and a directory name covers the rest. Both need a
+    look at the path, so the caller counts once per index instead of once per
+    search.
+    """
+    return sum(1 for movie in movies if movie.info_line or movie_genre(movie, heads))
+
+
 def library_search(
     movies: Iterable[MovieFile],
     *,
@@ -1290,6 +1302,7 @@ def library_search(
     days: int | None = None,
     year_from: int | None = None,
     year_to: int | None = None,
+    genres_known: int | None = None,
 ) -> dict[str, object]:
     """The recordings in the index that match a title fragment or a genre.
 
@@ -1403,9 +1416,8 @@ def library_search(
     # genre lives in the .txt sidecar, which the scan does not open - so a genre
     # question has no data behind it, and the answer must say that instead of
     # counting the title matches and calling them crime films.
-    genres_known = sum(
-        1 for movie in movies if movie.info_line or movie_genre(movie, heads)
-    )
+    if genres_known is None:
+        genres_known = count_known_genres(movies, heads)
     rows = [
         {
             # A pool file carries DVBViewer's scheme; `search_name` holds the name

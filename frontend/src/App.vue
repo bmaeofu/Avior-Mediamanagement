@@ -77,7 +77,7 @@ import type {
 } from "./types";
 import TimerTable from "./components/TimerTable.vue";
 import { matchesQuery } from "./searchQuery";
-import { loadBootCache, saveBootCache } from "./bootCache";
+import { loadBootCache, loadLibraryCache, saveBootCache, saveLibraryCache } from "./bootCache";
 import PlaybackTarget from "./components/PlaybackTarget.vue";
 import { formatServiceTime } from "./time";
 import {
@@ -1429,6 +1429,10 @@ const libraryLogStatuses = computed(() => [
 const libraryLimit = ref(100);
 const libraryOffset = ref(0);
 const libraryResult = ref<LibraryResponse | null>(null);
+// Antworten kommen in beliebiger Reihenfolge zurück: "wils" darf die später
+// gestartete Suche nach "wilsberg" nicht überschreiben.
+let librarySequence = 0;
+let libraryLoadedAt = 0;
 const libraryLoading = ref(false);
 const libraryError = ref("");
 // A rescan walks the media roots; the button shows how long it took, and an
@@ -1449,10 +1453,11 @@ function librarySortKey(): string {
 
 async function loadLibrary(resetOffset = false): Promise<void> {
   if (resetOffset) libraryOffset.value = 0;
+  const sequence = ++librarySequence;
   libraryLoading.value = true;
   libraryError.value = "";
   try {
-    libraryResult.value = await getLibrary({
+    const result = await getLibrary({
       q: libraryQuery.value.trim(),
       kind: libraryGenre.value,
       root: libraryRoot.value,
@@ -1466,24 +1471,40 @@ async function loadLibrary(resetOffset = false): Promise<void> {
       limit: libraryLimit.value,
       offset: libraryOffset.value,
     });
-    await rescanWhenEmpty();
+    // Eine neuere Suche hat übernommen - diese Antwort ist überholt.
+    if (sequence !== librarySequence) return;
+    libraryResult.value = result;
+    libraryLoadedAt = Date.now();
+    void saveLibraryCache({
+      page: result,
+      query: libraryQuery.value,
+      genre: libraryGenre.value,
+      root: libraryRoot.value,
+      status: libraryStatus.value,
+      days: libraryDays.value,
+      sort: librarySortField.value,
+      descending: librarySortDescending.value,
+      limit: libraryLimit.value,
+    });
+    await rescanWhenEmpty(sequence);
   } catch (error) {
+    if (sequence !== librarySequence) return;
     libraryError.value = error instanceof Error ? error.message : String(error);
   } finally {
-    libraryLoading.value = false;
+    if (sequence === librarySequence) libraryLoading.value = false;
   }
 }
 
 // A recording that arrived in the last hours is in the library index only after
 // the next scan, so an empty result rescans the folders Avior-Go writes into and
 // asks again - once per query, so a typo costs one walk and not one per letter.
-async function rescanWhenEmpty(): Promise<void> {
+async function rescanWhenEmpty(sequence: number): Promise<void> {
   const result = libraryResult.value;
   if (!result || result.total > 0 || (result.pending ?? []).length) return;
   const key = `${libraryQuery.value}|${libraryGenre.value}|${libraryRoot.value}|${libraryStatus.value}`;
   if (libraryAutoScanned.value === key) return;
   libraryAutoScanned.value = key;
-  if (await rescanLibraryRoots(TRANSCODED_ROOTS, true)) {
+  if (await rescanLibraryRoots(TRANSCODED_ROOTS, true) && sequence === librarySequence) {
     libraryResult.value = await getLibrary({
       q: libraryQuery.value.trim(),
       kind: libraryGenre.value,
@@ -1500,7 +1521,10 @@ async function rescanWhenEmpty(): Promise<void> {
 // The first load happens at startup, when the service may still be restarting.
 // Opening the tab is the moment the operator expects data, so it retries there.
 watch(activeTab, (tab) => {
-  if (tab === "library" && (!libraryResult.value || libraryError.value)) {
+  if (tab !== "library") return;
+  // Die gepufferte Seite steht sofort; nachgeholt wird nur, was alt oder
+  // gescheitert ist.
+  if (!libraryResult.value || libraryError.value || Date.now() - libraryLoadedAt > 60_000) {
     void loadLibrary();
   }
 });
@@ -2721,13 +2745,42 @@ async function hydrateThenRefresh(): Promise<void> {
   });
 }
 
+interface LibraryCache {
+  page: LibraryResponse;
+  query?: string;
+  genre?: string | null;
+  root?: string | null;
+  status?: string | null;
+  days?: number | null;
+  sort?: LibrarySortField | null;
+  descending?: boolean;
+  limit?: number;
+}
+
+async function hydrateLibraryFromCache(): Promise<void> {
+  const cached = await loadLibraryCache<LibraryCache>();
+  if (!cached?.page || libraryResult.value) return;
+  // Die Filter gehören zum Bild: sonst stünde nach F5 ein leeres Feld über den
+  // Zeilen der letzten Suche.
+  libraryQuery.value = cached.query ?? "";
+  libraryGenre.value = cached.genre ?? null;
+  libraryRoot.value = cached.root ?? null;
+  libraryStatus.value = cached.status ?? null;
+  libraryDays.value = cached.days ?? null;
+  librarySortField.value = cached.sort ?? null;
+  librarySortDescending.value = cached.descending ?? false;
+  libraryLimit.value = cached.limit ?? 100;
+  libraryResult.value = cached.page;
+  libraryLoadedAt = Date.now();
+}
+
 onMounted(() => {
   // A log entry's link is also a URL: reopening it lands on the same row.
   if (typeof window !== "undefined" && window.location.search.includes("goto=")) {
     openLogTarget(`/?${window.location.search.replace(/^\?/, "")}`);
   }
   void hydrateThenRefresh();
-  void hydrateThenRefresh();
+  void hydrateLibraryFromCache();
   void restoreLastChat();
   // The full refresh pulls the timer list and every decision. Thirty seconds
   // kept DVBMS busy enough to time out on its own timer list, so the heavy

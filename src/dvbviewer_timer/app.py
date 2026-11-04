@@ -618,6 +618,9 @@ class TimerApplication:
         self._log_facts: dict[str, object | None] = {}
         self._library_scan_lock = asyncio.Lock()
         self.last_library: LibraryIndex | None = self._load_library()
+        # The genre count walks every recording once; it is kept beside the index
+        # it describes instead of being recounted for every search.
+        self._genres_known: tuple[LibraryIndex, int] | None = None
         # The restored index carries what the last scan saw. Starting from empty
         # counters made a complete library look like it covered no root at all.
         restored = self.last_library
@@ -1470,6 +1473,19 @@ class TimerApplication:
         temporary = path.with_suffix(path.suffix + ".tmp")
         temporary.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
         temporary.replace(path)
+
+    async def known_genres(self, library: LibraryIndex | None) -> int | None:
+        """Recordings the genre source can classify, counted once per index."""
+        if library is None:
+            return None
+        cached = self._genres_known
+        if cached is not None and cached[0] is library:
+            return cached[1]
+        count = await asyncio.to_thread(
+            procedures_module.count_known_genres, library.movies
+        )
+        self._genres_known = (library, count)
+        return count
 
     def _load_library(self) -> LibraryIndex | None:
         try:
@@ -2914,7 +2930,13 @@ def create_app(
         search_offset = 0 if view_filtered else offset
         library = service.last_library
         movies = library.movies if library is not None else ()
-        result = procedures_module.library_search(
+        # Counting the genres walks every recording's parent directories: a second
+        # per search until the answer is kept with the index it describes.
+        genres_known = await service.known_genres(library)
+        # The match runs over every recording, so it runs off the event loop -
+        # otherwise one search stalls the status polling of every open tab.
+        result = await asyncio.to_thread(
+            procedures_module.library_search,
             movies,
             query=q,
             kind=kind,
@@ -2927,6 +2949,7 @@ def create_app(
             days=days,
             year_from=year_from,
             year_to=year_to,
+            genres_known=genres_known,
         )
         result["freshness"] = service.freshness()
         # A search can only find what the last scan covered. The response names the
@@ -2963,7 +2986,8 @@ def create_app(
             pending_movies = await asyncio.to_thread(service.pending_movies)
             # Nothing in the library. A recording that is still in the pool is
             # not a library copy, so it is only shown here - never planned with.
-            pending = procedures_module.library_search(
+            pending = await asyncio.to_thread(
+                procedures_module.library_search,
                 pending_movies,
                 query=q,
                 kind=kind,

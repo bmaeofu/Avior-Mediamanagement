@@ -22,6 +22,9 @@ export interface BootCache {
 const DB_NAME = "dvbviewer-timer";
 const STORE = "boot";
 const KEY = "last";
+/** The library page is stored apart: it changes on every visit, the boot state
+ *  only once per reload. */
+const LIBRARY_KEY = "library";
 
 function open(): Promise<IDBDatabase | null> {
   if (typeof indexedDB === "undefined") return Promise.resolve(null);
@@ -64,6 +67,41 @@ export async function saveBootCache(payload: BootCache): Promise<void> {
     transaction.oncomplete = () => resolve();
     transaction.onerror = () => resolve();
     await promise;
+  } finally {
+    database.close();
+  }
+}
+
+/**
+ * Remembers the library page the operator last saw. It is one page of rows, so it
+ * is stored next to the boot state rather than inside it - rewriting the boot
+ * record would clone every decision again.
+ */
+export async function saveLibraryCache(page: unknown): Promise<void> {
+  const database = await open();
+  if (!database) return;
+  try {
+    const { promise, resolve } = Promise.withResolvers<void>();
+    const transaction = database.transaction(STORE, "readwrite");
+    transaction.objectStore(STORE).put(JSON.parse(JSON.stringify({ page })), LIBRARY_KEY);
+    transaction.oncomplete = () => resolve();
+    transaction.onerror = () => resolve();
+    await promise;
+  } finally {
+    database.close();
+  }
+}
+
+export async function loadLibraryCache<T>(): Promise<T | null> {
+  const database = await open();
+  if (!database) return null;
+  try {
+    const { promise, resolve } = Promise.withResolvers<void>();
+    const request = database.transaction(STORE, "readonly").objectStore(STORE).get(LIBRARY_KEY);
+    request.onsuccess = () => resolve();
+    request.onerror = () => resolve();
+    await promise;
+    return (request.result as { page?: T } | undefined)?.page ?? null;
   } finally {
     database.close();
   }
