@@ -194,6 +194,7 @@ function openLogTarget(link: string | null): void {
     activeTab.value = "decisions";
     planSection.value = "decisions";
     decisionFocus.value = `${query.get("channel") ?? ""}|${query.get("event") ?? ""}|${query.get("pdc") ?? ""}`;
+    void revealDecisionRow();
     return;
   }
   if (target === "library") activeTab.value = "library";
@@ -547,16 +548,46 @@ const filteredDecisions = computed(() => {
 });
 const visibleDecisions = computed(() => filteredDecisions.value.slice(0, DECISION_LIMIT));
 
-// A log entry links to a decision row. Once the table holds it, the row scrolls
-// into view and flashes, so the operator lands on the cause and not on a tab.
-watch([decisionFocus, visibleDecisions], async () => {
-  if (!decisionFocus.value) return;
+// A log entry links to a decision row. The window mounts its item lazily and the
+// table is rendered a tick later, so the row is looked for until it exists - once
+// was too early and looked like a dead button.
+let decisionFocusTimer: number | undefined;
+
+function decisionKey(item: DecisionResult): string {
+  return `${item.event.channel_id}|${item.event.event_id ?? ""}|${item.event.pdc ?? ""}`;
+}
+
+async function revealDecisionRow(): Promise<void> {
+  const key = decisionFocus.value;
+  if (!key) return;
   await nextTick();
-  const row = document.querySelector(`[data-decision="${decisionFocus.value}"]`);
-  if (!row) return;
-  row.scrollIntoView({ block: "center", behavior: "smooth" });
-  row.classList.add("revealed");
-  decisionFocus.value = null;
+  // The table shows the first 200 matches; a row beyond that is not in the DOM.
+  // Narrowing to its title brings it into the list, which is what the operator
+  // wanted to look at anyway.
+  if (!visibleDecisions.value.some((item) => decisionKey(item) === key)) {
+    const target = decisions.value.find((item) => decisionKey(item) === key);
+    if (target && filterTitle.value !== target.event.title) {
+      filterTitle.value = target.event.title;
+      await nextTick();
+    }
+  }
+  const deadline = Date.now() + 4000;
+  const look = () => {
+    const row = document.querySelector(`[data-decision="${key}"]`);
+    if (row) {
+      row.scrollIntoView({ block: "center", behavior: "smooth" });
+      row.classList.add("revealed");
+      decisionFocus.value = null;
+      return;
+    }
+    if (Date.now() < deadline) decisionFocusTimer = window.setTimeout(look, 80);
+  };
+  look();
+}
+
+// Data can arrive after the jump; the pending key then finds its row.
+watch(visibleDecisions, () => {
+  if (decisionFocus.value) void revealDecisionRow();
 });
 
 // The runtime the EPG announces for a reviewed broadcast.
@@ -4302,7 +4333,7 @@ onBeforeUnmount(() => {
                         <tr
                           v-for="item in visibleDecisions"
                           :key="`${item.event.channel_id}-${item.event.event_id}-${item.event.pdc}-${item.event.start}`"
-                          :data-decision="`${item.event.channel_id}|${item.event.event_id ?? ''}|${item.event.pdc ?? ''}`"
+                          :data-decision="decisionKey(item)"
                         >
                           <td class="select-cell">
                             <!-- Tick and the three row actions share one line: stacked
