@@ -185,6 +185,7 @@ function openLogTarget(link: string | null): void {
 // "nothing configured": scan once when the tab is opened.
 watch(activeTab, (tab) => {
   if (tab === "log") void loadLog();
+  if (tab === "decisions" && !decisions.value.length) void loadDecisions();
   if (tab === "clean" && !poolScanned.value && !poolLoading.value) void scanPools();
 });
 // Housekeeping: every task is one card in the "Clean Recording drive" tab, so
@@ -1925,6 +1926,14 @@ function runDuration(run: RunSummary): string {
   return seconds >= 60 ? `${Math.round(seconds / 60)} min` : `${Math.round(seconds)} s`;
 }
 
+// The EPG snapshot holds thousands of decisions; the overview does not read
+// them, so they load when the planning tab opens instead of on every page load.
+async function loadDecisions(): Promise<void> {
+  await loadResource("decisions", getDecisions, (value) => {
+    decisions.value = value;
+  });
+}
+
 async function refreshAll(): Promise<void> {
   if (refreshing.value) return;
   refreshing.value = true;
@@ -1952,7 +1961,7 @@ async function refreshAll(): Promise<void> {
               configError.value = "";
             }),
           ]),
-      loadResource("decisions", getDecisions, (value) => { decisions.value = value; }),
+
       loadResource("timers", getTimers, (value) => { timers.value = value; }),
       loadResource("history", getHistory, (value) => { history.value = value; }),
       loadResource("runs", getRuns, (value) => { runs.value = value; }),
@@ -1961,6 +1970,8 @@ async function refreshAll(): Promise<void> {
     ]);
   } finally {
     refreshing.value = false;
+    // The planning tab keeps its data current; no other tab asks for it.
+    if (activeTab.value === "decisions") await loadDecisions();
   }
 }
 
