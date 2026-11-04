@@ -736,6 +736,37 @@ red.
 `Total Size:` is not the end of the file: avior-go appends its encoding notes
 after it, which is normal. It marks the end of the recording section only.
 
+## The Log tab
+
+Two places carry the same problem record. `state/application.log` is the plain
+line an operator can grep, tail or ship; `state/application-log.sqlite` is the
+same entry with the indexes the tab needs. Both are written by one call, so they
+cannot drift apart.
+
+Every entry has a class, a time, the area it belongs to and a message:
+
+| Class | Meaning | Example |
+|---|---|---|
+| `ERROR` | the service could not do its job | a library root was not readable, a cycle failed |
+| `WARNING` | something needs a decision | a title sits on the include **and** the exclude list |
+| `INFO` | worth knowing, nothing to do | a rescan covered only part of the roots |
+
+The same problem is one row: a key of class, area and subject keeps its first
+timestamp, updates "last seen" and counts the occurrences. The text file keeps
+every line, because that is what a log file is for.
+
+The tab filters by class and by a date range (`Von`/`Bis`), pages the result and
+prints the counters of all classes above the list. An entry that is about a row
+in the interface carries a link — **Zum Eintrag** switches to that tab, scrolls to
+the row and flashes it. The link is also a URL (`/?goto=decision&channel=…`), so a
+reloaded page lands in the same place.
+
+Where entries come from, today:
+
+- `lists` — a title on both lists, which the exclusion wins;
+- `library` — a scan error, or an index built from fewer roots than configured;
+- `cycle` — a failed reconciliation with its message.
+
 ## The Series tab
 
 One question the chat used to answer by collecting rows: *what do I have of this

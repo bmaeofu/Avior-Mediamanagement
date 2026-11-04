@@ -113,6 +113,7 @@ from .reconcile import (
     commit_intents,
     reconcile_timers,
 )
+from .applog import ApplicationLog
 from .registry import ManagedTimer, TimerRegistry, timer_signature
 from .runs import RunHistory
 from .rules import (
@@ -554,6 +555,7 @@ class TimerApplication:
         self.log_reader = log_reader
         self.registry = TimerRegistry(self.state_dir / "timer-registry.sqlite")
         self.run_history = RunHistory(self.state_dir / "runs.sqlite")
+        self.log = ApplicationLog(self.state_dir)
         self.chat_history = ChatHistory(self.state_dir / "chats.sqlite")
         # A restart ends a cycle that was still running; the row would stay
         # "running" forever and hide that nothing happened.
@@ -1113,6 +1115,14 @@ class TimerApplication:
         except Exception as exc:
             self.last_status = "error"
             self.last_error = f"{type(exc).__name__}: {exc}"
+            self.log.record(
+                "error",
+                "cycle",
+                f"Der Abgleich ist gescheitert: {type(exc).__name__}: {exc}",
+                key=str(type(exc).__name__),
+                detail=str(exc),
+                link="/?goto=history",
+            )
             # The traceback is what makes a failure actionable; the message
             # alone often names only the outermost frame.
             self.last_error_detail = traceback.format_exc()
@@ -1715,6 +1725,31 @@ class TimerApplication:
             self.last_scanned_roots = index.scanned_roots
             self.last_root_counts = index.root_counts
             self.last_root_bytes = index.root_bytes
+            for message in index.scan_errors:
+                self.log.record(
+                    "error",
+                    "library",
+                    f"Beim Scan war eine Wurzel nicht lesbar: {message}",
+                    key=message,
+                    link="/?goto=library",
+                )
+            uncovered = [
+                root
+                for root in self.config.media.search_paths
+                if root not in index.scanned_roots
+            ]
+            if uncovered:
+                self.log.record(
+                    "warning",
+                    "library",
+                    "Der Index deckt nicht alle Wurzeln ab: " + ", ".join(uncovered),
+                    key="|".join(uncovered),
+                    detail=(
+                        "Eine Suche findet nur, was gescannt wurde. "
+                        "Ein vollständiger Scan holt die fehlenden Ordner nach."
+                    ),
+                    link="/?goto=library",
+                )
             await self._save_library(index)
             self.pending_cache.invalidate()
             await asyncio.to_thread(
@@ -2355,6 +2390,22 @@ def _apply_library_view_filters(
     return result
 
 
+def _decision_link(event: EpgEvent) -> str:
+    """A link that opens the decision row this entry is about."""
+    from urllib.parse import urlencode
+
+    query = urlencode(
+        {
+            "goto": "decision",
+            "channel": event.channel_id,
+            "event": event.event_id or "",
+            "pdc": event.pdc or "",
+            "title": event.title,
+        }
+    )
+    return f"/?{query}"
+
+
 def _decision_view(entry: object) -> dict[str, object]:
     """Encode one decision for the GUI.
 
@@ -2456,6 +2507,18 @@ def create_app(
                 "episode-marker" if marker else "recurring" if repeated else None
             )
             encoded["excluded"] = series_key(event.title, patterns) in excluded_keys
+            if encoded.get("included") and encoded["excluded"]:
+                service.log.record(
+                    "warning",
+                    "lists",
+                    f"{event.title} steht auf der Include- und der Exclude-Liste.",
+                    key=f"{event.channel_id}|{series_key(event.title, patterns)}",
+                    detail=(
+                        "Der Ausschluss gewinnt, die Sendung wird also nicht aufgenommen. "
+                        "Entscheide dich und entferne den anderen Eintrag."
+                    ),
+                    link=_decision_link(event),
+                )
             result.append(encoded)
         return result
 
@@ -3289,6 +3352,24 @@ def create_app(
         if not service.chat_history.delete(chat_id):
             raise HTTPException(status_code=404, detail=f"unknown chat: {chat_id}")
         return {"deleted": chat_id}
+
+    @app.get("/api/log")
+    async def get_log(
+        level: str | None = None,
+        area: str | None = None,
+        since: str | None = None,
+        until: str | None = None,
+        limit: int = 100,
+        offset: int = 0,
+    ):
+        """Problems the service noticed, newest first, filtered by class and time."""
+        return service.log.entries(
+            level=level, area=area, since=since, until=until, limit=limit, offset=offset
+        )
+
+    @app.delete("/api/log")
+    async def delete_log():
+        return {"cleared": service.log.clear()}
 
     @app.get("/api/exclusions")
     async def get_exclusions():

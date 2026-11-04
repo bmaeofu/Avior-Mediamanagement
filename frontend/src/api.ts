@@ -65,6 +65,48 @@ export function getTimers(): Promise<TimerResponse> {
   return request("/api/timers");
 }
 
+export interface LogQuery {
+  level?: string | null;
+  area?: string | null;
+  since?: string | null;
+  until?: string | null;
+  limit?: number;
+  offset?: number;
+}
+
+export interface LogEntry {
+  entry_id: number;
+  first_seen_at: string;
+  last_seen_at: string;
+  level: "error" | "warning" | "info";
+  area: string;
+  message: string;
+  detail: string | null;
+  link: string | null;
+  occurrences: number;
+}
+
+export interface LogResponse {
+  entries: LogEntry[];
+  total: number;
+  counts: Record<string, number>;
+}
+
+export function getLog(query: LogQuery = {}): Promise<LogResponse> {
+  const params = new URLSearchParams();
+  if (query.level) params.set("level", query.level);
+  if (query.area) params.set("area", query.area);
+  if (query.since) params.set("since", query.since);
+  if (query.until) params.set("until", query.until);
+  params.set("limit", String(query.limit ?? 100));
+  params.set("offset", String(query.offset ?? 0));
+  return request(`/api/log?${params.toString()}`);
+}
+
+export function clearLog(): Promise<{ cleared: number }> {
+  return request("/api/log", { method: "DELETE" });
+}
+
 export function getHistory(): Promise<HistoryEntry[]> {
   return request("/api/history");
 }

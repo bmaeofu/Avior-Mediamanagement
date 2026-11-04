@@ -20,6 +20,8 @@ import {
   runChatReconcile,
   sendChat,
   getHistory,
+  getLog,
+  clearLog,
   getSeriesEpisodes,
   getRuns,
   getIncludes,
@@ -50,6 +52,7 @@ import {
   type FilmRule,
   type RuleCondition,
 } from "./config";
+import type { LogEntry } from "./api";
 import type {
   ChannelAvailability,
   DecisionResult,
@@ -99,12 +102,89 @@ const tabs = [
   { value: "clean", title: "Clean Recording drive", icon: "mdi-broom" },
   { value: "timers", title: "Timers", icon: "mdi-timer-outline" },
   { value: "history", title: "History", icon: "mdi-history" },
+  { value: "log", title: "Log", icon: "mdi-alert-decagram-outline" },
   { value: "chat", title: "Chat", icon: "mdi-chat-question-outline" },
 ];
 const activeTab = ref("overview");
+
+// Application log: what the service noticed, filtered by class and time.
+const logEntries = ref<LogEntry[]>([]);
+const logTotal = ref(0);
+const logCounts = ref<Record<string, number>>({ error: 0, warning: 0, info: 0 });
+const logLevel = ref<"error" | "warning" | "info" | null>(null);
+const logSince = ref<string>("");
+const logUntil = ref<string>("");
+const logPage = ref(0);
+const logLoading = ref(false);
+const logError = ref("");
+const LOG_PAGE_SIZE = 50;
+
+async function loadLog(resetPage = false): Promise<void> {
+  if (resetPage) logPage.value = 0;
+  logLoading.value = true;
+  logError.value = "";
+  try {
+    const result = await getLog({
+      level: logLevel.value,
+      since: logSince.value || null,
+      until: logUntil.value || null,
+      limit: LOG_PAGE_SIZE,
+      offset: logPage.value * LOG_PAGE_SIZE,
+    });
+    logEntries.value = result.entries;
+    logTotal.value = result.total;
+    logCounts.value = result.counts;
+  } catch (error) {
+    logError.value = error instanceof Error ? error.message : String(error);
+  } finally {
+    logLoading.value = false;
+  }
+}
+
+const logPageCount = computed(() => Math.max(1, Math.ceil(logTotal.value / LOG_PAGE_SIZE)));
+
+const logLevelOptions = computed(() => [
+  { title: t("Errors"), value: "error" },
+  { title: t("Warnings"), value: "warning" },
+  { title: t("Infos"), value: "info" },
+]);
+
+function clearLogFilters(): void {
+  logLevel.value = null;
+  logSince.value = "";
+  logUntil.value = "";
+  void loadLog(true);
+}
+
+async function onClearLog(): Promise<void> {
+  await clearLog();
+  await loadLog(true);
+}
+
+function logLevelColor(level: string): string {
+  if (level === "error") return "error";
+  if (level === "warning") return "warning";
+  return "info";
+}
+
+// A log entry names the place it is about; the click opens that row.
+function openLogTarget(link: string | null): void {
+  if (!link) return;
+  const query = new URLSearchParams(link.split("?")[1] ?? "");
+  const target = query.get("goto");
+  if (target === "decision") {
+    activeTab.value = "decisions";
+    planSection.value = "decisions";
+    decisionFocus.value = `${query.get("channel") ?? ""}|${query.get("event") ?? ""}|${query.get("pdc") ?? ""}`;
+    return;
+  }
+  if (target === "library") activeTab.value = "library";
+  if (target === "history") activeTab.value = "history";
+}
 // The tab is useless without a scan, and an empty list must not read as
 // "nothing configured": scan once when the tab is opened.
 watch(activeTab, (tab) => {
+  if (tab === "log") void loadLog();
   if (tab === "clean" && !poolScanned.value && !poolLoading.value) void scanPools();
 });
 // Housekeeping: every task is one card in the "Clean Recording drive" tab, so
@@ -143,6 +223,11 @@ const poolLoading = ref(false);
 const poolError = ref("");
 // One selection per pool folder, keyed by its source path.
 const poolSelection = ref<Record<string, string[]>>({});
+// Which list a task card shows. The duplicates are the task's own result, so they
+// are the default; the chips switch to the pool or to the unique recordings.
+const poolView = ref<"all" | "duplicates" | "unique">("duplicates");
+// The row a log entry points at; set when the entry is opened.
+const decisionFocus = ref<string | null>(null);
 const poolMoveTask = ref<PoolTask | null>(null);
 // Which destination the confirmation dialog is asking about.
 const poolMoveMode = ref<"archive" | "move">("archive");
@@ -412,6 +497,19 @@ const filteredDecisions = computed(() => {
   });
 });
 const visibleDecisions = computed(() => filteredDecisions.value.slice(0, DECISION_LIMIT));
+
+// A log entry links to a decision row. Once the table holds it, the row scrolls
+// into view and flashes, so the operator lands on the cause and not on a tab.
+watch([decisionFocus, visibleDecisions], async () => {
+  if (!decisionFocus.value) return;
+  await nextTick();
+  const row = document.querySelector(`[data-decision="${decisionFocus.value}"]`);
+  if (!row) return;
+  row.scrollIntoView({ block: "center", behavior: "smooth" });
+  row.classList.add("revealed");
+  decisionFocus.value = null;
+});
+
 // The runtime the EPG announces for a reviewed broadcast.
 function decisionRuntime(item: DecisionResult): string {
   const minutes = programmeMinutes(item.event.start, item.event.stop);
@@ -2122,11 +2220,17 @@ function poolKey(task: PoolTask): string {
 }
 
 function poolRows(task: PoolTask): string[] {
-  // The duplicates task lists what the library already holds and what it does
-  // not; both may be selected and moved.
-  return task.kind === "short"
-    ? (task.too_short ?? []).map((entry) => entry.stem)
-    : [...(task.duplicates ?? []), ...(task.unique ?? [])].map((entry) => entry.stem);
+  // Select-all covers the list on screen: what the chip chose is what moves.
+  if (task.kind === "short") {
+    return (task.too_short ?? []).map((entry) => entry.stem);
+  }
+  if (poolView.value === "duplicates") {
+    return (task.duplicates ?? []).map((entry) => entry.stem);
+  }
+  if (poolView.value === "unique") {
+    return (task.unique ?? []).map((entry) => entry.stem);
+  }
+  return [...(task.duplicates ?? []), ...(task.unique ?? [])].map((entry) => entry.stem);
 }
 
 function poolSelectionFor(task: PoolTask): string[] {
@@ -2444,6 +2548,10 @@ async function restoreLastChat(): Promise<void> {
 }
 
 onMounted(() => {
+  // A log entry's link is also a URL: reopening it lands on the same row.
+  if (typeof window !== "undefined" && window.location.search.includes("goto=")) {
+    openLogTarget(`/?${window.location.search.replace(/^\?/, "")}`);
+  }
   void loadLibrary();
   void refreshAll();
   void restoreLastChat();
@@ -2623,7 +2731,7 @@ onBeforeUnmount(() => {
                           <td><strong>{{ row.name }}</strong><span class="table-subtitle">{{ row.path }}</span></td>
                           <td>{{ row.genre || "—" }}</td>
                           <td>{{ row.year ?? "—" }}</td>
-                          <td>{{ row.recorded_at ? formatDate(row.recorded_at) : "—" }}</td>
+                          <td class="date-cell">{{ row.recorded_at ? formatDate(row.recorded_at) : "—" }}</td>
                           <td>{{ row.duration_minutes ? `${row.duration_minutes} min` : "—" }}</td>
                           <td>{{ row.audio || "—" }}</td>
                           <td>
@@ -2664,7 +2772,7 @@ onBeforeUnmount(() => {
                           <td><strong>{{ row.name }}</strong><span class="table-subtitle">{{ row.path }}</span></td>
                           <td>{{ row.genre || "—" }}</td>
                           <td>{{ row.year ?? "—" }}</td>
-                          <td>{{ row.recorded_at ? formatDate(row.recorded_at) : "—" }}</td>
+                          <td class="date-cell">{{ row.recorded_at ? formatDate(row.recorded_at) : "—" }}</td>
                           <td>{{ row.duration_minutes ? `${row.duration_minutes} min` : "—" }}</td>
                           <td>
                             <v-btn v-if="playUrl(row)" size="x-small" variant="tonal" color="primary" prepend-icon="mdi-play" @click="play(row)">{{ t("Play") }}</v-btn>
@@ -3282,7 +3390,7 @@ onBeforeUnmount(() => {
                           <strong>{{ row.name }}</strong>
                           <span class="table-subtitle">{{ row.path }}</span>
                         </td>
-                        <td>{{ row.recorded_at ? formatDate(row.recorded_at) : "—" }}</td>
+                        <td class="date-cell">{{ row.recorded_at ? formatDate(row.recorded_at) : "—" }}</td>
                         <td>
                           <v-btn
                             v-if="playUrl(row)"
@@ -3332,7 +3440,7 @@ onBeforeUnmount(() => {
                       <td>{{ row.name }}</td>
                       <td>{{ row.genre || "—" }}</td>
                       <td>{{ row.year ?? "—" }}</td>
-                      <td>{{ row.recorded_at ? formatDate(row.recorded_at) : "—" }}</td>
+                      <td class="date-cell">{{ row.recorded_at ? formatDate(row.recorded_at) : "—" }}</td>
                       <td>{{ row.resolution || (row.width && row.height ? `${row.width}x${row.height}` : "—") }}</td>
                       <td>{{ row.audio || "—" }}</td>
                       <td>{{ row.duration_minutes ? `${row.duration_minutes} min` : "—" }}</td>
@@ -3590,7 +3698,7 @@ onBeforeUnmount(() => {
                     </thead>
                     <tbody>
                       <tr v-for="row in sortedSeriesPlanned" :key="`${row.start}-${row.channel}-${row.title}`">
-                        <td>{{ row.start ? formatDate(row.start) : "—" }}</td>
+                        <td class="date-cell">{{ row.start ? formatDate(row.start) : "—" }}</td>
                         <td>{{ row.channel || "—" }}</td>
                         <td>{{ row.title }}</td>
                       </tr>
@@ -3625,7 +3733,7 @@ onBeforeUnmount(() => {
                     </thead>
                     <tbody>
                       <tr v-for="row in sortedSeriesAirings" :key="`${row.start}-${row.channel}-${row.title}`">
-                        <td>{{ row.start ? formatDate(row.start) : "—" }}</td>
+                        <td class="date-cell">{{ row.start ? formatDate(row.start) : "—" }}</td>
                         <td>{{ row.channel || "—" }}</td>
                         <td>{{ row.title }}</td>
                         <td>
@@ -3705,10 +3813,28 @@ onBeforeUnmount(() => {
 
               <template v-if="task.ready">
                 <div class="pool-summary">
-                  <v-chip variant="tonal">{{ t("{count} recording(s) in the pool", { count: task.recordings ?? 0 }) }}</v-chip>
+                  <v-chip
+                    v-if="task.kind !== 'short'"
+                    :color="poolView === 'all' ? 'success' : undefined"
+                    variant="tonal"
+                    link
+                    @click="poolView = 'all'"
+                  >{{ t("{count} recording(s) in the pool", { count: task.recordings ?? 0 }) }}</v-chip>
                   <v-chip v-if="task.kind === 'short'" variant="tonal" color="success">{{ t("Too short: {count}", { count: (task.too_short ?? []).length }) }}</v-chip>
-                  <v-chip v-else variant="tonal" color="success">{{ t("Duplicates: {count}", { count: (task.duplicates ?? []).length }) }}</v-chip>
-                  <v-chip v-if="task.kind !== 'short'" variant="tonal">{{ t("Unique: {count}", { count: (task.unique ?? []).length }) }}</v-chip>
+                  <v-chip
+                    v-else
+                    :color="poolView === 'duplicates' ? 'success' : undefined"
+                    variant="tonal"
+                    link
+                    @click="poolView = 'duplicates'"
+                  >{{ t("Duplicates: {count}", { count: (task.duplicates ?? []).length }) }}</v-chip>
+                  <v-chip
+                    v-if="task.kind !== 'short'"
+                    :color="poolView === 'unique' ? 'success' : undefined"
+                    variant="tonal"
+                    link
+                    @click="poolView = 'unique'"
+                  >{{ t("Unique: {count}", { count: (task.unique ?? []).length }) }}</v-chip>
                   <v-btn
                     variant="text"
                     size="small"
@@ -3786,8 +3912,11 @@ onBeforeUnmount(() => {
 
                 <!-- Task: recordings the library already holds. -->
                 <template v-else>
-                  <div v-if="!(task.duplicates ?? []).length" class="empty-state compact">{{ t("No duplicate in the pool.") }}</div>
-                  <div v-else class="table-scroll">
+                  <div
+                    v-if="poolView !== 'unique' && !(task.duplicates ?? []).length"
+                    class="empty-state compact"
+                  >{{ t("No duplicate in the pool.") }}</div>
+                  <div v-else-if="poolView !== 'unique'" class="table-scroll">
                     <table class="data-table">
                       <thead>
                         <tr>
@@ -3849,8 +3978,12 @@ onBeforeUnmount(() => {
                   </div>
                   <!-- The recordings the library does not hold yet. They may be
                        moved by hand as well, so they are selectable too. -->
-                  <div v-if="(task.unique ?? []).length" class="unique-block">
-                    <p class="eyebrow">{{ t("Unique recordings in the pool") }} · {{ (task.unique ?? []).length }}</p>
+                  <div
+                    v-if="poolView !== 'duplicates'"
+                    class="unique-block"
+                  >
+                    <p class="eyebrow" v-if="poolView === 'all'">{{ t("Unique recordings in the pool") }} · {{ (task.unique ?? []).length }}</p>
+                    <p v-if="!(task.unique ?? []).length" class="empty-state compact">{{ t("No unique recording in the pool.") }}</p>
                     <div class="table-scroll">
                       <table class="data-table">
                         <thead>
@@ -4023,7 +4156,11 @@ onBeforeUnmount(() => {
                     <table class="data-table">
                       <thead><tr><th></th><th>{{ t("Event") }}</th><th>{{ t("Channel") }}</th><th>{{ t("Runtime") }}</th><th>{{ t("Rule decision") }}</th><th class="timer-plan-cell">{{ t("Timer plan") }}</th><th>{{ t("Explanation") }}</th></tr></thead>
                       <tbody>
-                        <tr v-for="item in visibleDecisions" :key="`${item.event.channel_id}-${item.event.event_id}-${item.event.pdc}-${item.event.start}`">
+                        <tr
+                          v-for="item in visibleDecisions"
+                          :key="`${item.event.channel_id}-${item.event.event_id}-${item.event.pdc}-${item.event.start}`"
+                          :data-decision="`${item.event.channel_id}|${item.event.event_id ?? ''}|${item.event.pdc ?? ''}`"
+                        >
                           <td class="select-cell">
                             <!-- Tick and the three row actions share one line: stacked
                                  they made every row three buttons tall. -->
@@ -4134,13 +4271,13 @@ onBeforeUnmount(() => {
                           <td>{{ entry.label }}<span class="table-subtitle">{{ entry.key }}</span></td>
                           <td><v-chip size="small" variant="tonal">{{ entry.kind }}</v-chip></td>
                           <td>{{ entry.airings }}</td>
-                          <td>{{ entry.next_start ? formatDate(entry.next_start) : "—" }}</td>
+                          <td class="date-cell">{{ entry.next_start ? formatDate(entry.next_start) : "—" }}</td>
                           <td>{{ entry.next_channel || "—" }}</td>
                           <td>
                             <v-chip v-if="entry.next_plan" size="small" :color="actionColor(entry.next_plan)" variant="tonal">{{ entry.next_plan }}</v-chip>
                             <span v-else class="muted">—</span>
                           </td>
-                          <td>{{ formatDate(entry.created_at) }}</td>
+                          <td class="date-cell">{{ formatDate(entry.created_at) }}</td>
                           <td>
                             <v-btn size="small" variant="text" color="error" @click="onRemoveInclude(entry.key)">{{ t("Remove") }}</v-btn>
                           </td>
@@ -4580,6 +4717,104 @@ onBeforeUnmount(() => {
             </v-card>
           </v-window-item>
 
+          <v-window-item value="log">
+            <section class="section-heading">
+              <div>
+                <div class="heading-line"><h2>{{ t("Log") }} <span class="eyebrow">{{ t("What the service noticed") }}</span></h2>
+                  <v-menu location="bottom start" offset="6">
+                    <template #activator="{ props }">
+                      <v-btn v-bind="props" class="info-button" icon="mdi-information-outline" variant="text" size="small" :title="t('About this view')" :aria-label="t('About this view')" />
+                    </template>
+                    <v-card class="info-card"><div class="info-text">{{ t("Problems the service classified as ERROR, WARNING or INFO. Every entry names the place it is about: the button jumps to that row. The same lines are written to state/application.log.") }}</div></v-card>
+                  </v-menu>
+                </div>
+              </div>
+              <div class="heading-actions">
+                <v-chip variant="tonal" color="error">{{ t("{count} errors", { count: logCounts.error ?? 0 }) }}</v-chip>
+                <v-chip variant="tonal" color="warning">{{ t("{count} warnings", { count: logCounts.warning ?? 0 }) }}</v-chip>
+                <v-chip variant="tonal">{{ t("{count} infos", { count: logCounts.info ?? 0 }) }}</v-chip>
+                <v-btn variant="text" :loading="logLoading" @click="loadLog()">{{ t("Refresh") }}</v-btn>
+              </div>
+            </section>
+
+            <v-card class="content-card decision-filters">
+              <div class="filter-grid log-filters">
+                <v-select
+                  v-model="logLevel"
+                  :items="logLevelOptions"
+                  :label="t('Class')"
+                  density="compact"
+                  hide-details
+                  clearable
+                  @update:model-value="loadLog(true)"
+                />
+                <v-text-field v-model="logSince" type="date" :label="t('From')" class="filter-date" density="compact" hide-details @update:model-value="loadLog(true)" />
+                <v-text-field v-model="logUntil" type="date" :label="t('To')" class="filter-date" density="compact" hide-details @update:model-value="loadLog(true)" />
+                <v-btn icon="mdi-filter-remove-outline" variant="text" size="small" :title="t('Clear filters')" :aria-label="t('Clear filters')" @click="clearLogFilters" />
+                <v-btn
+                  variant="text"
+                  color="error"
+                  prepend-icon="mdi-delete-sweep-outline"
+                  @click="onClearLog"
+                >{{ t("Clear the log") }}</v-btn>
+              </div>
+              <p class="muted small-note">{{ t("The same lines are appended to state/application.log; a repeated problem keeps one row and counts its occurrences.") }}</p>
+            </v-card>
+
+            <v-alert v-if="logError" type="error" variant="tonal" density="compact" class="run-error">{{ logError }}</v-alert>
+
+            <v-card class="content-card table-card">
+              <div class="card-heading">
+                <p class="eyebrow">{{ t("ENTRIES") }}</p>
+                <span class="panel-meta">{{ t("{count} entries", { count: logTotal }) }}</span>
+              </div>
+              <div v-if="!logEntries.length" class="empty-state">{{ t("Nothing logged for this filter.") }}</div>
+              <div v-else class="table-scroll">
+                <table class="data-table">
+                  <thead>
+                    <tr>
+                      <th>{{ t("When") }}</th>
+                      <th>{{ t("Class") }}</th>
+                      <th>{{ t("Area") }}</th>
+                      <th>{{ t("Message") }}</th>
+                      <th>{{ t("Count") }}</th>
+                      <th></th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr v-for="entry in logEntries" :key="entry.entry_id">
+                      <td class="date-cell">{{ formatDate(entry.last_seen_at) }}</td>
+                      <td><v-chip size="small" variant="tonal" :color="logLevelColor(entry.level)">{{ entry.level.toUpperCase() }}</v-chip></td>
+                      <td>{{ entry.area }}</td>
+                      <td>
+                        {{ entry.message }}
+                        <span v-if="entry.detail" class="table-subtitle">{{ entry.detail }}</span>
+                      </td>
+                      <td>{{ entry.occurrences }}</td>
+                      <td>
+                        <v-btn
+                          v-if="entry.link"
+                          size="x-small"
+                          variant="outlined"
+                          color="primary"
+                          prepend-icon="mdi-arrow-top-right"
+                          @click="openLogTarget(entry.link)"
+                        >{{ t("Go to the entry") }}</v-btn>
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+              <div v-if="logPageCount > 1" class="table-pager">
+                <span class="muted small-note">{{ t("Page {page} of {pages}", { page: logPage + 1, pages: logPageCount }) }}</span>
+                <div class="pager-buttons">
+                  <v-btn size="small" variant="text" :disabled="logPage === 0" @click="logPage--, loadLog()">{{ t("Previous") }}</v-btn>
+                  <v-btn size="small" variant="text" :disabled="logPage >= logPageCount - 1" @click="logPage++, loadLog()">{{ t("Next") }}</v-btn>
+                </div>
+              </div>
+            </v-card>
+          </v-window-item>
+
           <v-window-item value="history">
             <section class="section-heading">
               <div><div class="heading-line"><h2>{{ t("Run history") }} <span class="eyebrow">{{ t("Reconciliation runs") }}</span></h2>
@@ -4598,7 +4833,7 @@ onBeforeUnmount(() => {
                   <thead><tr><th>{{ t("Started") }}</th><th>{{ t("Duration") }}</th><th>{{ t("Status") }}</th><th>{{ t("Trigger") }}</th><th>{{ t("Added") }}</th><th>{{ t("Edited") }}</th><th>{{ t("Deleted") }}</th><th>{{ t("Skipped") }}</th><th>{{ t("Managed") }}</th><th>{{ t("Events") }}</th><th>{{ t("Library") }}</th></tr></thead>
                   <tbody>
                     <tr v-for="run in runs" :key="run.run_id" class="clickable-row" @click="openRun(run.run_id)">
-                      <td>{{ formatDate(run.started_at) }}</td>
+                      <td class="date-cell">{{ formatDate(run.started_at) }}</td>
                       <td>{{ runDuration(run) }}</td>
                       <td><v-chip size="small" :color="actionColor(run.status)" variant="tonal">{{ run.status }}</v-chip><span v-if="run.error" class="table-subtitle error-text">{{ run.error }}</span></td>
                       <td>{{ tServer(run.trigger) }}</td>
@@ -4632,7 +4867,7 @@ onBeforeUnmount(() => {
                   <thead><tr><th>{{ t("Updated") }}</th><th>{{ t("Action") }}</th><th>{{ t("Outcome") }}</th><th>{{ t("Movie") }}</th><th>{{ t("Operation / event") }}</th></tr></thead>
                   <tbody>
                     <tr v-for="entry in history" :key="entry.operation_id">
-                      <td>{{ formatDate(entry.updated_at) }}</td>
+                      <td class="date-cell">{{ formatDate(entry.updated_at) }}</td>
                       <td><v-chip size="small" variant="tonal">{{ entry.action }}</v-chip></td>
                       <td><v-chip size="small" :color="actionColor(entry.status)" variant="tonal">{{ entry.status }}</v-chip><span v-if="entry.error" class="table-subtitle error-text">{{ entry.error }}</span></td>
                       <td>{{ entry.movie_key }}</td>
@@ -5097,6 +5332,9 @@ h3 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -.015em; }
 .data-table th.sortable:hover { color: var(--accent); }
 .global-group { margin-top: 9px; }
 .global-pager { margin-top: 4px; padding: 2px 0; }
+/* Three filters do not fill a row: the class field stops at a readable
+   width instead of growing across the card. */
+.log-filters .v-select { max-width: 220px; }
 .global-group .eyebrow { margin-bottom: 3px; font-size: 14px; letter-spacing: .04em; }
 .global-group .eyebrow .small-note { font-size: 13px; letter-spacing: 0; }
 .library-head-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
@@ -5193,6 +5431,8 @@ h3 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -.015em; }
 .data-table th { padding: 6px 9px; color: #61746b; background: #f7f9f7; font-size: 12px; letter-spacing: .05em; text-transform: uppercase; white-space: nowrap; }
 .data-table td { padding: 5px 9px; border-top: 1px solid #edf1ed; vertical-align: top; min-width: 84px; }
 .data-table td:first-child { min-width: 170px; }
+/* A date with its time is one string: wrapping it splits day and clock. */
+.data-table td.date-cell { white-space: nowrap; }
 /* Tick and row actions share the first column: they sit on one line and the
    rule cell keeps only its verdict. */
 .select-cell .row-actions { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 2px; }

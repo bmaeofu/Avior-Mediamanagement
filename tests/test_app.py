@@ -715,6 +715,62 @@ def test_a_root_the_rescan_cannot_read_keeps_its_recordings(tmp_path: Path) -> N
     assert asyncio.run(run()).json()["total"] == 1
 
 
+def test_a_title_on_both_lists_is_written_as_a_warning_with_a_link(tmp_path: Path) -> None:
+    """The operator must be able to jump from the log to the decision row."""
+    config_path = tmp_path / "config.yaml"
+    write_config(config_path)
+    dvbms = FakeDvbms()
+    dvbms.event = replace(dvbms.event, title="Alles gelogen")
+    app = create_app(
+        config_path,
+        tmp_path / "state",
+        client=dvbms,
+        library_scanner=empty_library,
+        start_scheduler=False,
+    )
+    service = app.state.timer_service
+    service.registry.add_movie_include("allesgelogen", "Alles gelogen")
+    service.registry.add_series_exclusion("allesgelogen", "Alles gelogen")
+
+    async def run():
+        async with app.router.lifespan_context(app):
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as web:
+                await web.post("/api/reconcile")
+                await web.get("/api/decisions")
+                return await web.get("/api/log", params={"level": "warning"})
+
+    payload = asyncio.run(run()).json()
+
+    assert payload["total"] == 1
+    entry = payload["entries"][0]
+    assert entry["level"] == "warning"
+    assert entry["area"] == "lists"
+    assert "Include" in entry["message"] and "Exclude" in entry["message"]
+    assert entry["link"].startswith("/?goto=decision&channel=")
+    assert "title=Alles+gelogen" in entry["link"]
+    assert (tmp_path / "state" / "application.log").is_file()
+
+
+def test_the_log_filters_by_class_and_time(tmp_path: Path) -> None:
+    from dvbviewer_timer.applog import ApplicationLog
+
+    log = ApplicationLog(tmp_path)
+    log.record("error", "cycle", "erster", key="a")
+    log.record("warning", "lists", "zweiter", key="b")
+    log.record("info", "library", "dritter", key="c")
+    # Derselbe Schlüssel bleibt ein Eintrag und zählt mit.
+    log.record("warning", "lists", "zweiter", key="b")
+
+    everything = log.entries()
+    warnings = log.entries(level="warning")
+
+    assert everything["total"] == 3
+    assert everything["counts"] == {"error": 1, "warning": 1, "info": 1}
+    assert warnings["total"] == 1
+    assert warnings["entries"][0]["occurrences"] == 2
+    assert log.entries(since="2099-01-01")["total"] == 0
+
+
 def test_the_library_answer_names_roots_the_scan_did_not_cover(tmp_path: Path) -> None:
     """An empty search must not claim the recording does not exist."""
     config_path = tmp_path / "config.yaml"
