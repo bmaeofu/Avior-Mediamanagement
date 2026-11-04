@@ -155,11 +155,11 @@ def create_app(*args, **kwargs):
     return app_factory(*args, **kwargs)
 
 
-def write_config(path: Path, film_rules=None, schedule_at=None) -> None:
+def write_config(path: Path, film_rules=None, schedule_at=None, search_paths=None) -> None:
     data = {
         "server": {"base_url": "http://dvbms:8089"},
         "avior_go": {"mongo_url": "mongodb://192.168.178.75:27017", "database": "Avior"},
-        "media": {"search_paths": ["/media/tv", "/media/transcoded"]},
+        "media": {"search_paths": search_paths or ["/media/tv", "/media/transcoded"]},
         "channels": [{"channel_id": "channel-1", "epg_id": "epg-1", "name": "ZDF HD (AC3,deu)"}],
         "film_rules": film_rules if film_rules is not None else [
             {
@@ -195,6 +195,33 @@ def write_config(path: Path, film_rules=None, schedule_at=None) -> None:
 
 def empty_library(roots, **_kwargs):
     return LibraryIndex((), {}, (), tuple(str(root) for root in roots))
+
+
+def test_rescan_reads_the_roots_with_the_default_scanner(tmp_path: Path) -> None:
+    """The rescan calls the real scanner: its cache is a plain directory map.
+
+    A stale attribute name here only shows up at runtime, because every other
+    test injects a scanner that swallows its arguments.
+    """
+    media = tmp_path / "media" / "tv"
+    media.mkdir(parents=True)
+    (media / "Ein Film.mkv").write_bytes(b"\0" * 16)
+
+    config_path = tmp_path / "config.yaml"
+    write_config(config_path)
+    app = create_app(config_path, tmp_path / "state", client=FakeDvbms(), start_scheduler=False)
+
+    async def run():
+        async with app.router.lifespan_context(app):
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as web:
+                # The roots come with the request, so the test does not need a
+                # share below /media - the scanner itself stays the real one.
+                return await web.post("/api/library/rescan", json={"roots": [str(media)]})
+
+    result = asyncio.run(run())
+
+    assert result.status_code == 200
+    assert result.json()["movies"] == 1
 
 
 def test_full_scan_automatically_creates_timer_and_exposes_reason(tmp_path: Path) -> None:

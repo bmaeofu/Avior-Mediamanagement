@@ -1669,9 +1669,9 @@ class TimerApplication:
                 index = await asyncio.to_thread(
                     self.library_scanner,
                     [Path(root) for root in wanted],
-                    self.library_cache,
                     series_prefixes=self.config.media.series_prefixes,
                     series_banners=self.config.media.series_banners,
+                    directory_cache=self.directory_cache,
                 )
             except Exception as exc:
                 await asyncio.to_thread(
