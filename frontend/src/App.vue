@@ -3278,7 +3278,7 @@ onBeforeUnmount(() => {
                       <td>{{ row.name }}</td>
                       <td>{{ row.genre || "—" }}</td>
                       <td>{{ row.year ?? "—" }}</td>
-                      <td>{{ row.recorded_at || "—" }}</td>
+                      <td>{{ row.recorded_at ? formatDate(row.recorded_at) : "—" }}</td>
                       <td>{{ row.resolution || (row.width && row.height ? `${row.width}x${row.height}` : "—") }}</td>
                       <td>{{ row.audio || "—" }}</td>
                       <td>{{ row.duration_minutes ? `${row.duration_minutes} min` : "—" }}</td>
@@ -4871,15 +4871,46 @@ onBeforeUnmount(() => {
 .clickable-row:hover { background: rgba(0, 0, 0, 0.035); }
 .run-trace { max-height: 220px; overflow: auto; padding: 10px 12px; border-radius: 8px; background: rgba(0, 0, 0, 0.05); font-size: 12px; line-height: 1.45; white-space: pre-wrap; }
 .run-conflicts { margin: 0; padding-left: 18px; font-size: 13px; }
-:root { font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; color: #1e2d28; background: #f3f6f3; font-synthesis: none; }
+:root {
+  --bg: #f3f6f3;
+  --surface: #ffffff;
+  --ink: #1e2d28;
+  /* Muted carries every secondary line. 4.8:1 on the shell, so a page-level note
+     stays readable where a card's white background is not behind it. */
+  --muted: #5f7168;
+  --path: #5d6b62;
+  --rule: #3d4a43;
+  --brand: #176b58;
+  --accent: #1f4d3a;
+  --border: #e3e9e4;
+  --divider: #dfe7e1;
+  --focus: #176b58;
+  font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  color: var(--ink);
+  background: var(--bg);
+  font-synthesis: none;
+}
 * { box-sizing: border-box; }
-body { margin: 0; min-width: 320px; background: #f3f6f3; }
+body { margin: 0; min-width: 320px; background: var(--bg); caret-color: var(--focus); }
+/* The parts nobody draws still belong to the palette: selection, scrollbars and
+   the keyboard ring are what a page is assembled from or built with. */
+::selection { background: var(--focus); color: #fff; }
+.table-scroll { scrollbar-width: thin; scrollbar-color: #c6d4cc transparent; }
+.table-scroll::-webkit-scrollbar { height: 10px; width: 10px; }
+.table-scroll::-webkit-scrollbar-track { background: transparent; }
+.table-scroll::-webkit-scrollbar-thumb {
+  background: #c6d4cc; border-radius: 99px; border: 2px solid transparent; background-clip: content-box;
+}
+.table-scroll::-webkit-scrollbar-thumb:hover { background: #adc0b5; background-clip: content-box; }
+a:focus-visible, .v-btn:focus-visible, .clickable-row:focus-visible {
+  outline: 2px solid var(--focus); outline-offset: 2px;
+}
 .app-shell { max-width: 1500px; margin: 0 auto; padding: 8px clamp(14px, 2.4vw, 30px) 14px; }
 .topbar { min-height: 0; display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 8px; }
 .brand-lockup, .topbar-actions, .metric-top, .card-heading, .section-heading, .root-row, .path-row, .path-add, .rule-heading, .condition-row, .credential-note { display: flex; align-items: center; }
 .brand-lockup { gap: 10px; }
 .brand-mark { width: 34px; height: 34px; border-radius: 11px; display: grid; place-items: center; color: white; background: #176b58; box-shadow: 0 6px 16px #176b5825; }
-.eyebrow { margin: 0; font-size: 10px; line-height: 1.2; letter-spacing: .13em; font-weight: 800; color: #6a8077; }
+.eyebrow { margin: 0; font-size: 10px; line-height: 1.2; letter-spacing: .13em; font-weight: 800; color: var(--muted); }
 h1, h2, h3, p { margin-top: 0; }
 h1 { font-size: 20px; line-height: 1.15; margin: 0; font-weight: 760; letter-spacing: -.025em; white-space: nowrap; }
 h1 .eyebrow { font-size: 9.5px; letter-spacing: .1em; }
@@ -4899,7 +4930,7 @@ h3 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -.015em; }
 .info-button { opacity: .55; }
 .info-button:hover { opacity: 1; }
 .info-card { max-width: 460px; padding: 10px 13px; }
-.info-text { font-size: 12.5px; line-height: 1.45; color: #3d4a43; }
+.info-text { font-size: 12.5px; line-height: 1.45; color: var(--rule); }
 .section-heading h2 .eyebrow::before { content: "- "; }
 /* The label describes the title, so it keeps the title's size and gives up
    only the weight: no capitals, no letter spacing, regular weight. */
@@ -4908,12 +4939,12 @@ h3 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -.015em; }
 }
 .card-heading h3 { display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 8px; }
 .card-heading h3 .eyebrow::before { content: "- "; }
-.panel-meta { margin-left: auto; font-size: 11px; color: #6b7d73; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.panel-meta { margin-left: auto; font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
 /* The text takes the remaining width; the controls stay in one row. */
 .section-heading > div:first-child { flex: 1 1 auto; min-width: 0; }
 .section-heading > .heading-actions, .section-heading > .library-head-actions { flex: 0 0 auto; flex-wrap: wrap; }
 .heading-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; justify-content: flex-end; }
-.muted { color: #687970; margin-bottom: 0; font-size: 12.5px; line-height: 1.42; }
+.muted { color: var(--muted); margin-bottom: 0; font-size: 12.5px; line-height: 1.42; }
 .metric-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
 .metric-card, .content-card, .yaml-card { border: 1px solid #e3eae5; background: #fff; }
 .metric-card { padding: 11px 13px; min-height: 0; }
@@ -5000,7 +5031,7 @@ h3 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -.015em; }
 .message-alert, .config-alert { margin: 0 0 9px; }
 .alert-title { font-weight: 750; margin-bottom: 4px; }
 .global-search { margin-top: 9px; }
-.search-status { display: flex; align-items: center; gap: 7px; font-size: 12px; color: #4b6b5c; }
+.search-status { display: flex; align-items: center; gap: 7px; font-size: 12px; color: var(--muted); }
 .global-filters { margin-top: 2px; }
 .data-table th.sortable { cursor: pointer; user-select: none; white-space: nowrap; }
 .data-table th.sortable:hover { color: var(--accent); }
@@ -5043,7 +5074,7 @@ h3 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -.015em; }
 .rule-heading .v-switch { min-width: 98px; }
 .condition-row { gap: 8px; margin: 7px 0 2px; }
 .field-grid { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 2px 12px; }
-.empty-state { padding: 14px 12px; color: #75837b; font-size: 12.5px; text-align: center; }
+.empty-state { padding: 14px 12px; color: var(--muted); font-size: 12.5px; text-align: center; }
 /* An empty result list says so in one line; it must not hold the height of
    a table it replaces. */
 .empty-state.compact { padding: 3px 2px 1px; text-align: left; font-size: 12px; }
@@ -5053,8 +5084,8 @@ h3 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -.015em; }
    headers it introduces, not two points below them. */
 .table-card > .card-heading > .eyebrow { font-size: 12px; letter-spacing: .07em; }
 .table-scroll { width: 100%; overflow: auto; }
-.series-path { font-size: 13px; color: #5d6b62; word-break: break-all; max-width: 560px; }
-.timer-path { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 12px; color: #7c8a82; }
+.series-path { font-size: 13px; color: var(--path); word-break: break-all; max-width: 560px; }
+.timer-path { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 12px; color: var(--path); }
 .series-number { font-variant-numeric: tabular-nums; color: #3d4a43; }
 .play-chip { margin: 2px 4px 2px 0; }
 .chat-entry { display: flex; flex-direction: column; }
@@ -5069,7 +5100,7 @@ h3 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -.015em; }
 .sidecar-title { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .sidecar-head { min-width: 0; }
 .sidecar-name { font-size: 17px; font-weight: 700; letter-spacing: -.01em; }
-.sidecar-path { margin-top: 2px; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 11.5px; color: #5d6b62; word-break: break-all; user-select: text; }
+.sidecar-path { margin-top: 2px; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 11.5px; color: var(--path); word-break: break-all; user-select: text; }
 .sidecar-kinds { margin-bottom: 10px; flex-wrap: wrap; }
 .sidecar-text {
   max-height: 60vh;
@@ -5101,9 +5132,8 @@ h3 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -.015em; }
 .data-table th { padding: 6px 9px; color: #61746b; background: #f7f9f7; font-size: 12px; letter-spacing: .05em; text-transform: uppercase; white-space: nowrap; }
 .data-table td { padding: 5px 9px; border-top: 1px solid #edf1ed; vertical-align: top; min-width: 84px; }
 .data-table td:first-child { min-width: 170px; }
-/* Selection and row actions share the first column: the checkbox stays on the
-   line, the actions sit under it, and the rule cell keeps only its verdict. */
-.select-cell { white-space: nowrap; }
+/* Tick and row actions share the first column: they sit on one line and the
+   rule cell keeps only its verdict. */
 .select-cell .row-actions { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 2px; }
 .rule-line { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 /* The timer plan holds a chip plus one canonical name; anything wider was
@@ -5112,7 +5142,7 @@ h3 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -.015em; }
 .data-table td.timer-plan-cell { width: 190px; max-width: 190px; }
 .data-table td.timer-plan-cell .table-subtitle { overflow-wrap: anywhere; }
 .data-table tbody tr:hover { background: #fafcf9; }
-.table-subtitle { display: block; color: #718078; font-size: 12.5px; line-height: 1.28; margin-top: 1px; overflow-wrap: anywhere; }
+.table-subtitle { display: block; color: var(--muted); font-size: 12.5px; line-height: 1.28; margin-top: 1px; overflow-wrap: anywhere; }
 .timer-columns { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; align-items: start; }
 .cap-summary-card { margin-bottom: 14px; }
 .error-text { color: #b42318; }
@@ -5123,6 +5153,15 @@ h3 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -.015em; }
   .config-layout { grid-template-columns: 1fr; }
   .yaml-card { position: static; }
 }
+/* Below ~900 px the heading and the top bar run out of room before the phone
+   breakpoint: the actions then sit on the title instead of beside it. */
+@media (max-width: 900px) {
+  .topbar { flex-wrap: wrap; }
+  .topbar-actions { flex-wrap: wrap; justify-content: flex-end; }
+  .section-heading { align-items: flex-start; flex-direction: column; }
+  .heading-actions, .library-head-actions { justify-content: flex-start; }
+}
+
 @media (max-width: 720px) {
   .app-shell { padding-top: 8px; }
   /* On a phone the brand keeps its name: the label would force a third line. */
@@ -5131,7 +5170,6 @@ h3 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -.015em; }
   .topbar-actions { gap: 3px; flex-wrap: wrap; justify-content: flex-end; }
   .topbar-actions .v-chip { font-size: 10px; }
   .overview-grid, .timer-columns { grid-template-columns: 1fr; }
-  .section-heading { align-items: flex-start; flex-direction: column; }
   .channel-grid, .field-grid { grid-template-columns: 1fr; }
   .rule-heading { display: grid; grid-template-columns: 1fr 1fr; }
   .condition-row { display: grid; grid-template-columns: 1fr 1fr; }
