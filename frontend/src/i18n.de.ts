@@ -56,6 +56,8 @@ export const de: Record<string, string> = {
   "Clear filters": "Filter zurücksetzen",
   "About this task": "Über diese Aufgabe",
   "About this view": "Über diese Ansicht",
+  "Please wait a moment.": "Einen Moment bitte.",
+  "Loading the service state": "Der Dienst wird geladen",
   "Remove": "Entfernen",
   "Removed from the exclude list: {label}": "Aus der Ausschlussliste entfernt: {label}",
   "Removed from the include list: {label}": "Aus der Include-Liste entfernt: {label}",

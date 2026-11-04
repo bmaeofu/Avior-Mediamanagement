@@ -1080,6 +1080,10 @@ function errorMessage(error: unknown): string {
 // Areas whose data is being fetched right now. The overview names them while it
 // refreshes, so a slow share does not look like a frozen page.
 const pendingAreas = ref<string[]>([]);
+// Per area: what happened with the last read. The start screen lists it, and a
+// failure keeps its message - the first thing an operator needs later.
+type ResourceState = { state: "loading" | "done" | "error"; ms?: number; error?: string };
+const resourceState = ref<Record<string, ResourceState>>({});
 const AREA_LABELS: Record<string, string> = {
   status: "Status",
   channels: "Channels",
@@ -1091,6 +1095,19 @@ const AREA_LABELS: Record<string, string> = {
   exclusions: "Exclude list",
   includes: "Include list",
 };
+
+// What the start screen lists: every area of the first refresh, in the order it
+// was asked for, with its state.
+const bootAreas = computed(() => {
+  const order = ["status", "channels", "config", "timers", "decisions", "history", "runs", "exclusions", "includes"];
+  return order
+    .filter((key) => resourceState.value[key])
+    .map((key) => ({
+      key,
+      label: t(AREA_LABELS[key] ?? key),
+      ...resourceState.value[key],
+    }));
+});
 
 const pendingLabel = computed(() =>
   pendingAreas.value
@@ -1107,6 +1124,8 @@ async function loadResource<T>(
   if (!pendingAreas.value.includes(key)) {
     pendingAreas.value = [...pendingAreas.value, key];
   }
+  const started = performance.now();
+  resourceState.value = { ...resourceState.value, [key]: { state: "loading" } };
   try {
     const value = await loader();
     consume(value);
@@ -1114,8 +1133,17 @@ async function loadResource<T>(
     delete nextErrors[key];
     apiErrors.value = nextErrors;
     lastUpdated.value = { ...lastUpdated.value, [key]: new Date().toISOString() };
+    resourceState.value = {
+      ...resourceState.value,
+      [key]: { state: "done", ms: Math.round(performance.now() - started) },
+    };
   } catch (error) {
-    apiErrors.value = { ...apiErrors.value, [key]: errorMessage(error) };
+    const message = errorMessage(error);
+    resourceState.value = {
+      ...resourceState.value,
+      [key]: { state: "error", ms: Math.round(performance.now() - started), error: message },
+    };
+    apiErrors.value = { ...apiErrors.value, [key]: message };
     if (key === "channels") channelApiAvailable.value = false;
   } finally {
     pendingAreas.value = pendingAreas.value.filter((entry) => entry !== key);
@@ -2587,13 +2615,18 @@ async function restoreLastChat(): Promise<void> {
   }
 }
 
+// The app is unusable until the first full refresh is done: the tabs, the
+// counters and every filter answer from that state. It stays visible and blocks
+// interaction until then.
+const initialLoading = ref(true);
+
 onMounted(() => {
   // A log entry's link is also a URL: reopening it lands on the same row.
   if (typeof window !== "undefined" && window.location.search.includes("goto=")) {
     openLogTarget(`/?${window.location.search.replace(/^\?/, "")}`);
   }
   void loadLibrary();
-  void refreshAll();
+  void refreshAll().finally(() => { initialLoading.value = false; });
   void restoreLastChat();
   // The full refresh pulls the timer list and every decision. Thirty seconds
   // kept DVBMS busy enough to time out on its own timer list, so the heavy
@@ -2679,6 +2712,27 @@ onBeforeUnmount(() => {
             </v-expansion-panel>
           </v-expansion-panels>
         </v-alert>
+
+        <v-overlay :model-value="initialLoading" class="boot-overlay" persistent>
+          <div class="boot-card">
+            <v-progress-circular indeterminate color="primary" size="28" width="3" />
+            <div class="boot-text">
+              <strong>{{ t("Loading the service state") }}</strong>
+              <span class="muted small-note">{{ t("Each line is one area; a failure stays readable here and in the log.") }}</span>
+              <ul class="boot-list">
+                <li v-for="area in bootAreas" :key="area.key" :class="`boot-${area.state}`">
+                  <v-icon
+                    :icon="area.state === 'done' ? 'mdi-check-circle-outline' : area.state === 'error' ? 'mdi-alert-circle-outline' : 'mdi-progress-clock'"
+                    size="14"
+                  />
+                  <span class="boot-area">{{ area.label }}</span>
+                  <span class="boot-meta">{{ area.state === 'loading' ? '…' : `${area.ms} ms` }}</span>
+                  <span v-if="area.error" class="boot-error">{{ area.error }}</span>
+                </li>
+              </ul>
+            </div>
+          </div>
+        </v-overlay>
 
         <v-tabs v-model="activeTab" class="section-tabs" color="primary" align-tabs="start" show-arrows>
           <v-tab v-for="tab in tabs" :key="tab.value" :value="tab.value" :prepend-icon="tab.icon">{{ t(tab.title) }}</v-tab>
@@ -5387,6 +5441,22 @@ h3 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -.015em; }
 .alert-title { font-weight: 750; margin-bottom: 4px; }
 .global-search { margin-top: 9px; }
 .search-status { display: flex; align-items: center; gap: 7px; font-size: 12px; color: var(--muted); }
+/* Boot: nothing is clickable until the state is there. */
+.boot-overlay .v-overlay__scrim { background: #f3f6f3; opacity: .78; }
+.boot-overlay .v-overlay__content {
+  display: flex; align-items: center; justify-content: center; width: 100%; height: 100%;
+}
+.boot-card { display: flex; align-items: center; gap: 14px; padding: 18px 22px; border-radius: 14px;
+  background: var(--surface); box-shadow: 0 12px 40px #1e2d2822; border: 1px solid var(--border); }
+.boot-text { display: grid; gap: 3px; }
+.boot-text strong { font-size: 15px; }
+.boot-list { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 2px; font-size: 12px; }
+.boot-list li { display: flex; align-items: center; gap: 6px; color: var(--muted); }
+.boot-list .boot-area { min-width: 110px; color: var(--ink); }
+.boot-meta { font-variant-numeric: tabular-nums; }
+.boot-error { color: #b3261e; }
+.boot-done .v-icon { color: #218253; }
+.boot-error-line .v-icon { color: #b3261e; }
 .global-filters { margin-top: 2px; }
 .data-table th.sortable { cursor: pointer; user-select: none; white-space: nowrap; }
 .data-table th.sortable:hover { color: var(--accent); }
