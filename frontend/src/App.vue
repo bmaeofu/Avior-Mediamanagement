@@ -4973,8 +4973,8 @@ h3 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -.015em; }
    headers it introduces, not two points below them. */
 .table-card > .card-heading > .eyebrow { font-size: 12px; letter-spacing: .07em; }
 .table-scroll { width: 100%; overflow: auto; }
-.series-path { font-size: 11.5px; color: #5d6b62; word-break: break-all; max-width: 560px; }
-.timer-path { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 10.5px; color: #7c8a82; }
+.series-path { font-size: 13px; color: #5d6b62; word-break: break-all; max-width: 560px; }
+.timer-path { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 12px; color: #7c8a82; }
 .series-number { font-variant-numeric: tabular-nums; color: #3d4a43; }
 .play-chip { margin: 2px 4px 2px 0; }
 .chat-entry { display: flex; flex-direction: column; }
@@ -5017,7 +5017,7 @@ h3 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -.015em; }
   font-variant-numeric: tabular-nums;
   color: #75837b;
 }
-.data-table { width: 100%; border-collapse: collapse; font-size: 12px; text-align: left; }
+.data-table { width: 100%; border-collapse: collapse; font-size: 14px; text-align: left; }
 .data-table th { padding: 6px 9px; color: #61746b; background: #f7f9f7; font-size: 12px; letter-spacing: .05em; text-transform: uppercase; white-space: nowrap; }
 .data-table td { padding: 5px 9px; border-top: 1px solid #edf1ed; vertical-align: top; min-width: 84px; }
 .data-table td:first-child { min-width: 170px; }
@@ -5032,7 +5032,7 @@ h3 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -.015em; }
 .data-table td.timer-plan-cell { width: 190px; max-width: 190px; }
 .data-table td.timer-plan-cell .table-subtitle { overflow-wrap: anywhere; }
 .data-table tbody tr:hover { background: #fafcf9; }
-.table-subtitle { display: block; color: #718078; font-size: 11px; line-height: 1.28; margin-top: 1px; overflow-wrap: anywhere; }
+.table-subtitle { display: block; color: #718078; font-size: 12.5px; line-height: 1.28; margin-top: 1px; overflow-wrap: anywhere; }
 .timer-columns { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; align-items: start; }
 .cap-summary-card { margin-bottom: 14px; }
 .error-text { color: #b42318; }
