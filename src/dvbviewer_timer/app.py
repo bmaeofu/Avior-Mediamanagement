@@ -73,6 +73,7 @@ from .epg_store import EpgStore
 from .library import (
     LibraryIndex,
     MovieFile,
+    build_index,
     log_facts_for,
     log_recorded_at,
     read_sidecar,
@@ -1694,6 +1695,11 @@ class TimerApplication:
                     operations=[],
                 )
                 raise
+            # A rescan of named roots refreshes those folders; everything else
+            # stays. Without this, the quick "transcoded folders" rescan replaced
+            # the whole index with what it found there.
+            if self.last_library is not None:
+                index = _merge_library(self.last_library, index, [Path(root) for root in wanted])
             self.last_library = index
             self.last_library_scanned_at = index.scanned_at
             self.last_library_count = len(index.movies)
@@ -2242,6 +2248,26 @@ def _event_from_json(value: object) -> EpgEvent | None:
         content_code=value.get("content_code"),
         technical_tags=tuple(tags) if isinstance(tags, (list, tuple)) else (),
         channel_name=str(value.get("channel_name", "")),
+    )
+
+
+def _merge_library(previous: LibraryIndex, fresh: LibraryIndex, roots: Sequence[Path]) -> LibraryIndex:
+    """The fresh scan of `roots`, plus every recording the scan did not cover."""
+    prefixes = tuple(str(root).rstrip("/") + "/" for root in roots)
+    outside = tuple(
+        movie
+        for movie in previous.movies
+        if not movie.path.as_posix().startswith(prefixes)
+    )
+    if not outside:
+        return fresh
+    return build_index(
+        outside + fresh.movies,
+        scan_errors=fresh.scan_errors,
+        scanned_roots=fresh.scanned_roots,
+        root_counts={**previous.root_counts, **fresh.root_counts},
+        root_bytes={**previous.root_bytes, **fresh.root_bytes},
+        scanned_at=fresh.scanned_at,
     )
 
 
