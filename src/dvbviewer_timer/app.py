@@ -827,7 +827,8 @@ class TimerApplication:
 
             self._phase("channels", "reading channel list")
             started = time.perf_counter()
-            live_channels = await self.client.get_channels("HD")
+            # Every group, not just HD: a configured SD feed lives in "AC3".
+            live_channels = await self.client.get_channels()
             try:
                 self._write_json(
                     self.channels_path, [_record_payload(channel) for channel in live_channels]
@@ -2598,7 +2599,7 @@ def create_app(
         channels = service._load_records(service.channels_path, Channel)
         if channels is None:
             try:
-                channels = await service.client.get_channels("HD")
+                channels = await service.client.get_channels()
             except DvbmsError as exc:
                 service.log.record(
                     "error",

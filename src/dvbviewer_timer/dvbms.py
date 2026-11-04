@@ -94,8 +94,23 @@ class DvbmsClient:
             )
         return f"DVBMS request failed for {path} at {base}: {kind}: {exc!r}"
 
-    async def get_channels(self, group: str) -> list[Channel]:
-        root = await self._get_xml("/api/getchannelsxml.html", {"group": group})
+    async def get_channels(self, *groups: str) -> list[Channel]:
+        """The channels of the named groups, or of every group when none is given.
+
+        The Media Server keeps SD and HD in separate groups - the AC3 group holds
+        the SD feeds of the private stations. Reading only "HD" made a whitelist
+        entry for such a channel unmatchable: the cycle reported it as unavailable
+        instead of using it.
+        """
+        by_id: dict[str, Channel] = {}
+        for group in groups or (None,):
+            for channel in await self._get_group(group):
+                by_id.setdefault(channel.channel_id, channel)
+        return list(by_id.values())
+
+    async def _get_group(self, group: str | None) -> list[Channel]:
+        params = {"group": group} if group else None
+        root = await self._get_xml("/api/getchannelsxml.html", params)
         channels: list[Channel] = []
         seen_ids: set[str] = set()
         for node in root.findall(".//group/channel"):

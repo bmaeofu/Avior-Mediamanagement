@@ -45,8 +45,8 @@ class FakeDvbms:
         self.add_calls = 0
         self.closed = False
 
-    async def get_channels(self, group: str):
-        assert group == "HD"
+    async def get_channels(self, *groups: str):
+        # Every group is read; the fake holds one channel and answers for all.
         return [self.channel]
 
     async def get_epg(self, _channel: Channel):
