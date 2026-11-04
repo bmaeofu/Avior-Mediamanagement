@@ -40,6 +40,16 @@ class EpgStore:
             connection.execute(
                 "CREATE TABLE IF NOT EXISTS epg_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)"
             )
+            # The snapshot is read by "still ahead" and, optionally, by channel.
+            # The primary key starts at channel_id, so a query on `stop` alone
+            # could not use it.
+            connection.executescript(
+                """
+                CREATE INDEX IF NOT EXISTS epg_event_by_stop ON epg_event(stop);
+                CREATE INDEX IF NOT EXISTS epg_event_by_channel_stop
+                    ON epg_event(channel_id, stop);
+                """
+            )
 
     def _connect(self) -> sqlite3.Connection:
         connection = sqlite3.connect(self.path, timeout=30)

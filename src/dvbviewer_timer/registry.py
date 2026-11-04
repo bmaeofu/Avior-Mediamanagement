@@ -96,6 +96,16 @@ class TimerRegistry:
                 );
                 """
             )
+            connection.executescript(
+                """
+                -- The journal is read newest-first; both lists order by these.
+                CREATE INDEX IF NOT EXISTS timer_operations_by_updated
+                    ON timer_operations(updated_at DESC);
+                CREATE INDEX IF NOT EXISTS movie_includes_by_label ON movie_includes(label);
+                CREATE INDEX IF NOT EXISTS series_exclusions_by_label
+                    ON series_exclusions(label);
+                """
+            )
             # The journal is history only: the GUI shows the newest 50 entries.
             # Without a bound the table grows by one row per managed timer per
             # cycle and reached 20,000 rows (100 MB) within a day.

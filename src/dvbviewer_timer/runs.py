@@ -90,6 +90,8 @@ class RunHistory:
                     PRIMARY KEY (run_id, operation_id)
                 );
                 CREATE INDEX IF NOT EXISTS run_operations_by_run ON run_operations(run_id);
+                -- The history, its paging and its pruning all order by the start.
+                CREATE INDEX IF NOT EXISTS runs_by_started ON runs(started_at DESC);
                 """
             )
             # runs.sqlite outlives a release: add the column to a database that
