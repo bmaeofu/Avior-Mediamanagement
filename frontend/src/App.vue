@@ -3231,7 +3231,28 @@ onBeforeUnmount(() => {
               </v-alert>
             </v-card>
 
-            <v-alert v-if="libraryResult?.hint" type="info" variant="tonal" density="compact" class="run-error">
+            <!-- An empty search is only as good as the index behind it: name the
+                 roots the last scan never covered instead of claiming the data is
+                 missing. -->
+            <v-alert
+              v-if="(libraryResult?.missing_roots ?? []).length"
+              type="warning"
+              variant="tonal"
+              density="compact"
+              class="run-error"
+            >
+              <div>
+                {{ t("The index was built from {covered} of {all} roots; these were not scanned:", {
+                  covered: (config?.media.search_paths.length ?? 0) - (libraryResult?.missing_roots?.length ?? 0),
+                  all: config?.media.search_paths.length ?? 0,
+                }) }}
+              </div>
+              <div class="table-subtitle">{{ (libraryResult?.missing_roots ?? []).join(" · ") }}</div>
+              <v-btn size="small" variant="text" color="primary" :loading="libraryRescanning" @click="rescanWholeLibrary">
+                {{ t("Scan the whole library") }}
+              </v-btn>
+            </v-alert>
+            <v-alert v-else-if="libraryResult?.hint" type="info" variant="tonal" density="compact" class="run-error">
               {{ libraryResult.hint }}
             </v-alert>
 

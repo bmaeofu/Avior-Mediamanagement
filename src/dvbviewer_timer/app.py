@@ -2688,6 +2688,13 @@ def create_app(
             year_to=year_to,
         )
         result["freshness"] = service.freshness()
+        # A search can only find what the last scan covered. The response names the
+        # roots that were not part of it, so an empty result does not read as
+        # "this recording does not exist".
+        scanned = set(service.last_scanned_roots)
+        result["missing_roots"] = [
+            root for root in service.config.media.search_paths if root not in scanned
+        ]
         result["scanned_at"] = (
             service.last_library_scanned_at.isoformat()
             if service.last_library_scanned_at

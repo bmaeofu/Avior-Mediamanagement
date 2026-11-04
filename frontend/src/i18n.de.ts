@@ -56,6 +56,7 @@ export const de: Record<string, string> = {
   "Clear filters": "Filter zurücksetzen",
   "About this task": "Über diese Aufgabe",
   "About this view": "Über diese Ansicht",
+  "The index was built from {covered} of {all} roots; these were not scanned:": "Der Index wurde aus {covered} von {all} Wurzeln gebaut; diese wurden nicht gescannt:",
   "Rescanned every root: {movies} recordings in {seconds} s.": "Alle Wurzeln neu gescannt: {movies} Aufnahmen in {seconds} s.",
   "Scan the whole library": "Ganze Bibliothek scannen",
   "Updating {areas} …": "Aktualisiere {areas} …",

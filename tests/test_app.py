@@ -690,6 +690,29 @@ def test_an_excluded_series_stays_out_after_removing_the_exclusion_entry(tmp_pat
     assert allowed.json()["timers_added"] == 1
 
 
+def test_the_library_answer_names_roots_the_scan_did_not_cover(tmp_path: Path) -> None:
+    """An empty search must not claim the recording does not exist."""
+    config_path = tmp_path / "config.yaml"
+    write_config(config_path)
+    covered = tmp_path / "covered"
+    covered.mkdir()
+    (covered / "Ein Film.mkv").write_bytes(b"\0" * 16)
+    app = create_app(config_path, tmp_path / "state", client=FakeDvbms(), start_scheduler=False)
+
+    async def run():
+        async with app.router.lifespan_context(app):
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as web:
+                await web.post("/api/library/rescan", json={"roots": [str(covered)]})
+                return await web.get("/api/library", params={"q": "Wilsberg"})
+
+    response = asyncio.run(run()).json()
+
+    assert response["total"] == 0
+    # Both configured roots were left out of that scan.
+    assert len(response["missing_roots"]) == 2
+    assert "/media/tv" in response["missing_roots"]
+
+
 def test_a_rescan_of_named_roots_keeps_the_rest_of_the_index(tmp_path: Path) -> None:
     """The quick rescan of the transcoded folders must not drop every other file."""
     config_path = tmp_path / "config.yaml"

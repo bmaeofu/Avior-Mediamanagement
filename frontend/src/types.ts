@@ -307,6 +307,8 @@ export interface LibraryRow {
 }
 
 export interface LibraryResponse {
+  /** Configured roots the last scan did not cover. */
+  missing_roots?: string[];
   query: string;
   kind: string;
   root: string;
