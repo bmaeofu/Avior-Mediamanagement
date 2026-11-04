@@ -17,7 +17,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, time as time_of_day, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
-from typing import Callable, Iterable, Mapping, Sequence
+from typing import Callable, Iterable, Mapping, Sequence, get_type_hints
 
 import httpx
 import yaml
@@ -1479,17 +1479,35 @@ class TimerApplication:
         return library_from_payload(raw)
 
     def _load_records(self, path: Path, kind):
-        """Rows written by `_record_payload`, rebuilt as the given dataclass."""
+        """Rows written by `_record_payload`, rebuilt as the given dataclass.
+
+        JSON has no datetimes: the fields the type declares as `datetime` are
+        parsed back, or the caller compares a string with a datetime and fails.
+        """
         try:
             raw = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             return None
         if not isinstance(raw, list):
             return None
-        try:
-            return [kind(**row) for row in raw if isinstance(row, dict)]
-        except TypeError:
-            return None
+        hints = get_type_hints(kind)
+        rows = []
+        for row in raw:
+            if not isinstance(row, dict):
+                continue
+            data = dict(row)
+            for name, hint in hints.items():
+                value = data.get(name)
+                if hint is datetime and isinstance(value, str) and value:
+                    try:
+                        data[name] = datetime.fromisoformat(value)
+                    except ValueError:
+                        return None
+            try:
+                rows.append(kind(**data))
+            except TypeError:
+                return None
+        return rows
 
     def _load_directories(self) -> dict[str, dict[str, object]]:
         try:

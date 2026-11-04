@@ -829,6 +829,45 @@ def test_a_broken_dvbms_read_names_its_cause_and_reaches_the_log(tmp_path: Path)
     assert any(entry["area"] == "dvbms" and entry["level"] == "error" for entry in log.json()["entries"])
 
 
+def test_the_stored_timer_list_is_readable_again(tmp_path: Path) -> None:
+    """JSON has no datetimes; a stored String fails on the first comparison."""
+    import json as json_module
+    from datetime import datetime as dt
+
+    from dvbviewer_timer.app import _record_payload
+    from dvbviewer_timer.domain import TimerRecord
+
+    config_path = tmp_path / "config.yaml"
+    write_config(config_path)
+    state = tmp_path / "state"
+    state.mkdir(parents=True)
+    timer = TimerRecord(
+        timer_id="1", guid=None, channel_id="channel-1", event_id="e1", pdc="p1",
+        start=dt(2099, 11, 10, 20, 15), stop=dt(2099, 11, 10, 21, 45),
+        title="Wilsberg", source=None, recording=False,
+    )
+    (state / "timers.json").write_text(json_module.dumps([_record_payload(timer)]), encoding="utf-8")
+
+    class DeadDvbms(FakeDvbms):
+        async def get_timers(self):
+            raise AssertionError("the stored list answers; DVBMS must not be asked")
+
+    app = create_app(
+        config_path, state, client=DeadDvbms(),
+        library_scanner=empty_library, start_scheduler=False,
+    )
+
+    async def run():
+        async with app.router.lifespan_context(app):
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as web:
+                return await web.get("/api/timers")
+
+    response = asyncio.run(run())
+
+    assert response.status_code == 200
+    assert response.json()["external"][0]["title"] == "Wilsberg"
+
+
 def test_a_restart_does_not_read_the_timer_list_again(tmp_path: Path) -> None:
     """The cycle writes the list; a new process answers from what it wrote."""
     config_path = tmp_path / "config.yaml"
