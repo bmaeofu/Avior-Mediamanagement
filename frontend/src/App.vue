@@ -2211,6 +2211,10 @@ const globalTimerHits = computed(() => {
 });
 
 let globalTimer: number | undefined;
+// The server answers the filters and pages them; the table shows one page.
+const GLOBAL_PAGE_SIZE = 100;
+const globalPage = ref(0);
+const globalTotal = ref(0);
 
 function onGlobalQuery(value: string | null): void {
   // v-model and a second @update:model-value listener compile to the same prop;
@@ -2263,8 +2267,10 @@ function globalSort(rows: LibraryRow[]): LibraryRow[] {
   });
 }
 
-const globalLibraryRows = computed(() => globalSort(globalLibrary.value.filter(globalFiltersRow)));
-const globalRecordingRows = computed(() => globalSort(globalRecordings.value.filter(globalFiltersRow)));
+// The server filtered and paged already; only the order the table offers within
+// the page is still local.
+const globalLibraryRows = computed(() => globalSort(globalLibrary.value));
+const globalRecordingRows = computed(() => globalSort(globalRecordings.value));
 
 function toggleGlobalSort(field: "name" | "genre" | "recorded" | "length" | "audio"): void {
   if (globalSortField.value === field) {
@@ -2280,6 +2286,11 @@ function globalFilteredLabel(shown: number, total: number): string {
   return shown === total ? String(shown) : `${shown} / ${total}`;
 }
 
+// Every filter is a question to the server, so a change re-reads page one.
+function onGlobalFilter(): void {
+  void runGlobalSearch(true);
+}
+
 function clearGlobalFilters(): void {
   globalFrom.value = "";
   globalTo.value = "";
@@ -2288,6 +2299,7 @@ function clearGlobalFilters(): void {
   globalMaxMinutes.value = "";
   globalYearFrom.value = "";
   globalYearTo.value = "";
+  void runGlobalSearch(true);
 }
 
 // The date range applies to a timer's start; genre and length do not exist there.
@@ -2302,31 +2314,53 @@ const globalTimerRows = computed(() => {
   });
 });
 
-async function runGlobalSearch(): Promise<void> {
+async function runGlobalSearch(resetPage = false): Promise<void> {
   const needle = globalQuery.value.trim();
   globalError.value = "";
+  if (resetPage && globalPage.value !== 0) globalPage.value = 0;
   if (!needle) {
     globalLibrary.value = [];
     globalRecordings.value = [];
+    globalTotal.value = 0;
     return;
   }
   if (globalTimer) clearTimeout(globalTimer);
   globalTimer = window.setTimeout(async () => {
     globalLoading.value = true;
     try {
-      // The filters below run in the browser, so the page has to hold the whole
-      // match set - 20 rows made "wilsberg" with a date range look empty while
-      // 90 recordings existed. 500 covers a series; beyond that the group says
-      // how many were loaded.
-      const result = await getLibrary({ q: needle, limit: 500, pending: true });
+      // Filters and paging are the server's job: it owns the index and reads the
+      // log fields the table prints. The browser only shows the returned page.
+      const result = await getLibrary({
+        q: needle,
+        limit: GLOBAL_PAGE_SIZE,
+        offset: globalPage.value * GLOBAL_PAGE_SIZE,
+        genre: globalGenre.value?.trim() || null,
+        fromDate: globalFrom.value || null,
+        toDate: globalTo.value || null,
+        minMinutes: globalMinMinutes.value.trim() ? Number(globalMinMinutes.value) : null,
+        maxMinutes: globalMaxMinutes.value.trim() ? Number(globalMaxMinutes.value) : null,
+        yearFrom: globalYearFrom.value.trim() ? Number(globalYearFrom.value) : null,
+        yearTo: globalYearTo.value.trim() ? Number(globalYearTo.value) : null,
+        pending: true,
+      });
       globalLibrary.value = result.recordings;
       globalRecordings.value = result.pending ?? [];
+      globalTotal.value = result.total;
     } catch (error) {
       globalError.value = error instanceof Error ? error.message : String(error);
     } finally {
       globalLoading.value = false;
     }
   }, 250);
+}
+
+const globalPageCount = computed(() =>
+  Math.max(1, Math.ceil(globalTotal.value / GLOBAL_PAGE_SIZE)),
+);
+
+function globalGoToPage(page: number): void {
+  globalPage.value = Math.max(0, Math.min(page, globalPageCount.value - 1));
+  void runGlobalSearch();
 }
 
 async function rescanLibraryRoots(roots: string[], automatic: boolean): Promise<boolean> {
@@ -2533,13 +2567,13 @@ onBeforeUnmount(() => {
                   :loading="globalLoading"
                   @update:model-value="onGlobalQuery"
                 />
-                <v-text-field v-model="globalFrom" type="date" autocomplete="off" :label="t('From')" class="filter-date" density="compact" hide-details />
-                <v-text-field v-model="globalTo" type="date" autocomplete="off" :label="t('To')" class="filter-date" density="compact" hide-details />
-                <v-combobox v-model="globalGenre" :items="globalGenres" :label="t('Genre')" density="compact" hide-details clearable />
-                <v-text-field v-model="globalMinMinutes" type="number" min="0" suffix="min" :label="t('Duration from')" class="filter-narrow" density="compact" hide-details />
-                <v-text-field v-model="globalMaxMinutes" type="number" min="0" suffix="min" :label="t('Duration to')" class="filter-narrow" density="compact" hide-details />
-                <v-text-field v-model="globalYearFrom" type="number" min="1888" :label="t('Year from')" class="filter-year" density="compact" hide-details />
-                <v-text-field v-model="globalYearTo" type="number" min="1888" :label="t('Year to')" class="filter-year" density="compact" hide-details />
+                <v-text-field v-model="globalFrom" type="date" autocomplete="off" :label="t('From')" class="filter-date" density="compact" hide-details @update:model-value="onGlobalFilter" />
+                <v-text-field v-model="globalTo" type="date" autocomplete="off" :label="t('To')" class="filter-date" density="compact" hide-details @update:model-value="onGlobalFilter" />
+                <v-combobox v-model="globalGenre" :items="globalGenres" :label="t('Genre')" density="compact" hide-details clearable @update:model-value="onGlobalFilter" />
+                <v-text-field v-model="globalMinMinutes" type="number" min="0" suffix="min" :label="t('Duration from')" class="filter-narrow" density="compact" hide-details @update:model-value="onGlobalFilter" />
+                <v-text-field v-model="globalMaxMinutes" type="number" min="0" suffix="min" :label="t('Duration to')" class="filter-narrow" density="compact" hide-details @update:model-value="onGlobalFilter" />
+                <v-text-field v-model="globalYearFrom" type="number" min="1888" :label="t('Year from')" class="filter-year" density="compact" hide-details @update:model-value="onGlobalFilter" />
+                <v-text-field v-model="globalYearTo" type="number" min="1888" :label="t('Year to')" class="filter-year" density="compact" hide-details @update:model-value="onGlobalFilter" />
                 <!-- An icon keeps the whole filter bar on one line: the label cost
                      as much room as two fields. -->
                 <v-btn icon="mdi-filter-remove-outline" variant="text" size="small" :title="t('Clear filters')" :aria-label="t('Clear filters')" @click="clearGlobalFilters" />
@@ -2549,8 +2583,8 @@ onBeforeUnmount(() => {
 
               <template v-if="globalQuery.trim()">
                 <section class="global-group">
-                  <p class="eyebrow">{{ t("MEDIA LIBRARY") }}<span class="muted small-note"> · {{ globalFilteredLabel(globalLibraryRows.length, globalLibrary.length) }}</span></p>
-                  <div v-if="!globalLibraryRows.length" class="muted small-note">{{ globalLibrary.length ? t("Hidden by the filters - {count} matches exist.", { count: globalLibrary.length }) : t("Nothing there.") }}</div>
+                  <p class="eyebrow">{{ t("MEDIA LIBRARY") }}<span class="muted small-note"> · {{ globalTotal }}</span></p>
+                  <div v-if="!globalLibraryRows.length" class="muted small-note">{{ t("Nothing there.") }}</div>
                   <div v-else class="table-scroll">
                     <table class="data-table">
                       <thead>
@@ -2581,11 +2615,18 @@ onBeforeUnmount(() => {
                       </tbody>
                     </table>
                   </div>
+                  <div v-if="globalPageCount > 1" class="table-pager global-pager">
+                    <span class="muted small-note">{{ t("Page {page} of {pages}", { page: globalPage + 1, pages: globalPageCount }) }}</span>
+                    <div class="pager-buttons">
+                      <v-btn size="small" variant="text" :disabled="globalPage === 0" @click="globalGoToPage(globalPage - 1)">{{ t("Previous") }}</v-btn>
+                      <v-btn size="small" variant="text" :disabled="globalPage >= globalPageCount - 1" @click="globalGoToPage(globalPage + 1)">{{ t("Next") }}</v-btn>
+                    </div>
+                  </div>
                 </section>
 
                 <section class="global-group">
-                  <p class="eyebrow">{{ t("RECORDING DRIVE") }}<span class="muted small-note"> · {{ globalFilteredLabel(globalRecordingRows.length, globalRecordings.length) }}</span></p>
-                  <div v-if="!globalRecordingRows.length" class="muted small-note">{{ globalRecordings.length ? t("Hidden by the filters - {count} matches exist.", { count: globalRecordings.length }) : t("Nothing there.") }}</div>
+                  <p class="eyebrow">{{ t("RECORDING DRIVE") }}<span class="muted small-note"> · {{ globalRecordingRows.length }}</span></p>
+                  <div v-if="!globalRecordingRows.length" class="muted small-note">{{ t("Nothing there.") }}</div>
                   <div v-else class="table-scroll">
                     <table class="data-table">
                       <thead>
@@ -4964,6 +5005,7 @@ h3 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -.015em; }
 .data-table th.sortable { cursor: pointer; user-select: none; white-space: nowrap; }
 .data-table th.sortable:hover { color: var(--accent); }
 .global-group { margin-top: 9px; }
+.global-pager { margin-top: 4px; padding: 2px 0; }
 .global-group .eyebrow { margin-bottom: 3px; font-size: 14px; letter-spacing: .04em; }
 .global-group .eyebrow .small-note { font-size: 13px; letter-spacing: 0; }
 .library-head-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }

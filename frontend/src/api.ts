@@ -297,6 +297,13 @@ export interface LibraryQuery {
   pending?: boolean;
   yearFrom?: number | null;
   yearTo?: number | null;
+  // Answered from the log beside each recording, so the server filters them
+  // before it pages.
+  genre?: string | null;
+  fromDate?: string | null;
+  toDate?: string | null;
+  minMinutes?: number | null;
+  maxMinutes?: number | null;
 }
 
 export function getLibrary(query: LibraryQuery = {}): Promise<LibraryResponse> {
@@ -310,6 +317,11 @@ export function getLibrary(query: LibraryQuery = {}): Promise<LibraryResponse> {
   if (query.pending) params.set("pending", "true");
   if (query.yearFrom) params.set("year_from", String(query.yearFrom));
   if (query.yearTo) params.set("year_to", String(query.yearTo));
+  if (query.genre) params.set("genre", query.genre);
+  if (query.fromDate) params.set("from_date", query.fromDate);
+  if (query.toDate) params.set("to_date", query.toDate);
+  if (query.minMinutes) params.set("min_minutes", String(query.minMinutes));
+  if (query.maxMinutes) params.set("max_minutes", String(query.maxMinutes));
   params.set("limit", String(query.limit ?? 100));
   params.set("offset", String(query.offset ?? 0));
   return request(`/api/library?${params.toString()}`);

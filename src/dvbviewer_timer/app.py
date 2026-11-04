@@ -2245,6 +2245,64 @@ def _event_from_json(value: object) -> EpgEvent | None:
     )
 
 
+def _apply_library_view_filters(
+    result: dict[str, object],
+    *,
+    genre: str | None,
+    from_date: str | None,
+    to_date: str | None,
+    min_minutes: int | None,
+    max_minutes: int | None,
+    limit: int,
+    offset: int,
+) -> dict[str, object]:
+    """Filter the enriched rows by what only the log beside a recording knows.
+
+    The rows arrive with their airing date, length and genre filled; a row without
+    a value cannot satisfy a question about it and drops out, the rule the client
+    applied while it filtered the loaded page itself.
+    """
+    genre_needle = (genre or "").strip().casefold()
+    rows = [row for row in result.get("recordings", []) if isinstance(row, dict)]
+    kept: list[dict[str, object]] = []
+    for row in rows:
+        if genre_needle:
+            row_genre = str(row.get("genre") or "").casefold()
+            if genre_needle not in row_genre:
+                continue
+        if from_date or to_date:
+            day = str(row.get("recorded_at") or "")[:10]
+            if not day:
+                continue
+            if from_date and day < from_date:
+                continue
+            if to_date and day > to_date:
+                continue
+        if min_minutes is not None or max_minutes is not None:
+            minutes = row.get("duration_minutes")
+            if minutes is None:
+                continue
+            if min_minutes is not None and int(minutes) < min_minutes:
+                continue
+            if max_minutes is not None and int(minutes) > max_minutes:
+                continue
+        kept.append(row)
+    bounded = max(1, min(limit, 500))
+    start = max(0, offset)
+    result["recordings"] = kept[start : start + bounded]
+    result["total"] = len(kept)
+    result["returned"] = len(result["recordings"])
+    if result.get("truncated") or len(rows) >= 500:
+        # The window held 500 candidates; a broader question than that is answered
+        # from the first 500 and the caller says so.
+        result["hint"] = (
+            "Die Liste nennt die Jahre, die der Index kennt. Aufgenommen-Datum und "
+            "Länge stammen aus dem Log; deshalb prüft der Dienst dafür höchstens 500 "
+            "Treffer. Grenze die Suche ein, um mehr zu sehen."
+        )
+    return result
+
+
 def _decision_view(entry: object) -> dict[str, object]:
     """Encode one decision for the GUI.
 
@@ -2548,16 +2606,35 @@ def create_app(
         pending: bool = False,
         year_from: int | None = None,
         year_to: int | None = None,
+        genre: str | None = None,
+        from_date: str | None = None,
+        to_date: str | None = None,
+        min_minutes: int | None = None,
+        max_minutes: int | None = None,
     ):
-        """Search and page the recording index the last cycle built."""
+        """Search and page the recording index the last cycle built.
+
+        The title, the genre, the release year and the arrival window are answered
+        by the index. Airing date and length live in the log beside a recording,
+        so a question about them is answered for the matches of this page window
+        only - the same fields the table prints.
+        """
+        view_filtered = any(
+            value is not None
+            for value in (genre, from_date, to_date, min_minutes, max_minutes)
+        )
+        # A view filter needs the log data of every candidate before it can page,
+        # so the search window is the cap instead of the page.
+        search_limit = 500 if view_filtered else limit
+        search_offset = 0 if view_filtered else offset
         library = service.last_library
         movies = library.movies if library is not None else ()
         result = procedures_module.library_search(
             movies,
             query=q,
             kind=kind,
-            limit=limit,
-            offset=offset,
+            limit=search_limit,
+            offset=search_offset,
             root=root,
             log_status=log_status,
             sort=sort,
@@ -2575,6 +2652,17 @@ def create_app(
         # The page is what the operator reads, so its resolution comes from the
         # log beside each file - the index itself is name-only.
         result = service.with_quality(service.with_play_links(result))
+        if view_filtered:
+            result = _apply_library_view_filters(
+                result,
+                genre=genre,
+                from_date=from_date,
+                to_date=to_date,
+                min_minutes=min_minutes,
+                max_minutes=max_minutes,
+                limit=limit,
+                offset=offset,
+            )
         if pending or (not result.get("recordings") and not result.get("total")):
             # 400 files over the share: the pool list is built in a thread, the
             # request waits once per cache window.

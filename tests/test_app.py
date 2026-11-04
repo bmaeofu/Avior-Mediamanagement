@@ -690,6 +690,40 @@ def test_an_excluded_series_stays_out_after_removing_the_exclusion_entry(tmp_pat
     assert allowed.json()["timers_added"] == 1
 
 
+def test_the_search_filters_by_what_only_the_log_knows_and_pages_the_rest() -> None:
+    """Airing date and length are checked before the page is cut."""
+    from dvbviewer_timer.app import _apply_library_view_filters
+
+    result = {
+        "recordings": [
+            {"name": "Neu", "genre": "krimi", "recorded_at": "2026-11-10T20:15:00", "duration_minutes": 90},
+            {"name": "Kurz", "genre": "doku", "recorded_at": "2026-11-02T20:15:00", "duration_minutes": 20},
+            {"name": "Ohne Log", "genre": "krimi", "recorded_at": None, "duration_minutes": None},
+        ],
+        "total": 3,
+        "returned": 3,
+    }
+
+    by_date = _apply_library_view_filters(
+        dict(result), genre=None, from_date="2026-11-05", to_date=None,
+        min_minutes=None, max_minutes=None, limit=100, offset=0,
+    )
+    by_length = _apply_library_view_filters(
+        dict(result), genre=None, from_date=None, to_date=None,
+        min_minutes=60, max_minutes=None, limit=100, offset=0,
+    )
+    paged = _apply_library_view_filters(
+        dict(result), genre="krimi", from_date=None, to_date=None,
+        min_minutes=None, max_minutes=None, limit=1, offset=1,
+    )
+
+    assert [row["name"] for row in by_date["recordings"]] == ["Neu"]
+    assert by_date["total"] == 1
+    assert [row["name"] for row in by_length["recordings"]] == ["Neu"]
+    assert [row["name"] for row in paged["recordings"]] == ["Ohne Log"]
+    assert paged["total"] == 2
+
+
 def test_a_decision_carries_whether_its_title_is_on_the_exclude_list(tmp_path: Path) -> None:
     """The row shows the exclusion state instead of offering the action again."""
     config_path = tmp_path / "config.yaml"

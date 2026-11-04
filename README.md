@@ -620,6 +620,12 @@ without cutting a label. The timer and decision lists filter in the browser and
 support the term operators; `path:` and `dm:` need a file, so they only exist
 where a file is searched.
 
+The cross-search in the overview asks the server and shows one page of 100 at a
+time. Title, genre, release year and the arrival window are answered by the index;
+the airing date and the length live in the log beside a recording, so the endpoint
+reads them for the matches of the search window (at most 500) and pages what
+survives. The group header counts the matches, the pager names the page.
+
 | Input | Meaning |
 |---|---|
 | `wilsberg jahre` | every term must match — whitespace separates them |
