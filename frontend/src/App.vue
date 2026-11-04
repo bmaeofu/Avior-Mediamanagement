@@ -4034,15 +4034,18 @@ onBeforeUnmount(() => {
                                 density="compact"
                                 @update:model-value="toggleDecision(item.movie_key)"
                               />
+                              <!-- A title on both lists shows one state: the
+                                   exclusion is what the engine applies, so the
+                                   include button would promise nothing. -->
                               <v-btn
-                                v-if="item.included"
+                                v-if="item.included && !item.excluded"
                                 size="x-small"
                                 variant="text"
                                 prepend-icon="mdi-check"
                                 disabled
                               >{{ t("Included") }}</v-btn>
                               <v-btn
-                                v-else
+                                v-else-if="!item.excluded"
                                 size="x-small"
                                 variant="text"
                                 color="primary"
@@ -4058,6 +4061,9 @@ onBeforeUnmount(() => {
                                 variant="text"
                                 prepend-icon="mdi-check"
                                 disabled
+                                :title="item.included
+                                  ? t('Also on the include list - the exclusion decides.')
+                                  : t('This title is on the exclude list.')"
                               >{{ t("Included") }}</v-btn>
                               <v-btn
                                 v-else
