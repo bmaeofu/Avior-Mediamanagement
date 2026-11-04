@@ -56,6 +56,8 @@ export const de: Record<string, string> = {
   "Clear filters": "Filter zurücksetzen",
   "About this task": "Über diese Aufgabe",
   "About this view": "Über diese Ansicht",
+  "Rescanned every root: {movies} recordings in {seconds} s.": "Alle Wurzeln neu gescannt: {movies} Aufnahmen in {seconds} s.",
+  "Scan the whole library": "Ganze Bibliothek scannen",
   "Updating {areas} …": "Aktualisiere {areas} …",
   "Searching the library and the recording drive …": "Bibliothek und Aufnahme-Laufwerk werden durchsucht …",
   "Runs": "Läufe",

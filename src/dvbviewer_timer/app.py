@@ -597,8 +597,9 @@ class TimerApplication:
         # Pool files are offered in the search but never in `last_library`.
         self.pending_cache = PendingCache()
         # Facts of a recording's log, per path. Reading them costs a stat plus a
-        # read over the share for every row, and the page reloads on each filter
-        # change - so the answer is remembered until the next scan replaces the
+        # read per row, and the page reloads on each filter change. The media
+        # mount is a user-share layer (shfs/FUSE), so even a local stat is a
+        # round trip - the answer is remembered until the next scan replaces the
         # index. A log rewritten in between is read again one cycle later.
         self._log_facts: dict[str, object | None] = {}
         self._library_scan_lock = asyncio.Lock()

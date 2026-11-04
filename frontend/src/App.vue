@@ -2363,6 +2363,26 @@ function globalGoToPage(page: number): void {
   void runGlobalSearch();
 }
 
+// The recovery path: every configured root, not just the transcoded folders.
+async function rescanWholeLibrary(): Promise<void> {
+  if (libraryRescanning.value) return;
+  libraryRescanning.value = true;
+  libraryRescanNote.value = "";
+  try {
+    const result = await rescanLibrary();
+    libraryRescanNote.value = t("Rescanned every root: {movies} recordings in {seconds} s.", {
+      movies: result.movies,
+      seconds: result.seconds,
+    });
+    libraryAutoScanned.value = "";
+    await loadLibrary();
+  } catch (error) {
+    libraryError.value = error instanceof Error ? error.message : String(error);
+  } finally {
+    libraryRescanning.value = false;
+  }
+}
+
 async function rescanLibraryRoots(roots: string[], automatic: boolean): Promise<boolean> {
   if (libraryRescanning.value) return false;
   libraryRescanning.value = true;
@@ -3072,7 +3092,20 @@ onBeforeUnmount(() => {
               </div>
             </section>
 
-            <div v-if="libraryRescanNote" class="muted small-note">{{ libraryRescanNote }}</div>
+            <div v-if="libraryRescanNote" class="rescan-note">
+              <span class="muted small-note">{{ libraryRescanNote }}</span>
+              <!-- A partial scan cannot bring back a recording outside those
+                   folders. When a search stays empty, the way out sits next to
+                   the message that announced the shortcut. -->
+              <v-btn
+                v-if="!(libraryResult?.total ?? 0)"
+                size="small"
+                variant="text"
+                color="primary"
+                :loading="libraryRescanning"
+                @click="rescanWholeLibrary"
+              >{{ t("Scan the whole library") }}</v-btn>
+            </div>
 
             <v-card class="content-card decision-filters">
               <div class="filter-grid">
@@ -5040,6 +5073,7 @@ h3 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -.015em; }
 .global-group .eyebrow { margin-bottom: 3px; font-size: 14px; letter-spacing: .04em; }
 .global-group .eyebrow .small-note { font-size: 13px; letter-spacing: 0; }
 .library-head-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+.rescan-note { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .pool-hits { padding: 4px 0 12px; }
 .pool-paths { display: flex; flex-wrap: wrap; gap: 6px; margin-left: auto; justify-content: flex-end; }
 /* A long folder name may push the chips onto their own line instead of
