@@ -446,5 +446,9 @@ maintenance:
   recording_pools:
     - source: "/recording_pool/TooManyErrors"
       archive: "/recording_pool/.Recycle.Bin/TooManyErrors"
+      # Second destination of the task's "move" button; default /recording_pool/Manual.
+      move_target: "/recording_pool/Manual"
     - source: "/recording_pool/rec_too_short"
       archive: "/recording_pool/.Recycle.Bin/rec_too_short"
+      # Short recordings are re-encoded rather than discarded.
+      move_target: "/recording_pool/re_encode"

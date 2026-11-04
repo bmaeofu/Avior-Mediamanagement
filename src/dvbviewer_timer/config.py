@@ -612,8 +612,21 @@ class PoolFolder(StrictModel):
         return f"{self.source}/_archive" if self.source else ""
 
 
+def _clean_folder(value: str) -> str:
+    return value.strip().rstrip("/")
+
+
 class RecordingPoolConfig(PoolFolder):
     """The pool whose recordings are matched against the library by name."""
+
+    # Where "move these" puts a recording besides the recycle bin: the folder the
+    # operator works through by hand (Avior-Go takes what it finds there).
+    move_target: str = "/recording_pool/Manual"
+
+    @field_validator("move_target")
+    @classmethod
+    def clean_move_target(cls, value: str) -> str:
+        return _clean_folder(value)
 
 
 class ShortToleranceConfig(StrictModel):
@@ -633,6 +646,14 @@ class ShortToleranceConfig(StrictModel):
 
 class ShortPoolConfig(PoolFolder):
     """A pool whose recordings are checked against the duration in their .txt."""
+
+    # A recording that ran short is worth a second encode, not the bin.
+    move_target: str = "/recording_pool/re_encode"
+
+    @field_validator("move_target")
+    @classmethod
+    def clean_move_target(cls, value: str) -> str:
+        return _clean_folder(value)
 
     # The defaults are the operating rule: the longer the slot, the more slack a
     # recording may lose before it counts as broken.

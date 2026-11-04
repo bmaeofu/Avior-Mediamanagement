@@ -504,9 +504,16 @@ maintenance:
   recording_pools:
     - source: "/recording_pool/TooManyErrors"
       archive: "/recording_pool/.Recycle.Bin/TooManyErrors"   # default: <source>/_archive
+      move_target: "/recording_pool/Manual"                   # default; second button
     - source: "/recording_pool/rec_too_short"
       archive: "/recording_pool/.Recycle.Bin/rec_too_short"
+      move_target: "/recording_pool/re_encode"                # default for short pools
 ```
+
+A selection has two destinations: the recycle bin (the archive above) and the
+`move_target`. The second button names that folder; the duplicates list offers the
+recordings the library does not hold ("unique") as selectable rows as well, so a
+manual pass can take them too.
 
 Every entry is one task in the tab with its own archive; a folder is scanned and
 moved independently of the others.

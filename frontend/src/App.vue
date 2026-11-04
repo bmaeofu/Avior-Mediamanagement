@@ -144,6 +144,8 @@ const poolError = ref("");
 // One selection per pool folder, keyed by its source path.
 const poolSelection = ref<Record<string, string[]>>({});
 const poolMoveTask = ref<PoolTask | null>(null);
+// Which destination the confirmation dialog is asking about.
+const poolMoveMode = ref<"archive" | "move">("archive");
 const poolMoving = ref(false);
 const poolMoveResult = ref<{ moved: number; freed: number; skipped: string[] } | null>(null);
 
@@ -2093,9 +2095,11 @@ function poolKey(task: PoolTask): string {
 }
 
 function poolRows(task: PoolTask): string[] {
+  // The duplicates task lists what the library already holds and what it does
+  // not; both may be selected and moved.
   return task.kind === "short"
     ? (task.too_short ?? []).map((entry) => entry.stem)
-    : (task.duplicates ?? []).map((entry) => entry.stem);
+    : [...(task.duplicates ?? []), ...(task.unique ?? [])].map((entry) => entry.stem);
 }
 
 function poolSelectionFor(task: PoolTask): string[] {
@@ -2119,17 +2123,30 @@ function toggleAllPool(task: PoolTask): void {
 }
 
 function poolSelectedSize(task: PoolTask): number {
-  const rows = task.kind === "short" ? task.too_short ?? [] : task.duplicates ?? [];
+  const rows = task.kind === "short"
+    ? task.too_short ?? []
+    : [...(task.duplicates ?? []), ...(task.unique ?? [])];
   return rows
     .filter((entry) => poolSelectionFor(task).includes(entry.stem))
     .reduce((sum, entry) => sum + entry.size, 0);
+}
+
+// The button names the destination by its last segment: "Manual", "re_encode".
+function moveTargetName(task: PoolTask): string {
+  const target = (task.move_target ?? "").replace(/[\\/]+$/, "");
+  return target.split(/[\\/]/).pop() || target;
 }
 
 async function applyPoolMove(task: PoolTask): Promise<void> {
   poolMoving.value = true;
   poolError.value = "";
   try {
-    const result = await movePoolRecordings(task.kind, task.source, poolSelectionFor(task));
+    const result = await movePoolRecordings(
+      task.kind,
+      task.source,
+      poolSelectionFor(task),
+      poolMoveMode.value,
+    );
     poolMoveResult.value = {
       moved: result.moved.length,
       freed: result.freed,
@@ -3698,6 +3715,64 @@ onBeforeUnmount(() => {
                       </tbody>
                     </table>
                   </div>
+                  <!-- The recordings the library does not hold yet. They may be
+                       moved by hand as well, so they are selectable too. -->
+                  <div v-if="(task.unique ?? []).length" class="unique-block">
+                    <p class="eyebrow">{{ t("Unique recordings in the pool") }} · {{ (task.unique ?? []).length }}</p>
+                    <div class="table-scroll">
+                      <table class="data-table">
+                        <thead>
+                          <tr>
+                            <th></th>
+                            <th>{{ t("Name") }}</th>
+                            <th>{{ t("Year") }}</th>
+                            <th>{{ t("Audio") }}</th>
+                            <th>{{ t("Size") }}</th>
+                            <th></th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          <tr v-for="entry in task.unique" :key="entry.stem">
+                            <td>
+                              <v-checkbox-btn
+                                :model-value="poolSelectionFor(task).includes(entry.stem)"
+                                @update:model-value="togglePoolStem(task, entry.stem)"
+                              />
+                            </td>
+                            <td>
+                              <strong>{{ entry.name || entry.title }}</strong>
+                              <span class="table-subtitle">{{ entry.channel }} · {{ formatDate(entry.recorded_at) }}<template v-if="entry.duration"> · {{ entry.duration }}</template></span>
+                            </td>
+                            <td>{{ entry.year ?? "—" }}</td>
+                            <td>{{ entry.audio ?? "—" }}</td>
+                            <td>{{ formatBytes(entry.size) }}</td>
+                            <td>
+                              <v-btn
+                                v-if="playUrl(entry)"
+                                size="x-small"
+                                variant="tonal"
+                                color="primary"
+                                prepend-icon="mdi-play"
+                                class="play-chip"
+                                :title="entry.path ?? ''"
+                                @click="play(entry)"
+                              >{{ t("Play") }}</v-btn>
+                              <v-btn
+                                v-if="entry.path"
+                                size="x-small"
+                                variant="outlined"
+                                color="primary"
+                                prepend-icon="mdi-file-document-multiple-outline"
+                                class="play-chip"
+                                :title="`Text files beside ${entry.title}`"
+                                @click="openSidecars(entry.path)"
+                              >{{ t("RECINFO") }}</v-btn>
+                            </td>
+                          </tr>
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
                 </template>
 
                 <div class="pool-actions">
@@ -3705,9 +3780,21 @@ onBeforeUnmount(() => {
                     color="primary"
                     prepend-icon="mdi-archive-arrow-down-outline"
                     :disabled="!poolSelectionFor(task).length || poolMoving"
-                    @click="poolMoveTask = task"
+                    @click="poolMoveMode = 'archive'; poolMoveTask = task"
                   >
                     {{ t("Move {count} to the recycle bin", { count: poolSelectionFor(task).length }) }}
+                  </v-btn>
+                  <!-- A second destination for the same selection: the folder a
+                       re-encode or a manual pass works through. -->
+                  <v-btn
+                    v-if="task.move_target"
+                    variant="tonal"
+                    color="primary"
+                    prepend-icon="mdi-folder-move-outline"
+                    :disabled="!poolSelectionFor(task).length || poolMoving"
+                    @click="poolMoveMode = 'move'; poolMoveTask = task"
+                  >
+                    {{ t("Move {count} to {folder}", { count: poolSelectionFor(task).length, folder: moveTargetName(task) }) }}
                   </v-btn>
                 </div>
 
@@ -3719,18 +3806,22 @@ onBeforeUnmount(() => {
 
             <v-dialog :model-value="poolMoveTask !== null" max-width="620" persistent @update:model-value="(value) => { if (!value) poolMoveTask = null; }">
               <v-card class="confirm-card">
-                <v-card-title>{{ t("Move {count} recording(s) into the recycle bin?", { count: poolMoveTask ? poolSelectionFor(poolMoveTask).length : 0 }) }}</v-card-title>
+                <v-card-title>{{ poolMoveMode === 'move'
+                  ? t("Move {count} recording(s) into {folder}?", { count: poolMoveTask ? poolSelectionFor(poolMoveTask).length : 0, folder: poolMoveTask ? moveTargetName(poolMoveTask) : "" })
+                  : t("Move {count} recording(s) into the recycle bin?", { count: poolMoveTask ? poolSelectionFor(poolMoveTask).length : 0 }) }}</v-card-title>
                 <v-card-text>
-                  <p>{{ t("The files leave the pool and land in the recycle bin with their logs and text files. Nothing is deleted; a move can be undone by hand.") }}</p>
+                  <p>{{ poolMoveMode === 'move'
+                    ? t("The files leave the pool and land in the configured folder with their logs and text files. Nothing is deleted; a move can be undone by hand.")
+                    : t("The files leave the pool and land in the recycle bin with their logs and text files. Nothing is deleted; a move can be undone by hand.") }}</p>
                   <p class="muted small-note">{{ poolMoveTask?.source }}</p>
-                  <p class="muted small-note">{{ poolMoveTask?.archive }}</p>
+                  <p class="muted small-note">{{ poolMoveMode === 'move' ? poolMoveTask?.move_target : poolMoveTask?.archive }}</p>
                   <p class="muted small-note">{{ t("{size} will be free.", { size: formatBytes(poolMoveTask ? poolSelectedSize(poolMoveTask) : 0) }) }}</p>
                 </v-card-text>
                 <v-card-actions>
                   <v-btn variant="text" @click="poolMoveTask = null">{{ t("Cancel") }}</v-btn>
                   <v-spacer />
                   <v-btn color="primary" :loading="poolMoving" @click="poolMoveTask && applyPoolMove(poolMoveTask)">
-                    {{ t("Move to the recycle bin") }}
+                    {{ poolMoveMode === 'move' ? t("Move to the folder") : t("Move to the recycle bin") }}
                   </v-btn>
                 </v-card-actions>
               </v-card>
@@ -4834,7 +4925,9 @@ h3 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -.015em; }
    overflowing the card. */
 .card-heading { flex-wrap: wrap; row-gap: 4px; }
 .pool-summary { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 12px; }
-.pool-actions { display: flex; justify-content: flex-end; margin-top: 12px; }
+.pool-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
+.unique-block { margin-top: 10px; }
+.unique-block .eyebrow { margin-bottom: 3px; }
 .pool-heading { font-size: 15px; font-weight: 700; margin: 22px 0 8px; }
 .alert-line { font-size: 12px; margin-top: 3px; overflow-wrap: anywhere; }
 .config-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(350px, .8fr); align-items: start; gap: 10px; }

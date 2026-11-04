@@ -359,6 +359,8 @@ export interface PoolTask {
   ready: boolean;
   source: string;
   archive: string;
+  /** Where the task's second action moves a selection instead of the bin. */
+  move_target?: string;
   reason?: string | null;
   scanned_at?: string | null;
   recordings?: number;

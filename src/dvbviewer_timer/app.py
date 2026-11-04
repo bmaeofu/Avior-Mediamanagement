@@ -204,6 +204,8 @@ class PoolMoveRequest(BaseModel):
     kind: str = "duplicate"
     source: str
     stems: list[str]
+    # "archive" is the recycle bin; "move" is the configured working folder.
+    target: str = "archive"
 
 
 class ConfigUpdate(BaseModel):
@@ -1930,9 +1932,22 @@ class TimerApplication:
                     {
                         "stem": recording.stem,
                         "title": recording.title,
+                        "name": recording.title,
+                        "year": recording.year,
+                        "audio": recording.audio,
                         "channel": recording.channel,
                         "recorded_at": recording.recorded_at.isoformat(),
                         "size": recording.size,
+                        "duration": recording.duration,
+                        "files": [entry.name for entry in recording.files],
+                        "path": next(
+                            (
+                                entry.as_posix()
+                                for entry in recording.files
+                                if entry.suffix == ".ts"
+                            ),
+                            None,
+                        ),
                     }
                     for recording in scan.unique
                 ],
@@ -1979,13 +1994,24 @@ class TimerApplication:
             }
         )
 
-    def move_short_recordings(self, source: str, stems: Sequence[str]) -> dict[str, object]:
+    @staticmethod
+    def _move_destination(target: str, configured: str) -> Path | None:
+        """The folder a move goes to; None means the pool's archive."""
+        if target != "move":
+            return None
+        if not configured:
+            raise ConfigError("no move target configured for this task")
+        return Path(configured)
+
+    def move_short_recordings(
+        self, source: str, stems: Sequence[str], target: str = "archive"
+    ) -> dict[str, object]:
         """Move recordings that ran too short into their pool's archive."""
         pool = self.config.maintenance.short_pool(source)
         if pool is None or not pool.configured:
             raise ConfigError(f"no maintenance.short_pools entry for {source}")
         scan = self.short_scan(pool)
-        outcome: MoveOutcome = move_to_archive(scan, stems)
+        outcome: MoveOutcome = move_to_archive(scan, stems, self._move_destination(target, pool.move_target))
         return {
             "moved": [
                 {
@@ -2001,8 +2027,10 @@ class TimerApplication:
             "freed": outcome.freed,
         }
 
-    def move_pool_recordings(self, source: str, stems: Sequence[str]) -> dict[str, object]:
-        """Move confirmed duplicates of one pool into that pool's archive."""
+    def move_pool_recordings(
+        self, source: str, stems: Sequence[str], target: str = "archive"
+    ) -> dict[str, object]:
+        """Move confirmed duplicates of one pool into its archive or target."""
         pool = self.config.maintenance.pool(source)
         if pool is None or not pool.configured:
             raise ConfigError(f"no maintenance.recording_pools entry for {source}")
@@ -2011,7 +2039,9 @@ class TimerApplication:
         # A fresh scan, not the one the browser saw: a file that became unique
         # since then must not move.
         scan = self._pool_scan(pool)
-        outcome: MoveOutcome = move_to_archive(scan, stems)
+        outcome: MoveOutcome = move_to_archive(
+            scan, stems, self._move_destination(target, pool.move_target)
+        )
         return {
             "moved": [
                 {
@@ -2632,6 +2662,7 @@ def create_app(
                     "ready": True,
                     "source": pool.source,
                     "archive": pool.archive_path,
+                    "move_target": pool.move_target,
                     "scanned_at": scan.scanned_at.isoformat() if scan.scanned_at else None,
                     "recordings": len(scan.recordings),
                     **service.pool_report(scan),
@@ -2647,6 +2678,7 @@ def create_app(
                     "ready": not scan.errors,
                     "source": pool.source,
                     "archive": pool.archive_path,
+                    "move_target": pool.move_target,
                     "scanned_at": scan.scanned_at.isoformat() if scan.scanned_at else None,
                     "recordings": len(scan.recordings),
                     "reason": "; ".join(scan.errors) or None,
@@ -2661,8 +2693,8 @@ def create_app(
         """Move the recordings the task flagged into that pool's archive."""
         try:
             if payload.kind == "short":
-                return service.move_short_recordings(payload.source, payload.stems)
-            return service.move_pool_recordings(payload.source, payload.stems)
+                return service.move_short_recordings(payload.source, payload.stems, payload.target)
+            return service.move_pool_recordings(payload.source, payload.stems, payload.target)
         except ConfigError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
 

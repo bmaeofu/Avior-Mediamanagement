@@ -120,6 +120,14 @@ class PoolScan:
     def match_for(self, stem: str) -> PoolMatch | None:
         return next((match for match in self.matches if match.recording.stem == stem), None)
 
+    def move_candidate(self, stem: str) -> PoolRecording | None:
+        """The recording a move request names, matched or not.
+
+        The task lists the recordings the library does not hold as "unique" as
+        well - the operator may move those by hand into the working folder.
+        """
+        return next((recording for recording in self.recordings if recording.stem == stem), None)
+
 
 def sidecar_fields(path: Path) -> dict[str, str]:
     """The `key=value` lines of a DVBViewer `.txt`, first occurrence wins."""
@@ -381,13 +389,19 @@ class MoveOutcome:
         return sum(item.bytes for item in self.moved)
 
 
-def move_to_archive(scan: PoolScan | ShortScan, stems: Iterable[str]) -> MoveOutcome:
+def move_to_archive(
+    scan: PoolScan | ShortScan,
+    stems: Iterable[str],
+    target: Path | None = None,
+) -> MoveOutcome:
     """Move the given recordings - all their files - into the archive folder.
 
     Used by both tasks: a duplicate the library already holds, and a recording
-    that ran shorter than its slot. Only stems the scan returned for a move are
-    accepted, so a stale request can never move a file that has since become
-    fine. Nothing is overwritten and nothing is deleted.
+    that ran shorter than its slot. ``target`` replaces the archive when the
+    operator wants the recording worked through elsewhere instead of discarded.
+    Only stems the scan returned for a move are accepted, so a stale request can
+    never move a file that has since become fine. Nothing is overwritten and
+    nothing is deleted.
     """
     wanted = list(dict.fromkeys(stems))
     moved: list[MovedRecording] = []
@@ -397,26 +411,26 @@ def move_to_archive(scan: PoolScan | ShortScan, stems: Iterable[str]) -> MoveOut
     if not wanted:
         return MoveOutcome()
 
-    archive = scan.archive
+    archive = target if target is not None else scan.archive
     try:
         archive.mkdir(parents=True, exist_ok=True)
     except OSError as exc:
-        return MoveOutcome(errors=((archive.name, f"archive folder not writable: {exc}"),))
+        return MoveOutcome(errors=((archive.name, f"target folder not writable: {exc}"),))
 
     for stem in wanted:
-        match = scan.match_for(stem)
-        if match is None:
+        recording = scan.move_candidate(stem)
+        if recording is None:
             skipped.append((stem, "not in the last scan"))
             continue
 
-        files = match.recording.files
+        files = recording.files
         blocked = [entry.name for entry in files if (archive / entry.name).exists()]
         if blocked:
-            skipped.append((stem, f"already in the archive: {', '.join(blocked[:3])}"))
+            skipped.append((stem, f"already in the target folder: {', '.join(blocked[:3])}"))
             continue
 
         moved_files: list[str] = []
-        size = match.recording.size
+        size = recording.size
         for entry in files:
             try:
                 shutil.move(str(entry), str(archive / entry.name))
@@ -566,10 +580,19 @@ class ShortScan:
         return tuple(entry for entry in self.recordings if entry.too_short)
 
     def match_for(self, stem: str) -> ShortMatch | None:
-        entry = next((item for item in self.recordings if item.stem == stem), None)
-        if entry is None or not entry.too_short:
+        entry = self.move_candidate(stem)
+        if entry is None:
             return None
         return ShortMatch(recording=entry, reason="shorter than the tolerance")
+
+    def move_candidate(self, stem: str) -> ShortRecording | None:
+        """A recording only moves while it is still too short.
+
+        Nothing is kept back here: the tolerance decides, so a file that grew
+        since the last scan stays.
+        """
+        entry = next((item for item in self.recordings if item.stem == stem), None)
+        return entry if entry is not None and entry.too_short else None
 
 
 def scan_short(

@@ -144,19 +144,50 @@ def test_move_carries_every_sibling_into_the_archive(tmp_path: Path) -> None:
     assert outcome.freed > 0
 
 
-def test_move_refuses_a_stem_the_scan_does_not_know(tmp_path: Path) -> None:
+def test_move_refuses_a_stem_the_scan_never_saw(tmp_path: Path) -> None:
+    """Only what the last scan listed may move - a unique recording included."""
     pool = tmp_path / "pool"
     pool.mkdir()
     stem = "Rebecca_2026-11-01-20-13-06-arte HD (deu)"
     pool_recording(pool, stem, "02:45:00", PLOT)
-    # A library that does not hold this name: nothing may move.
     scan = scan_folder(pool, tmp_path / "archive", index_with())
 
-    outcome = move_to_archive(scan, [stem])
+    outcome = move_to_archive(scan, ["Gibt es nicht_2026-11-01-20-13-06-arte HD (deu)"])
 
     assert outcome.moved == ()
     assert outcome.skipped[0][1] == "not in the last scan"
     assert (pool / f"{stem}.ts").exists()
+
+
+def test_move_accepts_a_recording_the_library_does_not_hold(tmp_path: Path) -> None:
+    """The task lists those as unique; the operator may still move them."""
+    pool = tmp_path / "pool"
+    pool.mkdir()
+    stem = "Rebecca_2026-11-01-20-13-06-arte HD (deu)"
+    pool_recording(pool, stem, "02:45:00", PLOT)
+    scan = scan_folder(pool, tmp_path / "archive", index_with())
+
+    outcome = move_to_archive(scan, [stem])
+
+    assert [item.stem for item in outcome.moved] == [stem]
+    assert not (pool / f"{stem}.ts").exists()
+
+
+def test_move_can_land_in_a_configured_folder_instead_of_the_archive(tmp_path: Path) -> None:
+    """The second action of a task moves into a working folder, not the bin."""
+    pool = tmp_path / "pool"
+    pool.mkdir()
+    stem = "Rebecca_2026-11-01-20-13-06-arte HD (deu)"
+    pool_recording(pool, stem, "02:05:00", PLOT)
+    scan = scan_folder(pool, pool / "_archive", make_index(tmp_path))
+    work = tmp_path / "Manual"
+
+    outcome = move_to_archive(scan, [stem], target=work)
+
+    assert [item.target for item in outcome.moved] == [work]
+    assert (work / f"{stem}.ts").exists()
+    assert not (pool / f"{stem}.ts").exists()
+    assert not (pool / "_archive").exists()
 
 
 def test_move_never_overwrites_an_archived_recording(tmp_path: Path) -> None:
@@ -172,7 +203,7 @@ def test_move_never_overwrites_an_archived_recording(tmp_path: Path) -> None:
     outcome = move_to_archive(scan, [stem])
 
     assert outcome.moved == ()
-    assert outcome.skipped[0][1].startswith("already in the archive")
+    assert outcome.skipped[0][1].startswith("already in the target folder")
     assert (archive / f"{stem}.ts").read_bytes() == b"older"
     assert (pool / f"{stem}.ts").exists()
 

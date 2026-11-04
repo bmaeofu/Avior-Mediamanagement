@@ -344,11 +344,12 @@ export function movePoolRecordings(
   kind: string,
   source: string,
   stems: string[],
+  target: "archive" | "move" = "archive",
 ): Promise<PoolMoveResult> {
   return request("/api/maintenance/pools/move", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ kind, source, stems }),
+    body: JSON.stringify({ kind, source, stems, target }),
   });
 }
 
