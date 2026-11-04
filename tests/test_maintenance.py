@@ -342,3 +342,38 @@ def test_a_broken_recording_is_flagged_without_a_library_copy(tmp_path: Path) ->
     scan = scan_short(pool, tmp_path / "archive")
 
     assert [entry.title for entry in scan.too_short] == ["Einmalig"]
+
+
+def test_pool_audio_layout_comes_from_the_recording_log(tmp_path: Path) -> None:
+    """The duplicates list shows the same 5.1/2.0 the library column shows."""
+    pool = tmp_path / "pool"
+    pool.mkdir()
+    stem = "Rebecca_2026-11-01-20-13-06-arte HD (deu)"
+    pool_recording(pool, stem, "02:05:00", PLOT)
+    log = pool / f"{stem}.log"
+    log.write_text(
+        "20:15:00 / 00:00:00 arte HD (deu) running\n"
+        "20:15:01 / 00:00:01 (~ 0,62 MB) PID 5356: AC3 Audio 5.1, 48 khz, 448 kbps\n"
+        "22:20:00 / 02:05:00 (~ 6000,00 MB) Stop\n",
+        encoding="utf-8",
+    )
+
+    assert read_pool_recording(pool, stem).audio == "5.1"
+    assert read_pool_recording(pool, stem, audio_window_seconds=1).audio == "5.1"
+
+    log.write_text(
+        "20:15:00 / 00:00:00 arte HD (deu) running\n"
+        "20:15:01 / 00:00:01 (~ 0,62 MB) PID 5356: AC3 Audio Stereo, 48 khz, 384 kbps\n",
+        encoding="utf-8",
+    )
+    assert read_pool_recording(pool, stem).audio == "2.0"
+
+
+def test_pool_audio_is_unknown_without_a_log(tmp_path: Path) -> None:
+    pool = tmp_path / "pool"
+    pool.mkdir()
+    stem = "Rebecca_2026-11-01-20-13-06-arte HD (deu)"
+    pool_recording(pool, stem, "02:05:00", PLOT)
+    (pool / f"{stem}.log").unlink()
+
+    assert read_pool_recording(pool, stem).audio is None

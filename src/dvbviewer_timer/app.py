@@ -1642,6 +1642,7 @@ class TimerApplication:
             quality_tier_pattern=self.config.media.quality_tier_pattern,
             series_prefixes=tuple(self.config.media.series_prefixes),
             series_banners=tuple(self.config.media.series_banners),
+            audio_window_seconds=self.config.media.log_quality.audio_start_window_seconds,
         )
 
     def pending_movies(self) -> tuple:
@@ -1902,6 +1903,9 @@ class TimerApplication:
     def pool_report(self, scan: PoolScan) -> dict[str, object]:
         def row(match: object) -> dict[str, object]:
             recording = match.recording
+            video = next(
+                (entry for entry in recording.files if entry.suffix == ".ts"), None
+            )
             return {
                 "stem": recording.stem,
                 "title": recording.title,
@@ -1912,6 +1916,9 @@ class TimerApplication:
                 "duration": recording.duration,
                 "name": match.name,
                 "year": match.year,
+                "audio": recording.audio,
+                # The recording as it lies in the pool, for the play link.
+                "path": video.as_posix() if video is not None else None,
                 "library_path": str(match.library_path),
                 "library_size": match.library_size,
             }
@@ -2028,7 +2035,7 @@ class TimerApplication:
         """
         if not self.config.playback.targets:
             return result
-        for key in ("library", "existing", "new", "timers", "recordings", "too_short"):
+        for key in ("library", "existing", "new", "timers", "recordings", "too_short", "duplicates"):
             rows = result.get(key)
             if not isinstance(rows, list):
                 continue

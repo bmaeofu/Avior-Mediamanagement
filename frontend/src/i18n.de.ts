@@ -54,6 +54,7 @@ export const de: Record<string, string> = {
   Check: "Prüfen",
   Clear: "Zurücksetzen",
   "Clear filters": "Filter zurücksetzen",
+  "About this task": "Über diese Aufgabe",
   "About this view": "Über diese Ansicht",
   "Advanced": "Erweitert",
   "Capacity": "Kapazität",

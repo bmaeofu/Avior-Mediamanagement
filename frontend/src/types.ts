@@ -336,6 +336,8 @@ export interface PoolEntry {
   files?: string[];
   name?: string;
   year?: number | null;
+  /** "5.1" or "2.0" from the recording log; null when it does not say. */
+  audio?: string | null;
   library_path?: string;
   library_size?: number;
   // The recording as it lies in the pool, used for the play link.

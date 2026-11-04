@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Iterable, Sequence
 
 from .avior_filename import build_avior_output_name
+from .log_metadata import multichannel_state
 from .library import (
     LibraryIndex,
     MovieFile,
@@ -56,6 +57,8 @@ class PoolPolicy:
     quality_tier_pattern: str | None = None
     series_prefixes: tuple[str, ...] = ()
     series_banners: tuple[str, ...] = ()
+    # Same window the planner reads the audio layout from.
+    audio_window_seconds: int = 25
 
 
 @dataclass(frozen=True)
@@ -81,6 +84,8 @@ class PoolRecording:
     duration: str | None = None
     info_line: str | None = None
     year: int | None = None
+    # "5.1" or "2.0" from the recording log; None when the log does not say.
+    audio: str | None = None
 
 
 @dataclass(frozen=True)
@@ -155,7 +160,23 @@ def siblings_of(source: Path, stem: str) -> tuple[Path, ...]:
     return tuple(sorted(found))
 
 
-def read_pool_recording(source: Path, stem: str) -> PoolRecording | None:
+def pool_audio_layout(log_path: Path, window_seconds: int = 25) -> str | None:
+    """Return "5.1" or "2.0" from a recording log, None when it does not say."""
+    if not log_path.is_file():
+        return None
+    try:
+        text = read_text_file(log_path)
+    except OSError:
+        return None
+    state = multichannel_state(text.splitlines(), max_seconds=window_seconds)
+    if state is None:
+        return None
+    return "5.1" if state else "2.0"
+
+
+def read_pool_recording(
+    source: Path, stem: str, audio_window_seconds: int = 25
+) -> PoolRecording | None:
     parsed = parse_pool_name(f"{stem}.ts")
     if parsed is None:
         return None
@@ -179,6 +200,7 @@ def read_pool_recording(source: Path, stem: str) -> PoolRecording | None:
         duration=fields.get("Duration"),
         info_line=info_line,
         year=year,
+        audio=pool_audio_layout(source / f"{stem}.log", audio_window_seconds),
     )
 
 
@@ -304,7 +326,9 @@ def scan_pool(
     for entry in entries:
         if not entry.is_file() or not entry.name.endswith(".ts") or entry.name.endswith(".INFO.log"):
             continue
-        recording = read_pool_recording(source, entry.name[:-3])
+        recording = read_pool_recording(
+            source, entry.name[:-3], policy.audio_window_seconds
+        )
         if recording is None:
             continue
         recordings.append(recording)

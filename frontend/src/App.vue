@@ -3533,17 +3533,22 @@ onBeforeUnmount(() => {
                   </span>
                 </h3>
                 <!-- The two folders stay on the heading line: they are labels for
-                     the task, not a second block above the table. -->
+                     the task, not a second block above the table. The rule the
+                     task follows is long, so it lives behind the info button
+                     instead of taking a paragraph above every result list. -->
                 <div class="pool-paths">
+                  <v-menu location="bottom end" offset="6">
+                    <template #activator="{ props }">
+                      <v-btn v-bind="props" class="info-button" icon="mdi-information-outline" variant="text" size="small" :title="t('About this task')" :aria-label="t('About this task')" />
+                    </template>
+                    <v-card class="info-card"><div class="info-text">{{ task.kind === "short"
+                      ? t("A recording counts as too short when it ran shorter than the duration in its .txt by more than the tolerance for that length. Short slots tolerate less than long ones; a borderline recording stays in the pool.")
+                      : t("A recording counts as duplicate when the library already holds the name Avior-Go would write for it: title and subtitle through its exclusion lists, prefixes and banners dropped, the release year as the only further distinction. Nothing else is compared.") }}</div></v-card>
+                  </v-menu>
                   <v-chip size="small" variant="tonal">{{ t("Pool: {path}", { path: task.source || t("not configured") }) }}</v-chip>
                   <v-chip size="small" variant="tonal">{{ t("Recycle bin: {path}", { path: task.archive || t("not configured") }) }}</v-chip>
                 </div>
               </div>
-              <p class="muted">
-                    {{ task.kind === "short"
-                      ? t("A recording counts as too short when it ran shorter than the duration in its .txt by more than the tolerance for that length. Short slots tolerate less than long ones; a borderline recording stays in the pool.")
-                      : t("A recording counts as duplicate when the library already holds the name Avior-Go would write for it: title and subtitle through its exclusion lists, prefixes and banners dropped, the release year as the only further distinction. Nothing else is compared.") }}
-                  </p>
 
               <v-alert v-if="task.reason" type="info" variant="tonal" density="compact" class="run-error">
                 {{ tServer(task.reason) }}
@@ -3575,6 +3580,7 @@ onBeforeUnmount(() => {
                         <tr>
                           <th></th>
                           <th>{{ t("Name") }}</th>
+                          <th>{{ t("Year") }}</th>
                           <th>{{ t("Planned") }}</th>
                           <th>{{ t("Recorded") }}</th>
                           <th>{{ t("Missing") }}</th>
@@ -3638,8 +3644,11 @@ onBeforeUnmount(() => {
                         <tr>
                           <th></th>
                           <th>{{ t("Name") }}</th>
+                          <th>{{ t("Year") }}</th>
+                          <th>{{ t("Audio") }}</th>
                           <th>{{ t("Size") }}</th>
                           <th>{{ t("In the library") }}</th>
+                          <th></th>
                         </tr>
                       </thead>
                       <tbody>
@@ -3655,10 +3664,35 @@ onBeforeUnmount(() => {
                             <span class="table-subtitle">{{ entry.channel }} · {{ formatDate(entry.recorded_at) }} · {{ entry.duration }}</span>
                           </td>
                           <td>{{ entry.year ?? "—" }}</td>
+                          <td>{{ entry.audio ?? "—" }}</td>
                           <td>{{ formatBytes(entry.size) }}</td>
                           <td>
                             {{ entry.library_path }}
                             <span class="table-subtitle">{{ formatBytes(entry.library_size ?? 0) }}</span>
+                          </td>
+                          <td>
+                            <v-btn
+                              v-if="playUrl(entry)"
+                              size="x-small"
+                              variant="tonal"
+                              color="primary"
+                              prepend-icon="mdi-play"
+                              class="play-chip"
+                              :title="entry.path ?? ''"
+                              @click="play(entry)"
+                            >
+                              {{ t("Play") }}</v-btn>
+                            <v-btn
+                              v-if="entry.path"
+                              size="x-small"
+                              variant="outlined"
+                              color="primary"
+                              prepend-icon="mdi-file-document-multiple-outline"
+                              class="play-chip"
+                              :title="`Text files beside ${entry.title}`"
+                              @click="openSidecars(entry.path)"
+                            >
+                              {{ t("RECINFO") }}</v-btn>
                           </td>
                         </tr>
                       </tbody>
@@ -3764,16 +3798,37 @@ onBeforeUnmount(() => {
                   <div v-if="!filteredDecisions.length" class="empty-state">{{ t("No decisions match these filters.") }}</div>
                   <div v-else class="table-scroll">
                     <table class="data-table">
-                      <thead><tr><th></th><th>{{ t("Event") }}</th><th>{{ t("Channel") }}</th><th>{{ t("Runtime") }}</th><th>{{ t("Rule decision") }}</th><th>{{ t("Timer plan") }}</th><th>{{ t("Explanation") }}</th></tr></thead>
+                      <thead><tr><th></th><th>{{ t("Event") }}</th><th>{{ t("Channel") }}</th><th>{{ t("Runtime") }}</th><th>{{ t("Rule decision") }}</th><th class="timer-plan-cell">{{ t("Timer plan") }}</th><th>{{ t("Explanation") }}</th></tr></thead>
                       <tbody>
                         <tr v-for="item in visibleDecisions" :key="`${item.event.channel_id}-${item.event.event_id}-${item.event.pdc}-${item.event.start}`">
-                          <td>
+                          <td class="select-cell">
                             <v-checkbox-btn
                               :model-value="!!item.movie_key && selectedDecisionKeys.includes(item.movie_key)"
                               :disabled="!item.movie_key"
                               density="compact"
                               @update:model-value="toggleDecision(item.movie_key)"
                             />
+                            <!-- The row actions belong with the selection: they are
+                                 the first thing in reach and no longer stack three
+                                 more lines into the rule cell. -->
+                            <div class="row-actions">
+                              <v-btn
+                                size="x-small"
+                                variant="text"
+                                color="error"
+                                prepend-icon="mdi-cancel"
+                                :disabled="!item.event.title"
+                                @click="onExcludeBroadcast(item)"
+                              >{{ t("Exclude") }}</v-btn>
+                              <v-btn
+                                v-if="item.event.description"
+                                size="x-small"
+                                variant="outlined"
+                                color="primary"
+                                prepend-icon="mdi-text-box-outline"
+                                @click="showEventDescription(item)"
+                              >{{ t("DESC") }}</v-btn>
+                            </div>
                           </td>
                           <td>
                             <strong>{{ item.event.title }}</strong>
@@ -3782,46 +3837,32 @@ onBeforeUnmount(() => {
                           </td>
                           <td>{{ item.event.channel_name || item.event.channel_id }}</td>
                           <td class="runtime-cell">{{ decisionRuntime(item) }}</td>
-                          <td>
-                            <v-chip size="small" :color="actionColor(item.action)" variant="tonal">{{ item.action }}</v-chip>
+                          <td class="rule-cell">
+                            <div class="rule-line">
+                              <v-chip size="small" :color="actionColor(item.action)" variant="tonal">{{ item.action }}</v-chip>
+                              <!-- The include state is a chip-sized toggle, not a
+                                   third text line. -->
+                              <v-btn
+                                v-if="item.included"
+                                size="x-small"
+                                variant="text"
+                                prepend-icon="mdi-check"
+                                disabled
+                              >{{ t("Included") }}</v-btn>
+                              <v-btn
+                                v-else
+                                size="x-small"
+                                variant="text"
+                                prepend-icon="mdi-plus"
+                                :disabled="!item.movie_key"
+                                @click="onIncludeBroadcast(item)"
+                              >{{ t("Include") }}</v-btn>
+                            </div>
                             <span class="table-subtitle">{{ t(item.origin === "llm" ? "LLM-derived" : item.origin === "rules" ? "Deterministic rule" : item.origin === "operator" ? "Operator override" : item.origin === "series" ? "Same series as an included episode" : item.origin === "library" ? "Series already in the library" : "Unresolved") }}
                               <span v-if='item.origin === "llm" && item.confidence !== null'> · {{ t("Confidence {percent}%", { percent: Math.round(item.confidence * 100) }) }}</span>
                             </span>
-                            <v-btn
-                              v-if="item.included"
-                              size="small"
-                              variant="text"
-                              prepend-icon="mdi-check"
-                              disabled
-                            >{{ t("Included") }}</v-btn>
-                            <v-btn
-                              v-else
-                              size="small"
-                              variant="text"
-                              prepend-icon="mdi-plus"
-                              :disabled="!item.movie_key"
-                              @click="onIncludeBroadcast(item)"
-                            >{{ t("Include") }}</v-btn>
-                            <v-btn
-                              size="small"
-                              variant="text"
-                              color="error"
-                              prepend-icon="mdi-cancel"
-                              :disabled="!item.event.title"
-                              @click="onExcludeBroadcast(item)"
-                            >{{ t("Exclude") }}</v-btn>
-                            <!-- The plot is long; it opens on demand like in the
-                                 other lists instead of stretching the row. -->
-                            <v-btn
-                              v-if="item.event.description"
-                              size="small"
-                              variant="outlined"
-                              color="primary"
-                              prepend-icon="mdi-text-box-outline"
-                              @click="showEventDescription(item)"
-                            >{{ t("DESC") }}</v-btn>
                           </td>
-                          <td>
+                          <td class="timer-plan-cell">
                             <v-chip size="small" :color="actionColor(item.timer_action)" variant="tonal">{{ tServer(item.timer_action) }}</v-chip>
                             <span class="table-subtitle">{{ item.file_name || item.movie_key || t("No canonical identity") }}</span>
                           </td>
@@ -4866,6 +4907,16 @@ h3 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -.015em; }
 .data-table th { padding: 6px 9px; color: #61746b; background: #f7f9f7; font-size: 12px; letter-spacing: .05em; text-transform: uppercase; white-space: nowrap; }
 .data-table td { padding: 5px 9px; border-top: 1px solid #edf1ed; vertical-align: top; min-width: 84px; }
 .data-table td:first-child { min-width: 170px; }
+/* Selection and row actions share the first column: the checkbox stays on the
+   line, the actions sit under it, and the rule cell keeps only its verdict. */
+.select-cell { white-space: nowrap; }
+.select-cell .row-actions { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 2px; }
+.rule-line { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+/* The timer plan holds a chip plus one canonical name; anything wider was
+   pulled in by a long file name and only made the table unreadable. */
+.data-table th.timer-plan-cell,
+.data-table td.timer-plan-cell { width: 190px; max-width: 190px; }
+.data-table td.timer-plan-cell .table-subtitle { overflow-wrap: anywhere; }
 .data-table tbody tr:hover { background: #fafcf9; }
 .table-subtitle { display: block; color: #718078; font-size: 11px; line-height: 1.28; margin-top: 1px; overflow-wrap: anywhere; }
 .timer-columns { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; align-items: start; }
