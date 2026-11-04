@@ -467,7 +467,7 @@ export const de: Record<string, string> = {
   "delete": "löschen",
   "edit": "bearbeiten",
   "timer already scheduled": "Timer bereits eingeplant",
-  "All types": "Alle Typen",
+  "All types": "Alle",
   "Series only": "Nur Serien",
   "Films only": "Nur Filme",
   "Any decision": "Alle",

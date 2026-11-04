@@ -1067,6 +1067,14 @@ function play(row: { play?: { name: string; url: string }[] }): void {
 // - the recording it describes may not exist yet.
 const timerDescription = ref<{ title: string; subtitle: string; text: string } | null>(null);
 
+function showEventDescription(item: DecisionResult): void {
+  timerDescription.value = {
+    title: item.event.title,
+    subtitle: item.event.subtitle || "",
+    text: item.event.description || "",
+  };
+}
+
 function showTimerDescription(timer: TimerRecord): void {
   timerDescription.value = {
     title: timer.title,
@@ -3770,7 +3778,6 @@ onBeforeUnmount(() => {
                           <td>
                             <strong>{{ item.event.title }}</strong>
                             <span v-if="item.event.subtitle" class="table-subtitle">{{ item.event.subtitle }}</span>
-                            <span v-if="item.event.description" class="table-subtitle decision-description" :title="item.event.description">{{ item.event.description }}</span>
                             <span class="table-subtitle">{{ formatDate(item.event.start) }}</span>
                           </td>
                           <td>{{ item.event.channel_name || item.event.channel_id }}</td>
@@ -3803,6 +3810,16 @@ onBeforeUnmount(() => {
                               :disabled="!item.event.title"
                               @click="onExcludeBroadcast(item)"
                             >{{ t("Exclude") }}</v-btn>
+                            <!-- The plot is long; it opens on demand like in the
+                                 other lists instead of stretching the row. -->
+                            <v-btn
+                              v-if="item.event.description"
+                              size="small"
+                              variant="outlined"
+                              color="primary"
+                              prepend-icon="mdi-text-box-outline"
+                              @click="showEventDescription(item)"
+                            >{{ t("DESC") }}</v-btn>
                           </td>
                           <td>
                             <v-chip size="small" :color="actionColor(item.timer_action)" variant="tonal">{{ tServer(item.timer_action) }}</v-chip>
@@ -4737,7 +4754,7 @@ h3 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -.015em; }
 .rule-search { margin: 8px 0 12px; max-width: 420px; }
 .exclusion-add { margin: 10px 0; max-width: 560px; }
 .runtime-cell { white-space: nowrap; font-variant-numeric: tabular-nums; }
-.decision-description { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+
 .purge-button { margin-top: 4px; }
 .timer-list-heading { align-items: center; gap: 8px; flex-wrap: wrap; }
 .table-pager { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 6px 0; border-top: 1px solid var(--border, #e3e9e4); margin-top: 4px; }
@@ -4802,6 +4819,9 @@ h3 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -.015em; }
 .empty-state { padding: 14px 12px; color: #75837b; font-size: 12.5px; text-align: center; }
 .table-card { padding: 0; overflow: hidden; }
 .table-card > .card-heading { padding: 9px 13px 0; }
+/* The label above a result table is read at the size of the column
+   headers it introduces, not two points below them. */
+.table-card > .card-heading > .eyebrow { font-size: 12px; letter-spacing: .07em; }
 .table-scroll { width: 100%; overflow: auto; }
 .series-path { font-size: 11.5px; color: #5d6b62; word-break: break-all; max-width: 560px; }
 .timer-path { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 10.5px; color: #7c8a82; }
@@ -4843,7 +4863,7 @@ h3 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -.015em; }
   color: #75837b;
 }
 .data-table { width: 100%; border-collapse: collapse; font-size: 12px; text-align: left; }
-.data-table th { padding: 5px 9px; color: #61746b; background: #f7f9f7; font-size: 10px; letter-spacing: .07em; text-transform: uppercase; white-space: nowrap; }
+.data-table th { padding: 6px 9px; color: #61746b; background: #f7f9f7; font-size: 12px; letter-spacing: .05em; text-transform: uppercase; white-space: nowrap; }
 .data-table td { padding: 5px 9px; border-top: 1px solid #edf1ed; vertical-align: top; min-width: 84px; }
 .data-table td:first-child { min-width: 170px; }
 .data-table tbody tr:hover { background: #fafcf9; }
