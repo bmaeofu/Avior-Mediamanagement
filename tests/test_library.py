@@ -310,8 +310,8 @@ def test_an_old_cache_entry_without_sizes_is_listed_again(tmp_path: Path) -> Non
     assert index.root_bytes[str(root)] == 2048
 
 
-def test_the_year_comes_from_the_sidecar_info_line_first(tmp_path) -> None:
-    """"Info=" wins; the production line in "Description=" is the fallback."""
+def test_the_year_comes_from_the_sidecar_production_line_first(tmp_path) -> None:
+    """The production line wins; an episode title's year is not a release year."""
     from dvbviewer_timer.library import sidecar_year
 
     def recording(name: str, info: str, description: str, with_txt: bool = True) -> Path:
@@ -328,11 +328,18 @@ def test_the_year_comes_from_the_sidecar_info_line_first(tmp_path) -> None:
     from_description = recording("b", "", "Actionserie, Deutschland 2010|Andreas Marthaler")
     without_year = recording("c", "Ein wahrer Freund", "Dr. Demir arbeitet an seinem Bindungsproblem.")
     without_txt = recording("d", "", "", with_txt=False)
+    # The episode title carries a year of its own; the production line does not.
+    episode_with_year_in_title = recording(
+        "Countdown zum Zweiten Weltkrieg",
+        "Höllenfahrt - April bis August 1939",
+        "Deutschland 2018|Am 1. Mai 1939 finden in Hamburg Maifeiern statt.",
+    )
 
     assert sidecar_year(from_info) == 2019
     assert sidecar_year(from_description) == 2010
     assert sidecar_year(without_year) is None
     assert sidecar_year(without_txt) is None
+    assert sidecar_year(episode_with_year_in_title) == 2018
 
 
 def test_the_recording_date_comes_before_the_file_creation(tmp_path) -> None:

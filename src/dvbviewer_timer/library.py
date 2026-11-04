@@ -192,6 +192,9 @@ def _sidecar_fields(base: str, modified: float) -> tuple[int | None, str | None,
 _INFO_FIELD = re.compile(r"^Info=(.*)$", re.MULTILINE)
 _DESCRIPTION_FIELD = re.compile(r"^Description=(.*)$", re.MULTILINE)
 _YEAR = re.compile(r"(?<!\d)((?:19|20)\d{2})(?!\d)")
+# The production line ends with the year ("Deutschland 2018"); a year in the
+# middle of that field belongs to the sentence, not to the recording.
+_YEAR_AT_END = re.compile(r"(?<!\d)((?:19|20)\d{2})\s*(?:[,\])]|$)")
 
 
 @lru_cache(maxsize=8192)
@@ -199,24 +202,27 @@ def _sidecar_info_year(base: str, modified: float) -> int | None:
     """The year a recording's .txt names for itself.
 
     DVBMS writes the episode title into "Info=" and the production line into the
-    start of "Description=" ("Actionserie, Deutschland 2010|…"). The Info line wins
-    when it carries a year; otherwise the first description field is searched, and
-    only that field - a year later in the plot belongs to the story, not to the
-    recording.
+    start of "Description=" ("Actionserie, Deutschland 2010|…").
+
+    The production line wins, because an episode title may carry a year of its
+    own: "Höllenfahrt - April bis August 1939" is a 2018 production, and reading
+    the title's year would file it as 1939. The year only counts when it closes
+    that first field; anything further into the description is plot. The Info line
+    is the fallback for a file whose description carries no production line.
     """
     try:
         text = Path(base + ".txt").read_text(encoding="utf-8", errors="replace")
     except OSError:
         return None
-    info = _INFO_FIELD.search(text)
-    if info is not None:
-        found = _YEAR.search(info.group(1))
-        if found is not None:
-            return int(found.group(1))
     description = _DESCRIPTION_FIELD.search(text)
     if description is not None:
         head = description.group(1).split("|", 1)[0]
-        found = _YEAR.search(head)
+        found = _YEAR_AT_END.search(head)
+        if found is not None:
+            return int(found.group(1))
+    info = _INFO_FIELD.search(text)
+    if info is not None:
+        found = _YEAR.search(info.group(1))
         if found is not None:
             return int(found.group(1))
     return None

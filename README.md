@@ -686,8 +686,11 @@ and therefore order what is loaded. The line under the filters says which of the
 is in effect. `total` is always the number of matching recordings, never the
 page — the page is what `returned` counts.
 
-The release year comes from the file name (`(2025)`) or the sidecar `Info:` line, so
-it is indexed for every recording: the year range filters the whole result set, not
+The release year comes from the file name (`(2025)`) or, failing that, the sidecar's
+production line — the first `Description=` field, which ends with the year
+(`Deutschland 2018|…`). The `Info=` line is only the fallback, because it carries the
+episode title: `Höllenfahrt - April bis August 1939` is a 2018 production. It is
+indexed for every recording, so the year range filters the whole result set, not
 only the loaded page. A recording without a year drops out while either year field
 is set, and a year sort lists it after the dated rows.
 
