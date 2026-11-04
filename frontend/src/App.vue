@@ -3351,8 +3351,8 @@ onBeforeUnmount(() => {
             >
               <div>
                 {{ t("The index was built from {covered} of {all} roots; these were not scanned:", {
-                  covered: (config?.media.search_paths.length ?? 0) - (libraryResult?.missing_roots?.length ?? 0),
-                  all: config?.media.search_paths.length ?? 0,
+                  covered: Math.max(0, (libraryResult?.roots_configured ?? 0) - (libraryResult?.missing_roots?.length ?? 0)),
+                  all: libraryResult?.roots_configured ?? 0,
                 }) }}
               </div>
               <div class="table-subtitle">{{ (libraryResult?.missing_roots ?? []).join(" · ") }}</div>

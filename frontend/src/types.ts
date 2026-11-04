@@ -309,6 +309,8 @@ export interface LibraryRow {
 export interface LibraryResponse {
   /** Configured roots the last scan did not cover. */
   missing_roots?: string[];
+  /** How many roots the configuration names, so "2 of 4" needs no config. */
+  roots_configured?: number;
   query: string;
   kind: string;
   root: string;

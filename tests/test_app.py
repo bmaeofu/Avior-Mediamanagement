@@ -790,6 +790,7 @@ def test_the_library_answer_names_roots_the_scan_did_not_cover(tmp_path: Path) -
 
     assert response["total"] == 0
     # Both configured roots were left out of that scan.
+    assert response["roots_configured"] == 2
     assert len(response["missing_roots"]) == 2
     assert "/media/tv" in response["missing_roots"]
 

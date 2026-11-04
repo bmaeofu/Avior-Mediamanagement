@@ -2771,6 +2771,8 @@ def create_app(
         result["missing_roots"] = [
             root for root in service.config.media.search_paths if root not in scanned
         ]
+        # The caller should not have to hold the configuration to say "2 of 4".
+        result["roots_configured"] = len(service.config.media.search_paths)
         result["scanned_at"] = (
             service.last_library_scanned_at.isoformat()
             if service.last_library_scanned_at
