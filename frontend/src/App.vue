@@ -4423,7 +4423,12 @@ onBeforeUnmount(() => {
         <v-dialog v-model="sidecarOpen" max-width="900">
               <v-card>
                 <v-card-title class="sidecar-title">
-                  <span>{{ sidecarPath.split(/[\\/]/).pop() }}</span>
+                  <div class="sidecar-head">
+                    <div class="sidecar-name">{{ sidecarPath.split(/[\\/]/).pop() }}</div>
+                    <!-- The full path decides which copy of a title the operator
+                         is looking at; the file name alone does not. -->
+                    <div class="sidecar-path">{{ sidecarPath }}</div>
+                  </div>
                   <v-btn icon="mdi-close" variant="text" size="small" @click="sidecarOpen = false" />
                 </v-card-title>
                 <v-card-text>
@@ -4876,6 +4881,9 @@ h3 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -.015em; }
 .error-count { color: #b3261e; font-weight: 600; }
 .row-actions .v-btn { margin-left: 2px; }
 .sidecar-title { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.sidecar-head { min-width: 0; }
+.sidecar-name { font-size: 17px; font-weight: 700; letter-spacing: -.01em; }
+.sidecar-path { margin-top: 2px; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 11.5px; color: #5d6b62; word-break: break-all; user-select: text; }
 .sidecar-kinds { margin-bottom: 10px; flex-wrap: wrap; }
 .sidecar-text {
   max-height: 60vh;
