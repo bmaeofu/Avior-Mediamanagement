@@ -4155,7 +4155,7 @@ onBeforeUnmount(() => {
                     v-if="poolView !== 'duplicates'"
                     class="unique-block"
                   >
-                    <p class="eyebrow" v-if="poolView === 'all'">{{ t("Unique recordings in the pool") }} · {{ (task.unique ?? []).length }}</p>
+                    <p class="eyebrow">{{ t("Unique recordings in the pool") }} · {{ (task.unique ?? []).length }}</p>
                     <p v-if="!(task.unique ?? []).length" class="empty-state compact">{{ t("No unique recording in the pool.") }}</p>
                     <div class="table-scroll">
                       <table class="data-table">
