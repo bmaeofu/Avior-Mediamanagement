@@ -2484,7 +2484,10 @@ function onGlobalQuery(value: string | null): void {
   // v-model and a second @update:model-value listener compile to the same prop;
   // the explicit one wins and the model never changes. One handler does both.
   globalQuery.value = value ?? "";
-  void runGlobalSearch();
+  // A new needle is page one. Keeping the old page asked for rows 100+ of an
+  // answer that has five: the count said five, the table stayed empty, and the
+  // pager was gone because a single page needs none.
+  void runGlobalSearch(true);
 }
 
 function globalFiltersRow(row: LibraryRow): boolean {
