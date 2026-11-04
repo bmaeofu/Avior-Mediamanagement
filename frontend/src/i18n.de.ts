@@ -56,6 +56,7 @@ export const de: Record<string, string> = {
   "Clear filters": "Filter zurücksetzen",
   "About this task": "Über diese Aufgabe",
   "About this view": "Über diese Ansicht",
+  "Move to: {path}": "Verschieben nach: {path}",
   "The include entry is removed; the exclusion stays.": "Der Include-Eintrag ist entfernt; der Ausschluss bleibt.",
   "Remove the include entry": "Include-Eintrag entfernen",
   "Page load with errors": "Seite mit Fehlern geladen",

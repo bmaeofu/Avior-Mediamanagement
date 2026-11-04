@@ -3970,6 +3970,11 @@ onBeforeUnmount(() => {
                 <div class="pool-paths">
                     <v-chip size="small" variant="tonal">{{ t("Pool: {path}", { path: task.source || t("not configured") }) }}</v-chip>
                     <v-chip size="small" variant="tonal">{{ t("Recycle bin: {path}", { path: task.archive || t("not configured") }) }}</v-chip>
+                  <!-- The second destination is configured per pool; it belongs
+                       next to the folders it competes with. -->
+                  <v-chip v-if="task.move_target" size="small" variant="tonal" color="primary">
+                    {{ t("Move to: {path}", { path: task.move_target }) }}
+                  </v-chip>
                 </div>
               </div>
 
