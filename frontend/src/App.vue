@@ -185,7 +185,7 @@ function openLogTarget(link: string | null): void {
 // "nothing configured": scan once when the tab is opened.
 watch(activeTab, (tab) => {
   if (tab === "log") void loadLog();
-  if (tab === "decisions" && !decisions.value.length) void loadDecisions();
+
   if (tab === "clean" && !poolScanned.value && !poolLoading.value) void scanPools();
 });
 // Housekeeping: every task is one card in the "Clean Recording drive" tab, so
@@ -1967,11 +1967,10 @@ async function refreshAll(): Promise<void> {
       loadResource("runs", getRuns, (value) => { runs.value = value; }),
       loadResource("exclusions", getExclusions, (value) => { exclusions.value = value; }),
       loadResource("includes", getIncludes, (value) => { includes.value = value; }),
+      loadDecisions(),
     ]);
   } finally {
     refreshing.value = false;
-    // The planning tab keeps its data current; no other tab asks for it.
-    if (activeTab.value === "decisions") await loadDecisions();
   }
 }
 

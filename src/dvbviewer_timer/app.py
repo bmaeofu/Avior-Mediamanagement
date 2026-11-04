@@ -22,6 +22,7 @@ from typing import Callable, Iterable, Mapping, Sequence
 import httpx
 import yaml
 from fastapi import FastAPI, HTTPException, Response
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
@@ -566,6 +567,12 @@ class TimerApplication:
         self._timer_cache: tuple[float, list[TimerRecord]] | None = None
         self._timer_cache_seconds = 10.0
         self._timers_dirty = False
+        # The decisions payload is the largest answer the service gives: sixteen
+        # thousand rows. It changes only when a cycle ends or a list changes, so
+        # it is built once per revision instead of per request.
+        self._decisions_revision = 0
+        self._decisions_cache: tuple[int, list[dict[str, object]]] | None = None
+
         self.epg_store = EpgStore(self.state_dir / "epg.sqlite")
         self.epg_refreshed_at: datetime | None = self.epg_store.last_refresh()
         self.epg_event_count: int = self.epg_store.count()
@@ -637,6 +644,10 @@ class TimerApplication:
         self.phase_detail: str = ""
         self.phase_since: datetime | None = None
         self._closed = False
+
+    def bump_decisions(self) -> None:
+        """Invalidate the cached decision list after anything that changes it."""
+        self._decisions_revision += 1
 
     @staticmethod
     def _make_client(config: AppConfig) -> DvbmsClient:
@@ -1146,6 +1157,7 @@ class TimerApplication:
             self.last_error_detail = traceback.format_exc()
         finally:
             self.forget_timers()
+            self.bump_decisions()
             self._phase("idle", "")
             await self._save_run_state()
             await self._finish_run(run_id, run_started)
@@ -2528,6 +2540,9 @@ def create_app(
             await service.close()
 
     app = FastAPI(title="DVBViewer Timer", lifespan=lifespan)
+    # The decision list is megabytes of JSON; the browser gets it compressed and
+    # the tab opens in the time of a small request.
+    app.add_middleware(GZipMiddleware, minimum_size=1024)
     app.state.timer_service = service
 
     @app.get("/api/status")
@@ -2549,6 +2564,9 @@ def create_app(
 
     @app.get("/api/decisions")
     async def get_decisions():
+        cached = service._decisions_cache
+        if cached is not None and cached[0] == service._decisions_revision:
+            return cached[1]
         patterns = service.config.series.episode_patterns
         # The names the operator or the configuration put on the exclude list, as
         # the engine matches them: a whole series covers its episodes, so a key
@@ -2607,6 +2625,7 @@ def create_app(
                     link=_decision_link(event),
                 )
             result.append(encoded)
+        service._decisions_cache = (service._decisions_revision, result)
         return result
 
     @app.get("/api/timers")
@@ -3712,6 +3731,7 @@ def create_app(
     async def delete_exclusion(key: str):
         if not service.registry.remove_series_exclusion(key):
             raise HTTPException(status_code=404, detail=f"unknown exclusion: {key}")
+        service.bump_decisions()
         return {"removed": key}
 
     @app.get("/api/timers/redundant-external")
@@ -3939,12 +3959,14 @@ def create_app(
         for item in request.items:
             key, label = include_key(item.label or item.key, item.key, patterns)
             service.registry.add_movie_include(key, label)
+        service.bump_decisions()
         return {"added": len(request.items), "cycle": "next-scheduled"}
 
     @app.delete("/api/includes/{key}")
     async def delete_include(key: str):
         if not service.registry.remove_movie_include(key):
             raise HTTPException(status_code=404, detail=f"unknown include: {key}")
+        service.bump_decisions()
         return {"removed": key}
 
     @app.get("/api/history")

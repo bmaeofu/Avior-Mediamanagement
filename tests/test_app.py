@@ -715,6 +715,33 @@ def test_a_root_the_rescan_cannot_read_keeps_its_recordings(tmp_path: Path) -> N
     assert asyncio.run(run()).json()["total"] == 1
 
 
+def test_the_decision_list_is_built_once_per_revision(tmp_path: Path) -> None:
+    """Sixteen thousand rows are not rebuilt for every page load."""
+    config_path = tmp_path / "config.yaml"
+    write_config(config_path)
+    app = create_app(
+        config_path, tmp_path / "state", client=FakeDvbms(),
+        library_scanner=empty_library, start_scheduler=False,
+    )
+    service = app.state.timer_service
+
+    async def run():
+        async with app.router.lifespan_context(app):
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as web:
+                await web.post("/api/reconcile")
+                first = await web.get("/api/decisions")
+                built = service._decisions_cache
+                second = await web.get("/api/decisions")
+                return first, built, second
+
+    first, built, second = asyncio.run(run())
+
+    assert first.json() == second.json()
+    # The cache belongs to the revision the cycle produced.
+    assert built is not None
+    assert built[0] == service._decisions_revision
+
+
 def test_a_title_on_both_lists_is_written_as_a_warning_with_a_link(tmp_path: Path) -> None:
     """The operator must be able to jump from the log to the decision row."""
     config_path = tmp_path / "config.yaml"
