@@ -2483,10 +2483,12 @@ def create_app(
     @app.get("/api/decisions")
     async def get_decisions():
         patterns = service.config.series.episode_patterns
-        # The names the operator or the configuration put on the exclude list:
-        # a row on it shows that state instead of offering the action again.
-        excluded_keys = {series_key(name, patterns) for name in service.config.series.exclude}
-        excluded_keys |= service.registry.series_exclusion_keys()
+        # The names the operator or the configuration put on the exclude list, as
+        # the engine matches them: a whole series covers its episodes, so a key
+        # comparison alone would miss "Wissen vor acht - Erde" behind an excluded
+        # "Wissen vor acht".
+        excluded_names = {name: name for name in service.config.series.exclude}
+        excluded_names.update(dict(service.registry.load_series_exclusions()))
         events = [
             entry["event"]
             for entry in service.last_decisions
@@ -2506,7 +2508,10 @@ def create_app(
             encoded["series_basis"] = (
                 "episode-marker" if marker else "recurring" if repeated else None
             )
-            encoded["excluded"] = series_key(event.title, patterns) in excluded_keys
+            folded_title = event.title.casefold().strip()
+            encoded["excluded"] = series_key(event.title, patterns) in excluded_names or any(
+                _extends_label(folded_title, label) for label in excluded_names.values()
+            )
             if encoded.get("included") and encoded["excluded"]:
                 service.log.record(
                     "warning",

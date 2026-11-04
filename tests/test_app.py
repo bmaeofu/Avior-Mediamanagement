@@ -921,6 +921,35 @@ def test_a_decision_carries_whether_its_title_is_on_the_exclude_list(tmp_path: P
     assert decisions[0]["excluded"] is True
 
 
+def test_an_episode_counts_as_excluded_when_its_series_is(tmp_path: Path) -> None:
+    """The engine matches a series label against its episodes; the flag must too."""
+    config_path = tmp_path / "config.yaml"
+    write_config(config_path)
+    dvbms = FakeDvbms()
+    dvbms.event = replace(
+        dvbms.event, title="Wissen vor acht - Erde", subtitle="Spielfilm Deutschland 2024"
+    )
+    app = create_app(
+        config_path,
+        tmp_path / "state",
+        client=dvbms,
+        library_scanner=empty_library,
+        start_scheduler=False,
+    )
+    service = app.state.timer_service
+    service.registry.add_series_exclusion("wissenvoracht", "Wissen vor acht")
+
+    async def run():
+        async with app.router.lifespan_context(app):
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as web:
+                await web.post("/api/reconcile")
+                return await web.get("/api/decisions")
+
+    decisions = asyncio.run(run()).json()
+
+    assert decisions[0]["excluded"] is True
+
+
 def test_an_included_broadcast_is_recorded_without_any_rule(tmp_path: Path) -> None:
     """A broadcast the operator picked is recorded even when no rule wants it."""
     config_path = tmp_path / "config.yaml"
