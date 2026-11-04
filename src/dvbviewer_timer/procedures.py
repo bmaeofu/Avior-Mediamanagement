@@ -1319,16 +1319,26 @@ def library_search(
     cutoff = None
     if days is not None:
         cutoff = time.time() - max(1, days) * 86400
+    # The query is parsed once, not once per recording: match_query re-splits its
+    # argument, and with 8,000 recordings that was most of the search time.
+    terms = _query_terms(effective_query)
+    moment = time.time()
+
+    def matches_query(movie: MovieFile) -> bool:
+        if not terms:
+            return True
+        name = movie.search_name or movie.path.stem
+        recorded_path = movie.path.as_posix()
+        return all(
+            _term_matches(term, name, recorded_path, movie.modified, moment)
+            for term in terms
+        )
+
     found = [
         movie
         for movie in movies
         if (cutoff is None or (movie.modified or 0) >= cutoff)
-        and match_query(
-            effective_query,
-            name=movie.search_name or movie.path.stem,
-            path=movie.path.as_posix(),
-            modified=movie.modified,
-        )
+        and matches_query(movie)
         and _matches_genre(movie, kind, heads)
         and (
             not root_prefix
