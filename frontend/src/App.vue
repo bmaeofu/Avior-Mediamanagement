@@ -3589,7 +3589,7 @@ onBeforeUnmount(() => {
 
                 <!-- Task: recordings that ran shorter than their slot. -->
                 <template v-if="task.kind === 'short'">
-                  <div v-if="!(task.too_short ?? []).length" class="empty-state">
+                  <div v-if="!(task.too_short ?? []).length" class="empty-state compact">
                     {{ t("No recording ran too short.") }}</div>
                   <div v-else class="table-scroll">
                     <table class="data-table">
@@ -3654,7 +3654,7 @@ onBeforeUnmount(() => {
 
                 <!-- Task: recordings the library already holds. -->
                 <template v-else>
-                  <div v-if="!(task.duplicates ?? []).length" class="empty-state">{{ t("No duplicate in the pool.") }}</div>
+                  <div v-if="!(task.duplicates ?? []).length" class="empty-state compact">{{ t("No duplicate in the pool.") }}</div>
                   <div v-else class="table-scroll">
                     <table class="data-table">
                       <thead>
@@ -4954,6 +4954,9 @@ h3 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -.015em; }
 .condition-row { gap: 8px; margin: 7px 0 2px; }
 .field-grid { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 2px 12px; }
 .empty-state { padding: 14px 12px; color: #75837b; font-size: 12.5px; text-align: center; }
+/* An empty result list says so in one line; it must not hold the height of
+   a table it replaces. */
+.empty-state.compact { padding: 3px 2px 1px; text-align: left; font-size: 12px; }
 .table-card { padding: 0; overflow: hidden; }
 .table-card > .card-heading { padding: 9px 13px 0; }
 /* The label above a result table is read at the size of the column
