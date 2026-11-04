@@ -342,6 +342,21 @@ def test_the_year_comes_from_the_sidecar_production_line_first(tmp_path) -> None
     assert sidecar_year(episode_with_year_in_title) == 2018
 
 
+def test_the_year_comes_from_the_log_when_no_txt_exists(tmp_path) -> None:
+    """An older recording keeps only a .log; the naming library reads it."""
+    from dvbviewer_timer.library import sidecar_year
+
+    video = tmp_path / "Countdown zum Zweiten Weltkrieg.mkv"
+    video.write_bytes(b"")
+    video.with_suffix(".log").write_text(
+        "ZDFinfo HD 06.12.2023\n\nCountdown zum Zweiten Weltkrieg\n21:45..22:30\n\n"
+        "Dokumentation Deutschland 2018\n\nAm 1. Mai 1939 finden Maifeiern statt.\n",
+        encoding="utf-8",
+    )
+
+    assert sidecar_year(video) == 2018
+
+
 def test_the_recording_date_comes_before_the_file_creation(tmp_path) -> None:
     """Date= is the broadcast day; Created= only stands in when Date is absent."""
     from dvbviewer_timer.library import sidecar_recorded_at

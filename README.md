@@ -687,8 +687,9 @@ is in effect. `total` is always the number of matching recordings, never the
 page — the page is what `returned` counts.
 
 The release year comes from the file name (`(2025)`) or, failing that, the sidecar —
-parsed by `movie_nfo_lib`, which owns the field contract for Recording-Service
-`.txt` files. One rule sits on top of it: the production line the library extracts
+parsed by `movie_nfo_lib` (`extract_txt_metadata`), which owns the field contract for
+Recording-Service `.txt` files and falls back to the `.log` of an older recording
+when no `.txt` exists. One rule sits on top of it: the production line the library extracts
 (`description_meta_line`, e.g. `Deutschland 2018`) decides when it carries the year,
 because the `Info=` line holds the episode title — `Höllenfahrt - April bis August
 1939` is a 2018 production. It is indexed for every recording, so the year range

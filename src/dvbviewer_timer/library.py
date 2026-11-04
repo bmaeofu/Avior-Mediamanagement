@@ -165,7 +165,7 @@ def movie_year(movie: MovieFile) -> int | None:
 
 @lru_cache(maxsize=8192)
 def _sidecar_fields(base: str, modified: float) -> tuple[int | None, str | None, int | None]:
-    """Release year, Info line and runtime from the .txt sidecar.
+    """Release year, Info line and runtime from the .txt sidecar, or the .log.
 
     The scan does not open sidecars; this runs for the few files that reach an
     identity or quality decision. ``modified`` keeps the cache honest when a
@@ -373,23 +373,27 @@ def log_recorded_at(recording: Path) -> str | None:
 
 
 def sidecar_year(recording: Path) -> int | None:
-    """The year from the .txt beside a recording, cached per file version."""
-    base = str(recording.with_suffix(""))
-    txt_path = Path(base + ".txt")
-    try:
-        modified = txt_path.stat().st_mtime
-    except OSError:
-        return None
-    return _sidecar_year(base)
+    """The year a recording's sidecar names, cached per file version.
+
+    An older recording may carry only a .log; the naming library reads that one
+    when no .txt exists, so the year is not lost to a missing text file.
+    """
+    return _sidecar_year(str(recording.with_suffix("")))
 
 
 def _sidecar_year(base: str) -> int | None:
-    txt_path = Path(base + ".txt")
-    try:
-        modified = txt_path.stat().st_mtime
-    except OSError:
-        modified = 0.0
-    return _sidecar_fields(base, modified)[0]
+    """The year of one recording, read by movie_nfo_lib.
+
+    The mtime of whichever sidecar exists keys the cache, so a rewritten .log
+    invalidates it the same way a rewritten .txt does.
+    """
+    for suffix in (".txt", ".log"):
+        try:
+            modified = Path(base + suffix).stat().st_mtime
+        except OSError:
+            continue
+        return _sidecar_fields(base, modified)[0]
+    return None
 
 
 @lru_cache(maxsize=4096)
