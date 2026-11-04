@@ -2322,6 +2322,10 @@ def create_app(
     @app.get("/api/decisions")
     async def get_decisions():
         patterns = service.config.series.episode_patterns
+        # The names the operator or the configuration put on the exclude list:
+        # a row on it shows that state instead of offering the action again.
+        excluded_keys = {series_key(name, patterns) for name in service.config.series.exclude}
+        excluded_keys |= service.registry.series_exclusion_keys()
         events = [
             entry["event"]
             for entry in service.last_decisions
@@ -2341,6 +2345,7 @@ def create_app(
             encoded["series_basis"] = (
                 "episode-marker" if marker else "recurring" if repeated else None
             )
+            encoded["excluded"] = series_key(event.title, patterns) in excluded_keys
             result.append(encoded)
         return result
 

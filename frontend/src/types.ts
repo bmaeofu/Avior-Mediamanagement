@@ -59,6 +59,8 @@ export interface DecisionResult {
   timer_reason: string;
   is_series: boolean;
   included: boolean;
+  /** The title sits on the exclude list: no action is offered for it. */
+  excluded?: boolean;
 }
 
 export interface TimerRecord {

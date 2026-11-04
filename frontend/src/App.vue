@@ -3908,7 +3908,7 @@ onBeforeUnmount(() => {
                                 variant="text"
                                 prepend-icon="mdi-check"
                                 disabled
-                              >{{ t("In the include list") }}</v-btn>
+                              >{{ t("Included") }}</v-btn>
                               <v-btn
                                 v-else
                                 size="x-small"
@@ -3918,7 +3918,17 @@ onBeforeUnmount(() => {
                                 :disabled="!item.movie_key"
                                 @click="onIncludeBroadcast(item)"
                               >{{ t("Include") }}</v-btn>
+                              <!-- A title already on the exclude list says so in
+                                   the place the action would sit. -->
                               <v-btn
+                                v-if="item.excluded"
+                                size="x-small"
+                                variant="text"
+                                prepend-icon="mdi-check"
+                                disabled
+                              >{{ t("Included") }}</v-btn>
+                              <v-btn
+                                v-else
                                 size="x-small"
                                 variant="text"
                                 color="error"

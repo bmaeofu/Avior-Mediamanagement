@@ -479,6 +479,11 @@ A button appears only when it can do something: Play needs a recording (a timer'
 recording only exists once it ran), DESC needs a known plot, RECINFO needs a file
 beside the recording.
 
+A row that already sits on a list says so in the place the action would take: an
+included broadcast carries "In der Liste" where *Aufnehmen* was, a title on the
+exclude list carries the same state where *Ausschließen* was. The other action
+stays available, so the row can still move to the other list.
+
 Every list that has a plot behind a row keeps it behind DESC - the candidate
 decisions included. A three-line plot under the title made one airing as tall as
 five, and the operator reads titles, not summaries.

@@ -690,6 +690,37 @@ def test_an_excluded_series_stays_out_after_removing_the_exclusion_entry(tmp_pat
     assert allowed.json()["timers_added"] == 1
 
 
+def test_a_decision_carries_whether_its_title_is_on_the_exclude_list(tmp_path: Path) -> None:
+    """The row shows the exclusion state instead of offering the action again."""
+    config_path = tmp_path / "config.yaml"
+    write_config(config_path)
+    dvbms = FakeDvbms()
+    dvbms.event = replace(
+        dvbms.event, title="Morden im Norden (118)", subtitle="Spielfilm Deutschland 2024"
+    )
+    app = create_app(
+        config_path,
+        tmp_path / "state",
+        client=dvbms,
+        library_scanner=empty_library,
+        start_scheduler=False,
+    )
+    service = app.state.timer_service
+    service.registry.add_series_exclusion("mordenimnorden", "Morden im Norden")
+
+    async def run():
+        async with app.router.lifespan_context(app):
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app), base_url="http://test"
+            ) as web:
+                await web.post("/api/reconcile")
+                return await web.get("/api/decisions")
+
+    decisions = asyncio.run(run()).json()
+
+    assert decisions[0]["excluded"] is True
+
+
 def test_an_included_broadcast_is_recorded_without_any_rule(tmp_path: Path) -> None:
     """A broadcast the operator picked is recorded even when no rule wants it."""
     config_path = tmp_path / "config.yaml"
