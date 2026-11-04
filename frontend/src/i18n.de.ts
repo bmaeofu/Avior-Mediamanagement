@@ -64,7 +64,7 @@ export const de: Record<string, string> = {
   "Page load took {seconds} s": "Seite brauchte {seconds} s",
   "Start: {area} could not be loaded": "Start: {area} konnte nicht geladen werden",
   "Please wait a moment.": "Einen Moment bitte.",
-  "Loading the service state": "Der Dienst wird geladen",
+  "Loading the data": "Daten werden geladen",
   "Remove": "Entfernen",
   "Removed from the exclude list: {label}": "Aus der Ausschlussliste entfernt: {label}",
   "Removed from the include list: {label}": "Aus der Include-Liste entfernt: {label}",

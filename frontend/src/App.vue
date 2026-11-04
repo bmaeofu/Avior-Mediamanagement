@@ -77,6 +77,7 @@ import type {
 } from "./types";
 import TimerTable from "./components/TimerTable.vue";
 import { matchesQuery } from "./searchQuery";
+import { loadBootCache, saveBootCache } from "./bootCache";
 import PlaybackTarget from "./components/PlaybackTarget.vue";
 import { formatServiceTime } from "./time";
 import {
@@ -2682,21 +2683,51 @@ async function restoreLastChat(): Promise<void> {
   }
 }
 
-// The app is unusable until the first full refresh is done: the tabs, the
-// counters and every filter answer from that state. It stays visible and blocks
-// interaction until then.
+// The app is unusable until the state is there. A reload uses what the last boot
+// answered (IndexedDB) and refreshes behind it, so F5 is instant and does not pull
+// the whole service state again.
 const initialLoading = ref(true);
+
+async function hydrateThenRefresh(): Promise<void> {
+  const cached = await loadBootCache();
+  if (cached) {
+    if (cached.status) status.value = cached.status as typeof status.value;
+    if (cached.channels) channels.value = cached.channels as typeof channels.value;
+    if (cached.decisions) decisions.value = cached.decisions as typeof decisions.value;
+    if (cached.timers) timers.value = cached.timers as typeof timers.value;
+    if (cached.history) history.value = cached.history as typeof history.value;
+    if (cached.runs) runs.value = cached.runs as typeof runs.value;
+    if (cached.includes) includes.value = cached.includes as typeof includes.value;
+    if (cached.exclusions) exclusions.value = cached.exclusions as typeof exclusions.value;
+    if (cached.config) {
+      config.value = sanitizePublicConfig(cached.config as AppConfig);
+    }
+    initialLoading.value = false;
+  }
+  await refreshAll();
+  initialLoading.value = false;
+  void reportBoot();
+  void saveBootCache({
+    savedAt: new Date().toISOString(),
+    status: status.value,
+    channels: channels.value,
+    decisions: decisions.value,
+    timers: timers.value,
+    history: history.value,
+    runs: runs.value,
+    includes: includes.value,
+    exclusions: exclusions.value,
+    config: config.value,
+  });
+}
 
 onMounted(() => {
   // A log entry's link is also a URL: reopening it lands on the same row.
   if (typeof window !== "undefined" && window.location.search.includes("goto=")) {
     openLogTarget(`/?${window.location.search.replace(/^\?/, "")}`);
   }
-  void loadLibrary();
-  void refreshAll().finally(() => {
-    initialLoading.value = false;
-    void reportBoot();
-  });
+  void hydrateThenRefresh();
+  void hydrateThenRefresh();
   void restoreLastChat();
   // The full refresh pulls the timer list and every decision. Thirty seconds
   // kept DVBMS busy enough to time out on its own timer list, so the heavy
@@ -2788,7 +2819,7 @@ onBeforeUnmount(() => {
             <div class="boot-head">
               <v-progress-circular indeterminate color="primary" size="28" width="3" />
               <div class="boot-text">
-              <strong>{{ t("Loading the service state") }}</strong>
+              <strong>{{ t("Loading the data") }}</strong>
                 <span class="muted small-note">{{ t("Each line is one area; a failure stays readable here and in the log.") }}</span>
               </div>
             </div>
