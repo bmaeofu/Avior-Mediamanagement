@@ -170,12 +170,22 @@ def _sidecar_fields(base: str, modified: float) -> tuple[int | None, str | None,
     The scan does not open sidecars; this runs for the few files that reach an
     identity or quality decision. ``modified`` keeps the cache honest when a
     sidecar is rewritten.
+
+    Parsing is movie_nfo_lib's job: it owns the contract for which field of a
+    Recording-Service .txt carries country and year. One case it cannot decide on
+    its own is the title that ends in a year - "Info=Höllenfahrt - April bis
+    August 1939" is a 2018 production, because the production line says
+    "Deutschland 2018". The library extracts that line separately, so it decides
+    whenever it carries the year at its end, and the library's own year is the
+    fallback.
     """
     try:
         extracted = extract_txt_metadata(base) or {}
     except Exception:  # noqa: BLE001 - an unreadable sidecar means unknown fields
         return None, None, None
-    raw_year = extracted.get("year")
+    production_line = str(extracted.get("description_meta_line") or "")
+    found = _YEAR_AT_END.search(production_line)
+    raw_year = found.group(1) if found is not None else extracted.get("year")
     try:
         year = int(str(raw_year).strip()) if raw_year else None
     except ValueError:
@@ -189,43 +199,10 @@ def _sidecar_fields(base: str, modified: float) -> tuple[int | None, str | None,
     return year, info_line, duration
 
 
-_INFO_FIELD = re.compile(r"^Info=(.*)$", re.MULTILINE)
-_DESCRIPTION_FIELD = re.compile(r"^Description=(.*)$", re.MULTILINE)
-_YEAR = re.compile(r"(?<!\d)((?:19|20)\d{2})(?!\d)")
 # The production line ends with the year ("Deutschland 2018"); a year in the
 # middle of that field belongs to the sentence, not to the recording.
 _YEAR_AT_END = re.compile(r"(?<!\d)((?:19|20)\d{2})\s*(?:[,\])]|$)")
 
-
-@lru_cache(maxsize=8192)
-def _sidecar_info_year(base: str, modified: float) -> int | None:
-    """The year a recording's .txt names for itself.
-
-    DVBMS writes the episode title into "Info=" and the production line into the
-    start of "Description=" ("Actionserie, Deutschland 2010|…").
-
-    The production line wins, because an episode title may carry a year of its
-    own: "Höllenfahrt - April bis August 1939" is a 2018 production, and reading
-    the title's year would file it as 1939. The year only counts when it closes
-    that first field; anything further into the description is plot. The Info line
-    is the fallback for a file whose description carries no production line.
-    """
-    try:
-        text = Path(base + ".txt").read_text(encoding="utf-8", errors="replace")
-    except OSError:
-        return None
-    description = _DESCRIPTION_FIELD.search(text)
-    if description is not None:
-        head = description.group(1).split("|", 1)[0]
-        found = _YEAR_AT_END.search(head)
-        if found is not None:
-            return int(found.group(1))
-    info = _INFO_FIELD.search(text)
-    if info is not None:
-        found = _YEAR.search(info.group(1))
-        if found is not None:
-            return int(found.group(1))
-    return None
 
 
 # The text files that sit beside a recording. "plot" is the scraper's summary,
@@ -403,7 +380,7 @@ def sidecar_year(recording: Path) -> int | None:
         modified = txt_path.stat().st_mtime
     except OSError:
         return None
-    return _sidecar_info_year(base, modified)
+    return _sidecar_year(base)
 
 
 def _sidecar_year(base: str) -> int | None:

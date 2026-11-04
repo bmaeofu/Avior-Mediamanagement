@@ -17,11 +17,11 @@ from dvbviewer_timer.maintenance import (
 )
 
 
-def sidecar(path: Path, duration: str, plot: str) -> None:
+def sidecar(path: Path, duration: str, plot: str, info: str = "Spielfilm USA 1940") -> None:
     path.write_text(
         "[General]\nVersion=1.1\n\n[Media]\nCreated=01.11.2026 20:15:07\nChannel=arte HD (deu)\n\n"
         f"[0]\nId=343\nDate=01.11.2026\nTime=20:15:00\nDuration={duration}\nTitle=Rebecca\n"
-        f"Info=Spielfilm USA 1940\nDescription={plot}\n",
+        f"Info={info}\nDescription={plot}\n",
         encoding="utf-8",
     )
 
@@ -33,8 +33,8 @@ def pool_recording(folder: Path, stem: str, duration: str, plot: str, size: int 
     sidecar(folder / f"{stem}.txt", duration, plot)
 
 
-def movie(path: Path, duration: str, plot: str) -> MovieFile:
-    sidecar(path.with_suffix(".txt"), duration, plot)
+def movie(path: Path, duration: str, plot: str, info: str = "Spielfilm USA 1940") -> MovieFile:
+    sidecar(path.with_suffix(".txt"), duration, plot, info)
     path.write_bytes(b"\0" * 500)
     return MovieFile(
         path=path,
@@ -212,7 +212,11 @@ def test_year_suffix_is_tried_when_the_bare_name_belongs_to_another_year(tmp_pat
 
     library = tmp_path / "library"
     library.mkdir(exist_ok=True)
-    older = replace(movie(library / "Rebecca.mkv", "02:05:00", PLOT), year=1999)
+    # The bare name belongs to the 1999 film; its sidecar has to say so, or the
+    # naming library would read the 1940 production line into it as well.
+    older = replace(
+        movie(library / "Rebecca.mkv", "02:05:00", PLOT, info="Spielfilm USA 1999"), year=1999
+    )
     newer = replace(
         movie(library / "Rebecca (1940).mkv", "02:05:00", PLOT), canonical_key="rebecca1940"
     )
@@ -232,7 +236,9 @@ def test_a_different_year_is_not_the_same_film(tmp_path: Path) -> None:
 
     library = tmp_path / "library"
     library.mkdir(exist_ok=True)
-    other = replace(movie(library / "Rebecca.mkv", "02:05:00", PLOT), year=1999)
+    other = replace(
+        movie(library / "Rebecca.mkv", "02:05:00", PLOT, info="Spielfilm USA 1999"), year=1999
+    )
     index = index_with(other)
 
     scan = scan_folder(pool, pool / "_archive", index)
