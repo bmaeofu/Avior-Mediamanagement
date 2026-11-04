@@ -2495,6 +2495,13 @@ onBeforeUnmount(() => {
                 </v-menu></div>
               </div>
               <div class="heading-actions">
+                <!-- What is being read right now sits left of the action it
+                     informs: a search, or the areas a refresh is reloading. -->
+                <div v-if="globalLoading || pendingAreas.length" class="search-status">
+                  <v-progress-circular indeterminate size="12" width="2" color="primary" />
+                  <span v-if="globalLoading">{{ t("Searching the library and the recording drive …") }}</span>
+                  <span v-else>{{ t("Updating {areas} …", { areas: pendingLabel }) }}</span>
+                </div>
                 <v-btn
                   color="primary"
                   prepend-icon="mdi-sync"
@@ -2536,13 +2543,6 @@ onBeforeUnmount(() => {
                 <!-- An icon keeps the whole filter bar on one line: the label cost
                      as much room as two fields. -->
                 <v-btn icon="mdi-filter-remove-outline" variant="text" size="small" :title="t('Clear filters')" :aria-label="t('Clear filters')" @click="clearGlobalFilters" />
-              </div>
-              <!-- What is being read right now: the search itself, or the areas
-                   a refresh is reloading. -->
-              <div v-if="globalLoading || pendingAreas.length" class="search-status">
-                <v-progress-circular indeterminate size="12" width="2" color="primary" />
-                <span v-if="globalLoading">{{ t("Searching the library and the recording drive …") }}</span>
-                <span v-else>{{ t("Updating {areas} …", { areas: pendingLabel }) }}</span>
               </div>
 
               <v-alert v-if="globalError" type="error" variant="tonal" density="compact" class="run-error">{{ globalError }}</v-alert>
@@ -4959,7 +4959,7 @@ h3 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -.015em; }
 .message-alert, .config-alert { margin: 0 0 9px; }
 .alert-title { font-weight: 750; margin-bottom: 4px; }
 .global-search { margin-top: 9px; }
-.search-status { display: flex; align-items: center; gap: 7px; margin-top: 6px; font-size: 12px; color: #4b6b5c; }
+.search-status { display: flex; align-items: center; gap: 7px; font-size: 12px; color: #4b6b5c; }
 .global-filters { margin-top: 2px; }
 .data-table th.sortable { cursor: pointer; user-select: none; white-space: nowrap; }
 .data-table th.sortable:hover { color: var(--accent); }
