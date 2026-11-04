@@ -690,6 +690,31 @@ def test_an_excluded_series_stays_out_after_removing_the_exclusion_entry(tmp_pat
     assert allowed.json()["timers_added"] == 1
 
 
+def test_a_root_the_rescan_cannot_read_keeps_its_recordings(tmp_path: Path) -> None:
+    """A share that is briefly gone must not empty the library it belongs to."""
+    config_path = tmp_path / "config.yaml"
+    write_config(config_path)
+    archive = tmp_path / "archive"
+    transcoded = tmp_path / "transcoded"
+    for folder, name in ((archive, "Wilsberg - Tote Hose"), (transcoded, "Tatort - Dunkelfeld")):
+        folder.mkdir(parents=True)
+        (folder / f"{name}.mkv").write_bytes(b"\0" * 16)
+    app = create_app(config_path, tmp_path / "state", client=FakeDvbms(), start_scheduler=False)
+
+    async def run():
+        async with app.router.lifespan_context(app):
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as web:
+                await web.post("/api/library/rescan", json={"roots": [str(archive), str(transcoded)]})
+                # The archive becomes unreadable between two scans.
+                for entry in archive.iterdir():
+                    entry.unlink()
+                archive.rmdir()
+                await web.post("/api/library/rescan", json={"roots": [str(archive), str(transcoded)]})
+                return await web.get("/api/library", params={"q": "Wilsberg"})
+
+    assert asyncio.run(run()).json()["total"] == 1
+
+
 def test_the_library_answer_names_roots_the_scan_did_not_cover(tmp_path: Path) -> None:
     """An empty search must not claim the recording does not exist."""
     config_path = tmp_path / "config.yaml"

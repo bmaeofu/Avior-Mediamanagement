@@ -2270,15 +2270,23 @@ def _event_from_json(value: object) -> EpgEvent | None:
 
 
 def _merge_library(previous: LibraryIndex, fresh: LibraryIndex, roots: Sequence[Path]) -> LibraryIndex:
-    """The fresh scan of `roots`, plus every recording the scan did not cover."""
-    prefixes = tuple(str(root).rstrip("/") + "/" for root in roots)
+    """The fresh scan of `roots`, plus every recording the scan did not cover.
+
+    A root the scan could not read keeps what the index knew about it: a share
+    that is briefly gone must not empty the library it belongs to.
+    """
+    requested = [Path(root) for root in roots]
+    # root_counts is keyed by the platform path; the recordings are compared as
+    # POSIX paths, so both sides are normalised here.
+    readable = [root for root in requested if str(root) in fresh.root_counts]
+    prefixes = tuple(root.as_posix().rstrip("/") + "/" for root in readable)
+    if not prefixes:
+        return previous
     outside = tuple(
         movie
         for movie in previous.movies
         if not movie.path.as_posix().startswith(prefixes)
     )
-    if not outside:
-        return fresh
     return build_index(
         outside + fresh.movies,
         scan_errors=fresh.scan_errors,
