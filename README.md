@@ -687,8 +687,11 @@ descending, or pick the field and the arrow in the toolbar. Title and release ye
 are the fields the *server* can order, so they also decide which rows a page holds;
 genre, recorded, resolution, length, log and errors are read from the file per row
 and therefore order what is loaded. The line under the filters says which of the two
-is in effect. `total` is always the number of matching recordings, never the
-page — the page is what `returned` counts.
+is in effect. `total` is always the number of matching recordings, never the page —
+the page is what `returned` counts.
+
+The row names the recording, not its path: which copy it is stays one click away in
+the DATEIEN dialog, which prints the full path above the text files.
 
 The release year comes from the file name (`(2025)`) or, failing that, the sidecar —
 parsed by `movie_nfo_lib` (`extract_txt_metadata`), which owns the field contract for

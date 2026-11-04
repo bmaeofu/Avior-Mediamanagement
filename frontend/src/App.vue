@@ -3175,7 +3175,7 @@ onBeforeUnmount(() => {
                       <th class="sortable" @click="sortLibraryBy('length')">{{ t("Length") }}</th>
                       <th class="sortable" @click="sortLibraryBy('log')">{{ t("Log") }}</th>
                       <th class="sortable" @click="sortLibraryBy('errors')">{{ t("Errors") }}</th>
-                      <th>{{ t("File") }}</th><th></th>
+                      <th></th>
                     </tr>
                   </thead>
                   <tbody>
@@ -3191,7 +3191,6 @@ onBeforeUnmount(() => {
                       <td :class="{ 'error-count': (row.errors ?? 0) > 0 }">
                         {{ row.errors === null || row.errors === undefined ? "—" : row.errors }}
                       </td>
-                      <td class="series-path">{{ row.path }}</td>
                       <td class="row-actions">
                         <v-btn
                           v-if="playUrl(row)"
