@@ -711,6 +711,47 @@ def test_a_rescan_of_named_roots_keeps_the_rest_of_the_index(tmp_path: Path) -> 
     assert asyncio.run(run()).json()["total"] == 1
 
 
+def test_the_log_of_a_recording_is_read_once_per_library(tmp_path: Path, monkeypatch) -> None:
+    """Every page reload asks for the same rows; the share must not be read twice."""
+    from dvbviewer_timer import app as app_module
+
+    reads: list[str] = []
+    original = app_module.log_facts_for
+
+    def counting(recording, **kwargs):
+        reads.append(str(recording))
+        return original(recording, **kwargs)
+
+    monkeypatch.setattr(app_module, "log_facts_for", counting)
+
+    media = tmp_path / "media"
+    media.mkdir()
+    video = media / "Ein Film.mkv"
+    video.write_bytes(b"\0" * 16)
+    # A real recording log: the resolution sits in the stream's video PID line.
+    fixture = (Path(__file__).parent / "fixtures" / "current_format.log").read_text(encoding="utf-8")
+    video.with_suffix(".log").write_text(fixture, encoding="utf-8")
+
+    config_path = tmp_path / "config.yaml"
+    write_config(config_path)
+    app = create_app(config_path, tmp_path / "state", client=FakeDvbms(), start_scheduler=False)
+    service = app.state.timer_service
+
+    async def run():
+        async with app.router.lifespan_context(app):
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as web:
+                await web.post("/api/library/rescan", json={"roots": [str(media)]})
+                first = await web.get("/api/library", params={"q": "Ein Film"})
+                second = await web.get("/api/library", params={"q": "Ein Film"})
+        return first, second
+
+    first, second = asyncio.run(run())
+
+    assert first.json()["total"] == 1
+    assert second.json()["recordings"][0]["resolution"] == "1280x720"
+    assert len(reads) == 1
+
+
 def test_the_search_filters_by_what_only_the_log_knows_and_pages_the_rest() -> None:
     """Airing date and length are checked before the page is cut."""
     from dvbviewer_timer.app import _apply_library_view_filters

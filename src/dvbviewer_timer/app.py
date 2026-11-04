@@ -596,6 +596,11 @@ class TimerApplication:
         self.directory_cache: dict[str, dict[str, object]] = self._load_directories()
         # Pool files are offered in the search but never in `last_library`.
         self.pending_cache = PendingCache()
+        # Facts of a recording's log, per path. Reading them costs a stat plus a
+        # read over the share for every row, and the page reloads on each filter
+        # change - so the answer is remembered until the next scan replaces the
+        # index. A log rewritten in between is read again one cycle later.
+        self._log_facts: dict[str, object | None] = {}
         self._library_scan_lock = asyncio.Lock()
         self.last_library: LibraryIndex | None = self._load_library()
         self.last_scan_errors: tuple[str, ...] = ()
@@ -889,6 +894,7 @@ class TimerApplication:
                 Path(root).as_posix(): size for root, size in library.root_bytes.items()
             }
             if scan_library:
+                self._log_facts.clear()
                 self.last_library = library
                 self.last_library_count = len(library.movies)
                 self.last_library_scanned_at = library.scanned_at
@@ -1700,6 +1706,7 @@ class TimerApplication:
             # the whole index with what it found there.
             if self.last_library is not None:
                 index = _merge_library(self.last_library, index, [Path(root) for root in wanted])
+            self._log_facts.clear()
             self.last_library = index
             self.last_library_scanned_at = index.scanned_at
             self.last_library_count = len(index.movies)
@@ -1785,6 +1792,20 @@ class TimerApplication:
             return False
         return any(str(movie.path) == path for movie in library.movies)
 
+    def log_facts(self, recording: Path):
+        """The log facts of one recording, read once per library generation."""
+        key = str(recording)
+        if key in self._log_facts:
+            return self._log_facts[key]
+        quality = self.config.media.log_quality
+        facts = log_facts_for(
+            recording,
+            resolution_pattern=quality.resolution_pattern,
+            audio_window_seconds=quality.audio_start_window_seconds,
+        )
+        self._log_facts[key] = facts
+        return facts
+
     def with_quality(self, result: dict[str, object]) -> dict[str, object]:
         """Fill resolution, length and log state of the rows a client asked for.
 
@@ -1819,11 +1840,7 @@ class TimerApplication:
                 )
                 if not needs:
                     continue
-                facts = log_facts_for(
-                    Path(path_value),
-                    resolution_pattern=quality.resolution_pattern,
-                    audio_window_seconds=quality.audio_start_window_seconds,
-                )
+                facts = self.log_facts(Path(path_value))
                 if facts is None:
                     # No log beside this recording: say so instead of "unknown",
                     # which reads like "not read yet". The sidecar is a separate
