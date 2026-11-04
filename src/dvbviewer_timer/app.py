@@ -565,6 +565,7 @@ class TimerApplication:
         # busy enough that its own timer list requests timed out.
         self._timer_cache: tuple[float, list[TimerRecord]] | None = None
         self._timer_cache_seconds = 10.0
+        self._timers_dirty = False
         self.epg_store = EpgStore(self.state_dir / "epg.sqlite")
         self.epg_refreshed_at: datetime | None = self.epg_store.last_refresh()
         self.epg_event_count: int = self.epg_store.count()
@@ -591,6 +592,10 @@ class TimerApplication:
         # about the library would be "nothing there". The index is written after
         # each scan and rebuilt here, so a restart keeps answering.
         self.library_path = self.state_dir / "library-index.json"
+        # What DVBMS told us last time. A restart answers from these files; the
+        # next cycle is what asks DVBMS again.
+        self.timers_path = self.state_dir / "timers.json"
+        self.channels_path = self.state_dir / "channels.json"
         self.directories_path = self.state_dir / "library-dirs.json"
         # Which names each directory held last time, keyed by its mtime. An
         # unchanged directory is not listed again, which is what the scan spends
@@ -809,6 +814,12 @@ class TimerApplication:
             self._phase("channels", "reading channel list")
             started = time.perf_counter()
             live_channels = await self.client.get_channels("HD")
+            try:
+                self._write_json(
+                    self.channels_path, [_record_payload(channel) for channel in live_channels]
+                )
+            except OSError:
+                pass
             channel_by_id = {channel.channel_id: channel for channel in live_channels}
             # A channel can be re-scanned and receive a new ID, which used to
             # stop every cycle. The remaining channels are still usable, so a
@@ -977,6 +988,10 @@ class TimerApplication:
             self._phase("timers", "reading timer list")
             started = time.perf_counter()
             timers = await self.client.get_timers()
+            try:
+                self._write_json(self.timers_path, [_record_payload(timer) for timer in timers])
+            except OSError:
+                pass
             timings["timers"] = time.perf_counter() - started
             # Repair first: a timer claimed by several rows cannot be planned
             # reliably, and the duplicates would survive every later cycle.
@@ -1451,6 +1466,19 @@ class TimerApplication:
             return None
         return library_from_payload(raw)
 
+    def _load_records(self, path: Path, kind):
+        """Rows written by `_record_payload`, rebuilt as the given dataclass."""
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+        if not isinstance(raw, list):
+            return None
+        try:
+            return [kind(**row) for row in raw if isinstance(row, dict)]
+        except TypeError:
+            return None
+
     def _load_directories(self) -> dict[str, dict[str, object]]:
         try:
             raw = json.loads(self.directories_path.read_text(encoding="utf-8"))
@@ -1488,20 +1516,41 @@ class TimerApplication:
         temporary.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
         temporary.replace(self.decisions_path)
 
-    async def cached_timers(self) -> Sequence[TimerRecord]:
-        """Read the DVBMS timer list, reusing it for a few seconds."""
+    async def cached_timers(self, refresh: bool = False) -> Sequence[TimerRecord]:
+        """The DVBMS timer list, from memory, from the last cycle, or from DVBMS.
+
+        A restart must not read the list again: the cycle writes every change, so
+        the stored copy is what the service last knew. A caller that changed a
+        timer itself asks for a fresh read through `forget_timers`.
+        """
         now = time.monotonic()
-        if self._timer_cache is not None:
+        if not refresh and self._timer_cache is not None:
             cached_at, timers = self._timer_cache
             if now - cached_at < self._timer_cache_seconds:
                 return timers
+
+        if not refresh and not self._timers_dirty:
+            stored = self._load_records(self.timers_path, TimerRecord)
+            if stored is not None:
+                self._timer_cache = (now, stored)
+                return stored
         timers = list(await self.client.get_timers())
         self._timer_cache = (now, timers)
+        self._timers_dirty = False
+        try:
+            self._write_json(self.timers_path, [_record_payload(timer) for timer in timers])
+        except OSError:
+            pass
         return timers
 
     def forget_timers(self) -> None:
-        """Drop the cached list after anything changed it."""
+        """Drop the cached list after anything changed it.
+
+        The stored copy is stale then too: the next read asks DVBMS instead of
+        answering with what the file still says.
+        """
         self._timer_cache = None
+        self._timers_dirty = True
 
     def event_for_timer(
         self, timer: TimerRecord, lookup: "TimerLookup"
@@ -2393,6 +2442,17 @@ def _apply_library_view_filters(
     return result
 
 
+def _record_payload(record: object) -> dict[str, object]:
+    """A dataclass as JSON: datetimes as ISO strings, tuples as lists."""
+    import dataclasses
+
+    row: dict[str, object] = {}
+    for field in dataclasses.fields(record):
+        value = getattr(record, field.name)
+        row[field.name] = value.isoformat() if isinstance(value, datetime) else value
+    return row
+
+
 def _decision_link(event: EpgEvent) -> str:
     """A link that opens the decision row this entry is about."""
     from urllib.parse import urlencode
@@ -2476,10 +2536,14 @@ def create_app(
 
     @app.get("/api/channels")
     async def get_channels():
-        try:
-            channels = await service.client.get_channels("HD")
-        except DvbmsError as exc:
-            raise HTTPException(status_code=502, detail=str(exc)) from exc
+        # The channel list changes when DVBMS rescans, not between page loads: the
+        # stored copy answers until the next cycle replaces it.
+        channels = service._load_records(service.channels_path, Channel)
+        if channels is None:
+            try:
+                channels = await service.client.get_channels("HD")
+            except DvbmsError as exc:
+                raise HTTPException(status_code=502, detail=str(exc)) from exc
         allowed = {channel.channel_id for channel in service.config.channels}
         return [{"channel": channel, "allowed": channel.channel_id in allowed} for channel in channels]
 

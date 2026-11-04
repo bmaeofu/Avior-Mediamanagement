@@ -771,6 +771,47 @@ def test_the_log_filters_by_class_and_time(tmp_path: Path) -> None:
     assert log.entries(since="2099-01-01")["total"] == 0
 
 
+def test_a_restart_does_not_read_the_timer_list_again(tmp_path: Path) -> None:
+    """The cycle writes the list; a new process answers from what it wrote."""
+    config_path = tmp_path / "config.yaml"
+    write_config(config_path)
+
+    class CountingDvbms(FakeDvbms):
+        reads = 0
+
+        async def get_timers(self):
+            CountingDvbms.reads += 1
+            return await super().get_timers()
+
+    async def cycle() -> None:
+        dvbms = CountingDvbms()
+        app = create_app(
+            config_path, tmp_path / "state", client=dvbms,
+            library_scanner=empty_library, start_scheduler=False,
+        )
+        async with app.router.lifespan_context(app):
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as web:
+                await web.post("/api/reconcile")
+
+    asyncio.run(cycle())
+    reads_after_cycle = CountingDvbms.reads
+
+    async def after_restart():
+        app = create_app(
+            config_path, tmp_path / "state", client=CountingDvbms(),
+            library_scanner=empty_library, start_scheduler=False,
+        )
+        async with app.router.lifespan_context(app):
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as web:
+                return await web.get("/api/timers")
+
+    response = asyncio.run(after_restart())
+
+    assert response.status_code == 200
+    # The restart served its own state; the counting client stayed unused.
+    assert CountingDvbms.reads == reads_after_cycle
+
+
 def test_a_restart_answers_from_the_saved_index(tmp_path: Path) -> None:
     """The library is on disk: a new process must not look like an empty scan."""
     config_path = tmp_path / "config.yaml"
