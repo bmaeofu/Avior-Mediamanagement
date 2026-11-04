@@ -774,6 +774,9 @@ def test_a_title_on_both_lists_is_written_as_a_warning_with_a_link(tmp_path: Pat
     assert entry["area"] == "lists"
     assert "Include" in entry["message"] and "Exclude" in entry["message"]
     assert entry["link"].startswith("/?goto=decision&channel=")
+    # The entry carries the click that removes the include entry again.
+    assert "fix=remove-include" in entry["link"]
+    assert "include_key=" in entry["link"]
     assert "title=Alles+gelogen" in entry["link"]
     assert (tmp_path / "state" / "application.log").is_file()
 

@@ -168,6 +168,23 @@ function logLevelColor(level: string): string {
   return "info";
 }
 
+// A log entry can carry the fix for its own problem: the include entry of a title
+// the exclude list already covers is the one to drop.
+async function fixLogEntry(entry: LogEntry): Promise<void> {
+  const query = new URLSearchParams((entry.link ?? "").split("?")[1] ?? "");
+  if (query.get("fix") !== "remove-include") return;
+  const key = query.get("include_key");
+  if (!key) return;
+  try {
+    await removeInclude(key);
+    confirmAction(t("The include entry is removed; the exclusion stays."));
+    await refreshAll();
+    await loadLog();
+  } catch (error) {
+    confirmAction(errorMessage(error), true);
+  }
+}
+
 // A log entry names the place it is about; the click opens that row.
 function openLogTarget(link: string | null): void {
   if (!link) return;
@@ -4919,6 +4936,14 @@ onBeforeUnmount(() => {
                       </td>
                       <td>{{ entry.occurrences }}</td>
                       <td>
+                        <v-btn
+                          v-if="entry.link && entry.link.includes('fix=remove-include')"
+                          size="x-small"
+                          variant="tonal"
+                          color="primary"
+                          prepend-icon="mdi-wrench-outline"
+                          @click="fixLogEntry(entry)"
+                        >{{ t("Remove the include entry") }}</v-btn>
                         <v-btn
                           v-if="entry.link"
                           size="x-small"

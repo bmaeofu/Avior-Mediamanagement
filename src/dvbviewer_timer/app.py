@@ -2620,6 +2620,10 @@ def create_app(
                 else None
             )
             if encoded.get("included") and encoded["excluded"]:
+                # The exclusion wins, so the include entry is the harmless one and
+                # the entry carries the one click that removes it.
+                from urllib.parse import quote
+
                 service.log.record(
                     "warning",
                     "lists",
@@ -2627,9 +2631,12 @@ def create_app(
                     key=f"{event.channel_id}|{series_key(event.title, patterns)}",
                     detail=(
                         "Der Ausschluss gewinnt, die Sendung wird also nicht aufgenommen. "
-                        "Entscheide dich und entferne den anderen Eintrag."
+                        "Der Include-Eintrag bewirkt nichts mehr."
                     ),
-                    link=_decision_link(event),
+                    link=(
+                        f"{_decision_link(event)}&fix=remove-include"
+                        f"&include_key={quote(str(encoded.get('include_key') or ''))}"
+                    ),
                 )
             result.append(encoded)
         service._decisions_cache = (service._decisions_revision, result)
