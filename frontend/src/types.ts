@@ -61,6 +61,9 @@ export interface DecisionResult {
   included: boolean;
   /** The title sits on the exclude list: no action is offered for it. */
   excluded?: boolean;
+  /** Keys of the list entries, so the row can remove them again. */
+  include_key?: string | null;
+  exclude_key?: string | null;
 }
 
 export interface TimerRecord {

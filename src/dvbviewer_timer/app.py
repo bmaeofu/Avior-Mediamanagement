@@ -2509,8 +2509,23 @@ def create_app(
                 "episode-marker" if marker else "recurring" if repeated else None
             )
             folded_title = event.title.casefold().strip()
-            encoded["excluded"] = series_key(event.title, patterns) in excluded_names or any(
-                _extends_label(folded_title, label) for label in excluded_names.values()
+            own_key = series_key(event.title, patterns)
+            matched_key = next(
+                (
+                    key
+                    for key, label in excluded_names.items()
+                    if key == own_key or _extends_label(folded_title, label)
+                ),
+                None,
+            )
+            encoded["excluded"] = matched_key is not None
+            # The row offers to take the entry off the list it sits on; the key is
+            # what that request names.
+            encoded["exclude_key"] = matched_key
+            encoded["include_key"] = (
+                include_key(event.title, canonical_movie_key(event), patterns)[0]
+                if encoded.get("included")
+                else None
             )
             if encoded.get("included") and encoded["excluded"]:
                 service.log.record(

@@ -228,6 +228,36 @@ const poolSelection = ref<Record<string, string[]>>({});
 const poolView = ref<"all" | "duplicates" | "unique">("duplicates");
 // The row a log entry points at; set when the entry is opened.
 const decisionFocus = ref<string | null>(null);
+// A list entry the operator wants to remove; the dialog asks first.
+const listRemoval = ref<{ kind: "include" | "exclude"; key: string; label: string } | null>(null);
+const removingFromList = ref(false);
+
+function askRemoveFromList(kind: "include" | "exclude", key: string | null | undefined, label: string): void {
+  if (!key) return;
+  listRemoval.value = { kind, key, label };
+}
+
+async function removeListEntry(): Promise<void> {
+  const removal = listRemoval.value;
+  if (!removal) return;
+  removingFromList.value = true;
+  try {
+    if (removal.kind === "include") await removeInclude(removal.key);
+    else await removeExclusion(removal.key);
+    listRemoval.value = null;
+    confirmAction(
+      removal.kind === "include"
+        ? t("Removed from the include list: {label}", { label: removal.label })
+        : t("Removed from the exclude list: {label}", { label: removal.label }),
+    );
+    await refreshAll();
+    void loadLog();
+  } catch (error) {
+    confirmAction(errorMessage(error), true);
+  } finally {
+    removingFromList.value = false;
+  }
+}
 const poolMoveTask = ref<PoolTask | null>(null);
 // Which destination the confirmation dialog is asking about.
 const poolMoveMode = ref<"archive" | "move">("archive");
@@ -4069,6 +4099,7 @@ onBeforeUnmount(() => {
               </template>
             </v-card>
 
+
             <v-dialog :model-value="poolMoveTask !== null" max-width="620" persistent @update:model-value="(value) => { if (!value) poolMoveTask = null; }">
               <v-card class="confirm-card">
                 <v-card-title>{{ poolMoveMode === 'move'
@@ -4178,8 +4209,10 @@ onBeforeUnmount(() => {
                                 v-if="item.included && !item.excluded"
                                 size="x-small"
                                 variant="text"
+                                class="list-state"
                                 prepend-icon="mdi-check"
-                                disabled
+                                :title="t('Remove from the include list')"
+                                @click="askRemoveFromList('include', item.include_key, item.event.title)"
                               >{{ t("Included") }}</v-btn>
                               <v-btn
                                 v-else-if="!item.excluded"
@@ -4196,11 +4229,10 @@ onBeforeUnmount(() => {
                                 v-if="item.excluded"
                                 size="x-small"
                                 variant="text"
+                                class="list-state"
                                 prepend-icon="mdi-check"
-                                disabled
-                                :title="item.included
-                                  ? t('Also on the include list - the exclusion decides.')
-                                  : t('This title is on the exclude list.')"
+                                :title="t('Remove from the exclude list')"
+                                @click="askRemoveFromList('exclude', item.exclude_key, item.event.title)"
                               >{{ t("Included") }}</v-btn>
                               <v-btn
                                 v-else
@@ -4879,6 +4911,24 @@ onBeforeUnmount(() => {
             </v-card>
           </v-window-item>
         </v-window>
+
+        <v-dialog :model-value="listRemoval !== null" max-width="640" @update:model-value="(value) => { if (!value) listRemoval = null; }">
+              <v-card class="confirm-card">
+                <v-card-title>{{ listRemoval?.kind === "include"
+                  ? t("Remove {label} from the include list?", { label: listRemoval?.label ?? "" })
+                  : t("Remove {label} from the exclude list?", { label: listRemoval?.label ?? "" }) }}</v-card-title>
+                <v-card-text>
+                  <p>{{ listRemoval?.kind === "include"
+                    ? t("The broadcast is no longer recorded on its own; the next cycle applies it.")
+                    : t("The name is recorded by the rules again, as far as they allow it.") }}</p>
+                </v-card-text>
+                <v-card-actions>
+                  <v-btn variant="text" @click="listRemoval = null">{{ t("Cancel") }}</v-btn>
+                  <v-spacer />
+                  <v-btn color="primary" :loading="removingFromList" @click="removeListEntry">{{ t("Remove") }}</v-btn>
+                </v-card-actions>
+              </v-card>
+            </v-dialog>
         <v-dialog :model-value="timerDescription !== null" max-width="760" @update:model-value="timerDescription = null">
           <v-card v-if="timerDescription">
             <v-card-title class="sidecar-title">
@@ -5394,6 +5444,10 @@ h3 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -.015em; }
 .row-actions { white-space: nowrap; }
 .select-cell { white-space: nowrap; }
 .select-row { display: flex; align-items: center; gap: 2px; }
+/* The state reads as a state, but it is the control that takes the entry off
+   the list again. */
+.list-state { color: var(--muted) !important; text-transform: none; }
+.list-state:hover { color: var(--brand) !important; }
 .error-count { color: #b3261e; font-weight: 600; }
 .row-actions .v-btn { margin-left: 2px; }
 .sidecar-title { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
@@ -5449,6 +5503,8 @@ h3 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -.015em; }
 .error-text { color: #b42318; }
 .page-footer { display: flex; justify-content: space-between; gap: 12px; padding: 8px 4px 0; color: #77847d; font-size: 11px; }
 .confirm-card { padding: 9px; }
+/* A title names the entry and the list; truncating it hides both. */
+.confirm-card .v-card-title { white-space: normal; line-height: 1.3; }
 @media (max-width: 1000px) {
   .metric-grid { grid-template-columns: repeat(2, minmax(0,1fr)); }
   .config-layout { grid-template-columns: 1fr; }
