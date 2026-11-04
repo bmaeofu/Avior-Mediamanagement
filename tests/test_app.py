@@ -756,7 +756,14 @@ def test_a_title_on_both_lists_is_written_as_a_warning_with_a_link(tmp_path: Pat
         start_scheduler=False,
     )
     service = app.state.timer_service
-    service.registry.add_movie_include("allesgelogen", "Alles gelogen")
+    # The key carries the kind and the release year; derive it like the service.
+    from dvbviewer_timer.rules import canonical_movie_key, include_key as make_include_key
+
+    patterns = service.config.series.episode_patterns
+    key, label = make_include_key(
+        "Alles gelogen", canonical_movie_key(dvbms.event), patterns
+    )
+    service.registry.add_movie_include(key, label)
     service.registry.add_series_exclusion("allesgelogen", "Alles gelogen")
 
     async def run():
@@ -1083,6 +1090,35 @@ def test_a_decision_carries_whether_its_title_is_on_the_exclude_list(tmp_path: P
     decisions = asyncio.run(run()).json()
 
     assert decisions[0]["excluded"] is True
+
+
+def test_an_excluded_title_is_not_reported_as_included(tmp_path: Path) -> None:
+    """`origin == operator` is true for an exclusion too; the list decides."""
+    config_path = tmp_path / "config.yaml"
+    write_config(config_path)
+    dvbms = FakeDvbms()
+    dvbms.event = replace(dvbms.event, title="Wissen vor acht - Erde")
+    app = create_app(
+        config_path, tmp_path / "state", client=dvbms,
+        library_scanner=empty_library, start_scheduler=False,
+    )
+    service = app.state.timer_service
+    service.registry.add_series_exclusion("wissenvoracht", "Wissen vor acht")
+
+    async def run():
+        async with app.router.lifespan_context(app):
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as web:
+                await web.post("/api/reconcile")
+                decisions = await web.get("/api/decisions")
+                return decisions, await web.get("/api/log")
+
+    decisions, log = asyncio.run(run())
+
+    row = decisions.json()[0]
+    assert row["excluded"] is True
+    assert row["included"] is False
+    # Nothing claims a second list, so no warning is recorded either.
+    assert log.json()["total"] == 0
 
 
 def test_an_episode_counts_as_excluded_when_its_series_is(tmp_path: Path) -> None:

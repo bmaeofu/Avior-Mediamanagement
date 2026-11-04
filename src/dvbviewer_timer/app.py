@@ -2599,6 +2599,9 @@ def create_app(
         # "Wissen vor acht".
         excluded_names = {name: name for name in service.config.series.exclude}
         excluded_names.update(dict(service.registry.load_series_exclusions()))
+        # "origin == operator" is true for an operator exclusion as well, so it
+        # cannot tell whether a row sits on the include list. The keys can.
+        include_keys = {key for key, _label in service.registry.load_movie_includes()}
         events = [
             entry["event"]
             for entry in service.last_decisions
@@ -2632,11 +2635,11 @@ def create_app(
             # The row offers to take the entry off the list it sits on; the key is
             # what that request names.
             encoded["exclude_key"] = matched_key
-            encoded["include_key"] = (
-                include_key(event.title, canonical_movie_key(event), patterns)[0]
-                if encoded.get("included")
-                else None
-            )
+            own_include_key = include_key(
+                event.title, canonical_movie_key(event), patterns
+            )[0]
+            encoded["include_key"] = own_include_key if own_include_key in include_keys else None
+            encoded["included"] = encoded["include_key"] is not None
             if encoded.get("included") and encoded["excluded"]:
                 # The exclusion wins, so the include entry is the harmless one and
                 # the entry carries the one click that removes it.
