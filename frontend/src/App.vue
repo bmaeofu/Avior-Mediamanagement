@@ -948,11 +948,36 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+// Areas whose data is being fetched right now. The overview names them while it
+// refreshes, so a slow share does not look like a frozen page.
+const pendingAreas = ref<string[]>([]);
+const AREA_LABELS: Record<string, string> = {
+  status: "Status",
+  channels: "Channels",
+  config: "Configuration",
+  decisions: "Decisions",
+  timers: "Timers",
+  history: "Run history",
+  runs: "Runs",
+  exclusions: "Exclude list",
+  includes: "Include list",
+};
+
+const pendingLabel = computed(() =>
+  pendingAreas.value
+    .map((key) => t(AREA_LABELS[key] ?? key))
+    .slice(0, 3)
+    .join(", "),
+);
+
 async function loadResource<T>(
   key: string,
   loader: () => Promise<T>,
   consume: (result: T) => void,
 ): Promise<void> {
+  if (!pendingAreas.value.includes(key)) {
+    pendingAreas.value = [...pendingAreas.value, key];
+  }
   try {
     const value = await loader();
     consume(value);
@@ -963,6 +988,8 @@ async function loadResource<T>(
   } catch (error) {
     apiErrors.value = { ...apiErrors.value, [key]: errorMessage(error) };
     if (key === "channels") channelApiAvailable.value = false;
+  } finally {
+    pendingAreas.value = pendingAreas.value.filter((entry) => entry !== key);
   }
 }
 
@@ -2485,17 +2512,20 @@ onBeforeUnmount(() => {
                   <h3>{{ t("Library, recording drive and timers") }} <span class="eyebrow">{{ t("Search everywhere") }}</span></h3>
                 </div>
               </div>
-              <v-text-field
-                :model-value="globalQuery"
-                :label="t('Title, series or file name')"
-                density="compact"
-                hide-details
-                clearable
-                prepend-inner-icon="mdi-magnify"
-                :loading="globalLoading"
-                @update:model-value="onGlobalQuery"
-              />
               <div class="filter-grid global-filters">
+                <!-- The search field shares the line with its filters: a field
+                     across the whole card pushed the rows it filters below it. -->
+                <v-text-field
+                  :model-value="globalQuery"
+                  :label="t('Title, series or file name')"
+                  class="filter-wide"
+                  density="compact"
+                  hide-details
+                  clearable
+                  prepend-inner-icon="mdi-magnify"
+                  :loading="globalLoading"
+                  @update:model-value="onGlobalQuery"
+                />
                 <v-text-field v-model="globalFrom" type="date" autocomplete="off" :label="t('From')" class="filter-date" density="compact" hide-details />
                 <v-text-field v-model="globalTo" type="date" autocomplete="off" :label="t('To')" class="filter-date" density="compact" hide-details />
                 <v-combobox v-model="globalGenre" :items="globalGenres" :label="t('Genre')" density="compact" hide-details clearable />
@@ -2506,6 +2536,13 @@ onBeforeUnmount(() => {
                 <!-- An icon keeps the whole filter bar on one line: the label cost
                      as much room as two fields. -->
                 <v-btn icon="mdi-filter-remove-outline" variant="text" size="small" :title="t('Clear filters')" :aria-label="t('Clear filters')" @click="clearGlobalFilters" />
+              </div>
+              <!-- What is being read right now: the search itself, or the areas
+                   a refresh is reloading. -->
+              <div v-if="globalLoading || pendingAreas.length" class="search-status">
+                <v-progress-circular indeterminate size="12" width="2" color="primary" />
+                <span v-if="globalLoading">{{ t("Searching the library and the recording drive …") }}</span>
+                <span v-else>{{ t("Updating {areas} …", { areas: pendingLabel }) }}</span>
               </div>
 
               <v-alert v-if="globalError" type="error" variant="tonal" density="compact" class="run-error">{{ globalError }}</v-alert>
@@ -4922,7 +4959,8 @@ h3 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -.015em; }
 .message-alert, .config-alert { margin: 0 0 9px; }
 .alert-title { font-weight: 750; margin-bottom: 4px; }
 .global-search { margin-top: 9px; }
-.global-filters { margin-top: 6px; }
+.search-status { display: flex; align-items: center; gap: 7px; margin-top: 6px; font-size: 12px; color: #4b6b5c; }
+.global-filters { margin-top: 2px; }
 .data-table th.sortable { cursor: pointer; user-select: none; white-space: nowrap; }
 .data-table th.sortable:hover { color: var(--accent); }
 .global-group { margin-top: 9px; }
