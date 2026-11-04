@@ -3526,27 +3526,28 @@ onBeforeUnmount(() => {
 
             <v-card v-for="task in poolReports" :key="poolKey(task)" class="content-card">
               <div class="card-heading">
-                <h3>
-                  {{ task.source }}
-                  <span class="eyebrow">
-                    {{ task.kind === "short" ? t("Recordings too short in the pool") : t("Duplicate recordings in the pool") }}
-                  </span>
-                </h3>
-                <!-- The two folders stay on the heading line: they are labels for
-                     the task, not a second block above the table. The rule the
-                     task follows is long, so it lives behind the info button
-                     instead of taking a paragraph above every result list. -->
+                <!-- The rule the task follows is long, so it lives behind the
+                     info button next to the heading instead of a paragraph
+                     above every result list. -->
+                <div class="heading-line">
+                  <h3>
+                    {{ task.source }}
+                    <span class="eyebrow">
+                      {{ task.kind === "short" ? t("Recordings too short in the pool") : t("Duplicate recordings in the pool") }}
+                    </span>
+                  </h3>
+                    <v-menu location="bottom start" offset="6">
+                      <template #activator="{ props }">
+                        <v-btn v-bind="props" class="info-button" icon="mdi-information-outline" variant="text" size="small" :title="t('About this task')" :aria-label="t('About this task')" />
+                      </template>
+                      <v-card class="info-card"><div class="info-text">{{ task.kind === "short"
+                        ? t("A recording counts as too short when it ran shorter than the duration in its .txt by more than the tolerance for that length. Short slots tolerate less than long ones; a borderline recording stays in the pool.")
+                        : t("A recording counts as duplicate when the library already holds the name Avior-Go would write for it: title and subtitle through its exclusion lists, prefixes and banners dropped, the release year as the only further distinction. Nothing else is compared.") }}</div></v-card>
+                    </v-menu>
+                </div>
                 <div class="pool-paths">
-                  <v-menu location="bottom end" offset="6">
-                    <template #activator="{ props }">
-                      <v-btn v-bind="props" class="info-button" icon="mdi-information-outline" variant="text" size="small" :title="t('About this task')" :aria-label="t('About this task')" />
-                    </template>
-                    <v-card class="info-card"><div class="info-text">{{ task.kind === "short"
-                      ? t("A recording counts as too short when it ran shorter than the duration in its .txt by more than the tolerance for that length. Short slots tolerate less than long ones; a borderline recording stays in the pool.")
-                      : t("A recording counts as duplicate when the library already holds the name Avior-Go would write for it: title and subtitle through its exclusion lists, prefixes and banners dropped, the release year as the only further distinction. Nothing else is compared.") }}</div></v-card>
-                  </v-menu>
-                  <v-chip size="small" variant="tonal">{{ t("Pool: {path}", { path: task.source || t("not configured") }) }}</v-chip>
-                  <v-chip size="small" variant="tonal">{{ t("Recycle bin: {path}", { path: task.archive || t("not configured") }) }}</v-chip>
+                    <v-chip size="small" variant="tonal">{{ t("Pool: {path}", { path: task.source || t("not configured") }) }}</v-chip>
+                    <v-chip size="small" variant="tonal">{{ t("Recycle bin: {path}", { path: task.archive || t("not configured") }) }}</v-chip>
                 </div>
               </div>
 
