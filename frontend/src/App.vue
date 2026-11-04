@@ -22,6 +22,7 @@ import {
   getHistory,
   getLog,
   clearLog,
+  recordClientLog,
   getSeriesEpisodes,
   getRuns,
   getIncludes,
@@ -1108,6 +1109,31 @@ const bootAreas = computed(() => {
       ...resourceState.value[key],
     }));
 });
+
+// Every start leaves exactly one line in the application log, classified by its
+// outcome: ERROR when an area failed, WARNING when it merely took long, INFO when
+// it was unremarkable. The detail keeps the per-area timings, which is what makes
+// a later "it was slow on Monday" searchable.
+async function reportBoot(): Promise<void> {
+  const entries = bootAreas.value;
+  if (!entries.length) return;
+  const failed = entries.filter((area) => area.state === "error");
+  const slowest = entries.reduce((worst, area) => Math.max(worst, area.ms ?? 0), 0);
+  const level: "error" | "warning" | "info" = failed.length
+    ? "error"
+    : slowest > 2000
+      ? "warning"
+      : "info";
+  const message = failed.length
+    ? t("Start with errors")
+    : slowest > 2000
+      ? t("Start took {seconds} s", { seconds: (slowest / 1000).toFixed(1) })
+      : t("Start finished");
+  const detail = entries
+    .map((area) => `${area.label} ${area.ms ?? 0} ms${area.error ? ` — ${area.error}` : ""}`)
+    .join(" · ");
+  await recordClientLog(level, "start", message, detail, "startup");
+}
 
 const pendingLabel = computed(() =>
   pendingAreas.value
@@ -2626,7 +2652,10 @@ onMounted(() => {
     openLogTarget(`/?${window.location.search.replace(/^\?/, "")}`);
   }
   void loadLibrary();
-  void refreshAll().finally(() => { initialLoading.value = false; });
+  void refreshAll().finally(() => {
+    initialLoading.value = false;
+    void reportBoot();
+  });
   void restoreLastChat();
   // The full refresh pulls the timer list and every decision. Thirty seconds
   // kept DVBMS busy enough to time out on its own timer list, so the heavy
@@ -2715,12 +2744,15 @@ onBeforeUnmount(() => {
 
         <v-overlay :model-value="initialLoading" class="boot-overlay" persistent>
           <div class="boot-card">
-            <v-progress-circular indeterminate color="primary" size="28" width="3" />
-            <div class="boot-text">
+            <div class="boot-head">
+              <v-progress-circular indeterminate color="primary" size="28" width="3" />
+              <div class="boot-text">
               <strong>{{ t("Loading the service state") }}</strong>
-              <span class="muted small-note">{{ t("Each line is one area; a failure stays readable here and in the log.") }}</span>
+                <span class="muted small-note">{{ t("Each line is one area; a failure stays readable here and in the log.") }}</span>
+              </div>
+            </div>
               <ul class="boot-list">
-                <li v-for="area in bootAreas" :key="area.key" :class="`boot-${area.state}`">
+                <li v-for="area in bootAreas" :key="area.key" :class="`boot-line-${area.state}`">
                   <v-icon
                     :icon="area.state === 'done' ? 'mdi-check-circle-outline' : area.state === 'error' ? 'mdi-alert-circle-outline' : 'mdi-progress-clock'"
                     size="14"
@@ -2730,7 +2762,6 @@ onBeforeUnmount(() => {
                   <span v-if="area.error" class="boot-error">{{ area.error }}</span>
                 </li>
               </ul>
-            </div>
           </div>
         </v-overlay>
 
@@ -5446,8 +5477,9 @@ h3 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -.015em; }
 .boot-overlay .v-overlay__content {
   display: flex; align-items: center; justify-content: center; width: 100%; height: 100%;
 }
-.boot-card { display: flex; align-items: center; gap: 14px; padding: 18px 22px; border-radius: 14px;
+.boot-card { display: grid; gap: 10px; padding: 18px 22px; border-radius: 14px; min-width: 360px;
   background: var(--surface); box-shadow: 0 12px 40px #1e2d2822; border: 1px solid var(--border); }
+.boot-head { display: flex; align-items: center; gap: 14px; }
 .boot-text { display: grid; gap: 3px; }
 .boot-text strong { font-size: 15px; }
 .boot-list { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 2px; font-size: 12px; }
@@ -5455,8 +5487,8 @@ h3 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -.015em; }
 .boot-list .boot-area { min-width: 110px; color: var(--ink); }
 .boot-meta { font-variant-numeric: tabular-nums; }
 .boot-error { color: #b3261e; }
-.boot-done .v-icon { color: #218253; }
-.boot-error-line .v-icon { color: #b3261e; }
+.boot-line-done .v-icon { color: #218253; }
+.boot-line-error .v-icon { color: #b3261e; }
 .global-filters { margin-top: 2px; }
 .data-table th.sortable { cursor: pointer; user-select: none; white-space: nowrap; }
 .data-table th.sortable:hover { color: var(--accent); }

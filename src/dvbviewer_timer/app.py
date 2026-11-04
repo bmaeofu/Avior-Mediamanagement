@@ -3475,6 +3475,27 @@ def create_app(
             level=level, area=area, since=since, until=until, limit=limit, offset=offset
         )
 
+    class ClientLogEntry(BaseModel):
+        level: str = "info"
+        area: str = "client"
+        message: str
+        detail: str | None = None
+        # A stable key keeps a repeated report one row with a counter.
+        key: str | None = None
+
+    @app.post("/api/log")
+    async def post_log(entry: ClientLogEntry):
+        """A note from the interface - a failed load, a slow start."""
+        level = entry.level if entry.level in ("error", "warning", "info") else "info"
+        service.log.record(
+            level,
+            f"client:{entry.area}",
+            entry.message,
+            key=entry.key or entry.message,
+            detail=entry.detail,
+        )
+        return {"recorded": True}
+
     @app.delete("/api/log")
     async def delete_log():
         return {"cleared": service.log.clear()}

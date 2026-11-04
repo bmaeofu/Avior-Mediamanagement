@@ -103,6 +103,20 @@ export function getLog(query: LogQuery = {}): Promise<LogResponse> {
   return request(`/api/log?${params.toString()}`);
 }
 
+export function recordClientLog(
+  level: "error" | "warning" | "info",
+  area: string,
+  message: string,
+  detail?: string | null,
+  key?: string,
+): Promise<{ recorded: boolean }> {
+  return request("/api/log", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ level, area, message, detail: detail ?? null, key: key ?? null }),
+  });
+}
+
 export function clearLog(): Promise<{ cleared: number }> {
   return request("/api/log", { method: "DELETE" });
 }
