@@ -798,6 +798,34 @@ def test_the_log_filters_by_class_and_time(tmp_path: Path) -> None:
     assert log.entries(since="2099-01-01")["total"] == 0
 
 
+def test_a_broken_dvbms_read_names_its_cause_and_reaches_the_log(tmp_path: Path) -> None:
+    """A 500 without a message cost an hour; the reason belongs in the answer."""
+    from dvbviewer_timer.dvbms import DvbmsError
+
+    class BrokenTimers(FakeDvbms):
+        async def get_timers(self):
+            raise DvbmsError("DVBMS request failed for /api/timerlist.html: no connection")
+
+    config_path = tmp_path / "config.yaml"
+    write_config(config_path)
+    app = create_app(
+        config_path, tmp_path / "state", client=BrokenTimers(),
+        library_scanner=empty_library, start_scheduler=False,
+    )
+
+    async def run():
+        async with app.router.lifespan_context(app):
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as web:
+                timers = await web.get("/api/timers")
+                return timers, await web.get("/api/log")
+
+    response, log = asyncio.run(run())
+
+    assert response.status_code == 502
+    assert "no connection" in response.json()["detail"]
+    assert any(entry["area"] == "dvbms" and entry["level"] == "error" for entry in log.json()["entries"])
+
+
 def test_a_restart_does_not_read_the_timer_list_again(tmp_path: Path) -> None:
     """The cycle writes the list; a new process answers from what it wrote."""
     config_path = tmp_path / "config.yaml"

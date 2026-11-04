@@ -2558,6 +2558,13 @@ def create_app(
             try:
                 channels = await service.client.get_channels("HD")
             except DvbmsError as exc:
+                service.log.record(
+                    "error",
+                    "dvbms",
+                    f"Die Senderliste ließ sich nicht lesen: {exc}",
+                    key="channels",
+                    link="/?goto=log",
+                )
                 raise HTTPException(status_code=502, detail=str(exc)) from exc
         allowed = {channel.channel_id for channel in service.config.channels}
         return [{"channel": channel, "allowed": channel.channel_id in allowed} for channel in channels]
@@ -2633,7 +2640,28 @@ def create_app(
         try:
             timers = await service.cached_timers()
         except DvbmsError as exc:
+            service.log.record(
+                "error",
+                "dvbms",
+                f"Die Timerliste ließ sich nicht lesen: {exc}",
+                key="timers",
+                link="/?goto=log",
+            )
             raise HTTPException(status_code=502, detail=str(exc)) from exc
+        except Exception as exc:  # noqa: BLE001 - the cause must reach the operator
+            # A failure the client did not wrap still has a name and a message; a
+            # bare 500 hides both.
+            service.log.record(
+                "error",
+                "timers",
+                f"Timerliste: {type(exc).__name__}: {exc}",
+                key=type(exc).__name__,
+                detail=str(exc),
+                link="/?goto=log",
+            )
+            raise HTTPException(
+                status_code=500, detail=f"{type(exc).__name__}: {exc}"
+            ) from exc
         owners = service.registry.load_managed_timers()
         managed_ids = service.registry.managed_timer_ids_for(timers)
         payloads = service.registry.load_operation_payloads()
