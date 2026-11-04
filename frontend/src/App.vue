@@ -3908,7 +3908,7 @@ onBeforeUnmount(() => {
                                 variant="text"
                                 prepend-icon="mdi-check"
                                 disabled
-                              >{{ t("Included") }}</v-btn>
+                              >{{ t("In the include list") }}</v-btn>
                               <v-btn
                                 v-else
                                 size="x-small"

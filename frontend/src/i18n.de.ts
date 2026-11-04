@@ -134,7 +134,7 @@ export const de: Record<string, string> = {
   "Include list": "Include-Liste",
   Identity: "Identität",
   Include: "Aufnehmen",
-  Included: "In der Liste",
+  "In the include list": "In der Include-Liste",
   "Included broadcasts are recorded on their own, whatever the rules decide.":
     "Aufgenommene Sendungen werden unabhängig von den Regeln aufgezeichnet.",
   "Latest run": "Letzter Lauf",
