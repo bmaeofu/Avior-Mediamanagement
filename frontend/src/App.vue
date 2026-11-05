@@ -1447,6 +1447,10 @@ function librarySortKey(): string {
   if (librarySortField.value === "year") {
     return librarySortDescending.value ? "year-desc" : "year";
   }
+  if (librarySortField.value === "episode") {
+    // The counter, not the text: descending by name put "(999)" above "(1153)".
+    return librarySortDescending.value ? "episode-desc" : "episode";
+  }
   if (librarySortField.value === "title" && librarySortDescending.value) return "name-desc";
   return "name";
 }
@@ -1550,6 +1554,7 @@ function libraryPage(step: number): void {
 // the server order above decides which rows are loaded at all.
 type LibrarySortField =
   | "title"
+  | "episode"
   | "genre"
   | "recorded"
   | "resolution"
@@ -1558,20 +1563,38 @@ type LibrarySortField =
   | "log"
   | "errors"
   | "year";
+
+// Orders the index can produce for every hit, so the server decides the page.
+const SERVER_SORTED_FIELDS: LibrarySortField[] = ["title", "episode", "year"];
+
+/// The counter at the end of the series head: "Serie (1153) - Titel" -> 1153.
+/// A season marker without a counter has none; it cannot be compared to one.
+function episodeNumberInName(name: string): number | null {
+  const head = name.split(" - ")[0] ?? "";
+  const match = head.match(/\(\s*(\d{1,6})\s*\)\s*$/);
+  return match ? Number(match[1]) : null;
+}
 const librarySortField = ref<LibrarySortField | null>(null);
 const librarySortDescending = ref(false);
 
+// Choosing "Episode" means "newest first"; everything else starts ascending.
+watch(librarySortField, (field) => {
+  if (!field) return;
+  if (field === "episode") librarySortDescending.value = true;
+  if (SERVER_SORTED_FIELDS.includes(field)) void loadLibrary(true);
+});
+
 function sortLibraryBy(field: LibrarySortField): void {
-  const wasYear = librarySortField.value === "year";
   if (librarySortField.value === field) {
     librarySortDescending.value = !librarySortDescending.value;
-  } else {
-    librarySortField.value = field;
-    librarySortDescending.value = false;
+    // The direction is part of the server key, and the field did not change -
+    // so the watcher below has nothing to do and this reload is the one.
+    if (SERVER_SORTED_FIELDS.includes(field)) void loadLibrary(true);
+    return;
   }
-  // The year is indexed for every hit, so the server decides which rows make up
-  // the page. Without the reload the visible page would keep the old selection.
-  if (field === "year" || wasYear) void loadLibrary(true);
+  // A different field: the watcher reloads, once.
+  librarySortField.value = field;
+  librarySortDescending.value = false;
 }
 
 function resolutionScore(value?: string | null): number {
@@ -1602,6 +1625,13 @@ const visibleLibraryRows = computed(() => {
         case "year":
           // A row without a year sorts behind the dated ones, like the length.
           return row.year ?? -1;
+        case "episode": {
+          const number = episodeNumberInName(row.name);
+          if (number !== null) return number;
+          // Without a counter the row belongs behind the episodes in both
+          // directions, so the filler depends on the direction.
+          return librarySortDescending.value ? -1 : Number.MAX_SAFE_INTEGER;
+        }
         default:
           return row.name.toLowerCase();
       }
@@ -1635,7 +1665,11 @@ const librarySortLabel = computed(() => {
   const field = librarySortField.value;
   if (!field) return "";
   const order = librarySortDescending.value ? "descending" : "ascending";
-  return t("Sorted by {field} ({order}) within the loaded rows.", { field, order: t(order) });
+  const label = SERVER_SORTED_FIELDS.includes(field) ? t(field) : field;
+  if (SERVER_SORTED_FIELDS.includes(field)) {
+    return t("Sorted by {field} ({order}) across all hits.", { field: label, order: t(order) });
+  }
+  return t("Sorted by {field} ({order}) within the loaded rows.", { field: label, order: t(order) });
 });
 
 const libraryGenres = computed(() => {
@@ -1730,6 +1764,7 @@ function refreshSeriesSuggestions(value: string): void {
 
 const librarySortOptions = computed(() => [
   { title: t("Title"), value: "title" },
+  { title: t("Episode (newest first)"), value: "episode" },
   { title: t("Genre"), value: "genre" },
   { title: t("Recorded"), value: "recorded" },
   { title: t("Resolution"), value: "resolution" },
@@ -2542,10 +2577,14 @@ const globalRecordingRows = computed(() => globalSort(globalRecordings.value));
 function toggleGlobalSort(field: "name" | "genre" | "recorded" | "length" | "audio"): void {
   if (globalSortField.value === field) {
     globalSortDescending.value = !globalSortDescending.value;
-    return;
+  } else {
+    globalSortField.value = field;
+    globalSortDescending.value = false;
   }
-  globalSortField.value = field;
-  globalSortDescending.value = false;
+  // The index can order by name for every hit, so the server picks the page.
+  // The other columns only exist after reading each file's log, so they order
+  // what is loaded.
+  if (field === "name") void runGlobalSearch(true);
 }
 
 // "0 von 90" tells the operator that a filter - not the index - hides the hits.
@@ -2599,6 +2638,9 @@ async function runGlobalSearch(resetPage = false): Promise<void> {
       // log fields the table prints. The browser only shows the returned page.
       const result = await getLibrary({
         q: needle,
+        sort: globalSortField.value === "name"
+          ? (globalSortDescending.value ? "name-desc" : "name")
+          : undefined,
         limit: GLOBAL_PAGE_SIZE,
         offset: globalPage.value * GLOBAL_PAGE_SIZE,
         genre: globalGenre.value?.trim() || null,

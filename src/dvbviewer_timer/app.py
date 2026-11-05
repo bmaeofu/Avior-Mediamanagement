@@ -2951,6 +2951,7 @@ def create_app(
             year_from=year_from,
             year_to=year_to,
             genres_known=genres_known,
+            episode_patterns=service.config.series.episode_patterns,
         )
         result["freshness"] = service.freshness()
         # A search can only find what the last scan covered. The response names the

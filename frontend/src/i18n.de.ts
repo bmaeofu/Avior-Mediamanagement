@@ -465,6 +465,8 @@ export const de: Record<string, string> = {
   "Completed": "Fertig",
   "ascending": "aufsteigend",
   "descending": "absteigend",
+  "Episode (newest first)": "Folge (neueste zuerst)",
+  "Sorted by {field} ({order}) across all hits.": "Sortiert nach {field} ({order}) über alle Treffer.",
   "Sorted by {field} ({order}) within the loaded rows.": "Sortiert nach {field} ({order}) innerhalb der geladenen Zeilen.",
   "URL not configured": "URL nicht konfiguriert",
   "Needs attention": "Braucht Aufmerksamkeit",

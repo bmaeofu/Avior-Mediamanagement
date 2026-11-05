@@ -1303,6 +1303,7 @@ def library_search(
     year_from: int | None = None,
     year_to: int | None = None,
     genres_known: int | None = None,
+    episode_patterns: Sequence[object] = (),
 ) -> dict[str, object]:
     """The recordings in the index that match a title fragment or a genre.
 
@@ -1406,6 +1407,24 @@ def library_search(
                 movie.path.stem.casefold(),
             )
         )
+    elif sort in {"episode", "episode-desc"}:
+        # The counter inside the marker, not the text: "(999)" sorts behind
+        # "(1153)" as text, which put the oldest episodes on top of a list the
+        # operator opened to find the newest.
+        descending = sort == "episode-desc"
+
+        def episode_key(movie: MovieFile) -> tuple[bool, int, str]:
+            name = movie.search_name or movie.path.stem
+            # The counter sits at the end of the series head: "Serie (1153) - Titel".
+            head = name.partition(" - ")[0]
+            number = episode_number(head)
+            if number is None:
+                # "S11_E14" names a season, not a position in the series; it
+                # cannot be compared with a counter, so it sorts behind.
+                return (True, 0, name.casefold())
+            return (False, -number if descending else number, name.casefold())
+
+        found.sort(key=episode_key)
     elif sort == "name-desc":
         found.sort(key=lambda movie: movie.path.stem.casefold(), reverse=True)
     else:
