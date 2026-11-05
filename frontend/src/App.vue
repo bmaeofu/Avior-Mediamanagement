@@ -230,7 +230,8 @@ const globalMinMinutes = ref("");
 const globalMaxMinutes = ref("");
 const globalYearFrom = ref("");
 const globalYearTo = ref("");
-const globalSortField = ref<"name" | "genre" | "recorded" | "length" | "audio">("name");
+type GlobalSortField = "name" | "episode" | "genre" | "recorded" | "length" | "audio";
+const globalSortField = ref<GlobalSortField>("name");
 const globalSortDescending = ref(false);
 
 const globalGenres = computed(() =>
@@ -2544,8 +2545,34 @@ function globalFiltersRow(row: LibraryRow): boolean {
   return true;
 }
 
+// The server orders by the same keys; the options the log supplies (genre,
+// recorded, length, audio) only exist for the loaded rows.
+const globalSortOptions = computed(() => [
+  { title: t("Name"), value: "name" },
+  { title: t("Episode (newest first)"), value: "episode" },
+  { title: t("Genre"), value: "genre" },
+  { title: t("Recorded"), value: "recorded" },
+  { title: t("Length"), value: "length" },
+  { title: t("Audio"), value: "audio" },
+]);
+
+function globalServerSort(): string | undefined {
+  if (globalSortField.value === "name") {
+    return globalSortDescending.value ? "name-desc" : "name";
+  }
+  if (globalSortField.value === "episode") {
+    return globalSortDescending.value ? "episode-desc" : "episode";
+  }
+  return undefined;
+}
+
 function globalSortValue(row: LibraryRow): string | number {
   switch (globalSortField.value) {
+    case "episode": {
+      const number = episodeNumberInName(row.name ?? "");
+      if (number !== null) return number;
+      return globalSortDescending.value ? -1 : Number.MAX_SAFE_INTEGER;
+    }
     case "genre":
       return (row.genre ?? "").toLowerCase();
     case "recorded":
@@ -2574,18 +2601,26 @@ function globalSort(rows: LibraryRow[]): LibraryRow[] {
 const globalLibraryRows = computed(() => globalSort(globalLibrary.value));
 const globalRecordingRows = computed(() => globalSort(globalRecordings.value));
 
-function toggleGlobalSort(field: "name" | "genre" | "recorded" | "length" | "audio"): void {
+function toggleGlobalSort(field: GlobalSortField): void {
   if (globalSortField.value === field) {
     globalSortDescending.value = !globalSortDescending.value;
   } else {
     globalSortField.value = field;
     globalSortDescending.value = false;
   }
-  // The index can order by name for every hit, so the server picks the page.
-  // The other columns only exist after reading each file's log, so they order
-  // what is loaded.
-  if (field === "name") void runGlobalSearch(true);
+  // The index can order by name and by the episode counter for every hit, so the
+  // server picks the page. The other columns only exist after reading each
+  // file's log, so they order what is loaded.
+  if (globalServerSort()) void runGlobalSearch(true);
 }
+
+// Choosing "Episode" means "newest first", and the order is a server question:
+// the list is paged, so the first page must already hold the newest episodes.
+watch(globalSortField, (field) => {
+  if (field !== "episode") return;
+  globalSortDescending.value = true;
+  void runGlobalSearch(true);
+});
 
 // "0 von 90" tells the operator that a filter - not the index - hides the hits.
 function globalFilteredLabel(shown: number, total: number): string {
@@ -2638,9 +2673,7 @@ async function runGlobalSearch(resetPage = false): Promise<void> {
       // log fields the table prints. The browser only shows the returned page.
       const result = await getLibrary({
         q: needle,
-        sort: globalSortField.value === "name"
-          ? (globalSortDescending.value ? "name-desc" : "name")
-          : undefined,
+        sort: globalServerSort(),
         limit: GLOBAL_PAGE_SIZE,
         offset: globalPage.value * GLOBAL_PAGE_SIZE,
         genre: globalGenre.value?.trim() || null,
@@ -2997,6 +3030,16 @@ onBeforeUnmount(() => {
                 <v-text-field v-model="globalMaxMinutes" type="number" min="0" suffix="min" :label="t('Duration to')" class="filter-narrow" density="compact" hide-details @update:model-value="onGlobalFilter" />
                 <v-text-field v-model="globalYearFrom" type="number" min="1888" :label="t('Year from')" class="filter-year" density="compact" hide-details @update:model-value="onGlobalFilter" />
                 <v-text-field v-model="globalYearTo" type="number" min="1888" :label="t('Year to')" class="filter-year" density="compact" hide-details @update:model-value="onGlobalFilter" />
+                <!-- Name and episode counter are the orders the index can produce
+                     for every hit; the other columns order what is loaded. -->
+                <v-select
+                  v-model="globalSortField"
+                  :items="globalSortOptions"
+                  :label="t('Sort by')"
+                  class="filter-select"
+                  density="compact"
+                  hide-details
+                />
                 <!-- An icon keeps the whole filter bar on one line: the label cost
                      as much room as two fields. -->
                 <v-btn icon="mdi-filter-remove-outline" variant="text" size="small" :title="t('Clear filters')" :aria-label="t('Clear filters')" @click="clearGlobalFilters" />
