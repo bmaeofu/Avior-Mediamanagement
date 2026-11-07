@@ -1233,3 +1233,92 @@ def test_the_mkv_beside_it_still_counts() -> None:
     )
 
     assert accepted is True
+
+def test_a_second_airing_on_the_same_day_does_not_fill_the_spare_slot() -> None:
+    """Two airings on one day are the same recording twice, not a backup."""
+    morning = replace(
+        epg_event(21),
+        start=datetime(2026, 10, 21, 14, 0),
+        stop=datetime(2026, 10, 21, 15, 30),
+    )
+    evening = replace(
+        epg_event(21),
+        event_id="event-late",
+        pdc="pdc-late",
+        start=datetime(2026, 10, 21, 22, 45),
+        stop=datetime(2026, 10, 22, 0, 15),
+    )
+
+    desired = plan_movie_timers(
+        [decision(morning), decision(evening)],
+        library(),
+        timers=(),
+        channels=(),
+        policy=policy(2),
+        quality=quality(),
+        now=NOW,
+        log_reader=reader(),
+    )
+
+    adds = [intent for intent in desired.intents if intent.action == "add"]
+    assert len(adds) == 1
+
+
+def test_the_same_broadcast_on_two_channels_keeps_one_timer() -> None:
+    """SR and SWR air the same film at the same minute - one recording is enough."""
+    first = epg_event(21, channel_name="SR Fernsehen HD (AC3,deu)")
+    second = replace(
+        epg_event(21, channel_name="SWR BW HD (AC3,deu)"),
+        channel_id="channel-sw",
+        epg_id="epg-sw",
+        event_id="event-sw",
+        pdc="pdc-sw",
+    )
+    timers = (
+        TimerRecord(
+            timer_id="timer-sr",
+            guid=None,
+            channel_id=first.channel_id,
+            event_id=first.event_id,
+            pdc=first.pdc,
+            start=first.start,
+            stop=first.stop,
+            title=first.title,
+            source="API",
+            recording=False,
+        ),
+        TimerRecord(
+            timer_id="timer-sw",
+            guid=None,
+            channel_id=second.channel_id,
+            event_id=second.event_id,
+            pdc=second.pdc,
+            start=second.start,
+            stop=second.stop,
+            title=second.title,
+            source="API",
+            recording=False,
+        ),
+    )
+
+    desired = plan_movie_timers(
+        [decision(first), decision(second)],
+        library(),
+        timers=timers,
+        channels=(),
+        policy=policy(2),
+        quality=quality(),
+        now=NOW,
+        managed_timer_ids={"timer-sr", "timer-sw"},
+        log_reader=reader(),
+    )
+
+    kept = [intent for intent in desired.intents if intent.action == "keep"]
+    skipped = [
+        intent
+        for intent in desired.intents
+        if intent.action == "skip" and "same broadcast" in intent.reason
+    ]
+    assert len(kept) == 1
+    assert len(skipped) == 1
+    assert skipped[0].timer_id is None

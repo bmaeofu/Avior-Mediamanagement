@@ -46,6 +46,12 @@ class DesiredTimerSet:
 # that airs on three distinct days inside one EPG window is not a film.
 RECURRENCE_DAYS = 3
 
+# Two airings that start this close together are the same broadcast on two
+# channels, not two programmes. Fifteen minutes covers a station that starts its
+# sister channel a few minutes later; a series that airs back to back on one
+# channel starts one slot apart, which is why the window stays small.
+SAME_BROADCAST_MINUTES = 15
+
 
 def plan_movie_timers(
     events: Sequence[Decision],
@@ -345,12 +351,24 @@ def plan_movie_timers(
             if _event_key(event) not in selected_keys and _event_key(event) not in relaxed_keys:
                 reason = "max_open_timers_per_movie reached"
                 intents.append(TimerIntent(_event_key(event), movie_key, "skip", event, None, reason))
+
         for event in movie_events:
             matched_timer = matched_timers.get(_event_key(event))
             if matched_timer is not None:
                 reason = "timer already scheduled; refresh by current EPG identity"
                 intents.append(TimerIntent(_event_key(event), movie_key, "keep", event, matched_timer.timer_id, reason))
 
+    intents = _drop_same_broadcast_copies(
+        intents,
+        timers,
+        managed_timer_ids,
+        now,
+        channel_names,
+        {d.event: d for d in decisions},
+        episode_patterns,
+        name_excludes,
+        subtitle_excludes,
+    )
     return DesiredTimerSet(tuple(intents), tuple(decisions))
 
 
@@ -721,9 +739,15 @@ def _select_spread(events: Sequence[EpgEvent], limit: int, channel_names: dict[s
     selected = first_per_day[:limit]
     if len(selected) < limit:
         selected_keys = {_event_key(event) for event in selected}
+        # A second airing on a day that already has one is the same recording
+        # twice - the film appears twice in the list, the drive holds a copy
+        # Avior-Go discards. The spare slots go to other days only.
+        used_days = {event.start.date() for event in selected}
         selected.extend(
             event for event in ranked
-            if _event_key(event) not in selected_keys and len(selected) < limit
+            if _event_key(event) not in selected_keys
+            and event.start.date() not in used_days
+            and len(selected) < limit
         )
     return selected
 
@@ -761,3 +785,93 @@ def _timer_matches_movie(timer: TimerRecord, movie_key: str) -> bool:
     title_key, _year = _split_movie_key(movie_key)
     timer_key = normalize_title(timer.title)
     return bool(title_key and (timer_key == title_key or timer_key.startswith(title_key)))
+
+
+def _drop_same_broadcast_copies(
+    intents: list[TimerIntent],
+    timers: Sequence[TimerRecord],
+    managed_timer_ids: set[str] | frozenset[str],
+    now: datetime,
+    channel_names: Mapping[str, str],
+    decisions: Mapping[EpgEvent, Decision],
+    episode_patterns: Sequence[object],
+    name_excludes: Sequence[str],
+    subtitle_excludes: Sequence[str],
+) -> list[TimerIntent]:
+    """One recording per broadcast, even when two channels carry it.
+
+    SR and SWR often air the same film at the same minute, and a station repeats
+    itself on a sister channel. The plan grouped those airings by movie and by
+    episode name, so each kept its own timer although both record the same
+    broadcast. Only airings that start within a quarter of an hour of each other
+    count as the same broadcast - a series that airs back to back on one channel
+    keeps every episode, and a magazine repeated in the evening stays a second
+    airing.
+
+    Operator picks are never dropped, and a timer the registry does not own is
+    left alone: the service cannot delete it.
+    """
+    def episode_key(event: EpgEvent) -> str:
+        return _episode_group_key(event, episode_patterns, name_excludes, subtitle_excludes)
+
+    by_timer = {timer.timer_id: timer for timer in timers}
+    groups: dict[str, list[TimerIntent]] = defaultdict(list)
+    for intent in intents:
+        if intent.event is None or intent.action not in {"keep", "add"}:
+            continue
+        if intent.action == "keep" and intent.timer_id not in managed_timer_ids:
+            continue
+        groups[intent.movie_key].append(intent)
+
+    dropped: dict[str, str] = {}
+    for entries in groups.values():
+        if len(entries) < 2:
+            continue
+
+        def rank(intent: TimerIntent) -> tuple[int, int, int, datetime]:
+            event = intent.event
+            timer = by_timer.get(intent.timer_id) if intent.timer_id else None
+            decision = decisions.get(event)
+            operator = decision is not None and decision.origin == "operator"
+            running = timer is None or timer.recording or timer.start > now
+            return (
+                0 if operator else 1,
+                0 if running else 1,
+                -_quality_rank(event, channel_names),
+                event.start,
+            )
+
+        entries.sort(key=rank)
+        kept: list[EpgEvent] = []
+        for intent in entries:
+            event = intent.event
+            # The same slot on two channels is not automatically the same
+            # programme: ZDFinfo and zdf_neo run different "Terra X" episodes at
+            # the same minute. The episode name has to agree as well.
+            twin = next(
+                (
+                    other
+                    for other in kept
+                    if abs((other.start - event.start).total_seconds()) <= SAME_BROADCAST_MINUTES * 60
+                    and episode_key(other) == episode_key(event)
+                ),
+                None,
+            )
+            if twin is None:
+                kept.append(event)
+                continue
+            channel = twin.channel_name or channel_names.get(twin.channel_id, "")
+            dropped[intent.event_key] = (
+                f"same broadcast on {channel}" if channel else "same broadcast twice"
+            )
+
+    if not dropped:
+        return intents
+    resolved: list[TimerIntent] = []
+    for intent in intents:
+        reason = dropped.get(intent.event_key)
+        if reason is not None and intent.action in {"keep", "add"}:
+            resolved.append(replace(intent, action="skip", timer_id=None, reason=reason))
+        else:
+            resolved.append(intent)
+    return resolved
