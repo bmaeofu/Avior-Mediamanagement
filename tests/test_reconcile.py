@@ -12,7 +12,7 @@ from dvbviewer_timer.domain import Decision, EpgEvent, TimerOptions, TimerRecord
 from dvbviewer_timer.planner import DesiredTimerSet, TimerIntent
 from dvbviewer_timer.dvbms import DvbmsError
 from dvbviewer_timer.registry import TimerOperation, TimerRegistry
-from dvbviewer_timer.reconcile import reconcile_timers
+from dvbviewer_timer.reconcile import delete_finished_timers, reconcile_timers
 
 
 def event(event_id: str = "event-1", pdc: str = "pdc-1", start: datetime | None = None) -> EpgEvent:
@@ -846,3 +846,35 @@ def test_an_edit_never_touches_a_timer_inside_its_slot(tmp_path) -> None:
     # The running timer is left alone; the new airing gets a timer of its own.
     ids = [current.timer_id for current in client.timers]
     assert ids[0] == "79" and len(ids) == 2
+
+def test_finished_timers_are_deleted_before_the_next_plan(tmp_path) -> None:
+    """A timer that ended at noon must not wait for the evening cycle."""
+    registry = TimerRegistry(tmp_path / "timer-state.sqlite")
+    ended = replace(
+        event(),
+        start=datetime(2027, 10, 21, 13, 58),
+        stop=datetime(2027, 10, 21, 15, 32),
+    )
+    later = replace(
+        event(),
+        event_id="event-later",
+        pdc="pdc-later",
+        start=datetime(2027, 10, 22, 20, 15),
+        stop=datetime(2027, 10, 22, 21, 45),
+    )
+    client = StatefulDvbms()
+    desired = DesiredTimerSet(
+        (add_intent(ended), add_intent(later)),
+        (Decision(ended, "allesgelogen:2024", "include", "rule", 1.0),),
+    )
+    asyncio.run(reconcile_timers(client, registry, desired, options()))
+    assert len(client.timers) == 2
+
+    removed = asyncio.run(
+        delete_finished_timers(client, registry, datetime(2027, 10, 21, 16, 30))
+    )
+
+    assert removed == 1
+    assert len(client.timers) == 1
+    assert client.timers[0].start == later.start
+    assert len(registry.load_managed_timers()) == 1

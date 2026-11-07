@@ -112,6 +112,7 @@ from .reconcile import (
     _delete_owned_timer,
     _timer_for_owner,
     commit_intents,
+    delete_finished_timers,
     reconcile_timers,
 )
 from .applog import ApplicationLog
@@ -1255,6 +1256,42 @@ class TimerApplication:
             await asyncio.sleep(delay)
             await self.reconcile_once()
             delay = self.next_run_delay()
+
+    async def run_finished_timer_cleanup(self) -> None:
+        """Drop the service's own timers as soon as their window closes.
+
+        The plan itself runs once a day, so without this a timer that ended at
+        noon stayed in DVBViewer until the evening cycle - a timer that hangs.
+        It takes the cycle lock, so it never deletes while a plan is committed.
+        """
+        interval = max(60, self.config.timer.reconciliation_interval_seconds)
+        while True:
+            await asyncio.sleep(interval)
+            try:
+                async with self._lock:
+                    now = datetime.now(
+                        ZoneInfo(self.config.timer.timezone)
+                    ).replace(tzinfo=None)
+                    removed = await delete_finished_timers(
+                        self.client,
+                        self.registry,
+                        now,
+                        self.config.timer.parallel_deletes,
+                    )
+                if removed:
+                    self.log.record(
+                        "info",
+                        "timers",
+                        f"{removed} abgelaufene Timer entfernt",
+                        key="finished-timers",
+                    )
+            except (DvbmsError, OSError) as exc:
+                self.log.record(
+                    "warning",
+                    "timers",
+                    f"Abgelaufene Timer ließen sich nicht entfernen: {exc}",
+                    key="finished-timers-error",
+                )
 
     def next_run_delay(self) -> float:
         """Seconds until the next automatic cycle.
@@ -2571,13 +2608,16 @@ def create_app(
             detail=f"{len(service.config.media.search_paths)} Wurzeln · {len(service.config.channels)} Sender",
         )
         scheduler = asyncio.create_task(service.run_scheduler()) if start_scheduler else None
+        cleanup = asyncio.create_task(service.run_finished_timer_cleanup()) if start_scheduler else None
         try:
             yield
         finally:
-            if scheduler is not None:
-                scheduler.cancel()
+            for task in (scheduler, cleanup):
+                if task is None:
+                    continue
+                task.cancel()
                 try:
-                    await scheduler
+                    await task
                 except asyncio.CancelledError:
                     pass
             await service.close()

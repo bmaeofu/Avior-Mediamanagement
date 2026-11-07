@@ -484,6 +484,40 @@ async def _delete_owned_timer(
     return True
 
 
+async def delete_finished_timers(
+    client,
+    registry: TimerRegistry,
+    now: datetime,
+    parallel_deletes: int = 1,
+) -> int:
+    """Remove the service's own timers once their recording window has closed.
+
+    The plan runs once a day, so a timer that ended at noon stayed in DVBViewer
+    until the evening cycle: the operator saw timers that could never record
+    anything again. A finished timer is never needed for a decision - the film is
+    either recorded or missing, and the next plan answers that with a fresh
+    timer.
+    """
+    owners = registry.load_managed_timers()
+    if not owners:
+        return 0
+    live = await client.get_timers()
+    finished: list[ManagedTimer] = []
+    for owner in owners:
+        current = _timer_for_owner(owner, live)
+        if current is None or current.recording:
+            continue
+        if current.stop > now:
+            continue
+        finished.append(owner)
+    if not finished:
+        return 0
+    deleted, _failed, _conflicts = await _delete_owned_timers(
+        client, registry, finished, parallel_deletes
+    )
+    return deleted
+
+
 async def _delete_owned_timers(
     client,
     registry: TimerRegistry,
