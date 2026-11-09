@@ -14,6 +14,8 @@ dependencies = [
   "pymongo>=4.8,<5",
   # OpenID Connect: discovery, state, nonce and PKCE come from Authlib.
   "authlib>=1.3,<2",
+  # Starlette signs the short-lived handshake cookie with it.
+  "itsdangerous>=2.1,<3",
   "PyYAML>=6,<7",
   "uvicorn[standard]>=0.30,<1",
   "movie-metadata @ git+https://github.com/bmaeofu/movie_nfo_lib.git@v1.0.77",

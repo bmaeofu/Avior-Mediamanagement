@@ -24,7 +24,6 @@ from urllib.parse import quote
 
 import yaml
 from fastapi import FastAPI, HTTPException, Request, Response
-from starlette.middleware.sessions import SessionMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, PlainTextResponse
@@ -2739,6 +2738,16 @@ def create_app(
     # the tab opens in the time of a small request.
     app.add_middleware(GZipMiddleware, minimum_size=1024)
     if oidc_settings.enabled:
+        # Imported here, not at module level: a service without single sign-on
+        # must start even when the dependency is missing, and the error belongs
+        # where it is caused.
+        try:
+            from starlette.middleware.sessions import SessionMiddleware
+        except ModuleNotFoundError as exc:  # pragma: no cover - deployment guard
+            raise RuntimeError(
+                "Single Sign-on braucht das Paket 'itsdangerous' "
+                "(pip install itsdangerous)"
+            ) from exc
         # Authlib keeps state and nonce in this session while the browser is at
         # the provider. It is short-lived and separate from the login cookie.
         app.add_middleware(
