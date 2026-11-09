@@ -617,8 +617,8 @@ fields carry the width their content needs — four digits for a year, a date fo
 `Von`/`Bis`, the rest for a title — and the reset is an icon, so the bar does not
 spend a row on a button. Only a bar with more controls than fit wraps, and then
 without cutting a label. The timer and decision lists filter in the browser and
-support the term operators; `path:` and `dm:` need a file, so they only exist
-where a file is searched.
+support the term operators; `path:`, `ext:` and `dm:` need a file, so they only
+exist where a file is searched.
 
 The cross-search in the overview asks the server and shows one page of 100 at a
 time. Title, genre, release year and the arrival window are answered by the index;
@@ -629,15 +629,20 @@ survives. The group header counts the matches, the pager names the page.
 | Input | Meaning |
 |---|---|
 | `wilsberg jahre` | every term must match — whitespace separates them |
-| `wilsberg\|tatort` | either term (the `\|` is a plain `|`) |
+| `wilsberg\|tatort` | either term (the `\|` is a plain `|`), spaces around it are allowed |
 | `!trailer` | not this term |
 | `"in aller freund"` | a phrase, spaces and all |
+| `tatort*` · `11?0` | `*` and `?` are wildcards |
+| `ext:mkv` · `ext:mp4\|mkv` · `ext:jpg;png` | the file ends with that extension |
+| `*.mp4` | the same question in Everything's shorthand |
 | `path:FilmeHD3` | match the full path, not just the file name |
 | `dm:7d` · `dm:today` · `dm:2026` · `dm:2026-10` · `dm:2026-10-31` | changed within that window |
 
 Plain words match anywhere in the name and ignore case. `dm:` is the modification
 time the scan stores, the same field the "Added" filter uses; a recording whose
-time is unknown never matches a `dm:` term.
+time is unknown never matches a `dm:` term. `docs/search.md` lists every option
+with examples, and the question mark beside each search field shows the same list
+in the GUI.
 
 Supported is what the library can answer. Everything has more, and these are
 deliberately absent: `ext:`, wildcards `*` and `?`, `regex:`, `content:` and

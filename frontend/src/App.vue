@@ -79,6 +79,7 @@ import TimerTable from "./components/TimerTable.vue";
 import { matchesQuery } from "./searchQuery";
 import { loadBootCache, loadLibraryCache, saveBootCache, saveLibraryCache } from "./bootCache";
 import PlaybackTarget from "./components/PlaybackTarget.vue";
+import SearchHelp from "./components/SearchHelp.vue";
 import { formatServiceTime } from "./time";
 import {
   escapeRegex,
@@ -3042,6 +3043,7 @@ onBeforeUnmount(() => {
                 />
                 <!-- An icon keeps the whole filter bar on one line: the label cost
                      as much room as two fields. -->
+                <SearchHelp />
                 <v-btn icon="mdi-filter-remove-outline" variant="text" size="small" :title="t('Clear filters')" :aria-label="t('Clear filters')" @click="clearGlobalFilters" />
               </div>
 
@@ -3665,6 +3667,7 @@ onBeforeUnmount(() => {
                 />
                 <PlaybackTarget v-if="playTargetNames.length" v-model="playTarget" :targets="playTargetNames" />
                 <v-btn color="primary" :loading="libraryLoading" @click="loadLibrary(true)">{{ t("Search") }}</v-btn>
+                <SearchHelp />
                 <v-btn icon="mdi-filter-remove-outline" variant="text" size="small" :title="t('Clear filters')" :aria-label="t('Clear filters')" @click="clearLibraryFilters" />
               </div>
               <p class="muted small-note">
