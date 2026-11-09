@@ -11,9 +11,9 @@ from pathlib import Path
 import httpx
 import pytest
 
-from dvbviewer_timer.domain import EpgEvent
-from dvbviewer_timer.library import LibraryIndex, MovieFile
-from dvbviewer_timer.procedures import (
+from avior_mediamanagement.domain import EpgEvent
+from avior_mediamanagement.library import LibraryIndex, MovieFile
+from avior_mediamanagement.procedures import (
     catalogue,
     library_search,
     lookup,
@@ -303,14 +303,14 @@ def create_app_with(tmp_path: Path, dvbms, scanner):
 
 def create_app(*args, **kwargs):
     """The app without the login gate: these tests drive the endpoints."""
-    from dvbviewer_timer.app import create_app as factory
+    from avior_mediamanagement.app import create_app as factory
 
     kwargs.setdefault("require_auth", False)
     return factory(*args, **kwargs)
 
 
 def test_the_tool_spec_carries_the_genre_enum() -> None:
-    from dvbviewer_timer.chat import _tool_spec
+    from avior_mediamanagement.chat import _tool_spec
 
     lookup_spec = next(entry for entry in catalogue() if entry["name"] == "lookup")
     spec = _tool_spec(lookup_spec)
@@ -322,7 +322,7 @@ def test_the_tool_spec_carries_the_genre_enum() -> None:
 def test_the_chat_runs_a_tool_and_returns_its_reply() -> None:
     import httpx
 
-    from dvbviewer_timer.chat import chat
+    from avior_mediamanagement.chat import chat
 
     calls: list[tuple[str, dict]] = []
 
@@ -392,7 +392,7 @@ def test_the_reasoning_setting_maps_to_both_dialects() -> None:
     """none is the off switch: think=false natively, reasoning_effort=none otherwise."""
     import httpx
 
-    from dvbviewer_timer.chat import _turn
+    from avior_mediamanagement.chat import _turn
 
     bodies: list[dict] = []
 
@@ -430,7 +430,7 @@ def test_the_reasoning_setting_maps_to_both_dialects() -> None:
 
 def test_the_library_index_survives_a_restart(tmp_path: Path) -> None:
     """A restart must not answer "we have nothing" until the next cycle."""
-    from dvbviewer_timer.library import build_index, library_from_payload, library_payload
+    from avior_mediamanagement.library import build_index, library_from_payload, library_payload
 
     config_path = tmp_path / "config.yaml"
     write_config(config_path)
@@ -475,7 +475,7 @@ def test_the_library_index_survives_a_restart(tmp_path: Path) -> None:
 
 
 def test_an_unreadable_library_file_is_not_fatal(tmp_path: Path) -> None:
-    from dvbviewer_timer.library import library_from_payload
+    from avior_mediamanagement.library import library_from_payload
 
     assert library_from_payload("nonsense") is None
     assert library_from_payload({"movies": "nope"}) is None
@@ -832,7 +832,7 @@ def test_an_unknown_series_returns_empty_lists() -> None:
 
 def test_a_misspelt_series_name_names_the_series_it_meant() -> None:
     """A typo must not read as an empty library."""
-    from dvbviewer_timer.config import load_config
+    from avior_mediamanagement.config import load_config
 
     patterns = load_config("config.example.yaml", {}).series.episode_patterns
     library = [
@@ -856,7 +856,7 @@ def test_a_misspelt_series_name_names_the_series_it_meant() -> None:
 
 
 def test_a_correct_name_suggests_nothing() -> None:
-    from dvbviewer_timer.config import load_config
+    from avior_mediamanagement.config import load_config
 
     patterns = load_config("config.example.yaml", {}).series.episode_patterns
     library = [recording("In aller Freundschaft (1000) - Ringtausch")]
@@ -968,7 +968,7 @@ def test_including_an_unknown_title_suggests_the_broadcast() -> None:
 
 def test_the_library_list_carries_the_episode_number_it_is_sorted_by() -> None:
     """"Which episodes do I have" wants numbers, not a position in a list."""
-    from dvbviewer_timer.config import load_config
+    from avior_mediamanagement.config import load_config
 
     patterns = load_config("config.example.yaml", {}).series.episode_patterns
     library = [
@@ -995,7 +995,7 @@ def test_the_library_list_carries_the_episode_number_it_is_sorted_by() -> None:
 
 
 def test_a_file_without_a_number_reports_none_and_sorts_last() -> None:
-    from dvbviewer_timer.config import load_config
+    from avior_mediamanagement.config import load_config
 
     patterns = load_config("config.example.yaml", {}).series.episode_patterns
     library = [
@@ -1018,7 +1018,7 @@ def test_a_file_without_a_number_reports_none_and_sorts_last() -> None:
 def test_a_spin_off_file_inside_a_series_folder_counts_for_its_own_series() -> None:
     """"In aller Freundschaft - Die jungen Ärzte (120) - …" is not an episode of
     In aller Freundschaft: the segment with the number is the series."""
-    from dvbviewer_timer.config import load_config
+    from avior_mediamanagement.config import load_config
 
     patterns = load_config("config.example.yaml", {}).series.episode_patterns
     library = [
@@ -1052,7 +1052,7 @@ def test_a_spin_off_file_inside_a_series_folder_counts_for_its_own_series() -> N
 
 def test_a_capped_list_says_it_is_capped() -> None:
     """The count and the list disagreed, so the last row read as the newest."""
-    from dvbviewer_timer.config import load_config
+    from avior_mediamanagement.config import load_config
 
     patterns = load_config("config.example.yaml", {}).series.episode_patterns
     library = [
@@ -1078,7 +1078,7 @@ def test_a_capped_list_says_it_is_capped() -> None:
 
 
 def test_a_complete_list_is_not_marked_as_capped() -> None:
-    from dvbviewer_timer.config import load_config
+    from avior_mediamanagement.config import load_config
 
     patterns = load_config("config.example.yaml", {}).series.episode_patterns
     library = [recording("In aller Freundschaft (1000) - Ringtausch")]
@@ -1098,7 +1098,7 @@ def test_a_complete_list_is_not_marked_as_capped() -> None:
 def test_a_spin_off_airing_is_not_an_airing_of_the_parent_series() -> None:
     """The EPG writes "In aller Freundschaft - Die jungen Ärzte"; that is the
     spin-off, whose own files the library already names."""
-    from dvbviewer_timer.config import load_config
+    from avior_mediamanagement.config import load_config
 
     patterns = load_config("config.example.yaml", {}).series.episode_patterns
     library = [
@@ -1135,7 +1135,7 @@ def test_a_spin_off_airing_is_not_an_airing_of_the_parent_series() -> None:
 
 def test_an_old_season_marker_still_belongs_to_the_series() -> None:
     """"In aller Freundschaft (S11/E24)" airs without a production number."""
-    from dvbviewer_timer.config import load_config
+    from avior_mediamanagement.config import load_config
 
     patterns = load_config("config.example.yaml", {}).series.episode_patterns
     decisions = [
@@ -1156,7 +1156,7 @@ def test_an_old_season_marker_still_belongs_to_the_series() -> None:
 
 def test_a_playback_request_resolves_to_the_series_it_names() -> None:
     """"Bitte In aller Freundschaft episode 334 abspielen" is a request, not a name."""
-    from dvbviewer_timer.config import load_config
+    from avior_mediamanagement.config import load_config
 
     patterns = load_config("config.example.yaml", {}).series.episode_patterns
     library = [
@@ -1179,7 +1179,7 @@ def test_a_playback_request_resolves_to_the_series_it_names() -> None:
 
 
 def test_a_short_word_is_not_offered_as_a_suggestion_for_a_long_sentence() -> None:
-    from dvbviewer_timer.procedures import near_titles
+    from avior_mediamanagement.procedures import near_titles
 
     titles = near_titles(
         "bitte in aller freundschaft episode 334 abspielen",
@@ -1191,7 +1191,7 @@ def test_a_short_word_is_not_offered_as_a_suggestion_for_a_long_sentence() -> No
 
 def test_each_episode_row_names_number_and_title_in_one_string() -> None:
     """Given 334 and "Schadensbegrenzung" separately, the model paired them."""
-    from dvbviewer_timer.config import load_config
+    from avior_mediamanagement.config import load_config
 
     patterns = load_config("config.example.yaml", {}).series.episode_patterns
     library = [

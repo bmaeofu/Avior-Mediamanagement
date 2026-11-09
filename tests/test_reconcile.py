@@ -8,11 +8,11 @@ from dataclasses import replace
 from datetime import timedelta
 from datetime import datetime
 
-from dvbviewer_timer.domain import Decision, EpgEvent, TimerOptions, TimerRecord
-from dvbviewer_timer.planner import DesiredTimerSet, TimerIntent
-from dvbviewer_timer.dvbms import DvbmsError
-from dvbviewer_timer.registry import TimerOperation, TimerRegistry
-from dvbviewer_timer.reconcile import delete_finished_timers, reconcile_timers
+from avior_mediamanagement.domain import Decision, EpgEvent, TimerOptions, TimerRecord
+from avior_mediamanagement.planner import DesiredTimerSet, TimerIntent
+from avior_mediamanagement.dvbms import DvbmsError
+from avior_mediamanagement.registry import TimerOperation, TimerRegistry
+from avior_mediamanagement.reconcile import delete_finished_timers, reconcile_timers
 
 
 def event(event_id: str = "event-1", pdc: str = "pdc-1", start: datetime | None = None) -> EpgEvent:
@@ -425,7 +425,7 @@ def test_the_closest_airing_wins_when_a_title_runs_back_to_back() -> None:
     matched the neighbour. The confirmation then registered that timer and left
     the newly created one unowned, where it looked like a foreign timer.
     """
-    from dvbviewer_timer.reconcile import _TimerIndex, _timer_for_operation
+    from avior_mediamanagement.reconcile import _TimerIndex, _timer_for_operation
 
     channel = "channel-1"
     title = "Murderous History - Rätsel"
@@ -474,9 +474,9 @@ def test_a_delete_that_times_out_but_takes_effect_is_not_a_conflict(tmp_path) ->
     import asyncio
     from datetime import datetime
 
-    from dvbviewer_timer.domain import TimerRecord
-    from dvbviewer_timer.reconcile import _delete_owned_timers
-    from dvbviewer_timer.registry import TimerOperation, TimerRegistry
+    from avior_mediamanagement.domain import TimerRecord
+    from avior_mediamanagement.reconcile import _delete_owned_timers
+    from avior_mediamanagement.registry import TimerOperation, TimerRegistry
 
     registry = TimerRegistry(tmp_path / "state" / "timer-registry.sqlite")
     owner_timer = TimerRecord(
@@ -530,9 +530,9 @@ def test_a_delete_that_really_failed_keeps_the_conflict(tmp_path) -> None:
     import asyncio
     from datetime import datetime
 
-    from dvbviewer_timer.domain import TimerRecord
-    from dvbviewer_timer.reconcile import _delete_owned_timers
-    from dvbviewer_timer.registry import TimerOperation, TimerRegistry
+    from avior_mediamanagement.domain import TimerRecord
+    from avior_mediamanagement.reconcile import _delete_owned_timers
+    from avior_mediamanagement.registry import TimerOperation, TimerRegistry
 
     registry = TimerRegistry(tmp_path / "state" / "timer-registry.sqlite")
     owner_timer = TimerRecord(
@@ -581,9 +581,9 @@ def test_deletes_run_in_parallel_when_asked(tmp_path) -> None:
     import time
     from datetime import datetime
 
-    from dvbviewer_timer.domain import TimerRecord
-    from dvbviewer_timer.reconcile import _delete_owned_timers
-    from dvbviewer_timer.registry import TimerOperation, TimerRegistry
+    from avior_mediamanagement.domain import TimerRecord
+    from avior_mediamanagement.reconcile import _delete_owned_timers
+    from avior_mediamanagement.registry import TimerOperation, TimerRegistry
 
     def build(count: int) -> tuple[TimerRegistry, list[TimerRecord]]:
         registry = TimerRegistry(tmp_path / f"state-{count}-{time.time_ns()}" / "timer-registry.sqlite")
@@ -650,9 +650,9 @@ def test_deletes_stay_sequential_with_parallel_one(tmp_path) -> None:
     import time
     from datetime import datetime
 
-    from dvbviewer_timer.domain import TimerRecord
-    from dvbviewer_timer.reconcile import _delete_owned_timers
-    from dvbviewer_timer.registry import TimerOperation, TimerRegistry
+    from avior_mediamanagement.domain import TimerRecord
+    from avior_mediamanagement.reconcile import _delete_owned_timers
+    from avior_mediamanagement.registry import TimerOperation, TimerRegistry
 
     registry = TimerRegistry(tmp_path / "state" / "timer-registry.sqlite")
     timers = []
@@ -713,9 +713,9 @@ def test_a_deleted_timer_is_gone_even_when_a_twin_records_the_same_airing(
     import asyncio
     from datetime import datetime
 
-    from dvbviewer_timer.domain import TimerRecord
-    from dvbviewer_timer.reconcile import _delete_owned_timers
-    from dvbviewer_timer.registry import TimerOperation, TimerRegistry
+    from avior_mediamanagement.domain import TimerRecord
+    from avior_mediamanagement.reconcile import _delete_owned_timers
+    from avior_mediamanagement.registry import TimerOperation, TimerRegistry
 
     registry = TimerRegistry(tmp_path / "state" / "timer-registry.sqlite")
     ours = TimerRecord(

@@ -9,14 +9,14 @@ from pathlib import Path
 
 import httpx
 
-from dvbviewer_timer.app import create_app as _app_factory
+from avior_mediamanagement.app import create_app as _app_factory
 
 
 def create_app(*args, **kwargs):
     """The app without the login gate: these tests drive the endpoints."""
     kwargs.setdefault("require_auth", False)
     return _app_factory(*args, **kwargs)
-from dvbviewer_timer.runs import MAX_RUNS, RunHistory
+from avior_mediamanagement.runs import MAX_RUNS, RunHistory
 
 
 def test_a_run_is_recorded_with_its_counts_and_operations(tmp_path: Path) -> None:

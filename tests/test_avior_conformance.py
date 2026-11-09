@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 
-from dvbviewer_timer.log_metadata import (
+from avior_mediamanagement.log_metadata import (
     audio_state_from_line,
     count_log_errors,
     is_multichannel_log,

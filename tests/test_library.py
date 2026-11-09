@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from dvbviewer_timer.library import name_keys, normalize_title, scan_library
+from avior_mediamanagement.library import name_keys, normalize_title, scan_library
 
 
 def make_recording(root: Path, stem: str) -> Path:
@@ -210,7 +210,7 @@ def test_a_series_banner_counts_in_front_and_behind_the_episode(tmp_path) -> Non
     "Bist Du psychopathisch - 42 - Die Antwort auf fast alles" differ only in
     where the series title sits, so both must answer to the same name.
     """
-    from dvbviewer_timer.library import scan_library
+    from avior_mediamanagement.library import scan_library
 
     banners = [r"42\s*-\s*Die\s+Antwort\s+auf\s+fast\s+alles"]
     for name in (
@@ -230,7 +230,7 @@ def test_an_unchanged_directory_is_not_listed_again(tmp_path, monkeypatch) -> No
     """One stat per directory instead of one readdir: that is the scan cost."""
     import os
 
-    import dvbviewer_timer.library as library_module
+    import avior_mediamanagement.library as library_module
 
     root = tmp_path / "tv"
     (root / "FilmeHD").mkdir(parents=True)
@@ -259,7 +259,7 @@ def test_an_unchanged_directory_is_not_listed_again(tmp_path, monkeypatch) -> No
 def test_a_new_file_in_a_changed_directory_is_found(tmp_path) -> None:
     import time
 
-    import dvbviewer_timer.library as library_module
+    import avior_mediamanagement.library as library_module
 
     root = tmp_path / "tv"
     root.mkdir()
@@ -312,7 +312,7 @@ def test_an_old_cache_entry_without_sizes_is_listed_again(tmp_path: Path) -> Non
 
 def test_the_year_comes_from_the_sidecar_production_line_first(tmp_path) -> None:
     """The production line wins; an episode title's year is not a release year."""
-    from dvbviewer_timer.library import sidecar_year
+    from avior_mediamanagement.library import sidecar_year
 
     def recording(name: str, info: str, description: str, with_txt: bool = True) -> Path:
         video = tmp_path / f"{name}.mkv"
@@ -344,7 +344,7 @@ def test_the_year_comes_from_the_sidecar_production_line_first(tmp_path) -> None
 
 def test_the_year_comes_from_the_log_when_no_txt_exists(tmp_path) -> None:
     """An older recording keeps only a .log; the naming library reads it."""
-    from dvbviewer_timer.library import sidecar_year
+    from avior_mediamanagement.library import sidecar_year
 
     video = tmp_path / "Countdown zum Zweiten Weltkrieg.mkv"
     video.write_bytes(b"")
@@ -359,7 +359,7 @@ def test_the_year_comes_from_the_log_when_no_txt_exists(tmp_path) -> None:
 
 def test_the_recording_date_comes_before_the_file_creation(tmp_path) -> None:
     """Date= is the broadcast day; Created= only stands in when Date is absent."""
-    from dvbviewer_timer.library import sidecar_recorded_at
+    from avior_mediamanagement.library import sidecar_recorded_at
 
     def recording(name: str, fields: str, with_txt: bool = True) -> Path:
         video = tmp_path / f"{name}.mkv"
@@ -381,7 +381,7 @@ def test_the_recording_date_comes_before_the_file_creation(tmp_path) -> None:
 
 def test_the_sidecars_of_a_recording_are_found_and_read(tmp_path: Path) -> None:
     """The siblings of an .mkv: DVBMS info, log, scraper NFO and plot."""
-    from dvbviewer_timer.library import read_sidecar, sidecar_kinds
+    from avior_mediamanagement.library import read_sidecar, sidecar_kinds
 
     video = tmp_path / "Ein Film.mkv"
     video.write_bytes(b"")
@@ -400,7 +400,7 @@ def test_the_sidecars_of_a_recording_are_found_and_read(tmp_path: Path) -> None:
 
 
 def test_a_sidecar_read_is_capped(tmp_path: Path) -> None:
-    from dvbviewer_timer.library import read_sidecar
+    from avior_mediamanagement.library import read_sidecar
 
     video = tmp_path / "Gross.mkv"
     video.write_bytes(b"")
@@ -411,7 +411,7 @@ def test_a_sidecar_read_is_capped(tmp_path: Path) -> None:
 
 def test_the_description_comes_from_the_sidecar_and_falls_back_to_the_log(tmp_path) -> None:
     """Old recordings have only their log to tell the story."""
-    from dvbviewer_timer.library import read_sidecar, sidecar_kinds
+    from avior_mediamanagement.library import read_sidecar, sidecar_kinds
 
     with_txt = tmp_path / "Mit Text.mkv"
     with_txt.write_bytes(b"")
@@ -442,7 +442,7 @@ def test_the_description_comes_from_the_sidecar_and_falls_back_to_the_log(tmp_pa
 
 def test_the_description_separators_become_clean_lines(tmp_path) -> None:
     """"a |b" must not leave a trailing space, and an empty segment keeps its line."""
-    from dvbviewer_timer.library import read_sidecar
+    from avior_mediamanagement.library import read_sidecar
 
     video = tmp_path / "Auftauchen.mkv"
     video.write_bytes(b"")

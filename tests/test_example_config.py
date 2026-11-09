@@ -6,9 +6,9 @@ import asyncio
 from datetime import datetime
 from pathlib import Path
 
-from dvbviewer_timer.config import load_config
-from dvbviewer_timer.domain import EpgEvent
-from dvbviewer_timer.rules import classify_event
+from avior_mediamanagement.config import load_config
+from avior_mediamanagement.domain import EpgEvent
+from avior_mediamanagement.rules import classify_event
 
 EXAMPLE = Path(__file__).resolve().parent.parent / "config.example.yaml"
 

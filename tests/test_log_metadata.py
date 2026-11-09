@@ -2,8 +2,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from dvbviewer_timer.config import LogQualityConfig
-from dvbviewer_timer.log_metadata import (
+from avior_mediamanagement.config import LogQualityConfig
+from avior_mediamanagement.log_metadata import (
     is_multichannel_log,
     log_video_resolution,
     parse_current_log,
@@ -222,7 +222,7 @@ def test_mpeg_audio_without_a_layout_counts_as_stereo() -> None:
 
 def test_the_old_log_format_states_resolution_and_the_broadcast_window() -> None:
     """The pre-"Timer Name:" format: "Video: 16:9 / 1280x720" and "20:15..21:45"."""
-    from dvbviewer_timer.log_metadata import parse_log_facts
+    from avior_mediamanagement.log_metadata import parse_log_facts
 
     text = (
         "arte HD 30.01.2010\n\n1492: Der Kolumbus-Effekt!\n20:15..21:45\n\n"
@@ -242,7 +242,7 @@ def test_the_old_log_format_states_resolution_and_the_broadcast_window() -> None
 
 
 def test_the_current_format_still_reads_its_own_lines() -> None:
-    from dvbviewer_timer.log_metadata import parse_log_facts
+    from avior_mediamanagement.log_metadata import parse_log_facts
 
     text = (
         "Device: Tvheadend:9983 1\nEventID: 1, PDC: 0x1\nTimer Name: X\n"

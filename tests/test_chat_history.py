@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from dvbviewer_timer.chat_history import ChatHistory, title_from
+from avior_mediamanagement.chat_history import ChatHistory, title_from
 
 
 def test_a_thread_is_archived_with_a_title_from_the_first_question(tmp_path: Path) -> None:
@@ -74,7 +74,7 @@ def test_deleting_a_thread_removes_its_messages(tmp_path: Path) -> None:
 
 
 def test_only_the_newest_threads_are_kept(tmp_path: Path) -> None:
-    from dvbviewer_timer.chat_history import MAX_CHATS
+    from avior_mediamanagement.chat_history import MAX_CHATS
 
     history = ChatHistory(tmp_path / "chats.sqlite")
     for index in range(MAX_CHATS + 3):

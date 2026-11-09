@@ -114,6 +114,7 @@ export const de: Record<string, string> = {
   "Configure at least one movie root.": "Mindestens einen Filmordner konfigurieren.",
   "Configured channel IDs not currently returned by DVBMS are retained until removed or restored.":
     "Konfigurierte Sender-IDs, die DVBMS derzeit nicht liefert, bleiben erhalten, bis sie entfernt oder wieder verfügbar sind.",
+  "Recording automation and library": "Aufnahmeplanung und Bibliothek",
   "Configured channels are not in the Media Server": "Konfigurierte Sender fehlen im Media Server",
   "Configured movie roots": "Konfigurierte Filmordner",
   Conflicts: "Konflikte",

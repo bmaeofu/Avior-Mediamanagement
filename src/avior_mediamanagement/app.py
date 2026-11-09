@@ -2733,7 +2733,7 @@ def create_app(
             max_age=7 * 24 * 3600,
         )
 
-    app = FastAPI(title="DVBViewer Timer", lifespan=lifespan)
+    app = FastAPI(title="Avior Mediamanagement", lifespan=lifespan)
     # The decision list is megabytes of JSON; the browser gets it compressed and
     # the tab opens in the time of a small request.
     app.add_middleware(GZipMiddleware, minimum_size=1024)

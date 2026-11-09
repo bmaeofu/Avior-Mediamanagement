@@ -135,7 +135,7 @@ def snapshot(args: argparse.Namespace) -> int:
 
 
 async def delete(args: argparse.Namespace) -> int:
-    from dvbviewer_timer.dvbms import DvbmsClient
+    from avior_mediamanagement.dvbms import DvbmsClient
 
     path = Path(args.source)
     data = json.loads(path.read_text(encoding="utf-8"))

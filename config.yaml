@@ -1,10 +1,10 @@
-# DVBViewer Timer configuration for the live UNRAID installation.
+# Avior Mediamanagement configuration for the live UNRAID installation.
 #
 # This file is a versioned reference of a working deployment, kept so the
 # configuration survives a lost local copy. It is NOT deployed automatically:
 # Compose mounts the directory, it does not create the file. Copy it manually to
-#   \\UMS\appdata\dvbviewer_timer\config\config.yaml
-# (host path /mnt/user/appdata/dvbviewer_timer/config/config.yaml) and keep it
+#   \\UMS\appdata\avior_mediamanagement\config\config.yaml
+# (host path /mnt/user/appdata/avior_mediamanagement/config/config.yaml) and keep it
 # owned by PUID:PGID. Use config.example.yaml as the starting point for a new
 # installation; this file carries the channel IDs of one specific setup.
 #

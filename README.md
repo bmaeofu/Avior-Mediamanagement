@@ -1,6 +1,6 @@
-# DVBViewer Timer Control
+# Avior Mediamanagement
 
-FastAPI and Vue/Vuetify service for selecting future DVBMS timers from the complete EPG on an explicit HD-channel whitelist. It applies configured film rules, scans existing `.mkv` files, evaluates duplicate-copy quality, and reconciles only timers it can prove it manages.
+FastAPI and Vue/Vuetify service for a media library that fills itself. It reads the complete EPG of an explicit channel whitelist, applies configured film rules, plans the timers of a DVBViewer Media Server or Tvheadend instance, scans the recordings on disk, judges duplicate copies by resolution, length and log, keeps the recording drive tidy, answers questions about all of it in a chat, and manages who may do what - local accounts or single sign-on through an OIDC provider.
 
 Timer creation and reconciliation are automatic. The GUI is for configuration and monitoring; it is not a per-event approval gate. Manual timers and legacy saved-search timers can suppress duplicate additions but are never edited or deleted by this service.
 
@@ -9,18 +9,18 @@ Timer creation and reconciliation are automatic. The GUI is for configuration an
 1. Clone this repository into the Komodo stack and create the persistent directories through the user share:
 
    ```sh
-   mkdir -p /mnt/user/appdata/dvbviewer_timer/config /mnt/user/appdata/dvbviewer_timer/state
-   cp config.example.yaml /mnt/user/appdata/dvbviewer_timer/config/config.yaml
-   chown -R 99:100 /mnt/user/appdata/dvbviewer_timer
+   mkdir -p /mnt/user/appdata/avior_mediamanagement/config /mnt/user/appdata/avior_mediamanagement/state
+   cp config.example.yaml /mnt/user/appdata/avior_mediamanagement/config/config.yaml
+   chown -R 99:100 /mnt/user/appdata/avior_mediamanagement
    ```
 
    The container runs as UID/GID `99:100` by default. Set `PUID` and `PGID` in the stack if the appdata share uses different ownership. Do not access or mount `/mnt/disk*`.
 
 2. Set `GIT_TOKEN` in the Komodo stack environment. It is passed to the image build as a build argument to fetch the private `movie_nfo_lib` (`movie-metadata` tag `v1.0.77`); without it the Compose variable interpolation fails immediately. Set `DVBMS_USER` and `DVBMS_PASS` if the Media Server requires authentication, and `LLM_API_KEY` only if the optional classifier is enabled. DVBMS/LLM credentials remain runtime environment secrets. Set `DVBVIEWER_TIMER_PORT` to change the host port (default `10015`).
 
-3. Edit `/mnt/user/appdata/dvbviewer_timer/config/config.yaml` or use the GUI after the first start. Set `server.base_url` to a DVBMS URL reachable from this container. Set `avior_go.mongo_url` to `mongodb://192.168.178.75:27017`, keep `database: "Avior"`, and ensure the container can reach port `27017`. The app reads the `name_exclude` and `sub_exclude` collections directly (field `Name`) on every reconciliation; no Avior API or UI copy is involved. Add exact DVBMS channel IDs to `channels`; populate `film_rules`; confirm `/media/tv` and `/media/transcoded`; and review the quality, timer-cap, padding, recording, timezone, and reconciliation settings. Empty channel/rule lists or an unset Mongo URL disable automatic scheduling.
+3. Edit `/mnt/user/appdata/avior_mediamanagement/config/config.yaml` or use the GUI after the first start. Set `server.base_url` to a DVBMS URL reachable from this container. Set `avior_go.mongo_url` to `mongodb://192.168.178.75:27017`, keep `database: "Avior"`, and ensure the container can reach port `27017`. The app reads the `name_exclude` and `sub_exclude` collections directly (field `Name`) on every reconciliation; no Avior API or UI copy is involved. Add exact DVBMS channel IDs to `channels`; populate `film_rules`; confirm `/media/tv` and `/media/transcoded`; and review the quality, timer-cap, padding, recording, timezone, and reconciliation settings. Empty channel/rule lists or an unset Mongo URL disable automatic scheduling.
 
-4. Deploy the stack. The container is named `dvbviewer-timer`; check it with `docker logs dvbviewer-timer` and `docker exec -it dvbviewer-timer sh`. Open `http://<unraid-host>:10015`. The service reconciles on the configured cadence: a restart waits one `timer.reconciliation_interval_seconds` when `state/last-run.json` records an earlier run, and reconciles at once when that file is missing, because the timer state is then unknown. Only the Overview buttons or a `POST` to `/api/reconcile` or `/api/replan` start a cycle on demand; a config save, an exclusion and an inclusion are stored and apply with the next scheduled cycle. The endpoints and their bodies are listed under *Driving the service from the command line*. Review Overview for connection, scanned-root, API, and timer-operation status.
+4. Deploy the stack. The container is named `avior-mediamanagement`; check it with `docker logs avior-mediamanagement` and `docker exec -it avior-mediamanagement sh`. Open `http://<unraid-host>:10015`. The service reconciles on the configured cadence: a restart waits one `timer.reconciliation_interval_seconds` when `state/last-run.json` records an earlier run, and reconciles at once when that file is missing, because the timer state is then unknown. Only the Overview buttons or a `POST` to `/api/reconcile` or `/api/replan` start a cycle on demand; a config save, an exclusion and an inclusion are stored and apply with the next scheduled cycle. The endpoints and their bodies are listed under *Driving the service from the command line*. Review Overview for connection, scanned-root, API, and timer-operation status.
 
 Compose mounts the user share `/mnt/user/media` at `/media` read-only. It mounts configuration at `/config` and SQLite state at `/state`; existing movies, logs, and sidecars are never modified. The application scans configured roots recursively and only considers `.mkv` files.
 
@@ -79,7 +79,7 @@ from `ADMIN_PASSWORD` on the next start, so nothing has to be deleted:
 
 Once the account has been used, `ADMIN_PASSWORD` changes nothing - the password
 in the database is the operator's own. To start over completely, stop the
-container, delete `/mnt/user/appdata/dvbviewer_timer/state/users.sqlite` and
+container, delete `/mnt/user/appdata/avior_mediamanagement/state/users.sqlite` and
 start it again: a fresh file creates `admin` with `admin`.
 
 Accounts and sessions live in `/state/users.sqlite`. Passwords are stored as
@@ -351,7 +351,7 @@ container and uses the credentials the stack already provides — they never hav
 to be typed into a shell:
 
 ```sh
-docker exec dvbviewer-timer python tools/external_timer_audit.py \
+docker exec avior-mediamanagement python tools/external_timer_audit.py \
     --service http://127.0.0.1:8080 \
     delete --from /state/external-timers.json --confirm
 ```
@@ -451,7 +451,7 @@ count can be checked before the call.
 `GET /api/llm-context` serves the glossary a chat client needs: what *Media-Library*
 means (all recordings under `media.search_paths`), what a *managed* timer is, what
 each `reason` text says, and which file or service holds which number. The
-document lives in `src/dvbviewer_timer/llm_context.md` next to the code it
+document lives in `src/avior_mediamanagement/llm_context.md` next to the code it
 describes, and a test fails when a tool is missing from it.
 
 The read side - `status`, `channels`, `decisions`, `timers`, `library`, `lookup`,
@@ -895,14 +895,14 @@ npm test
 npm run build
 ```
 
-`npm run build` writes the production UI into `src/dvbviewer_timer/static/`; that generated directory is ignored by Git. The Docker build compiles the UI and installs it in the Python package automatically.
+`npm run build` writes the production UI into `src/avior_mediamanagement/static/`; that generated directory is ignored by Git. The Docker build compiles the UI and installs it in the Python package automatically.
 
 Build the deployment image with the `GIT_TOKEN` environment variable set for the private shared library:
 
 ```sh
 GIT_TOKEN=<github-pat> docker compose build
 # or, without Compose:
-docker build --build-arg GIT_TOKEN=<github-pat> -t dvbviewer-timer .
+docker build --build-arg GIT_TOKEN=<github-pat> -t avior-mediamanagement .
 ```
 
 The token is only present inside the single `pip install` layer; the git credential helper entry is removed before the layer is committed. Build arguments are still visible in `docker history` for that layer, so use a `repo`-scoped PAT dedicated to this stack.
@@ -928,7 +928,7 @@ The container includes ffprobe from the `ffmpeg` package and serves the app on p
   cycle. The second remembers which names each of the 4,490 directories held, keyed by the
   directory's mtime: an unchanged directory is not listed again, which is where the scan
   spends its time on the shfs mount (one `readdir` costs ~8 ms there).
-- Back up `/mnt/user/appdata/dvbviewer_timer/config` and `/mnt/user/appdata/dvbviewer_timer/state` together. Do not back up or modify media through an array-disk path.
+- Back up `/mnt/user/appdata/avior_mediamanagement/config` and `/mnt/user/appdata/avior_mediamanagement/state` together. Do not back up or modify media through an array-disk path.
 - Verify connectivity from the container to the configured `server.base_url`; if the channel list is unavailable, check container DNS/networking and the Media Server's HTTP access settings.
 - Verify connectivity from the container to `avior_go.mongo_url` and that `Avior.name_exclude` / `Avior.sub_exclude` exist. A Mongo read failure is shown as `error` and blocks timer mutations.
 - Identification is by file name, so a series whose Info line carries no episode name collapses onto its bare title: `Catastrophe (4)` with the Info line `Serie Großbritannien 2016` becomes `Catastrophe (4)`, because `Serie` is a `sub_exclude` term that truncates the rest away. Every later season of that episode number then looks like the same recording. The cause is the exclusion list, not the planner; removing a genre word from `Avior.sub_exclude` changes the name Avior-Go writes and separates the seasons again.

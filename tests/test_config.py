@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from dvbviewer_timer.config import ConfigError, load_config
+from avior_mediamanagement.config import ConfigError, load_config
 
 
 def valid_config() -> dict:
@@ -251,14 +251,14 @@ def test_default_episode_patterns_present_without_series_block(tmp_path: Path) -
 
 def test_a_blank_condition_value_is_rejected() -> None:
     """An empty value matches every title, so the rule would include everything."""
-    from dvbviewer_timer.config import RuleCondition
+    from avior_mediamanagement.config import RuleCondition
 
     with pytest.raises(Exception):
         RuleCondition.model_validate({"field": "title", "operator": "contains", "value": "   "})
 
 
 def test_a_broken_regex_condition_is_rejected() -> None:
-    from dvbviewer_timer.config import RuleCondition
+    from avior_mediamanagement.config import RuleCondition
 
     with pytest.raises(Exception):
         RuleCondition.model_validate({"field": "title", "operator": "regex", "value": "(?:a|b"})
@@ -277,7 +277,7 @@ def test_the_stack_passes_every_environment_variable_the_loader_reads() -> None:
     configured" no matter what the operator enters in Komodo.
     """
     compose = yaml.safe_load((Path(__file__).resolve().parents[1] / "compose.yaml").read_text(encoding="utf-8"))
-    environment = compose["services"]["dvbviewer-timer"]["environment"]
+    environment = compose["services"]["avior-mediamanagement"]["environment"]
 
     for name in (
         "DVBMS_USER",
@@ -291,7 +291,7 @@ def test_the_stack_passes_every_environment_variable_the_loader_reads() -> None:
 
 
 def test_each_platform_gets_its_own_link() -> None:
-    from dvbviewer_timer.config import PlaybackConfig
+    from avior_mediamanagement.config import PlaybackConfig
 
     playback = PlaybackConfig(
         targets=[
@@ -324,7 +324,7 @@ def test_each_platform_gets_its_own_link() -> None:
 
 
 def test_a_path_outside_the_map_gets_no_link() -> None:
-    from dvbviewer_timer.config import PlaybackConfig
+    from avior_mediamanagement.config import PlaybackConfig
 
     playback = PlaybackConfig(
         targets=[{"template": "dvbplay://{{path}}", "path_map": {"/media": "X"}}]
@@ -335,13 +335,13 @@ def test_a_path_outside_the_map_gets_no_link() -> None:
 
 
 def test_without_a_target_there_is_no_link() -> None:
-    from dvbviewer_timer.config import PlaybackConfig
+    from avior_mediamanagement.config import PlaybackConfig
 
     assert PlaybackConfig().urls_for("/media/tv/x.mkv") == []
 
 
 def test_a_windows_share_gets_backslashes_throughout() -> None:
-    from dvbviewer_timer.config import PlaybackConfig
+    from avior_mediamanagement.config import PlaybackConfig
 
     playback = PlaybackConfig(
         targets=[
@@ -361,7 +361,7 @@ def test_the_stack_environment_sets_the_chat_limits(tmp_path) -> None:
     """Komodo sets these; unused names in the environment are silent traps."""
     import shutil
 
-    from dvbviewer_timer.config import load_config
+    from avior_mediamanagement.config import load_config
 
     config = tmp_path / "config.yaml"
     shutil.copy("config.example.yaml", config)
@@ -391,7 +391,7 @@ def test_the_fallback_inherits_the_reasoning_switch(tmp_path) -> None:
     """One setting, every host: a fallback that thinks for a minute is a surprise."""
     import shutil
 
-    from dvbviewer_timer.config import load_config
+    from avior_mediamanagement.config import load_config
 
     config = tmp_path / "config.yaml"
     shutil.copy("config.example.yaml", config)
@@ -418,7 +418,7 @@ def test_the_fallback_inherits_the_reasoning_switch(tmp_path) -> None:
 def test_an_explicit_fallback_setting_wins(tmp_path) -> None:
     import shutil
 
-    from dvbviewer_timer.config import load_config
+    from avior_mediamanagement.config import load_config
 
     config = tmp_path / "config.yaml"
     shutil.copy("config.example.yaml", config)
@@ -441,7 +441,7 @@ def test_an_explicit_fallback_setting_wins(tmp_path) -> None:
 def test_the_fallback_honours_a_think_switch_of_its_own(tmp_path) -> None:
     import shutil
 
-    from dvbviewer_timer.config import load_config
+    from avior_mediamanagement.config import load_config
 
     config = tmp_path / "config.yaml"
     shutil.copy("config.example.yaml", config)

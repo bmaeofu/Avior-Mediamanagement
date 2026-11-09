@@ -5,9 +5,9 @@ from __future__ import annotations
 from datetime import datetime
 from pathlib import Path
 
-from dvbviewer_timer.domain import TimerRecord
-from dvbviewer_timer.reconcile import _timer_for_owner
-from dvbviewer_timer.registry import TimerOperation, TimerRegistry
+from avior_mediamanagement.domain import TimerRecord
+from avior_mediamanagement.reconcile import _timer_for_owner
+from avior_mediamanagement.registry import TimerOperation, TimerRegistry
 
 
 def timer(timer_id: str, event_id: str, pdc: str, title: str) -> TimerRecord:

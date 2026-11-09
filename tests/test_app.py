@@ -8,18 +8,18 @@ from zoneinfo import ZoneInfo
 
 import httpx
 import yaml
-from dvbviewer_timer.registry import ManagedTimer, TimerOperation, timer_signature
-from dvbviewer_timer.avior import AviorMongoError
+from avior_mediamanagement.registry import ManagedTimer, TimerOperation, timer_signature
+from avior_mediamanagement.avior import AviorMongoError
 
-from dvbviewer_timer.domain import Channel, Decision, EpgEvent, TimerRecord
-from dvbviewer_timer.dvbms import DvbmsError
-from dvbviewer_timer.library import LibraryIndex, MovieFile, normalize_title
-from dvbviewer_timer.rules import canonical_movie_key
-from dvbviewer_timer.log_metadata import LogFacts, RecordingMetadata
-from dvbviewer_timer.app import TimerApplication
-from dvbviewer_timer.app import _apply_library_series
-from dvbviewer_timer.app import _apply_series_inclusion
-from dvbviewer_timer.app import create_app as _app_factory
+from avior_mediamanagement.domain import Channel, Decision, EpgEvent, TimerRecord
+from avior_mediamanagement.dvbms import DvbmsError
+from avior_mediamanagement.library import LibraryIndex, MovieFile, normalize_title
+from avior_mediamanagement.rules import canonical_movie_key
+from avior_mediamanagement.log_metadata import LogFacts, RecordingMetadata
+from avior_mediamanagement.app import TimerApplication
+from avior_mediamanagement.app import _apply_library_series
+from avior_mediamanagement.app import _apply_series_inclusion
+from avior_mediamanagement.app import create_app as _app_factory
 
 
 def app_factory(*args, **kwargs):
@@ -131,7 +131,7 @@ class FakeAviorDb:
         return self.log_includes
 
     def get_duplicate_policy(self):
-        from dvbviewer_timer.avior import DuplicatePolicy
+        from avior_mediamanagement.avior import DuplicatePolicy
 
         if self.error:
             raise self.error
@@ -766,7 +766,7 @@ def test_a_title_on_both_lists_is_written_as_a_warning_with_a_link(tmp_path: Pat
     )
     service = app.state.timer_service
     # The key carries the kind and the release year; derive it like the service.
-    from dvbviewer_timer.rules import canonical_movie_key, include_key as make_include_key
+    from avior_mediamanagement.rules import canonical_movie_key, include_key as make_include_key
 
     patterns = service.config.series.episode_patterns
     key, label = make_include_key(
@@ -798,7 +798,7 @@ def test_a_title_on_both_lists_is_written_as_a_warning_with_a_link(tmp_path: Pat
 
 
 def test_the_log_filters_by_class_and_time(tmp_path: Path) -> None:
-    from dvbviewer_timer.applog import ApplicationLog
+    from avior_mediamanagement.applog import ApplicationLog
 
     log = ApplicationLog(tmp_path)
     log.record("error", "cycle", "erster", key="a")
@@ -819,7 +819,7 @@ def test_the_log_filters_by_class_and_time(tmp_path: Path) -> None:
 
 def test_a_broken_dvbms_read_names_its_cause_and_reaches_the_log(tmp_path: Path) -> None:
     """A 500 without a message cost an hour; the reason belongs in the answer."""
-    from dvbviewer_timer.dvbms import DvbmsError
+    from avior_mediamanagement.dvbms import DvbmsError
 
     class BrokenTimers(FakeDvbms):
         async def get_timers(self):
@@ -850,8 +850,8 @@ def test_the_stored_timer_list_is_readable_again(tmp_path: Path) -> None:
     import json as json_module
     from datetime import datetime as dt
 
-    from dvbviewer_timer.app import _record_payload
-    from dvbviewer_timer.domain import TimerRecord
+    from avior_mediamanagement.app import _record_payload
+    from avior_mediamanagement.domain import TimerRecord
 
     config_path = tmp_path / "config.yaml"
     write_config(config_path)
@@ -997,7 +997,7 @@ def test_a_rescan_of_named_roots_keeps_the_rest_of_the_index(tmp_path: Path) -> 
 
 def test_the_log_of_a_recording_is_read_once_per_library(tmp_path: Path, monkeypatch) -> None:
     """Every page reload asks for the same rows; the share must not be read twice."""
-    from dvbviewer_timer import app as app_module
+    from avior_mediamanagement import app as app_module
 
     reads: list[str] = []
     original = app_module.log_facts_for
@@ -1038,7 +1038,7 @@ def test_the_log_of_a_recording_is_read_once_per_library(tmp_path: Path, monkeyp
 
 def test_the_search_filters_by_what_only_the_log_knows_and_pages_the_rest() -> None:
     """Airing date and length are checked before the page is cut."""
-    from dvbviewer_timer.app import _apply_library_view_filters
+    from avior_mediamanagement.app import _apply_library_view_filters
 
     result = {
         "recordings": [
@@ -1812,7 +1812,7 @@ def test_one_included_part_records_the_other_parts_of_the_broadcast() -> None:
     An operator wants the series, not part one, so an unresolved part of an
     included series is recorded too.
     """
-    from dvbviewer_timer.config import EpisodePattern
+    from avior_mediamanagement.config import EpisodePattern
 
     patterns = (EpisodePattern(name="folge-gesamt", pattern=r"\s*\(\s*\d{1,6}\s*/\s*\d{1,6}\s*\)\s*$"),)
     base = FakeDvbms().event
@@ -1835,7 +1835,7 @@ def test_one_included_part_records_the_other_parts_of_the_broadcast() -> None:
 
 
 def test_a_series_include_never_overrides_an_explicit_exclusion() -> None:
-    from dvbviewer_timer.config import EpisodePattern
+    from avior_mediamanagement.config import EpisodePattern
 
     patterns = (EpisodePattern(name="folge-gesamt", pattern=r"\s*\(\s*\d{1,6}\s*/\s*\d{1,6}\s*\)\s*$"),)
     base = FakeDvbms().event
@@ -1860,7 +1860,7 @@ def test_a_plain_episode_counter_does_not_pull_in_the_whole_series() -> None:
     Only "(1/2)" marks the parts of one broadcast; a plain counter names
     episodes that are each their own recording.
     """
-    from dvbviewer_timer.config import EpisodePattern
+    from avior_mediamanagement.config import EpisodePattern
 
     patterns = (
         EpisodePattern(name="folge-gesamt", pattern=r"\s*\(\s*\d{1,6}\s*/\s*\d{1,6}\s*\)\s*$"),
@@ -1891,8 +1891,8 @@ def test_a_plain_episode_counter_does_not_pull_in_the_whole_series() -> None:
 
 def test_an_episode_of_a_recorded_series_is_included_without_a_rule() -> None:
     """The library already holds the series, so the next episode is wanted."""
-    from dvbviewer_timer.config import EpisodePattern
-    from dvbviewer_timer.library import LibraryIndex
+    from avior_mediamanagement.config import EpisodePattern
+    from avior_mediamanagement.library import LibraryIndex
 
     patterns = (EpisodePattern(name="folge", pattern=r"\s*\(\s*\d{1,6}\s*\)\s*$"),)
     base = FakeDvbms().event
@@ -1929,8 +1929,8 @@ def test_an_episode_of_a_recorded_series_is_included_without_a_rule() -> None:
 
 def test_a_release_year_does_not_make_a_film_a_series() -> None:
     """Library names end with "(2024)" for the release year, not an episode."""
-    from dvbviewer_timer.app import _library_series_keys
-    from dvbviewer_timer.library import LibraryIndex
+    from avior_mediamanagement.app import _library_series_keys
+    from avior_mediamanagement.library import LibraryIndex
 
     def movie(name: str) -> MovieFile:
         return MovieFile(
@@ -1972,8 +1972,8 @@ def test_a_series_without_a_marker_is_not_completed_automatically() -> None:
     series are recorded with the Include button, which covers every airing of
     the title.
     """
-    from dvbviewer_timer.config import EpisodePattern
-    from dvbviewer_timer.library import LibraryIndex
+    from avior_mediamanagement.config import EpisodePattern
+    from avior_mediamanagement.library import LibraryIndex
 
     patterns = (EpisodePattern(name="folge", pattern=r"\s*\(\s*\d{1,6}\s*\)\s*$"),)
     base = FakeDvbms().event
@@ -2018,7 +2018,7 @@ def test_a_series_without_a_marker_is_not_completed_automatically() -> None:
 def test_the_daily_schedule_points_at_the_next_occurrence() -> None:
     from datetime import datetime, time
 
-    from dvbviewer_timer.app import seconds_until
+    from avior_mediamanagement.app import seconds_until
 
     morning = datetime(2026, 10, 28, 9, 0)
     evening = datetime(2026, 10, 28, 23, 0)
@@ -2390,7 +2390,7 @@ def test_a_timer_without_a_matching_airing_still_gets_its_recorded_name() -> Non
     Falling back to the movie key would collapse every episode of a series into
     one cap entry, which is the bug this replaces.
     """
-    from dvbviewer_timer.app import _generated_file_name_from_parts
+    from avior_mediamanagement.app import _generated_file_name_from_parts
 
     assert _generated_file_name_from_parts(
         "Abenteuer Wildnis", "Island", (), ()
@@ -2453,7 +2453,7 @@ def test_a_foreign_timer_duplicating_a_managed_broadcast_is_redundant(tmp_path: 
 
 def test_one_programme_under_two_names() -> None:
     """A saved-search timer may carry the full name, the managed one the title."""
-    from dvbviewer_timer.app import _same_programme
+    from avior_mediamanagement.app import _same_programme
 
     assert _same_programme(
         "Unzertrennlich nach Verona", "Unzertrennlich nach Verona - Fernsehfilm Deutschland 2018"
@@ -2469,7 +2469,7 @@ def test_one_exclusion_covers_the_issues_of_a_magazine() -> None:
     The separator is what distinguishes an issue from a different programme that
     merely starts with the same words.
     """
-    from dvbviewer_timer.app import _apply_series_exclusion
+    from avior_mediamanagement.app import _apply_series_exclusion
 
     excluded = {"rbb24reportage": "rbb24 Reportage", "unserland": "Unser Land"}
 
@@ -2656,7 +2656,7 @@ def test_a_save_with_a_stale_revision_is_refused(tmp_path: Path) -> None:
 
 def test_the_model_endpoints_come_from_the_environment(tmp_path: Path) -> None:
     """The stack holds the endpoints; the policy document does not."""
-    from dvbviewer_timer.config import load_config
+    from avior_mediamanagement.config import load_config
 
     config_path = tmp_path / "config.yaml"
     write_config(config_path)
@@ -2678,7 +2678,7 @@ def test_the_model_endpoints_come_from_the_environment(tmp_path: Path) -> None:
 
 def test_a_wrapped_pattern_is_unwrapped() -> None:
     """Models answer with the pattern alone, quoted, as a literal or as a call."""
-    from dvbviewer_timer.app import _pattern_candidates
+    from avior_mediamanagement.app import _pattern_candidates
 
     assert _pattern_candidates("r'\\bdoku\\w*'") == ["\\bdoku\\w*"]
     assert _pattern_candidates("re.compile(r'(?:a|b)')") == ["(?:a|b)"]
@@ -2694,7 +2694,7 @@ def test_the_pattern_assistant_sets_temperature_and_keep_alive_per_call(
     import json
     import types
 
-    import dvbviewer_timer.app as app_module
+    import avior_mediamanagement.app as app_module
 
     config_path = tmp_path / "config.yaml"
     write_config(config_path)
@@ -2841,7 +2841,7 @@ def test_a_moved_programme_shows_the_current_epg_slot_not_the_journal(
 
 def test_a_title_without_a_marker_counts_as_a_series_when_it_repeats(tmp_path: Path) -> None:
     """SOKO Wismar carries no episode marker; three days make it a series."""
-    from dvbviewer_timer.app import _recurring_titles
+    from avior_mediamanagement.app import _recurring_titles
 
     start = datetime(2026, 11, 1, 20, 15)
     entries = [("SOKO Wismar", start + timedelta(days=day)) for day in range(3)]
@@ -3000,9 +3000,9 @@ def test_external_timers_are_deleted_by_the_ids_the_overview_showed(tmp_path: Pa
 
 def test_a_channel_entry_overrides_the_timer_defaults() -> None:
     """Pre/post roll, format and EPG timing belong to the channel, not the app."""
-    from dvbviewer_timer.app import _channel_timer_options
-    from dvbviewer_timer.config import AppConfig
-    from dvbviewer_timer.domain import TimerOptions
+    from avior_mediamanagement.app import _channel_timer_options
+    from avior_mediamanagement.config import AppConfig
+    from avior_mediamanagement.domain import TimerOptions
 
     base = TimerOptions(
         pre_minutes=2,
@@ -3053,7 +3053,7 @@ def test_the_series_endpoint_reads_the_resolution_from_the_log(tmp_path) -> None
     """The index is name-only; the log beside a recording carries 1920x1080."""
     import asyncio
 
-    from dvbviewer_timer.library import log_facts_for
+    from avior_mediamanagement.library import log_facts_for
 
     recording = tmp_path / "In aller Freundschaft (1000) - Ringtausch.mkv"
     recording.write_bytes(b"")
@@ -3073,7 +3073,7 @@ def test_the_series_endpoint_reads_the_resolution_from_the_log(tmp_path) -> None
 
 
 def test_a_recording_without_a_log_states_no_resolution(tmp_path) -> None:
-    from dvbviewer_timer.library import log_facts_for
+    from avior_mediamanagement.library import log_facts_for
 
     recording = tmp_path / "Ohne Log.mkv"
     recording.write_bytes(b"")
@@ -3098,7 +3098,7 @@ def test_status_answers_while_a_slow_cycle_runs(tmp_path) -> None:
 
     import httpx
 
-    from dvbviewer_timer.library import LibraryIndex
+    from avior_mediamanagement.library import LibraryIndex
 
     config_path = tmp_path / "config.yaml"
     write_config(config_path)

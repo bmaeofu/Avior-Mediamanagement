@@ -3,8 +3,8 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-from dvbviewer_timer.maintenance import PoolPolicy
-from dvbviewer_timer.pending import PendingCache, pending_movies
+from avior_mediamanagement.maintenance import PoolPolicy
+from avior_mediamanagement.pending import PendingCache, pending_movies
 
 
 def pool_file(folder: Path, stem: str, info: str = "Spielfilm Deutschland 2008") -> Path:

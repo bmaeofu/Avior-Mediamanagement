@@ -3,7 +3,7 @@ from __future__ import annotations
 import pytest
 from pymongo.errors import PyMongoError
 
-from dvbviewer_timer.avior import AviorMongoError, AviorMongoRepository
+from avior_mediamanagement.avior import AviorMongoError, AviorMongoRepository
 
 
 class FakeCollection:

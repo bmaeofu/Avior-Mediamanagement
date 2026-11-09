@@ -6,12 +6,12 @@ from pathlib import Path
 
 import pytest
 
-from dvbviewer_timer.domain import Decision, EpgEvent, TimerRecord
-from dvbviewer_timer.library import LibraryIndex, MovieFile, normalize_title
-from dvbviewer_timer.log_metadata import LogFacts, RecordingMetadata
-from dvbviewer_timer.planner import plan_movie_timers
-from dvbviewer_timer.config import EpisodePattern, TimerConfig, QualityConfig
-from dvbviewer_timer.rules import canonical_movie_key
+from avior_mediamanagement.domain import Decision, EpgEvent, TimerRecord
+from avior_mediamanagement.library import LibraryIndex, MovieFile, normalize_title
+from avior_mediamanagement.log_metadata import LogFacts, RecordingMetadata
+from avior_mediamanagement.planner import plan_movie_timers
+from avior_mediamanagement.config import EpisodePattern, TimerConfig, QualityConfig
+from avior_mediamanagement.rules import canonical_movie_key
 
 NOW = datetime(2026, 10, 20, 12, 0)
 
@@ -544,7 +544,7 @@ def test_stale_managed_timer_releases_slot_for_changed_epg_airing() -> None:
 
 def test_year_collision_appends_the_release_year() -> None:
     """avior-go writes "Name (YYYY)" only when another film owns the bare name."""
-    from dvbviewer_timer.planner import _year_suffixed_keys
+    from avior_mediamanagement.planner import _year_suffixed_keys
 
     assert _year_suffixed_keys({"film"}, None) == set()
     assert _year_suffixed_keys({"film"}, 1999) == {"film1999"}
@@ -552,12 +552,12 @@ def test_year_collision_appends_the_release_year() -> None:
 
 def test_series_fallback_matches_a_recording_without_the_episode_marker() -> None:
     """A series recorded with an episode title but no marker sits on disk shorter."""
-    from dvbviewer_timer.library import (
+    from avior_mediamanagement.library import (
         index_entry,
         name_keys,
         series_episode_title_only,
     )
-    from dvbviewer_timer.planner import _movies_by_name
+    from avior_mediamanagement.planner import _movies_by_name
 
     index = library(index_entry(Path("/media/tv/KrimiHD/Morden im Norden - Filmriss.mkv")))
 
@@ -910,7 +910,7 @@ def test_a_film_keeps_one_cap_across_its_airings() -> None:
 @pytest.mark.parametrize("action", ["keep", "discard", "replace"])
 def test_a_worse_airing_is_never_planned(action: str) -> None:
     """A worse copy cannot replace a better one, whatever Avior does with it."""
-    from dvbviewer_timer.avior import DuplicatePolicy
+    from avior_mediamanagement.avior import DuplicatePolicy
 
     event = epg_event(21)
     desired = plan_movie_timers(
@@ -978,7 +978,7 @@ def test_a_tier_copy_counts_as_the_existing_recording() -> None:
 
 def test_a_discarding_avior_stops_at_the_better_copy() -> None:
     """With discard, a second-tier log problem cannot justify a recording."""
-    from dvbviewer_timer.avior import DuplicatePolicy
+    from avior_mediamanagement.avior import DuplicatePolicy
 
     better = replace(
         library_movie(),
@@ -1090,7 +1090,7 @@ def test_a_year_in_parentheses_is_still_a_different_film() -> None:
 
 
 def test_a_better_airing_is_planned_for_both_higher_quality_actions() -> None:
-    from dvbviewer_timer.avior import DuplicatePolicy
+    from avior_mediamanagement.avior import DuplicatePolicy
 
     for action in ("replace", "keep"):
         desired = plan_movie_timers(
@@ -1110,7 +1110,7 @@ def test_a_better_airing_is_planned_for_both_higher_quality_actions() -> None:
 
 
 def test_an_equal_recording_suppresses_the_timer_whatever_the_action_says() -> None:
-    from dvbviewer_timer.avior import DuplicatePolicy
+    from avior_mediamanagement.avior import DuplicatePolicy
 
     desired = plan_movie_timers(
         [decision(epg_event(21))],
@@ -1132,7 +1132,7 @@ def test_an_equal_recording_suppresses_the_timer_whatever_the_action_says() -> N
 
 def test_the_strip_patterns_find_a_recording_under_another_name() -> None:
     """Avior-Go compares names after removing its framing prefixes."""
-    from dvbviewer_timer.avior import DuplicatePolicy
+    from avior_mediamanagement.avior import DuplicatePolicy
 
     event = epg_event(21, title="Terra X - Mars")
     existing = replace(
@@ -1173,7 +1173,7 @@ def test_a_rule_can_ask_for_every_audio_track() -> None:
     """The global default keeps one track; a rule widens it for its broadcasts."""
     from dataclasses import replace as dataclass_replace
 
-    from dvbviewer_timer.domain import Decision
+    from avior_mediamanagement.domain import Decision
 
     event = epg_event(21)
     rule_decision = dataclass_replace(decision(event), all_audio_tracks=True)
@@ -1207,7 +1207,7 @@ def test_a_rule_can_ask_for_every_audio_track() -> None:
 
 def test_an_mp4_copy_does_not_count_as_an_existing_recording() -> None:
     """The library holds .mp4 for searching; only .mkv stops a recording."""
-    from dvbviewer_timer.planner import _existing_copies_status
+    from avior_mediamanagement.planner import _existing_copies_status
 
     as_mp4 = replace(library_movie(), path=Path("/media/tv/FilmeHD/Alles gelogen.mp4"))
     event = epg_event(21)
@@ -1222,7 +1222,7 @@ def test_an_mp4_copy_does_not_count_as_an_existing_recording() -> None:
 
 
 def test_the_mkv_beside_it_still_counts() -> None:
-    from dvbviewer_timer.planner import _existing_copies_status
+    from avior_mediamanagement.planner import _existing_copies_status
 
     as_mp4 = replace(library_movie(), path=Path("/media/tv/FilmeHD/Alles gelogen.mp4"))
     as_mkv = library_movie()

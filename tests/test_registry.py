@@ -4,8 +4,8 @@ from dataclasses import replace
 import json
 from datetime import datetime
 
-from dvbviewer_timer.domain import TimerRecord
-from dvbviewer_timer.registry import TimerOperation, TimerRegistry
+from avior_mediamanagement.domain import TimerRecord
+from avior_mediamanagement.registry import TimerOperation, TimerRegistry
 
 
 def timer() -> TimerRecord:
@@ -327,8 +327,8 @@ def test_a_timer_claimed_by_two_rows_keeps_only_the_matching_one(tmp_path) -> No
     import sqlite3
     from datetime import datetime
 
-    from dvbviewer_timer.domain import TimerRecord
-    from dvbviewer_timer.registry import TimerRegistry
+    from avior_mediamanagement.domain import TimerRecord
+    from avior_mediamanagement.registry import TimerRegistry
 
     registry = TimerRegistry(tmp_path / "registry.sqlite")
     start = datetime(2026, 11, 8, 13, 43)

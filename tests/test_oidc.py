@@ -17,8 +17,8 @@ from fastapi.responses import JSONResponse, RedirectResponse
 from joserfc import jwt
 from joserfc.jwk import RSAKey
 
-from dvbviewer_timer.app import create_app
-from dvbviewer_timer.auth import ROLE_ADMIN, ROLE_RO, ROLE_TI
+from avior_mediamanagement.app import create_app
+from avior_mediamanagement.auth import ROLE_ADMIN, ROLE_RO, ROLE_TI
 
 from tests.test_app import FakeAviorDb, FakeDvbms, empty_library, write_config
 

@@ -5,8 +5,8 @@ from __future__ import annotations
 from datetime import datetime
 from pathlib import Path
 
-from dvbviewer_timer.library import MovieFile
-from dvbviewer_timer.procedures import library_search
+from avior_mediamanagement.library import MovieFile
+from avior_mediamanagement.procedures import library_search
 
 
 def movie(name: str, info_line: str) -> MovieFile:
@@ -179,7 +179,7 @@ def test_the_two_other_orders_work_on_the_named_field() -> None:
 
 def test_the_title_field_offers_completions_from_the_index() -> None:
     """Typing three letters must not require knowing the exact file name."""
-    from dvbviewer_timer.procedures import library_suggest
+    from avior_mediamanagement.procedures import library_suggest
 
     titles = library_suggest(LIBRARY, "freund", limit=2)["titles"]
 
@@ -190,7 +190,7 @@ def test_the_title_field_offers_completions_from_the_index() -> None:
 
 def test_the_series_suggestion_ignores_every_episode_marker() -> None:
     """A file carrying the marker twice, and the season/episode form."""
-    from dvbviewer_timer.procedures import library_suggest
+    from avior_mediamanagement.procedures import library_suggest
 
     names = [
         "In aller Freundschaft (923) (923) - Wennschon - Dennschon",

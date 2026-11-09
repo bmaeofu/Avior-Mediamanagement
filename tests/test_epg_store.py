@@ -2,8 +2,8 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta
 
-from dvbviewer_timer.domain import EpgEvent
-from dvbviewer_timer.epg_store import EpgStore
+from avior_mediamanagement.domain import EpgEvent
+from avior_mediamanagement.epg_store import EpgStore
 
 
 def event(start: datetime, title: str = "Testfilm") -> EpgEvent:

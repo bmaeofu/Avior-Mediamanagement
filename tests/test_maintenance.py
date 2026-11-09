@@ -4,8 +4,8 @@ from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
 
-from dvbviewer_timer.library import LibraryIndex, MovieFile
-from dvbviewer_timer.maintenance import (
+from avior_mediamanagement.library import LibraryIndex, MovieFile
+from avior_mediamanagement.maintenance import (
     DEFAULT_TOLERANCE,
     PoolPolicy,
     move_to_archive,

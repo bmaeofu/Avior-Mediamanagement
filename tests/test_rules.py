@@ -9,9 +9,9 @@ import httpx
 
 import pytest
 
-from dvbviewer_timer.config import AppConfig, FilmRuleConfig, RuleCondition
-from dvbviewer_timer.domain import EpgEvent
-from dvbviewer_timer.rules import (
+from avior_mediamanagement.config import AppConfig, FilmRuleConfig, RuleCondition
+from avior_mediamanagement.domain import EpgEvent
+from avior_mediamanagement.rules import (
     ClassificationError,
     ClassificationResult,
     OpenAICompatibleClassifier,
@@ -347,8 +347,8 @@ def test_a_slot_without_a_description_uses_the_earlier_airing_text() -> None:
 
 def test_the_episode_number_is_exposed_to_the_rule_engine() -> None:
     """A threshold rule needs the counter, not just "is an episode"."""
-    from dvbviewer_timer.config import EpisodePattern
-    from dvbviewer_timer.rules import episode_number
+    from avior_mediamanagement.config import EpisodePattern
+    from avior_mediamanagement.rules import episode_number
 
     patterns = (
         EpisodePattern(name="folge-gesamt", pattern=r"\s*\(\s*\d{1,6}\s*/\s*\d{1,6}\s*\)\s*$"),
@@ -361,7 +361,7 @@ def test_the_episode_number_is_exposed_to_the_rule_engine() -> None:
 
 
 def test_an_episode_threshold_rule_compares_numbers() -> None:
-    from dvbviewer_timer.config import EpisodePattern
+    from avior_mediamanagement.config import EpisodePattern
 
     patterns = (EpisodePattern(name="folge", pattern=r"\s*\(\s*\d{1,6}\s*\)\s*$"),)
     rules = [
@@ -478,7 +478,7 @@ def test_not_contains_matches_an_empty_field_but_not_an_absent_one() -> None:
 
 def test_the_season_field_reads_the_standardised_marker() -> None:
     """A broadcaster switching from "(1042)" to "(S29/E01)" needs a season rule."""
-    from dvbviewer_timer.rules import season_number
+    from avior_mediamanagement.rules import season_number
 
     patterns = AppConfig.model_validate(
         {

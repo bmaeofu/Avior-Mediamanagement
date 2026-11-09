@@ -8,7 +8,7 @@ Uses the live sub_exclude/name_exclude lists, because those determine the
 generated name.
 
 Run inside the container:
-    docker exec dvbviewer-timer python /state/replay.py
+    docker exec avior-mediamanagement python /state/replay.py
 """
 
 from __future__ import annotations
@@ -18,12 +18,12 @@ import sys
 import time
 from pathlib import Path
 
-from dvbviewer_timer.avior import AviorMongoRepository
-from dvbviewer_timer.avior_filename import build_avior_output_name
-from dvbviewer_timer.config import load_config
-from dvbviewer_timer.dvbms import DvbmsClient
-from dvbviewer_timer.library import name_keys, scan_library, series_episode_title_only
-from dvbviewer_timer.rules import canonical_movie_key, event_info_line_and_year
+from avior_mediamanagement.avior import AviorMongoRepository
+from avior_mediamanagement.avior_filename import build_avior_output_name
+from avior_mediamanagement.config import load_config
+from avior_mediamanagement.dvbms import DvbmsClient
+from avior_mediamanagement.library import name_keys, scan_library, series_episode_title_only
+from avior_mediamanagement.rules import canonical_movie_key, event_info_line_and_year
 
 SERIES = ("Morden im Norden", "Hubert ohne Staller", "Die Kanzlei")
 

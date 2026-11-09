@@ -1,14 +1,14 @@
 services:
-  dvbviewer-timer:
+  avior-mediamanagement:
     build:
       context: .
       dockerfile: Dockerfile
       args:
         GIT_TOKEN: ${GIT_TOKEN:?GIT_TOKEN is required to install movie_nfo_lib}
-    # Without this Docker derives "dvbviewer-timer-dvbviewer-timer-1" from the
+    # Without this Docker derives "avior-mediamanagement-avior-mediamanagement-1" from the
     # project and service name. The explicit name keeps docker exec and the
     # stack tooling stable.
-    container_name: dvbviewer-timer
+    container_name: avior-mediamanagement
     restart: unless-stopped
     user: "${PUID:-99}:${PGID:-100}"
     environment:
@@ -56,8 +56,8 @@ services:
       # Housekeeping moves redundant recordings out of the DVBViewer pool; it
       # needs write access, which the read-only media mount must never give.
       - /mnt/user/recording_pool:/recording_pool:rw
-      - /mnt/user/appdata/dvbviewer_timer/config:/config:rw
-      - /mnt/user/appdata/dvbviewer_timer/state:/state:rw
+      - /mnt/user/appdata/avior_mediamanagement/config:/config:rw
+      - /mnt/user/appdata/avior_mediamanagement/state:/state:rw
       # Optional: the genre tables of move_transcoded. media.genre_rules points
       # at this path; without the mount the built-in rules stay in place.
       - /mnt/user/appdata/move_transcoded/config.yaml:/move_transcoded/config.yaml:ro

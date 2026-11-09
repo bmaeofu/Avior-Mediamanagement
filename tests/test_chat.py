@@ -11,7 +11,7 @@ from zoneinfo import ZoneInfo
 import httpx
 import pytest
 
-from dvbviewer_timer.chat import (
+from avior_mediamanagement.chat import (
     chat,
     misplaced_episodes,
     system_prompt,
@@ -542,7 +542,7 @@ def test_the_turn_reports_how_long_it_took() -> None:
 
 
 def test_the_answer_keeps_its_duration_in_the_archive(tmp_path: Path) -> None:
-    from dvbviewer_timer.chat_history import ChatHistory
+    from avior_mediamanagement.chat_history import ChatHistory
 
     history = ChatHistory(tmp_path / "chats.sqlite")
     history.save(
@@ -646,7 +646,7 @@ def test_a_correction_round_fixes_the_pairing() -> None:
 
 def test_a_long_thread_is_trimmed_to_the_window_before_the_request() -> None:
     """The window is known, so the request is made to fit instead of truncated."""
-    from dvbviewer_timer.chat import fit_conversation
+    from avior_mediamanagement.chat import fit_conversation
 
     tools = [{"type": "function", "function": {"name": "t", "description": "y" * 500}}]
     conversation: list[dict[str, object]] = [{"role": "system", "content": "s" * 10630}]

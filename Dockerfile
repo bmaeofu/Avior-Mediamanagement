@@ -18,7 +18,7 @@ COPY src/ ./src/
 # Operational tooling: snapshot, delete and audit the foreign DVBMS timers. It
 # runs inside the container so the DVBMS credentials never leave the environment.
 COPY tools/ ./tools/
-COPY --from=frontend-build /web/src/dvbviewer_timer/static/ ./src/dvbviewer_timer/static/
+COPY --from=frontend-build /web/src/avior_mediamanagement/static/ ./src/avior_mediamanagement/static/
 ARG GIT_TOKEN
 RUN set -eu; \
     git_config_key=""; \
@@ -32,4 +32,4 @@ RUN set -eu; \
     if [ -n "$git_config_key" ]; then git config --global --unset-all "$git_config_key"; fi; \
     rm -f /root/.gitconfig
 EXPOSE 8080
-CMD ["uvicorn", "dvbviewer_timer.app:create_app", "--factory", "--host", "0.0.0.0", "--port", "8080"]
+CMD ["uvicorn", "avior_mediamanagement.app:create_app", "--factory", "--host", "0.0.0.0", "--port", "8080"]

@@ -2981,7 +2981,7 @@ onBeforeUnmount(() => {
           <div class="brand-lockup">
             <div class="brand-mark"><v-icon icon="mdi-television-play" size="24" /></div>
             <div>
-              <h1>{{ t("Timer Control") }} <span class="eyebrow">{{ t("DVBViewer Media Server") }}</span></h1>
+              <h1>{{ t("Avior Mediamanagement") }} <span class="eyebrow">{{ t("Recording automation and library") }}</span></h1>
             </div>
           </div>
           <div class="topbar-actions">

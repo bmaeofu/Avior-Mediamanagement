@@ -10,10 +10,10 @@ import yaml
 from fastapi import FastAPI, Request
 from fastapi.responses import Response
 
-from dvbviewer_timer.app import TimerApplication
-from dvbviewer_timer.dvbms import DvbmsClient
-from dvbviewer_timer.library import scan_library
-from dvbviewer_timer.log_metadata import LogFacts
+from avior_mediamanagement.app import TimerApplication
+from avior_mediamanagement.dvbms import DvbmsClient
+from avior_mediamanagement.library import scan_library
+from avior_mediamanagement.log_metadata import LogFacts
 
 
 class FakeDvbmsServer:
@@ -143,7 +143,7 @@ class FakeAviorDb:
         return self.log_includes
 
     def get_duplicate_policy(self):
-        from dvbviewer_timer.avior import DuplicatePolicy
+        from avior_mediamanagement.avior import DuplicatePolicy
 
         return getattr(self, "duplicate_policy", None) or DuplicatePolicy()
 

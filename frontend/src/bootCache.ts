@@ -19,7 +19,7 @@ export interface BootCache {
   config?: unknown;
 }
 
-const DB_NAME = "dvbviewer-timer";
+const DB_NAME = "avior-mediamanagement";
 const STORE = "boot";
 const KEY = "last";
 /** The library page is stored apart: it changes on every visit, the boot state

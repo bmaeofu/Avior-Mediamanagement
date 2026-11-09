@@ -11,7 +11,7 @@ for a human reader.
 
 The vocabulary the model needs — what *Media-Library* means, managed versus foreign
 timers, every `reason` text, and which file or service holds which number — lives in
-[`src/dvbviewer_timer/llm_context.md`](../src/dvbviewer_timer/llm_context.md) and is
+[`src/avior_mediamanagement/llm_context.md`](../src/avior_mediamanagement/llm_context.md) and is
 served at `GET /api/llm-context`. It sits inside the package on purpose: the image
 copies only `src/`, and a test fails when a procedure is missing from it.
 

@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from dvbviewer_timer import genres
+from avior_mediamanagement import genres
 
 RULES = """
 series_genre_overrides:

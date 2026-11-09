@@ -8,7 +8,7 @@ export const LOCALES: { value: Locale; label: string; short: string }[] = [
   { value: "de", label: "Deutsch", short: "DE" },
 ];
 
-const STORAGE_KEY = "dvbviewer-timer-locale";
+const STORAGE_KEY = "avior-mediamanagement-locale";
 
 function storedLocale(): Locale | null {
   if (typeof localStorage === "undefined") return null;

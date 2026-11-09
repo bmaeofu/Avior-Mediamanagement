@@ -25,24 +25,24 @@
 
 ## File map
 
-Create the following files in the currently empty `C:/repos/DVBviewer_timer` application tree:
+Create the following files in the currently empty `C:/repos/Avior-Mediamanagement` application tree:
 
 ```text
 pyproject.toml
 config.example.yaml
 compose.yaml
 Dockerfile
-src/dvbviewer_timer/__init__.py
-src/dvbviewer_timer/domain.py
-src/dvbviewer_timer/config.py
-src/dvbviewer_timer/dvbms.py
-src/dvbviewer_timer/log_metadata.py
-src/dvbviewer_timer/library.py
-src/dvbviewer_timer/rules.py
-src/dvbviewer_timer/planner.py
-src/dvbviewer_timer/registry.py
-src/dvbviewer_timer/reconcile.py
-src/dvbviewer_timer/app.py
+src/avior_mediamanagement/__init__.py
+src/avior_mediamanagement/domain.py
+src/avior_mediamanagement/config.py
+src/avior_mediamanagement/dvbms.py
+src/avior_mediamanagement/log_metadata.py
+src/avior_mediamanagement/library.py
+src/avior_mediamanagement/rules.py
+src/avior_mediamanagement/planner.py
+src/avior_mediamanagement/registry.py
+src/avior_mediamanagement/reconcile.py
+src/avior_mediamanagement/app.py
 frontend/package.json
 frontend/vite.config.ts
 frontend/src/main.ts
@@ -65,7 +65,7 @@ README.md
 
 ## Task 1: Configuration and domain model
 
-**Files:** Create `pyproject.toml`, `config.example.yaml`, `src/dvbviewer_timer/domain.py`, `src/dvbviewer_timer/config.py`, and `tests/test_config.py`.
+**Files:** Create `pyproject.toml`, `config.example.yaml`, `src/avior_mediamanagement/domain.py`, `src/avior_mediamanagement/config.py`, and `tests/test_config.py`.
 
 **Interfaces:**
 
@@ -180,7 +180,7 @@ class LlmConfig(BaseModel):
 
 ## Task 2: DVBMS channel, EPG, and timer API client
 
-**Files:** Create `src/dvbviewer_timer/dvbms.py` and `tests/test_dvbms.py`.
+**Files:** Create `src/avior_mediamanagement/dvbms.py` and `tests/test_dvbms.py`.
 
 **Interfaces:**
 
@@ -203,7 +203,7 @@ class DvbmsClient:
 
 ## Task 3: Current log parsing and movie library inspection
 
-**Files:** `src/dvbviewer_timer/log_metadata.py`, `src/dvbviewer_timer/library.py`, `tests/test_log_metadata.py`, and `tests/test_library.py`; use `movie_metadata.metadata.extract_txt_metadata` from the pinned shared `movie_nfo_lib` dependency.
+**Files:** `src/avior_mediamanagement/log_metadata.py`, `src/avior_mediamanagement/library.py`, `tests/test_log_metadata.py`, and `tests/test_library.py`; use `movie_metadata.metadata.extract_txt_metadata` from the pinned shared `movie_nfo_lib` dependency.
 
 **Interfaces:**
 
@@ -262,7 +262,7 @@ def scan_library(roots: Sequence[Path], cache: MovieIndexCache) -> LibraryIndex:
 
 ## Task 4: EPG rules, movie grouping, and backup timer planner
 
-**Files:** Create `src/dvbviewer_timer/rules.py`, `src/dvbviewer_timer/planner.py`, and `tests/test_rules.py`, `tests/test_planner.py`.
+**Files:** Create `src/avior_mediamanagement/rules.py`, `src/avior_mediamanagement/planner.py`, and `tests/test_rules.py`, `tests/test_planner.py`.
 
 **Interfaces:**
 
@@ -308,7 +308,7 @@ def plan_movie_timers(events: Sequence[Decision], library: LibraryIndex, timers:
 
 ## Task 5: Durable registry and timer reconciliation
 
-**Files:** Create `src/dvbviewer_timer/registry.py`, `src/dvbviewer_timer/reconcile.py`, and `tests/test_registry.py`, `tests/test_reconcile.py`.
+**Files:** Create `src/avior_mediamanagement/registry.py`, `src/avior_mediamanagement/reconcile.py`, and `tests/test_registry.py`, `tests/test_reconcile.py`.
 
 **Interfaces:**
 
@@ -358,7 +358,7 @@ async def reconcile_timers(client: DvbmsClient, registry: TimerRegistry, desired
 
 ## Task 6: FastAPI service and Vue GUI
 
-**Files:** Create `src/dvbviewer_timer/app.py`, `avior.py`, `avior_filename.py`, `frontend/package.json`, `frontend/vite.config.ts`, `frontend/src/main.ts`, `frontend/src/App.vue`, `frontend/src/api.ts`, `frontend/src/config.ts`, `frontend/src/time.ts`, `frontend/src/timerPolicy.ts`, `frontend/src/types.ts`, `frontend/src/components/TimerTable.vue`, and backend/frontend tests.
+**Files:** Create `src/avior_mediamanagement/app.py`, `avior.py`, `avior_filename.py`, `frontend/package.json`, `frontend/vite.config.ts`, `frontend/src/main.ts`, `frontend/src/App.vue`, `frontend/src/api.ts`, `frontend/src/config.ts`, `frontend/src/time.ts`, `frontend/src/timerPolicy.ts`, `frontend/src/types.ts`, `frontend/src/components/TimerTable.vue`, and backend/frontend tests.
 
 **Interfaces:**
 
@@ -385,7 +385,7 @@ GET  /api/history       -> recent timer operation outcomes without payloads
 - [x] Build a multi-stage image: Node/Vite builds the UI into the Python package's `static/` directory; Python 3.12 runtime installs `movie-metadata` from private tag `v1.0.77` using a BuildKit-only GitHub token secret, plus ffprobe and timezone data, then serves FastAPI on port 8080.
 - [x] Configure Compose for Komodo: read-only `/mnt/user/media`, persisted config/state, configurable host port, server/LLM environment secrets, and the `movie_nfo_lib` GitHub token as a BuildKit-only secret. The Avior MongoDB URL is configurable; read failures block timer mutations.
 - [x] Document initial setup, HD channel whitelist, film rules, scan roots, quality policy, timer cap/defaults, timezone, DVBMS/MongoDB connectivity, and automatic reconciliation behavior without per-event approval.
-- [ ] Run Python tests with `PYTHONPATH="src;C:/repos/movie_nfo_lib" python -m pytest -v`, frontend tests/build, and `docker build --secret id=movie_nfo_lib_token,env=GIT_TOKEN -t dvbviewer-timer .`. Python (88 passed) and frontend (9 passed; build succeeded) checks passed; Docker Desktop startup timed out, the Linux-engine named pipe is absent, and Podman/Buildah are unavailable.
+- [ ] Run Python tests with `PYTHONPATH="src;C:/repos/movie_nfo_lib" python -m pytest -v`, frontend tests/build, and `docker build --secret id=movie_nfo_lib_token,env=GIT_TOKEN -t avior-mediamanagement .`. Python (88 passed) and frontend (9 passed; build succeeded) checks passed; Docker Desktop startup timed out, the Linux-engine named pipe is absent, and Podman/Buildah are unavailable.
 - [x] Run the fake-DVBMS integration smoke with a temporary media tree and current-format positive-error log: verify a capped date-spread timer, changed EPG time/PDC edit, no duplicate add, and an untouched manual timer.
 - [x] Start the app in a browser against the fake server; verify scan health, per-movie cap/date coverage, decisions, timer outcomes, and history. Close the browser after inspection.
 

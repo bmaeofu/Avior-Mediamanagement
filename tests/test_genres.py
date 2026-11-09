@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from dvbviewer_timer.genres import classify, directory_genre, library_genre
+from avior_mediamanagement.genres import classify, directory_genre, library_genre
 
 
 def test_the_directory_outranks_every_keyword() -> None:

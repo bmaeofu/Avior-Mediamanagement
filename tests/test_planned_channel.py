@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import date
 from pathlib import Path
 
-from dvbviewer_timer.procedures import planned
+from avior_mediamanagement.procedures import planned
 
 
 def timer(start: str, channel: str, title: str) -> dict[str, object]:
@@ -205,7 +205,7 @@ def test_a_planned_row_says_whether_the_film_is_already_recorded() -> None:
     """"Which of these are new" must come from one call, not from arithmetic."""
     from datetime import datetime
 
-    from dvbviewer_timer.library import MovieFile
+    from avior_mediamanagement.library import MovieFile
 
     rows = [
         timer("2026-11-01T20:13:00", "BR HD", "Rebecca"),

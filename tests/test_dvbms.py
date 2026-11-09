@@ -7,8 +7,8 @@ from urllib.parse import parse_qs
 import httpx
 import pytest
 
-from dvbviewer_timer.domain import Channel, EpgEvent, TimerOptions
-from dvbviewer_timer.dvbms import DvbmsClient, DvbmsError
+from avior_mediamanagement.domain import Channel, EpgEvent, TimerOptions
+from avior_mediamanagement.dvbms import DvbmsClient, DvbmsError
 
 
 CHANNEL_XML = """<?xml version="1.0" encoding="utf-8"?>
