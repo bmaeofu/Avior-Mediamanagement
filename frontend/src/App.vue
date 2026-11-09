@@ -5824,9 +5824,9 @@ h3 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -.015em; }
 .filter-grid > * { flex: 1 1 126px; min-width: 0; }
 /* Four digits need less room than a date, a title or a reason. */
 .filter-grid .filter-narrow { flex: 1 1 88px; max-width: 132px; }
-/* A year carries four digits and a label as long as the duration: it needs
-   its own width or the label is cut off. */
-.filter-grid .filter-year { flex: 1 1 112px; }
+/* A year carries four digits and a short label. It must not grow: as a flexible
+   column it took a third of the bar for four characters. */
+.filter-grid .filter-year { flex: 0 0 96px; max-width: 96px; }
 /* A select whose label is a sentence ("Added", "Sort by") needs the room
    its text asks for. */
 .filter-grid .filter-select { flex: 1 1 148px; }

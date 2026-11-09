@@ -38,8 +38,22 @@ function onOpen(value: boolean): void {
   if (value) draft.value = props.modelValue || today();
 }
 
-function choose(value: string | null | undefined): void {
-  emit("update:modelValue", value ?? "");
+/// Vuetify hands back the picked day as an ISO string in some versions and as a
+/// `Date` in others (and as an array when a range was selected). The field stores
+/// `YYYY-MM-DD` whatever arrives, so a click cannot end in an empty field.
+function toIsoDate(value: unknown): string {
+  if (typeof value === "string") return value.slice(0, 10);
+  if (value instanceof Date) {
+    const month = String(value.getMonth() + 1).padStart(2, "0");
+    const day = String(value.getDate()).padStart(2, "0");
+    return `${value.getFullYear()}-${month}-${day}`;
+  }
+  if (Array.isArray(value) && value.length) return toIsoDate(value[0]);
+  return "";
+}
+
+function choose(value: unknown): void {
+  emit("update:modelValue", toIsoDate(value));
   open.value = false;
 }
 
