@@ -591,40 +591,38 @@ DUPE_PATH = re.compile(r"^DupPath:\s*(.+?)\r?$", re.MULTILINE)
 DUPE_VERDICT = re.compile(r"^DuplicateLengthCheckModule:\s*(.+?)\r?$", re.MULTILINE)
 
 
-def info_log_dupe_verdict(info_log: Path) -> str | None:
-    """The duplicate-length verdict as the log wrote it, without the prefix.
+def info_log_facts(info_log: Path) -> tuple[str | None, Path | None]:
+    """What Avior-Go wrote about this recording: its verdict and the copy it compared.
 
-    The wording differs between Avior-Go versions ("new recording incomplete",
-    "new file too short for replacement: ..."), so nothing here parses the
-    sentence - what the log said is what the row shows.
+    The verdict is the line the operator's script greps; the wording differs
+    between Avior-Go versions ("new recording incomplete", "new file too short for
+    replacement: ..."), so nothing parses the sentence - what the log said is what
+    the row shows.
+
+    The path is what the module actually compared against. Series recordings prove
+    the point: the pool name ("Heiter bis tödlich - Henker & Richter (16)") and the
+    library name ("Henker & Richter (16) - Die Daltons von Büdringhausen") share no
+    key, so the name search misses a copy the log lists by path.
     """
     if not info_log.is_file():
-        return None
-    match = DUPE_VERDICT.search(read_text_file(info_log))
-    if match is None:
-        return None
-    value = match.group(1).strip()
-    if value.casefold().startswith("no encode - "):
-        value = value[len("no encode - ") :].strip()
-    return value or None
+        return None, None
+    content = read_text_file(info_log)
 
+    verdict: str | None = None
+    match = DUPE_VERDICT.search(content)
+    if match is not None:
+        value = match.group(1).strip()
+        if value.casefold().startswith("no encode - "):
+            value = value[len("no encode - ") :].strip()
+        verdict = value or None
 
-def info_log_dupe_path(info_log: Path) -> Path | None:
-    """The library copy Avior-Go named for this recording, if it named one.
+    dupe_path: Path | None = None
+    match = DUPE_PATH.search(content)
+    if match is not None:
+        value = match.group(1).strip().replace("\\", "/")
+        dupe_path = Path(value) if value else None
 
-    The path is what the module actually compared against. Series recordings
-    prove the point: the pool name ("Heiter bis tödlich - Henker & Richter (16)")
-    and the library name ("Henker & Richter (16) - Die Daltons von
-    Büdringhausen") share no key, so the name search misses a copy the log lists
-    by path.
-    """
-    if not info_log.is_file():
-        return None
-    match = DUPE_PATH.search(read_text_file(info_log))
-    if match is None:
-        return None
-    value = match.group(1).strip().replace("\\", "/")
-    return Path(value) if value else None
+    return verdict, dupe_path
 
 
 def hms_seconds(value: str) -> int | None:
@@ -818,6 +816,7 @@ def scan_short(
 
     recordings: list[ShortRecording] = []
     identities: dict[str, PoolIdentity] = {}
+    dupe_paths: dict[str, Path | None] = {}
     skipped: list[tuple[str, str]] = []
 
     for entry in entries:
@@ -862,6 +861,8 @@ def scan_short(
             source / f"{stem}.log", policy.resolution_pattern
         )
         identities[stem] = identity
+        verdict, dupe_path = info_log_facts(source / f"{stem}.ts.INFO.log")
+        dupe_paths[stem] = dupe_path
         recordings.append(
             ShortRecording(
                 stem=stem,
@@ -878,7 +879,7 @@ def scan_short(
                 audio=pool_audio_layout(source / f"{stem}.log", policy.audio_window_seconds),
                 width=video_width,
                 height=video_height,
-                verdict=info_log_dupe_verdict(source / f"{stem}.ts.INFO.log"),
+                verdict=verdict,
             )
         )
 
@@ -899,7 +900,7 @@ def scan_short(
             # The log names the copy Avior-Go compared against. It wins over the
             # name search: a series airing carries a different title in the pool
             # than in the library, and the log still says which file it was.
-            named = info_log_dupe_path(source / f"{recording.stem}.ts.INFO.log")
+            named = dupe_paths[recording.stem]
             resolved = by_path.get(named.as_posix()) if named is not None else None
             hits = (
                 [resolved]
