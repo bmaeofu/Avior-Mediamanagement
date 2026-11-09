@@ -2662,7 +2662,8 @@ function sortPoolEntries<T extends PoolEntry | ShortEntry>(key: string, entries:
 /// the same time; two tables listed it twice, which read as two recordings.
 type ShortRow = ShortEntry & Partial<PoolEntry>;
 
-function shortRows(task: PoolTask): ShortRow[] {
+/// The rows of one card: every recording once, filtered by the chosen chip.
+function taskRows(task: PoolTask): ShortRow[] {
   const merged = new Map<string, ShortRow>();
   for (const entry of task.too_short ?? []) merged.set(entry.stem, { ...entry });
   for (const entry of task.duplicates ?? []) {
@@ -2678,7 +2679,7 @@ function shortRows(task: PoolTask): ShortRow[] {
     if (view === "unique") return !entry.library_path;
     return true;
   });
-  const order = poolSort.value[`${poolKey(task)}:short`];
+  const order = poolSort.value[`${poolKey(task)}:${task.kind === "short" ? "short" : "duplicates"}`];
   if (!order) return rows;
   const factor = order.descending ? -1 : 1;
   return rows.sort((left, right) => {
@@ -2941,11 +2942,20 @@ const globalTimerRows = computed(() => {
   });
 });
 
+const globalHasFilters = computed(
+  () =>
+    Boolean(globalFrom.value || globalTo.value || globalGenre.value) ||
+    Boolean(globalMinMinutes.value.trim() || globalMaxMinutes.value.trim()) ||
+    Boolean(globalYearFrom.value.trim() || globalYearTo.value.trim()),
+);
+
 async function runGlobalSearch(resetPage = false): Promise<void> {
   const needle = globalQuery.value.trim();
   globalError.value = "";
   if (resetPage && globalPage.value !== 0) globalPage.value = 0;
-  if (!needle) {
+  // A date range without a title is a question too ("what arrived in October").
+  // Only an empty search without any filter clears the list.
+  if (!needle && !globalHasFilters.value) {
     globalSequence += 1;
     globalLibrary.value = [];
     globalRecordings.value = [];
@@ -3358,7 +3368,7 @@ onBeforeUnmount(() => {
 
               <v-alert v-if="globalError" type="error" variant="tonal" density="compact" class="run-error">{{ globalError }}</v-alert>
 
-              <template v-if="globalQuery.trim()">
+              <template v-if="globalQuery.trim() || globalHasFilters">
                 <section class="global-group">
                   <p class="eyebrow">{{ t("MEDIA LIBRARY") }}<span class="muted small-note"> · {{ globalTotal }}</span></p>
                   <div v-if="!globalLibraryRows.length" class="muted small-note">{{ t("Nothing there.") }}</div>
@@ -4497,7 +4507,7 @@ onBeforeUnmount(() => {
                      chip filter. A file can be short and a duplicate at the same time;
                      two tables listed it twice and read like two recordings. -->
                 <template v-if="task.kind === 'short'">
-                  <div v-if="!shortRows(task).length" class="empty-state compact">
+                  <div v-if="!taskRows(task).length" class="empty-state compact">
                     {{ t("No recording matches this view.") }}</div>
                   <div v-else class="table-scroll">
                     <table class="data-table">
@@ -4514,7 +4524,7 @@ onBeforeUnmount(() => {
                         </tr>
                       </thead>
                       <tbody>
-                        <tr v-for="entry in shortRows(task)" :key="entry.stem">
+                        <tr v-for="entry in taskRows(task)" :key="entry.stem">
                           <td>
                             <v-checkbox-btn
                               :model-value="poolSelectionFor(task).includes(entry.stem)"
@@ -4578,13 +4588,13 @@ onBeforeUnmount(() => {
                   </div>
                 </template>
 
-                <!-- Task: recordings the library already holds. -->
-                <template v-if="task.kind !== 'short'">
-                  <div
-                    v-if="poolViewFor(task) !== 'unique' && !(task.duplicates ?? []).length && !(task.unique ?? []).length"
-                    class="empty-state compact"
-                  >{{ t("No duplicate in the pool.") }}</div>
-                  <div v-else-if="poolViewFor(task) !== 'unique'" class="table-scroll">
+                <!-- Task: recordings the library already holds. One table, the
+                     chips switch between the groups - the same shape as the short
+                     pool, with the library copy beside the pool file. -->
+                <template v-else>
+                  <div v-if="!taskRows(task).length" class="empty-state compact">
+                    {{ t("No recording matches this view.") }}</div>
+                  <div v-else class="table-scroll">
                     <table class="data-table">
                       <thead>
                         <tr>
@@ -4598,7 +4608,7 @@ onBeforeUnmount(() => {
                         </tr>
                       </thead>
                       <tbody>
-                        <tr v-for="entry in poolSorted(task, 'duplicates') as PoolEntry[]" :key="entry.stem">
+                        <tr v-for="entry in taskRows(task)" :key="entry.stem">
                           <td>
                             <v-checkbox-btn
                               :model-value="poolSelectionFor(task).includes(entry.stem)"
@@ -4607,16 +4617,19 @@ onBeforeUnmount(() => {
                           </td>
                           <td>
                             <strong>{{ entry.name || entry.title }}</strong>
-                            <span class="table-subtitle">{{ entry.channel }} · {{ formatDate(entry.recorded_at) }} · {{ entry.duration }}</span>
+                            <span class="table-subtitle">{{ entry.channel }} · {{ formatDate(entry.recorded_at) }}<template v-if="entry.duration"> · {{ entry.duration }}</template></span>
                           </td>
                           <td>{{ entry.year ?? "—" }}</td>
                           <td>{{ entry.audio ?? "—" }}</td>
                           <td>{{ formatBytes(entry.size) }}</td>
                           <td>
-                            {{ entry.library_path }}
-                            <span class="table-subtitle">
-                              {{ formatBytes(entry.library_size ?? 0) }}<template v-if="entry.library_duration_minutes"> · {{ entry.library_duration_minutes }} min</template><template v-if="entry.library_resolution"> · {{ entry.library_resolution }}</template>
-                            </span>
+                            <template v-if="entry.library_path">
+                              {{ entry.library_path }}
+                              <span class="table-subtitle">
+                                {{ formatBytes(entry.library_size ?? 0) }}<template v-if="entry.library_duration_minutes"> · {{ entry.library_duration_minutes }} min</template><template v-if="entry.library_resolution"> · {{ entry.library_resolution }}</template>
+                              </span>
+                            </template>
+                            <template v-else>—</template>
                           </td>
                           <td>
                             <v-btn
@@ -4630,8 +4643,6 @@ onBeforeUnmount(() => {
                               @click="play(entry)"
                             >
                               {{ t("Play new") }}</v-btn>
-                            <!-- Always present: a missing button looks like a bug, a
-                                 disabled one explains that the library holds no copy. -->
                             <v-btn
                               size="x-small"
                               variant="outlined"
@@ -4652,8 +4663,8 @@ onBeforeUnmount(() => {
                               color="primary"
                               prepend-icon="mdi-file-document-multiple-outline"
                               class="play-chip"
-                              :title="`Text files and the library copy of ${entry.title}`"
-                              @click="openSidecars(entry.path, undefined, { path: entry.library_path, size: entry.library_size, minutes: entry.library_duration_minutes, resolution: entry.library_resolution })"
+                              :title="`Text files beside ${entry.title}`"
+                              @click="openSidecars(entry.path)"
                             >
                               {{ t("RECINFO") }}</v-btn>
                           </td>
@@ -4661,96 +4672,7 @@ onBeforeUnmount(() => {
                       </tbody>
                     </table>
                   </div>
-                  <!-- The recordings the library does not hold yet. They may be
-                       moved by hand as well, so they are selectable too. -->
-                  <div
-                    v-if="poolViewFor(task) !== 'duplicates'"
-                    class="unique-block"
-                  >
-                    <p class="eyebrow">{{ t("Unique recordings in the pool") }} · {{ (task.unique ?? []).length }}</p>
-                    <p v-if="!(task.unique ?? []).length" class="empty-state compact">{{ t("No unique recording in the pool.") }}</p>
-                    <div class="table-scroll">
-                      <table class="data-table">
-                        <thead>
-                          <tr>
-                            <th></th>
-                            <th class="sortable" @click="togglePoolSort(`${poolKey(task)}:unique`, 'name')">{{ t("Name") }}<v-icon v-if="poolSort[`${poolKey(task)}:unique`]?.field === 'name'" :icon="poolSort[`${poolKey(task)}:unique`].descending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th>
-                            <th class="sortable" @click="togglePoolSort(`${poolKey(task)}:unique`, 'year')">{{ t("Year") }}<v-icon v-if="poolSort[`${poolKey(task)}:unique`]?.field === 'year'" :icon="poolSort[`${poolKey(task)}:unique`].descending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th>
-                            <th class="sortable" @click="togglePoolSort(`${poolKey(task)}:unique`, 'audio')">{{ t("Audio") }}<v-icon v-if="poolSort[`${poolKey(task)}:unique`]?.field === 'audio'" :icon="poolSort[`${poolKey(task)}:unique`].descending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th>
-                            <th class="sortable" @click="togglePoolSort(`${poolKey(task)}:unique`, 'size')">{{ t("Size") }}<v-icon v-if="poolSort[`${poolKey(task)}:unique`]?.field === 'size'" :icon="poolSort[`${poolKey(task)}:unique`].descending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th>
-                            <th></th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          <tr v-for="entry in poolSorted(task, 'unique') as PoolEntry[]" :key="entry.stem">
-                            <td>
-                              <v-checkbox-btn
-                                :model-value="poolSelectionFor(task).includes(entry.stem)"
-                                @update:model-value="togglePoolStem(task, entry.stem)"
-                              />
-                            </td>
-                            <td>
-                              <strong>{{ entry.name || entry.title }}</strong>
-                              <span class="table-subtitle">{{ entry.channel }} · {{ formatDate(entry.recorded_at) }}<template v-if="entry.duration"> · {{ entry.duration }}</template></span>
-                            </td>
-                            <td>{{ entry.year ?? "—" }}</td>
-                            <td>{{ entry.audio ?? "—" }}</td>
-                            <td>{{ formatBytes(entry.size) }}</td>
-                            <td>
-                              <v-btn
-                                v-if="playUrl(entry)"
-                                size="x-small"
-                                variant="tonal"
-                                color="primary"
-                                prepend-icon="mdi-play"
-                                class="play-chip"
-                                :title="entry.path ?? ''"
-                                @click="play(entry)"
-                              >{{ t("Play") }}</v-btn>
-                              <v-btn
-                                v-if="entry.path"
-                                size="x-small"
-                                variant="outlined"
-                                color="primary"
-                                prepend-icon="mdi-file-document-multiple-outline"
-                                class="play-chip"
-                                :title="`Text files beside ${entry.title}`"
-                                @click="openSidecars(entry.path)"
-                              >{{ t("RECINFO") }}</v-btn>
-                            </td>
-                          </tr>
-                        </tbody>
-                      </table>
-                    </div>
-                  </div>
                 </template>
-
-                <div class="pool-actions">
-                  <v-btn
-                    color="primary"
-                    prepend-icon="mdi-archive-arrow-down-outline"
-                    :disabled="!poolSelectionFor(task).length || poolMoving"
-                    @click="poolMoveMode = 'archive'; poolMoveTask = task"
-                  >
-                    {{ t("Move {count} to the recycle bin", { count: poolSelectionFor(task).length }) }}
-                  </v-btn>
-                  <!-- A second destination for the same selection: the folder a
-                       re-encode or a manual pass works through. -->
-                  <v-btn
-                    v-if="task.move_target"
-                    variant="tonal"
-                    color="primary"
-                    prepend-icon="mdi-folder-move-outline"
-                    :disabled="!poolSelectionFor(task).length || poolMoving"
-                    @click="poolMoveMode = 'move'; poolMoveTask = task"
-                  >
-                    {{ t("Move {count} to {folder}", { count: poolSelectionFor(task).length, folder: moveTargetName(task) }) }}
-                  </v-btn>
-                </div>
-
-                <div v-if="(task.skipped ?? []).length" class="muted small-note">
-                  {{ t("{count} recording(s) could not be measured and stay.", { count: (task.skipped ?? []).length }) }}
-                </div>
               </template>
             </v-card>
 
@@ -6020,7 +5942,9 @@ h3 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -.015em; }
 /* A select whose label is a sentence ("Added", "Sort by") needs the room
    its text asks for. */
 .filter-grid .filter-select { flex: 1 1 148px; }
-.filter-grid .filter-date { flex: 0 1 140px; }
+/* A date plus its calendar button: 140px cut "10.11.2026" at the last digit.
+   The width is fixed so the value is always readable, never shrunk. */
+.filter-grid .filter-date { flex: 0 0 168px; min-width: 168px; max-width: 168px; }
 .filter-grid > .v-btn, .filter-grid > .v-btn-toggle, .filter-grid .filter-action { flex: 0 0 auto; }
 /* A search field has to show what was typed: twenty characters plus the clear
    button. One column of the grid is too narrow for that, so it takes two. */

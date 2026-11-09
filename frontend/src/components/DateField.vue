@@ -13,6 +13,10 @@ const props = defineProps<{
   modelValue: string;
   label: string;
 }>();
+
+// A class written at the call site belongs on the field, so the filter grid can
+// size it; the menu wrapper is no grid item.
+defineOptions({ inheritAttrs: false });
 const emit = defineEmits<{ "update:modelValue": [value: string] }>();
 
 const open = ref(false);
@@ -70,7 +74,7 @@ function clear(): void {
   <v-menu :model-value="open" :close-on-content-click="false" location="bottom start" offset="4" @update:model-value="onOpen">
     <template #activator="{ props: activator }">
       <v-text-field
-        v-bind="activator"
+        v-bind="{ ...activator, ...$attrs }"
         :model-value="display"
         :label="label"
         :placeholder="'TT.MM.JJJJ'"

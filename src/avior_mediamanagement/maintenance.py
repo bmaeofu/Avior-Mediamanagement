@@ -419,6 +419,20 @@ def scan_pool(
     )
 
 
+# What counts as the recording itself. The pool holds whatever the media server
+# wrote; a name-based search for ".ts" missed the .mkv and .mp4 recordings, and
+# without a path the row had no play link.
+VIDEO_SUFFIXES = frozenset({".ts", ".mkv", ".mp4", ".m2ts", ".mpg", ".mpeg", ".avi", ".mov", ".webm"})
+
+
+def video_file(files: Iterable[Path]) -> Path | None:
+    """The recording among its sidecars, whatever container it uses."""
+    return next(
+        (entry for entry in files if entry.suffix.casefold() in VIDEO_SUFFIXES),
+        None,
+    )
+
+
 def _sidecar_seconds(value: str | None) -> int | None:
     """`01:30:00` from a sidecar as seconds, None when it is not a time."""
     if not value:
@@ -670,14 +684,7 @@ class ShortRecording:
     @property
     def video_path(self) -> Path | None:
         """The recording itself, without the sidecars that share its stem."""
-        return next(
-            (
-                entry
-                for entry in self.files
-                if entry.name.endswith(".ts") and not entry.name.endswith(".INFO.log")
-            ),
-            None,
-        )
+        return video_file(self.files)
 
 
 @dataclass(frozen=True)

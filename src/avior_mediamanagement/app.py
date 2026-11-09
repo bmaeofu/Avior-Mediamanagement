@@ -98,6 +98,7 @@ from .maintenance import (
     ShortTolerance,
     move_to_archive,
     scan_pool as scan_pool_folder,
+    video_file,
     scan_short,
 )
 from . import procedures as procedures_module
@@ -2230,9 +2231,7 @@ class TimerApplication:
     def pool_report(self, scan: PoolScan) -> dict[str, object]:
         def row(match: object) -> dict[str, object]:
             recording = match.recording
-            video = next(
-                (entry for entry in recording.files if entry.suffix == ".ts"), None
-            )
+            video = video_file(recording.files)
             return {
                 "stem": recording.stem,
                 "title": recording.title,
@@ -2277,13 +2276,10 @@ class TimerApplication:
                         "size": recording.size,
                         "duration": recording.duration,
                         "files": [entry.name for entry in recording.files],
-                        "path": next(
-                            (
-                                entry.as_posix()
-                                for entry in recording.files
-                                if entry.suffix == ".ts"
-                            ),
-                            None,
+                        "path": (
+                            video_file(recording.files).as_posix()
+                            if video_file(recording.files) is not None
+                            else None
                         ),
                     }
                     for recording in scan.unique
@@ -2429,7 +2425,18 @@ class TimerApplication:
         """
         if not self.config.playback.targets:
             return result
-        for key in ("library", "existing", "new", "timers", "recordings", "too_short", "duplicates"):
+        # Every list a pool report can name. "unique" was missing, so those rows
+        # had no play link at all.
+        for key in (
+            "library",
+            "existing",
+            "new",
+            "timers",
+            "recordings",
+            "too_short",
+            "duplicates",
+            "unique",
+        ):
             rows = result.get(key)
             if not isinstance(rows, list):
                 continue
