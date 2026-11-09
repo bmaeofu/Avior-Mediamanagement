@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import re
 import shutil
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 from typing import Iterable, Sequence
@@ -574,16 +574,29 @@ class ShortScan:
     skipped: tuple[tuple[str, str], ...] = ()
     errors: tuple[str, ...] = ()
     scanned_at: datetime | None = None
+    # A short pool is a pool like any other: its recordings are also checked
+    # against the library, because a broken file whose film the library already
+    # holds needs no re-encode - it belongs in the recycle bin.
+    duplicates: tuple[ShortRecording, ...] = ()
+    unique: tuple[ShortRecording, ...] = ()
+    # The library copy behind a duplicate, per recording name.
+    library_hits: dict[str, MovieFile] = field(default_factory=dict)
 
     @property
     def too_short(self) -> tuple[ShortRecording, ...]:
         return tuple(entry for entry in self.recordings if entry.too_short)
 
+    def library_match_for(self, name: str) -> MovieFile | None:
+        """The library copy that makes this recording redundant, if any."""
+        return self.library_hits.get(name)
+
     def match_for(self, stem: str) -> ShortMatch | None:
         entry = self.move_candidate(stem)
         if entry is None:
             return None
-        return ShortMatch(recording=entry, reason="shorter than the tolerance")
+        if entry.too_short:
+            return ShortMatch(recording=entry, reason="shorter than the tolerance")
+        return ShortMatch(recording=entry, reason="the library already holds this recording")
 
     def move_candidate(self, stem: str) -> ShortRecording | None:
         """A recording only moves while it is still too short.
@@ -592,7 +605,12 @@ class ShortScan:
         since the last scan stays.
         """
         entry = next((item for item in self.recordings if item.stem == stem), None)
-        return entry if entry is not None and entry.too_short else None
+        if entry is None:
+            return None
+        if entry.too_short:
+            return entry
+        # A duplicate is a deliberate choice: the operator picked the row.
+        return entry if any(item.stem == stem for item in self.duplicates) else None
 
 
 def scan_short(
@@ -600,6 +618,7 @@ def scan_short(
     archive: Path,
     rules: Sequence[ShortTolerance] = DEFAULT_TOLERANCE,
     policy: PoolPolicy | None = None,
+    library: LibraryIndex | None = None,
 ) -> ShortScan:
     """Compare what was recorded with what the sidecar planned.
 
@@ -674,6 +693,22 @@ def scan_short(
             )
         )
 
+    duplicates: list[ShortRecording] = []
+    unique: list[ShortRecording] = []
+    hits_by_name: dict[str, MovieFile] = {}
+    if library is not None:
+        # The comparison the duplicate pool uses: Avior-Go's key over the name it
+        # would write, against the names the library already holds.
+        by_avior = avior_index(library.movies, policy.strip_patterns)
+        for recording in recordings:
+            key = duplicate_key(recording.name, policy.strip_patterns)
+            hits = by_avior.get(key)
+            if hits:
+                duplicates.append(recording)
+                hits_by_name[recording.name] = hits[0]
+            else:
+                unique.append(recording)
+
     return ShortScan(
         source=source,
         archive=archive,
@@ -681,4 +716,7 @@ def scan_short(
         kept=tuple(entry for entry in recordings if not entry.too_short),
         skipped=tuple(skipped),
         scanned_at=datetime.now().astimezone(),
+        duplicates=tuple(duplicates),
+        unique=tuple(unique),
+        library_hits=hits_by_name,
     )

@@ -2553,7 +2553,12 @@ function poolKey(task: PoolTask): string {
 function poolRows(task: PoolTask): string[] {
   // Select-all covers the list on screen: what the chip chose is what moves.
   if (task.kind === "short") {
-    return (task.too_short ?? []).map((entry) => entry.stem);
+    // The card lists both: broken recordings and the ones the library holds.
+    return [
+      ...(task.too_short ?? []),
+      ...(task.duplicates ?? []),
+      ...(task.unique ?? []),
+    ].map((entry) => entry.stem);
   }
   if (poolView.value === "duplicates") {
     return (task.duplicates ?? []).map((entry) => entry.stem);
@@ -4469,8 +4474,9 @@ onBeforeUnmount(() => {
                   </div>
                 </template>
 
-                <!-- Task: recordings the library already holds. -->
-                <template v-else>
+                <!-- Task: recordings the library already holds. A short pool is a
+                     pool too: what the library has needs no re-encode. -->
+                <template v-if="task.kind !== 'short' || (task.duplicates ?? []).length || (task.unique ?? []).length">
                   <div
                     v-if="poolView !== 'unique' && !(task.duplicates ?? []).length"
                     class="empty-state compact"

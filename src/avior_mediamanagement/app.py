@@ -2278,7 +2278,11 @@ class TimerApplication:
             for entry in pool.tolerance
         )
         return scan_short(
-            Path(pool.source), Path(pool.archive_path), rules, self._pool_policy()
+            Path(pool.source),
+            Path(pool.archive_path),
+            rules,
+            self._pool_policy(),
+            self.last_library,
         )
 
     def short_report(self, scan: ShortScan) -> dict[str, object]:
@@ -2302,9 +2306,20 @@ class TimerApplication:
                 "tolerance_minutes": entry.tolerance_minutes,
             }
 
+        def library_size(entry: object) -> int | None:
+            match = scan.library_match_for(entry.name)
+            return match.size if match is not None else None
+
         return self.with_play_links(
             {
                 "too_short": [row(entry) for entry in scan.too_short],
+                # A short pool is still a pool: what the library already holds is
+                # offered for the recycle bin, exactly like in the duplicate task.
+                "duplicates": [
+                    {**row(entry), "library_size": library_size(entry)}
+                    for entry in scan.duplicates
+                ],
+                "unique": [row(entry) for entry in scan.unique],
                 "skipped": [{"stem": stem, "reason": reason} for stem, reason in scan.skipped],
                 "errors": list(scan.errors),
             }

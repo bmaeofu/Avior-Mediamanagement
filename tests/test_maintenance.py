@@ -408,3 +408,19 @@ def test_pool_audio_is_unknown_without_a_log(tmp_path: Path) -> None:
     (pool / f"{stem}.log").unlink()
 
     assert read_pool_recording(pool, stem).audio is None
+
+def test_a_short_pool_also_reports_what_the_library_already_holds(tmp_path: Path) -> None:
+    """A broken file the library owns needs no re-encode - it goes to the bin."""
+    pool = tmp_path / "pool"
+    pool.mkdir()
+    short_recording(pool, "Rebecca_2026-11-01-20-13-06-arte HD (deu)", "02:05:00", "01:30:00")
+    short_recording(pool, "Fremd_2026-11-01-20-13-06-arte HD (deu)", "00:45:00", "00:20:00")
+    library = make_index(tmp_path)
+
+    scan = scan_short(pool, tmp_path / "archive", library=library)
+
+    assert len(scan.too_short) == 2
+    assert [entry.stem for entry in scan.duplicates] == ["Rebecca_2026-11-01-20-13-06-arte HD (deu)"]
+    assert [entry.stem for entry in scan.unique] == ["Fremd_2026-11-01-20-13-06-arte HD (deu)"]
+    # The duplicate is offered for a move, not only the too-short ones.
+    assert scan.move_candidate("Rebecca_2026-11-01-20-13-06-arte HD (deu)") is not None
