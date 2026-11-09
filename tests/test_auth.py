@@ -256,3 +256,18 @@ def test_a_fresh_state_starts_with_admin_admin(tmp_path: Path) -> None:
     assert login.status_code == 200
     assert me.json()["role"] == ROLE_ADMIN
     assert me.json()["must_change_password"] is True
+
+def test_admin_password_recovers_an_account_that_was_never_used(tmp_path: Path) -> None:
+    """A forgotten initial password is recoverable without deleting the state."""
+    store = UserStore(tmp_path / "users.sqlite")
+    assert store.ensure_admin()[1] == "created"
+
+    # Repeating it is harmless: an unused account is simply set again.
+    assert store.ensure_admin("admin")[1] == "reset"
+    assert store.ensure_admin("neues-start-1")[1] == "reset"
+    assert store.verify("admin", "neues-start-1") is not None
+
+    # Once the account has been used, an environment variable no longer wins.
+    store.set_password("admin", "eigenes-passwort-1", must_change_password=False)
+    assert store.ensure_admin("nochmal-1")[1] == ""
+    assert store.verify("admin", "eigenes-passwort-1") is not None

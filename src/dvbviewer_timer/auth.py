@@ -173,8 +173,16 @@ class UserStore:
             return None
         return self._user(row)
 
-    def set_password(self, username: str, password: str, *, must_change_password: bool) -> User:
-        _validate_password(password)
+    def set_password(
+        self,
+        username: str,
+        password: str,
+        *,
+        must_change_password: bool,
+        enforce_minimum: bool = True,
+    ) -> User:
+        if enforce_minimum:
+            _validate_password(password)
         with self._connect() as connection:
             cursor = connection.execute(
                 "UPDATE users SET password = ?, must_change_password = ? WHERE username = ?",
@@ -199,28 +207,46 @@ class UserStore:
             connection.execute("DELETE FROM users WHERE username = ?", (name,))
         self.drop_sessions(name)
 
-    def ensure_admin(self, password: str | None = None) -> tuple[User | None, bool]:
+    def ensure_admin(self, password: str | None = None) -> tuple[User | None, str]:
         """The first administrator, created once.
 
-        Returns the account and whether it was created now. `ADMIN_PASSWORD`
-        overrides the default; without it the account starts as admin/admin and
-        has to replace it at the first sign-in.
+        Returns the account and what happened: "created", "reset" or "" when
+        nothing had to be done. `ADMIN_PASSWORD` overrides the default; without it
+        the account starts as admin/admin and has to replace it at the first
+        sign-in.
+
+        An account that was never used is reset to that password, so a forgotten
+        initial password can be recovered without touching the state directory. An
+        account already in use is never overwritten by an environment variable.
         """
-        existing = self.list()
-        if existing:
-            return (None, False)
-        # The default password is short on purpose and exempt from the minimum:
-        # the account is unusable until the first sign-in replaces it, and a
-        # startup that refuses to create the only account would lock the operator
-        # out of their own service.
-        user = self.create(
-            DEFAULT_ADMIN_USERNAME,
-            password or DEFAULT_ADMIN_PASSWORD,
-            ROLE_ADMIN,
-            must_change_password=True,
-            enforce_minimum=False,
-        )
-        return (user, True)
+        if not self.list():
+            # The default password is short on purpose and exempt from the
+            # minimum: the account is unusable until the first sign-in replaces
+            # it, and a startup that refuses to create the only account would lock
+            # the operator out of their own service.
+            user = self.create(
+                DEFAULT_ADMIN_USERNAME,
+                password or DEFAULT_ADMIN_PASSWORD,
+                ROLE_ADMIN,
+                must_change_password=True,
+                enforce_minimum=False,
+            )
+            return (user, "created")
+        current = self.get(DEFAULT_ADMIN_USERNAME)
+        if (
+            password
+            and current is not None
+            and current.role == ROLE_ADMIN
+            and current.must_change_password
+        ):
+            self.set_password(
+                current.username,
+                password,
+                must_change_password=True,
+                enforce_minimum=False,
+            )
+            return (self.get(current.username), "reset")
+        return (None, "")
 
     @staticmethod
     def _user(row: sqlite3.Row) -> User:

@@ -52,6 +52,22 @@ administrator cannot be deleted, and the own account cannot be deleted either.
 A reset ends every open session of that account, and changing a password does
 the same - the browser that asked receives a fresh cookie, so it stays signed in.
 
+### Forgot the password of the first account
+
+An account that has never been used (`must_change_password` still set) is reset
+from `ADMIN_PASSWORD` on the next start, so nothing has to be deleted:
+
+1. Set `ADMIN_PASSWORD` in the Komodo stack environment (any value, `admin` is
+   fine for the first sign-in).
+2. Restart the container. The log says
+   `[auth] Startpasswort von 'admin' aus ADMIN_PASSWORD gesetzt`.
+3. Sign in with that password and choose your own.
+
+Once the account has been used, `ADMIN_PASSWORD` changes nothing - the password
+in the database is the operator's own. To start over completely, stop the
+container, delete `/mnt/user/appdata/dvbviewer_timer/state/users.sqlite` and
+start it again: a fresh file creates `admin` with `admin`.
+
 Accounts and sessions live in `/state/users.sqlite`. Passwords are stored as
 PBKDF2-SHA256 with a per-user salt; a session is a random token whose SHA-256 is
 what the database holds. The cookie is `HttpOnly` and `SameSite=Lax`; it is not
