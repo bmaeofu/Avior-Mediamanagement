@@ -771,6 +771,7 @@ def scan_short(
         return ShortScan(source=source, archive=archive, errors=(f"{source}: {exc}",))
 
     recordings: list[ShortRecording] = []
+    identities: dict[str, PoolIdentity] = {}
     skipped: list[tuple[str, str]] = []
 
     for entry in entries:
@@ -814,6 +815,7 @@ def scan_short(
         video_width, video_height = pool_video_size(
             source / f"{stem}.log", policy.resolution_pattern
         )
+        identities[stem] = identity
         recordings.append(
             ShortRecording(
                 stem=stem,
@@ -838,32 +840,40 @@ def scan_short(
     hits_by_name: dict[str, MovieFile] = {}
     better: set[str] = set()
     if library is not None:
-        # The comparison the duplicate pool uses: Avior-Go's key over the name it
-        # would write, against the names the library already holds.
-        by_avior = avior_index(library.movies, policy.strip_patterns)
+        # The planner's question, with the planner's keys: every name the
+        # recording can answer to (title, episode-only, prefixes and banners
+        # dropped, Avior's strip key), then the same quality verdict. Comparing
+        # one key only missed the copies that differ in a prefix, in the series
+        # name or in the release year.
+        by_avior = avior_index(library.movies, policy.strip_patterns) if policy.strip_patterns else {}
+        tiers = quality_tier_index(library.movies, policy.quality_tier_pattern)
         for recording in recordings:
-            key = duplicate_key(recording.name, policy.strip_patterns)
-            hits = by_avior.get(key)
-            if not hits:
-                unique.append(recording)
-                continue
-            verdict = quality_verdict(
-                recording,
-                hits[0],
-                resolution_min_improvement_percent=(
-                    quality.resolution_min_improvement_percent if quality else 20
-                ),
-                duration_tolerance_percent=(
-                    quality.duration_tolerance_percent if quality else 20
-                ),
-            )
-            if verdict == "better":
-                # Keeping it is the point: never offered for a move.
-                better.add(recording.stem)
+            hits = library_candidates(library, identities[recording.stem], by_avior, tiers)
+            # One copy the recording does not beat is enough: the film is here.
+            matches = [
+                movie
+                for movie in hits
+                if quality_verdict(
+                    recording,
+                    movie,
+                    resolution_min_improvement_percent=(
+                        quality.resolution_min_improvement_percent if quality else 20
+                    ),
+                    duration_tolerance_percent=(
+                        quality.duration_tolerance_percent if quality else 20
+                    ),
+                )
+                != "better"
+            ]
+            if not matches:
+                if hits:
+                    # Longer than every copy the library holds: keeping it is the
+                    # point, so it is never offered for a move.
+                    better.add(recording.stem)
                 unique.append(recording)
             else:
                 duplicates.append(recording)
-                hits_by_name[recording.name] = hits[0]
+                hits_by_name[recording.name] = matches[0]
 
     return ShortScan(
         source=source,

@@ -347,6 +347,39 @@ def test_moving_a_short_recording_carries_its_files(tmp_path: Path) -> None:
     assert sorted(entry.name for entry in archive.iterdir()) == [f"{stem}.log", f"{stem}.ts", f"{stem}.txt"]
 
 
+def test_a_year_suffixed_library_copy_counts_for_a_short_recording(tmp_path: Path) -> None:
+    """The planner resolves a year collision through the library index.
+
+    Avior-Go writes "Name (YYYY)" when the bare name belongs to another year, so
+    the bare name alone finds nothing. The short pool asks the same question as
+    the planner, otherwise a copy the library holds reads as unique.
+    """
+    pool = tmp_path / "pool"
+    pool.mkdir()
+    stem = "Rebecca_2026-11-01-20-13-06-arte HD (deu)"
+    short_recording(pool, stem, "02:05:00", "01:30:00")
+    (pool / f"{stem}.txt").write_text(
+        "[General]\nVersion=1.1\n\n[Media]\nChannel=arte HD (deu)\n\n[0]\n"
+        "Duration=02:05:00\nTitle=Rebecca\nInfo=Spielfilm USA 1940\n",
+        encoding="utf-8",
+    )
+
+    # `movie()` writes the sidecar next to the file, so the folder has to exist.
+    (tmp_path / "library").mkdir()
+    library_movie = movie(tmp_path / "library" / "Rebecca (1940).mkv", "02:05:00", PLOT)
+    library = LibraryIndex(
+        movies=(library_movie,),
+        by_canonical_key={},
+        scan_errors=(),
+        by_name_key={"rebecca1940": (library_movie,)},
+    )
+
+    scan = scan_short(pool, tmp_path / "archive", policy=DEFAULT_POLICY, library=library)
+
+    assert [entry.stem for entry in scan.duplicates] == [stem]
+    assert scan.unique == ()
+
+
 def test_a_short_recording_carries_the_name_avior_writes(tmp_path: Path) -> None:
     pool = tmp_path / "pool"
     pool.mkdir()
