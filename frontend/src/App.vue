@@ -55,6 +55,7 @@ import {
 } from "./config";
 import type { LogEntry } from "./api";
 import type {
+  ShortEntry,
   ChannelAvailability,
   DecisionResult,
   ExcludedSeries,
@@ -2563,6 +2564,62 @@ function poolRows(task: PoolTask): string[] {
   return [...(task.duplicates ?? []), ...(task.unique ?? [])].map((entry) => entry.stem);
 }
 
+/// Housekeeping tables sort like every other table: a column head toggles the
+/// order, and each task keeps its own so one card does not move another.
+type PoolSortField = "name" | "year" | "planned" | "recorded" | "missing" | "tolerance" | "audio" | "size" | "library";
+const poolSort = ref<Record<string, { field: PoolSortField; descending: boolean }>>({});
+
+function togglePoolSort(key: string, field: PoolSortField): void {
+  const current = poolSort.value[key];
+  if (current && current.field === field) {
+    poolSort.value = { ...poolSort.value, [key]: { field, descending: !current.descending } };
+    return;
+  }
+  poolSort.value = { ...poolSort.value, [key]: { field, descending: false } };
+}
+
+function poolSortValue(entry: PoolEntry | ShortEntry, field: PoolSortField): string | number {
+  const short = entry as ShortEntry;
+  switch (field) {
+    case "year":
+      return entry.year ?? -1;
+    case "planned":
+      return short.planned_seconds ?? -1;
+    case "recorded":
+      return short.recorded_seconds ?? -1;
+    case "missing":
+      return short.shortfall_seconds ?? -1;
+    case "tolerance":
+      return short.tolerance_minutes ?? -1;
+    case "audio":
+      return (entry.audio ?? "").toLowerCase();
+    case "size":
+      return entry.size ?? -1;
+    case "library":
+      return entry.library_size ?? -1;
+    default:
+      return (entry.name || entry.title || "").toLowerCase();
+  }
+}
+
+function sortPoolEntries<T extends PoolEntry | ShortEntry>(key: string, entries: T[]): T[] {
+  const order = poolSort.value[key];
+  if (!order) return entries;
+  const factor = order.descending ? -1 : 1;
+  return [...entries].sort((left, right) => {
+    const a = poolSortValue(left, order.field);
+    const b = poolSortValue(right, order.field);
+    return a < b ? -factor : a > b ? factor : 0;
+  });
+}
+
+function poolSorted(task: PoolTask, kind: "short" | "duplicates" | "unique"): (PoolEntry | ShortEntry)[] {
+  const key = `${poolKey(task)}:${kind}`;
+  if (kind === "short") return sortPoolEntries(key, task.too_short ?? []);
+  if (kind === "duplicates") return sortPoolEntries(key, task.duplicates ?? []);
+  return sortPoolEntries(key, task.unique ?? []);
+}
+
 function poolSelectionFor(task: PoolTask): string[] {
   return poolSelection.value[poolKey(task)] ?? [];
 }
@@ -4356,17 +4413,17 @@ onBeforeUnmount(() => {
                       <thead>
                         <tr>
                           <th></th>
-                          <th>{{ t("Name") }}</th>
-                          <th>{{ t("Year") }}</th>
-                          <th>{{ t("Planned") }}</th>
-                          <th>{{ t("Recorded") }}</th>
-                          <th>{{ t("Missing") }}</th>
-                          <th>{{ t("Tolerance") }}</th>
+                          <th class="sortable" @click="togglePoolSort(`${poolKey(task)}:short`, 'name')">{{ t("Name") }}<v-icon v-if="poolSort[`${poolKey(task)}:short`]?.field === 'name'" :icon="poolSort[`${poolKey(task)}:short`].descending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th>
+                          <th class="sortable" @click="togglePoolSort(`${poolKey(task)}:short`, 'year')">{{ t("Year") }}<v-icon v-if="poolSort[`${poolKey(task)}:short`]?.field === 'year'" :icon="poolSort[`${poolKey(task)}:short`].descending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th>
+                          <th class="sortable" @click="togglePoolSort(`${poolKey(task)}:short`, 'planned')">{{ t("Planned") }}<v-icon v-if="poolSort[`${poolKey(task)}:short`]?.field === 'planned'" :icon="poolSort[`${poolKey(task)}:short`].descending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th>
+                          <th class="sortable" @click="togglePoolSort(`${poolKey(task)}:short`, 'recorded')">{{ t("Recorded") }}<v-icon v-if="poolSort[`${poolKey(task)}:short`]?.field === 'recorded'" :icon="poolSort[`${poolKey(task)}:short`].descending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th>
+                          <th class="sortable" @click="togglePoolSort(`${poolKey(task)}:short`, 'missing')">{{ t("Missing") }}<v-icon v-if="poolSort[`${poolKey(task)}:short`]?.field === 'missing'" :icon="poolSort[`${poolKey(task)}:short`].descending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th>
+                          <th class="sortable" @click="togglePoolSort(`${poolKey(task)}:short`, 'tolerance')">{{ t("Tolerance") }}<v-icon v-if="poolSort[`${poolKey(task)}:short`]?.field === 'tolerance'" :icon="poolSort[`${poolKey(task)}:short`].descending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th>
                           <th></th>
                         </tr>
                       </thead>
                       <tbody>
-                        <tr v-for="entry in task.too_short" :key="entry.stem">
+                        <tr v-for="entry in poolSorted(task, 'short') as ShortEntry[]" :key="entry.stem">
                           <td>
                             <v-checkbox-btn
                               :model-value="poolSelectionFor(task).includes(entry.stem)"
@@ -4423,16 +4480,16 @@ onBeforeUnmount(() => {
                       <thead>
                         <tr>
                           <th></th>
-                          <th>{{ t("Name") }}</th>
-                          <th>{{ t("Year") }}</th>
-                          <th>{{ t("Audio") }}</th>
-                          <th>{{ t("Size") }}</th>
-                          <th>{{ t("In the library") }}</th>
+                          <th class="sortable" @click="togglePoolSort(`${poolKey(task)}:duplicates`, 'name')">{{ t("Name") }}<v-icon v-if="poolSort[`${poolKey(task)}:duplicates`]?.field === 'name'" :icon="poolSort[`${poolKey(task)}:duplicates`].descending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th>
+                          <th class="sortable" @click="togglePoolSort(`${poolKey(task)}:duplicates`, 'year')">{{ t("Year") }}<v-icon v-if="poolSort[`${poolKey(task)}:duplicates`]?.field === 'year'" :icon="poolSort[`${poolKey(task)}:duplicates`].descending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th>
+                          <th class="sortable" @click="togglePoolSort(`${poolKey(task)}:duplicates`, 'audio')">{{ t("Audio") }}<v-icon v-if="poolSort[`${poolKey(task)}:duplicates`]?.field === 'audio'" :icon="poolSort[`${poolKey(task)}:duplicates`].descending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th>
+                          <th class="sortable" @click="togglePoolSort(`${poolKey(task)}:duplicates`, 'size')">{{ t("Size") }}<v-icon v-if="poolSort[`${poolKey(task)}:duplicates`]?.field === 'size'" :icon="poolSort[`${poolKey(task)}:duplicates`].descending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th>
+                          <th class="sortable" @click="togglePoolSort(`${poolKey(task)}:duplicates`, 'library')">{{ t("In the library") }}<v-icon v-if="poolSort[`${poolKey(task)}:duplicates`]?.field === 'library'" :icon="poolSort[`${poolKey(task)}:duplicates`].descending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th>
                           <th></th>
                         </tr>
                       </thead>
                       <tbody>
-                        <tr v-for="entry in task.duplicates" :key="entry.stem">
+                        <tr v-for="entry in poolSorted(task, 'duplicates') as PoolEntry[]" :key="entry.stem">
                           <td>
                             <v-checkbox-btn
                               :model-value="poolSelectionFor(task).includes(entry.stem)"
@@ -4491,15 +4548,15 @@ onBeforeUnmount(() => {
                         <thead>
                           <tr>
                             <th></th>
-                            <th>{{ t("Name") }}</th>
-                            <th>{{ t("Year") }}</th>
-                            <th>{{ t("Audio") }}</th>
-                            <th>{{ t("Size") }}</th>
+                            <th class="sortable" @click="togglePoolSort(`${poolKey(task)}:unique`, 'name')">{{ t("Name") }}<v-icon v-if="poolSort[`${poolKey(task)}:unique`]?.field === 'name'" :icon="poolSort[`${poolKey(task)}:unique`].descending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th>
+                            <th class="sortable" @click="togglePoolSort(`${poolKey(task)}:unique`, 'year')">{{ t("Year") }}<v-icon v-if="poolSort[`${poolKey(task)}:unique`]?.field === 'year'" :icon="poolSort[`${poolKey(task)}:unique`].descending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th>
+                            <th class="sortable" @click="togglePoolSort(`${poolKey(task)}:unique`, 'audio')">{{ t("Audio") }}<v-icon v-if="poolSort[`${poolKey(task)}:unique`]?.field === 'audio'" :icon="poolSort[`${poolKey(task)}:unique`].descending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th>
+                            <th class="sortable" @click="togglePoolSort(`${poolKey(task)}:unique`, 'size')">{{ t("Size") }}<v-icon v-if="poolSort[`${poolKey(task)}:unique`]?.field === 'size'" :icon="poolSort[`${poolKey(task)}:unique`].descending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th>
                             <th></th>
                           </tr>
                         </thead>
                         <tbody>
-                          <tr v-for="entry in task.unique" :key="entry.stem">
+                          <tr v-for="entry in poolSorted(task, 'unique') as PoolEntry[]" :key="entry.stem">
                             <td>
                               <v-checkbox-btn
                                 :model-value="poolSelectionFor(task).includes(entry.stem)"
