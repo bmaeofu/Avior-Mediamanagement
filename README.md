@@ -679,6 +679,10 @@ asks it separately ("Film in the library" / "Not in the library"). A recording
 that entered the folder under the older percentage rule can pass the length check
 today; it stays unique when no copy exists.
 
+The summary chips filter the table. Short-recording tasks open on the
+`Shorter than planned` filter; duplicate tasks open on the `Film in the library`
+filter when matches exist.
+
 ## What the library indexes
 
 `.mkv` and `.mp4` under the configured roots. Both are searched, listed and

@@ -306,17 +306,16 @@ const poolLoading = ref(false);
 const poolError = ref("");
 // One selection per pool folder, keyed by its source path.
 const poolSelection = ref<Record<string, string[]>>({});
-// Which list a task card shows. The duplicates are the task's own result, so they
-// are the default; the chips switch to the pool or to the unique recordings.
-// One view per task card: the chip of one pool must not reorder the next one.
+// Each card opens on its task's result; the chips switch to other groups.
+// One filter per task card: a chip must not change another pool's view.
 type PoolView = "all" | "short" | "duplicates" | "unique";
 const poolViews = ref<Record<string, PoolView>>({});
 
-/// What a card shows before the operator picks a chip: the duplicates, because
-/// they are the ones a housekeeping task exists for. Without any, everything.
+/// Short tasks open on shortfalls; duplicate tasks open on library matches.
 function poolViewFor(task: PoolTask): PoolView {
   const chosen = poolViews.value[poolKey(task)];
   if (chosen) return chosen;
+  if (task.kind === "short") return "short";
   return (task.duplicates ?? []).length ? "duplicates" : "all";
 }
 
@@ -2724,11 +2723,14 @@ function toggleAllPool(task: PoolTask): void {
 }
 
 function poolSelectedSize(task: PoolTask): number {
-  const rows = task.kind === "short"
-    ? task.too_short ?? []
+  const rows = new Map<string, PoolEntry | ShortEntry>();
+  const entries = task.kind === "short"
+    ? [...(task.too_short ?? []), ...(task.duplicates ?? []), ...(task.unique ?? [])]
     : [...(task.duplicates ?? []), ...(task.unique ?? [])];
-  return rows
-    .filter((entry) => poolSelectionFor(task).includes(entry.stem))
+  for (const entry of entries) rows.set(entry.stem, entry);
+  const selected = new Set(poolSelectionFor(task));
+  return [...rows.values()]
+    .filter((entry) => selected.has(entry.stem))
     .reduce((sum, entry) => sum + entry.size, 0);
 }
 
@@ -4688,6 +4690,27 @@ onBeforeUnmount(() => {
                     </table>
                   </div>
                 </template>
+                <div v-if="poolSelectionFor(task).length" class="pool-actions">
+                  <v-btn
+                    v-if="task.move_target"
+                    variant="outlined"
+                    color="primary"
+                    prepend-icon="mdi-folder-move-outline"
+                    :disabled="poolMoving"
+                    @click="poolMoveTask = task; poolMoveMode = 'move'"
+                  >
+                    {{ t("Move {count} to {folder}", { count: poolSelectionFor(task).length, folder: moveTargetName(task) }) }}
+                  </v-btn>
+                  <v-btn
+                    variant="outlined"
+                    color="error"
+                    prepend-icon="mdi-delete-outline"
+                    :disabled="poolMoving"
+                    @click="poolMoveTask = task; poolMoveMode = 'archive'"
+                  >
+                    {{ t("Move {count} to the recycle bin", { count: poolSelectionFor(task).length }) }}
+                  </v-btn>
+                </div>
               </template>
             </v-card>
 
