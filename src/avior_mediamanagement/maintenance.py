@@ -585,6 +585,29 @@ PLANNED = re.compile(r"^Duration=(\d{2}:\d{2}:\d{2})\r?$", re.MULTILINE)
 # "DupPath: /media/tv/KrimiHD/.../*.mkv" - the copy Avior-Go compared against.
 DUPE_PATH = re.compile(r"^DupPath:\s*(.+?)\r?$", re.MULTILINE)
 
+# "DuplicateLengthCheckModule: no encode - new recording incomplete: ..." - the
+# verdict that put the file where it is. The pool folder is filled by a script
+# that greps this line, so the card shows the same line.
+DUPE_VERDICT = re.compile(r"^DuplicateLengthCheckModule:\s*(.+?)\r?$", re.MULTILINE)
+
+
+def info_log_dupe_verdict(info_log: Path) -> str | None:
+    """The duplicate-length verdict as the log wrote it, without the prefix.
+
+    The wording differs between Avior-Go versions ("new recording incomplete",
+    "new file too short for replacement: ..."), so nothing here parses the
+    sentence - what the log said is what the row shows.
+    """
+    if not info_log.is_file():
+        return None
+    match = DUPE_VERDICT.search(read_text_file(info_log))
+    if match is None:
+        return None
+    value = match.group(1).strip()
+    if value.casefold().startswith("no encode - "):
+        value = value[len("no encode - ") :].strip()
+    return value or None
+
 
 def info_log_dupe_path(info_log: Path) -> Path | None:
     """The library copy Avior-Go named for this recording, if it named one.
@@ -687,6 +710,8 @@ class ShortRecording:
     audio: str | None = None
     width: int | None = None
     height: int | None = None
+    # The duplicate-length verdict from the .INFO.log, verbatim.
+    verdict: str | None = None
 
     @property
     def shortfall_seconds(self) -> int:
@@ -853,6 +878,7 @@ def scan_short(
                 audio=pool_audio_layout(source / f"{stem}.log", policy.audio_window_seconds),
                 width=video_width,
                 height=video_height,
+                verdict=info_log_dupe_verdict(source / f"{stem}.ts.INFO.log"),
             )
         )
 

@@ -367,6 +367,8 @@ export interface ShortEntry extends PoolEntry {
   recorded_seconds: number;
   shortfall_seconds: number;
   tolerance_minutes: number;
+  /** The duplicate-length line from the .INFO.log, verbatim. */
+  verdict?: string | null;
 }
 
 export interface PoolTask {

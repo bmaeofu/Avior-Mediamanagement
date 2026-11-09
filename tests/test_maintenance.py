@@ -400,6 +400,11 @@ def test_the_logged_dupe_path_names_the_library_copy(tmp_path: Path) -> None:
 
     assert [entry.stem for entry in scan.duplicates] == [stem]
     assert scan.library_match_for(scan.duplicates[0].name) == library_movie
+    # The row carries the line the operator's script matched, without its prefix.
+    assert scan.recordings[0].verdict == (
+        "new recording incomplete: 46m recorded vs 50m planned "
+        "(shortfall 4m > tolerance 3m)"
+    )
 
 
 def test_a_year_suffixed_library_copy_counts_for_a_short_recording(tmp_path: Path) -> None:

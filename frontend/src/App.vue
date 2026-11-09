@@ -4534,6 +4534,7 @@ onBeforeUnmount(() => {
                           <td>
                             <strong>{{ entry.name || entry.title }}</strong>
                             <span class="table-subtitle">{{ entry.channel }} · {{ formatDate(entry.recorded_at) }}</span>
+                            <span v-if="entry.verdict" class="table-subtitle">{{ entry.verdict }}</span>
                           </td>
                           <td>{{ entry.year ?? "—" }}</td>
                           <td>{{ formatDuration(entry.planned_seconds) }}</td>

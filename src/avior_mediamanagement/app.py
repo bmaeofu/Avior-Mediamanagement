@@ -2245,6 +2245,9 @@ class TimerApplication:
                 "audio": recording.audio,
                 # The recording as it lies in the pool, for the play link.
                 "path": video.as_posix() if video is not None else None,
+                # Only a short pool reads the log's verdict; the duplicate pool
+                # has no such line and leaves the field out.
+                "verdict": getattr(recording, "verdict", None),
                 "library_path": match.library_path.as_posix(),
                 "library_size": match.library_size,
                 # A name match is only as good as what it points at: the operator
@@ -2322,6 +2325,8 @@ class TimerApplication:
                 "recorded_seconds": entry.recorded_seconds,
                 "shortfall_seconds": entry.shortfall_seconds,
                 "tolerance_minutes": entry.tolerance_minutes,
+                # Why the file sits here: the module's own line from the log.
+                "verdict": getattr(entry, "verdict", None),
             }
 
         def library_facts(entry: object) -> dict[str, object]:
