@@ -35,16 +35,18 @@ GUI hides the tabs that go with it.
 | `user_ti` | Overview, Chat, Timer planning, Timers |
 | `user_ro` | Overview, Chat |
 
-On the first start with an empty state directory one account `admin` is created.
-Its password comes from `ADMIN_PASSWORD` in the environment (the Komodo stack
-variable); without it a random one is printed to the container log:
+On the first start with an empty state directory one account `admin` is created
+with the password `admin`, so accounts can be set up without digging through the
+container log. `ADMIN_PASSWORD` in the environment (the Komodo stack variable)
+overrides that default:
 
 ```
-[auth] Erstes Konto 'admin' angelegt, Startpasswort: ...
+[auth] Erstes Konto 'admin' angelegt (Standard), Startpasswort: admin
 ```
 
 Every account - the first one included - must replace its initial password at
-the first sign-in. An administrator creates accounts under **Accounts**, sets
+the first sign-in; until then the account can do nothing else. The default
+password is deliberately exempt from the eight-character minimum for that reason. An administrator creates accounts under **Accounts**, sets
 the initial password, can reset it later or delete the account; the last
 administrator cannot be deleted, and the own account cannot be deleted either.
 A reset ends every open session of that account, and changing a password does

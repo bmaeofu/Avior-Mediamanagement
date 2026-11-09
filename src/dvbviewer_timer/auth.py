@@ -30,6 +30,12 @@ SESSION_DAYS = 7
 PASSWORD_ITERATIONS = 200_000
 MINIMUM_PASSWORD_LENGTH = 8
 
+# The account a fresh state directory starts with. The password is the well-known
+# one on purpose: the operator must be able to sign in without reading a log, and
+# the first sign-in must replace it before anything else is possible.
+DEFAULT_ADMIN_USERNAME = "admin"
+DEFAULT_ADMIN_PASSWORD = "admin"
+
 
 class AuthError(Exception):
     """A request the account rules refuse, with the text the caller shows."""
@@ -116,9 +122,11 @@ class UserStore:
         role: str,
         *,
         must_change_password: bool = True,
+        enforce_minimum: bool = True,
     ) -> User:
         name = _validate_username(username)
-        _validate_password(password)
+        if enforce_minimum:
+            _validate_password(password)
         if role not in ROLES:
             raise AuthError(f"Unbekannte Rolle: {role}")
         created_at = datetime.now(timezone.utc).isoformat()
@@ -191,13 +199,28 @@ class UserStore:
             connection.execute("DELETE FROM users WHERE username = ?", (name,))
         self.drop_sessions(name)
 
-    def ensure_admin(self, password: str | None) -> tuple[User, str | None]:
-        """The first administrator, created once. Returns the password if it was generated."""
-        if self.list():
-            return (self.list()[0], None)
-        generated = password or secrets.token_urlsafe(12)
-        user = self.create("admin", generated, ROLE_ADMIN, must_change_password=True)
-        return (user, None if password else generated)
+    def ensure_admin(self, password: str | None = None) -> tuple[User | None, bool]:
+        """The first administrator, created once.
+
+        Returns the account and whether it was created now. `ADMIN_PASSWORD`
+        overrides the default; without it the account starts as admin/admin and
+        has to replace it at the first sign-in.
+        """
+        existing = self.list()
+        if existing:
+            return (None, False)
+        # The default password is short on purpose and exempt from the minimum:
+        # the account is unusable until the first sign-in replaces it, and a
+        # startup that refuses to create the only account would lock the operator
+        # out of their own service.
+        user = self.create(
+            DEFAULT_ADMIN_USERNAME,
+            password or DEFAULT_ADMIN_PASSWORD,
+            ROLE_ADMIN,
+            must_change_password=True,
+            enforce_minimum=False,
+        )
+        return (user, True)
 
     @staticmethod
     def _user(row: sqlite3.Row) -> User:

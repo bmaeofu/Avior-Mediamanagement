@@ -231,3 +231,28 @@ def test_the_session_cookie_ends_at_logout(tmp_path: Path) -> None:
 
     assert before.status_code == 200
     assert after.status_code == 401
+
+def test_a_fresh_state_starts_with_admin_admin(tmp_path: Path) -> None:
+    """Without ADMIN_PASSWORD the first account is admin/admin and must be changed."""
+    config_path = tmp_path / "config.yaml"
+    write_config(config_path)
+    app = create_app(
+        config_path,
+        tmp_path / "state",
+        client=FakeDvbms(),
+        avior_db=FakeAviorDb(),
+        library_scanner=empty_library,
+        start_scheduler=False,
+        environment={},
+    )
+
+    async def scenario(web):
+        login = await web.post("/api/auth/login", json={"username": "admin", "password": "admin"})
+        me = await web.get("/api/auth/me")
+        return login, me
+
+    login, me = run(app, scenario)
+
+    assert login.status_code == 200
+    assert me.json()["role"] == ROLE_ADMIN
+    assert me.json()["must_change_password"] is True

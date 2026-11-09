@@ -2688,15 +2688,15 @@ def create_app(
 
     users = UserStore(Path(state_dir) / "users.sqlite")
     environment_values = dict(os.environ if environment is None else environment)
-    first_admin, generated_password = users.ensure_admin(
-        environment_values.get("ADMIN_PASSWORD")
-    )
-    if generated_password:
-        # The one secret nobody can look up: it goes to the container log, and the
-        # first login must replace it.
+    override = environment_values.get("ADMIN_PASSWORD")
+    first_admin, created = users.ensure_admin(override)
+    if created and first_admin is not None:
+        # Named plainly: the operator must be able to sign in without hunting for
+        # a secret. The first sign-in replaces it, and ADMIN_PASSWORD overrides it.
+        source = "ADMIN_PASSWORD" if override else "Standard"
         print(
-            f"[auth] Erstes Konto {first_admin.username!r} angelegt, "
-            f"Startpasswort: {generated_password}",
+            f"[auth] Erstes Konto {first_admin.username!r} angelegt "
+            f"({source}), Startpasswort: {override or 'admin'}",
             flush=True,
         )
 
