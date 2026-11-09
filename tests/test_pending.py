@@ -34,6 +34,42 @@ def test_a_pool_file_is_offered_under_the_name_avior_writes(tmp_path: Path) -> N
     assert movie.path.suffix == ".ts"
 
 
+
+def test_pending_metadata_uses_txt_and_log_and_refreshes_when_log_changes(tmp_path: Path) -> None:
+    folder = tmp_path / "recording"
+    folder.mkdir()
+    stem = "Sommer auf Asphalt_2026-11-09-20-13-06-Das Erste HD (AC3,deu)"
+    path = folder / f"{stem}.ts"
+    path.write_bytes(b"recording")
+    path.with_suffix(".txt").write_text(
+        "[0]\nDuration=00:45:00\nTitle=Sommer auf Asphalt\nInfo=Film von Alice\n",
+        encoding="utf-8",
+    )
+    log_path = path.with_suffix(".log")
+    log_path.write_text(
+        "Timer Name: Sommer auf Asphalt - Dokumentation Deutschland 2018\n",
+        encoding="utf-8",
+    )
+    cache = PendingCache()
+
+    first = cache.movies([str(folder)], PoolPolicy())
+
+    assert first[0].year == 2018
+    assert first[0].info_line == "Film von Alice"
+    assert first[0].duration_seconds == 45 * 60
+
+    log_path.write_text(
+        "Timer Name: Sommer auf Asphalt - Dokumentation Deutschland 2019\n",
+        encoding="utf-8",
+    )
+    changed_at = first[0].modified + 5
+    os.utime(log_path, (changed_at, changed_at))
+    cache.invalidate()
+
+    updated = cache.movies([str(folder)], PoolPolicy())
+
+    assert updated[0].year == 2019
+
 def test_a_file_without_sidecar_is_not_offered(tmp_path: Path) -> None:
     folder = tmp_path / "Manual"
     folder.mkdir()

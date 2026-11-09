@@ -79,6 +79,7 @@ from .library import (
     build_index,
     log_facts_for,
     log_recorded_at,
+    movie_year,
     read_sidecar,
     sidecar_kinds,
     sidecar_recorded_at,
@@ -2043,11 +2044,10 @@ class TimerApplication:
             }
 
     def pool_recording(self, path: str) -> Path | None:
-        """A recording inside one of the configured pool folders.
+        """A recording in a configured housekeeping or pending folder.
 
-        The sidecar reader must not be talked into reading an arbitrary path, so
-        only a file under a pool source or archive is accepted - the same rule
-        `known_recording` applies to the library.
+        Sidecar reads are limited to configured roots. Pending paths contribute
+        only `.ts` recordings; their `.txt` and `.log` siblings are read on demand.
         """
         if not path:
             return None
@@ -2064,6 +2064,15 @@ class TimerApplication:
                 except (OSError, ValueError):
                     continue
                 return candidate if candidate.is_file() else None
+
+        if candidate.suffix.casefold() != ".ts":
+            return None
+        for folder in self.config.media.pending_paths:
+            try:
+                candidate.resolve().relative_to(Path(folder).resolve())
+            except (OSError, ValueError):
+                continue
+            return candidate if candidate.is_file() else None
         return None
 
     def known_recording(self, path: str) -> Path | None:
@@ -3358,18 +3367,36 @@ def create_app(
                     matches: dict[str, MovieFile] = {}
                     if candidate is not None and library is not None:
                         # The pending row uses the same Avior output-name keys as
-                        # the timer planner. Keep the pool row visible/playable,
-                        # but say when that name already exists as an MKV; listing
-                        # the two result groups independently used to hide this.
+                        # the timer planner. Apply the same release-year handling:
+                        # a different-year bare name is not this film, and Avior
+                        # may have stored the matching copy with a year suffix.
                         keys = {
                             normalize_title(key)
                             for key in (candidate.canonical_key, *candidate.aliases)
                             if key
                         }
+                        bare_matches: dict[str, MovieFile] = {}
                         for key in keys:
                             for movie in library.by_name_key.get(key, ()):
-                                if movie.path.suffix.casefold() == ".mkv":
-                                    matches[movie.path.as_posix()] = movie
+                                bare_matches[movie.path.as_posix()] = movie
+                        if candidate.year is None:
+                            name_matches = bare_matches
+                        else:
+                            name_matches = {
+                                path: movie
+                                for path, movie in bare_matches.items()
+                                if movie_year(movie) in (None, candidate.year)
+                            }
+                            if not name_matches:
+                                for key in keys:
+                                    for movie in library.by_name_key.get(
+                                        f"{key}{candidate.year}", ()
+                                    ):
+                                        if movie_year(movie) in (None, candidate.year):
+                                            name_matches[movie.path.as_posix()] = movie
+                        for path, movie in name_matches.items():
+                            if movie.path.suffix.casefold() == ".mkv":
+                                matches[path] = movie
                     row["library_matches"] = sorted(matches)
                 result["pending"] = pending_rows
         return result

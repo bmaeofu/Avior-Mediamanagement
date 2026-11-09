@@ -694,6 +694,12 @@ Avior name in library** and shows the existing path. This is a name match only,
 not a decision to keep, replace or discard either version; quality policy is a
 separate check.
 
+Pending rows use `movie_nfo_lib`'s `movie_metadata.metadata.extract_txt_metadata`
+for the Info line, release year and duration. It reads the `.txt` and uses the
+sibling `.log` to supplement a missing year; cache freshness tracks the `.ts`,
+`.txt` and `.log` modification times. **RECINFO** displays the raw `.txt` and
+`.log` files on demand.
+
 ## The search field
 
 Every text field searches the way Everything does, because that is the syntax the

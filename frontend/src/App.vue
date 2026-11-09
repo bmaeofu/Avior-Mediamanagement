@@ -4454,7 +4454,7 @@ onBeforeUnmount(() => {
                     </v-menu>
                 </div>
                 <div class="pool-paths">
-                    <v-chip size="small" variant="tonal">{{ t("Library index: {when} · {count} recordings", { when: poolLibraryAt ? formatDate(poolLibraryAt) : t("not built"), count: poolLibraryMovies.toLocaleString("de-DE") }) }}</v-chip>
+                    <v-chip size="small" variant="tonal">{{ t("Library index: {when} · {count} recordings", { when: poolLibraryAt ? formatDate(poolLibraryAt) : t("not built"), count: poolLibraryMovies.toLocaleString(dateLocale) }) }}</v-chip>
                     <v-chip size="small" variant="tonal">{{ t("Pool: {path}", { path: task.source || t("not configured") }) }}</v-chip>
                     <v-chip size="small" variant="tonal">{{ t("Recycle bin: {path}", { path: task.archive || t("not configured") }) }}</v-chip>
                   <!-- The second destination is configured per pool; it belongs
@@ -5586,7 +5586,10 @@ onBeforeUnmount(() => {
                       {{ formatBytes(sidecarLibrary.size ?? 0) }}<template v-if="sidecarLibrary.minutes"> · {{ sidecarLibrary.minutes }} min</template><template v-if="sidecarLibrary.resolution"> · {{ sidecarLibrary.resolution }}</template>
                     </div>
                   </div>
-                  <div v-if="!sidecarKinds.length && !sidecarLoading" class="empty-state">
+                  <div v-if="sidecarError && !sidecarKinds.length && !sidecarLoading">
+                    <v-alert type="error" variant="tonal" density="compact">{{ sidecarError }}</v-alert>
+                  </div>
+                  <div v-else-if="!sidecarKinds.length && !sidecarLoading" class="empty-state">
                     {{ t("No text file beside this recording.") }}</div>
                   <div
                     v-else-if="sidecarKinds.length && !sidecarKind && !sidecarLoading"

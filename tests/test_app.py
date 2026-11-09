@@ -766,6 +766,93 @@ def test_pending_search_marks_a_copy_already_in_the_library(tmp_path: Path) -> N
     assert result["pending"][0]["library_matches"] == [existing.as_posix()]
 
 
+def test_pending_library_match_respects_release_year_suffix(tmp_path: Path) -> None:
+    library = tmp_path / "library"
+    library.mkdir()
+    name = "Schweres Erbe - Film von Alice"
+    other_year = library / f"{name}.mkv"
+    other_year.write_bytes(b"old film")
+    other_year.with_suffix(".txt").write_text(
+        "[0]\nInfo=Film von Alice\nDescription=Dokumentation, Deutschland 2019|Plot.\n",
+        encoding="utf-8",
+    )
+    same_year = library / f"{name} (2024).mkv"
+    same_year.write_bytes(b"right film")
+    same_year.with_suffix(".txt").write_text(
+        "[0]\nInfo=Film von Alice\nDescription=Dokumentation, Deutschland 2024|Plot.\n",
+        encoding="utf-8",
+    )
+
+    pool = tmp_path / "recording_pool" / "re_encode"
+    pool.mkdir(parents=True)
+    stem = "Schweres Erbe_2026-11-08-20-13-09-ARD alpha HD (AC3,deu)"
+    (pool / f"{stem}.ts").write_bytes(b"recording")
+    (pool / f"{stem}.txt").write_text(
+        "[0]\nDuration=00:30:00\nTitle=Schweres Erbe\nInfo=Film von Alice\n"
+        "Description=Dokumentation, Deutschland 2024|Plot.\n",
+        encoding="utf-8",
+    )
+
+    config_path = tmp_path / "config.yaml"
+    write_config(config_path)
+    config = yaml.safe_load(config_path.read_text(encoding="utf-8"))
+    config["media"]["pending_paths"] = [str(pool)]
+    config_path.write_text(yaml.safe_dump(config, allow_unicode=True), encoding="utf-8")
+    app = create_app(config_path, tmp_path / "state", client=FakeDvbms(), start_scheduler=False)
+
+    async def run():
+        async with app.router.lifespan_context(app):
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app), base_url="http://test"
+            ) as web:
+                await web.post("/api/library/rescan", json={"roots": [str(library)]})
+                response = await web.get(
+                    "/api/library", params={"q": "Schweres Erbe", "pending": "true"}
+                )
+                return response.json()
+
+    result = asyncio.run(run())
+
+    assert result["pending"][0]["library_matches"] == [same_year.as_posix()]
+
+
+
+def test_pending_recording_siblings_are_read_by_sidecar_api(tmp_path: Path) -> None:
+    pool = tmp_path / "recording_pool" / "recording"
+    pool.mkdir(parents=True)
+    stem = "#unsereKinder_2026-11-09-20-13-06-Das Erste HD (AC3,deu)"
+    recording = pool / f"{stem}.ts"
+    recording.write_bytes(b"recording")
+    txt = "[0]\nDuration=00:45:00\nTitle=#unsereKinder\nInfo=Film von Nick Glöckner\nDescription=Test plot.\n"
+    log = "Das Erste HD (AC3,deu) 09/11/2026\nrecording log contents\n"
+    recording.with_suffix(".txt").write_text(txt, encoding="utf-8")
+    recording.with_suffix(".log").write_text(log, encoding="utf-8")
+
+    config_path = tmp_path / "config.yaml"
+    write_config(config_path)
+    config = yaml.safe_load(config_path.read_text(encoding="utf-8"))
+    config["media"]["pending_paths"] = [str(pool)]
+    config_path.write_text(yaml.safe_dump(config, allow_unicode=True), encoding="utf-8")
+    app = create_app(config_path, tmp_path / "state", client=FakeDvbms(), start_scheduler=False)
+
+    async def run():
+        async with app.router.lifespan_context(app):
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app), base_url="http://test"
+            ) as web:
+                params = {"path": recording.as_posix()}
+                kinds = await web.get("/api/library/sidecars", params=params)
+                info = await web.get("/api/library/sidecar", params={**params, "kind": "txt"})
+                log_text = await web.get("/api/library/sidecar", params={**params, "kind": "log"})
+                return kinds, info, log_text
+
+    kinds, info, log_text = asyncio.run(run())
+
+    assert kinds.status_code == 200
+    assert {"txt", "log", "description"}.issubset(kinds.json()["kinds"])
+    assert info.text.replace("\r\n", "\n") == txt
+    assert log_text.text.replace("\r\n", "\n") == log
+
 
 def test_the_decision_list_is_built_once_per_revision(tmp_path: Path) -> None:
     """Sixteen thousand rows are not rebuilt for every page load."""

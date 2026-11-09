@@ -20,9 +20,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Sequence
 
+from movie_metadata.metadata import extract_txt_metadata
+
 from .library import MovieFile
-from .maintenance import PoolPolicy, PoolRecording, parse_pool_name, pool_identity, sidecar_fields
-from .rules import txt_info_line_and_year
+from .maintenance import PoolPolicy, PoolRecording, parse_pool_name, pool_identity
 
 # The listing is cheap, the sidecar reads are not; a minute keeps a recording
 # findable while it is still being written.
@@ -33,15 +34,15 @@ CACHE_SECONDS = 60.0
 class PendingEntry:
     """One pool file, its modification time and what the sidecar said."""
 
-    modified: float
+    source_version: tuple[float, float | None, float | None]
     movie: MovieFile
 
 
 class PendingCache:
     """The pool recordings a search may offer, rebuilt at most once a minute.
 
-    A file is re-read only when its modification time changed, so a rebuild costs
-    one directory listing plus the sidecars of files that arrived since.
+    A changed `.ts`, `.txt` or `.log` triggers a read through movie_nfo_lib; the
+    directory walk and sidecar stat calls are cheap compared with reading logs.
     """
 
     def __init__(self, seconds: float = CACHE_SECONDS) -> None:
@@ -77,14 +78,19 @@ class PendingCache:
                 except OSError:
                     # A file the media server still holds open cannot be read.
                     continue
+                source_version = (
+                    modified,
+                    _sidecar_mtime(path.with_suffix(".txt")),
+                    _sidecar_mtime(path.with_suffix(".log")),
+                )
                 known = self._entries.get(key)
-                if known is not None and known.modified == modified:
+                if known is not None and known.source_version == source_version:
                     continue
                 movie = _pending_movie(path, modified, policy)
                 if movie is None:
                     self._entries.pop(key, None)
                 else:
-                    self._entries[key] = PendingEntry(modified=modified, movie=movie)
+                    self._entries[key] = PendingEntry(source_version, movie)
 
         for key in list(self._entries):
             if key not in seen:
@@ -97,23 +103,46 @@ class PendingCache:
     def invalidate(self) -> None:
         self._built_at = 0.0
 
+def _sidecar_mtime(path: Path) -> float | None:
+    try:
+        return path.stat().st_mtime
+    except OSError:
+        return None
+
+
+def _metadata_int(value: object) -> int | None:
+    if value is None:
+        return None
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
 
 def _pending_movie(path: Path, modified: float, policy: PoolPolicy) -> MovieFile | None:
-    """One pool file as a searchable entry, or None when it has no sidecar."""
+    """Build a searchable pool row from the shared .txt/.log metadata."""
     parsed = parse_pool_name(path.name)
     if parsed is None:
         return None
     title, channel, recorded_at = parsed
 
-    fields = sidecar_fields(path.with_suffix(".txt"))
-    if not fields:
-        # Without a sidecar there is no Info line, and a name built from the file
-        # alone would be DVBViewer's scheme - not what the library will hold.
+    # A .txt carries the Avior output-name Info line. movie_nfo_lib reads it and
+    # supplements a missing release year from the sibling .log.
+    if not path.with_suffix(".txt").is_file():
         return None
-    info_line, year = txt_info_line_and_year(
-        fields.get("Info", ""), fields.get("Description", "")
-    )
+    try:
+        metadata = extract_txt_metadata(str(path.with_suffix(""))) or {}
+    except Exception:  # noqa: BLE001 - unreadable sidecars cannot name the output
+        return None
+    if not any(metadata.values()):
+        return None
 
+    info_line = str(
+        metadata.get("info_line") or metadata.get("description_meta_line") or ""
+    ).strip() or None
+    year = _metadata_int(metadata.get("year"))
+    duration_minutes = _metadata_int(metadata.get("duration"))
     recording = PoolRecording(
         stem=path.name[: -len(".ts")],
         title=title,
@@ -121,7 +150,7 @@ def _pending_movie(path: Path, modified: float, policy: PoolPolicy) -> MovieFile
         recorded_at=recorded_at,
         files=(path,),
         size=0,
-        duration=fields.get("Duration"),
+        duration=None,
         info_line=info_line,
         year=year,
     )
@@ -138,26 +167,18 @@ def _pending_movie(path: Path, modified: float, policy: PoolPolicy) -> MovieFile
         # not see it anyway.
         log_status="pending",
         metadata=None,
-        duration_seconds=_duration_seconds(fields.get("Duration")),
+        duration_seconds=duration_minutes * 60 if duration_minutes is not None else None,
         width=None,
         height=None,
         audio_codecs=(),
         audio_channels=(),
         modified=modified,
+        info_line=info_line,
+        txt_duration_minutes=duration_minutes,
         # DVBViewer writes a colon as a space, so a name can carry two in a row.
         # The keys ignore whitespace; the list should not show the artifact.
         search_name=" ".join(identity.name.split()) or None,
     )
-
-
-def _duration_seconds(value: str | None) -> float | None:
-    if not value:
-        return None
-    parts = value.split(":")
-    if len(parts) != 3 or not all(part.isdigit() for part in parts):
-        return None
-    hours, minutes, seconds = (int(part) for part in parts)
-    return float(hours * 3600 + minutes * 60 + seconds)
 
 
 def pending_movies(
