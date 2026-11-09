@@ -348,11 +348,11 @@ def test_moving_a_short_recording_carries_its_files(tmp_path: Path) -> None:
 
 
 def test_the_logged_dupe_path_names_the_library_copy(tmp_path: Path) -> None:
-    """A series airing carries another title in the pool than in the library.
+    """The .INFO.log names the copy Avior-Go compared against.
 
-    The .INFO.log records the file Avior-Go compared against, so the copy is
-    known by path even though no name key matches. Without the log the row reads
-    as unique and the operator looks for a film the library already holds.
+    This sidecar carries no Info line, so the name built from Title alone has no
+    key the library answers to. Without the log the row reads as unique and the
+    operator looks for a copy the log names by path.
     """
     pool = tmp_path / "pool"
     pool.mkdir()

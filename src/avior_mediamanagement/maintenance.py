@@ -599,10 +599,10 @@ def info_log_facts(info_log: Path) -> tuple[str | None, Path | None]:
     replacement: ..."), so nothing parses the sentence - what the log said is what
     the row shows.
 
-    The path is what the module actually compared against. Series recordings prove
-    the point: the pool name ("Heiter bis tödlich - Henker & Richter (16)") and the
-    library name ("Henker & Richter (16) - Die Daltons von Büdringhausen") share no
-    key, so the name search misses a copy the log lists by path.
+    The path is what the module actually compared against, so the row does not
+    depend on a name search that can diverge: the key comes from the strip
+    patterns in Avior's database, the year suffix and the episode title decide it,
+    and a sidecar without an Info line produces a name no library key answers to.
     """
     if not info_log.is_file():
         return None, None
