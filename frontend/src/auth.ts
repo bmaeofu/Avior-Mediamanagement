@@ -2,6 +2,18 @@
 
 export type Role = "admin" | "user_ti" | "user_ro";
 
+/// What a role is called on screen. The identifiers stay as they are in the
+/// environment, the database and the OIDC groups; only the label is readable.
+export const ROLE_LABELS: Record<Role, string> = {
+  admin: "Administrator",
+  user_ti: "Technician",
+  user_ro: "Read-only user",
+};
+
+export function roleLabel(role: string): string {
+  return ROLE_LABELS[role as Role] ?? role;
+}
+
 export interface SessionUser {
   username: string;
   role: Role;

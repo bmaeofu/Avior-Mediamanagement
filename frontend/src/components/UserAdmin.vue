@@ -9,6 +9,7 @@ import {
   deleteUser,
   listUsers,
   resetPassword,
+  roleLabel,
   setRole,
   type Role,
   type SessionUser,
@@ -29,15 +30,12 @@ const resetTarget = ref<string | null>(null);
 const resetValue = ref("");
 const pendingDelete = ref<string | null>(null);
 
-const roles = computed(() => [
-  { title: t("admin"), value: "admin" },
-  { title: t("user_ti"), value: "user_ti" },
-  { title: t("user_ro"), value: "user_ro" },
-]);
-
-function roleLabel(value: string): string {
-  return t(value);
-}
+const roles = computed(() =>
+  (["admin", "user_ti", "user_ro"] as Role[]).map((value) => ({
+    title: t(roleLabel(value)),
+    value,
+  })),
+);
 
 async function load(): Promise<void> {
   error.value = "";
@@ -116,7 +114,7 @@ async function changeRole(user: SessionUser, role: Role): Promise<void> {
   notice.value = "";
   try {
     await setRole(user.username, role);
-    notice.value = t("{name} is now {role}.", { name: user.username, role: t(role) });
+    notice.value = t("{name} is now {role}.", { name: user.username, role: t(roleLabel(role)) });
     await load();
   } catch (caught) {
     error.value = caught instanceof Error ? caught.message : String(caught);

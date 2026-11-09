@@ -82,7 +82,7 @@ import AuthGate from "./components/AuthGate.vue";
 import PlaybackTarget from "./components/PlaybackTarget.vue";
 import SearchHelp from "./components/SearchHelp.vue";
 import UserAdmin from "./components/UserAdmin.vue";
-import { fetchSession, logout, type Role, type SessionUser } from "./auth";
+import { fetchSession, logout, roleLabel, type Role, type SessionUser } from "./auth";
 import { formatServiceTime } from "./time";
 import {
   escapeRegex,
@@ -3002,7 +3002,7 @@ onBeforeUnmount(() => {
               </v-btn>
             </v-btn-toggle>
             <v-chip v-if="session" variant="tonal" prepend-icon="mdi-account-circle-outline">
-              {{ session.username }} · {{ t(session.role) }}
+              {{ session.username }} · {{ t(roleLabel(session.role)) }}
             </v-chip>
             <v-btn icon="mdi-logout" variant="text" :title="t('Sign out')" :aria-label="t('Sign out')" @click="signOut" />
             <v-btn icon="mdi-refresh" variant="text" :loading="refreshing" :aria-label="t('Refresh all data')" @click="refreshAll" />

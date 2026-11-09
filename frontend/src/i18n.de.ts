@@ -485,6 +485,8 @@ export const de: Record<string, string> = {
   "This is the initial password. Choose your own before the account is usable.": "Das ist das Startpasswort. Wähle ein eigenes, bevor das Konto nutzbar ist.",
   "Accounts": "Benutzerkonten",
   "Access and roles": "Zugriff und Rollen",
+  "Technician": "Technik",
+  "Read-only user": "Nur Lesen",
   "{name} is now {role}.": "{name} hat jetzt die Rolle {role}.",
   "Role": "Rolle",
   "Initial password": "Startpasswort",
@@ -509,9 +511,6 @@ export const de: Record<string, string> = {
   "The username needs at least three characters.": "Der Benutzername braucht mindestens drei Zeichen.",
   "The account has to replace this password at the first sign-in.": "Das Konto muss dieses Passwort bei der ersten Anmeldung ersetzen.",
 
-  "admin": "Administrator",
-  "user_ti": "Technik",
-  "user_ro": "Nur Lesen",
   "Search syntax": "Suchsyntax",
   "Search like Everything. Every word must match, case does not matter.": "Suche wie in Everything. Alle Wörter müssen vorkommen, Groß-/Kleinschreibung ist egal.",
   "all these words appear": "alle diese Wörter kommen vor",
