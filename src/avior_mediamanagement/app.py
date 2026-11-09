@@ -2310,8 +2310,15 @@ class TimerApplication:
             }
 
         def library_size(entry: object) -> int | None:
+            # The library entry is a MovieFile; its size is what the file says,
+            # not a field of the index.
             match = scan.library_match_for(entry.name)
-            return match.size if match is not None else None
+            if match is None:
+                return None
+            try:
+                return match.path.stat().st_size
+            except OSError:
+                return None
 
         return self.with_play_links(
             {
