@@ -1469,6 +1469,8 @@ function showTimerDescription(timer: TimerRecord): void {
 // The text files beside a recording: DVBMS info, recording log, scraper NFO and
 // plot. Read on demand, and only for a recording the index knows.
 const sidecarOpen = ref(false);
+// The library copy behind a pool row: shown in the dialog instead of a column.
+const sidecarLibrary = ref<{ path: string; size?: number | null; minutes?: number | null; resolution?: string | null } | null>(null);
 const sidecarPath = ref("");
 const sidecarKinds = ref<string[]>([]);
 const sidecarKind = ref("");
@@ -1476,7 +1478,14 @@ const sidecarText = ref("");
 const sidecarLoading = ref(false);
 const sidecarError = ref("");
 
-async function openSidecars(path: string, preferred?: string): Promise<void> {
+async function openSidecars(
+  path: string,
+  preferred?: string,
+  library?: { path?: string; size?: number | null; minutes?: number | null; resolution?: string | null } | null,
+): Promise<void> {
+  sidecarLibrary.value = library?.path
+    ? { path: library.path, size: library.size, minutes: library.minutes, resolution: library.resolution }
+    : null;
   sidecarOpen.value = true;
   sidecarPath.value = path;
   sidecarKinds.value = [];
@@ -4487,7 +4496,7 @@ onBeforeUnmount(() => {
                           <th class="sortable" @click="togglePoolSort(`${poolKey(task)}:short`, 'planned')">{{ t("Planned") }}<v-icon v-if="poolSort[`${poolKey(task)}:short`]?.field === 'planned'" :icon="poolSort[`${poolKey(task)}:short`].descending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th>
                           <th class="sortable" @click="togglePoolSort(`${poolKey(task)}:short`, 'recorded')">{{ t("Recorded") }}<v-icon v-if="poolSort[`${poolKey(task)}:short`]?.field === 'recorded'" :icon="poolSort[`${poolKey(task)}:short`].descending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th>
                           <th class="sortable" @click="togglePoolSort(`${poolKey(task)}:short`, 'missing')">{{ t("Missing") }}<v-icon v-if="poolSort[`${poolKey(task)}:short`]?.field === 'missing'" :icon="poolSort[`${poolKey(task)}:short`].descending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th>
-                          <th class="sortable" @click="togglePoolSort(`${poolKey(task)}:short`, 'library')">{{ t("In the library") }}<v-icon v-if="poolSort[`${poolKey(task)}:short`]?.field === 'library'" :icon="poolSort[`${poolKey(task)}:short`].descending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th>
+                          <th class="sortable" @click="togglePoolSort(`${poolKey(task)}:short`, 'tolerance')">{{ t("Tolerance") }}<v-icon v-if="poolSort[`${poolKey(task)}:short`]?.field === 'tolerance'" :icon="poolSort[`${poolKey(task)}:short`].descending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th>
                           <th></th>
                         </tr>
                       </thead>
@@ -4510,15 +4519,7 @@ onBeforeUnmount(() => {
                             <strong v-if="(entry.shortfall_seconds ?? 0) > 0" class="text-error">{{ formatDuration(entry.shortfall_seconds) }}</strong>
                             <template v-else>—</template>
                           </td>
-                          <td>
-                            <template v-if="entry.library_path">
-                              {{ entry.library_path }}
-                              <span class="table-subtitle">
-                                {{ formatBytes(entry.library_size ?? 0) }}<template v-if="entry.library_duration_minutes"> · {{ entry.library_duration_minutes }} min</template><template v-if="entry.library_resolution"> · {{ entry.library_resolution }}</template>
-                              </span>
-                            </template>
-                            <template v-else>—</template>
-                          </td>
+                          <td>{{ entry.tolerance_minutes ? formatDuration(entry.tolerance_minutes * 60) : "—" }}</td>
                           <td>
                             <v-btn
                               v-if="playUrl(entry)"
@@ -4538,8 +4539,8 @@ onBeforeUnmount(() => {
                               color="primary"
                               prepend-icon="mdi-file-document-multiple-outline"
                               class="play-chip"
-                              :title="`Text files beside ${entry.title}`"
-                              @click="openSidecars(entry.path)"
+                              :title="entry.library_path ? `Text files and the library copy of ${entry.title}` : `Text files beside ${entry.title}`"
+                              @click="openSidecars(entry.path, undefined, { path: entry.library_path, size: entry.library_size, minutes: entry.library_duration_minutes, resolution: entry.library_resolution })"
                             >
                               {{ t("RECINFO") }}</v-btn>
                           </td>
@@ -4608,8 +4609,8 @@ onBeforeUnmount(() => {
                               color="primary"
                               prepend-icon="mdi-file-document-multiple-outline"
                               class="play-chip"
-                              :title="`Text files beside ${entry.title}`"
-                              @click="openSidecars(entry.path)"
+                              :title="`Text files and the library copy of ${entry.title}`"
+                              @click="openSidecars(entry.path, undefined, { path: entry.library_path, size: entry.library_size, minutes: entry.library_duration_minutes, resolution: entry.library_resolution })"
                             >
                               {{ t("RECINFO") }}</v-btn>
                           </td>
@@ -5598,6 +5599,13 @@ onBeforeUnmount(() => {
                   <v-btn icon="mdi-close" variant="text" size="small" @click="sidecarOpen = false" />
                 </v-card-title>
                 <v-card-text>
+                  <div v-if="sidecarLibrary" class="sidecar-library">
+                    <div class="eyebrow">{{ t("In the library") }}</div>
+                    <div class="sidecar-path">{{ sidecarLibrary.path }}</div>
+                    <div class="table-subtitle">
+                      {{ formatBytes(sidecarLibrary.size ?? 0) }}<template v-if="sidecarLibrary.minutes"> · {{ sidecarLibrary.minutes }} min</template><template v-if="sidecarLibrary.resolution"> · {{ sidecarLibrary.resolution }}</template>
+                    </div>
+                  </div>
                   <div v-if="!sidecarKinds.length && !sidecarLoading" class="empty-state">
                     {{ t("No text file beside this recording.") }}</div>
                   <div
@@ -6111,6 +6119,11 @@ h3 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -.015em; }
 .list-state:hover { color: var(--brand) !important; }
 .error-count { color: #b3261e; font-weight: 600; }
 .row-actions .v-btn { margin-left: 2px; }
+.sidecar-library {
+  margin-bottom: 10px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid rgba(0, 0, 0, 0.08);
+}
 .sidecar-title { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .sidecar-head { min-width: 0; }
 .sidecar-name { font-size: 17px; font-weight: 700; letter-spacing: -.01em; }
