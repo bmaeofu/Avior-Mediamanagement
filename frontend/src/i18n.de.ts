@@ -257,6 +257,7 @@ export const de: Record<string, string> = {
   "Padding after (minutes)": "Nachlauf (Minuten)",
   "Padding before (minutes)": "Vorlauf (Minuten)",
   "Play new": "Neu abspielen",
+  "The library holds no copy of this recording": "Die Bibliothek hat keine Kopie dieser Aufnahme",
   "Play existing": "Bestand abspielen",
   "Play ex.": "Bestand",
   Play: "Abspielen",

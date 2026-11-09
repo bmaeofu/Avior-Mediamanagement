@@ -4545,14 +4545,18 @@ onBeforeUnmount(() => {
                               @click="play(entry)"
                             >
                               {{ t("Play new") }}</v-btn>
+                            <!-- Always present: a missing button looks like a bug, a
+                                 disabled one explains that the library holds no copy. -->
                             <v-btn
-                              v-if="libraryPlayUrl(entry)"
                               size="x-small"
                               variant="outlined"
                               color="primary"
                               prepend-icon="mdi-play-box-outline"
                               class="play-chip"
-                              :title="`${t('Play existing')}: ${entry.library_path ?? ''}`"
+                              :disabled="!libraryPlayUrl(entry)"
+                              :title="libraryPlayUrl(entry)
+                                ? `${t('Play existing')}: ${entry.library_path ?? ''}`
+                                : t('The library holds no copy of this recording')"
                               @click="playLibrary(entry)"
                             >
                               {{ t("Play ex.") }}</v-btn>
@@ -4626,14 +4630,18 @@ onBeforeUnmount(() => {
                               @click="play(entry)"
                             >
                               {{ t("Play new") }}</v-btn>
+                            <!-- Always present: a missing button looks like a bug, a
+                                 disabled one explains that the library holds no copy. -->
                             <v-btn
-                              v-if="libraryPlayUrl(entry)"
                               size="x-small"
                               variant="outlined"
                               color="primary"
                               prepend-icon="mdi-play-box-outline"
                               class="play-chip"
-                              :title="`${t('Play existing')}: ${entry.library_path ?? ''}`"
+                              :disabled="!libraryPlayUrl(entry)"
+                              :title="libraryPlayUrl(entry)
+                                ? `${t('Play existing')}: ${entry.library_path ?? ''}`
+                                : t('The library holds no copy of this recording')"
                               @click="playLibrary(entry)"
                             >
                               {{ t("Play ex.") }}</v-btn>
