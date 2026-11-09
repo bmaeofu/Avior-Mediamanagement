@@ -6,7 +6,15 @@ Timer creation and reconciliation are automatic. The GUI is for configuration an
 
 ## Deploy with Komodo on UNRAID
 
-1. Clone this repository into the Komodo stack and create the persistent directories through the user share:
+1. Clone this repository into the Komodo stack and create the persistent directories through the user share.
+
+   Coming from the earlier name, move the state first - timers, accounts and run
+   history live there:
+
+   ```sh
+   mv /mnt/user/appdata/dvbviewer_timer /mnt/user/appdata/avior_mediamanagement
+   ```
+
 
    ```sh
    mkdir -p /mnt/user/appdata/avior_mediamanagement/config /mnt/user/appdata/avior_mediamanagement/state
