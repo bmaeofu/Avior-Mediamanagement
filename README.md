@@ -668,6 +668,14 @@ read — the task reports those under "could not be measured" instead of guessin
 Live first run on `/recording_pool/NewFileTooShort`: 52 recordings, 13 flagged,
 39 kept.
 
+The folder name comes from the rule that filled it, not from this card: Avior-Go
+moves a new recording there when it came in shorter than an existing copy of the
+film (`DuplicateLengthCheckModule`, a percentage threshold against that copy).
+That copy may be gone by the time the card runs - replaced, renamed or recycled -
+so the same folder legitimately holds rows without a library match. The card
+reports them separately ("Film in the library" / "Not in the library") and never
+assumes a short recording has a counterpart.
+
 ## What the library indexes
 
 `.mkv` and `.mp4` under the configured roots. Both are searched, listed and
