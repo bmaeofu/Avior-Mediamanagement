@@ -9,6 +9,7 @@ import {
   deleteUser,
   listUsers,
   resetPassword,
+  setRole,
   type Role,
   type SessionUser,
 } from "../auth";
@@ -109,6 +110,20 @@ async function submitReset(): Promise<void> {
   }
 }
 
+async function changeRole(user: SessionUser, role: Role): Promise<void> {
+  if (role === user.role) return;
+  error.value = "";
+  notice.value = "";
+  try {
+    await setRole(user.username, role);
+    notice.value = t("{name} is now {role}.", { name: user.username, role: t(role) });
+    await load();
+  } catch (caught) {
+    error.value = caught instanceof Error ? caught.message : String(caught);
+    await load();
+  }
+}
+
 async function confirmDelete(): Promise<void> {
   if (!pendingDelete.value) return;
   error.value = "";
@@ -151,7 +166,17 @@ onMounted(load);
         <tbody>
           <tr v-for="user in users" :key="user.username">
             <td><strong>{{ user.username }}</strong> <span v-if="user.username === props.self" class="muted">({{ t("you") }})</span></td>
-            <td>{{ roleLabel(user.role) }}</td>
+            <td>
+              <v-select
+                :model-value="user.role"
+                :items="roles"
+                density="compact"
+                hide-details
+                variant="plain"
+                class="role-select"
+                @update:model-value="(value) => value && changeRole(user, value as Role)"
+              />
+            </td>
             <td>{{ user.must_change_password ? t("yes") : t("no") }}</td>
             <td class="user-actions">
               <v-btn size="x-small" variant="outlined" @click="resetTarget = user.username">{{ t("Reset password") }}</v-btn>
@@ -235,6 +260,9 @@ onMounted(load);
 .user-admin {
   display: grid;
   gap: 14px;
+}
+.role-select {
+  max-width: 170px;
 }
 .user-actions {
   display: flex;

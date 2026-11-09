@@ -15,6 +15,16 @@ services:
       DVBMS_USER: ${DVBMS_USER:-}
       DVBMS_PASS: ${DVBMS_PASS:-}
       LLM_API_KEY: ${LLM_API_KEY:-}
+      # Single sign-on (see docs/authentik.md). Empty keeps the local login only.
+      OIDC_ISSUER: ${OIDC_ISSUER:-}
+      OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-}
+      OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:-}
+      OIDC_REDIRECT_URL: ${OIDC_REDIRECT_URL:-}
+      OIDC_SCOPE: ${OIDC_SCOPE:-openid profile email groups}
+      OIDC_ADMIN_GROUP: ${OIDC_ADMIN_GROUP:-rc-timercontrol-admins}
+      OIDC_USER_GROUP: ${OIDC_USER_GROUP:-rc-timercontrol-users}
+      OIDC_LOCAL_LOGIN: ${OIDC_LOCAL_LOGIN:-true}
+      SESSION_SECRET: ${SESSION_SECRET:-}
       # The loader reads these from the process environment; a stack variable
       # that is not listed here never reaches the container.
       OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-}

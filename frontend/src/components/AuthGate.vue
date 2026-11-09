@@ -2,9 +2,9 @@
 /// Login and the forced password change. Both live in one card because the
 /// second is only ever reached from the first: an administrator hands out an
 /// initial password, and the account is unusable until it is replaced.
-import { computed, ref } from "vue";
+import { computed, onMounted, ref } from "vue";
 
-import { changePassword, login, type SessionUser } from "../auth";
+import { changePassword, fetchAuthConfig, login, type AuthConfig, type SessionUser } from "../auth";
 import { t } from "../i18n";
 
 const emit = defineEmits<{ signedIn: [user: SessionUser] }>();
@@ -18,6 +18,34 @@ const busy = ref(false);
 const error = ref("");
 
 const changing = computed(() => pending.value !== null);
+const config = ref<AuthConfig>({ local_login: true, oidc_enabled: false, oidc_login_url: "/api/auth/oidc/start" });
+
+// The provider reports a refusal by redirecting back with `?oidc_error=`; the
+// text has to survive one reload and disappear from the address bar after that.
+function readReturnedError(): string {
+  if (typeof window === "undefined") return "";
+  const params = new URLSearchParams(window.location.search);
+  const raw = params.get("oidc_error");
+  if (!raw) return "";
+  params.delete("oidc_error");
+  const rest = params.toString();
+  window.history.replaceState({}, "", window.location.pathname + (rest ? `?${rest}` : ""));
+  const known: Record<string, string> = {
+    disabled: t("Single sign-on is not enabled."),
+    no_group: t("The account is in neither rc-timercontrol-users nor rc-timercontrol-admins. Check the group membership and that the provider sends the groups claim (scope groups)."),
+    no_subject: t("The identity provider did not name the account."),
+  };
+  return known[raw] ?? raw;
+}
+
+onMounted(async () => {
+  error.value = readReturnedError();
+  config.value = await fetchAuthConfig();
+});
+
+function signInWithProvider(): void {
+  window.location.href = config.value.oidc_login_url;
+}
 
 async function submit(): Promise<void> {
   error.value = "";
@@ -73,7 +101,14 @@ async function submitNewPassword(): Promise<void> {
 
           <v-alert v-if="error" type="error" variant="tonal" density="compact" class="auth-error">{{ error }}</v-alert>
 
-          <form v-if="!changing" class="auth-form" @submit.prevent="submit">
+          <div v-if="!changing && config.oidc_enabled" class="auth-provider">
+            <v-btn color="primary" variant="tonal" prepend-icon="mdi-shield-account-outline" @click="signInWithProvider">
+              {{ t("Sign in with the identity provider") }}
+            </v-btn>
+            <p v-if="config.local_login" class="muted small-note">{{ t("or with a local account") }}</p>
+          </div>
+
+          <form v-if="!changing && config.local_login" class="auth-form" @submit.prevent="submit">
             <v-text-field
               v-model="username"
               :label="t('Username')"
@@ -155,6 +190,11 @@ async function submitNewPassword(): Promise<void> {
 .auth-form {
   display: grid;
   gap: 12px;
+}
+.auth-provider {
+  display: grid;
+  gap: 8px;
+  margin-bottom: 14px;
 }
 .auth-error {
   margin-bottom: 12px;

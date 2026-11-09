@@ -47,6 +47,8 @@ class User:
     role: str
     must_change_password: bool
     created_at: str = ""
+    # "local" for a password account, "oidc" for one the identity provider owns.
+    source: str = "local"
 
 
 def _hash_password(password: str, salt: bytes | None = None) -> str:
@@ -107,6 +109,17 @@ class UserStore:
                 );
                 """
             )
+            columns = {
+                row["name"]
+                for row in connection.execute("PRAGMA table_info(users)").fetchall()
+            }
+            # Databases from before single sign-on have neither column.
+            if "source" not in columns:
+                connection.execute(
+                    "ALTER TABLE users ADD COLUMN source TEXT NOT NULL DEFAULT 'local'"
+                )
+            if "subject" not in columns:
+                connection.execute("ALTER TABLE users ADD COLUMN subject TEXT")
 
     def _connect(self) -> sqlite3.Connection:
         connection = sqlite3.connect(self.path)
@@ -144,7 +157,8 @@ class UserStore:
     def get(self, username: str) -> User | None:
         with self._connect() as connection:
             row = connection.execute(
-                "SELECT username, role, must_change_password, created_at FROM users WHERE username = ?",
+                "SELECT username, role, must_change_password, created_at, source"
+                " FROM users WHERE username = ?",
                 (username,),
             ).fetchone()
         return self._user(row) if row else None
@@ -152,9 +166,58 @@ class UserStore:
     def list(self) -> list[User]:
         with self._connect() as connection:
             rows = connection.execute(
-                "SELECT username, role, must_change_password, created_at FROM users ORDER BY username"
+                "SELECT username, role, must_change_password, created_at, source"
+                " FROM users ORDER BY username"
             ).fetchall()
         return [self._user(row) for row in rows]
+
+    def apply_provider_role(
+        self, username: str, granted: str, subject: str
+    ) -> User:
+        """The account an OIDC provider vouches for, created or updated.
+
+        `granted` is what the provider decided: "admin" or "user". The two user
+        roles stay with this service - a provider that says "user" leaves an
+        account that an administrator promoted to `user_ti` untouched, and only
+        changes the role of an account that is an administrator here.
+        """
+        name = _validate_username(username)
+        with self._connect() as connection:
+            row = connection.execute(
+                "SELECT source, role FROM users WHERE username = ?", (name,)
+            ).fetchone()
+            if row is not None and row["source"] != "oidc":
+                raise AuthError(
+                    f"Der Benutzername {name} gehört einem lokalen Konto. "
+                    "Bitte im Identitätsanbieter einen anderen Namen verwenden."
+                )
+            if granted == "admin":
+                role = ROLE_ADMIN
+            elif row is not None and row["role"] in (ROLE_TI, ROLE_RO):
+                role = row["role"]
+            else:
+                role = ROLE_RO
+            if row is None:
+                connection.execute(
+                    "INSERT INTO users (username, password, role, must_change_password,"
+                    " created_at, source, subject) VALUES (?, ?, ?, 0, ?, 'oidc', ?)",
+                    (
+                        name,
+                        _hash_password(secrets.token_urlsafe(32)),
+                        role,
+                        datetime.now(timezone.utc).isoformat(),
+                        subject,
+                    ),
+                )
+            else:
+                connection.execute(
+                    "UPDATE users SET role = ?, subject = ? WHERE username = ?",
+                    (role, subject, name),
+                )
+        user = self.get(name)
+        if user is None:
+            raise AuthError(f"Unbekannter Benutzer: {name}")
+        return user
 
     def count_admins(self) -> int:
         with self._connect() as connection:
@@ -195,6 +258,23 @@ class UserStore:
         if user is None:
             raise AuthError(f"Unbekannter Benutzer: {username}")
         return user
+
+    def set_role(self, username: str, role: str) -> User:
+        """Change the fine-grained role; the provider only says admin or user."""
+        if role not in ROLES:
+            raise AuthError(f"Unbekannte Rolle: {role}")
+        name = username.strip()
+        user = self.get(name)
+        if user is None:
+            raise AuthError(f"Unbekannter Benutzer: {name}")
+        if user.role == ROLE_ADMIN and role != ROLE_ADMIN and self.count_admins() <= 1:
+            raise AuthError("Der letzte Administrator kann nicht herabgestuft werden.")
+        with self._connect() as connection:
+            connection.execute("UPDATE users SET role = ? WHERE username = ?", (role, name))
+        updated = self.get(name)
+        if updated is None:
+            raise AuthError(f"Unbekannter Benutzer: {name}")
+        return updated
 
     def delete(self, username: str) -> None:
         name = username.strip()
@@ -250,11 +330,13 @@ class UserStore:
 
     @staticmethod
     def _user(row: sqlite3.Row) -> User:
+        keys = set(row.keys())
         return User(
             username=row["username"],
             role=row["role"],
             must_change_password=bool(row["must_change_password"]),
             created_at=row["created_at"],
+            source=row["source"] if "source" in keys else "local",
         )
 
     # --- sessions -----------------------------------------------------------

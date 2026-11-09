@@ -96,3 +96,25 @@ export async function resetPassword(username: string, password: string): Promise
   );
   return body.user;
 }
+
+
+export interface AuthConfig {
+  local_login: boolean;
+  oidc_enabled: boolean;
+  oidc_login_url: string;
+}
+
+/// Which ways in the service offers; the login card renders from this.
+export async function fetchAuthConfig(): Promise<AuthConfig> {
+  const answer = await window.fetch("/api/auth/config", { headers: { Accept: "application/json" } });
+  if (!answer.ok) return { local_login: true, oidc_enabled: false, oidc_login_url: "/api/auth/oidc/start" };
+  return (await answer.json()) as AuthConfig;
+}
+
+export async function setRole(username: string, role: Role): Promise<SessionUser> {
+  const body = await request<{ user: SessionUser }>(
+    `/api/users/${encodeURIComponent(username)}/role`,
+    { method: "POST", body: JSON.stringify({ role }) },
+  );
+  return body.user;
+}

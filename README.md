@@ -35,6 +35,20 @@ GUI hides the tabs that go with it.
 | `user_ti` | Overview, Chat, Timer planning, Timers |
 | `user_ro` | Overview, Chat |
 
+### Single sign-on
+
+Signing in through an OpenID Connect provider is configured entirely through the
+environment: `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`,
+`OIDC_REDIRECT_URL`, plus `OIDC_SCOPE`, `OIDC_ADMIN_GROUP`, `OIDC_USER_GROUP` and
+`OIDC_LOCAL_LOGIN`. The provider decides `admin` or `user`; the finer split
+between `user_ti` and `user_ro` stays in this service and is edited under
+**Accounts**. `true` for `OIDC_LOCAL_LOGIN` keeps the password login as the way in
+when the provider is down.
+
+`docs/authentik.md` walks through the Authentik side - groups
+`rc-timercontrol-admins` / `rc-timercontrol-users`, the `groups` scope mapping,
+the provider and the redirect URI.
+
 On the first start with an empty state directory one account `admin` is created
 with the password `admin`, so accounts can be set up without digging through the
 container log. `ADMIN_PASSWORD` in the environment (the Komodo stack variable)

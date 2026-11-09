@@ -20,11 +20,14 @@ from zoneinfo import ZoneInfo
 from typing import Callable, Iterable, Mapping, Sequence, get_type_hints
 
 import httpx
+from urllib.parse import quote
+
 import yaml
 from fastapi import FastAPI, HTTPException, Request, Response
+from starlette.middleware.sessions import SessionMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.encoders import jsonable_encoder
-from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -116,6 +119,7 @@ from .reconcile import (
     reconcile_timers,
 )
 from .applog import ApplicationLog
+from .oidc import OidcError, OidcSettings, build_oauth, provider_role, session_secret
 from .auth import (
     ROLE_ADMIN,
     ROLE_RO,
@@ -230,6 +234,10 @@ class LoginRequest(BaseModel):
 class PasswordChange(BaseModel):
     current_password: str
     new_password: str
+
+
+class RoleUpdate(BaseModel):
+    role: str
 
 
 class UserCreate(BaseModel):
@@ -2707,6 +2715,9 @@ def create_app(
             flush=True,
         )
 
+    oidc_settings = OidcSettings.from_environment(environment_values)
+    oauth = build_oauth(oidc_settings) if oidc_settings.enabled else None
+
     def current_user(request: Request) -> User | None:
         cookie = request.cookies.get(SESSION_COOKIE)
         return users.session_user(cookie)
@@ -2727,6 +2738,17 @@ def create_app(
     # The decision list is megabytes of JSON; the browser gets it compressed and
     # the tab opens in the time of a small request.
     app.add_middleware(GZipMiddleware, minimum_size=1024)
+    if oidc_settings.enabled:
+        # Authlib keeps state and nonce in this session while the browser is at
+        # the provider. It is short-lived and separate from the login cookie.
+        app.add_middleware(
+            SessionMiddleware,
+            secret_key=session_secret(environment_values, Path(state_dir)),
+            session_cookie="dvb_oidc",
+            max_age=600,
+            same_site="lax",
+            https_only=False,
+        )
     app.state.timer_service = service
     app.state.users = users
 
@@ -2747,7 +2769,10 @@ def create_app(
             # Every test builds its app this way; the auth tests switch the gate on.
             return await call_next(request)
         path = request.url.path.rstrip("/") or "/"
-        if path.startswith("/api/auth/login") or path == "/api/auth/me":
+        if path.startswith("/api/auth/login") or path.startswith("/api/auth/oidc/") or path in {
+            "/api/auth/me",
+            "/api/auth/config",
+        }:
             return await call_next(request)
         if not path.startswith("/api/") :
             # The page itself, its assets and the play helper stay open: the login
@@ -4404,6 +4429,11 @@ def create_app(
 
     @app.post("/api/auth/login")
     async def post_login(payload: LoginRequest):
+        if not oidc_settings.local_login:
+            raise HTTPException(
+                status_code=403,
+                detail="Die Anmeldung mit Passwort ist abgeschaltet; bitte über den Identitätsanbieter anmelden",
+            )
         user = users.verify(payload.username, payload.password)
         if user is None:
             raise HTTPException(status_code=401, detail="Benutzername oder Passwort ist falsch")
@@ -4433,6 +4463,11 @@ def create_app(
             raise HTTPException(status_code=401, detail="Anmeldung erforderlich")
         # The current password proves the person, not only the session: a borrowed
         # browser must not become an account takeover.
+        if user.source == "oidc":
+            raise HTTPException(
+                status_code=403,
+                detail="Dieses Konto wird über den Identitätsanbieter verwaltet",
+            )
         if users.verify(user.username, payload.current_password) is None:
             raise HTTPException(status_code=403, detail="Das aktuelle Passwort ist falsch")
         try:
@@ -4444,6 +4479,59 @@ def create_app(
         # the change stays usable instead of falling back to the login.
         answer = JSONResponse({"authenticated": True, **user_payload(updated)})
         set_session_cookie(answer, users.open_session(updated))
+        return answer
+
+    @app.get("/api/auth/config")
+    async def get_auth_config():
+        """What the login screen may offer. Public on purpose."""
+        return {
+            "local_login": oidc_settings.local_login,
+            "oidc_enabled": oidc_settings.enabled,
+            "oidc_login_url": "/api/auth/oidc/start",
+        }
+
+    @app.get("/api/auth/oidc/start")
+    async def get_oidc_start(request: Request):
+        if oauth is None:
+            raise HTTPException(status_code=404, detail="Single Sign-on ist nicht aktiviert")
+        try:
+            return await oauth.oidc.authorize_redirect(request, oidc_settings.redirect_url)
+        except Exception as exc:  # noqa: BLE001 - the provider decides the shape
+            raise HTTPException(
+                status_code=502,
+                detail=f"Der Identitätsanbieter ist nicht erreichbar: {exc}",
+            ) from exc
+
+    @app.get("/api/auth/oidc/callback")
+    async def get_oidc_callback(request: Request):
+        """Back from the provider: the account is known, the session starts here."""
+        if oauth is None:
+            return RedirectResponse("/?oidc_error=disabled", status_code=302)
+        try:
+            token = await oauth.oidc.authorize_access_token(request)
+        except Exception as exc:  # noqa: BLE001 - authlib raises its own family
+            return RedirectResponse(f"/?oidc_error={quote(str(exc))}", status_code=302)
+        claims = dict(token.get("userinfo") or {})
+        if not claims:
+            try:
+                claims = dict(await oauth.oidc.userinfo(token=token))
+            except Exception as exc:  # noqa: BLE001
+                return RedirectResponse(f"/?oidc_error={quote(str(exc))}", status_code=302)
+        subject = str(claims.get("sub") or "")
+        if not subject:
+            return RedirectResponse("/?oidc_error=no_subject", status_code=302)
+        granted = provider_role(claims, oidc_settings)
+        if granted is None:
+            return RedirectResponse("/?oidc_error=no_group", status_code=302)
+        username = str(
+            claims.get(oidc_settings.username_claim) or claims.get("email") or subject
+        )
+        try:
+            user = users.apply_provider_role(username, granted, subject)
+        except AuthError as exc:
+            return RedirectResponse(f"/?oidc_error={quote(str(exc))}", status_code=302)
+        answer = RedirectResponse("/", status_code=302)
+        set_session_cookie(answer, users.open_session(user))
         return answer
 
     @app.get("/api/users")
@@ -4465,6 +4553,14 @@ def create_app(
         except AuthError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         return {"removed": username}
+
+    @app.post("/api/users/{username}/role")
+    async def post_user_role(username: str, payload: RoleUpdate):
+        try:
+            updated = users.set_role(username, payload.role)
+        except AuthError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        return {"user": user_payload(updated) | {"created_at": updated.created_at}}
 
     @app.post("/api/users/{username}/password")
     async def post_user_password(username: str, payload: PasswordReset):
