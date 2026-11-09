@@ -312,8 +312,12 @@ const poolSelection = ref<Record<string, string[]>>({});
 type PoolView = "all" | "short" | "duplicates" | "unique";
 const poolViews = ref<Record<string, PoolView>>({});
 
+/// What a card shows before the operator picks a chip: the duplicates, because
+/// they are the ones a housekeeping task exists for. Without any, everything.
 function poolViewFor(task: PoolTask): PoolView {
-  return poolViews.value[poolKey(task)] ?? "all";
+  const chosen = poolViews.value[poolKey(task)];
+  if (chosen) return chosen;
+  return (task.duplicates ?? []).length ? "duplicates" : "all";
 }
 
 function setPoolView(task: PoolTask, view: PoolView): void {
