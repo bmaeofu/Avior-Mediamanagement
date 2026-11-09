@@ -306,6 +306,8 @@ export interface LibraryRow {
   recorded_at?: string | null;
   /** Errors the recording log reports; null when there is no log. */
   errors?: number | null;
+  /** Existing MKV files with the same Avior name as this pending recording. */
+  library_matches?: string[];
   /** "5.1" or "2.0" from the log; null when it does not say. */
   audio?: string | null;
   play?: SeriesPlayLink[];
@@ -391,6 +393,9 @@ export interface PoolTask {
 
 export interface PoolTasks {
   tasks: PoolTask[];
+  /** When the library walk last ran; every name match is answerable only up to it. */
+  library_scanned_at?: string | null;
+  library_movies?: number;
 }
 
 export interface PoolMoveResult {

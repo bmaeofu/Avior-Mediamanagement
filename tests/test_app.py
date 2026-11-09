@@ -722,6 +722,49 @@ def test_a_root_the_rescan_cannot_read_keeps_its_recordings(tmp_path: Path) -> N
                 return await web.get("/api/library", params={"q": "Wilsberg"})
 
     assert asyncio.run(run()).json()["total"] == 1
+def test_pending_search_marks_a_copy_already_in_the_library(tmp_path: Path) -> None:
+    """The recording-drive result names the existing library copy, not a false unique."""
+    library = tmp_path / "library"
+    library.mkdir()
+    title = "Mein Großvater - Der Nazi"
+    subtitle = "Schuld und Schweigen in der eigenen Familie"
+    existing = library / f"{title} - {subtitle}.mkv"
+    existing.write_bytes(b"video")
+
+    pool = tmp_path / "recording_pool" / "re_encode"
+    pool.mkdir(parents=True)
+    stem = f"{title}_2026-11-08-20-13-09-ARD alpha HD (AC3,deu)"
+    (pool / f"{stem}.ts").write_bytes(b"recording")
+    (pool / f"{stem}.txt").write_text(
+        "[General]\nVersion=1.1\n\n[0]\nDuration=00:30:00\n"
+        f"Title={title}\nInfo={subtitle}\nCharset=255\n",
+        encoding="utf-8",
+    )
+
+    config_path = tmp_path / "config.yaml"
+    write_config(config_path)
+    config = yaml.safe_load(config_path.read_text(encoding="utf-8"))
+    config["media"]["pending_paths"] = [str(pool)]
+    config_path.write_text(yaml.safe_dump(config, allow_unicode=True), encoding="utf-8")
+    app = create_app(config_path, tmp_path / "state", client=FakeDvbms(), start_scheduler=False)
+
+    async def run():
+        async with app.router.lifespan_context(app):
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app), base_url="http://test"
+            ) as web:
+                await web.post("/api/library/rescan", json={"roots": [str(library)]})
+                response = await web.get(
+                    "/api/library", params={"q": f"{title} {subtitle}", "pending": "true"}
+                )
+                return response.json()
+
+    result = asyncio.run(run())
+
+    assert result["total"] == 1
+    assert result["recordings"][0]["path"] == existing.as_posix()
+    assert result["pending"][0]["library_matches"] == [existing.as_posix()]
+
 
 
 def test_the_decision_list_is_built_once_per_revision(tmp_path: Path) -> None:

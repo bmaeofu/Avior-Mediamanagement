@@ -3330,9 +3330,7 @@ def create_app(
             # 400 files over the share: the pool list is built in a thread, the
             # request waits once per cache window.
             pending_movies = await asyncio.to_thread(service.pending_movies)
-            # Nothing in the library. A recording that is still in the pool is
-            # not a library copy, so it is only shown here - never planned with.
-            pending = await asyncio.to_thread(
+            pending_result = await asyncio.to_thread(
                 procedures_module.library_search,
                 pending_movies,
                 query=q,
@@ -3347,14 +3345,33 @@ def create_app(
                 year_from=year_from,
                 year_to=year_to,
             )
-            if pending.get("recordings"):
-                pending_movies_rows = service.with_play_links(
-                    {"recordings": pending["recordings"]}
+            if pending_result.get("recordings"):
+                pending_rows = service.with_play_links(
+                    {"recordings": pending_result["recordings"]}
                 )["recordings"]
-                for row in pending_movies_rows:
-                    if isinstance(row, dict):
-                        row["pending"] = True
-                result["pending"] = pending_movies_rows
+                pending_by_path = {movie.path.as_posix(): movie for movie in pending_movies}
+                for row in pending_rows:
+                    if not isinstance(row, dict):
+                        continue
+                    row["pending"] = True
+                    candidate = pending_by_path.get(str(row.get("path") or ""))
+                    matches: dict[str, MovieFile] = {}
+                    if candidate is not None and library is not None:
+                        # The pending row uses the same Avior output-name keys as
+                        # the timer planner. Keep the pool row visible/playable,
+                        # but say when that name already exists as an MKV; listing
+                        # the two result groups independently used to hide this.
+                        keys = {
+                            normalize_title(key)
+                            for key in (candidate.canonical_key, *candidate.aliases)
+                            if key
+                        }
+                        for key in keys:
+                            for movie in library.by_name_key.get(key, ()):
+                                if movie.path.suffix.casefold() == ".mkv":
+                                    matches[movie.path.as_posix()] = movie
+                    row["library_matches"] = sorted(matches)
+                result["pending"] = pending_rows
         return result
 
     @app.post("/api/library/rescan")

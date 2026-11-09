@@ -662,6 +662,8 @@ export const de: Record<string, string> = {
   "The pool folder is a queue, not a verdict: the length check that filled it ran with other tolerances. This card measures every file again against the planned duration in its .txt — a recording counts as too short when it ran shorter by more than the tolerance for that length. Whether the library already holds the film is a separate question: a short recording without a copy stays unique, and both lists sit in one table.":
     "Der Ordnername ist die Logzeile des Moduls: Avior-Go lehnt eine Neuaufnahme mit \"new file too short for replacement\" ab, wenn sie mehr als die Toleranz für ihre Länge kürzer lief als geplant. Verglichen wird ausschließlich mit dem Sendeplatz, nie mit einer anderen Kopie. Diese Karte misst jede Datei erneut gegen die geplante Dauer in ihrer .txt und fragt die Bibliothek getrennt — ob der Film schon da ist, ist eine zweite Frage, und eine zu kurze Aufnahme ohne Kopie bleibt einzigartig. Eine Datei, die unter der alten Prozentregel hereinkam, kann diese Prüfung heute bestehen; deshalb stehen beide Gruppen in einer Tabelle.",
   "Too short: {count}": "Zu kurz: {count}",
+  "Library index: {when} · {count} recordings": "Bibliotheksindex: {when} · {count} Aufnahmen",
+  "not built": "noch nicht gebaut",
   "Shorter than planned: {count}": "Kürzer als geplant: {count}",
   "Film in the library: {count}": "Film in der Bibliothek: {count}",
   "Not in the library: {count}": "Nicht in der Bibliothek: {count}",
@@ -675,6 +677,7 @@ export const de: Record<string, string> = {
   "Nothing found — rescanned the transcoded folders: {count} recordings in {seconds} s.": "Nichts gefunden – transkodierte Ordner neu gescannt: {count} Aufnahmen in {seconds} s.",
   "RECORDED, NOT IN THE LIBRARY YET": "AUFGENOMMEN, NOCH NICHT IN DER BIBLIOTHEK",
   "These files are still in the recording pool. Avior-Go has not converted them, so the index does not know them — the names shown are the names it will write.": "Diese Dateien liegen noch im Aufnahme-Pool. Avior-Go hat sie noch nicht umgewandelt, der Index kennt sie also nicht — die gezeigten Namen sind die, die er schreiben wird.",
+  "Same Avior name in library: {path}": "Gleicher Avior-Name in der Bibliothek: {path}",
   "Save the configuration first": "Zuerst die Konfiguration speichern",
   "Timer planning": "Timer-Planung",
   "Exclude list": "Exclude-Liste",

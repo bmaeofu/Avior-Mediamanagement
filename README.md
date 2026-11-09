@@ -687,6 +687,13 @@ decides whether an airing is recorded again. An `.mp4` of the same film therefor
 shows up in the Media Library without stopping a recording - Avior-Go writes
 `.mkv`, and that is the copy the comparison is about.
 
+The Overview's global search also lists `.ts` files from `media.pending_paths`
+under **Recording drive**. These stay separate from the indexed library; when a
+pending recording's Avior name matches an indexed `.mkv`, its row says **Same
+Avior name in library** and shows the existing path. This is a name match only,
+not a decision to keep, replace or discard either version; quality policy is a
+separate check.
+
 ## The search field
 
 Every text field searches the way Everything does, because that is the syntax the

@@ -356,6 +356,10 @@ async function removeListEntry(): Promise<void> {
   }
 }
 const poolMoveTask = ref<PoolTask | null>(null);
+// The index the answer is based on. A file encoded after the last walk cannot be
+// in it, so "not in the library" needs its timestamp beside it.
+const poolLibraryAt = ref<string | null>(null);
+const poolLibraryMovies = ref(0);
 // Which destination the confirmation dialog is asking about.
 const poolMoveMode = ref<"archive" | "move">("archive");
 const poolMoving = ref(false);
@@ -2572,7 +2576,10 @@ async function scanPools(): Promise<void> {
   poolError.value = "";
   poolMoveResult.value = null;
   try {
-    poolReports.value = (await getPoolReports()).tasks;
+    const report = await getPoolReports();
+    poolReports.value = report.tasks;
+    poolLibraryAt.value = report.library_scanned_at ?? null;
+    poolLibraryMovies.value = report.library_movies ?? 0;
     poolSelection.value = {};
     poolScanned.value = true;
   } catch (error) {
@@ -3428,7 +3435,13 @@ onBeforeUnmount(() => {
                       </thead>
                       <tbody>
                         <tr v-for="row in globalRecordingRows" :key="row.path">
-                          <td><strong>{{ row.name }}</strong><span class="table-subtitle">{{ row.path }}</span></td>
+                          <td>
+                            <strong>{{ row.name }}</strong>
+                            <span class="table-subtitle">{{ row.path }}</span>
+                            <span v-for="path in row.library_matches ?? []" :key="path" class="table-subtitle">
+                              {{ t("Same Avior name in library: {path}", { path }) }}
+                            </span>
+                          </td>
                           <td>{{ row.genre || "—" }}</td>
                           <td>{{ row.year ?? "—" }}</td>
                           <td class="date-cell">{{ row.recorded_at ? formatDate(row.recorded_at) : "—" }}</td>
@@ -4441,6 +4454,7 @@ onBeforeUnmount(() => {
                     </v-menu>
                 </div>
                 <div class="pool-paths">
+                    <v-chip size="small" variant="tonal">{{ t("Library index: {when} · {count} recordings", { when: poolLibraryAt ? formatDate(poolLibraryAt) : t("not built"), count: poolLibraryMovies.toLocaleString("de-DE") }) }}</v-chip>
                     <v-chip size="small" variant="tonal">{{ t("Pool: {path}", { path: task.source || t("not configured") }) }}</v-chip>
                     <v-chip size="small" variant="tonal">{{ t("Recycle bin: {path}", { path: task.archive || t("not configured") }) }}</v-chip>
                   <!-- The second destination is configured per pool; it belongs
