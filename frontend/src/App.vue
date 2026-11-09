@@ -500,6 +500,13 @@ const uniqueChannels = computed(() => {
     return true;
   });
 });
+// A reader may not load the configuration, but the scan names the roots too.
+const rootList = computed(() =>
+  config.value?.media.search_paths?.length
+    ? config.value.media.search_paths
+    : (status.value?.scanned_roots ?? []),
+);
+
 const scannedRootSet = computed(() => new Set(status.value?.scanned_roots ?? []));
 
 // Ticks every second so the band shows how long the current stage has run.
@@ -3271,7 +3278,7 @@ onBeforeUnmount(() => {
               <v-card class="metric-card">
                 <div class="metric-top"><span>{{ t("Media Server") }}</span><v-icon icon="mdi-server-network" /></div>
                 <div class="metric-value" :class="`text-${connectionColor}`">{{ connectionLabel }}</div>
-                <div class="metric-foot">{{ config?.server.base_url ?? t("URL not configured") }}</div>
+                <div class="metric-foot">{{ status?.server_url ?? t("URL not configured") }}</div>
               </v-card>
               <v-card class="metric-card">
                 <div class="metric-top"><span>{{ t("EPG events reviewed") }}</span><v-icon icon="mdi-calendar-search" /></div>
@@ -3302,8 +3309,8 @@ onBeforeUnmount(() => {
                     {{ status?.scan_errors.length ? t("Needs attention") : status?.library_scanned_at ? t("{count} recordings", { count: (status?.library_movies ?? 0).toLocaleString(dateLocale) }) : t("Waiting for scan") }}
                   </v-chip>
                 </div>
-                <div v-if="config?.media.search_paths.length" class="root-list">
-                  <div v-for="root in config.media.search_paths" :key="root" class="root-row">
+                <div v-if="rootList.length" class="root-list">
+                  <div v-for="root in rootList" :key="root" class="root-row">
                     <span class="root-indicator" :class="scannedRootSet.has(root) ? 'root-ok' : 'root-pending'" />
                     <span class="root-path">{{ root }}</span>
                     <span class="root-state">
@@ -4934,7 +4941,7 @@ onBeforeUnmount(() => {
               <template v-if="timerList !== 'caps'">
                 <TimerTable
                   :items="timerPageRows"
-                  :timezone="config?.timer.timezone ?? 'Europe/Berlin'"
+                  :timezone="status?.timezone ?? config?.timer.timezone ?? 'Europe/Berlin'"
                   :sort-field="timerSortField"
                   :sort-descending="timerSortDescending"
                   @sort="sortTimers"

@@ -1507,6 +1507,11 @@ class TimerApplication:
             "timers_skipped": self.last_report.skipped,
             "reconciliation_conflicts": self.last_report.conflicts,
             "reconciliation_sections": self.last_report.sections,
+            # The overview names the server it talks to. That is a fact about the
+            # deployment, not a configuration only an administrator may read - and
+            # the card sat on "URL not configured" for every other role.
+            "server_url": self.config.server.base_url,
+            "timezone": self.config.timer.timezone,
         }
 
     def public_config(self) -> dict[str, object]:

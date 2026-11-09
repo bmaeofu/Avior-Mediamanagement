@@ -25,6 +25,8 @@ export interface StatusResponse {
   timers_deleted: number;
   timers_skipped: number;
   reconciliation_conflicts: string[];
+  server_url?: string;
+  timezone?: string;
 }
 
 export interface ChannelAvailability {
