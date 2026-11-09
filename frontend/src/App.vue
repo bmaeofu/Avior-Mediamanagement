@@ -3134,8 +3134,8 @@ onBeforeUnmount(() => {
                   :loading="globalLoading"
                   @update:model-value="onGlobalQuery"
                 />
-                <DateField :model-value="globalFrom" :label="t('From')" class="filter-date" @update:model-value="(value) => { globalFrom = value; onGlobalFilter(); }" />
-                <DateField :model-value="globalTo" :label="t('To')" class="filter-date" @update:model-value="(value) => { globalTo = value; onGlobalFilter(); }" />
+                <DateField :model-value="globalFrom" :label="t('Added from')" class="filter-date" @update:model-value="(value) => { globalFrom = value; onGlobalFilter(); }" />
+                <DateField :model-value="globalTo" :label="t('Added to')" class="filter-date" @update:model-value="(value) => { globalTo = value; onGlobalFilter(); }" />
                 <v-combobox v-model="globalGenre" :items="globalGenres" :label="t('Genre')" density="compact" hide-details clearable @update:model-value="onGlobalFilter" />
                 <v-text-field v-model="globalMinMinutes" type="number" min="0" suffix="min" :label="t('Duration from')" class="filter-narrow" density="compact" hide-details @update:model-value="onGlobalFilter" />
                 <v-text-field v-model="globalMaxMinutes" type="number" min="0" suffix="min" :label="t('Duration to')" class="filter-narrow" density="compact" hide-details @update:model-value="onGlobalFilter" />
@@ -3147,7 +3147,7 @@ onBeforeUnmount(() => {
                   v-model="globalSortField"
                   :items="globalSortOptions"
                   :label="t('Sort by')"
-                  class="filter-select"
+                  class="filter-sort"
                   density="compact"
                   hide-details
                 />
@@ -3748,7 +3748,7 @@ onBeforeUnmount(() => {
                 />
                 <v-select
                   v-model="librarySortField"
-                  class="filter-select"
+                  class="filter-sort"
                   :items="librarySortOptions"
                   :label="t('Sort by')"
                   density="compact"
@@ -5772,6 +5772,9 @@ h3 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -.015em; }
 /* A select whose label is a sentence ("Added", "Sort by") needs the room
    its text asks for. */
 .filter-grid .filter-select { flex: 1 1 148px; }
+/* The sort select holds one known list ("Episode (newest first)" is its longest
+   entry) and must not grow: as a flexible column it pushed the row apart. */
+.filter-grid .filter-sort { flex: 0 0 196px; max-width: 196px; }
 .filter-grid .filter-date { flex: 0 1 140px; }
 .filter-grid > .v-btn, .filter-grid > .v-btn-toggle, .filter-grid .filter-action { flex: 0 0 auto; }
 /* A search field has to show what was typed: twenty characters plus the clear
