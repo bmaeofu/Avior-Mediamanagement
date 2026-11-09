@@ -1441,6 +1441,19 @@ function playUrl(row: { play?: { name: string; url: string }[] }): string | null
   return chosen?.url ?? null;
 }
 
+/// The library copy carries its own links: the pool file and the copy the library
+/// holds are two different recordings, and both may be worth listening to.
+function libraryPlayUrl(row: { library_play?: { name: string; url: string }[] }): string | null {
+  const links = row.library_play ?? [];
+  const chosen = links.find((link) => link.name === playTarget.value) ?? links[0];
+  return chosen?.url ?? null;
+}
+
+function playLibrary(row: { library_play?: { name: string; url: string }[] }): void {
+  const url = libraryPlayUrl(row);
+  if (url) window.location.href = url;
+}
+
 function play(row: { play?: { name: string; url: string }[] }): void {
   const url = playUrl(row);
   if (url) window.location.href = url;
@@ -4528,10 +4541,21 @@ onBeforeUnmount(() => {
                               color="primary"
                               prepend-icon="mdi-play"
                               class="play-chip"
-                              :title="entry.path ?? ''"
+                              :title="`${t('Play new')}: ${entry.path ?? ''}`"
                               @click="play(entry)"
                             >
-                              {{ t("Play") }}</v-btn>
+                              {{ t("Play new") }}</v-btn>
+                            <v-btn
+                              v-if="libraryPlayUrl(entry)"
+                              size="x-small"
+                              variant="outlined"
+                              color="primary"
+                              prepend-icon="mdi-play-box-outline"
+                              class="play-chip"
+                              :title="`${t('Play existing')}: ${entry.library_path ?? ''}`"
+                              @click="playLibrary(entry)"
+                            >
+                              {{ t("Play ex.") }}</v-btn>
                             <v-btn
                               v-if="entry.path"
                               size="x-small"
@@ -4598,10 +4622,21 @@ onBeforeUnmount(() => {
                               color="primary"
                               prepend-icon="mdi-play"
                               class="play-chip"
-                              :title="entry.path ?? ''"
+                              :title="`${t('Play new')}: ${entry.path ?? ''}`"
                               @click="play(entry)"
                             >
-                              {{ t("Play") }}</v-btn>
+                              {{ t("Play new") }}</v-btn>
+                            <v-btn
+                              v-if="libraryPlayUrl(entry)"
+                              size="x-small"
+                              variant="outlined"
+                              color="primary"
+                              prepend-icon="mdi-play-box-outline"
+                              class="play-chip"
+                              :title="`${t('Play existing')}: ${entry.library_path ?? ''}`"
+                              @click="playLibrary(entry)"
+                            >
+                              {{ t("Play ex.") }}</v-btn>
                             <v-btn
                               v-if="entry.path"
                               size="x-small"

@@ -2441,6 +2441,13 @@ class TimerApplication:
                     links = self.config.playback.urls_for(path)
                     if links:
                         row["play"] = links
+                # The library copy beside a pool recording is playable too: seeing
+                # what the library holds decides whether discarding is right.
+                library = row.get("library_path")
+                if isinstance(library, str):
+                    links = self.config.playback.urls_for(library)
+                    if links:
+                        row["library_play"] = links
         return result
 
     def series_genres(self) -> dict[str, str]:
