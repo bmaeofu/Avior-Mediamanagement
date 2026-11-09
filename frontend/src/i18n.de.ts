@@ -659,7 +659,12 @@ export const de: Record<string, string> = {
   "Recordings too short in the pool": "Zu kurze Aufnahmen im Pool",
   "A recording counts as too short when it ran shorter than the duration in its .txt by more than the tolerance for that length. Short slots tolerate less than long ones; a borderline recording stays in the pool.":
     "Eine Aufnahme gilt als zu kurz, wenn sie mehr als die Toleranz für ihre Länge kürzer gelaufen ist als die Duration in ihrer .txt. Kurze Sendeplätze vertragen weniger als lange; eine grenzwertige Aufnahme bleibt im Pool.",
+  "The pool folder is a queue, not a verdict: the length check that filled it ran with other tolerances. This card measures every file again against the planned duration in its .txt — a recording counts as too short when it ran shorter by more than the tolerance for that length. Whether the library already holds the film is a separate question: a short recording without a copy stays unique, and both lists sit in one table.":
+    "Der Pool-Ordner ist eine Warteschlange, kein Urteil: die Längenprüfung, die ihn gefüllt hat, lief mit anderen Toleranzen. Diese Karte misst jede Datei erneut gegen die geplante Dauer in ihrer .txt — zu kurz ist eine Aufnahme, wenn sie mehr als die Toleranz für ihre Länge fehlt. Ob die Bibliothek den Film schon hat, ist eine zweite, unabhängige Frage: eine zu kurze Aufnahme ohne Kopie bleibt einzigartig, und beide Listen stehen in einer Tabelle.",
   "Too short: {count}": "Zu kurz: {count}",
+  "Shorter than planned: {count}": "Kürzer als geplant: {count}",
+  "Film in the library: {count}": "Film in der Bibliothek: {count}",
+  "Not in the library: {count}": "Nicht in der Bibliothek: {count}",
   "No recording ran too short.": "Keine Aufnahme ist zu kurz gelaufen.",
   "Planned": "Geplant",
   "Missing": "Fehlt",

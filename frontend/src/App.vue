@@ -4436,7 +4436,7 @@ onBeforeUnmount(() => {
                         <v-btn v-bind="props" class="info-button" icon="mdi-information-outline" variant="text" size="small" :title="t('About this task')" :aria-label="t('About this task')" />
                       </template>
                       <v-card class="info-card"><div class="info-text">{{ task.kind === "short"
-                        ? t("A recording counts as too short when it ran shorter than the duration in its .txt by more than the tolerance for that length. Short slots tolerate less than long ones; a borderline recording stays in the pool.")
+                        ? t("The pool folder is a queue, not a verdict: the length check that filled it ran with other tolerances. This card measures every file again against the planned duration in its .txt — a recording counts as too short when it ran shorter by more than the tolerance for that length. Whether the library already holds the film is a separate question: a short recording without a copy stays unique, and both lists sit in one table.")
                         : t("A recording counts as duplicate when the library already holds the name Avior-Go would write for it: title and subtitle through its exclusion lists, prefixes and banners dropped, the release year as the only further distinction. Nothing else is compared.") }}</div></v-card>
                     </v-menu>
                 </div>
@@ -4480,19 +4480,19 @@ onBeforeUnmount(() => {
                     variant="tonal"
                     link
                     @click="setPoolView(task, 'short')"
-                  >{{ t("Too short: {count}", { count: (task.too_short ?? []).length }) }}</v-chip>
+                  >{{ t("Shorter than planned: {count}", { count: (task.too_short ?? []).length }) }}</v-chip>
                   <v-chip
                     :color="poolViewFor(task) === 'duplicates' ? 'success' : undefined"
                     variant="tonal"
                     link
                     @click="setPoolView(task, 'duplicates')"
-                  >{{ t("Duplicates: {count}", { count: (task.duplicates ?? []).length }) }}</v-chip>
+                  >{{ t("Film in the library: {count}", { count: (task.duplicates ?? []).length }) }}</v-chip>
                   <v-chip
                     :color="poolViewFor(task) === 'unique' ? 'success' : undefined"
                     variant="tonal"
                     link
                     @click="setPoolView(task, 'unique')"
-                  >{{ t("Unique: {count}", { count: (task.unique ?? []).length }) }}</v-chip>
+                  >{{ t("Not in the library: {count}", { count: (task.unique ?? []).length }) }}</v-chip>
                   <v-btn
                     variant="text"
                     size="small"
