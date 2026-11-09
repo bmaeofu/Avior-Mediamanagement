@@ -2227,23 +2227,25 @@ async function refreshAll(): Promise<void> {
     const plansTimers = isAdmin || session.value?.role === "user_ti";
     await Promise.all([
       statusTask,
+      // The configuration is readable for every role; only editing it needs an
+      // administrator, and the tab for that is not shown to anybody else.
+      loadResource("channels", getChannels, (value) => {
+        channels.value = value;
+        channelApiAvailable.value = true;
+      }),
+      // Skipped while the editor is open: a refresh every two minutes would
+      // overwrite what is being typed and move the revision under the user.
+      ...(configEditing.value
+        ? []
+        : [
+            loadResource("config", loadConfig, (value) => {
+              config.value = sanitizePublicConfig(value.config);
+              configRevision.value = value.revision;
+              configError.value = "";
+            }),
+          ]),
       ...(isAdmin
         ? [
-            loadResource("channels", getChannels, (value) => {
-              channels.value = value;
-              channelApiAvailable.value = true;
-            }),
-            // Skipped while the editor is open: a refresh every two minutes would
-            // overwrite what is being typed and move the revision under the user.
-            ...(configEditing.value
-              ? []
-              : [
-                  loadResource("config", loadConfig, (value) => {
-                    config.value = sanitizePublicConfig(value.config);
-                    configRevision.value = value.revision;
-                    configError.value = "";
-                  }),
-                ]),
             loadResource("history", getHistory, (value) => { history.value = value; }),
             loadResource("runs", getRuns, (value) => { runs.value = value; }),
           ]

@@ -123,8 +123,30 @@ def test_the_read_only_role_reaches_the_overview_and_nothing_else(tmp_path: Path
     assert status.status_code == 200
     assert library.status_code == 200
     assert timers.status_code == 200
-    assert config.status_code == 403
+    # Reading the configuration is allowed for every role; the passwords are not
+    # in that answer.
+    assert config.status_code == 200
+    assert "password" not in config.json()["server"]
     assert decisions.status_code == 403
+
+
+def test_the_reader_sees_the_configuration_without_credentials(tmp_path: Path) -> None:
+    app = make_app(tmp_path)
+    app.state.users.create("leser", "leser-passwort-1", ROLE_RO, must_change_password=False)
+    app.state.timer_service  # the service exists; the Mongo URL carries user info
+
+    async def scenario(web):
+        await web.post("/api/auth/login", json={"username": "leser", "password": "leser-passwort-1"})
+        return await web.get("/api/config"), await web.put("/api/config", json={"yaml": "server:\n  base_url: x\n"})
+
+    read, write = run(app, scenario)
+
+    assert read.status_code == 200
+    body = read.json()
+    assert "password" not in body["server"]
+    mongo = body["avior_go"]["mongo_url"]
+    assert mongo is None or "***" in mongo or "@" not in mongo
+    assert write.status_code == 403
 
 
 def test_the_technician_may_plan_but_not_configure(tmp_path: Path) -> None:

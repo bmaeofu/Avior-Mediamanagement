@@ -294,6 +294,10 @@ def _pattern_candidates(text: str) -> list[str]:
 ACCESS: dict[str, dict[str, frozenset[str]]] = {
     ROLE_RO: {
         "/api/status": frozenset({"GET"}),
+        # The configuration is readable for every role - only editing it needs an
+        # administrator. One rule instead of a list of cards that must not ask.
+        "/api/config": frozenset({"GET"}),
+        "/api/channels": frozenset({"GET"}),
         "/api/library": frozenset({"GET"}),
         "/api/timers": frozenset({"GET"}),
         "/api/log": frozenset({"GET"}),
@@ -303,6 +307,8 @@ ACCESS: dict[str, dict[str, frozenset[str]]] = {
     },
     ROLE_TI: {
         "/api/status": frozenset({"GET"}),
+        "/api/config": frozenset({"GET"}),
+        "/api/channels": frozenset({"GET"}),
         "/api/library": frozenset({"GET"}),
         "/api/timers": frozenset({"GET", "POST", "DELETE"}),
         "/api/log": frozenset({"GET"}),
@@ -1515,11 +1521,23 @@ class TimerApplication:
         }
 
     def public_config(self) -> dict[str, object]:
+        """The configuration as every role may read it: no credentials.
+
+        The DVBMS password and the user info of the Mongo URL are the two secrets
+        in this file; everything else is a fact about the deployment.
+        """
         data = self.config.model_dump(mode="json")
         server = data.get("server", {})
         if isinstance(server, dict):
             server.pop("password", None)
             server["authenticated"] = bool(self.config.server.username and self.config.server.password)
+        avior = data.get("avior_go", {})
+        if isinstance(avior, dict):
+            mongo = avior.get("mongo_url")
+            if isinstance(mongo, str) and "@" in mongo:
+                scheme, _, rest = mongo.partition("://")
+                host = rest.rsplit("@", 1)[-1]
+                avior["mongo_url"] = f"{scheme}://***@{host}"
         return data
 
     def _default_log_reader(self) -> Callable[[MovieFile], LogFacts | None]:
