@@ -19,6 +19,10 @@ export interface SessionUser {
   role: Role;
   must_change_password: boolean;
   created_at?: string;
+  source?: string;
+  password_changed_at?: string | null;
+  /// Days until the password expires; null means it never expires.
+  password_expires_in_days?: number | null;
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
@@ -114,12 +118,20 @@ export interface AuthConfig {
   local_login: boolean;
   oidc_enabled: boolean;
   oidc_login_url: string;
+  password: PasswordPolicy;
 }
 
 /// Which ways in the service offers; the login card renders from this.
 export async function fetchAuthConfig(): Promise<AuthConfig> {
   const answer = await window.fetch("/api/auth/config", { headers: { Accept: "application/json" } });
-  if (!answer.ok) return { local_login: true, oidc_enabled: false, oidc_login_url: "/api/auth/oidc/start" };
+  if (!answer.ok) {
+    return {
+      local_login: true,
+      oidc_enabled: false,
+      oidc_login_url: "/api/auth/oidc/start",
+      password: DEFAULT_PASSWORD_POLICY,
+    };
+  }
   return (await answer.json()) as AuthConfig;
 }
 
@@ -129,4 +141,55 @@ export async function setRole(username: string, role: Role): Promise<SessionUser
     { method: "POST", body: JSON.stringify({ role }) },
   );
   return body.user;
+}
+
+export const DEFAULT_PASSWORD_POLICY: PasswordPolicy = {
+  min_length: 8,
+  require_letter: true,
+  require_digit: false,
+  require_symbol: false,
+  allowed_symbols: "+-*/",
+  max_age_days: 0,
+};
+
+export interface PasswordPolicy {
+  min_length: number;
+  require_letter: boolean;
+  require_digit: boolean;
+  require_symbol: boolean;
+  allowed_symbols: string;
+  max_age_days: number;
+}
+
+export type PasswordProblem =
+  | { kind: "length"; min: number }
+  | { kind: "letter" }
+  | { kind: "digit" }
+  | { kind: "symbol"; symbols: string };
+
+/// The same rules the server applies, so the form can say what is missing
+/// before a request is sent.
+export function passwordProblems(password: string, policy: PasswordPolicy): PasswordProblem[] {
+  const problems: PasswordProblem[] = [];
+  if (password.length < policy.min_length) problems.push({ kind: "length", min: policy.min_length });
+  if (policy.require_letter && !/[A-Za-zÀ-ÿ]/.test(password)) problems.push({ kind: "letter" });
+  if (policy.require_digit && !/[0-9]/.test(password)) problems.push({ kind: "digit" });
+  if (policy.require_symbol) {
+    const allowed = new Set(policy.allowed_symbols);
+    if (![...password].some((character) => allowed.has(character))) {
+      problems.push({ kind: "symbol", symbols: policy.allowed_symbols });
+    }
+  }
+  return problems;
+}
+
+export async function fetchPasswordPolicy(): Promise<PasswordPolicy> {
+  return request<PasswordPolicy>("/api/password-policy");
+}
+
+export async function savePasswordPolicy(policy: PasswordPolicy): Promise<PasswordPolicy> {
+  return request<PasswordPolicy>("/api/password-policy", {
+    method: "PUT",
+    body: JSON.stringify(policy),
+  });
 }

@@ -4,7 +4,16 @@
 /// initial password, and the account is unusable until it is replaced.
 import { computed, onMounted, ref } from "vue";
 
-import { changePassword, fetchAuthConfig, login, type AuthConfig, type SessionUser } from "../auth";
+import {
+  changePassword,
+  DEFAULT_PASSWORD_POLICY,
+  fetchAuthConfig,
+  login,
+  passwordProblems,
+  type AuthConfig,
+  type PasswordPolicy,
+  type SessionUser,
+} from "../auth";
 import { t } from "../i18n";
 
 const emit = defineEmits<{ signedIn: [user: SessionUser] }>();
@@ -18,7 +27,12 @@ const busy = ref(false);
 const error = ref("");
 
 const changing = computed(() => pending.value !== null);
-const config = ref<AuthConfig>({ local_login: true, oidc_enabled: false, oidc_login_url: "/api/auth/oidc/start" });
+const config = ref<AuthConfig>({
+  local_login: true,
+  oidc_enabled: false,
+  oidc_login_url: "/api/auth/oidc/start",
+  password: DEFAULT_PASSWORD_POLICY,
+});
 
 // The provider reports a refusal by redirecting back with `?oidc_error=`; the
 // text has to survive one reload and disappear from the address bar after that.
@@ -42,6 +56,34 @@ onMounted(async () => {
   error.value = readReturnedError();
   config.value = await fetchAuthConfig();
 });
+
+/// The rules as one line each, so the operator sees what is wanted before
+/// typing - and what is still missing while typing.
+function policyHints(policy: PasswordPolicy): string[] {
+  const hints = [t("at least {n} characters", { n: policy.min_length })];
+  if (policy.require_letter) hints.push(t("a letter"));
+  if (policy.require_digit) hints.push(t("a digit"));
+  if (policy.require_symbol) hints.push(t("one of these symbols: {symbols}", { symbols: policy.allowed_symbols }));
+  return hints;
+}
+
+const missingHints = computed(() => {
+  const policy = config.value.password;
+  return passwordProblems(newPassword.value, policy).map((problem) => {
+    switch (problem.kind) {
+      case "length":
+        return t("at least {n} characters", { n: problem.min });
+      case "letter":
+        return t("a letter");
+      case "digit":
+        return t("a digit");
+      default:
+        return t("one of these symbols: {symbols}", { symbols: problem.symbols });
+    }
+  });
+});
+
+const hints = computed(() => policyHints(config.value.password));
 
 function signInWithProvider(): void {
   window.location.href = config.value.oidc_login_url;
@@ -133,6 +175,11 @@ async function submitNewPassword(): Promise<void> {
           <form v-else class="auth-form" @submit.prevent="submitNewPassword">
             <p class="muted small-note">
               {{ t("This is the initial password. Choose your own before the account is usable.") }}
+            </p>
+            <p class="muted small-note">{{ t("The password needs") }}: {{ hints.join(" · ") }}</p>
+            <p v-if="newPassword" class="muted small-note" :class="{ warning: missingHints.length }">
+              <template v-if="missingHints.length">{{ t("Missing: {rules}", { rules: missingHints.join(" · ") }) }}</template>
+              <template v-else>{{ t("All rules are met.") }}</template>
             </p>
             <v-text-field
               v-model="newPassword"

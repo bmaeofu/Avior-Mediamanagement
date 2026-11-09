@@ -121,6 +121,8 @@ from .applog import ApplicationLog
 from .oidc import OidcError, OidcSettings, build_oauth, provider_role, session_secret
 from .auth import (
     ROLE_ADMIN,
+    password_expired,
+    password_problems,
     ROLE_RO,
     ROLE_TI,
     ROLES,
@@ -2765,7 +2767,7 @@ def create_app(
         """Which endpoint a role may reach. Admin is not listed: it may all."""
         if role == ROLE_ADMIN:
             return True
-        if path in {"/api/auth/me", "/api/auth/logout", "/api/auth/password"}:
+        if path in {"/api/auth/me", "/api/auth/logout", "/api/auth/password", "/api/auth/config"}:
             return True
         for prefix, methods in ACCESS.get(role, {}).items():
             if path.startswith(prefix) and method in methods:
@@ -2781,6 +2783,8 @@ def create_app(
         if path.startswith("/api/auth/login") or path.startswith("/api/auth/oidc/") or path in {
             "/api/auth/me",
             "/api/auth/config",
+            "/api/auth/password",
+            "/api/auth/logout",
         }:
             return await call_next(request)
         if not path.startswith("/api/") :
@@ -2792,6 +2796,23 @@ def create_app(
             return JSONResponse({"detail": "Anmeldung erforderlich"}, status_code=401)
         if not allowed(user.role, request.method, path):
             return JSONResponse({"detail": "Kein Zugriff für diese Rolle"}, status_code=403)
+        # An expired or initial password blocks everything but the change itself:
+        # otherwise "must change" would only be a hint the browser could ignore.
+        policy = service.config.auth.password
+        if (
+            user.source == "local"
+            and (user.must_change_password
+                 or password_expired(user.password_changed_at, policy.max_age_days))
+        ):
+            return JSONResponse(
+                {
+                    "detail": (
+                        "Das Passwort ist abgelaufen oder noch das Startpasswort; "
+                        "bitte zuerst ändern"
+                    )
+                },
+                status_code=403,
+            )
         return await call_next(request)
 
     @app.get("/api/status")
@@ -4429,11 +4450,62 @@ def create_app(
         result["took_seconds"] = round(time.perf_counter() - started, 1)
         return result
 
+    def password_policy() -> dict[str, object]:
+        policy = service.config.auth.password
+        return {
+            "min_length": policy.min_length,
+            "require_letter": policy.require_letter,
+            "require_digit": policy.require_digit,
+            "require_symbol": policy.require_symbol,
+            "allowed_symbols": policy.allowed_symbols,
+            "max_age_days": policy.max_age_days,
+        }
+
+    def expired(user: User) -> bool:
+        policy = service.config.auth.password
+        if user.source != "local":
+            return False
+        return password_expired(user.password_changed_at, policy.max_age_days)
+
+    def check_password(password: str) -> None:
+        policy = service.config.auth.password
+        problems = password_problems(
+            password,
+            min_length=policy.min_length,
+            require_letter=policy.require_letter,
+            require_digit=policy.require_digit,
+            require_symbol=policy.require_symbol,
+            allowed_symbols=policy.allowed_symbols,
+        )
+        if problems:
+            raise HTTPException(
+                status_code=422,
+                detail="Das Passwort braucht " + ", ".join(problems) + ".",
+            )
+
     def user_payload(user: User) -> dict[str, object]:
+        policy = service.config.auth.password
         return {
             "username": user.username,
             "role": user.role,
-            "must_change_password": user.must_change_password,
+            "source": user.source,
+            "must_change_password": user.must_change_password or expired(user),
+            "password_changed_at": user.password_changed_at or None,
+            "password_expires_in_days": (
+                None
+                if policy.max_age_days <= 0 or not user.password_changed_at
+                else max(
+                    0,
+                    policy.max_age_days
+                    - int(
+                        (
+                            datetime.now(timezone.utc)
+                            - datetime.fromisoformat(user.password_changed_at)
+                        ).total_seconds()
+                        // 86400
+                    ),
+                )
+            ),
         }
 
     @app.post("/api/auth/login")
@@ -4479,6 +4551,7 @@ def create_app(
             )
         if users.verify(user.username, payload.current_password) is None:
             raise HTTPException(status_code=403, detail="Das aktuelle Passwort ist falsch")
+        check_password(payload.new_password)
         try:
             updated = users.set_password(user.username, payload.new_password, must_change_password=False)
         except AuthError as exc:
@@ -4497,6 +4570,8 @@ def create_app(
             "local_login": oidc_settings.local_login,
             "oidc_enabled": oidc_settings.enabled,
             "oidc_login_url": "/api/auth/oidc/start",
+            # The form has to say what it wants before anything is typed.
+            "password": password_policy(),
         }
 
     @app.get("/api/auth/oidc/start")
@@ -4543,12 +4618,82 @@ def create_app(
         set_session_cookie(answer, users.open_session(user))
         return answer
 
+    class PasswordPolicyUpdate(BaseModel):
+        min_length: int
+        require_letter: bool
+        require_digit: bool
+        require_symbol: bool
+        allowed_symbols: str
+        max_age_days: int
+
+    def auth_block(policy: PasswordPolicyUpdate) -> str:
+        """The `auth:` block as YAML, so the rest of the file keeps its comments."""
+        lines = [
+            "auth:",
+            "  # Edited in the Accounts tab; the only place that writes these values.",
+            "  password:",
+            f"    min_length: {policy.min_length}",
+            f"    require_letter: {str(policy.require_letter).lower()}",
+            f"    require_digit: {str(policy.require_digit).lower()}",
+            f"    require_symbol: {str(policy.require_symbol).lower()}",
+            f"    allowed_symbols: {json.dumps(policy.allowed_symbols)}",
+            f"    max_age_days: {policy.max_age_days}",
+            "",
+        ]
+        return "\n".join(lines)
+
+    def replace_auth_section(content: str, block: str) -> str:
+        lines = content.splitlines()
+        start = next(
+            (index for index, line in enumerate(lines) if line.strip() == "auth:" and not line.startswith(" ")),
+            None,
+        )
+        if start is None:
+            return content.rstrip("\n") + "\n\n" + block
+        end = len(lines)
+        for index in range(start + 1, len(lines)):
+            line = lines[index]
+            if line and not line.startswith((" ", "\t", "#")):
+                end = index
+                break
+        before = lines[:start]
+        after = lines[end:]
+        return "\n".join(before + block.rstrip("\n").splitlines() + [""] + after) + ("\n" if content.endswith("\n") else "")
+
+    @app.get("/api/password-policy")
+    async def get_password_policy(response: Response):
+        response.headers["X-Config-Revision"] = _config_revision(service.config_path)
+        return password_policy()
+
+    @app.put("/api/password-policy")
+    async def put_password_policy(policy: PasswordPolicyUpdate):
+        if policy.min_length < 8 or policy.min_length > 128:
+            raise HTTPException(status_code=422, detail="Die Mindestlänge liegt zwischen 8 und 128")
+        if policy.max_age_days < 0 or policy.max_age_days > 3650:
+            raise HTTPException(status_code=422, detail="Der Zeitraum liegt zwischen 0 und 3650 Tagen")
+        if policy.require_symbol and not policy.allowed_symbols.strip():
+            raise HTTPException(
+                status_code=422,
+                detail="Ohne erlaubte Zeichen kann kein Sonderzeichen verlangt werden",
+            )
+        try:
+            content = service.config_path.read_text(encoding="utf-8")
+        except OSError as exc:
+            raise HTTPException(status_code=500, detail=f"Konfiguration nicht lesbar: {exc}") from exc
+        updated = replace_auth_section(content, auth_block(policy))
+        try:
+            await service.update_config(updated)
+        except ConfigError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        return password_policy() | {"revision": _config_revision(service.config_path)}
+
     @app.get("/api/users")
     async def get_users():
         return {"users": [user_payload(user) | {"created_at": user.created_at} for user in users.list()]}
 
     @app.post("/api/users")
     async def post_user(payload: UserCreate):
+        check_password(payload.password)
         try:
             created = users.create(payload.username, payload.password, payload.role)
         except AuthError as exc:
@@ -4573,6 +4718,7 @@ def create_app(
 
     @app.post("/api/users/{username}/password")
     async def post_user_password(username: str, payload: PasswordReset):
+        check_password(payload.password)
         try:
             updated = users.set_password(username, payload.password, must_change_password=True)
         except AuthError as exc:

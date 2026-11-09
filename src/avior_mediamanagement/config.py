@@ -701,6 +701,33 @@ class MaintenanceConfig(StrictModel):
         return next((pool for pool in self.short_pools if pool.source == source), None)
 
 
+class PasswordPolicy(StrictModel):
+    """What a password has to look like and how long it stays valid.
+
+    The values are part of the configuration, so the operator can change them
+    without a rebuild; the Accounts tab is the only editor.
+    """
+
+    min_length: int = Field(default=12, ge=8, le=128)
+    require_letter: bool = True
+    require_digit: bool = True
+    require_symbol: bool = True
+    # Characters reachable on any keyboard without a modifier hunt.
+    allowed_symbols: str = "+-*/=!?.,;:_()[]{}@#%&$"
+    # 0 means a password never expires.
+    max_age_days: int = Field(default=0, ge=0, le=3650)
+
+    @field_validator("allowed_symbols")
+    @classmethod
+    def symbols_present_when_required(cls, value: str) -> str:
+        cleaned = "".join(dict.fromkeys(value))
+        return cleaned
+
+
+class AuthConfig(StrictModel):
+    password: PasswordPolicy = PasswordPolicy()
+
+
 class AppConfig(StrictModel):
     server: ServerConfig
     playback: PlaybackConfig = PlaybackConfig()
@@ -723,6 +750,7 @@ class AppConfig(StrictModel):
     llm: LlmConfig = LlmConfig()
     avior_go: AviorGoConfig = AviorGoConfig()
     maintenance: MaintenanceConfig = MaintenanceConfig()
+    auth: AuthConfig = AuthConfig()
 
     @field_validator("channels")
     @classmethod

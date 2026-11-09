@@ -49,6 +49,7 @@ class User:
     created_at: str = ""
     # "local" for a password account, "oidc" for one the identity provider owns.
     source: str = "local"
+    password_changed_at: str = ""
 
 
 def _hash_password(password: str, salt: bytes | None = None) -> str:
@@ -86,6 +87,43 @@ def _validate_password(password: str) -> str:
     return password
 
 
+def password_problems(
+    password: str,
+    *,
+    min_length: int,
+    require_letter: bool,
+    require_digit: bool,
+    require_symbol: bool,
+    allowed_symbols: str,
+) -> list[str]:
+    """What the password still lacks, as sentences the form can show one by one."""
+    problems: list[str] = []
+    if len(password) < min_length:
+        problems.append(f"mindestens {min_length} Zeichen")
+    if require_letter and not any(character.isalpha() for character in password):
+        problems.append("mindestens ein Buchstabe")
+    if require_digit and not any(character.isdigit() for character in password):
+        problems.append("mindestens eine Ziffer")
+    if require_symbol:
+        allowed = set(allowed_symbols)
+        if not any(character in allowed for character in password):
+            problems.append("mindestens eines der Zeichen " + " ".join(allowed_symbols))
+    return problems
+
+
+def password_expired(changed_at: str, max_age_days: int) -> bool:
+    """True when the password is older than the policy allows. 0 never expires."""
+    if max_age_days <= 0 or not changed_at:
+        return False
+    try:
+        changed = datetime.fromisoformat(changed_at)
+    except ValueError:
+        return False
+    if changed.tzinfo is None:
+        changed = changed.replace(tzinfo=timezone.utc)
+    return datetime.now(timezone.utc) - changed >= timedelta(days=max_age_days)
+
+
 class UserStore:
     """Accounts and their sessions in one SQLite file beside the other state."""
 
@@ -120,6 +158,14 @@ class UserStore:
                 )
             if "subject" not in columns:
                 connection.execute("ALTER TABLE users ADD COLUMN subject TEXT")
+            if "password_changed_at" not in columns:
+                connection.execute("ALTER TABLE users ADD COLUMN password_changed_at TEXT")
+                # Accounts from before the expiry rule start their clock now, so
+                # nobody is locked out by a date nobody could have known.
+                connection.execute(
+                    "UPDATE users SET password_changed_at = ? WHERE password_changed_at IS NULL",
+                    (datetime.now(timezone.utc).isoformat(),),
+                )
 
     def _connect(self) -> sqlite3.Connection:
         connection = sqlite3.connect(self.path)
@@ -146,9 +192,16 @@ class UserStore:
         try:
             with self._connect() as connection:
                 connection.execute(
-                    "INSERT INTO users (username, password, role, must_change_password, created_at)"
-                    " VALUES (?, ?, ?, ?, ?)",
-                    (name, _hash_password(password), role, 1 if must_change_password else 0, created_at),
+                    "INSERT INTO users (username, password, role, must_change_password,"
+                    " created_at, password_changed_at) VALUES (?, ?, ?, ?, ?, ?)",
+                    (
+                        name,
+                        _hash_password(password),
+                        role,
+                        1 if must_change_password else 0,
+                        created_at,
+                        created_at,
+                    ),
                 )
         except sqlite3.IntegrityError as exc:
             raise AuthError(f"Den Benutzer {name} gibt es schon.") from exc
@@ -157,8 +210,8 @@ class UserStore:
     def get(self, username: str) -> User | None:
         with self._connect() as connection:
             row = connection.execute(
-                "SELECT username, role, must_change_password, created_at, source"
-                " FROM users WHERE username = ?",
+                "SELECT username, role, must_change_password, created_at, source,"
+                " password_changed_at FROM users WHERE username = ?",
                 (username,),
             ).fetchone()
         return self._user(row) if row else None
@@ -166,8 +219,8 @@ class UserStore:
     def list(self) -> list[User]:
         with self._connect() as connection:
             rows = connection.execute(
-                "SELECT username, role, must_change_password, created_at, source"
-                " FROM users ORDER BY username"
+                "SELECT username, role, must_change_password, created_at, source,"
+                " password_changed_at FROM users ORDER BY username"
             ).fetchall()
         return [self._user(row) for row in rows]
 
@@ -248,8 +301,14 @@ class UserStore:
             _validate_password(password)
         with self._connect() as connection:
             cursor = connection.execute(
-                "UPDATE users SET password = ?, must_change_password = ? WHERE username = ?",
-                (_hash_password(password), 1 if must_change_password else 0, username.strip()),
+                "UPDATE users SET password = ?, must_change_password = ?,"
+                " password_changed_at = ? WHERE username = ?",
+                (
+                    _hash_password(password),
+                    1 if must_change_password else 0,
+                    datetime.now(timezone.utc).isoformat(),
+                    username.strip(),
+                ),
             )
         if cursor.rowcount == 0:
             raise AuthError(f"Unbekannter Benutzer: {username}")
@@ -337,6 +396,9 @@ class UserStore:
             must_change_password=bool(row["must_change_password"]),
             created_at=row["created_at"],
             source=row["source"] if "source" in keys else "local",
+            password_changed_at=(
+                row["password_changed_at"] if "password_changed_at" in keys else ""
+            ) or "",
         )
 
     # --- sessions -----------------------------------------------------------

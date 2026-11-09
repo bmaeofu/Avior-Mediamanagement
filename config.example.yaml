@@ -452,3 +452,16 @@ maintenance:
       archive: "/recording_pool/.Recycle.Bin/rec_too_short"
       # Short recordings are re-encoded rather than discarded.
       move_target: "/recording_pool/re_encode"
+
+# Password rules for local accounts. Edited only in the Accounts tab: the
+# application writes this block back, so keep the comments out of it.
+auth:
+  password:
+    min_length: 12
+    require_letter: true
+    require_digit: true
+    require_symbol: true
+    allowed_symbols: "+-*/=!?.,;:_()[]{}@#%&$"
+    # 0 means a password never expires. Otherwise the account is asked for a new
+    # one on the first sign-in after the period.
+    max_age_days: 0

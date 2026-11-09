@@ -1,0 +1,98 @@
+<script setup lang="ts">
+/// A date field with a real calendar behind it. The native `type="date"` input
+/// rendered as plain text in some browsers and offered no picker at all, which is
+/// the one thing a date field has to do.
+///
+/// Opening the calendar with an empty field starts on today: the operator looks
+/// for a date near the present, never for one in last year's month.
+import { computed, ref } from "vue";
+
+import { locale, t } from "../i18n";
+
+const props = defineProps<{
+  modelValue: string;
+  label: string;
+}>();
+const emit = defineEmits<{ "update:modelValue": [value: string] }>();
+
+const open = ref(false);
+const draft = ref(props.modelValue || today());
+
+function today(): string {
+  const now = new Date();
+  const month = String(now.getMonth() + 1).padStart(2, "0");
+  const day = String(now.getDate()).padStart(2, "0");
+  return `${now.getFullYear()}-${month}-${day}`;
+}
+
+const display = computed(() => {
+  if (!props.modelValue) return "";
+  const [year, month, day] = props.modelValue.split("-");
+  return year && month && day ? `${day}.${month}.${year}` : props.modelValue;
+});
+
+const pickerLocale = computed(() => (locale.value === "de" ? "de" : "en"));
+
+function onOpen(value: boolean): void {
+  open.value = value;
+  if (value) draft.value = props.modelValue || today();
+}
+
+function choose(value: string | null | undefined): void {
+  emit("update:modelValue", value ?? "");
+  open.value = false;
+}
+
+function pickToday(): void {
+  choose(today());
+}
+
+function clear(): void {
+  choose("");
+}
+</script>
+
+<template>
+  <v-menu :model-value="open" :close-on-content-click="false" location="bottom start" offset="4" @update:model-value="onOpen">
+    <template #activator="{ props: activator }">
+      <v-text-field
+        v-bind="activator"
+        :model-value="display"
+        :label="label"
+        :placeholder="'TT.MM.JJJJ'"
+        readonly
+        density="compact"
+        hide-details
+        append-inner-icon="mdi-calendar"
+      />
+    </template>
+    <v-card class="date-card">
+      <!-- Only the handler: `v-model` plus a handler made the picker emit twice
+           for one click, and the search ran twice. -->
+      <v-date-picker
+        :model-value="draft"
+        :locale="pickerLocale"
+        show-adjacent-months
+        hide-header
+        color="primary"
+        @update:model-value="(value) => choose(value as string)"
+      />
+      <div class="date-actions">
+        <v-btn variant="text" size="small" prepend-icon="mdi-calendar-today" @click="pickToday">{{ t("Today") }}</v-btn>
+        <v-btn variant="text" size="small" prepend-icon="mdi-close" @click="clear">{{ t("Clear") }}</v-btn>
+      </div>
+    </v-card>
+  </v-menu>
+</template>
+
+<style scoped>
+.date-card {
+  padding: 6px;
+}
+.date-actions {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 6px 8px;
+}
+</style>

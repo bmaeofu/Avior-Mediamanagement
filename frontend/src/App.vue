@@ -79,6 +79,7 @@ import TimerTable from "./components/TimerTable.vue";
 import { matchesQuery } from "./searchQuery";
 import { loadBootCache, loadLibraryCache, saveBootCache, saveLibraryCache } from "./bootCache";
 import AuthGate from "./components/AuthGate.vue";
+import DateField from "./components/DateField.vue";
 import PlaybackTarget from "./components/PlaybackTarget.vue";
 import SearchHelp from "./components/SearchHelp.vue";
 import UserAdmin from "./components/UserAdmin.vue";
@@ -1461,13 +1462,10 @@ const libraryStatus = ref<string | null>(null);
 // two filter what is loaded - not the 67,000 names of the index. The note under
 // the filter bar says so; a server-side length filter would have to read every
 // log on the share first.
-const libraryDays = ref<number | null>(null);
-const libraryDayOptions = computed(() => [
-  { title: t("Any time"), value: null },
-  { title: t("last 7 days"), value: 7 },
-  { title: t("last 30 days"), value: 30 },
-  { title: t("last 90 days"), value: 90 },
-]);
+// The arrival window is a date range picked from a calendar; the presets
+// ("today", "7 days") only exist in the chat tools now.
+const libraryFrom = ref("");
+const libraryTo = ref("");
 const libraryLengthRange = ref<string | null>(null);
 // Release year: read from the file name or the sidecar, so the filter runs in
 // the index and not on the visible page.
@@ -1529,7 +1527,8 @@ async function loadLibrary(resetOffset = false): Promise<void> {
       // The server order decides which rows are paged in; the column order below
       // decides how they are shown. Title is the one field both can provide.
       sort: librarySortKey(),
-      days: libraryDays.value,
+      fromDate: libraryFrom.value || null,
+      toDate: libraryTo.value || null,
       yearFrom: Number(libraryYearFrom.value) || null,
       yearTo: Number(libraryYearTo.value) || null,
       limit: libraryLimit.value,
@@ -1545,7 +1544,8 @@ async function loadLibrary(resetOffset = false): Promise<void> {
       genre: libraryGenre.value,
       root: libraryRoot.value,
       status: libraryStatus.value,
-      days: libraryDays.value,
+      from: libraryFrom.value,
+      to: libraryTo.value,
       sort: librarySortField.value,
       descending: librarySortDescending.value,
       limit: libraryLimit.value,
@@ -1575,7 +1575,8 @@ async function rescanWhenEmpty(sequence: number): Promise<void> {
       root: libraryRoot.value,
       logStatus: libraryStatus.value,
       sort: librarySortField.value === "title" && librarySortDescending.value ? "name-desc" : "name",
-      days: libraryDays.value,
+      fromDate: libraryFrom.value || null,
+      toDate: libraryTo.value || null,
       limit: libraryLimit.value,
       offset: libraryOffset.value,
     });
@@ -1849,7 +1850,8 @@ function clearLibraryFilters(): void {
   libraryGenre.value = null;
   libraryRoot.value = null;
   libraryStatus.value = null;
-  libraryDays.value = null;
+  libraryFrom.value = "";
+  libraryTo.value = "";
   libraryLengthRange.value = null;
   libraryYearFrom.value = "";
   libraryYearTo.value = "";
@@ -2913,7 +2915,8 @@ interface LibraryCache {
   genre?: string | null;
   root?: string | null;
   status?: string | null;
-  days?: number | null;
+  from?: string;
+  to?: string;
   sort?: LibrarySortField | null;
   descending?: boolean;
   limit?: number;
@@ -2928,7 +2931,8 @@ async function hydrateLibraryFromCache(): Promise<void> {
   libraryGenre.value = cached.genre ?? null;
   libraryRoot.value = cached.root ?? null;
   libraryStatus.value = cached.status ?? null;
-  libraryDays.value = cached.days ?? null;
+  libraryFrom.value = cached.from ?? "";
+  libraryTo.value = cached.to ?? "";
   librarySortField.value = cached.sort ?? null;
   librarySortDescending.value = cached.descending ?? false;
   libraryLimit.value = cached.limit ?? 100;
@@ -3123,8 +3127,8 @@ onBeforeUnmount(() => {
                   :loading="globalLoading"
                   @update:model-value="onGlobalQuery"
                 />
-                <v-text-field v-model="globalFrom" type="date" autocomplete="off" :label="t('From')" class="filter-date" density="compact" hide-details @update:model-value="onGlobalFilter" />
-                <v-text-field v-model="globalTo" type="date" autocomplete="off" :label="t('To')" class="filter-date" density="compact" hide-details @update:model-value="onGlobalFilter" />
+                <DateField :model-value="globalFrom" :label="t('From')" class="filter-date" @update:model-value="(value) => { globalFrom = value; onGlobalFilter(); }" />
+                <DateField :model-value="globalTo" :label="t('To')" class="filter-date" @update:model-value="(value) => { globalTo = value; onGlobalFilter(); }" />
                 <v-combobox v-model="globalGenre" :items="globalGenres" :label="t('Genre')" density="compact" hide-details clearable @update:model-value="onGlobalFilter" />
                 <v-text-field v-model="globalMinMinutes" type="number" min="0" suffix="min" :label="t('Duration from')" class="filter-narrow" density="compact" hide-details @update:model-value="onGlobalFilter" />
                 <v-text-field v-model="globalMaxMinutes" type="number" min="0" suffix="min" :label="t('Duration to')" class="filter-narrow" density="compact" hide-details @update:model-value="onGlobalFilter" />
@@ -3694,13 +3698,17 @@ onBeforeUnmount(() => {
                   hide-details
                   clearable
                 />
-                <v-select
-                  v-model="libraryDays"
-                  class="filter-select"
-                  :items="libraryDayOptions"
-                  :label="t('Added')"
-                  density="compact"
-                  hide-details
+                <DateField
+                  :model-value="libraryFrom"
+                  :label="t('Added from')"
+                  class="filter-date"
+                  @update:model-value="(value) => { libraryFrom = value; loadLibrary(true); }"
+                />
+                <DateField
+                  :model-value="libraryTo"
+                  :label="t('Added to')"
+                  class="filter-date"
+                  @update:model-value="(value) => { libraryTo = value; loadLibrary(true); }"
                 />
                 <v-text-field
                   v-model="libraryYearFrom"
@@ -4571,8 +4579,8 @@ onBeforeUnmount(() => {
                   <div class="filter-grid">
                     <v-select v-model="filterChannel" :items="decisionChannels" :label="t('Channel')" clearable density="compact" hide-details />
                     <v-combobox v-model="filterTitle" :items="decisionSearchValues" :label="t('Title or subtitle')" clearable density="compact" hide-details class="filter-wide" />
-                    <v-text-field v-model="filterFrom" type="date" :label="t('From')" class="filter-date" density="compact" hide-details />
-                    <v-text-field v-model="filterTo" type="date" :label="t('To')" class="filter-date" density="compact" hide-details />
+                    <DateField v-model="filterFrom" :label="t('From')" class="filter-date" />
+                    <DateField v-model="filterTo" :label="t('To')" class="filter-date" />
                     <v-text-field v-model="filterMinMinutes" type="number" min="0" suffix="min" :label="t('Duration from')" density="compact" hide-details />
                     <v-text-field v-model="filterMaxMinutes" type="number" min="0" suffix="min" :label="t('Duration to')" density="compact" hide-details />
                     <v-select v-model="decisionTypeFilter" :items="typeOptions" item-title="title" item-value="value" :label="t('Type')" density="compact" hide-details />
@@ -4803,8 +4811,8 @@ onBeforeUnmount(() => {
                   class="filter-wide"
                   @update:search="(value) => refreshTimerSuggestions(value ?? '')"
                 />
-                <v-text-field v-model="timerFrom" type="date" :label="t('From')" class="filter-date" density="compact" hide-details />
-                <v-text-field v-model="timerTo" type="date" :label="t('To')" class="filter-date" density="compact" hide-details />
+                <DateField v-model="timerFrom" :label="t('From')" class="filter-date" />
+                <DateField v-model="timerTo" :label="t('To')" class="filter-date" />
                 <v-text-field v-model="timerMinMinutes" type="number" min="0" suffix="min" :label="t('Duration from')" class="filter-narrow" density="compact" hide-details />
                 <v-text-field v-model="timerMaxMinutes" type="number" min="0" suffix="min" :label="t('Duration to')" class="filter-narrow" density="compact" hide-details />
                 <v-text-field v-model="timerYearFrom" type="number" min="1888" :label="t('Year from')" class="filter-year" density="compact" hide-details clearable />
@@ -5204,8 +5212,8 @@ onBeforeUnmount(() => {
                   clearable
                   @update:model-value="loadLog(true)"
                 />
-                <v-text-field v-model="logSince" type="date" :label="t('From')" class="filter-date" density="compact" hide-details @update:model-value="loadLog(true)" />
-                <v-text-field v-model="logUntil" type="date" :label="t('To')" class="filter-date" density="compact" hide-details @update:model-value="loadLog(true)" />
+                <DateField :model-value="logSince" :label="t('From')" class="filter-date" @update:model-value="(value) => { logSince = value; loadLog(true); }" />
+                <DateField :model-value="logUntil" :label="t('To')" class="filter-date" @update:model-value="(value) => { logUntil = value; loadLog(true); }" />
                 <v-btn icon="mdi-filter-remove-outline" variant="text" size="small" :title="t('Clear filters')" :aria-label="t('Clear filters')" @click="clearLogFilters" />
                 <v-btn
                   variant="text"

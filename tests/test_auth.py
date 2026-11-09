@@ -15,10 +15,12 @@ from tests.test_app import FakeAviorDb, FakeDvbms, empty_library, write_config
 ADMIN_PASSWORD = "startpasswort-1"
 
 
-def make_app(tmp_path: Path, *, admin_password: str = ADMIN_PASSWORD):
+def make_app(tmp_path: Path, *, admin_password: str = ADMIN_PASSWORD, ready: bool = True):
+    """The app under test; `ready` clears the initial-password flag so the role
+    tests can reach an API that refuses everything before the first change."""
     config_path = tmp_path / "config.yaml"
     write_config(config_path)
-    return create_app(
+    app = create_app(
         config_path,
         tmp_path / "state",
         client=FakeDvbms(),
@@ -27,6 +29,11 @@ def make_app(tmp_path: Path, *, admin_password: str = ADMIN_PASSWORD):
         start_scheduler=False,
         environment={"ADMIN_PASSWORD": admin_password},
     )
+    if ready:
+        app.state.users.set_password(
+            "admin", admin_password, must_change_password=False
+        )
+    return app
 
 
 def run(app, scenario):
@@ -40,7 +47,7 @@ def run(app, scenario):
 
 
 def test_the_bootstrap_admin_must_change_the_initial_password(tmp_path: Path) -> None:
-    app = make_app(tmp_path)
+    app = make_app(tmp_path, ready=False)
 
     async def scenario(web):
         anonymous = await web.get("/api/status")
@@ -100,7 +107,7 @@ def test_changing_the_own_password_clears_the_flag(tmp_path: Path) -> None:
 def test_the_read_only_role_reaches_the_overview_and_nothing_else(tmp_path: Path) -> None:
     app = make_app(tmp_path)
     store: UserStore = app.state.users
-    store.create("leser", "leser-passwort-1", ROLE_RO)
+    store.create("leser", "leser-passwort-1", ROLE_RO, must_change_password=False)
 
     async def scenario(web):
         await web.post("/api/auth/login", json={"username": "leser", "password": "leser-passwort-1"})
@@ -122,7 +129,7 @@ def test_the_read_only_role_reaches_the_overview_and_nothing_else(tmp_path: Path
 
 def test_the_technician_may_plan_but_not_configure(tmp_path: Path) -> None:
     app = make_app(tmp_path)
-    app.state.users.create("technik", "technik-passwort-1", ROLE_TI)
+    app.state.users.create("technik", "technik-passwort-1", ROLE_TI, must_change_password=False)
 
     async def scenario(web):
         await web.post(
@@ -144,7 +151,7 @@ def test_the_technician_may_plan_but_not_configure(tmp_path: Path) -> None:
 
 def test_only_an_admin_manages_accounts(tmp_path: Path) -> None:
     app = make_app(tmp_path)
-    app.state.users.create("technik", "technik-passwort-1", ROLE_TI)
+    app.state.users.create("technik", "technik-passwort-1", ROLE_TI, must_change_password=False)
 
     async def scenario(web):
         await web.post(

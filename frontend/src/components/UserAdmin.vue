@@ -7,10 +7,14 @@ import { computed, onMounted, ref } from "vue";
 import {
   createUser,
   deleteUser,
+  fetchPasswordPolicy,
   listUsers,
+  passwordProblems,
   resetPassword,
   roleLabel,
+  savePasswordPolicy,
   setRole,
+  type PasswordPolicy,
   type Role,
   type SessionUser,
 } from "../auth";
@@ -29,6 +33,17 @@ const password = ref("");
 const resetTarget = ref<string | null>(null);
 const resetValue = ref("");
 const pendingDelete = ref<string | null>(null);
+const policy = ref<PasswordPolicy>({
+  min_length: 8,
+  require_letter: true,
+  require_digit: false,
+  require_symbol: false,
+  allowed_symbols: "+-*/",
+  max_age_days: 0,
+});
+const policySaving = ref(false);
+const policyNotice = ref("");
+const neverExpires = ref(true);
 
 const roles = computed(() =>
   (["admin", "user_ti", "user_ro"] as Role[]).map((value) => ({
@@ -41,18 +56,65 @@ async function load(): Promise<void> {
   error.value = "";
   try {
     users.value = await listUsers();
+    policy.value = await fetchPasswordPolicy();
+    neverExpires.value = policy.value.max_age_days <= 0;
   } catch (caught) {
     error.value = caught instanceof Error ? caught.message : String(caught);
   }
 }
 
+const policyHints = computed(() => {
+  const hints = [t("at least {n} characters", { n: policy.value.min_length })];
+  if (policy.value.require_letter) hints.push(t("a letter"));
+  if (policy.value.require_digit) hints.push(t("a digit"));
+  if (policy.value.require_symbol) hints.push(t("one of these symbols: {symbols}", { symbols: policy.value.allowed_symbols }));
+  return hints;
+});
+
+function describeProblems(value: string): string {
+  return passwordProblems(value, policy.value)
+    .map((problem) => {
+      switch (problem.kind) {
+        case "length":
+          return t("at least {n} characters", { n: problem.min });
+        case "letter":
+          return t("a letter");
+        case "digit":
+          return t("a digit");
+        default:
+          return t("one of these symbols: {symbols}", { symbols: problem.symbols });
+      }
+    })
+    .join(", ");
+}
+
+async function savePolicy(): Promise<void> {
+  policyNotice.value = "";
+  error.value = "";
+  policySaving.value = true;
+  try {
+    policy.value = await savePasswordPolicy({
+      ...policy.value,
+      max_age_days: neverExpires.value ? 0 : Math.max(1, Number(policy.value.max_age_days) || 1),
+    });
+    policyNotice.value = t("The rules apply to the next password that is set.");
+  } catch (caught) {
+    error.value = caught instanceof Error ? caught.message : String(caught);
+  } finally {
+    policySaving.value = false;
+  }
+}
+
+function expiryLabel(user: SessionUser): string {
+  if (user.password_expires_in_days === null || user.password_expires_in_days === undefined) {
+    return t("never");
+  }
+  return t("in {n} days", { n: user.password_expires_in_days });
+}
+
 function validatePassword(value: string): string {
-  return value.length >= 8
-    ? ""
-    : t("The password needs at least {minimum} characters (currently {count}).", {
-        minimum: 8,
-        count: value.length,
-      });
+  const missing = describeProblems(value);
+  return missing ? t("The password needs {rules}.", { rules: missing }) : "";
 }
 
 async function submitCreate(): Promise<void> {
@@ -158,6 +220,7 @@ onMounted(load);
             <th>{{ t("Username") }}</th>
             <th>{{ t("Role") }}</th>
             <th>{{ t("Initial password pending") }}</th>
+            <th>{{ t("Password expires") }}</th>
             <th></th>
           </tr>
         </thead>
@@ -176,6 +239,7 @@ onMounted(load);
               />
             </td>
             <td>{{ user.must_change_password ? t("yes") : t("no") }}</td>
+            <td>{{ expiryLabel(user) }}</td>
             <td class="user-actions">
               <v-btn size="x-small" variant="outlined" @click="resetTarget = user.username">{{ t("Reset password") }}</v-btn>
               <v-btn
@@ -192,6 +256,49 @@ onMounted(load);
           </tr>
         </tbody>
       </table>
+    </v-card>
+
+    <v-card class="content-card">
+      <div class="card-heading">
+        <h3>{{ t("Password rules") }}</h3>
+        <v-btn variant="text" size="small" :loading="policySaving" @click="savePolicy">{{ t("Save") }}</v-btn>
+      </div>
+      <v-alert v-if="policyNotice" type="success" variant="tonal" density="compact" class="run-error">{{ policyNotice }}</v-alert>
+      <div class="user-form">
+        <v-text-field
+          v-model.number="policy.min_length"
+          type="number"
+          min="8"
+          max="128"
+          :label="t('Minimum length')"
+          density="compact"
+          hide-details
+        />
+        <v-checkbox v-model="policy.require_letter" :label="t('A letter')" density="compact" hide-details />
+        <v-checkbox v-model="policy.require_digit" :label="t('A digit')" density="compact" hide-details />
+        <v-checkbox v-model="policy.require_symbol" :label="t('A special character')" density="compact" hide-details />
+      </div>
+      <div class="user-form">
+        <v-text-field
+          v-model="policy.allowed_symbols"
+          :label="t('Allowed special characters')"
+          density="compact"
+          hide-details
+          :disabled="!policy.require_symbol"
+        />
+        <v-checkbox v-model="neverExpires" :label="t('Never expires')" density="compact" hide-details />
+        <v-text-field
+          v-model.number="policy.max_age_days"
+          type="number"
+          min="1"
+          max="3650"
+          :label="t('Valid for days')"
+          density="compact"
+          hide-details
+          :disabled="neverExpires"
+        />
+      </div>
+      <p class="muted small-note">{{ t("Changes apply to the next password that is set. The rules live in the configuration file and are edited only here.") }}</p>
     </v-card>
 
     <v-card class="content-card">
@@ -215,9 +322,11 @@ onMounted(load);
       </div>
       <p class="muted small-note">
         {{ t("The account has to replace this password at the first sign-in.") }}
-        <span :class="{ warning: password.length > 0 && password.length < 8 }">
-          {{ t("{count} of {minimum} characters", { count: password.length, minimum: 8 }) }}
-        </span>
+      </p>
+      <p class="muted small-note">{{ t("The password needs") }}: {{ policyHints.join(" · ") }}</p>
+      <p v-if="password" class="muted small-note" :class="{ warning: describeProblems(password) }">
+        <template v-if="describeProblems(password)">{{ t("Missing: {rules}", { rules: describeProblems(password) }) }}</template>
+        <template v-else>{{ t("All rules are met.") }}</template>
       </p>
     </v-card>
 
