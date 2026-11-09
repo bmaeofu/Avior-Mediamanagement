@@ -2246,7 +2246,7 @@ class TimerApplication:
                 "audio": recording.audio,
                 # The recording as it lies in the pool, for the play link.
                 "path": video.as_posix() if video is not None else None,
-                "library_path": str(match.library_path),
+                "library_path": match.library_path.as_posix(),
                 "library_size": match.library_size,
                 # A name match is only as good as what it points at: the operator
                 # must see whether the library copy is the same film at all.
@@ -2333,7 +2333,7 @@ class TimerApplication:
             if match is None:
                 return {}
             return {
-                "library_path": str(match.path),
+                "library_path": match.path.as_posix(),
                 "library_size": _file_size(match.path),
                 "library_duration_minutes": (
                     round(match.duration_seconds / 60) if match.duration_seconds else None

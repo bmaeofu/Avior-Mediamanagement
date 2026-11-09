@@ -505,3 +505,74 @@ timer:
     assert [entry["stem"] for entry in task["duplicates"]] == [
         "Rebecca_2026-11-01-20-13-06-arte HD (deu)"
     ]
+
+def test_a_duplicate_row_carries_play_links_for_both_recordings(tmp_path: Path) -> None:
+    """The pool file and the library copy are two recordings; both are playable."""
+    from fastapi.testclient import TestClient
+
+    from avior_mediamanagement.app import create_app
+
+    pool = tmp_path / "pool"
+    pool.mkdir()
+    archive = tmp_path / "archive"
+    archive.mkdir()
+    short_recording(pool, "Rebecca_2026-11-01-20-13-06-arte HD (deu)", "02:05:00", "01:30:00")
+
+    (tmp_path / "library").mkdir()
+    # The library path has to sit under a configured playback root, as it does in
+    # the container; the temporary file only exists for the scan.
+    library_movie = replace(
+        movie(tmp_path / "library" / "Rebecca.mkv", "02:05:00", PLOT),
+        path=Path("/media/tv/KrimiHD/Rebecca.mkv"),
+    )
+    library = index_with(library_movie)
+
+    config = tmp_path / "config.yaml"
+    config.write_text(
+        f"""
+server:
+  base_url: http://dvbms:8089
+media:
+  search_paths: [/media/tv]
+playback:
+  targets:
+  - name: desktop
+    template: "dvbplay://{{{{path}}}}"
+    path_map:
+      "/media": 192.168.178.75/media
+      "{pool.as_posix()}": 192.168.178.75/recording_pool
+channels: []
+film_rules: []
+maintenance:
+  short_pools:
+  - source: {pool.as_posix()}
+    archive: {archive.as_posix()}
+quality:
+  duration_tolerance_percent: 20
+  resolution_min_improvement_percent: 20
+  audio_accuracy: medium
+timer:
+  max_open_timers_per_movie: 2
+  pre_minutes: 2
+  post_minutes: 2
+  timezone: Europe/Berlin
+""",
+        encoding="utf-8",
+    )
+    app = create_app(
+        config,
+        tmp_path / "state",
+        start_scheduler=False,
+        environment={"LLM_API_KEY": ""},
+        require_auth=False,
+        library_scanner=lambda roots, **_kwargs: library,
+    )
+    app.state.timer_service.last_library = library
+
+    task = TestClient(app).get("/api/maintenance/pools").json()["tasks"][0]
+    duplicate = task["duplicates"][0]
+
+    assert duplicate["library_path"].endswith("Rebecca.mkv")
+    assert duplicate["play"], "the pool recording must be playable"
+    assert duplicate["library_play"], "the library copy must be playable"
+    assert duplicate["play"][0]["url"] != duplicate["library_play"][0]["url"]
