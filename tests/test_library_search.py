@@ -283,3 +283,49 @@ def test_a_date_window_inside_the_query_filters_by_modification_time() -> None:
 
     assert result["total"] == 1
     assert [row["name"] for row in result["recordings"]] == [fresh.path.stem]
+
+def test_the_search_filters_by_file_extension() -> None:
+    """`ext:` and `*.ext` ask for the file end, not for a text fragment."""
+    with_suffix = [
+        MovieFile(
+            path=Path("/media/tv/Neu/Planet Erde.mp4"),
+            canonical_key="planeterde",
+            aliases=(),
+            year=None,
+            log_status="current",
+            metadata=None,
+            duration_seconds=3000,
+            width=1280,
+            height=720,
+            audio_codecs=("aac",),
+            audio_channels=(2,),
+            info_line="Doku, 2006, 50 Min.",
+        ),
+        *LIBRARY,
+    ]
+
+    by_field = library_search(with_suffix, query="ext:mp4")
+    by_star = library_search(with_suffix, query="*.mp4")
+    alternation = library_search(with_suffix, query="ext:mp4|mkv")
+
+    assert [row["name"] for row in by_field["recordings"]] == ["Planet Erde"]
+    assert [row["name"] for row in by_star["recordings"]] == ["Planet Erde"]
+    assert alternation["total"] == len(with_suffix)
+
+
+def test_a_title_that_only_mentions_the_extension_is_not_a_match() -> None:
+    result = library_search(LIBRARY, query="ext:mp4")
+
+    assert result["total"] == 0
+
+def test_wildcards_match_the_way_everything_does() -> None:
+    """`*` and `?` are wildcards, not text fragments."""
+    assert library_search(LIBRARY, query="tatort*")["total"] == 1
+    assert library_search(LIBRARY, query="?atort")["total"] == 1
+    assert library_search(LIBRARY, query="*wismar*")["total"] == 1
+    assert library_search(LIBRARY, query="tatort* planet*")["total"] == 0
+
+
+def test_a_bar_with_spaces_around_it_is_an_alternation() -> None:
+    """"*.docx | *.xlsx" is one OR, not two terms that must both match."""
+    assert library_search(LIBRARY, query="Planet | Stralsund")["total"] == 2

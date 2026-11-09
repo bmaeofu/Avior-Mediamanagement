@@ -1552,7 +1552,19 @@ def _query_terms(query: str) -> list[str]:
         current.append(character)
     if current:
         terms.append("".join(current))
-    return terms
+    # Everything accepts "*.docx | *.xlsx" with spaces around the bar. Splitting
+    # on whitespace first made the bare "|" its own term, which then matched
+    # nothing - or everything. The neighbours become one alternation.
+    merged: list[str] = []
+    for term in terms:
+        if term == "|" and merged:
+            merged[-1] = merged[-1] + "|"
+            continue
+        if merged and merged[-1].endswith("|") and not merged[-1][:-1].endswith("\\"):
+            merged[-1] = merged[-1] + term
+            continue
+        merged.append(term)
+    return [term for term in merged if term != "|"]
 
 
 def _term_matches(
@@ -1565,15 +1577,35 @@ def _term_matches(
         return True
     field = "name"
     lowered = term.casefold()
-    if lowered.startswith("path:"):
+    if lowered.startswith("*."):
+        # Everything's shorthand for a suffix: "*.mkv" is not a text fragment,
+        # it asks for the file end.
+        field, term = "ext", term[2:]
+    elif lowered.startswith("path:"):
         field, term = "path", term[5:]
     elif lowered.startswith("dm:"):
         field, term = "modified", term[3:]
+    elif lowered.startswith("ext:"):
+        field, term = "ext", term[4:]
 
     if field == "name":
         haystack = name.casefold()
     elif field == "path":
         haystack = path.casefold()
+    elif field == "ext":
+        # The end of the file name, not a fragment anywhere in the path: a
+        # recording called "...mp4-Trick" is no mp4.
+        filename = path.rsplit("/", 1)[-1]
+        suffix = filename.rsplit(".", 1)[-1].casefold() if "." in filename else ""
+        # Everything accepts "jpg;png;gif" and the field already accepted "|".
+        wanted = [
+            part.strip().casefold().lstrip(".")
+            for part in re.split(r"[|;]", term)
+            if part.strip()
+        ]
+        if not wanted:
+            return True
+        return (suffix in wanted) != negate
     else:
         # dm: windows are ranges, not text: "dm:7d", "dm:today", "dm:2026-10".
         hit = _dm_hit(term, modified, now)
@@ -1583,11 +1615,21 @@ def _term_matches(
             return True
         return hit != negate
 
-    alternatives = [part.casefold() for part in term.split("|")]
-    hit = any(alternative in haystack for alternative in alternatives if alternative)
-    if not any(alternatives):
+    alternatives = [part for part in term.split("|") if part]
+    hit = any(_text_matches(alternative, haystack) for alternative in alternatives)
+    if not alternatives:
         return True
     return hit != negate
+
+
+def _text_matches(term: str, haystack: str) -> bool:
+    """A plain term is a fragment; `*` and `?` are wildcards, as in Everything."""
+    if "*" in term or "?" in term:
+        pattern = (
+            re.escape(term.casefold()).replace(r"\*", ".*").replace(r"\?", ".")
+        )
+        return re.search(pattern, haystack) is not None
+    return term.casefold() in haystack
 
 
 def query_problems(query: str) -> list[str]:
@@ -1617,8 +1659,9 @@ def match_query(
     """Everything-like matching over one recording: all terms must match.
 
     "wilsberg dm:7d" finds Wilsberg files that changed in the last week;
-    "wilsberg|tatort !trailer" is an alternation with an exclusion. Without a
-    query everything matches, so the caller can pass it unconditionally.
+    "wilsberg|tatort !trailer" is an alternation with an exclusion;
+    "ext:mp4" or "*.mp4" asks for the file end. Without a query everything
+    matches, so the caller can pass it unconditionally.
     """
     terms = _query_terms(query)
     if not terms:

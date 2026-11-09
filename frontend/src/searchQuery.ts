@@ -2,9 +2,9 @@
 ///
 /// Everything's field is the model: whitespace separates terms that must all
 /// match, `|` is an alternation, `!` excludes, quotes keep a phrase. The lists
-/// filtered here (timers, timer plan) carry no path and no file time, so
-/// `path:` and `dm:` have nothing to match against - they are ignored rather
-/// than silently matching everything.
+/// filtered here (timers, timer plan) carry no path, no file time and no file
+/// name, so `path:`, `dm:` and `ext:` have nothing to match against - they are
+/// ignored rather than silently matching everything.
 export interface SearchTerm {
   negate: boolean;
   alternatives: string[];
