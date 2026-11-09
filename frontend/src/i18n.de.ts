@@ -316,6 +316,7 @@ export const de: Record<string, string> = {
   Skipped: "Übersprungen",
   "Some service data could not be refreshed.": "Einige Dienstdaten konnten nicht aktualisiert werden.",
   Sort: "Sortieren",
+  "Click to sort by name, again for descending, again for the episode order": "Klick sortiert nach Name, erneut für absteigend, erneut für die Folgen-Reihenfolge",
   "Sort by": "Sortieren nach",
   Start: "Beginn",
   Started: "Gestartet",

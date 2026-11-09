@@ -615,7 +615,53 @@ const filteredDecisions = computed(() => {
     return true;
   });
 });
-const visibleDecisions = computed(() => filteredDecisions.value.slice(0, DECISION_LIMIT));
+// The decision list is a table like the others: a column head sorts it, and the
+// page size is the operator's choice rather than a fixed cap.
+type DecisionSortField = "event" | "channel" | "runtime" | "rule" | "timer" | "reason";
+const decisionSortField = ref<DecisionSortField | null>(null);
+const decisionSortDescending = ref(false);
+const decisionLimit = ref(DECISION_LIMIT);
+const DECISION_PAGE_SIZES = [50, 100, 200, 500];
+
+function decisionSortValue(item: DecisionResult, field: DecisionSortField): string | number {
+  switch (field) {
+    case "channel":
+      return (item.event.channel_name || item.event.channel_id || "").toLowerCase();
+    case "runtime":
+      return programmeMinutes(item.event.start, item.event.stop) ?? -1;
+    case "rule":
+      return (item.action || "").toLowerCase();
+    case "timer":
+      return (item.timer_action || "").toLowerCase();
+    case "reason":
+      return (item.reason || "").toLowerCase();
+    default:
+      return (item.event.title || "").toLowerCase();
+  }
+}
+
+function sortDecisionsBy(field: DecisionSortField): void {
+  if (decisionSortField.value === field) {
+    decisionSortDescending.value = !decisionSortDescending.value;
+    return;
+  }
+  decisionSortField.value = field;
+  decisionSortDescending.value = false;
+}
+
+const sortedDecisions = computed(() => {
+  const rows = [...filteredDecisions.value];
+  const field = decisionSortField.value;
+  if (!field) return rows;
+  const factor = decisionSortDescending.value ? -1 : 1;
+  return rows.sort((left, right) => {
+    const a = decisionSortValue(left, field);
+    const b = decisionSortValue(right, field);
+    return a < b ? -factor : a > b ? factor : 0;
+  });
+});
+
+const visibleDecisions = computed(() => sortedDecisions.value.slice(0, decisionLimit.value));
 
 // A log entry links to a decision row. The window mounts its item lazily and the
 // table is rendered a tick later, so the row is looked for until it exists - once
@@ -1652,7 +1698,27 @@ watch(librarySortField, (field) => {
   if (SERVER_SORTED_FIELDS.includes(field)) void loadLibrary(true);
 });
 
+/// The title header carries the third order the index can produce: newest
+/// episode first. One control instead of a "Sort by" list beside the columns
+/// that already sort themselves.
 function sortLibraryBy(field: LibrarySortField): void {
+  if (field === "title") {
+    if (librarySortField.value === "title" && !librarySortDescending.value) {
+      librarySortDescending.value = true;
+      void loadLibrary(true);
+      return;
+    }
+    if (librarySortField.value === "title" && librarySortDescending.value) {
+      librarySortField.value = "episode";
+      librarySortDescending.value = true;
+      void loadLibrary(true);
+      return;
+    }
+    librarySortField.value = "title";
+    librarySortDescending.value = false;
+    void loadLibrary(true);
+    return;
+  }
   if (librarySortField.value === field) {
     librarySortDescending.value = !librarySortDescending.value;
     // The direction is part of the server key, and the field did not change -
@@ -1829,19 +1895,6 @@ function refreshSeriesSuggestions(value: string): void {
       });
   }, TYPING_PAUSE_MS);
 }
-
-const librarySortOptions = computed(() => [
-  { title: t("Title"), value: "title" },
-  { title: t("Episode (newest first)"), value: "episode" },
-  { title: t("Genre"), value: "genre" },
-  { title: t("Recorded"), value: "recorded" },
-  { title: t("Resolution"), value: "resolution" },
-  { title: t("Audio"), value: "audio" },
-  { title: t("Length"), value: "length" },
-  { title: t("Log"), value: "log" },
-  { title: t("Errors"), value: "errors" },
-  { title: t("Year"), value: "year" },
-]);
 
 const libraryPageCount = computed(() => {
   const total = libraryResult.value?.total ?? 0;
@@ -2600,7 +2653,10 @@ let globalTimer: number | undefined;
 // list under a full query. A newer search wins; the older answer is dropped.
 let globalSequence = 0;
 // The server answers the filters and pages them; the table shows one page.
-const GLOBAL_PAGE_SIZE = 100;
+// The overview pages like the library does; the operator picks how many rows a
+// page carries instead of living with a fixed hundred.
+const globalLimit = ref(100);
+const GLOBAL_PAGE_SIZES = [50, 100, 200, 500];
 const globalPage = ref(0);
 const globalTotal = ref(0);
 
@@ -2635,15 +2691,6 @@ function globalFiltersRow(row: LibraryRow): boolean {
 
 // The server orders by the same keys; the options the log supplies (genre,
 // recorded, length, audio) only exist for the loaded rows.
-const globalSortOptions = computed(() => [
-  { title: t("Name"), value: "name" },
-  { title: t("Episode (newest first)"), value: "episode" },
-  { title: t("Genre"), value: "genre" },
-  { title: t("Recorded"), value: "recorded" },
-  { title: t("Length"), value: "length" },
-  { title: t("Audio"), value: "audio" },
-]);
-
 function globalServerSort(): string | undefined {
   if (globalSortField.value === "name") {
     return globalSortDescending.value ? "name-desc" : "name";
@@ -2690,6 +2737,23 @@ const globalLibraryRows = computed(() => globalSort(globalLibrary.value));
 const globalRecordingRows = computed(() => globalSort(globalRecordings.value));
 
 function toggleGlobalSort(field: GlobalSortField): void {
+  if (field === "name") {
+    if (globalSortField.value === "name" && !globalSortDescending.value) {
+      globalSortDescending.value = true;
+      void runGlobalSearch(true);
+      return;
+    }
+    if (globalSortField.value === "name" && globalSortDescending.value) {
+      globalSortField.value = "episode";
+      globalSortDescending.value = true;
+      void runGlobalSearch(true);
+      return;
+    }
+    globalSortField.value = "name";
+    globalSortDescending.value = false;
+    void runGlobalSearch(true);
+    return;
+  }
   if (globalSortField.value === field) {
     globalSortDescending.value = !globalSortDescending.value;
   } else {
@@ -2765,8 +2829,8 @@ async function runGlobalSearch(resetPage = false): Promise<void> {
       const result = await getLibrary({
         q: needle,
         sort: globalServerSort(),
-        limit: GLOBAL_PAGE_SIZE,
-        offset: globalPage.value * GLOBAL_PAGE_SIZE,
+        limit: globalLimit.value,
+        offset: globalPage.value * globalLimit.value,
         genre: globalGenre.value?.trim() || null,
         fromDate: globalFrom.value || null,
         toDate: globalTo.value || null,
@@ -2790,7 +2854,7 @@ async function runGlobalSearch(resetPage = false): Promise<void> {
 }
 
 const globalPageCount = computed(() =>
-  Math.max(1, Math.ceil(globalTotal.value / GLOBAL_PAGE_SIZE)),
+  Math.max(1, Math.ceil(globalTotal.value / globalLimit.value)),
 );
 
 function globalGoToPage(page: number): void {
@@ -3143,16 +3207,17 @@ onBeforeUnmount(() => {
                 <v-text-field v-model="globalYearTo" type="number" min="1888" :label="t('Year to')" class="filter-year" density="compact" hide-details @update:model-value="onGlobalFilter" />
                 <!-- Name and episode counter are the orders the index can produce
                      for every hit; the other columns order what is loaded. -->
-                <v-select
-                  v-model="globalSortField"
-                  :items="globalSortOptions"
-                  :label="t('Sort by')"
-                  class="filter-sort"
-                  density="compact"
-                  hide-details
-                />
                 <!-- An icon keeps the whole filter bar on one line: the label cost
                      as much room as two fields. -->
+                <v-select
+                  v-model.number="globalLimit"
+                  class="filter-narrow"
+                  :items="GLOBAL_PAGE_SIZES"
+                  :label="t('Rows')"
+                  density="compact"
+                  hide-details
+                  @update:model-value="(value) => { globalLimit = value as number; runGlobalSearch(true); }"
+                />
                 <SearchHelp />
                 <v-btn icon="mdi-filter-remove-outline" variant="text" size="small" :title="t('Clear filters')" :aria-label="t('Clear filters')" @click="clearGlobalFilters" />
               </div>
@@ -3167,7 +3232,7 @@ onBeforeUnmount(() => {
                     <table class="data-table">
                       <thead>
                         <tr>
-                          <th class="sortable" @click="toggleGlobalSort('name')">{{ t("Name") }}<v-icon v-if="globalSortField === 'name'" :icon="globalSortDescending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th>
+                          <th class="sortable" :title="t('Click to sort by name, again for descending, again for the episode order')" @click="toggleGlobalSort('name')">{{ t("Name") }}<v-icon v-if="globalSortField === 'name'" :icon="globalSortDescending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /><v-icon v-else-if="globalSortField === 'episode'" icon="mdi-sort-numeric-descending" size="14" /></th>
                           <th class="sortable" @click="toggleGlobalSort('genre')">{{ t("Genre") }}<v-icon v-if="globalSortField === 'genre'" :icon="globalSortDescending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th>
                           <th>{{ t("Year") }}</th>
                           <th class="sortable" @click="toggleGlobalSort('recorded')">{{ t("Recorded") }}<v-icon v-if="globalSortField === 'recorded'" :icon="globalSortDescending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th>
@@ -3209,7 +3274,7 @@ onBeforeUnmount(() => {
                     <table class="data-table">
                       <thead>
                         <tr>
-                          <th class="sortable" @click="toggleGlobalSort('name')">{{ t("Name") }}<v-icon v-if="globalSortField === 'name'" :icon="globalSortDescending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th>
+                          <th class="sortable" :title="t('Click to sort by name, again for descending, again for the episode order')" @click="toggleGlobalSort('name')">{{ t("Name") }}<v-icon v-if="globalSortField === 'name'" :icon="globalSortDescending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /><v-icon v-else-if="globalSortField === 'episode'" icon="mdi-sort-numeric-descending" size="14" /></th>
                           <th class="sortable" @click="toggleGlobalSort('genre')">{{ t("Genre") }}<v-icon v-if="globalSortField === 'genre'" :icon="globalSortDescending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th>
                           <th>{{ t("Year") }}</th>
                           <th class="sortable" @click="toggleGlobalSort('recorded')">{{ t("Recorded") }}<v-icon v-if="globalSortField === 'recorded'" :icon="globalSortDescending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th>
@@ -3747,31 +3812,6 @@ onBeforeUnmount(() => {
                   hide-details
                 />
                 <v-select
-                  v-model="librarySortField"
-                  class="filter-sort"
-                  :items="librarySortOptions"
-                  :label="t('Sort by')"
-                  density="compact"
-                  hide-details
-                  clearable
-                />
-                <v-btn-toggle
-                  :model-value="librarySortDescending ? 'desc' : 'asc'"
-                  mandatory
-                  divided
-                  density="compact"
-                  variant="outlined"
-                  class="sort-direction"
-                  @update:model-value="(value) => { librarySortDescending = value === 'desc'; }"
-                >
-                  <v-btn value="asc" size="small" :title="t('Ascending')">
-                    <v-icon icon="mdi-sort-ascending" size="16" />
-                  </v-btn>
-                  <v-btn value="desc" size="small" :title="t('Descending')">
-                    <v-icon icon="mdi-sort-descending" size="16" />
-                  </v-btn>
-                </v-btn-toggle>
-                <v-select
                   v-model.number="libraryLimit"
                   class="filter-narrow"
                   :items="[50, 100, 200, 500]"
@@ -3872,12 +3912,12 @@ onBeforeUnmount(() => {
                 <table class="data-table">
                   <thead>
                     <tr>
-                      <th class="sortable" @click="sortLibraryBy('title')">
+                      <th class="sortable" :title="t('Click to sort by name, again for descending, again for the episode order')" @click="sortLibraryBy('title')">
                         {{ t("Title") }}<v-icon
                           v-if="librarySortField === 'title'"
                           :icon="librarySortDescending ? 'mdi-arrow-down' : 'mdi-arrow-up'"
                           size="14"
-                        />
+                        /><v-icon v-else-if="librarySortField === 'episode'" icon="mdi-sort-numeric-descending" size="14" />
                       </th>
                       <th class="sortable" @click="sortLibraryBy('genre')">{{ t("Genre") }}</th>
                       <th class="sortable" @click="sortLibraryBy('year')">{{ t("Year") }}<v-icon v-if="librarySortField === 'year'" :icon="librarySortDescending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th>
@@ -4593,11 +4633,19 @@ onBeforeUnmount(() => {
                     <v-select v-model="decisionTypeFilter" :items="typeOptions" item-title="title" item-value="value" :label="t('Type')" density="compact" hide-details />
                     <v-select v-model="filterRuleAction" :items="ruleActionOptions" item-title="title" item-value="value" :label="t('Rule decision')" density="compact" hide-details />
                     <v-select v-model="filterTimerPlan" :items="timerPlanOptions" item-title="title" item-value="value" :label="t('Timer plan')" density="compact" hide-details />
+                    <v-select
+                      v-model.number="decisionLimit"
+                      class="filter-narrow"
+                      :items="DECISION_PAGE_SIZES"
+                      :label="t('Rows')"
+                      density="compact"
+                      hide-details
+                    />
                     <v-btn icon="mdi-filter-remove-outline" variant="text" size="small" :title="t('Clear filters')" :aria-label="t('Clear filters')" @click="filterChannel = null; filterTitle = ''; filterFrom = ''; filterTo = ''; filterMinMinutes = ''; filterMaxMinutes = ''; decisionTypeFilter = 'all'; filterRuleAction = 'all'; filterTimerPlan = 'all'" />
                   </div>
                   <p class="muted small-note">
                     {{ t("{shown} of {total} events match.", { shown: filteredDecisions.length, total: decisions.length }) }}
-                    <template v-if="filteredDecisions.length > DECISION_LIMIT"> {{ t("Showing the first {limit}; narrow the filters to see the rest.", { limit: DECISION_LIMIT }) }}</template>
+                    <template v-if="filteredDecisions.length > decisionLimit"> {{ t("Showing the first {limit}; narrow the filters to see the rest.", { limit: decisionLimit }) }}</template>
                     {{ t("Included broadcasts are recorded on their own, whatever the rules decide.") }}</p>
                   <v-alert v-if="includeError" type="error" variant="tonal" density="compact" class="run-error">{{ includeError }}</v-alert>
                   <v-alert v-if="includeNotice" type="info" variant="tonal" density="compact" class="run-error">{{ includeNotice }}</v-alert>
@@ -4615,7 +4663,15 @@ onBeforeUnmount(() => {
                   <div v-if="!filteredDecisions.length" class="empty-state">{{ t("No decisions match these filters.") }}</div>
                   <div v-else class="table-scroll">
                     <table class="data-table">
-                      <thead><tr><th></th><th>{{ t("Event") }}</th><th>{{ t("Channel") }}</th><th>{{ t("Runtime") }}</th><th>{{ t("Rule decision") }}</th><th class="timer-plan-cell">{{ t("Timer plan") }}</th><th>{{ t("Explanation") }}</th></tr></thead>
+                      <thead><tr>
+                        <th></th>
+                        <th class="sortable" @click="sortDecisionsBy('event')">{{ t("Event") }}<v-icon v-if="decisionSortField === 'event'" :icon="decisionSortDescending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th>
+                        <th class="sortable" @click="sortDecisionsBy('channel')">{{ t("Channel") }}<v-icon v-if="decisionSortField === 'channel'" :icon="decisionSortDescending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th>
+                        <th class="sortable" @click="sortDecisionsBy('runtime')">{{ t("Runtime") }}<v-icon v-if="decisionSortField === 'runtime'" :icon="decisionSortDescending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th>
+                        <th class="sortable" @click="sortDecisionsBy('rule')">{{ t("Rule decision") }}<v-icon v-if="decisionSortField === 'rule'" :icon="decisionSortDescending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th>
+                        <th class="sortable timer-plan-cell" @click="sortDecisionsBy('timer')">{{ t("Timer plan") }}<v-icon v-if="decisionSortField === 'timer'" :icon="decisionSortDescending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th>
+                        <th class="sortable" @click="sortDecisionsBy('reason')">{{ t("Explanation") }}<v-icon v-if="decisionSortField === 'reason'" :icon="decisionSortDescending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th>
+                      </tr></thead>
                       <tbody>
                         <tr
                           v-for="item in visibleDecisions"
@@ -5772,9 +5828,6 @@ h3 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -.015em; }
 /* A select whose label is a sentence ("Added", "Sort by") needs the room
    its text asks for. */
 .filter-grid .filter-select { flex: 1 1 148px; }
-/* The sort select holds one known list ("Episode (newest first)" is its longest
-   entry) and must not grow: as a flexible column it pushed the row apart. */
-.filter-grid .filter-sort { flex: 0 0 196px; max-width: 196px; }
 .filter-grid .filter-date { flex: 0 1 140px; }
 .filter-grid > .v-btn, .filter-grid > .v-btn-toggle, .filter-grid .filter-action { flex: 0 0 auto; }
 /* A search field has to show what was typed: twenty characters plus the clear
