@@ -2512,6 +2512,10 @@ const globalTimerHits = computed(() => {
 });
 
 let globalTimer: number | undefined;
+// Typing fires one request per pause, and the answers arrive in any order: the
+// answer to "ext:m" could land after the one for "ext:mp4" and leave an empty
+// list under a full query. A newer search wins; the older answer is dropped.
+let globalSequence = 0;
 // The server answers the filters and pages them; the table shows one page.
 const GLOBAL_PAGE_SIZE = 100;
 const globalPage = ref(0);
@@ -2661,13 +2665,16 @@ async function runGlobalSearch(resetPage = false): Promise<void> {
   globalError.value = "";
   if (resetPage && globalPage.value !== 0) globalPage.value = 0;
   if (!needle) {
+    globalSequence += 1;
     globalLibrary.value = [];
     globalRecordings.value = [];
     globalTotal.value = 0;
     return;
   }
   if (globalTimer) clearTimeout(globalTimer);
+  const sequence = ++globalSequence;
   globalTimer = window.setTimeout(async () => {
+    if (sequence !== globalSequence) return;
     globalLoading.value = true;
     try {
       // Filters and paging are the server's job: it owns the index and reads the
@@ -2686,13 +2693,15 @@ async function runGlobalSearch(resetPage = false): Promise<void> {
         yearTo: globalYearTo.value.trim() ? Number(globalYearTo.value) : null,
         pending: true,
       });
+      if (sequence !== globalSequence) return;
       globalLibrary.value = result.recordings;
       globalRecordings.value = result.pending ?? [];
       globalTotal.value = result.total;
     } catch (error) {
+      if (sequence !== globalSequence) return;
       globalError.value = error instanceof Error ? error.message : String(error);
     } finally {
-      globalLoading.value = false;
+      if (sequence === globalSequence) globalLoading.value = false;
     }
   }, 250);
 }
