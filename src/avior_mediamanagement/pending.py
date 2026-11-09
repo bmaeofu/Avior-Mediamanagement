@@ -127,8 +127,9 @@ def _pending_movie(path: Path, modified: float, policy: PoolPolicy) -> MovieFile
         return None
     title, channel, recorded_at = parsed
 
-    # A .txt carries the Avior output-name Info line. movie_nfo_lib reads it and
-    # supplements a missing release year from the sibling .log.
+    # Required boundary: do not parse these fields locally. movie_nfo_lib owns
+    # .txt/.log metadata semantics; .txt supplies Avior's Info line and the
+    # sibling .log supplements a missing year.
     if not path.with_suffix(".txt").is_file():
         return None
     try:

@@ -694,11 +694,14 @@ Avior name in library** and shows the existing path. This is a name match only,
 not a decision to keep, replace or discard either version; quality policy is a
 separate check.
 
-Pending rows use `movie_nfo_lib`'s `movie_metadata.metadata.extract_txt_metadata`
-for the Info line, release year and duration. It reads the `.txt` and uses the
-sibling `.log` to supplement a missing year; cache freshness tracks the `.ts`,
-`.txt` and `.log` modification times. **RECINFO** displays the raw `.txt` and
-`.log` files on demand.
+For pending recordings, general `.txt`/`.log` metadata MUST use
+`movie_nfo_lib`'s `movie_metadata.metadata.extract_txt_metadata(base_path)`;
+`base_path` is the shared stem without a sidecar suffix. MUST NOT duplicate its
+field parsing locally. The pending scanner requires `.txt` for Avior's Info
+line; the shared extractor supplements a missing year from `.log`. Cache
+freshness tracks the `.ts`, `.txt` and `.log` mtimes. App-local log parsing is
+reserved for facts the shared extractor does not provide, such as recording
+audio/video quality. **RECINFO** displays the raw `.txt` and `.log` files.
 
 ## The search field
 
