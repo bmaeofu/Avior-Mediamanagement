@@ -9,7 +9,13 @@ from pathlib import Path
 
 import httpx
 
-from dvbviewer_timer.app import create_app
+from dvbviewer_timer.app import create_app as _app_factory
+
+
+def create_app(*args, **kwargs):
+    """The app without the login gate: these tests drive the endpoints."""
+    kwargs.setdefault("require_auth", False)
+    return _app_factory(*args, **kwargs)
 from dvbviewer_timer.runs import MAX_RUNS, RunHistory
 
 

@@ -1,0 +1,246 @@
+"""Accounts, sessions and the role a request carries.
+
+Three roles: `admin` changes everything and is the only one that manages
+accounts, `user_ti` may also plan timers, `user_ro` watches. A password is stored
+as PBKDF2-SHA256 with a per-user salt; a session token is random and only its
+SHA-256 goes into the database, so a copied state directory does not hand out
+logins.
+
+A new account starts with a password the administrator set, and the first login
+must replace it. Nothing else in the service knows what a password is.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import hmac
+import secrets
+import sqlite3
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+ROLE_ADMIN = "admin"
+ROLE_TI = "user_ti"
+ROLE_RO = "user_ro"
+ROLES = (ROLE_ADMIN, ROLE_TI, ROLE_RO)
+
+SESSION_COOKIE = "dvb_session"
+SESSION_DAYS = 7
+PASSWORD_ITERATIONS = 200_000
+MINIMUM_PASSWORD_LENGTH = 8
+
+
+class AuthError(Exception):
+    """A request the account rules refuse, with the text the caller shows."""
+
+
+@dataclass(frozen=True)
+class User:
+    username: str
+    role: str
+    must_change_password: bool
+    created_at: str = ""
+
+
+def _hash_password(password: str, salt: bytes | None = None) -> str:
+    salt = salt or secrets.token_bytes(16)
+    digest = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, PASSWORD_ITERATIONS)
+    return f"{salt.hex()}${digest.hex()}"
+
+
+def _verify_password(password: str, stored: str) -> bool:
+    try:
+        salt_hex, digest_hex = stored.split("$", 1)
+        salt = bytes.fromhex(salt_hex)
+    except ValueError:
+        return False
+    candidate = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, PASSWORD_ITERATIONS)
+    return hmac.compare_digest(candidate.hex(), digest_hex)
+
+
+def _token_digest(token: str) -> str:
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+def _validate_username(username: str) -> str:
+    name = username.strip()
+    if not 3 <= len(name) <= 32:
+        raise AuthError("Der Benutzername muss 3 bis 32 Zeichen lang sein.")
+    if not all(character.isalnum() or character in "._-" for character in name):
+        raise AuthError("Der Benutzername darf nur Buchstaben, Ziffern, Punkt, Strich und Unterstrich enthalten.")
+    return name
+
+
+def _validate_password(password: str) -> str:
+    if len(password) < MINIMUM_PASSWORD_LENGTH:
+        raise AuthError(f"Das Passwort muss mindestens {MINIMUM_PASSWORD_LENGTH} Zeichen haben.")
+    return password
+
+
+class UserStore:
+    """Accounts and their sessions in one SQLite file beside the other state."""
+
+    def __init__(self, path: str | Path) -> None:
+        self.path = Path(path)
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        with self._connect() as connection:
+            connection.executescript(
+                """
+                CREATE TABLE IF NOT EXISTS users (
+                    username TEXT PRIMARY KEY,
+                    password TEXT NOT NULL,
+                    role TEXT NOT NULL,
+                    must_change_password INTEGER NOT NULL DEFAULT 1,
+                    created_at TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS sessions (
+                    token TEXT PRIMARY KEY,
+                    username TEXT NOT NULL,
+                    expires_at TEXT NOT NULL
+                );
+                """
+            )
+
+    def _connect(self) -> sqlite3.Connection:
+        connection = sqlite3.connect(self.path)
+        connection.row_factory = sqlite3.Row
+        return connection
+
+    # --- accounts -----------------------------------------------------------
+
+    def create(
+        self,
+        username: str,
+        password: str,
+        role: str,
+        *,
+        must_change_password: bool = True,
+    ) -> User:
+        name = _validate_username(username)
+        _validate_password(password)
+        if role not in ROLES:
+            raise AuthError(f"Unbekannte Rolle: {role}")
+        created_at = datetime.now(timezone.utc).isoformat()
+        try:
+            with self._connect() as connection:
+                connection.execute(
+                    "INSERT INTO users (username, password, role, must_change_password, created_at)"
+                    " VALUES (?, ?, ?, ?, ?)",
+                    (name, _hash_password(password), role, 1 if must_change_password else 0, created_at),
+                )
+        except sqlite3.IntegrityError as exc:
+            raise AuthError(f"Den Benutzer {name} gibt es schon.") from exc
+        return User(name, role, must_change_password, created_at)
+
+    def get(self, username: str) -> User | None:
+        with self._connect() as connection:
+            row = connection.execute(
+                "SELECT username, role, must_change_password, created_at FROM users WHERE username = ?",
+                (username,),
+            ).fetchone()
+        return self._user(row) if row else None
+
+    def list(self) -> list[User]:
+        with self._connect() as connection:
+            rows = connection.execute(
+                "SELECT username, role, must_change_password, created_at FROM users ORDER BY username"
+            ).fetchall()
+        return [self._user(row) for row in rows]
+
+    def count_admins(self) -> int:
+        with self._connect() as connection:
+            row = connection.execute(
+                "SELECT COUNT(*) AS count FROM users WHERE role = ?", (ROLE_ADMIN,)
+            ).fetchone()
+        return int(row["count"])
+
+    def verify(self, username: str, password: str) -> User | None:
+        with self._connect() as connection:
+            row = connection.execute(
+                "SELECT username, password, role, must_change_password, created_at FROM users WHERE username = ?",
+                (username,),
+            ).fetchone()
+        if row is None or not _verify_password(password, row["password"]):
+            return None
+        return self._user(row)
+
+    def set_password(self, username: str, password: str, *, must_change_password: bool) -> User:
+        _validate_password(password)
+        with self._connect() as connection:
+            cursor = connection.execute(
+                "UPDATE users SET password = ?, must_change_password = ? WHERE username = ?",
+                (_hash_password(password), 1 if must_change_password else 0, username.strip()),
+            )
+        if cursor.rowcount == 0:
+            raise AuthError(f"Unbekannter Benutzer: {username}")
+        self.drop_sessions(username)
+        user = self.get(username.strip())
+        if user is None:
+            raise AuthError(f"Unbekannter Benutzer: {username}")
+        return user
+
+    def delete(self, username: str) -> None:
+        name = username.strip()
+        user = self.get(name)
+        if user is None:
+            raise AuthError(f"Unbekannter Benutzer: {name}")
+        if user.role == ROLE_ADMIN and self.count_admins() <= 1:
+            raise AuthError("Der letzte Administrator kann nicht gelöscht werden.")
+        with self._connect() as connection:
+            connection.execute("DELETE FROM users WHERE username = ?", (name,))
+        self.drop_sessions(name)
+
+    def ensure_admin(self, password: str | None) -> tuple[User, str | None]:
+        """The first administrator, created once. Returns the password if it was generated."""
+        if self.list():
+            return (self.list()[0], None)
+        generated = password or secrets.token_urlsafe(12)
+        user = self.create("admin", generated, ROLE_ADMIN, must_change_password=True)
+        return (user, None if password else generated)
+
+    @staticmethod
+    def _user(row: sqlite3.Row) -> User:
+        return User(
+            username=row["username"],
+            role=row["role"],
+            must_change_password=bool(row["must_change_password"]),
+            created_at=row["created_at"],
+        )
+
+    # --- sessions -----------------------------------------------------------
+
+    def open_session(self, user: User) -> str:
+        token = secrets.token_urlsafe(32)
+        expires = datetime.now(timezone.utc) + timedelta(days=SESSION_DAYS)
+        with self._connect() as connection:
+            connection.execute(
+                "INSERT INTO sessions (token, username, expires_at) VALUES (?, ?, ?)",
+                (_token_digest(token), user.username, expires.isoformat()),
+            )
+        return token
+
+    def session_user(self, token: str | None) -> User | None:
+        if not token:
+            return None
+        digest = _token_digest(token)
+        with self._connect() as connection:
+            row = connection.execute(
+                "SELECT username, expires_at FROM sessions WHERE token = ?", (digest,)
+            ).fetchone()
+            if row is None:
+                return None
+            if datetime.fromisoformat(row["expires_at"]) <= datetime.now(timezone.utc):
+                connection.execute("DELETE FROM sessions WHERE token = ?", (digest,))
+                return None
+        return self.get(row["username"])
+
+    def drop_session(self, token: str | None) -> None:
+        if not token:
+            return
+        with self._connect() as connection:
+            connection.execute("DELETE FROM sessions WHERE token = ?", (_token_digest(token),))
+
+    def drop_sessions(self, username: str) -> None:
+        with self._connect() as connection:
+            connection.execute("DELETE FROM sessions WHERE username = ?", (username,))

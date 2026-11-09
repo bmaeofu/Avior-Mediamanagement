@@ -19,7 +19,13 @@ from dvbviewer_timer.log_metadata import LogFacts, RecordingMetadata
 from dvbviewer_timer.app import TimerApplication
 from dvbviewer_timer.app import _apply_library_series
 from dvbviewer_timer.app import _apply_series_inclusion
-from dvbviewer_timer.app import create_app as app_factory
+from dvbviewer_timer.app import create_app as _app_factory
+
+
+def app_factory(*args, **kwargs):
+    """The app without the login gate; the auth tests switch it on themselves."""
+    kwargs.setdefault("require_auth", False)
+    return _app_factory(*args, **kwargs)
 
 
 class FakeDvbms:
@@ -149,6 +155,9 @@ GOOD_LOG = LogFacts(
 
 def create_app(*args, **kwargs):
     kwargs.setdefault("avior_db", FakeAviorDb())
+    # The tests exercise the endpoints, not the login; the auth tests build their
+    # own app with require_auth=True.
+    kwargs.setdefault("require_auth", False)
     # The scan is name-only; tests that do not care about the recording log get
     # a healthy one so the quality rules stay out of the way.
     kwargs.setdefault("log_reader", lambda movie: GOOD_LOG)
@@ -3089,7 +3098,6 @@ def test_status_answers_while_a_slow_cycle_runs(tmp_path) -> None:
 
     import httpx
 
-    from dvbviewer_timer.app import create_app
     from dvbviewer_timer.library import LibraryIndex
 
     config_path = tmp_path / "config.yaml"
@@ -3145,7 +3153,6 @@ def test_a_library_row_reads_its_facts_from_the_log(tmp_path) -> None:
     """
     import asyncio
 
-    from dvbviewer_timer.app import create_app
 
     config_path = tmp_path / "config.yaml"
     write_config(config_path)
@@ -3205,7 +3212,6 @@ def test_the_library_row_reports_the_errors_of_its_log(tmp_path) -> None:
     """The planner repeats a recording because its log has errors; show the count."""
     import asyncio
 
-    from dvbviewer_timer.app import create_app
 
     config_path = tmp_path / "config.yaml"
     write_config(config_path)

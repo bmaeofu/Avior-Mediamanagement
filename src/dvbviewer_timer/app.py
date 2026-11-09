@@ -21,7 +21,7 @@ from typing import Callable, Iterable, Mapping, Sequence, get_type_hints
 
 import httpx
 import yaml
-from fastapi import FastAPI, HTTPException, Response
+from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
@@ -116,6 +116,16 @@ from .reconcile import (
     reconcile_timers,
 )
 from .applog import ApplicationLog
+from .auth import (
+    ROLE_ADMIN,
+    ROLE_RO,
+    ROLE_TI,
+    ROLES,
+    SESSION_COOKIE,
+    AuthError,
+    User,
+    UserStore,
+)
 from .registry import ManagedTimer, TimerRegistry, timer_signature
 from .runs import RunHistory
 from .rules import (
@@ -212,6 +222,26 @@ class PoolMoveRequest(BaseModel):
     target: str = "archive"
 
 
+class LoginRequest(BaseModel):
+    username: str
+    password: str
+
+
+class PasswordChange(BaseModel):
+    current_password: str
+    new_password: str
+
+
+class UserCreate(BaseModel):
+    username: str
+    role: str
+    password: str
+
+
+class PasswordReset(BaseModel):
+    password: str
+
+
 class ConfigUpdate(BaseModel):
     yaml: str
     # The revision the editor loaded. A save whose base is stale is refused.
@@ -247,6 +277,39 @@ def _pattern_candidates(text: str) -> list[str]:
         if candidate:
             candidates.append(candidate)
     return candidates
+
+
+# Which endpoint a role may reach, by path prefix and method. Admin is absent on
+# purpose: it may reach everything. Anything not listed is refused, so a new
+# endpoint is admin-only until somebody decides otherwise.
+ACCESS: dict[str, dict[str, frozenset[str]]] = {
+    ROLE_RO: {
+        "/api/status": frozenset({"GET"}),
+        "/api/library": frozenset({"GET"}),
+        "/api/timers": frozenset({"GET"}),
+        "/api/log": frozenset({"GET"}),
+        "/api/chat": frozenset({"POST"}),
+        "/api/chats": frozenset({"GET", "DELETE"}),
+        "/api/play-helper.cmd": frozenset({"GET"}),
+    },
+    ROLE_TI: {
+        "/api/status": frozenset({"GET"}),
+        "/api/library": frozenset({"GET"}),
+        "/api/timers": frozenset({"GET", "POST", "DELETE"}),
+        "/api/log": frozenset({"GET"}),
+        "/api/chat": frozenset({"POST"}),
+        "/api/chats": frozenset({"GET", "DELETE"}),
+        "/api/play-helper.cmd": frozenset({"GET"}),
+        "/api/decisions": frozenset({"GET"}),
+        "/api/includes": frozenset({"GET", "POST", "DELETE"}),
+        "/api/exclusions": frozenset({"GET", "POST", "DELETE"}),
+        "/api/plan-summary": frozenset({"GET"}),
+        "/api/planned": frozenset({"GET"}),
+        "/api/series-episodes": frozenset({"GET"}),
+        "/api/lookup": frozenset({"GET"}),
+        "/api/replan": frozenset({"POST"}),
+    },
+}
 
 
 def _config_revision(path: Path) -> str:
@@ -2586,6 +2649,7 @@ def create_app(
     log_reader: LogFactsReader | None = None,
     environment: Mapping[str, str] | None = None,
     start_scheduler: bool = True,
+    require_auth: bool = True,
 ) -> FastAPI:
     service = TimerApplication(
         config_path,
@@ -2622,11 +2686,72 @@ def create_app(
                     pass
             await service.close()
 
+    users = UserStore(Path(state_dir) / "users.sqlite")
+    environment_values = dict(os.environ if environment is None else environment)
+    first_admin, generated_password = users.ensure_admin(
+        environment_values.get("ADMIN_PASSWORD")
+    )
+    if generated_password:
+        # The one secret nobody can look up: it goes to the container log, and the
+        # first login must replace it.
+        print(
+            f"[auth] Erstes Konto {first_admin.username!r} angelegt, "
+            f"Startpasswort: {generated_password}",
+            flush=True,
+        )
+
+    def current_user(request: Request) -> User | None:
+        cookie = request.cookies.get(SESSION_COOKIE)
+        return users.session_user(cookie)
+
+    def set_session_cookie(answer: Response, token: str) -> None:
+        # No `secure` flag: the service runs on plain HTTP inside the LAN, and a
+        # secure cookie would never be sent back there.
+        answer.set_cookie(
+            SESSION_COOKIE,
+            token,
+            httponly=True,
+            samesite="lax",
+            path="/",
+            max_age=7 * 24 * 3600,
+        )
+
     app = FastAPI(title="DVBViewer Timer", lifespan=lifespan)
     # The decision list is megabytes of JSON; the browser gets it compressed and
     # the tab opens in the time of a small request.
     app.add_middleware(GZipMiddleware, minimum_size=1024)
     app.state.timer_service = service
+    app.state.users = users
+
+    def allowed(role: str, method: str, path: str) -> bool:
+        """Which endpoint a role may reach. Admin is not listed: it may all."""
+        if role == ROLE_ADMIN:
+            return True
+        if path in {"/api/auth/me", "/api/auth/logout", "/api/auth/password"}:
+            return True
+        for prefix, methods in ACCESS.get(role, {}).items():
+            if path.startswith(prefix) and method in methods:
+                return True
+        return False
+
+    @app.middleware("http")
+    async def enforce_access(request: Request, call_next):
+        if not require_auth:
+            # Every test builds its app this way; the auth tests switch the gate on.
+            return await call_next(request)
+        path = request.url.path.rstrip("/") or "/"
+        if path.startswith("/api/auth/login") or path == "/api/auth/me":
+            return await call_next(request)
+        if not path.startswith("/api/") :
+            # The page itself, its assets and the play helper stay open: the login
+            # form has to load before anybody is known.
+            return await call_next(request)
+        user = current_user(request)
+        if user is None:
+            return JSONResponse({"detail": "Anmeldung erforderlich"}, status_code=401)
+        if not allowed(user.role, request.method, path):
+            return JSONResponse({"detail": "Kein Zugriff für diese Rolle"}, status_code=403)
+        return await call_next(request)
 
     @app.get("/api/status")
     async def get_status():
@@ -4262,6 +4387,85 @@ def create_app(
         result = await service.reconcile_once(trigger="manual")
         result["took_seconds"] = round(time.perf_counter() - started, 1)
         return result
+
+    def user_payload(user: User) -> dict[str, object]:
+        return {
+            "username": user.username,
+            "role": user.role,
+            "must_change_password": user.must_change_password,
+        }
+
+    @app.post("/api/auth/login")
+    async def post_login(payload: LoginRequest):
+        user = users.verify(payload.username, payload.password)
+        if user is None:
+            raise HTTPException(status_code=401, detail="Benutzername oder Passwort ist falsch")
+        token = users.open_session(user)
+        answer = JSONResponse({"authenticated": True, **user_payload(user)})
+        set_session_cookie(answer, token)
+        return answer
+
+    @app.post("/api/auth/logout")
+    async def post_logout(request: Request):
+        users.drop_session(request.cookies.get(SESSION_COOKIE))
+        answer = JSONResponse({"authenticated": False})
+        answer.delete_cookie(SESSION_COOKIE, path="/")
+        return answer
+
+    @app.get("/api/auth/me")
+    async def get_me(request: Request):
+        user = current_user(request)
+        if user is None:
+            return {"authenticated": False}
+        return {"authenticated": True, **user_payload(user)}
+
+    @app.post("/api/auth/password")
+    async def post_password(payload: PasswordChange, http_request: Request):
+        user = current_user(http_request)
+        if user is None:
+            raise HTTPException(status_code=401, detail="Anmeldung erforderlich")
+        # The current password proves the person, not only the session: a borrowed
+        # browser must not become an account takeover.
+        if users.verify(user.username, payload.current_password) is None:
+            raise HTTPException(status_code=403, detail="Das aktuelle Passwort ist falsch")
+        try:
+            updated = users.set_password(user.username, payload.new_password, must_change_password=False)
+        except AuthError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        # Changing a password ends every session of the account - including the one
+        # that asked for it. The browser gets a fresh cookie, so the page that made
+        # the change stays usable instead of falling back to the login.
+        answer = JSONResponse({"authenticated": True, **user_payload(updated)})
+        set_session_cookie(answer, users.open_session(updated))
+        return answer
+
+    @app.get("/api/users")
+    async def get_users():
+        return {"users": [user_payload(user) | {"created_at": user.created_at} for user in users.list()]}
+
+    @app.post("/api/users")
+    async def post_user(payload: UserCreate):
+        try:
+            created = users.create(payload.username, payload.password, payload.role)
+        except AuthError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        return {"user": user_payload(created) | {"created_at": created.created_at}}
+
+    @app.delete("/api/users/{username}")
+    async def delete_user(username: str):
+        try:
+            users.delete(username)
+        except AuthError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        return {"removed": username}
+
+    @app.post("/api/users/{username}/password")
+    async def post_user_password(username: str, payload: PasswordReset):
+        try:
+            updated = users.set_password(username, payload.password, must_change_password=True)
+        except AuthError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        return {"user": user_payload(updated) | {"created_at": updated.created_at}}
 
     static_dir = Path(__file__).parent / "static"
     index_file = static_dir / "index.html"

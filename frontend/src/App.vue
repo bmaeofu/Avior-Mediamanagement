@@ -78,8 +78,11 @@ import type {
 import TimerTable from "./components/TimerTable.vue";
 import { matchesQuery } from "./searchQuery";
 import { loadBootCache, loadLibraryCache, saveBootCache, saveLibraryCache } from "./bootCache";
+import AuthGate from "./components/AuthGate.vue";
 import PlaybackTarget from "./components/PlaybackTarget.vue";
 import SearchHelp from "./components/SearchHelp.vue";
+import UserAdmin from "./components/UserAdmin.vue";
+import { fetchSession, logout, type Role, type SessionUser } from "./auth";
 import { formatServiceTime } from "./time";
 import {
   escapeRegex,
@@ -97,6 +100,21 @@ import {
   type TimerFilters,
 } from "./timerPolicy";
 
+// What each role may open. The server enforces the same split; this list only
+// keeps a tab the role cannot use out of reach.
+const TAB_ROLES: Record<string, Role[]> = {
+  overview: ["admin", "user_ti", "user_ro"],
+  chat: ["admin", "user_ti", "user_ro"],
+  decisions: ["admin", "user_ti"],
+  timers: ["admin", "user_ti"],
+  configuration: ["admin"],
+  library: ["admin"],
+  clean: ["admin"],
+  history: ["admin"],
+  log: ["admin"],
+  users: ["admin"],
+};
+
 const tabs = [
   { value: "overview", title: "Overview", icon: "mdi-view-dashboard-outline" },
   { value: "configuration", title: "Configuration", icon: "mdi-tune-variant" },
@@ -106,9 +124,49 @@ const tabs = [
   { value: "timers", title: "Timers", icon: "mdi-timer-outline" },
   { value: "history", title: "History", icon: "mdi-history" },
   { value: "log", title: "Log", icon: "mdi-alert-decagram-outline" },
+  { value: "users", title: "Accounts", icon: "mdi-account-multiple-outline" },
   { value: "chat", title: "Chat", icon: "mdi-chat-question-outline" },
 ];
 const activeTab = ref("overview");
+
+// Nobody is known until /api/auth/me answered.
+const session = ref<SessionUser | null>(null);
+const authReady = ref(false);
+const visibleTabs = computed(() =>
+  tabs.filter((tab) => (TAB_ROLES[tab.value] ?? ["admin"]).includes(session.value?.role ?? "user_ro")),
+);
+
+async function signOut(): Promise<void> {
+  await logout();
+  if (refreshTimer) clearInterval(refreshTimer);
+  if (statusTimer) clearInterval(statusTimer);
+  refreshTimer = undefined;
+  statusTimer = undefined;
+  session.value = null;
+  activeTab.value = "overview";
+}
+
+async function onSignedIn(user: SessionUser): Promise<void> {
+  session.value = user;
+  if (!visibleTabs.value.some((tab) => tab.value === activeTab.value)) activeTab.value = "overview";
+  startPolling();
+  void restoreLastChat();
+  await hydrateThenRefresh();
+  void hydrateLibraryFromCache();
+}
+
+// A session that expires under the browser must show the login instead of a
+// wall of error messages.
+if (typeof window !== "undefined") {
+  window.addEventListener("dvb:unauthorized", () => {
+    // The session is gone: stop asking with it.
+    if (refreshTimer) clearInterval(refreshTimer);
+    if (statusTimer) clearInterval(statusTimer);
+    refreshTimer = undefined;
+    statusTimer = undefined;
+    session.value = null;
+  });
+}
 
 // Application log: what the service noticed, filtered by class and time.
 const logEntries = ref<LogEntry[]>([]);
@@ -2101,30 +2159,41 @@ async function refreshAll(): Promise<void> {
     // the panel up to ten seconds stale, which is why an active stage looked
     // like a frozen "running".
     const statusTask = loadResource("status", getStatus, (value) => { status.value = value; });
+    // A role only loads what its tabs use: the server refuses the rest, and a
+    // wall of 403s in the request log looks like a broken page.
+    const isAdmin = session.value?.role === "admin";
+    const plansTimers = isAdmin || session.value?.role === "user_ti";
     await Promise.all([
       statusTask,
-      loadResource("channels", getChannels, (value) => {
-        channels.value = value;
-        channelApiAvailable.value = true;
-      }),
-      // Skipped while the editor is open: a refresh every two minutes would
-      // overwrite what is being typed and move the revision under the user.
-      ...(configEditing.value
-        ? []
-        : [
-            loadResource("config", loadConfig, (value) => {
-              config.value = sanitizePublicConfig(value.config);
-              configRevision.value = value.revision;
-              configError.value = "";
+      ...(isAdmin
+        ? [
+            loadResource("channels", getChannels, (value) => {
+              channels.value = value;
+              channelApiAvailable.value = true;
             }),
-          ]),
-
+            // Skipped while the editor is open: a refresh every two minutes would
+            // overwrite what is being typed and move the revision under the user.
+            ...(configEditing.value
+              ? []
+              : [
+                  loadResource("config", loadConfig, (value) => {
+                    config.value = sanitizePublicConfig(value.config);
+                    configRevision.value = value.revision;
+                    configError.value = "";
+                  }),
+                ]),
+            loadResource("history", getHistory, (value) => { history.value = value; }),
+            loadResource("runs", getRuns, (value) => { runs.value = value; }),
+          ]
+        : []),
       loadResource("timers", getTimers, (value) => { timers.value = value; }),
-      loadResource("history", getHistory, (value) => { history.value = value; }),
-      loadResource("runs", getRuns, (value) => { runs.value = value; }),
-      loadResource("exclusions", getExclusions, (value) => { exclusions.value = value; }),
-      loadResource("includes", getIncludes, (value) => { includes.value = value; }),
-      loadDecisions(),
+      ...(plansTimers
+        ? [
+            loadResource("exclusions", getExclusions, (value) => { exclusions.value = value; }),
+            loadResource("includes", getIncludes, (value) => { includes.value = value; }),
+            loadDecisions(),
+          ]
+        : []),
     ]);
   } finally {
     refreshing.value = false;
@@ -2867,14 +2936,8 @@ async function hydrateLibraryFromCache(): Promise<void> {
   libraryLoadedAt = Date.now();
 }
 
-onMounted(() => {
-  // A log entry's link is also a URL: reopening it lands on the same row.
-  if (typeof window !== "undefined" && window.location.search.includes("goto=")) {
-    openLogTarget(`/?${window.location.search.replace(/^\?/, "")}`);
-  }
-  void hydrateThenRefresh();
-  void hydrateLibraryFromCache();
-  void restoreLastChat();
+function startPolling(): void {
+  if (refreshTimer || statusTimer) return;
   // The full refresh pulls the timer list and every decision. Thirty seconds
   // kept DVBMS busy enough to time out on its own timer list, so the heavy
   // resources refresh on a slower clock; the status poll below stays fast.
@@ -2884,6 +2947,19 @@ onMounted(() => {
   statusTimer = setInterval(() => {
     void loadResource("status", getStatus, (value) => { status.value = value; });
   }, 3_000);
+}
+
+onMounted(async () => {
+  // A log entry's link is also a URL: reopening it lands on the same row.
+  if (typeof window !== "undefined" && window.location.search.includes("goto=")) {
+    openLogTarget(`/?${window.location.search.replace(/^\?/, "")}`);
+  }
+  session.value = await fetchSession();
+  authReady.value = true;
+  if (session.value === null) return;
+  if (session.value.must_change_password) return;
+  startPolling();
+  await onSignedIn(session.value);
 });
 
 onBeforeUnmount(() => {
@@ -2893,7 +2969,12 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <v-app>
+  <div v-if="!authReady" class="boot-overlay">
+    <v-progress-circular indeterminate color="primary" />
+    <strong>{{ t("Loading the data") }}</strong>
+  </div>
+  <AuthGate v-else-if="!session || session.must_change_password" @signed-in="onSignedIn" />
+  <v-app v-else>
     <v-main>
       <div class="app-shell">
         <header class="topbar">
@@ -2920,6 +3001,10 @@ onBeforeUnmount(() => {
                 {{ entry.short }}
               </v-btn>
             </v-btn-toggle>
+            <v-chip v-if="session" variant="tonal" prepend-icon="mdi-account-circle-outline">
+              {{ session.username }} · {{ t(session.role) }}
+            </v-chip>
+            <v-btn icon="mdi-logout" variant="text" :title="t('Sign out')" :aria-label="t('Sign out')" @click="signOut" />
             <v-btn icon="mdi-refresh" variant="text" :loading="refreshing" :aria-label="t('Refresh all data')" @click="refreshAll" />
           </div>
         </header>
@@ -2984,7 +3069,7 @@ onBeforeUnmount(() => {
         </v-overlay>
 
         <v-tabs v-model="activeTab" class="section-tabs" color="primary" align-tabs="start" show-arrows>
-          <v-tab v-for="tab in tabs" :key="tab.value" :value="tab.value" :prepend-icon="tab.icon">{{ t(tab.title) }}</v-tab>
+          <v-tab v-for="tab in visibleTabs" :key="tab.value" :value="tab.value" :prepend-icon="tab.icon">{{ t(tab.title) }}</v-tab>
         </v-tabs>
 
         <v-window v-model="activeTab" class="content-window">
@@ -4891,6 +4976,15 @@ onBeforeUnmount(() => {
           </v-window-item>
 
           
+
+          <v-window-item value="users">
+            <section class="section-heading">
+              <div>
+                <div class="heading-line"><h2>{{ t("Accounts") }} <span class="eyebrow">{{ t("Access and roles") }}</span></h2></div>
+              </div>
+            </section>
+            <UserAdmin :self="session?.username ?? ''" />
+          </v-window-item>
 
           <v-window-item value="chat">
             <section class="section-heading">

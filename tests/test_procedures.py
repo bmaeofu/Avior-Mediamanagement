@@ -290,7 +290,6 @@ def test_an_unknown_scope_is_rejected(tmp_path: Path) -> None:
 
 
 def create_app_with(tmp_path: Path, dvbms, scanner):
-    from dvbviewer_timer.app import create_app
 
     return create_app(
         tmp_path / "config.yaml",
@@ -300,6 +299,14 @@ def create_app_with(tmp_path: Path, dvbms, scanner):
         library_scanner=scanner,
         start_scheduler=False,
     )
+
+
+def create_app(*args, **kwargs):
+    """The app without the login gate: these tests drive the endpoints."""
+    from dvbviewer_timer.app import create_app as factory
+
+    kwargs.setdefault("require_auth", False)
+    return factory(*args, **kwargs)
 
 
 def test_the_tool_spec_carries_the_genre_enum() -> None:
@@ -423,7 +430,6 @@ def test_the_reasoning_setting_maps_to_both_dialects() -> None:
 
 def test_the_library_index_survives_a_restart(tmp_path: Path) -> None:
     """A restart must not answer "we have nothing" until the next cycle."""
-    from dvbviewer_timer.app import create_app
     from dvbviewer_timer.library import build_index, library_from_payload, library_payload
 
     config_path = tmp_path / "config.yaml"
@@ -469,7 +475,6 @@ def test_the_library_index_survives_a_restart(tmp_path: Path) -> None:
 
 
 def test_an_unreadable_library_file_is_not_fatal(tmp_path: Path) -> None:
-    from dvbviewer_timer.app import create_app
     from dvbviewer_timer.library import library_from_payload
 
     assert library_from_payload("nonsense") is None
@@ -493,7 +498,6 @@ def test_an_unreadable_library_file_is_not_fatal(tmp_path: Path) -> None:
 
 def test_a_replan_reuses_the_snapshot_and_the_library(tmp_path: Path) -> None:
     """A rule change needs classify, plan and commit - not a fetch and a scan."""
-    from dvbviewer_timer.app import create_app
 
     config_path = tmp_path / "config.yaml"
     write_config(config_path)
@@ -536,7 +540,6 @@ def test_a_dry_run_plans_without_writing(tmp_path: Path) -> None:
     """After a rule change: the dry run reports, the replan applies."""
     import yaml
 
-    from dvbviewer_timer.app import create_app
 
     config_path = tmp_path / "config.yaml"
     write_config(config_path)
@@ -583,7 +586,6 @@ def test_a_dry_run_plans_without_writing(tmp_path: Path) -> None:
 
 def test_a_run_records_how_many_timers_it_left_managed(tmp_path: Path) -> None:
     """Run history answers "how many timers did this cycle leave behind"."""
-    from dvbviewer_timer.app import create_app
 
     config_path = tmp_path / "config.yaml"
     write_config(config_path)

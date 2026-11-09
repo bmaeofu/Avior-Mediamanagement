@@ -24,6 +24,37 @@ Timer creation and reconciliation are automatic. The GUI is for configuration an
 
 Compose mounts the user share `/mnt/user/media` at `/media` read-only. It mounts configuration at `/config` and SQLite state at `/state`; existing movies, logs, and sidecars are never modified. The application scans configured roots recursively and only considers `.mkv` files.
 
+## Accounts and roles
+
+The service has three roles. The server refuses what a role may not use, and the
+GUI hides the tabs that go with it.
+
+| Role | May open |
+|---|---|
+| `admin` | everything, and is the only role that manages accounts |
+| `user_ti` | Overview, Chat, Timer planning, Timers |
+| `user_ro` | Overview, Chat |
+
+On the first start with an empty state directory one account `admin` is created.
+Its password comes from `ADMIN_PASSWORD` in the environment (the Komodo stack
+variable); without it a random one is printed to the container log:
+
+```
+[auth] Erstes Konto 'admin' angelegt, Startpasswort: ...
+```
+
+Every account - the first one included - must replace its initial password at
+the first sign-in. An administrator creates accounts under **Accounts**, sets
+the initial password, can reset it later or delete the account; the last
+administrator cannot be deleted, and the own account cannot be deleted either.
+A reset ends every open session of that account, and changing a password does
+the same - the browser that asked receives a fresh cookie, so it stays signed in.
+
+Accounts and sessions live in `/state/users.sqlite`. Passwords are stored as
+PBKDF2-SHA256 with a per-user salt; a session is a random token whose SHA-256 is
+what the database holds. The cookie is `HttpOnly` and `SameSite=Lax`; it is not
+`Secure` because the service speaks plain HTTP inside the LAN.
+
 ## Configuration notes
 
 - `server.base_url`: HTTP(S) base URL for DVBViewer Media Server.

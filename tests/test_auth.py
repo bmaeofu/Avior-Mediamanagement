@@ -1,0 +1,233 @@
+"""Accounts, roles and the login gate."""
+
+from __future__ import annotations
+
+import asyncio
+from pathlib import Path
+
+import httpx
+
+from dvbviewer_timer.app import create_app
+from dvbviewer_timer.auth import ROLE_ADMIN, ROLE_RO, ROLE_TI, UserStore
+
+from tests.test_app import FakeAviorDb, FakeDvbms, empty_library, write_config
+
+ADMIN_PASSWORD = "startpasswort-1"
+
+
+def make_app(tmp_path: Path, *, admin_password: str = ADMIN_PASSWORD):
+    config_path = tmp_path / "config.yaml"
+    write_config(config_path)
+    return create_app(
+        config_path,
+        tmp_path / "state",
+        client=FakeDvbms(),
+        avior_db=FakeAviorDb(),
+        library_scanner=empty_library,
+        start_scheduler=False,
+        environment={"ADMIN_PASSWORD": admin_password},
+    )
+
+
+def run(app, scenario):
+    async def wrapper():
+        async with app.router.lifespan_context(app):
+            transport = httpx.ASGITransport(app=app)
+            async with httpx.AsyncClient(transport=transport, base_url="http://test") as web:
+                return await scenario(web)
+
+    return asyncio.run(wrapper())
+
+
+def test_the_bootstrap_admin_must_change_the_initial_password(tmp_path: Path) -> None:
+    app = make_app(tmp_path)
+
+    async def scenario(web):
+        anonymous = await web.get("/api/status")
+        login = await web.post(
+            "/api/auth/login", json={"username": "admin", "password": ADMIN_PASSWORD}
+        )
+        me = await web.get("/api/auth/me")
+        return anonymous, login, me
+
+    anonymous, login, me = run(app, scenario)
+
+    assert anonymous.status_code == 401
+    assert login.status_code == 200
+    assert login.json()["must_change_password"] is True
+    assert me.json()["username"] == "admin"
+    # The default account is an administrator.
+    assert me.json()["role"] == ROLE_ADMIN
+
+
+def test_a_wrong_password_is_refused(tmp_path: Path) -> None:
+    app = make_app(tmp_path)
+
+    async def scenario(web):
+        return await web.post(
+            "/api/auth/login", json={"username": "admin", "password": "falsch-falsch"}
+        )
+
+    assert run(app, scenario).status_code == 401
+
+
+def test_changing_the_own_password_clears_the_flag(tmp_path: Path) -> None:
+    app = make_app(tmp_path)
+
+    async def scenario(web):
+        await web.post("/api/auth/login", json={"username": "admin", "password": ADMIN_PASSWORD})
+        refused = await web.post(
+            "/api/auth/password",
+            json={"current_password": "falsch-falsch", "new_password": "neues-passwort-1"},
+        )
+        changed = await web.post(
+            "/api/auth/password",
+            json={"current_password": ADMIN_PASSWORD, "new_password": "neues-passwort-1"},
+        )
+        # The change ends every session of the account and hands this browser a
+        # fresh cookie, so the page that made the change stays usable.
+        status = await web.get("/api/status")
+        return refused, changed, status
+
+    refused, changed, status = run(app, scenario)
+
+    assert refused.status_code == 403
+    assert changed.status_code == 200
+    assert changed.json()["must_change_password"] is False
+    assert status.status_code == 200
+
+
+def test_the_read_only_role_reaches_the_overview_and_nothing_else(tmp_path: Path) -> None:
+    app = make_app(tmp_path)
+    store: UserStore = app.state.users
+    store.create("leser", "leser-passwort-1", ROLE_RO)
+
+    async def scenario(web):
+        await web.post("/api/auth/login", json={"username": "leser", "password": "leser-passwort-1"})
+        status = await web.get("/api/status")
+        library = await web.get("/api/library?q=x")
+        timers = await web.get("/api/timers")
+        config = await web.get("/api/config")
+        decisions = await web.get("/api/decisions")
+        return status, library, timers, config, decisions
+
+    status, library, timers, config, decisions = run(app, scenario)
+
+    assert status.status_code == 200
+    assert library.status_code == 200
+    assert timers.status_code == 200
+    assert config.status_code == 403
+    assert decisions.status_code == 403
+
+
+def test_the_technician_may_plan_but_not_configure(tmp_path: Path) -> None:
+    app = make_app(tmp_path)
+    app.state.users.create("technik", "technik-passwort-1", ROLE_TI)
+
+    async def scenario(web):
+        await web.post(
+            "/api/auth/login", json={"username": "technik", "password": "technik-passwort-1"}
+        )
+        decisions = await web.get("/api/decisions")
+        includes = await web.get("/api/includes")
+        config = await web.put("/api/config", json={"yaml": "server:\n  base_url: x\n"})
+        users = await web.get("/api/users")
+        return decisions, includes, config, users
+
+    decisions, includes, config, users = run(app, scenario)
+
+    assert decisions.status_code == 200
+    assert includes.status_code == 200
+    assert config.status_code == 403
+    assert users.status_code == 403
+
+
+def test_only_an_admin_manages_accounts(tmp_path: Path) -> None:
+    app = make_app(tmp_path)
+    app.state.users.create("technik", "technik-passwort-1", ROLE_TI)
+
+    async def scenario(web):
+        await web.post(
+            "/api/auth/login", json={"username": "technik", "password": "technik-passwort-1"}
+        )
+        refused = await web.post(
+            "/api/users",
+            json={"username": "neu", "role": ROLE_RO, "password": "neu-passwort-1"},
+        )
+        await web.post("/api/auth/logout")
+        await web.post("/api/auth/login", json={"username": "admin", "password": ADMIN_PASSWORD})
+        created = await web.post(
+            "/api/users",
+            json={"username": "neu", "role": ROLE_RO, "password": "neu-passwort-1"},
+        )
+        listed = await web.get("/api/users")
+        removed = await web.delete("/api/users/neu")
+        return refused, created, listed, removed
+
+    refused, created, listed, removed = run(app, scenario)
+
+    assert refused.status_code == 403
+    assert created.status_code == 200
+    assert created.json()["user"]["must_change_password"] is True
+    assert {user["username"] for user in listed.json()["users"]} == {"admin", "technik", "neu"}
+    assert removed.status_code == 200
+
+
+def test_the_last_admin_cannot_be_deleted(tmp_path: Path) -> None:
+    app = make_app(tmp_path)
+
+    async def scenario(web):
+        await web.post("/api/auth/login", json={"username": "admin", "password": ADMIN_PASSWORD})
+        return await web.delete("/api/users/admin")
+
+    assert run(app, scenario).status_code == 422
+
+
+def test_a_reset_password_must_be_changed_and_ends_the_sessions(tmp_path: Path) -> None:
+    app = make_app(tmp_path)
+    app.state.users.create("leser", "leser-passwort-1", ROLE_RO)
+
+    async def reader():
+        async with app.router.lifespan_context(app):
+            transport = httpx.ASGITransport(app=app)
+            async with httpx.AsyncClient(transport=transport, base_url="http://test") as web:
+                login = await web.post(
+                    "/api/auth/login", json={"username": "leser", "password": "leser-passwort-1"}
+                )
+                await asyncio.sleep(0)
+                return login.json()["must_change_password"]
+
+    async def admin_reset():
+        async with app.router.lifespan_context(app):
+            transport = httpx.ASGITransport(app=app)
+            async with httpx.AsyncClient(transport=transport, base_url="http://test") as web:
+                await web.post("/api/auth/login", json={"username": "admin", "password": ADMIN_PASSWORD})
+                reset = await web.post(
+                    "/api/users/leser/password", json={"password": "zurueckgesetzt-1"}
+                )
+                return reset.json()["user"]
+
+    first_login_flag = asyncio.run(reader())
+    user = asyncio.run(admin_reset())
+
+    assert first_login_flag is True
+    assert user["must_change_password"] is True
+    # The old password no longer opens the account, the new one does.
+    assert app.state.users.verify("leser", "leser-passwort-1") is None
+    assert app.state.users.verify("leser", "zurueckgesetzt-1") is not None
+
+
+def test_the_session_cookie_ends_at_logout(tmp_path: Path) -> None:
+    app = make_app(tmp_path)
+
+    async def scenario(web):
+        await web.post("/api/auth/login", json={"username": "admin", "password": ADMIN_PASSWORD})
+        before = await web.get("/api/status")
+        await web.post("/api/auth/logout")
+        after = await web.get("/api/status")
+        return before, after
+
+    before, after = run(app, scenario)
+
+    assert before.status_code == 200
+    assert after.status_code == 401
