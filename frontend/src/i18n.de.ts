@@ -497,7 +497,11 @@ export const de: Record<string, string> = {
   "Reset the password of {name}": "Passwort von {name} zurücksetzen",
   "Delete the account {name}?": "Konto {name} löschen?",
   "The account loses access immediately.": "Das Konto verliert sofort den Zugriff.",
-  "The account has to replace this password at the first sign-in. Minimum eight characters.": "Das Konto muss dieses Passwort bei der ersten Anmeldung ersetzen. Mindestens acht Zeichen.",
+  "{count} of {minimum} characters": "{count} von {minimum} Zeichen",
+  "The password needs at least {minimum} characters (currently {count}).": "Das Passwort braucht mindestens {minimum} Zeichen (aktuell {count}).",
+  "The username needs at least three characters.": "Der Benutzername braucht mindestens drei Zeichen.",
+  "The account has to replace this password at the first sign-in.": "Das Konto muss dieses Passwort bei der ersten Anmeldung ersetzen.",
+
   "admin": "Administrator",
   "user_ti": "Technik",
   "user_ro": "Nur Lesen",

@@ -47,9 +47,27 @@ async function load(): Promise<void> {
   }
 }
 
+function validatePassword(value: string): string {
+  return value.length >= 8
+    ? ""
+    : t("The password needs at least {minimum} characters (currently {count}).", {
+        minimum: 8,
+        count: value.length,
+      });
+}
+
 async function submitCreate(): Promise<void> {
   error.value = "";
   notice.value = "";
+  if (username.value.trim().length < 3) {
+    error.value = t("The username needs at least three characters.");
+    return;
+  }
+  const problem = validatePassword(password.value);
+  if (problem) {
+    error.value = problem;
+    return;
+  }
   busy.value = true;
   try {
     await createUser(username.value.trim(), role.value, password.value);
@@ -70,6 +88,11 @@ async function submitReset(): Promise<void> {
   if (!resetTarget.value) return;
   error.value = "";
   notice.value = "";
+  const problem = validatePassword(resetValue.value);
+  if (problem) {
+    error.value = problem;
+    return;
+  }
   busy.value = true;
   try {
     await resetPassword(resetTarget.value, resetValue.value);
@@ -163,17 +186,15 @@ onMounted(load);
           density="compact"
           hide-details
         />
-        <v-btn
-          color="primary"
-          :loading="busy"
-          :disabled="username.trim().length < 3 || password.length < 8"
-          @click="submitCreate"
-        >
+        <v-btn color="primary" :loading="busy" @click="submitCreate">
           {{ t("Create account") }}
         </v-btn>
       </div>
       <p class="muted small-note">
-        {{ t("The account has to replace this password at the first sign-in. Minimum eight characters.") }}
+        {{ t("The account has to replace this password at the first sign-in.") }}
+        <span :class="{ warning: password.length > 0 && password.length < 8 }">
+          {{ t("{count} of {minimum} characters", { count: password.length, minimum: 8 }) }}
+        </span>
       </p>
     </v-card>
 
@@ -190,7 +211,7 @@ onMounted(load);
         />
         <div class="dialog-actions">
           <v-btn variant="text" @click="resetTarget = null">{{ t("Cancel") }}</v-btn>
-          <v-btn color="primary" :loading="busy" :disabled="resetValue.length < 8" @click="submitReset">
+          <v-btn color="primary" :loading="busy" @click="submitReset">
             {{ t("Save") }}
           </v-btn>
         </div>
