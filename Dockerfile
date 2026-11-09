@@ -14,6 +14,8 @@ RUN apt-get update \
     && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ffmpeg git tzdata \
     && rm -rf /var/lib/apt/lists/*
 COPY pyproject.toml ./
+# The hint in the start error points here.
+COPY config.example.yaml ./config.example.yaml
 COPY src/ ./src/
 # Operational tooling: snapshot, delete and audit the foreign DVBMS timers. It
 # runs inside the container so the DVBMS credentials never leave the environment.
@@ -32,4 +34,4 @@ RUN set -eu; \
     if [ -n "$git_config_key" ]; then git config --global --unset-all "$git_config_key"; fi; \
     rm -f /root/.gitconfig
 EXPOSE 8080
-CMD ["uvicorn", "avior_mediamanagement.app:create_app", "--factory", "--host", "0.0.0.0", "--port", "8080"]
+CMD ["python", "-m", "avior_mediamanagement.serve"]

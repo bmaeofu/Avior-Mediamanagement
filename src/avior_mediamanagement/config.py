@@ -744,8 +744,17 @@ class AppConfig(StrictModel):
 def load_config(path: str | Path, environ: Mapping[str, str] | None = None) -> AppConfig:
     """Load YAML, apply secret environment variables, then validate fail-closed."""
     env = environ or {}
+    config_path = Path(path)
     try:
-        raw = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
+        raw = yaml.safe_load(config_path.read_text(encoding="utf-8"))
+    except FileNotFoundError as exc:
+        # The container starts against a bind mount that may be empty on a fresh
+        # deployment; a traceback helps nobody there.
+        raise ConfigError(
+            f"Die Konfiguration fehlt: {config_path}. "
+            "Lege sie an, zum Beispiel: "
+            f"cp /app/config.example.yaml {config_path}"
+        ) from exc
     except (OSError, yaml.YAMLError) as exc:
         raise ConfigError(f"cannot read config: {exc}") from exc
     if not isinstance(raw, dict):
