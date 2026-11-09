@@ -2632,6 +2632,36 @@ function sortPoolEntries<T extends PoolEntry | ShortEntry>(key: string, entries:
   });
 }
 
+/// One row per recording in a short pool. A file can be short and a duplicate at
+/// the same time; two tables listed it twice, which read as two recordings.
+type ShortRow = ShortEntry & Partial<PoolEntry>;
+
+function shortRows(task: PoolTask): ShortRow[] {
+  const merged = new Map<string, ShortRow>();
+  for (const entry of task.too_short ?? []) merged.set(entry.stem, { ...entry });
+  for (const entry of task.duplicates ?? []) {
+    merged.set(entry.stem, { ...(merged.get(entry.stem) ?? {}), ...entry } as ShortRow);
+  }
+  for (const entry of task.unique ?? []) {
+    if (!merged.has(entry.stem)) merged.set(entry.stem, { ...entry } as ShortRow);
+  }
+  const view = poolViewFor(task);
+  const rows = [...merged.values()].filter((entry) => {
+    if (view === "short") return (entry.shortfall_seconds ?? 0) > 0;
+    if (view === "duplicates") return !!entry.library_path;
+    if (view === "unique") return !entry.library_path;
+    return true;
+  });
+  const order = poolSort.value[`${poolKey(task)}:short`];
+  if (!order) return rows;
+  const factor = order.descending ? -1 : 1;
+  return rows.sort((left, right) => {
+    const a = poolSortValue(left, order.field);
+    const b = poolSortValue(right, order.field);
+    return a < b ? -factor : a > b ? factor : 0;
+  });
+}
+
 function poolSorted(task: PoolTask, kind: "short" | "duplicates" | "unique"): (PoolEntry | ShortEntry)[] {
   const key = `${poolKey(task)}:${kind}`;
   if (kind === "short") return sortPoolEntries(key, task.too_short ?? []);
@@ -4437,13 +4467,12 @@ onBeforeUnmount(() => {
                   </v-btn>
                 </div>
 
-                <!-- Task: recordings that ran shorter than their slot. -->
+                <!-- One table for a short pool: every recording once, its group is a
+                     chip filter. A file can be short and a duplicate at the same time;
+                     two tables listed it twice and read like two recordings. -->
                 <template v-if="task.kind === 'short'">
-                  <div
-                    v-if="poolViewFor(task) === 'all' || poolViewFor(task) === 'short'"
-                  >
-                  <div v-if="!(task.too_short ?? []).length" class="empty-state compact">
-                    {{ t("No recording ran too short.") }}</div>
+                  <div v-if="!shortRows(task).length" class="empty-state compact">
+                    {{ t("No recording matches this view.") }}</div>
                   <div v-else class="table-scroll">
                     <table class="data-table">
                       <thead>
@@ -4454,12 +4483,12 @@ onBeforeUnmount(() => {
                           <th class="sortable" @click="togglePoolSort(`${poolKey(task)}:short`, 'planned')">{{ t("Planned") }}<v-icon v-if="poolSort[`${poolKey(task)}:short`]?.field === 'planned'" :icon="poolSort[`${poolKey(task)}:short`].descending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th>
                           <th class="sortable" @click="togglePoolSort(`${poolKey(task)}:short`, 'recorded')">{{ t("Recorded") }}<v-icon v-if="poolSort[`${poolKey(task)}:short`]?.field === 'recorded'" :icon="poolSort[`${poolKey(task)}:short`].descending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th>
                           <th class="sortable" @click="togglePoolSort(`${poolKey(task)}:short`, 'missing')">{{ t("Missing") }}<v-icon v-if="poolSort[`${poolKey(task)}:short`]?.field === 'missing'" :icon="poolSort[`${poolKey(task)}:short`].descending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th>
-                          <th class="sortable" @click="togglePoolSort(`${poolKey(task)}:short`, 'tolerance')">{{ t("Tolerance") }}<v-icon v-if="poolSort[`${poolKey(task)}:short`]?.field === 'tolerance'" :icon="poolSort[`${poolKey(task)}:short`].descending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th>
+                          <th class="sortable" @click="togglePoolSort(`${poolKey(task)}:short`, 'library')">{{ t("In the library") }}<v-icon v-if="poolSort[`${poolKey(task)}:short`]?.field === 'library'" :icon="poolSort[`${poolKey(task)}:short`].descending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th>
                           <th></th>
                         </tr>
                       </thead>
                       <tbody>
-                        <tr v-for="entry in poolSorted(task, 'short') as ShortEntry[]" :key="entry.stem">
+                        <tr v-for="entry in shortRows(task)" :key="entry.stem">
                           <td>
                             <v-checkbox-btn
                               :model-value="poolSelectionFor(task).includes(entry.stem)"
@@ -4473,8 +4502,19 @@ onBeforeUnmount(() => {
                           <td>{{ entry.year ?? "—" }}</td>
                           <td>{{ formatDuration(entry.planned_seconds) }}</td>
                           <td>{{ formatDuration(entry.recorded_seconds) }}</td>
-                          <td><strong class="text-error">{{ formatDuration(entry.shortfall_seconds) }}</strong></td>
-                          <td>{{ formatDuration(entry.tolerance_minutes * 60) }}</td>
+                          <td>
+                            <strong v-if="(entry.shortfall_seconds ?? 0) > 0" class="text-error">{{ formatDuration(entry.shortfall_seconds) }}</strong>
+                            <template v-else>—</template>
+                          </td>
+                          <td>
+                            <template v-if="entry.library_path">
+                              {{ entry.library_path }}
+                              <span class="table-subtitle">
+                                {{ formatBytes(entry.library_size ?? 0) }}<template v-if="entry.library_duration_minutes"> · {{ entry.library_duration_minutes }} min</template><template v-if="entry.library_resolution"> · {{ entry.library_resolution }}</template>
+                              </span>
+                            </template>
+                            <template v-else>—</template>
+                          </td>
                           <td>
                             <v-btn
                               v-if="playUrl(entry)"
@@ -4483,7 +4523,7 @@ onBeforeUnmount(() => {
                               color="primary"
                               prepend-icon="mdi-play"
                               class="play-chip"
-                              :title="entry.path"
+                              :title="entry.path ?? ''"
                               @click="play(entry)"
                             >
                               {{ t("Play") }}</v-btn>
@@ -4503,12 +4543,10 @@ onBeforeUnmount(() => {
                       </tbody>
                     </table>
                   </div>
-                  </div>
                 </template>
 
-                <!-- Task: recordings the library already holds. A short pool is a
-                     pool too: what the library has needs no re-encode. -->
-                <template v-if="(task.kind !== 'short' && poolViewFor(task) !== 'short') || (task.kind === 'short' && poolViewFor(task) !== 'short' && ((task.duplicates ?? []).length || (task.unique ?? []).length))">
+                <!-- Task: recordings the library already holds. -->
+                <template v-if="task.kind !== 'short'">
                   <div
                     v-if="poolViewFor(task) !== 'unique' && !(task.duplicates ?? []).length && !(task.unique ?? []).length"
                     class="empty-state compact"
