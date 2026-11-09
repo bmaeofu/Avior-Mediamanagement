@@ -308,7 +308,17 @@ const poolError = ref("");
 const poolSelection = ref<Record<string, string[]>>({});
 // Which list a task card shows. The duplicates are the task's own result, so they
 // are the default; the chips switch to the pool or to the unique recordings.
-const poolView = ref<"all" | "duplicates" | "unique">("duplicates");
+// One view per task card: the chip of one pool must not reorder the next one.
+type PoolView = "all" | "short" | "duplicates" | "unique";
+const poolViews = ref<Record<string, PoolView>>({});
+
+function poolViewFor(task: PoolTask): PoolView {
+  return poolViews.value[poolKey(task)] ?? "all";
+}
+
+function setPoolView(task: PoolTask, view: PoolView): void {
+  poolViews.value = { ...poolViews.value, [poolKey(task)]: view };
+}
 // The row a log entry points at; set when the entry is opened.
 const decisionFocus = ref<string | null>(null);
 // A list entry the operator wants to remove; the dialog asks first.
@@ -2553,17 +2563,21 @@ function poolKey(task: PoolTask): string {
 function poolRows(task: PoolTask): string[] {
   // Select-all covers the list on screen: what the chip chose is what moves.
   if (task.kind === "short") {
-    // The card lists both: broken recordings and the ones the library holds.
+    // The card lists up to three groups; "select all" covers what is on screen.
+    const view = poolViewFor(task);
+    if (view === "short") return (task.too_short ?? []).map((entry) => entry.stem);
+    if (view === "duplicates") return (task.duplicates ?? []).map((entry) => entry.stem);
+    if (view === "unique") return (task.unique ?? []).map((entry) => entry.stem);
     return [
       ...(task.too_short ?? []),
       ...(task.duplicates ?? []),
       ...(task.unique ?? []),
     ].map((entry) => entry.stem);
   }
-  if (poolView.value === "duplicates") {
+  if (poolViewFor(task) === "duplicates") {
     return (task.duplicates ?? []).map((entry) => entry.stem);
   }
-  if (poolView.value === "unique") {
+  if (poolViewFor(task) === "unique") {
     return (task.unique ?? []).map((entry) => entry.stem);
   }
   return [...(task.duplicates ?? []), ...(task.unique ?? [])].map((entry) => entry.stem);
@@ -4379,27 +4393,39 @@ onBeforeUnmount(() => {
                 <div class="pool-summary">
                   <v-chip
                     v-if="task.kind !== 'short'"
-                    :color="poolView === 'all' ? 'success' : undefined"
+                    :color="poolViewFor(task) === 'all' ? 'success' : undefined"
                     variant="tonal"
                     link
-                    @click="poolView = 'all'"
+                    @click="setPoolView(task, 'all')"
                   >{{ t("{count} recording(s) in the pool", { count: task.recordings ?? 0 }) }}</v-chip>
                   <!-- A short pool counts the same three groups: recordings in the
                        pool, those the library holds, and those it does not. The
                        card shows both tables, so only the duplicate task filters. -->
-                  <v-chip v-else variant="tonal">{{ t("{count} recording(s) in the pool", { count: task.recordings ?? 0 }) }}</v-chip>
-                  <v-chip v-if="task.kind === 'short'" variant="tonal" color="success">{{ t("Too short: {count}", { count: (task.too_short ?? []).length }) }}</v-chip>
                   <v-chip
-                    :color="task.kind !== 'short' && poolView === 'duplicates' ? 'success' : undefined"
+                    v-else
+                    :color="poolViewFor(task) === 'all' ? 'success' : undefined"
                     variant="tonal"
-                    :link="task.kind !== 'short'"
-                    @click="task.kind !== 'short' && (poolView = 'duplicates')"
+                    link
+                    @click="setPoolView(task, 'all')"
+                  >{{ t("{count} recording(s) in the pool", { count: task.recordings ?? 0 }) }}</v-chip>
+                  <v-chip
+                    v-if="task.kind === 'short'"
+                    :color="poolViewFor(task) === 'short' ? 'success' : undefined"
+                    variant="tonal"
+                    link
+                    @click="setPoolView(task, 'short')"
+                  >{{ t("Too short: {count}", { count: (task.too_short ?? []).length }) }}</v-chip>
+                  <v-chip
+                    :color="poolViewFor(task) === 'duplicates' ? 'success' : undefined"
+                    variant="tonal"
+                    link
+                    @click="setPoolView(task, 'duplicates')"
                   >{{ t("Duplicates: {count}", { count: (task.duplicates ?? []).length }) }}</v-chip>
                   <v-chip
-                    :color="task.kind !== 'short' && poolView === 'unique' ? 'success' : undefined"
+                    :color="poolViewFor(task) === 'unique' ? 'success' : undefined"
                     variant="tonal"
-                    :link="task.kind !== 'short'"
-                    @click="task.kind !== 'short' && (poolView = 'unique')"
+                    link
+                    @click="setPoolView(task, 'unique')"
                   >{{ t("Unique: {count}", { count: (task.unique ?? []).length }) }}</v-chip>
                   <v-btn
                     variant="text"
@@ -4413,6 +4439,9 @@ onBeforeUnmount(() => {
 
                 <!-- Task: recordings that ran shorter than their slot. -->
                 <template v-if="task.kind === 'short'">
+                  <div
+                    v-if="poolViewFor(task) === 'all' || poolViewFor(task) === 'short'"
+                  >
                   <div v-if="!(task.too_short ?? []).length" class="empty-state compact">
                     {{ t("No recording ran too short.") }}</div>
                   <div v-else class="table-scroll">
@@ -4474,16 +4503,17 @@ onBeforeUnmount(() => {
                       </tbody>
                     </table>
                   </div>
+                  </div>
                 </template>
 
                 <!-- Task: recordings the library already holds. A short pool is a
                      pool too: what the library has needs no re-encode. -->
-                <template v-if="task.kind !== 'short' || (task.duplicates ?? []).length || (task.unique ?? []).length">
+                <template v-if="(task.kind !== 'short' && poolViewFor(task) !== 'short') || (task.kind === 'short' && poolViewFor(task) !== 'short' && ((task.duplicates ?? []).length || (task.unique ?? []).length))">
                   <div
-                    v-if="poolView !== 'unique' && !(task.duplicates ?? []).length"
+                    v-if="poolViewFor(task) !== 'unique' && !(task.duplicates ?? []).length && !(task.unique ?? []).length"
                     class="empty-state compact"
                   >{{ t("No duplicate in the pool.") }}</div>
-                  <div v-else-if="poolView !== 'unique'" class="table-scroll">
+                  <div v-else-if="poolViewFor(task) !== 'unique'" class="table-scroll">
                     <table class="data-table">
                       <thead>
                         <tr>
@@ -4548,7 +4578,7 @@ onBeforeUnmount(() => {
                   <!-- The recordings the library does not hold yet. They may be
                        moved by hand as well, so they are selectable too. -->
                   <div
-                    v-if="poolView !== 'duplicates'"
+                    v-if="poolViewFor(task) !== 'duplicates'"
                     class="unique-block"
                   >
                     <p class="eyebrow">{{ t("Unique recordings in the pool") }} · {{ (task.unique ?? []).length }}</p>

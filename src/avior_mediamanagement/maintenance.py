@@ -704,6 +704,9 @@ class ShortScan:
     unique: tuple[ShortRecording, ...] = ()
     # The library copy behind a duplicate, per recording name.
     library_hits: dict[str, MovieFile] = field(default_factory=dict)
+    # Recordings whose copy is better than what the library holds: keeping them
+    # is the point, so they are never offered for a move.
+    better_copies: frozenset[str] = frozenset()
 
     @property
     def too_short(self) -> tuple[ShortRecording, ...]:
@@ -727,13 +730,13 @@ class ShortScan:
         Nothing is kept back here: the tolerance decides, so a file that grew
         since the last scan stays.
         """
+        # Every recording in the pool is a possible move target: the operator
+        # picks the row, and the folder list shows what is there. What is not
+        # offered for a move is a copy that is better than the library's.
         entry = next((item for item in self.recordings if item.stem == stem), None)
         if entry is None:
             return None
-        if entry.too_short:
-            return entry
-        # A duplicate is a deliberate choice: the operator picked the row.
-        return entry if any(item.stem == stem for item in self.duplicates) else None
+        return None if entry.stem in self.better_copies else entry
 
 
 def scan_short(
@@ -826,6 +829,7 @@ def scan_short(
     duplicates: list[ShortRecording] = []
     unique: list[ShortRecording] = []
     hits_by_name: dict[str, MovieFile] = {}
+    better: set[str] = set()
     if library is not None:
         # The comparison the duplicate pool uses: Avior-Go's key over the name it
         # would write, against the names the library already holds.
@@ -833,24 +837,26 @@ def scan_short(
         for recording in recordings:
             key = duplicate_key(recording.name, policy.strip_patterns)
             hits = by_avior.get(key)
-            better = bool(hits) and (
-                quality_verdict(
-                    recording,
-                    hits[0],
-                    resolution_min_improvement_percent=(
-                        quality.resolution_min_improvement_percent if quality else 20
-                    ),
-                    duration_tolerance_percent=(
-                        quality.duration_tolerance_percent if quality else 20
-                    ),
-                )
-                == "better"
+            if not hits:
+                unique.append(recording)
+                continue
+            verdict = quality_verdict(
+                recording,
+                hits[0],
+                resolution_min_improvement_percent=(
+                    quality.resolution_min_improvement_percent if quality else 20
+                ),
+                duration_tolerance_percent=(
+                    quality.duration_tolerance_percent if quality else 20
+                ),
             )
-            if hits and not better:
+            if verdict == "better":
+                # Keeping it is the point: never offered for a move.
+                better.add(recording.stem)
+                unique.append(recording)
+            else:
                 duplicates.append(recording)
                 hits_by_name[recording.name] = hits[0]
-            else:
-                unique.append(recording)
 
     return ShortScan(
         source=source,
@@ -862,4 +868,5 @@ def scan_short(
         duplicates=tuple(duplicates),
         unique=tuple(unique),
         library_hits=hits_by_name,
+        better_copies=frozenset(better),
     )
