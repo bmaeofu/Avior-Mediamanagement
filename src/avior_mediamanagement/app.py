@@ -3443,7 +3443,15 @@ def create_app(
                 }
             )
 
-        return {"tasks": tasks}
+        # How old the index is decides how much a "not in the library" is worth:
+        # the walk runs once per cycle, so a recording encoded since then cannot
+        # be in it.
+        scanned_at = service.last_library_scanned_at
+        return {
+            "tasks": tasks,
+            "library_scanned_at": scanned_at.isoformat() if scanned_at else None,
+            "library_movies": len(service.last_library.movies) if service.last_library else 0,
+        }
 
     @app.post("/api/maintenance/pools/move")
     async def post_maintenance_pool_move(payload: PoolMoveRequest):

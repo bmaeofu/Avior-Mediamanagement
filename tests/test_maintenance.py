@@ -4,7 +4,7 @@ from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
 
-from avior_mediamanagement.library import LibraryIndex, MovieFile
+from avior_mediamanagement.library import LibraryIndex, MovieFile, name_keys
 from avior_mediamanagement.maintenance import (
     DEFAULT_TOLERANCE,
     PoolPolicy,
@@ -345,6 +345,49 @@ def test_moving_a_short_recording_carries_its_files(tmp_path: Path) -> None:
 
     assert [item.stem for item in outcome.moved] == [stem]
     assert sorted(entry.name for entry in archive.iterdir()) == [f"{stem}.log", f"{stem}.ts", f"{stem}.txt"]
+
+
+def test_an_ansi_sidecar_finds_the_copy_avior_go_named(tmp_path: Path) -> None:
+    """DVBViewer wrote the sidecar in a code page; Avior-Go wrote those bytes on disk.
+
+    Avior-Go never transcodes: it reads the bytes and keeps them, so the library
+    file name carries the same bytes even though they are not valid UTF-8. The
+    sidecar still decodes cleanly for display ("Büdringhausen"), and a comparison
+    that only used the decoded name would miss the copy that exists.
+    """
+    pool = tmp_path / "pool"
+    pool.mkdir()
+    stem = "Henker & Richter (16)_2026-11-08-13-28-00-WDR HD Köln (AC3,deu)"
+    short_recording(pool, stem, "00:50:00", "00:46:00")
+    # cp1252: "ü" is 0xFC, the byte Avior-Go copies into the file name.
+    (pool / f"{stem}.txt").write_text(
+        "[General]\nVersion=1.1\n\n[Media]\nChannel=WDR HD Köln\n\n[0]\n"
+        "Duration=00:50:00\nTitle=Henker & Richter (16)\n"
+        "Info=Die Daltons von Büdringhausen\nCharset=1\n",
+        encoding="cp1252",
+    )
+
+    # The library name with the same bytes: invalid UTF-8, so Python reads them
+    # as lone surrogates, exactly like the sidecar read without a transcode.
+    written = "Henker & Richter (16) - Die Daltons von B\udcfcdringhausen.mkv"
+    (tmp_path / "library").mkdir()
+    library_movie = replace(
+        movie(tmp_path / "library" / "Rebecca.mkv", "00:50:00", PLOT),
+        path=Path("/media/tv/KrimiHD") / written,
+    )
+    # The scanner indexes each file under the key of its name, bytes and all.
+    library = LibraryIndex(
+        movies=(library_movie,),
+        by_canonical_key={},
+        scan_errors=(),
+        by_name_key={name_keys(Path(written).stem)[0]: (library_movie,)},
+    )
+
+    scan = scan_short(pool, tmp_path / "archive", policy=DEFAULT_POLICY, library=library)
+
+    assert [entry.stem for entry in scan.duplicates] == [stem]
+    # The row keeps the readable name; only the key follows the bytes.
+    assert scan.duplicates[0].name == "Henker & Richter (16) - Die Daltons von Büdringhausen"
 
 
 def test_the_logged_dupe_path_names_the_library_copy(tmp_path: Path) -> None:

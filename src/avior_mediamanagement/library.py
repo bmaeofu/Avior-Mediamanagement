@@ -20,15 +20,40 @@ LIBRARY_SUFFIXES = (".mkv", ".mp4")
 _TEXT_ENCODINGS = ("utf-8", "cp1252", "latin-1")
 
 
-def read_text_file(path: Path) -> str:
-    """Read a sidecar or log, however the writer encoded it."""
-    raw = path.read_bytes()
+def decode_sidecar(raw: bytes) -> str:
+    """Decode a sidecar or log, however the writer encoded it.
+
+    "Charset=" in a DVBViewer .txt names the code page it used, and older
+    versions used an ANSI one. The text is needed for display and for parsing,
+    so the fallbacks stay.
+    """
     for encoding in _TEXT_ENCODINGS:
         try:
             return raw.decode(encoding)
         except UnicodeDecodeError:
             continue
     return raw.decode("utf-8", errors="replace")
+
+
+def decode_as_written(raw: bytes) -> str:
+    """The same bytes as Avior-Go sees them, which is no decoding at all.
+
+    Go reads a sidecar as bytes and only ever decodes valid UTF-8; every other
+    byte becomes RuneError and drops out of the comparison key. Python's
+    surrogateescape keeps those bytes addressable in the same way, so a name
+    built from this string reduces to the key Avior-Go writes for the file name.
+    """
+    return raw.decode("utf-8", errors="surrogateescape")
+
+
+def read_text_file(path: Path) -> str:
+    """Read a sidecar or log, however the writer encoded it."""
+    return decode_sidecar(path.read_bytes())
+
+
+def read_text_as_written(path: Path) -> str:
+    """Read a sidecar the way Avior-Go reads it: bytes, no transcode."""
+    return decode_as_written(path.read_bytes())
 
 from .log_metadata import RecordingMetadata
 

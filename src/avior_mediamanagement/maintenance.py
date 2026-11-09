@@ -30,6 +30,7 @@ from .library import (
     movie_year,
     name_keys,
     read_text_file,
+    read_text_as_written,
     series_episode_title_only,
     strip_series_banner,
     strip_series_prefix,
@@ -92,6 +93,10 @@ class PoolRecording:
     # Picture size from the same log; None when it does not say.
     width: int | None = None
     height: int | None = None
+    # The Info line as Avior-Go read it: raw bytes, no transcode. A cp1252
+    # sidecar yields surrogates here, and those drop out of the comparison key
+    # exactly like Go's RuneError drops them.
+    raw_info_line: str | None = None
 
 
 @dataclass(frozen=True)
@@ -147,12 +152,17 @@ class PoolScan:
         return next((recording for recording in self.recordings if recording.stem == stem), None)
 
 
-def sidecar_fields(path: Path) -> dict[str, str]:
-    """The `key=value` lines of a DVBViewer `.txt`, first occurrence wins."""
+def sidecar_fields(path: Path, *, as_written: bool = False) -> dict[str, str]:
+    """The `key=value` lines of a DVBViewer `.txt`, first occurrence wins.
+
+    `as_written` keeps the bytes Avior-Go reads instead of the decoded text; the
+    name built from those bytes is the one its file names answer to.
+    """
     if not path.is_file():
         return {}
+    text = read_text_as_written(path) if as_written else read_text_file(path)
     fields: dict[str, str] = {}
-    for line in read_text_file(path).splitlines():
+    for line in text.splitlines():
         if "=" not in line:
             continue
         key, value = line.split("=", 1)
@@ -232,10 +242,14 @@ def read_pool_recording(
     if not files:
         return None
     fields = sidecar_fields(source / f"{stem}.txt")
+    raw_fields = sidecar_fields(source / f"{stem}.txt", as_written=True)
     # The same two lines the planner parses for an airing, so the year means the
     # same thing on both sides.
     info_line, year = txt_info_line_and_year(
         fields.get("Info", ""), fields.get("Description", "")
+    )
+    raw_info_line, _raw_year = txt_info_line_and_year(
+        raw_fields.get("Info", ""), raw_fields.get("Description", "")
     )
     width, height = pool_video_size(source / f"{stem}.log", resolution_pattern)
     return PoolRecording(
@@ -251,6 +265,7 @@ def read_pool_recording(
         audio=pool_audio_layout(source / f"{stem}.log", audio_window_seconds),
         width=width,
         height=height,
+        raw_info_line=raw_info_line,
     )
 
 
@@ -265,28 +280,50 @@ def pool_identity(recording: PoolRecording, policy: PoolPolicy) -> PoolIdentity:
     The release year counts only when the sidecar names one - and never for an
     episode, whose Info line year is the production year.
     """
-    name = build_avior_output_name(
-        recording.title,
-        recording.info_line or "",
-        name_excludes=policy.name_excludes,
-        subtitle_excludes=policy.subtitle_excludes,
-    ) or recording.title
+    def build(title: str, subtitle: str) -> str:
+        return build_avior_output_name(
+            title,
+            subtitle,
+            name_excludes=policy.name_excludes,
+            subtitle_excludes=policy.subtitle_excludes,
+        ) or title
+
+    name = build(recording.title, recording.info_line or "")
+    # A sidecar written in an ANSI code page decodes for display but reaches
+    # Avior-Go as bytes, and its file names carry those bytes. The second name is
+    # byte-faithful, so its key is the one the library entry answers to.
+    written = (
+        build(recording.title, recording.raw_info_line or "")
+        if recording.raw_info_line is not None
+        and recording.raw_info_line != (recording.info_line or "")
+        else name
+    )
 
     keys = list(name_keys(name))
-    episode_only = series_episode_title_only(name)
-    if episode_only:
-        keys.extend(name_keys(episode_only))
-    stripped = strip_series_prefix(name, policy.series_prefixes)
-    if stripped:
-        keys.extend(name_keys(stripped))
-    for candidate in strip_series_banner(name, policy.series_banners):
-        if candidate:
-            keys.extend(name_keys(candidate))
+    for variant in dict.fromkeys((name, written)):
+        episode_only = series_episode_title_only(variant)
+        if episode_only:
+            keys.extend(name_keys(episode_only))
+        stripped = strip_series_prefix(variant, policy.series_prefixes)
+        if stripped:
+            keys.extend(name_keys(stripped))
+        for candidate in strip_series_banner(variant, policy.series_banners):
+            if candidate:
+                keys.extend(name_keys(candidate))
+    keys.extend(name_keys(written))
 
     strip_keys: tuple[str, ...] = ()
     if policy.strip_patterns:
-        strip_key = duplicate_key(name, policy.strip_patterns)
-        strip_keys = (strip_key,) if strip_key else ()
+        strip_keys = tuple(
+            dict.fromkeys(
+                key
+                for key in (
+                    duplicate_key(variant, policy.strip_patterns)
+                    for variant in (name, written)
+                )
+                if key
+            )
+        )
 
     year = recording.year
     if year is not None and episode_marker(name, policy.episode_patterns):
@@ -840,8 +877,12 @@ def scan_short(
 
         files = siblings_of(source, stem)
         fields = sidecar_fields(source / f"{stem}.txt")
+        raw_fields = sidecar_fields(source / f"{stem}.txt", as_written=True)
         info_line, year = txt_info_line_and_year(
             fields.get("Info", ""), fields.get("Description", "")
+        )
+        raw_info_line, _raw_year = txt_info_line_and_year(
+            raw_fields.get("Info", ""), raw_fields.get("Description", "")
         )
         identity = pool_identity(
             PoolRecording(
@@ -854,6 +895,7 @@ def scan_short(
                 duration=fields.get("Duration"),
                 info_line=info_line,
                 year=year,
+                raw_info_line=raw_info_line,
             ),
             policy,
         )
