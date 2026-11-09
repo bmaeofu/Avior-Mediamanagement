@@ -96,7 +96,7 @@ sees internally.
 1. Authentik authenticates the person and redirects back with the group list.
 2. `rc-timercontrol-admins` → the account gets the **Administrator** role.
 3. `rc-timercontrol-users` → the account is created with **Nur Lesen**. An
-   administrator may raise it to **Technik** under **Accounts**; the provider
+   administrator may raise it to **Timer-Verwaltung** under **Accounts**; the provider
    says "user" and leaves that decision to the service, so the next sign-in keeps
    it.
 4. An account in no group is refused with a message naming both groups.

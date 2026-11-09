@@ -485,7 +485,7 @@ export const de: Record<string, string> = {
   "This is the initial password. Choose your own before the account is usable.": "Das ist das Startpasswort. Wähle ein eigenes, bevor das Konto nutzbar ist.",
   "Accounts": "Benutzerkonten",
   "Access and roles": "Zugriff und Rollen",
-  "Technician": "Technik",
+  "Timer management": "Timer-Verwaltung",
   "Read-only user": "Nur Lesen",
   "{name} is now {role}.": "{name} hat jetzt die Rolle {role}.",
   "Role": "Rolle",

@@ -6,7 +6,7 @@ export type Role = "admin" | "user_ti" | "user_ro";
 /// environment, the database and the OIDC groups; only the label is readable.
 export const ROLE_LABELS: Record<Role, string> = {
   admin: "Administrator",
-  user_ti: "Technician",
+  user_ti: "Timer management",
   user_ro: "Read-only user",
 };
 
