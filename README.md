@@ -668,18 +668,16 @@ read — the task reports those under "could not be measured" instead of guessin
 Live first run on `/recording_pool/NewFileTooShort`: 52 recordings, 13 flagged,
 39 kept.
 
-The folder name comes from the rule that filled it, not from this card.
-`DuplicateLengthCheckModule` refuses a new recording when it came in short: with a
-planned runtime the tolerance bands above decide, without one the module compares
-the new recording with the existing copy of the film and a percentage threshold
-(`Threshold` in Avior-Go's settings, 3 by default) - that second comparison is
-where "new file too short" and the folder name come from. On `master` only the
-percentage comparison exists.
+The folder name is that module's log line, not this card's verdict.
+`DuplicateLengthCheckModule` refuses a new recording with "new file too short for
+replacement" when it ran shorter than its planned runtime by more than the
+tolerance for that length - the bands above, one comparison, against the slot
+only. Nothing is compared with another copy of the film.
 
-The copy a file was once shorter than may be gone by the time the card runs -
-replaced, renamed or recycled - so the same folder legitimately holds rows without
-a library match. The card reports them separately ("Film in the library" / "Not in
-the library") and never assumes a short recording has a counterpart.
+Whether the library already holds the film is a separate question, and the card
+asks it separately ("Film in the library" / "Not in the library"). A recording
+that entered the folder under the older percentage rule can pass the length check
+today; it stays unique when no copy exists.
 
 ## What the library indexes
 
