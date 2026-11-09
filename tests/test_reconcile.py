@@ -878,3 +878,50 @@ def test_finished_timers_are_deleted_before_the_next_plan(tmp_path) -> None:
     assert len(client.timers) == 1
     assert client.timers[0].start == later.start
     assert len(registry.load_managed_timers()) == 1
+
+def test_a_second_api_timer_for_one_broadcast_is_removed(tmp_path) -> None:
+    """A double add leaves a timer the registry never stored - it goes."""
+    registry = TimerRegistry(tmp_path / "timer-state.sqlite")
+    event_value = replace(
+        event(),
+        start=datetime(2027, 10, 21, 20, 15),
+        stop=datetime(2027, 10, 21, 21, 45),
+    )
+    client = StatefulDvbms()
+    desired = DesiredTimerSet(
+        (add_intent(event_value),),
+        (Decision(event_value, "allesgelogen:2024", "include", "rule", 1.0),),
+    )
+    asyncio.run(reconcile_timers(client, registry, desired, options()))
+    assert len(client.timers) == 1
+
+    # DVBMS answered late and holds the same broadcast twice.
+    stray = timer(event_value, "999", source="API")
+    client.timers.append(stray)
+
+    result = asyncio.run(reconcile_timers(client, registry, desired, options()))
+
+    assert [current.timer_id for current in client.timers] != ["999"]
+    assert len(client.timers) == 1
+    assert result.deleted == 1
+
+
+def test_a_manual_timer_for_the_same_broadcast_is_left_alone(tmp_path) -> None:
+    registry = TimerRegistry(tmp_path / "timer-state.sqlite")
+    event_value = replace(
+        event(),
+        start=datetime(2027, 10, 21, 20, 15),
+        stop=datetime(2027, 10, 21, 21, 45),
+    )
+    client = StatefulDvbms()
+    desired = DesiredTimerSet(
+        (add_intent(event_value),),
+        (Decision(event_value, "allesgelogen:2024", "include", "rule", 1.0),),
+    )
+    asyncio.run(reconcile_timers(client, registry, desired, options()))
+    manual = timer(event_value, "manual-1", source=None)
+    client.timers.append(manual)
+
+    asyncio.run(reconcile_timers(client, registry, desired, options()))
+
+    assert "manual-1" in [current.timer_id for current in client.timers]

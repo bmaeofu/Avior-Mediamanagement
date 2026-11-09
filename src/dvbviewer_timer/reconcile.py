@@ -308,6 +308,20 @@ async def reconcile_timers(
         if deleted:
             cache.invalidate()
 
+    # A double add leaves two timers for one broadcast. The registry learned
+    # about one of them, so the obsolete pass cannot see the copy - it is deleted
+    # here, and only while the managed twin stays.
+    # The list read at the start of the pass is enough to see a copy that was
+    # there before it: the deletion below is verified against a fresh list.
+    duplicates = _duplicate_api_timers(live_timers, registry)
+    if duplicates and dry_run:
+        report.deleted += len(duplicates)
+    elif duplicates:
+        removed = await _delete_unowned_timers(client, duplicates)
+        report.deleted += removed
+        if removed:
+            cache.invalidate()
+
     mark("cleanup", clock)
     return report
 
@@ -945,3 +959,54 @@ def _timer_signature(timer: TimerRecord) -> str:
     return "|".join(
         (timer.channel_id, normalize_title(timer.title), timer.start.isoformat(), timer.stop.isoformat())
     )
+
+
+def _timer_identity(timer: TimerRecord) -> tuple[str, ...]:
+    """What makes two DVBMS timers the same broadcast."""
+    if timer.event_id or timer.pdc:
+        return (timer.channel_id, timer.event_id or "", timer.pdc or "")
+    return (timer.channel_id, normalize_title(timer.title), timer.start.isoformat())
+
+
+def _duplicate_api_timers(
+    live: Sequence[TimerRecord], registry: TimerRegistry
+) -> list[TimerRecord]:
+    """Timers that record a broadcast the registry already holds a timer for.
+
+    A timer the service added but never recorded - because DVBMS answered late
+    while it had executed the add - stays in the list beside the one the next
+    attempt stored. Only API-created timers are candidates: a manually made timer
+    is the operator's, and it is left alone.
+    """
+    owners = registry.load_managed_timers()
+    if not owners:
+        return []
+    managed_ids: set[str] = set()
+    managed_identities: set[tuple[str, ...]] = set()
+    for owner in owners:
+        current = _timer_for_owner(owner, live)
+        if current is None:
+            continue
+        managed_ids.add(current.timer_id)
+        managed_identities.add(_timer_identity(current))
+    return [
+        timer
+        for timer in live
+        if timer.timer_id not in managed_ids
+        and (timer.source or "").casefold() == "api"
+        and _timer_identity(timer) in managed_identities
+    ]
+
+
+async def _delete_unowned_timers(client, timers: Sequence[TimerRecord]) -> int:
+    """Delete timers the registry never stored, verified against a fresh list."""
+    if not timers:
+        return 0
+    for timer in timers:
+        try:
+            await client.delete_timer(timer.timer_id)
+        except Exception:  # noqa: BLE001 - the refreshed list decides
+            continue
+    refreshed = await client.get_timers()
+    present = {timer.timer_id for timer in refreshed}
+    return sum(1 for timer in timers if timer.timer_id not in present)
