@@ -582,6 +582,27 @@ ELAPSED = re.compile(r"^\s*\d{2}:\d{2}:\d{2} / (\d{2}:\d{2}:\d{2}) ", re.MULTILI
 # "[0] Duration=00:45:00" - the slot DVBMS planned.
 PLANNED = re.compile(r"^Duration=(\d{2}:\d{2}:\d{2})\r?$", re.MULTILINE)
 
+# "DupPath: /media/tv/KrimiHD/.../*.mkv" - the copy Avior-Go compared against.
+DUPE_PATH = re.compile(r"^DupPath:\s*(.+?)\r?$", re.MULTILINE)
+
+
+def info_log_dupe_path(info_log: Path) -> Path | None:
+    """The library copy Avior-Go named for this recording, if it named one.
+
+    The path is what the module actually compared against. Series recordings
+    prove the point: the pool name ("Heiter bis tödlich - Henker & Richter (16)")
+    and the library name ("Henker & Richter (16) - Die Daltons von
+    Büdringhausen") share no key, so the name search misses a copy the log lists
+    by path.
+    """
+    if not info_log.is_file():
+        return None
+    match = DUPE_PATH.search(read_text_file(info_log))
+    if match is None:
+        return None
+    value = match.group(1).strip().replace("\\", "/")
+    return Path(value) if value else None
+
 
 def hms_seconds(value: str) -> int | None:
     parts = value.split(":")
@@ -847,8 +868,18 @@ def scan_short(
         # name or in the release year.
         by_avior = avior_index(library.movies, policy.strip_patterns) if policy.strip_patterns else {}
         tiers = quality_tier_index(library.movies, policy.quality_tier_pattern)
+        by_path = {movie.path.as_posix(): movie for movie in library.movies}
         for recording in recordings:
-            hits = library_candidates(library, identities[recording.stem], by_avior, tiers)
+            # The log names the copy Avior-Go compared against. It wins over the
+            # name search: a series airing carries a different title in the pool
+            # than in the library, and the log still says which file it was.
+            named = info_log_dupe_path(source / f"{recording.stem}.ts.INFO.log")
+            resolved = by_path.get(named.as_posix()) if named is not None else None
+            hits = (
+                [resolved]
+                if resolved is not None
+                else library_candidates(library, identities[recording.stem], by_avior, tiers)
+            )
             # One copy the recording does not beat is enough: the film is here.
             matches = [
                 movie

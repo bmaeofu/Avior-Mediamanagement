@@ -347,6 +347,61 @@ def test_moving_a_short_recording_carries_its_files(tmp_path: Path) -> None:
     assert sorted(entry.name for entry in archive.iterdir()) == [f"{stem}.log", f"{stem}.ts", f"{stem}.txt"]
 
 
+def test_the_logged_dupe_path_names_the_library_copy(tmp_path: Path) -> None:
+    """A series airing carries another title in the pool than in the library.
+
+    The .INFO.log records the file Avior-Go compared against, so the copy is
+    known by path even though no name key matches. Without the log the row reads
+    as unique and the operator looks for a film the library already holds.
+    """
+    pool = tmp_path / "pool"
+    pool.mkdir()
+    stem = (
+        "Heiter bis t\u00f6dlich - Henker & Richter (16)_2026-11-08-13-28-00-"
+        "WDR HD K\u00f6ln (AC3,deu)"
+    )
+    short_recording(pool, stem, "00:50:00", "00:46:00")
+    (pool / f"{stem}.txt").write_text(
+        "[General]\nVersion=1.1\n\n[Media]\nChannel=WDR HD K\u00f6ln\n\n[0]\n"
+        "Duration=00:50:00\nTitle=Heiter bis t\u00f6dlich - Henker & Richter (16)\n",
+        encoding="utf-8",
+    )
+    library_path = "/media/tv/KrimiHD/Henker & Richter/Henker & Richter (16) - Die Daltons von B\u00fcdringhausen.mkv"
+    (pool / f"{stem}.ts.INFO.log").write_text(
+        "avior-go info\n"
+        "avior-go - Sunday 2026-11-08 22:55:08 +0100 CET\n\n"
+        f"OriginalPath: /recording_pool/recording/{stem}.ts\n"
+        "Recorded/Length: 46m/50m\n"
+        "Audio: STEREO\n"
+        "EncodeParams: []\n\n"
+        "Module Results:\n"
+        "LengthModule: noch nicht - ok: r:46m / l:50m (d:8% / t:20%)\n\n"
+        "Dupe Module Results:\n"
+        f"DupPath: {library_path}\n"
+        "DuplicateLengthCheckModule: no encode - new recording incomplete: "
+        "46m recorded vs 50m planned (shortfall 4m > tolerance 3m)\n",
+        encoding="utf-8",
+    )
+
+    (tmp_path / "library").mkdir()
+    library_movie = replace(
+        movie(tmp_path / "library" / "Henker & Richter (16).mkv", "00:50:00", PLOT),
+        path=Path(library_path),
+    )
+    # No name key matches this recording; only the logged path does.
+    library = LibraryIndex(
+        movies=(library_movie,),
+        by_canonical_key={},
+        scan_errors=(),
+        by_name_key={},
+    )
+
+    scan = scan_short(pool, tmp_path / "archive", policy=DEFAULT_POLICY, library=library)
+
+    assert [entry.stem for entry in scan.duplicates] == [stem]
+    assert scan.library_match_for(scan.duplicates[0].name) == library_movie
+
+
 def test_a_year_suffixed_library_copy_counts_for_a_short_recording(tmp_path: Path) -> None:
     """The planner resolves a year collision through the library index.
 
