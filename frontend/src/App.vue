@@ -4384,20 +4384,22 @@ onBeforeUnmount(() => {
                     link
                     @click="poolView = 'all'"
                   >{{ t("{count} recording(s) in the pool", { count: task.recordings ?? 0 }) }}</v-chip>
+                  <!-- A short pool counts the same three groups: recordings in the
+                       pool, those the library holds, and those it does not. The
+                       card shows both tables, so only the duplicate task filters. -->
+                  <v-chip v-else variant="tonal">{{ t("{count} recording(s) in the pool", { count: task.recordings ?? 0 }) }}</v-chip>
                   <v-chip v-if="task.kind === 'short'" variant="tonal" color="success">{{ t("Too short: {count}", { count: (task.too_short ?? []).length }) }}</v-chip>
                   <v-chip
-                    v-else
-                    :color="poolView === 'duplicates' ? 'success' : undefined"
+                    :color="task.kind !== 'short' && poolView === 'duplicates' ? 'success' : undefined"
                     variant="tonal"
-                    link
-                    @click="poolView = 'duplicates'"
+                    :link="task.kind !== 'short'"
+                    @click="task.kind !== 'short' && (poolView = 'duplicates')"
                   >{{ t("Duplicates: {count}", { count: (task.duplicates ?? []).length }) }}</v-chip>
                   <v-chip
-                    v-if="task.kind !== 'short'"
-                    :color="poolView === 'unique' ? 'success' : undefined"
+                    :color="task.kind !== 'short' && poolView === 'unique' ? 'success' : undefined"
                     variant="tonal"
-                    link
-                    @click="poolView = 'unique'"
+                    :link="task.kind !== 'short'"
+                    @click="task.kind !== 'short' && (poolView = 'unique')"
                   >{{ t("Unique: {count}", { count: (task.unique ?? []).length }) }}</v-chip>
                   <v-btn
                     variant="text"
@@ -4511,7 +4513,9 @@ onBeforeUnmount(() => {
                           <td>{{ formatBytes(entry.size) }}</td>
                           <td>
                             {{ entry.library_path }}
-                            <span class="table-subtitle">{{ formatBytes(entry.library_size ?? 0) }}</span>
+                            <span class="table-subtitle">
+                              {{ formatBytes(entry.library_size ?? 0) }}<template v-if="entry.library_duration_minutes"> · {{ entry.library_duration_minutes }} min</template><template v-if="entry.library_resolution"> · {{ entry.library_resolution }}</template>
+                            </span>
                           </td>
                           <td>
                             <v-btn

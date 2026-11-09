@@ -105,6 +105,10 @@ class PoolMatch:
     year: int | None
     # Better, equal or worse than the library copy it matched by name.
     verdict: str = "equal"
+    # What the library copy actually is, so a name match can be judged.
+    library_duration_seconds: float | None = None
+    library_width: int | None = None
+    library_height: int | None = None
 
 
 @dataclass(frozen=True)
@@ -389,6 +393,9 @@ def scan_pool(
                     library_size=_safe_size(movie.path),
                     name=identity.name,
                     year=identity.year,
+                    library_duration_seconds=movie.duration_seconds,
+                    library_width=movie.width,
+                    library_height=movie.height,
                     verdict=quality_verdict(
                         recording,
                         movie,

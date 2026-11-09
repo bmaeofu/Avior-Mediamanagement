@@ -351,6 +351,9 @@ export interface PoolEntry {
   audio?: string | null;
   library_path?: string;
   library_size?: number;
+  /// What the library copy actually is, so a name match can be judged.
+  library_duration_minutes?: number | null;
+  library_resolution?: string | null;
   // The recording as it lies in the pool, used for the play link.
   path?: string | null;
   play?: SeriesPlayLink[];

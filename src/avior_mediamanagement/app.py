@@ -327,6 +327,13 @@ ACCESS: dict[str, dict[str, frozenset[str]]] = {
 }
 
 
+def _file_size(path: Path) -> int | None:
+    try:
+        return path.stat().st_size
+    except OSError:
+        return None
+
+
 def _config_revision(path: Path) -> str:
     try:
         stat = path.stat()
@@ -2241,6 +2248,18 @@ class TimerApplication:
                 "path": video.as_posix() if video is not None else None,
                 "library_path": str(match.library_path),
                 "library_size": match.library_size,
+                # A name match is only as good as what it points at: the operator
+                # must see whether the library copy is the same film at all.
+                "library_duration_minutes": (
+                    round(match.library_duration_seconds / 60)
+                    if match.library_duration_seconds
+                    else None
+                ),
+                "library_resolution": (
+                    f"{match.library_width}x{match.library_height}"
+                    if match.library_width and match.library_height
+                    else None
+                ),
             }
 
         return self.with_play_links(
@@ -2309,16 +2328,20 @@ class TimerApplication:
                 "tolerance_minutes": entry.tolerance_minutes,
             }
 
-        def library_size(entry: object) -> int | None:
-            # The library entry is a MovieFile; its size is what the file says,
-            # not a field of the index.
+        def library_facts(entry: object) -> dict[str, object]:
             match = scan.library_match_for(entry.name)
             if match is None:
-                return None
-            try:
-                return match.path.stat().st_size
-            except OSError:
-                return None
+                return {}
+            return {
+                "library_path": str(match.path),
+                "library_size": _file_size(match.path),
+                "library_duration_minutes": (
+                    round(match.duration_seconds / 60) if match.duration_seconds else None
+                ),
+                "library_resolution": (
+                    f"{match.width}x{match.height}" if match.width and match.height else None
+                ),
+            }
 
         return self.with_play_links(
             {
@@ -2326,7 +2349,7 @@ class TimerApplication:
                 # A short pool is still a pool: what the library already holds is
                 # offered for the recycle bin, exactly like in the duplicate task.
                 "duplicates": [
-                    {**row(entry), "library_size": library_size(entry)}
+                    {**row(entry), **library_facts(entry)}
                     for entry in scan.duplicates
                 ],
                 "unique": [row(entry) for entry in scan.unique],
