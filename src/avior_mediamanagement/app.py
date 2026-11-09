@@ -3364,6 +3364,12 @@ def create_app(
                         continue
                     row["pending"] = True
                     candidate = pending_by_path.get(str(row.get("path") or ""))
+                    if candidate is not None and not row.get("recorded_at"):
+                        recorded_at = sidecar_recorded_at(candidate.path) or log_recorded_at(
+                            candidate.path
+                        )
+                        if recorded_at:
+                            row["recorded_at"] = recorded_at
                     matches: dict[str, MovieFile] = {}
                     if candidate is not None and library is not None:
                         # The pending row uses the same Avior output-name keys as

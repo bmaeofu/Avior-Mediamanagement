@@ -703,6 +703,10 @@ freshness tracks the `.ts`, `.txt` and `.log` mtimes. App-local log parsing is
 reserved for facts the shared extractor does not provide, such as recording
 audio/video quality. **RECINFO** displays the raw `.txt` and `.log` files.
 
+Pending-row recording dates follow the Media Library: `.txt` `Date=`, then
+`Created=`, then the `.log` header date. If neither sidecar supplies a date,
+the field stays unset.
+
 ## The search field
 
 Every text field searches the way Everything does, because that is the syntax the

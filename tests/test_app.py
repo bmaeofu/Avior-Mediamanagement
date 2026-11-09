@@ -820,10 +820,10 @@ def test_pending_library_match_respects_release_year_suffix(tmp_path: Path) -> N
 def test_pending_recording_siblings_are_read_by_sidecar_api(tmp_path: Path) -> None:
     pool = tmp_path / "recording_pool" / "recording"
     pool.mkdir(parents=True)
-    stem = "#unsereKinder_2026-11-09-20-13-06-Das Erste HD (AC3,deu)"
+    stem = "#unsereKinder_2026-11-10-20-13-06-Das Erste HD (AC3,deu)"
     recording = pool / f"{stem}.ts"
     recording.write_bytes(b"recording")
-    txt = "[0]\nDuration=00:45:00\nTitle=#unsereKinder\nInfo=Film von Nick Glöckner\nDescription=Test plot.\n"
+    txt = "Date=09.11.2026\nDuration=00:45:00\nTitle=#unsereKinder\nInfo=Film von Nick Glöckner\nDescription=Test plot.\n"
     log = "Das Erste HD (AC3,deu) 09/11/2026\nrecording log contents\n"
     recording.with_suffix(".txt").write_text(txt, encoding="utf-8")
     recording.with_suffix(".log").write_text(log, encoding="utf-8")
@@ -844,14 +844,19 @@ def test_pending_recording_siblings_are_read_by_sidecar_api(tmp_path: Path) -> N
                 kinds = await web.get("/api/library/sidecars", params=params)
                 info = await web.get("/api/library/sidecar", params={**params, "kind": "txt"})
                 log_text = await web.get("/api/library/sidecar", params={**params, "kind": "log"})
-                return kinds, info, log_text
+                pending = await web.get(
+                    "/api/library", params={"q": "unsereKinder", "pending": "true"}
+                )
+                return kinds, info, log_text, pending
 
-    kinds, info, log_text = asyncio.run(run())
+    kinds, info, log_text, pending = asyncio.run(run())
 
     assert kinds.status_code == 200
     assert {"txt", "log", "description"}.issubset(kinds.json()["kinds"])
     assert info.text.replace("\r\n", "\n") == txt
     assert log_text.text.replace("\r\n", "\n") == log
+    assert pending.status_code == 200
+    assert pending.json()["pending"][0]["recorded_at"] == "2026-11-09"
 
 
 def test_the_decision_list_is_built_once_per_revision(tmp_path: Path) -> None:
