@@ -807,11 +807,16 @@ class TimerApplication:
         self.avior_go_status = "not-configured" if not new_config.avior_go.mongo_url else "checking"
         if self.llm is not None and hasattr(self.llm, "close"):
             await self.llm.close()
+        mongo_changed = new_config.avior_go.mongo_url != self.config.avior_go.mongo_url
         self.config = new_config
         genres_module.configure(
             new_config.media.genre_rules, new_config.media.genre_keywords
         )
         self.llm = self._make_llm(new_config)
+        if mongo_changed:
+            # A new address deserves an answer before the next cycle.
+            self.avior_go_status = "checking"
+            asyncio.create_task(self.check_avior_connection())
         return new_config
 
     async def reconcile_once(
@@ -1519,6 +1524,27 @@ class TimerApplication:
             "server_url": self.config.server.base_url,
             "timezone": self.config.timer.timezone,
         }
+
+    async def check_avior_connection(self) -> str:
+        """One look at the Avior database, without running a cycle.
+
+        The status chip is set during a cycle, and the plan may be a day away - so
+        a restart showed "checking" until then, whatever the database did. This
+        asks once, in the background, right after the start.
+        """
+        if not self.config.avior_go.mongo_url:
+            self.avior_go_status = "not-configured"
+            return self.avior_go_status
+        if self.avior_db is None:
+            self.avior_go_status = "error"
+            return self.avior_go_status
+        try:
+            await asyncio.to_thread(self.avior_db.get_duplicate_policy)
+        except AviorMongoError:
+            self.avior_go_status = "error"
+        else:
+            self.avior_go_status = "connected"
+        return self.avior_go_status
 
     def public_config(self) -> dict[str, object]:
         """The configuration as every role may read it: no credentials.
@@ -2703,6 +2729,7 @@ def create_app(
             key="service-boot",
             detail=f"{len(service.config.media.search_paths)} Wurzeln · {len(service.config.channels)} Sender",
         )
+        asyncio.create_task(service.check_avior_connection())
         scheduler = asyncio.create_task(service.run_scheduler()) if start_scheduler else None
         cleanup = asyncio.create_task(service.run_finished_timer_cleanup()) if start_scheduler else None
         try:

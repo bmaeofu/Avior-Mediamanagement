@@ -3266,3 +3266,55 @@ def test_a_managed_timer_carries_the_plot_of_its_airing(tmp_path) -> None:
     descriptions = asyncio.run(run())
 
     assert descriptions and descriptions[0] == "Wilsberg ermittelt in einem Fall von 196 Grad."
+
+def test_the_avior_status_is_answered_after_a_restart(tmp_path: Path) -> None:
+    """The header must not say "checking" until the next cycle, a day later."""
+    config_path = tmp_path / "config.yaml"
+    write_config(config_path)
+    app = create_app(
+        config_path,
+        tmp_path / "state",
+        client=FakeDvbms(),
+        avior_db=FakeAviorDb(),
+        library_scanner=empty_library,
+        start_scheduler=False,
+    )
+    service = app.state.timer_service
+    assert service.status()["avior_go_status"] == "checking"
+
+    assert asyncio.run(service.check_avior_connection()) == "connected"
+    assert service.status()["avior_go_status"] == "connected"
+
+
+def test_an_unreachable_avior_database_is_reported_as_error(tmp_path: Path) -> None:
+    from avior_mediamanagement.avior import AviorMongoError
+
+    class BrokenAvior:
+        def get_duplicate_policy(self):
+            raise AviorMongoError("keine Verbindung")
+
+        def get_filename_exclusions(self):
+            raise AviorMongoError("keine Verbindung")
+
+        def get_log_includes(self):
+            raise AviorMongoError("keine Verbindung")
+
+        def get_series_exclusions(self):
+            return []
+
+        def close(self) -> None:
+            return None
+
+    config_path = tmp_path / "config.yaml"
+    write_config(config_path)
+    app = create_app(
+        config_path,
+        tmp_path / "state",
+        client=FakeDvbms(),
+        avior_db=BrokenAvior(),
+        library_scanner=empty_library,
+        start_scheduler=False,
+    )
+    service = app.state.timer_service
+
+    assert asyncio.run(service.check_avior_connection()) == "error"
