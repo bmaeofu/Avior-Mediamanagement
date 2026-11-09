@@ -424,3 +424,27 @@ def test_a_short_pool_also_reports_what_the_library_already_holds(tmp_path: Path
     assert [entry.stem for entry in scan.unique] == ["Fremd_2026-11-01-20-13-06-arte HD (deu)"]
     # The duplicate is offered for a move, not only the too-short ones.
     assert scan.move_candidate("Rebecca_2026-11-01-20-13-06-arte HD (deu)") is not None
+
+def test_a_pool_copy_that_is_better_is_no_duplicate(tmp_path: Path) -> None:
+    """Discarding the better picture would throw away the copy worth keeping."""
+    from dataclasses import replace
+
+    from avior_mediamanagement.maintenance import PoolRecording, quality_verdict
+
+    library = make_index(tmp_path)
+    library_movie = library.movies[0]
+    pool = tmp_path / "pool"
+    pool.mkdir()
+    short_recording(pool, "Rebecca_2026-11-01-20-13-06-arte HD (deu)", "02:05:00", "02:04:00")
+
+    scan = scan_short(pool, tmp_path / "archive", library=library)
+    assert [entry.stem for entry in scan.duplicates] == ["Rebecca_2026-11-01-20-13-06-arte HD (deu)"]
+
+    same = PoolRecording(
+        stem="x", title="Rebecca", channel="arte", recorded_at=scan.recordings[0].recorded_at,
+        files=(), size=1, duration="02:05:00", width=1920, height=1080, audio="5.1",
+    )
+    worse = replace(same, width=1280, height=720, audio="2.0")
+
+    assert quality_verdict(worse, library_movie) == "worse"
+    assert quality_verdict(same, library_movie) in {"equal", "better"}

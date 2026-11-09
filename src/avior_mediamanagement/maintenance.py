@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Iterable, Sequence
 
 from .avior_filename import build_avior_output_name
+from .config import QualityConfig
 from .log_metadata import multichannel_state
 from .library import (
     LibraryIndex,
@@ -59,6 +60,8 @@ class PoolPolicy:
     series_banners: tuple[str, ...] = ()
     # Same window the planner reads the audio layout from.
     audio_window_seconds: int = 25
+    # The pattern that finds "1280x720" in a recording log.
+    resolution_pattern: str = r"\b(\d{3,4}x\d{3,4})\b"
 
 
 @dataclass(frozen=True)
@@ -86,6 +89,9 @@ class PoolRecording:
     year: int | None = None
     # "5.1" or "2.0" from the recording log; None when the log does not say.
     audio: str | None = None
+    # Picture size from the same log; None when it does not say.
+    width: int | None = None
+    height: int | None = None
 
 
 @dataclass(frozen=True)
@@ -97,6 +103,8 @@ class PoolMatch:
     library_size: int
     name: str
     year: int | None
+    # Better, equal or worse than the library copy it matched by name.
+    verdict: str = "equal"
 
 
 @dataclass(frozen=True)
@@ -110,11 +118,17 @@ class PoolScan:
 
     @property
     def duplicates(self) -> tuple[PoolMatch, ...]:
-        return self.matches
+        """Name matches whose copy is not better than what the library holds.
+
+        A pool recording with the better picture is no duplicate: discarding it
+        would throw away the copy the operator wants. It is offered under
+        "unique" instead, where a move stays a manual decision.
+        """
+        return tuple(match for match in self.matches if match.verdict != "better")
 
     @property
     def unique(self) -> tuple[PoolRecording, ...]:
-        matched = {match.recording.stem for match in self.matches}
+        matched = {match.recording.stem for match in self.matches if match.verdict != "better"}
         return tuple(rec for rec in self.recordings if rec.stem not in matched)
 
     def match_for(self, stem: str) -> PoolMatch | None:
@@ -182,8 +196,29 @@ def pool_audio_layout(log_path: Path, window_seconds: int = 25) -> str | None:
     return "5.1" if state else "2.0"
 
 
+def pool_video_size(log_path: Path, pattern: str) -> tuple[int | None, int | None]:
+    """The first "1280x720" in the recording log, None when there is none."""
+    if not log_path.is_file():
+        return (None, None)
+    try:
+        text = read_text_file(log_path)
+    except OSError:
+        return (None, None)
+    match = re.search(pattern, text)
+    if match is None:
+        return (None, None)
+    width, height = match.group(1).casefold().split("x", 1)
+    try:
+        return (int(width), int(height))
+    except ValueError:
+        return (None, None)
+
+
 def read_pool_recording(
-    source: Path, stem: str, audio_window_seconds: int = 25
+    source: Path,
+    stem: str,
+    audio_window_seconds: int = 25,
+    resolution_pattern: str = r"\b(\d{3,4}x\d{3,4})\b",
 ) -> PoolRecording | None:
     parsed = parse_pool_name(f"{stem}.ts")
     if parsed is None:
@@ -198,6 +233,7 @@ def read_pool_recording(
     info_line, year = txt_info_line_and_year(
         fields.get("Info", ""), fields.get("Description", "")
     )
+    width, height = pool_video_size(source / f"{stem}.log", resolution_pattern)
     return PoolRecording(
         stem=stem,
         title=title,
@@ -209,6 +245,8 @@ def read_pool_recording(
         info_line=info_line,
         year=year,
         audio=pool_audio_layout(source / f"{stem}.log", audio_window_seconds),
+        width=width,
+        height=height,
     )
 
 
@@ -308,6 +346,7 @@ def scan_pool(
     archive: Path,
     index: LibraryIndex,
     policy: PoolPolicy | None = None,
+    quality: QualityConfig | None = None,
 ) -> PoolScan:
     """Match every recording in the pool against the library index.
 
@@ -350,6 +389,16 @@ def scan_pool(
                     library_size=_safe_size(movie.path),
                     name=identity.name,
                     year=identity.year,
+                    verdict=quality_verdict(
+                        recording,
+                        movie,
+                        resolution_min_improvement_percent=(
+                            quality.resolution_min_improvement_percent if quality else 20
+                        ),
+                        duration_tolerance_percent=(
+                            quality.duration_tolerance_percent if quality else 20
+                        ),
+                    ),
                 )
             )
 
@@ -361,6 +410,68 @@ def scan_pool(
         errors=tuple(errors),
         scanned_at=datetime.now().astimezone(),
     )
+
+
+def _sidecar_seconds(value: str | None) -> int | None:
+    """`01:30:00` from a sidecar as seconds, None when it is not a time."""
+    if not value:
+        return None
+    parts = value.strip().split(":")
+    if len(parts) != 3:
+        return None
+    try:
+        hours, minutes, seconds = (int(part) for part in parts)
+    except ValueError:
+        return None
+    return hours * 3600 + minutes * 60 + seconds
+
+
+def quality_verdict(
+    recording: PoolRecording,
+    movie: MovieFile,
+    *,
+    resolution_min_improvement_percent: int = 20,
+    duration_tolerance_percent: int = 20,
+) -> str:
+    """Whether a pool recording is better, equal or worse than the library copy.
+
+    The same rank the planner uses (`_quality_rank`): pixels plus the audio
+    channels, with the configured improvement needed before one side counts as
+    better. A copy of the same film that is clearly worse is no duplicate - it is
+    the broken file the pool is there for.
+    """
+    pool_pixels = (recording.width or 0) * (recording.height or 0)
+    movie_pixels = (movie.width or 0) * (movie.height or 0)
+    pool_channels = {"5.1": 6, "2.0": 2}.get(recording.audio or "", 0)
+    movie_channels = max(movie.audio_channels or (0,))
+
+    if pool_pixels and movie_pixels:
+        pool_rank = pool_pixels + pool_channels * 100_000
+        movie_rank = movie_pixels + movie_channels * 100_000
+        threshold = max(0, resolution_min_improvement_percent) / 100
+        if pool_rank >= movie_rank * (1 + threshold):
+            return "better"
+        if movie_rank >= pool_rank * (1 + threshold):
+            return "worse"
+    elif pool_channels and movie_channels:
+        # No picture size on one side: the audio still says something.
+        if pool_channels > movie_channels:
+            return "better"
+        if pool_channels < movie_channels:
+            return "worse"
+
+    # A pool recording carries the planned length in its sidecar, a short one the
+    # length it actually reached - both answer "how long is this file".
+    pool_seconds = _sidecar_seconds(getattr(recording, "duration", None))
+    if pool_seconds is None:
+        pool_seconds = getattr(recording, "recorded_seconds", None)
+    if pool_seconds and movie.duration_seconds:
+        slack = movie.duration_seconds * (duration_tolerance_percent / 100)
+        if pool_seconds < movie.duration_seconds - slack:
+            return "worse"
+        if pool_seconds > movie.duration_seconds + slack:
+            return "better"
+    return "equal"
 
 
 def _safe_size(path: Path) -> int:
@@ -529,6 +640,11 @@ class ShortRecording:
     planned_seconds: int
     recorded_seconds: int
     tolerance_minutes: int
+    # Picture and audio as the recording log names them; used to judge whether
+    # the library copy is the better one.
+    audio: str | None = None
+    width: int | None = None
+    height: int | None = None
 
     @property
     def shortfall_seconds(self) -> int:
@@ -619,6 +735,7 @@ def scan_short(
     rules: Sequence[ShortTolerance] = DEFAULT_TOLERANCE,
     policy: PoolPolicy | None = None,
     library: LibraryIndex | None = None,
+    quality: QualityConfig | None = None,
 ) -> ShortScan:
     """Compare what was recorded with what the sidecar planned.
 
@@ -677,6 +794,9 @@ def scan_short(
             ),
             policy,
         )
+        video_width, video_height = pool_video_size(
+            source / f"{stem}.log", policy.resolution_pattern
+        )
         recordings.append(
             ShortRecording(
                 stem=stem,
@@ -690,6 +810,9 @@ def scan_short(
                 planned_seconds=planned,
                 recorded_seconds=actual,
                 tolerance_minutes=tolerance_for(planned, rules).minutes,
+                audio=pool_audio_layout(source / f"{stem}.log", policy.audio_window_seconds),
+                width=video_width,
+                height=video_height,
             )
         )
 
@@ -703,7 +826,20 @@ def scan_short(
         for recording in recordings:
             key = duplicate_key(recording.name, policy.strip_patterns)
             hits = by_avior.get(key)
-            if hits:
+            better = bool(hits) and (
+                quality_verdict(
+                    recording,
+                    hits[0],
+                    resolution_min_improvement_percent=(
+                        quality.resolution_min_improvement_percent if quality else 20
+                    ),
+                    duration_tolerance_percent=(
+                        quality.duration_tolerance_percent if quality else 20
+                    ),
+                )
+                == "better"
+            )
+            if hits and not better:
                 duplicates.append(recording)
                 hits_by_name[recording.name] = hits[0]
             else:
