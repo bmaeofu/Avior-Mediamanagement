@@ -836,7 +836,7 @@ function refreshTimerSuggestions(value: string): void {
       .catch(() => {
         timerSeriesSuggestions.value = [];
       });
-  }, 300);
+  }, TYPING_PAUSE_MS);
 }
 
 const timerTextSuggestionItems = computed(() => [
@@ -1717,7 +1717,7 @@ function refreshLibrarySuggestions(value: string): void {
     // typed. loadLibrary trims for the request.
     libraryQuery.value = typed;
     void loadLibrary(true);
-  }, 300);
+  }, TYPING_PAUSE_MS);
 }
 
 // Series names first: typing "In aller" means the series, not one episode.
@@ -1761,7 +1761,7 @@ function refreshSeriesSuggestions(value: string): void {
       .catch(() => {
         seriesNameSuggestions.value = [];
       });
-  }, 300);
+  }, TYPING_PAUSE_MS);
 }
 
 const librarySortOptions = computed(() => [
@@ -2511,6 +2511,11 @@ const globalTimerHits = computed(() => {
   return hits.sort((left, right) => left.start.localeCompare(right.start)).slice(0, 20);
 });
 
+/// How long a pause in typing waits before a request goes out. One value for
+/// every field: a search that fires after 250 ms in one place and 300 ms in
+/// another reads as inconsistency, and half a second is the pause a typist
+/// actually takes between two words.
+const TYPING_PAUSE_MS = 500;
 let globalTimer: number | undefined;
 // Typing fires one request per pause, and the answers arrive in any order: the
 // answer to "ext:m" could land after the one for "ext:mp4" and leave an empty
@@ -2703,7 +2708,7 @@ async function runGlobalSearch(resetPage = false): Promise<void> {
     } finally {
       if (sequence === globalSequence) globalLoading.value = false;
     }
-  }, 250);
+  }, TYPING_PAUSE_MS);
 }
 
 const globalPageCount = computed(() =>
