@@ -357,8 +357,8 @@ def test_the_year_comes_from_the_log_when_no_txt_exists(tmp_path) -> None:
     assert sidecar_year(video) == 2018
 
 
-def test_the_recording_date_comes_before_the_file_creation(tmp_path) -> None:
-    """Date= is the broadcast day; Created= only stands in when Date is absent."""
+def test_recording_timestamp_prefers_date_time_to_created(tmp_path) -> None:
+    """Date= plus Time= is primary; Created= is a full-timestamp fallback."""
     from avior_mediamanagement.library import sidecar_recorded_at
 
     def recording(name: str, fields: str, with_txt: bool = True) -> Path:
@@ -368,15 +368,21 @@ def test_the_recording_date_comes_before_the_file_creation(tmp_path) -> None:
             video.with_suffix(".txt").write_text(f"[0]\n{fields}\n", encoding="utf-8")
         return video
 
-    both = recording("a", "Date=02.08.2023\nCreated=06.10.2026 21:07:07")
-    only_created = recording("b", "Created=06.10.2026 21:07:07")
-    neither = recording("c", "Title=X")
-    without_txt = recording("d", "", with_txt=False)
+    date_and_time = recording(
+        "date-and-time",
+        "Date=09.11.2026\nTime=20:15:00\nCreated=09.11.2026 20:15:04",
+    )
+    date_only = recording("date-only", "Date=02.08.2023")
+    only_created = recording("created", "Created=06.10.2026 21:07:07")
+    neither = recording("neither", "Title=X")
+    without_txt = recording("without-txt", "", with_txt=False)
 
-    assert sidecar_recorded_at(both) == "2023-08-02"
-    assert sidecar_recorded_at(only_created) == "2026-10-06"
+    assert sidecar_recorded_at(date_and_time) == "2026-11-09T20:15:00"
+    assert sidecar_recorded_at(date_only) == "2023-08-02"
+    assert sidecar_recorded_at(only_created) == "2026-10-06T21:07:07"
     assert sidecar_recorded_at(neither) is None
     assert sidecar_recorded_at(without_txt) is None
+
 
 
 def test_the_sidecars_of_a_recording_are_found_and_read(tmp_path: Path) -> None:

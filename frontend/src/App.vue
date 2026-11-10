@@ -1007,32 +1007,35 @@ const openExternal = computed(() =>
 const timerBaseCount = computed(() =>
   timerList.value === "external" ? openExternalAll.value.length : openManagedAll.value.length,
 );
-// The year is only known for the loaded timers, so it sorts the visible list.
-// Everything else keeps the order the server delivered (slot, then channel).
-const timerSortField = ref<"start" | "year" | null>(null);
+// Year is known for loaded timers; the timer start and displayed state are sortable too.
+type TimerSortField = "start" | "year" | "state";
+const timerSortField = ref<TimerSortField | null>(null);
 const timerSortDescending = ref(false);
 
-function sortTimers(field: "start" | "year"): void {
+function sortTimers(field: TimerSortField): void {
   if (timerSortField.value === field) {
-    if (field === "year") {
-      timerSortDescending.value = !timerSortDescending.value;
-      return;
-    }
-    timerSortField.value = null;
-    timerSortDescending.value = false;
+    timerSortDescending.value = !timerSortDescending.value;
     return;
   }
   timerSortField.value = field;
-  timerSortDescending.value = field === "year" ? false : true;
+  timerSortDescending.value = false;
 }
 
 const selectedTimersSorted = computed(() => {
   const rows = [...selectedTimers.value];
-  if (timerSortField.value !== "year") return rows;
+  const field = timerSortField.value;
+  if (!field) return rows;
+  const direction = timerSortDescending.value ? -1 : 1;
   rows.sort((left, right) => {
-    const a = left.year ?? -1;
-    const b = right.year ?? -1;
-    return timerSortDescending.value ? b - a : a - b;
+    if (field === "start") {
+      return (Date.parse(left.start) - Date.parse(right.start)) * direction;
+    }
+    if (field === "year") {
+      return ((left.year ?? -1) - (right.year ?? -1)) * direction;
+    }
+    const leftState = t(left.recording ? "Recording" : left.open ? "Scheduled" : "Completed");
+    const rightState = t(right.recording ? "Recording" : right.open ? "Scheduled" : "Completed");
+    return leftState.localeCompare(rightState, locale.value, { sensitivity: "base" }) * direction;
   });
   return rows;
 });

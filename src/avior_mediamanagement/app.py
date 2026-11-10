@@ -2139,6 +2139,14 @@ class TimerApplication:
                 path_value = row.get("path")
                 if not isinstance(path_value, str) or not path_value:
                     continue
+                # Upgrade old indexed date-only values when the .txt now supplies a clock time.
+                indexed_recorded_at = row.get("recorded_at")
+                if isinstance(indexed_recorded_at, str) and len(indexed_recorded_at) == 10:
+                    recorded_at = sidecar_recorded_at(Path(path_value)) or log_recorded_at(
+                        Path(path_value)
+                    )
+                    if recorded_at:
+                        row["recorded_at"] = recorded_at
                 needs = (
                     not row.get("resolution")
                     or not row.get("duration_minutes")
@@ -3364,7 +3372,14 @@ def create_app(
                         continue
                     row["pending"] = True
                     candidate = pending_by_path.get(str(row.get("path") or ""))
-                    if candidate is not None and not row.get("recorded_at"):
+                    current_recorded_at = row.get("recorded_at")
+                    if candidate is not None and (
+                        not current_recorded_at
+                        or (
+                            isinstance(current_recorded_at, str)
+                            and len(current_recorded_at) == 10
+                        )
+                    ):
                         recorded_at = sidecar_recorded_at(candidate.path) or log_recorded_at(
                             candidate.path
                         )

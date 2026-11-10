@@ -564,6 +564,9 @@ that recording, prints its full path beneath it — the file is visible in the l
 instead of only behind DESC. Nothing else in the row is hidden: the plot stays one
 click away because it is long, not because the time or the path are.
 
+The timer overview shows the stored timer start in its own **Timer start** column.
+Click **Timer start** or **State** to sort ascending; click again to reverse.
+
 ## Cleaning the recording drive
 
 The tab **Clean Recording drive** holds housekeeping tasks that work on the share
@@ -707,9 +710,10 @@ freshness tracks the `.ts`, `.txt` and `.log` mtimes. App-local log parsing is
 reserved for facts the shared extractor does not provide, such as recording
 audio/video quality. **RECINFO** displays the raw `.txt` and `.log` files.
 
-Pending-row recording dates follow the Media Library: `.txt` `Date=`, then
-`Created=`, then the `.log` header date. If neither sidecar supplies a date,
-the field stays unset.
+Recorded date/time uses `.txt` `Date=` plus `Time=` when both are present. If
+`Date=` is absent, `.txt` `Created=` (including its time) is used; older `.log`
+headers provide only a date. If neither sidecar provides a date, the field stays
+unset.
 
 ## The search field
 

@@ -330,31 +330,59 @@ def read_sidecar(recording: Path, kind: str, limit: int = 512_000) -> str:
 
 
 _DATE_FIELD = re.compile(r"^Date=(\d{2})\.(\d{2})\.(\d{4})", re.MULTILINE)
-_CREATED_FIELD = re.compile(r"^Created=(\d{2})\.(\d{2})\.(\d{4})", re.MULTILINE)
+_TIME_FIELD = re.compile(r"^Time=(\d{2}):(\d{2})(?::(\d{2}))?", re.MULTILINE)
+_CREATED_FIELD = re.compile(
+    r"^Created=(\d{2})\.(\d{2})\.(\d{4})(?:[ \t]+(\d{2}):(\d{2})(?::(\d{2}))?)?",
+    re.MULTILINE,
+)
+
+
+def _iso_recorded_at(
+    day: str,
+    month: str,
+    year: str,
+    hour: str | None = None,
+    minute: str | None = None,
+    second: str | None = None,
+) -> str | None:
+    value = f"{year}-{month}-{day}"
+    has_time = hour is not None and minute is not None
+    if has_time:
+        value += f"T{hour}:{minute}:{second or '00'}"
+    try:
+        parsed = datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    return parsed.isoformat(timespec="seconds") if has_time else parsed.date().isoformat()
 
 
 @lru_cache(maxsize=8192)
 def _sidecar_recorded_at(base: str, modified: float) -> str | None:
-    """The day the recording was made, as ISO date.
+    """The recording timestamp from .txt, as an ISO date or local datetime.
 
-    "Date=" is the broadcast day DVBMS recorded; "Created=" is when the file was
-    written, which is the same day for a timer that fired. A file copied later
-    keeps its Created value, so Date wins where both exist.
+    Date= plus Time= is the broadcast timestamp; Date= remains authoritative over
+    Created=. Created= (including its clock time) is the fallback when Date= is absent.
     """
     try:
         text = Path(base + ".txt").read_text(encoding="utf-8", errors="replace")
     except OSError:
         return None
-    for pattern in (_DATE_FIELD, _CREATED_FIELD):
-        found = pattern.search(text)
-        if found is not None:
-            day, month, year = found.groups()
-            return f"{year}-{month}-{day}"
+    date = _DATE_FIELD.search(text)
+    if date is not None:
+        clock = _TIME_FIELD.search(text)
+        recorded_at = _iso_recorded_at(
+            *date.groups(), *(clock.groups() if clock is not None else (None, None, None))
+        )
+        if recorded_at is not None:
+            return recorded_at
+    created = _CREATED_FIELD.search(text)
+    if created is not None:
+        return _iso_recorded_at(*created.groups())
     return None
 
 
 def sidecar_recorded_at(recording: Path) -> str | None:
-    """The recording date from the .txt beside a recording, cached per version."""
+    """The recording date/time from the adjacent .txt, cached per version."""
     base = str(recording.with_suffix(""))
     txt_path = Path(base + ".txt")
     try:

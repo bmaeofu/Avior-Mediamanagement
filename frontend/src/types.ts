@@ -249,7 +249,7 @@ export interface SeriesPlayLink {
 export interface SeriesLibraryRow {
   /** Episode number from the file name; null when the name carries none. */
   number: number | null;
-  /** Recording day from the .txt sidecar, ISO date. */
+  /** Recording date/time from the sidecar, as an ISO date or datetime. */
   recorded_at?: string | null;
   duration_minutes?: number | null;
   /** Year from the .txt sidecar (Info= or the production line); null when absent. */
@@ -302,7 +302,7 @@ export interface LibraryRow {
   log_status: string;
   duration_minutes: number | null;
   resolution?: string | null;
-  /** Recording day from the .txt sidecar, ISO date. */
+  /** Recording date/time from the sidecar, as an ISO date or datetime. */
   recorded_at?: string | null;
   /** Errors the recording log reports; null when there is no log. */
   errors?: number | null;

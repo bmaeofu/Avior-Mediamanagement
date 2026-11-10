@@ -323,6 +323,7 @@ export const de: Record<string, string> = {
   "Click to sort by name, again for descending, again for the episode order": "Klick sortiert nach Name, erneut für absteigend, erneut für die Folgen-Reihenfolge",
   "Sort by": "Sortieren nach",
   Start: "Beginn",
+  "Timer start": "Timerstart",
   Started: "Gestartet",
   State: "Status",
   "Stay here": "Hier bleiben",

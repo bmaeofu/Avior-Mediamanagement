@@ -823,7 +823,7 @@ def test_pending_recording_siblings_are_read_by_sidecar_api(tmp_path: Path) -> N
     stem = "#unsereKinder_2026-11-10-20-13-06-Das Erste HD (AC3,deu)"
     recording = pool / f"{stem}.ts"
     recording.write_bytes(b"recording")
-    txt = "Date=09.11.2026\nDuration=00:45:00\nTitle=#unsereKinder\nInfo=Film von Nick Glöckner\nDescription=Test plot.\n"
+    txt = "[Media]\nCreated=09.11.2026 20:15:04\nChannel=Das Erste HD (AC3,deu)\n\n[0]\nDate=09.11.2026\nTime=20:15:00\nDuration=00:45:00\nTitle=#unsereKinder\nInfo=Film von Nick Glöckner\nDescription=Test plot.\n"
     log = "Das Erste HD (AC3,deu) 09/11/2026\nrecording log contents\n"
     recording.with_suffix(".txt").write_text(txt, encoding="utf-8")
     recording.with_suffix(".log").write_text(log, encoding="utf-8")
@@ -856,7 +856,7 @@ def test_pending_recording_siblings_are_read_by_sidecar_api(tmp_path: Path) -> N
     assert info.text.replace("\r\n", "\n") == txt
     assert log_text.text.replace("\r\n", "\n") == log
     assert pending.status_code == 200
-    assert pending.json()["pending"][0]["recorded_at"] == "2026-11-09"
+    assert pending.json()["pending"][0]["recorded_at"] == "2026-11-09T20:15:00"
 
 
 def test_the_decision_list_is_built_once_per_revision(tmp_path: Path) -> None:
@@ -3315,6 +3315,9 @@ def test_a_library_row_reads_its_facts_from_the_log(tmp_path) -> None:
         "Total Size: 9188,7 MB (9635092684 Bytes)\n"
         "avior-go info\nOriginalPath: /recording_pool/recording/X.ts\n",
     )
+    complete.with_suffix(".txt").write_text(
+        "[0]\nDate=05.09.2024\nTime=20:15:00\n", encoding="utf-8"
+    )
     # The header without its marker fields: an old format, as far as this read is
     # concerned.
     truncated = make("truncated", "Timer Name: X\n20:15:38 / 00:00:01 (~ 2 MB) PID 6110: H.264 Video, 16:9, 1280x720, 50 fps\n")
@@ -3324,7 +3327,14 @@ def test_a_library_row_reads_its_facts_from_the_log(tmp_path) -> None:
     async def run():
         async with app.router.lifespan_context(app):
             rows = [
-                {"name": name, "path": str(path), "resolution": None, "duration_minutes": None, "log_status": "unknown"}
+                {
+                    "name": name,
+                    "path": str(path),
+                    "recorded_at": "2024-09-05" if name == "complete" else None,
+                    "resolution": None,
+                    "duration_minutes": None,
+                    "log_status": "unknown",
+                }
                 for name, path in (
                     ("complete", complete),
                     ("truncated", truncated),
@@ -3333,13 +3343,16 @@ def test_a_library_row_reads_its_facts_from_the_log(tmp_path) -> None:
                 )
             ]
             enriched = app.state.timer_service.with_quality({"recordings": rows})
-            return [(row["resolution"], row["duration_minutes"], row["log_status"]) for row in enriched["recordings"]]
+            return [
+                (row["recorded_at"], row["resolution"], row["duration_minutes"], row["log_status"])
+                for row in enriched["recordings"]
+            ]
 
     assert asyncio.run(run()) == [
-        ("1920x1080", 89, "current"),
-        ("1280x720", None, "outdated"),
-        (None, None, "outdated"),
-        (None, None, "missing"),
+        ("2024-09-05T20:15:00", "1920x1080", 89, "current"),
+        (None, "1280x720", None, "outdated"),
+        (None, None, None, "outdated"),
+        (None, None, None, "missing"),
     ]
 
 

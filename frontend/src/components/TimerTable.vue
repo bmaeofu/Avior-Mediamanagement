@@ -8,7 +8,7 @@ const props = withDefaults(
   defineProps<{
     items: TimerRecord[];
     timezone?: string;
-    sortField?: "start" | "year" | null;
+    sortField?: "start" | "year" | "state" | null;
     sortDescending?: boolean;
   }>(),
   {
@@ -23,7 +23,7 @@ const emit = defineEmits<{
   text: [timer: TimerRecord];
   desc: [timer: TimerRecord];
   play: [timer: TimerRecord];
-  sort: [field: "start" | "year"];
+  sort: [field: "start" | "year" | "state"];
 }>();
 
 function formatDate(value: string): string {
@@ -61,9 +61,16 @@ function runtime(timer: TimerRecord): string {
             {{ t("Year") }}
             <v-icon v-if="sortField === 'year'" :icon="sortDescending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" />
           </th>
+          <th class="sortable" @click="emit('sort', 'start')">
+            {{ t("Timer start") }}
+            <v-icon v-if="sortField === 'start'" :icon="sortDescending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" />
+          </th>
           <th>{{ t("Channel and slot") }}</th>
           <th>{{ t("Programmed because") }}</th>
-          <th>{{ t("State") }}</th>
+          <th class="sortable" @click="emit('sort', 'state')">
+            {{ t("State") }}
+            <v-icon v-if="sortField === 'state'" :icon="sortDescending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" />
+          </th>
           <th></th>
         </tr>
       </thead>
@@ -82,15 +89,16 @@ function runtime(timer: TimerRecord): string {
             <span class="table-subtitle">{{ timer.movie_key ?? t("Movie identity unresolved") }}</span>
           </td>
           <td>{{ timer.year ?? "—" }}</td>
+          <td class="date-cell">{{ formatDate(timer.start) }}</td>
           <td>
             {{ timer.channel_name }}
-            <span class="table-subtitle">{{ formatDate(timer.epg_start) }}</span>
             <span class="table-subtitle">
               {{ formatSlot(timer) }}
               <template v-if="runtime(timer)"> · {{ runtime(timer) }}</template>
               <template v-if="slotNote(timer)"> · {{ slotNote(timer) }}</template>
             </span>
           </td>
+
           <td class="reason-cell">{{ tServer(timer.reason) || "—" }}</td>
           <td>
             <v-chip size="small" :color="timer.recording ? 'warning' : timer.open ? 'success' : 'secondary'" variant="tonal">
