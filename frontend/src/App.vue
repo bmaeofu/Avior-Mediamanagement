@@ -291,7 +291,7 @@ const globalMinMinutes = ref("");
 const globalMaxMinutes = ref("");
 const globalYearFrom = ref("");
 const globalYearTo = ref("");
-type GlobalSortField = "name" | "episode" | "genre" | "recorded" | "length" | "audio";
+type GlobalSortField = "name" | "episode" | "genre" | "year" | "recorded" | "length" | "audio";
 const globalSortField = ref<GlobalSortField>("name");
 const globalSortDescending = ref(false);
 
@@ -1691,9 +1691,13 @@ watch(activeTab, (tab) => {
 });
 
 
-function toggleSeriesSort(field: "number" | "episode" | "copies"): void {
+function toggleSeriesSort(field: "number" | "episode" | "copies" | "year"): void {
   if (field === "number") {
     seriesSort.value = seriesSort.value === "number" ? "number-desc" : "number";
+    return;
+  }
+  if (field === "year") {
+    seriesSort.value = seriesSort.value === "year" ? "year-desc" : "year";
     return;
   }
   seriesSort.value = field === "copies" ? "copies" : "episode";
@@ -1979,6 +1983,8 @@ const seriesSortOptions = [
   { title: "Nr. descending", value: "number-desc" },
   { title: "Title A–Z", value: "episode" },
   { title: "Most copies", value: "copies" },
+  { title: "Year ascending", value: "year" },
+  { title: "Year descending", value: "year-desc" },
 ];
 const seriesPlannedSort = ref("start");
 const seriesPlannedSortOptions = [
@@ -2018,6 +2024,13 @@ const sortedSeriesLibrary = computed(() => {
       return rows.sort((a, b) => a.episode.localeCompare(b.episode, "de"));
     case "copies":
       return rows.sort((a, b) => b.copies - a.copies || byNumber(a.number, b.number));
+    case "year":
+    case "year-desc":
+      return rows.sort((a, b) => {
+        if (a.year == null) return b.year == null ? 0 : 1;
+        if (b.year == null) return -1;
+        return (a.year - b.year) * (seriesSort.value === "year-desc" ? -1 : 1);
+      });
     default:
       return rows.sort((a, b) => byNumber(a.number, b.number));
   }
@@ -2845,6 +2858,9 @@ function globalServerSort(): string | undefined {
   if (globalSortField.value === "episode") {
     return globalSortDescending.value ? "episode-desc" : "episode";
   }
+  if (globalSortField.value === "year") {
+    return globalSortDescending.value ? "year-desc" : "year";
+  }
   return undefined;
 }
 
@@ -2855,6 +2871,8 @@ function globalSortValue(row: LibraryRow): string | number {
       if (number !== null) return number;
       return globalSortDescending.value ? -1 : Number.MAX_SAFE_INTEGER;
     }
+    case "year":
+      return row.year ?? (globalSortDescending.value ? Number.MIN_SAFE_INTEGER : Number.MAX_SAFE_INTEGER);
     case "genre":
       return (row.genre ?? "").toLowerCase();
     case "recorded":
@@ -3356,7 +3374,7 @@ onBeforeUnmount(() => {
                 />
                 <DateField :model-value="globalFrom" :label="t('Added from')" class="filter-date" @update:model-value="(value) => { globalFrom = value; onGlobalFilter(); }" />
                 <DateField :model-value="globalTo" :label="t('Added to')" class="filter-date" @update:model-value="(value) => { globalTo = value; onGlobalFilter(); }" />
-                <v-combobox v-model="globalGenre" :items="globalGenres" :label="t('Genre')" density="compact" hide-details clearable @update:model-value="onGlobalFilter" />
+                <v-select v-model="globalGenre" :items="globalGenres" :label="t('Genre')" density="compact" hide-details clearable @update:model-value="onGlobalFilter" />
                 <v-text-field v-model="globalMinMinutes" type="number" min="0" suffix="min" :label="t('Duration from')" class="filter-narrow" density="compact" hide-details @update:model-value="onGlobalFilter" />
                 <v-text-field v-model="globalMaxMinutes" type="number" min="0" suffix="min" :label="t('Duration to')" class="filter-narrow" density="compact" hide-details @update:model-value="onGlobalFilter" />
                 <v-text-field v-model="globalYearFrom" type="number" min="1888" :label="t('Year from')" class="filter-year" density="compact" hide-details @update:model-value="onGlobalFilter" />
@@ -3390,7 +3408,7 @@ onBeforeUnmount(() => {
                         <tr>
                           <th class="sortable" :title="t('Click to sort by name, again for descending, again for the episode order')" @click="toggleGlobalSort('name')">{{ t("Name") }}<v-icon v-if="globalSortField === 'name'" :icon="globalSortDescending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /><v-icon v-else-if="globalSortField === 'episode'" icon="mdi-sort-numeric-descending" size="14" /></th>
                           <th class="sortable" @click="toggleGlobalSort('genre')">{{ t("Genre") }}<v-icon v-if="globalSortField === 'genre'" :icon="globalSortDescending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th>
-                          <th>{{ t("Year") }}</th>
+                          <th class="sortable" @click="toggleGlobalSort('year')">{{ t("Year") }}<v-icon v-if="globalSortField === 'year'" :icon="globalSortDescending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th>
                           <th class="sortable" @click="toggleGlobalSort('recorded')">{{ t("Recorded") }}<v-icon v-if="globalSortField === 'recorded'" :icon="globalSortDescending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th>
                           <th class="sortable" @click="toggleGlobalSort('length')">{{ t("Length") }}<v-icon v-if="globalSortField === 'length'" :icon="globalSortDescending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th>
                           <th class="sortable" @click="toggleGlobalSort('audio')">{{ t("Audio") }}<v-icon v-if="globalSortField === 'audio'" :icon="globalSortDescending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th>
@@ -3432,7 +3450,7 @@ onBeforeUnmount(() => {
                         <tr>
                           <th class="sortable" :title="t('Click to sort by name, again for descending, again for the episode order')" @click="toggleGlobalSort('name')">{{ t("Name") }}<v-icon v-if="globalSortField === 'name'" :icon="globalSortDescending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /><v-icon v-else-if="globalSortField === 'episode'" icon="mdi-sort-numeric-descending" size="14" /></th>
                           <th class="sortable" @click="toggleGlobalSort('genre')">{{ t("Genre") }}<v-icon v-if="globalSortField === 'genre'" :icon="globalSortDescending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th>
-                          <th>{{ t("Year") }}</th>
+                          <th class="sortable" @click="toggleGlobalSort('year')">{{ t("Year") }}<v-icon v-if="globalSortField === 'year'" :icon="globalSortDescending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th>
                           <th class="sortable" @click="toggleGlobalSort('recorded')">{{ t("Recorded") }}<v-icon v-if="globalSortField === 'recorded'" :icon="globalSortDescending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th>
                           <th class="sortable" @click="toggleGlobalSort('length')">{{ t("Length") }}<v-icon v-if="globalSortField === 'length'" :icon="globalSortDescending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th>
                           <th></th>
@@ -4276,7 +4294,7 @@ onBeforeUnmount(() => {
                         <th class="sortable" @click="toggleSeriesSort('number')">{{ t("Nr.") }}</th>
                         <th class="sortable" @click="toggleSeriesSort('episode')">{{ t("Episode") }}</th>
                         <th class="sortable" @click="toggleSeriesSort('copies')">{{ t("Copies") }}</th>
-                        <th>{{ t("Year") }}</th>
+                        <th class="sortable" @click="toggleSeriesSort('year')">{{ t("Year") }}<v-icon v-if="seriesSort === 'year' || seriesSort === 'year-desc'" :icon="seriesSort === 'year-desc' ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th>
                         <th>{{ t("Recorded") }}</th>
                         <th>{{ t("Resolution") }}</th>
                         <th>{{ t("Length") }}</th>

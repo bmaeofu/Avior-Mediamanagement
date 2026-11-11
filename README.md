@@ -715,6 +715,10 @@ Recorded date/time uses `.txt` `Date=` plus `Time=` when both are present. If
 headers provide only a date. If neither sidecar provides a date, the field stays
 unset.
 
+Every visible **Year** column sorts ascending on the first click and descending on
+the second. Search results sort by year before paging, so the order covers all
+matching rows, not just the current page.
+
 ## The search field
 
 Every text field searches the way Everything does, because that is the syntax the
