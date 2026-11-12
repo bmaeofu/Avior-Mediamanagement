@@ -3372,6 +3372,13 @@ def create_app(
                         continue
                     row["pending"] = True
                     candidate = pending_by_path.get(str(row.get("path") or ""))
+                    if candidate is not None:
+                        facts = service.log_facts(candidate.path)
+                        row["audio"] = (
+                            None
+                            if facts is None or facts.multichannel is None
+                            else ("5.1" if facts.multichannel else "2.0")
+                        )
                     current_recorded_at = row.get("recorded_at")
                     if candidate is not None and (
                         not current_recorded_at

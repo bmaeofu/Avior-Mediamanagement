@@ -701,6 +701,9 @@ Avior name in library** and shows the existing path. This is a name match only,
 not a decision to keep, replace or discard either version; quality policy is a
 separate check.
 
+Recording Drive rows include the audio layout from the recording log: `5.1` or
+`2.0`; an unavailable or undecidable layout displays as `—`.
+
 For pending recordings, general `.txt`/`.log` metadata MUST use
 `movie_nfo_lib`'s `movie_metadata.metadata.extract_txt_metadata(base_path)`;
 `base_path` is the shared stem without a sidecar suffix. MUST NOT duplicate its

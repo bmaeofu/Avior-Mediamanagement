@@ -824,7 +824,7 @@ def test_pending_recording_siblings_are_read_by_sidecar_api(tmp_path: Path) -> N
     recording = pool / f"{stem}.ts"
     recording.write_bytes(b"recording")
     txt = "[Media]\nCreated=09.11.2026 20:15:04\nChannel=Das Erste HD (AC3,deu)\n\n[0]\nDate=09.11.2026\nTime=20:15:00\nDuration=00:45:00\nTitle=#unsereKinder\nInfo=Film von Nick Glöckner\nDescription=Test plot.\n"
-    log = "Das Erste HD (AC3,deu) 09/11/2026\nrecording log contents\n"
+    log = "Das Erste HD (AC3,deu) 09/11/2026\n20:15:01 / 00:00:01 (~ 0,62 MB) PID 5356: AC3 Audio 5.1, 48 khz, 448 kbps\nrecording log contents\n"
     recording.with_suffix(".txt").write_text(txt, encoding="utf-8")
     recording.with_suffix(".log").write_text(log, encoding="utf-8")
 
@@ -857,6 +857,7 @@ def test_pending_recording_siblings_are_read_by_sidecar_api(tmp_path: Path) -> N
     assert log_text.text.replace("\r\n", "\n") == log
     assert pending.status_code == 200
     assert pending.json()["pending"][0]["recorded_at"] == "2026-11-09T20:15:00"
+    assert pending.json()["pending"][0]["audio"] == "5.1"
 
 
 def test_the_decision_list_is_built_once_per_revision(tmp_path: Path) -> None:
