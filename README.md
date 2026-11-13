@@ -281,7 +281,7 @@ behaviour, and they decide whether a timer is worth creating:
 existing `.log` missing or without the `Timer Name:` header | refresh | **create** |
 `Errors:` sum in that log greater than zero | replace | **create** |
 log contains an `Avior.log_include` term | replace | **create** |
-new airing is better (resolution or audio, or both) | `higher_quality_action` | **create** for `replace` and for `keep`, **none** for `discard` |
+new airing is better (resolution or audio, or both) | `higher_quality_action` | **create** for `replace` and for `keep` |
 new airing is worse (resolution or audio, or both) | Avior-Go refuses the replacement | **none**, whatever `lower_quality_action` says |
 quality neither better nor worse, or not comparable | drop the new file | **none** |
 

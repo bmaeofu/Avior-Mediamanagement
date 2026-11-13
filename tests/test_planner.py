@@ -1167,27 +1167,6 @@ def test_a_better_airing_is_planned_for_both_higher_quality_actions() -> None:
         assert [intent.action for intent in desired.intents] == ["add"], action
 
 
-def test_a_better_airing_is_not_planned_when_avior_go_discards_it() -> None:
-    """A discard action throws the new recording away, so the timer is wasted."""
-    from avior_mediamanagement.avior import DuplicatePolicy
-
-    desired = plan_movie_timers(
-        [decision(epg_event(21))],
-        library(replace(library_movie(), path=Path("/media/tv/Alles gelogen.mkv"))),
-        timers=(),
-        channels=(),
-        policy=policy(1),
-        quality=quality(),
-        now=NOW,
-        channel_resolutions={"channel-21": 1080},
-        log_reader=reader(),
-        duplicate_policy=DuplicatePolicy(higher_quality_action="discard"),
-    )
-
-    assert [intent.action for intent in desired.intents] == ["skip"]
-    assert "discards the better recording" in desired.intents[0].reason
-
-
 def test_an_equal_recording_suppresses_the_timer_whatever_the_action_says() -> None:
     from avior_mediamanagement.avior import DuplicatePolicy
 

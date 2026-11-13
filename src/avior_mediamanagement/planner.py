@@ -450,7 +450,6 @@ def _existing_copy_status(
     channel_resolutions: Mapping[str, int | None],
     read_log: Callable[[MovieFile], LogFacts | None],
     quality: QualityConfig,
-    policy: DuplicatePolicy | None = None,
 ) -> tuple[bool, bool, str, frozenset[str] | None, str | None]:
     """Decide whether one existing recording makes a refresh recording necessary.
 
@@ -481,10 +480,6 @@ def _existing_copy_status(
     if facts.include_hits:
         return True, False, f"existing movie log contains {facts.include_hits[0]!r}", None, verdict
     if verdict == "better":
-        if policy is not None and policy.higher_quality_action == "discard":
-            # Avior-Go would throw the better recording away, so the copy stays
-            # and the timer would only cost an encode slot.
-            return False, True, f"{detail}; Avior-Go discards the better recording", None, verdict
         return True, False, detail, frozenset(better_keys), verdict
     if verdict == "unknown":
         # Neither side states its quality, so nothing proves a better recording
@@ -669,9 +664,7 @@ def _existing_copies_status(
     checks = [
         (
             movie,
-            *_existing_copy_status(
-                movie, events, channel_resolutions, read_log, quality, policy
-            ),
+            *_existing_copy_status(movie, events, channel_resolutions, read_log, quality),
         )
         for movie in movies
     ]
