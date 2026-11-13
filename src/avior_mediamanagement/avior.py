@@ -11,9 +11,11 @@ class AviorMongoError(RuntimeError):
     """Avior's MongoDB filename-filter collections could not be read safely."""
 
 
-QUALITY_ACTIONS = ("discard", "keep", "replace")
-# A better recording is never discarded: Avior-Go either replaces the existing
-# copy or keeps both, so "discard" is not a value for this collection.
+# Avior-Go's two quality actions. A worse recording is either thrown away or
+# kept beside the better copy; a better one either replaces the existing copy or
+# is kept beside it. "replace" does not exist for a worse recording, and
+# "discard" does not exist for a better one.
+LOWER_QUALITY_ACTIONS = ("discard", "keep")
 HIGHER_QUALITY_ACTIONS = ("keep", "replace")
 
 
@@ -76,7 +78,7 @@ class AviorMongoRepository:
         return DuplicatePolicy(
             strip_patterns=self._load_exclusions(self.STRIP_PATTERN_COLLECTION),
             lower_quality_action=self._load_action(
-                self.LOWER_QUALITY_COLLECTION, "discard", QUALITY_ACTIONS
+                self.LOWER_QUALITY_COLLECTION, "discard", LOWER_QUALITY_ACTIONS
             ),
             higher_quality_action=self._load_action(
                 self.HIGHER_QUALITY_COLLECTION, "replace", HIGHER_QUALITY_ACTIONS

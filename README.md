@@ -285,9 +285,10 @@ new airing is better (resolution or audio, or both) | `higher_quality_action` | 
 new airing is worse (resolution or audio, or both) | Avior-Go refuses the replacement | **none**, whatever `lower_quality_action` says |
 quality neither better nor worse, or not comparable | drop the new file | **none** |
 
-`lower_quality_action` accepts `discard`, `keep` and `replace`;
-`higher_quality_action` only `keep` and `replace`, because Avior-Go never
-discards a better recording. Avior-Go defaults to
+`lower_quality_action` accepts `discard` and `keep`;
+`higher_quality_action` `keep` and `replace`. A worse recording is never used to
+replace the copy — Avior-Go discards it or keeps it as a second, inferior file —
+and a better recording is never discarded. Avior-Go defaults to
 `lower=discard` and `higher=replace` when a collection is empty; an unknown value
 is rejected at load time instead of silently behaving like one of them.
 
