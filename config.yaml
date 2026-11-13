@@ -45,6 +45,10 @@ media:
   log_quality:
     resolution_pattern: '\b(\d{3,4}x\d{3,4})\b'
     audio_start_window_seconds: 25
+  # A title no rule includes still takes part when the library holds the film:
+  # a copy that fails the policy is recorded again, an acceptable one is left
+  # alone. Always on - without it a broken copy of an unruly title stays broken.
+  refresh_known_recordings: true
 
 # Episode markers as they occur in the EPG title of this installation.
 # Deliberately not the filename patterns from movie_nfo_lib: file names cannot

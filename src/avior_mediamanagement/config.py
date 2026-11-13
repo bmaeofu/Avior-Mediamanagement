@@ -125,10 +125,11 @@ class MediaConfig(StrictModel):
     # whatever the rules say. A rule names what is wanted; this switch covers
     # what is already there: an airing whose recording fails the policy (no
     # usable log, a log_include hit, a better picture or audio) is recorded
-    # again, an acceptable copy stays. Off by default, because it widens every
-    # rule: an airing no rule mentions is compared as soon as the library holds
-    # the film.
-    refresh_known_recordings: bool = False
+    # again, an acceptable copy stays. Always on: without it a broken copy of a
+    # title no rule mentions stays broken, because no airing reaches the
+    # comparison. Relaxed airings never become recordings of their own and are
+    # never counted as series.
+    refresh_known_recordings: bool = True
 
     @field_validator("quality_tier_pattern")
     @classmethod

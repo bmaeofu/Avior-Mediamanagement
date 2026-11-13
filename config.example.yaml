@@ -48,9 +48,10 @@ media:
   # Let the quality policy decide about airings the library already holds,
   # whatever the rules say: a copy without a usable log, with a log_include
   # hit, or with fewer pixels - or recorded in stereo while the airing is
-  # multichannel - is recorded again. Off by
-  # default - it widens every rule at once, so check the plan first.
-  refresh_known_recordings: false
+  # multichannel - is recorded again. Always on; an airing no rule mentions is
+  # compared as soon as the library holds the film, but never creates a
+  # recording when nothing is there yet.
+  refresh_known_recordings: true
   series_banners: []
   # The suffix Avior-Go appends to a kept second copy: "(720p)",
   # "(720p, STEREO)", "(1080p, 5.1)". The planner strips it to find the copy

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Sequence
 
 from pymongo import MongoClient
 from pymongo.errors import PyMongoError
@@ -12,6 +12,9 @@ class AviorMongoError(RuntimeError):
 
 
 QUALITY_ACTIONS = ("discard", "keep", "replace")
+# A better recording is never discarded: Avior-Go either replaces the existing
+# copy or keeps both, so "discard" is not a value for this collection.
+HIGHER_QUALITY_ACTIONS = ("keep", "replace")
 
 
 @dataclass(frozen=True)
@@ -72,20 +75,24 @@ class AviorMongoRepository:
         """Avior-Go's duplicate rules: strip patterns and the two quality actions."""
         return DuplicatePolicy(
             strip_patterns=self._load_exclusions(self.STRIP_PATTERN_COLLECTION),
-            lower_quality_action=self._load_action(self.LOWER_QUALITY_COLLECTION, "discard"),
-            higher_quality_action=self._load_action(self.HIGHER_QUALITY_COLLECTION, "replace"),
+            lower_quality_action=self._load_action(
+                self.LOWER_QUALITY_COLLECTION, "discard", QUALITY_ACTIONS
+            ),
+            higher_quality_action=self._load_action(
+                self.HIGHER_QUALITY_COLLECTION, "replace", HIGHER_QUALITY_ACTIONS
+            ),
         )
 
-    def _load_action(self, collection: str, default: str) -> str:
+    def _load_action(self, collection: str, default: str, allowed: Sequence[str]) -> str:
         """One value per collection. Avior-Go defaults when the list is empty."""
         values = self._load_exclusions(collection)
         if not values:
             return default
         action = values[0].strip().casefold()
-        if action not in QUALITY_ACTIONS:
+        if action not in allowed:
             raise AviorMongoError(
                 f"Avior.{collection} holds an unknown action {values[0]!r}; "
-                f"expected one of {', '.join(QUALITY_ACTIONS)}"
+                f"expected one of {', '.join(allowed)}"
             )
         return action
 

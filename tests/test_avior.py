@@ -146,3 +146,15 @@ def test_an_unknown_quality_action_is_rejected() -> None:
 
     with pytest.raises(AviorMongoError):
         repo.get_duplicate_policy()
+
+
+def test_discard_is_not_a_valid_higher_quality_action() -> None:
+    """A better recording is never discarded: only replace or keep exist."""
+    repo, _client = repository({
+        "duplicate_strip_patterns": FakeCollection([]),
+        "lower_quality_action": FakeCollection([{"Name": "discard"}]),
+        "higher_quality_action": FakeCollection([{"Name": "discard"}]),
+    })
+
+    with pytest.raises(AviorMongoError, match="higher_quality_action"):
+        repo.get_duplicate_policy()
