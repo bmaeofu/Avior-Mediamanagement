@@ -2919,6 +2919,7 @@ def create_app(
             "/api/auth/config",
             "/api/auth/password",
             "/api/auth/logout",
+            "/api/health",
         }:
             return await call_next(request)
         if not path.startswith("/api/") :
@@ -2948,6 +2949,12 @@ def create_app(
                 status_code=403,
             )
         return await call_next(request)
+
+    @app.get("/api/health")
+    async def get_health():
+        # Liveness only, no data: the container healthcheck runs without a
+        # session, and every other /api path answers 401 to it.
+        return {"status": "ok"}
 
     @app.get("/api/status")
     async def get_status():

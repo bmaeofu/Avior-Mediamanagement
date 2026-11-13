@@ -67,6 +67,20 @@ def test_the_bootstrap_admin_must_change_the_initial_password(tmp_path: Path) ->
     assert me.json()["role"] == ROLE_ADMIN
 
 
+def test_the_health_endpoint_answers_without_a_session(tmp_path: Path) -> None:
+    """The container healthcheck sends no cookie; every other API path is gated."""
+    app = make_app(tmp_path)
+
+    async def scenario(web):
+        return await web.get("/api/health"), await web.get("/api/status")
+
+    health, status = run(app, scenario)
+
+    assert health.status_code == 200
+    assert health.json() == {"status": "ok"}
+    assert status.status_code == 401
+
+
 def test_a_wrong_password_is_refused(tmp_path: Path) -> None:
     app = make_app(tmp_path)
 
