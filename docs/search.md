@@ -14,8 +14,9 @@ Everything is case-insensitive: `wilsberg` and `WILSBERG` find the same rows.
 | `"..."` | The quoted text is one term with spaces in it. | `"in aller freundschaft (1150)"` |
 | `a\|b` | Either side matches. Spaces around the bar are allowed. | `wilsberg\|rosenheim`, `wilsberg \| rosenheim` |
 | `!term` | The recording must **not** match the term. | `wilsberg !48` |
-| `*` | Any number of characters, inside a term. | `tatort*`, `*spessart*`, `115*` |
-| `?` | Exactly one character. | `?atros`, `11?0` |
+| `*` | Matches zero or more characters, but not a path separator. A wildcard pattern matches the whole name. | `Z*`, `*spessart*`, `*Z` |
+| `**` | Matches zero or more characters, including path separators. | `path:/media/**/Z*` |
+| `?` | Matches exactly one character, but not a path separator. | `?atros*`, `11?0` |
 | `*.ext` | The file ends with `.ext` (Everything's shorthand). | `*.mp4` |
 | `ext:name` | The file ends with `.name`. Several with `;` or `\|`. | `ext:mp4`, `ext:jpg;png`, `ext:mp4\|mkv` |
 | `path:text` | The full path contains the text. | `path:transcoded`, `path:FilmeHD` |
@@ -65,7 +66,7 @@ Measured on a library of 67,866 recordings: `ext:mp4` 693, `ext:mp4|mkv` 68,411,
 
 ## What Everything has and this does not
 
-`regex:`, `size:`, `date:`, `dm:` alternatives such as `datemodified:`, and the
-`folder:` / `file:` split are not implemented. An unknown `dm:` value is reported
+`regex:`, `content:`, `size:`, `date:`, `dm:` alternatives such as `datemodified:`,
+grouping operators, and the `folder:` / `file:` split are not implemented. An unknown `dm:` value is reported
 back in the answer (`ignored_terms`), so an empty result says why instead of
 looking like "nothing found".

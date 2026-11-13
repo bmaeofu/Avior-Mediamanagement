@@ -1623,13 +1623,29 @@ def _term_matches(
 
 
 def _text_matches(term: str, haystack: str) -> bool:
-    """A plain term is a fragment; `*` and `?` are wildcards, as in Everything."""
-    if "*" in term or "?" in term:
-        pattern = (
-            re.escape(term.casefold()).replace(r"\*", ".*").replace(r"\?", ".")
-        )
-        return re.search(pattern, haystack) is not None
-    return term.casefold() in haystack
+    """Match a fragment, or the whole name when the term contains a wildcard."""
+    folded = term.casefold()
+    if "*" not in folded and "?" not in folded:
+        return folded in haystack
+
+    parts: list[str] = []
+    index = 0
+    while index < len(folded):
+        character = folded[index]
+        if character == "*":
+            if index + 1 < len(folded) and folded[index + 1] == "*":
+                parts.append(".*")
+                index += 2
+            else:
+                parts.append(r"[^/\\]*")
+                index += 1
+        elif character == "?":
+            parts.append(r"[^/\\]")
+            index += 1
+        else:
+            parts.append(re.escape(character))
+            index += 1
+    return re.fullmatch("".join(parts), haystack) is not None
 
 
 def query_problems(query: str) -> list[str]:

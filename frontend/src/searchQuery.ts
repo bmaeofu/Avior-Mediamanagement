@@ -11,25 +11,21 @@ export interface SearchTerm {
 }
 
 export function parseQuery(query: string): SearchTerm[] {
-  const terms: SearchTerm[] = [];
+  const tokens: (string | null)[] = [];
   let current = "";
   let quoted = false;
   const push = () => {
-    if (!current) return;
-    const negate = current.startsWith("!");
-    const body = negate ? current.slice(1) : current;
-    const alternatives = body
-      .split("|")
-      .map((part) => part.trim().toLowerCase())
-      .filter(Boolean);
-    if (negate || alternatives.length) {
-      terms.push({ negate, alternatives });
-    }
+    if (current) tokens.push(current);
     current = "";
   };
   for (const character of query) {
     if (character === '"') {
       quoted = !quoted;
+      continue;
+    }
+    if (!quoted && character === "|") {
+      push();
+      tokens.push(null);
       continue;
     }
     if (/\s/.test(character) && !quoted) {
@@ -39,7 +35,72 @@ export function parseQuery(query: string): SearchTerm[] {
     current += character;
   }
   push();
-  return terms;
+
+  const groups: string[][] = [];
+  let group: string[] = [];
+  let pendingOr = false;
+  for (const token of tokens) {
+    if (token === null) {
+      if (group.length) pendingOr = true;
+      continue;
+    }
+    if (pendingOr && group.length) {
+      group.push(token);
+    } else {
+      if (group.length) groups.push(group);
+      group = [token];
+    }
+    pendingOr = false;
+  }
+  if (group.length) groups.push(group);
+
+  return groups.flatMap((alternatives) => {
+    const negate = alternatives[0].startsWith("!");
+    const bodies = alternatives.map((part, index) =>
+      index === 0 && negate ? part.slice(1) : part,
+    );
+    const usable = bodies
+      .map((part) => part.trim().toLowerCase())
+      .filter((part) =>
+        part && !/^(?:path:|dm:|ext:)/.test(part) && !part.startsWith("*."),
+      );
+    if (!usable.length) {
+      return negate && bodies.every((part) => !part.trim())
+        ? [{ negate, alternatives: [] }]
+        : [];
+    }
+    return [{ negate, alternatives: usable }];
+  });
+}
+
+const wildcardRegexes = new Map<string, RegExp>();
+
+function wildcardRegex(term: string): RegExp {
+  const cached = wildcardRegexes.get(term);
+  if (cached) return cached;
+
+  const characters = [...term];
+  let pattern = "";
+  for (let index = 0; index < characters.length; index += 1) {
+    const character = characters[index];
+    if (character === "*") {
+      if (characters[index + 1] === "*") {
+        pattern += ".*";
+        index += 1;
+      } else {
+        pattern += "[^/\\\\]*";
+      }
+    } else if (character === "?") {
+      pattern += "[^/\\\\]";
+    } else {
+      pattern += character.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    }
+  }
+
+  if (wildcardRegexes.size >= 128) wildcardRegexes.clear();
+  const regex = new RegExp(`^${pattern}$`, "u");
+  wildcardRegexes.set(term, regex);
+  return regex;
 }
 
 export function matchesQuery(text: string, query: string): boolean {
@@ -47,7 +108,11 @@ export function matchesQuery(text: string, query: string): boolean {
   if (!terms.length) return true;
   const haystack = text.toLowerCase();
   return terms.every((term) => {
-    const hit = term.alternatives.some((alternative) => haystack.includes(alternative));
+    const hit = term.alternatives.some((alternative) =>
+      alternative.includes("*") || alternative.includes("?")
+        ? wildcardRegex(alternative).test(haystack)
+        : haystack.includes(alternative),
+    );
     return hit !== term.negate;
   });
 }

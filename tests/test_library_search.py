@@ -6,7 +6,7 @@ from datetime import datetime
 from pathlib import Path
 
 from avior_mediamanagement.library import MovieFile
-from avior_mediamanagement.procedures import library_search
+from avior_mediamanagement.procedures import library_search, match_query
 
 
 def movie(name: str, info_line: str) -> MovieFile:
@@ -318,14 +318,37 @@ def test_a_title_that_only_mentions_the_extension_is_not_a_match() -> None:
 
     assert result["total"] == 0
 
+def test_wildcards_match_the_whole_name_like_everything() -> None:
+    library = [
+        movie("Zebra - Episode", "Doku, 2026, 50 Min."),
+        movie("Der Zebra - Episode", "Doku, 2026, 50 Min."),
+        movie("Zed", "Doku, 2026, 50 Min."),
+    ]
+
+    assert [row["name"] for row in library_search(library, query="Z*")["recordings"]] == [
+        "Zebra - Episode",
+        "Zed",
+    ]
+    assert library_search(library, query="*Zebra*")["total"] == 2
+    assert library_search(library, query="?ebra*")["total"] == 1
+    assert library_search(library, query="?ebra")["total"] == 0
+
+
 def test_wildcards_match_the_way_everything_does() -> None:
     """`*` and `?` are wildcards, not text fragments."""
     assert library_search(LIBRARY, query="tatort*")["total"] == 1
-    assert library_search(LIBRARY, query="?atort")["total"] == 1
+    assert library_search(LIBRARY, query="?atort")["total"] == 0
+    assert library_search(LIBRARY, query="?atort*")["total"] == 1
     assert library_search(LIBRARY, query="*wismar*")["total"] == 1
     assert library_search(LIBRARY, query="tatort* planet*")["total"] == 0
 
 
 def test_a_bar_with_spaces_around_it_is_an_alternation() -> None:
-    """"*.docx | *.xlsx" is one OR, not two terms that must both match."""
+    """`*.docx | *.xlsx` is one OR, not two terms that must both match."""
     assert library_search(LIBRARY, query="Planet | Stralsund")["total"] == 2
+
+
+def test_double_star_is_the_wildcard_that_crosses_path_separators() -> None:
+    path = "/media/tv/series/Zebra.mkv"
+    assert not match_query("path:/media/*/Z*", name="Zebra", path=path)
+    assert match_query("path:/media/**/Z*", name="Zebra", path=path)

@@ -19,6 +19,25 @@ describe("search syntax", () => {
     expect(matchesQuery("In aller Freundschaft (334) - Umwege", '"freund aller"')).toBe(false);
   });
 
+
+  it("matches wildcards against the whole name like Everything", () => {
+    expect(matchesQuery("Zebra - Episode", "Z*")).toBe(true);
+    expect(matchesQuery("Der Zebra - Episode", "Z*")).toBe(false);
+    expect(matchesQuery("Der Zebra - Episode", "*Zebra*")).toBe(true);
+    expect(matchesQuery("Zebra - Episode", "?ebra*")).toBe(true);
+    expect(matchesQuery("Zebra - Episode", "?ebra")).toBe(false);
+  });
+
+  it("allows whitespace around the Everything OR operator", () => {
+    expect(matchesQuery("Wilsberg", "Tatort | Wilsberg")).toBe(true);
+    expect(matchesQuery("In aller Freundschaft", "Tatort | Wilsberg")).toBe(false);
+  });
+
+  it("ignores search fields unavailable to timer lists", () => {
+    expect(matchesQuery("Wilsberg", "Wilsberg path:transcoded")).toBe(true);
+    expect(matchesQuery("Wilsberg", "path:transcoded")).toBe(true);
+    expect(matchesQuery("Wilsberg", "Wilsberg *.mp4")).toBe(true);
+  });
   it("ignores case and surrounding blanks", () => {
     expect(matchesQuery("Wilsberg", "  WILSBERG  ")).toBe(true);
   });

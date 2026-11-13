@@ -724,18 +724,18 @@ matching rows, not just the current page.
 
 ## The search field
 
-Every text field searches the way Everything does, because that is the syntax the
-operator already knows: the Media Library, the Series name field, the timer list,
-the timer plan and the chat tools `library_search`, `lookup` and
-`planned_recordings`.
+The Media Library, overview cross-search, timer list, timer plan, and chat search
+tools use the documented Everything-compatible syntax. The **Series name**
+field selects one series; its suggestions use a typed text fragment.
 
 A filter bar keeps its fields on one line wherever the window is wide enough. The
 fields carry the width their content needs — four digits for a year, a date for
 `Von`/`Bis`, the rest for a title — and the reset is an icon, so the bar does not
 spend a row on a button. Only a bar with more controls than fit wraps, and then
 without cutting a label. The timer and decision lists filter in the browser and
-support the term operators; `path:`, `ext:` and `dm:` need a file, so they only
-exist where a file is searched.
+support terms, `|`, `!`, quotes, and whole-name `*`/`?` wildcards. `path:`,
+`ext:` and `dm:` require file metadata, so those terms are ignored in these
+lists.
 
 The cross-search in the overview asks the server and shows one page of 100 at a
 time. Title, genre, release year and the arrival window are answered by the index;
@@ -749,10 +749,11 @@ survives. The group header counts the matches, the pager names the page.
 | `wilsberg\|tatort` | either term (the `\|` is a plain `|`), spaces around it are allowed |
 | `!trailer` | not this term |
 | `"in aller freund"` | a phrase, spaces and all |
-| `tatort*` · `11?0` | `*` and `?` are wildcards |
+| `Z*` · `*Z*` · `*Z` | a wildcard pattern matches the whole name: starts with Z, contains Z, or ends with Z |
 | `ext:mkv` · `ext:mp4\|mkv` · `ext:jpg;png` | the file ends with that extension |
 | `*.mp4` | the same question in Everything's shorthand |
 | `path:FilmeHD3` | match the full path, not just the file name |
+| `path:/media/**/Z*` | `**` can cross path separators |
 | `dm:7d` · `dm:today` · `dm:2026` · `dm:2026-10` · `dm:2026-10-31` | changed within that window |
 
 Plain words match anywhere in the name and ignore case. `dm:` is the modification
@@ -761,9 +762,10 @@ time is unknown never matches a `dm:` term. `docs/search.md` lists every option
 with examples, and the question mark beside each search field shows the same list
 in the GUI.
 
-Supported is what the library can answer. Everything has more, and these are
-deliberately absent: `ext:`, wildcards `*` and `?`, `regex:`, `content:` and
-`size:` — the size is in the index but not in the rows a search returns.
+This is the supported Everything-compatible subset, not Everything's full
+search language. `regex:`, `content:`, `size:`, `date:`, `dm:` alternatives
+such as `datemodified:`, and the `folder:` / `file:` split are not implemented.
+The size is indexed but not present in the rows a search returns.
 
 ### What each field searches
 
@@ -771,13 +773,13 @@ deliberately absent: `ext:`, wildcards `*` and `?`, `regex:`, `content:` and
 |---|---|---|
 | Media Library · Title or series | file name, with `path:` the full path | all of the above |
 | Media Library · Genre / Root / Log status / Added | a separate filter each | — |
-| Series · Series name | the series part of the file name and of the EPG title | terms, `\|`, `!`, quotes |
-| Timers · Title, subtitle or series | title and subtitle of every timer | terms, `\|`, `!`, quotes |
-| Timer plan · Title or subtitle | title and subtitle of every airing | terms, `\|`, `!`, quotes |
+| Series · Series name | exact series selector; suggestions match a typed fragment | not a query field |
+| Timers · Title, subtitle or series | title and subtitle of every timer | terms, `|`, `!`, quotes, `*`, `?`, `**` |
+| Timer plan · Title or subtitle | title and subtitle of every airing | terms, `|`, `!`, quotes, `*`, `?`, `**` |
 
-The three lists that filter in the browser search the text they show; `path:` and
-`dm:` would have nothing to compare there, which is why they only work in the
-Media Library and in the chat tools.
+The three lists that filter in the browser search the text they show; `path:`,
+`ext:` and `dm:` have no relevant data there, so they only work in the Media
+Library and chat tools.
 
 ### Examples
 

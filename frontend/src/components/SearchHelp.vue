@@ -24,9 +24,10 @@ import { t } from "../i18n";
         <p><code>"in aller freundschaft (1150)"</code> — {{ t("quotes keep a phrase together") }}</p>
         <p><code>wilsberg|rosenheim</code> — {{ t("the bar means either") }}</p>
         <p><code>wilsberg !48</code> — {{ t("the exclamation mark excludes") }}</p>
-        <p><code>tatort*</code>, <code>11?0</code> — {{ t("asterisk and question mark are wildcards") }}</p>
+        <p><code>Z*</code>, <code>*Z*</code>, <code>?ebra*</code> — {{ t("wildcards match the whole name: Z* starts with Z; *Z* contains Z; ? is one character") }}</p>
         <p><code>ext:mkv</code>, <code>ext:mp4|mkv</code>, <code>*.mp4</code> — {{ t("file extension only") }}</p>
         <p><code>path:transcoded</code> — {{ t("the path contains the text") }}</p>
+        <p><code>path:/media/**/Z*</code> — {{ t("double asterisk can cross path separators") }}</p>
         <p><code>dm:7d</code>, <code>dm:today</code>, <code>dm:2025-08</code> — {{ t("the file changed in that window") }}</p>
         <p class="muted">{{ t("The full list is in docs/search.md.") }}</p>
       </div>
