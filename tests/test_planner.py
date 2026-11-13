@@ -403,7 +403,7 @@ def test_an_epg_51_airing_refreshes_a_stereo_recording() -> None:
     )
 
     assert [intent.action for intent in desired.intents] == ["add"]
-    assert "2 channels while the airing offers 6" in desired.intents[0].reason
+    assert "existing movie is stereo while the airing offers multichannel" in desired.intents[0].reason
 
 def test_multiple_good_library_copies_are_one_movie_not_ambiguous() -> None:
     first = library_movie()
@@ -633,6 +633,65 @@ def test_a_multichannel_recording_is_not_refreshed_for_a_51_airing() -> None:
     )
 
     assert [intent.action for intent in desired.intents] == ["skip"]
+
+
+def test_a_50_airing_matches_a_51_recording() -> None:
+    """Only multichannel against stereo counts: 5.0 does not lose against 5.1."""
+    event = epg_event(21, tags=("[5.0]",))
+    desired = plan_movie_timers(
+        [decision(event)],
+        library(library_movie()),
+        timers=(),
+        channels=(),
+        policy=policy(1),
+        quality=quality(),
+        now=NOW,
+        channel_resolutions={"channel-21": 720},
+        log_reader=reader(replace(GOOD_LOG, multichannel=True)),
+    )
+
+    assert [intent.action for intent in desired.intents] == ["skip"]
+    assert desired.intents[0].reason == "an existing copy already matches at 1280x720"
+
+
+def test_a_50_airing_refreshes_a_stereo_recording() -> None:
+    event = epg_event(21, tags=("[5.0]",))
+    desired = plan_movie_timers(
+        [decision(event)],
+        library(library_movie()),
+        timers=(),
+        channels=(),
+        policy=policy(1),
+        quality=quality(),
+        now=NOW,
+        log_reader=reader(replace(GOOD_LOG, multichannel=False)),
+    )
+
+    assert [intent.action for intent in desired.intents] == ["add"]
+    assert desired.intents[0].reason == (
+        "existing movie is stereo while the airing offers multichannel"
+    )
+
+
+def test_a_51_airing_is_not_ranked_above_a_50_airing() -> None:
+    """Equal layout class: the earlier airing wins, not the one with more channels."""
+    events = [
+        decision(epg_event(21, tags=("[5.0]",))),
+        decision(epg_event(22, tags=("[5.1]",))),
+    ]
+    desired = plan_movie_timers(
+        events,
+        library(library_movie()),
+        timers=(),
+        channels=(),
+        policy=policy(1),
+        quality=quality(),
+        now=NOW,
+        log_reader=reader(replace(GOOD_LOG, multichannel=False)),
+    )
+
+    adds = [intent for intent in desired.intents if intent.action == "add"]
+    assert [intent.event.channel_id for intent in adds] == ["channel-21"]
 
 
 def test_an_unknown_channel_resolution_never_triggers_the_resolution_rule() -> None:

@@ -440,12 +440,6 @@ def _best_movie(movies: Sequence[MovieFile]) -> MovieFile | None:
     )
 
 
-def _epg_promises_surround(event: EpgEvent) -> bool:
-    """The EPG advertises 5.0 or 5.1 audio for this airing."""
-    channels = _expected_audio_channels(event.technical_tags)
-    return channels is not None and channels >= 5
-
-
 def _channel_is_1080(channel_id: str, resolutions: Mapping[str, int | None]) -> bool:
     return resolutions.get(channel_id) in {1080, 1088}
 
@@ -522,31 +516,40 @@ def _quality_verdict(
 def _audio_verdict(
     facts: LogFacts, events: Sequence[EpgEvent]
 ) -> tuple[str, str, list[str]]:
+    """Compare the layout class only: multichannel (5.0 or 5.1) against stereo.
+
+    Avior-Go's AudioModule asks whether one side is surround and the other is
+    not; it does not count channels. So a 5.0 airing is neither better nor worse
+    than a 5.1 recording, and the reason names the class instead of a number.
+    """
     if facts.multichannel is None:
         return "unknown", "existing movie audio layout is unknown", []
-    existing_channels = 6 if facts.multichannel else 2
+    existing = "multichannel" if facts.multichannel else "stereo"
     better: list[str] = []
-    aired: set[int] = set()
+    aired_surround = False
+    aired_known = False
     for event in events:
         channels = _expected_audio_channels(event.technical_tags)
         if channels is None:
             continue
-        aired.add(channels)
-        if channels > existing_channels:
+        aired_known = True
+        if channels < 5:
+            continue
+        aired_surround = True
+        if not facts.multichannel:
             better.append(_event_key(event))
-    if not aired:
+    if not aired_known:
         return "unknown", "the airing does not state its audio layout", []
     if better:
-        offered = max(aired)
         return (
             "better",
-            f"existing movie has {existing_channels} channels while the airing offers {offered}",
+            f"existing movie is {existing} while the airing offers multichannel",
             better,
         )
-    if max(aired) < existing_channels:
+    if facts.multichannel and not aired_surround:
         return (
             "worse",
-            f"existing movie has {existing_channels} channels while the airing offers {max(aired)}",
+            f"existing movie is {existing} while the airing offers stereo",
             [],
         )
     return "equal", "audio layout matches", []
@@ -756,8 +759,11 @@ def _quality_rank(event: EpgEvent, channel_names: dict[str, str]) -> int:
     channel_name = channel_names.get(event.channel_id, event.channel_name).casefold()
     resolution = _expected_resolution(channel_name, event.technical_tags)
     pixels = resolution[0] * resolution[1] if resolution else 0
-    channels = _expected_audio_channels(event.technical_tags) or 0
-    return pixels + channels * 100_000
+    # The layout class, not the channel count: 5.0 and 5.1 rank the same, the
+    # same rule the refresh decision applies.
+    channels = _expected_audio_channels(event.technical_tags)
+    layout = 6 if channels is not None and channels >= 5 else 2 if channels else 0
+    return pixels + layout * 100_000
 
 
 def _event_key(event: EpgEvent) -> str:

@@ -47,7 +47,8 @@ media:
   # matched at either end.
   # Let the quality policy decide about airings the library already holds,
   # whatever the rules say: a copy without a usable log, with a log_include
-  # hit, or with fewer pixels or audio channels is recorded again. Off by
+  # hit, or with fewer pixels - or recorded in stereo while the airing is
+  # multichannel - is recorded again. Off by
   # default - it widens every rule at once, so check the plan first.
   refresh_known_recordings: false
   series_banners: []
