@@ -2236,6 +2236,7 @@ class TimerApplication:
                 resolution_pattern=self.config.media.log_quality.resolution_pattern,
             ),
             self.config.quality,
+            log_reader=self._default_log_reader(),
         )
 
     def pool_scan(self, source: str) -> PoolScan | None:
@@ -2321,6 +2322,7 @@ class TimerApplication:
             self._pool_policy(),
             self.last_library,
             self.config.quality,
+            log_reader=self._default_log_reader(),
         )
 
     def short_report(self, scan: ShortScan) -> dict[str, object]:

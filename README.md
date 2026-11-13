@@ -609,6 +609,16 @@ the planned EPG slot and marks a file too short only when the shortfall exceeds
 its configured tolerance. Defaults: 2 minutes for slots up to 10 minutes, 3 up to
 60, 4 up to 90, 5 up to 120, and 6 for longer slots.
 
+A name match alone does not make a pool recording redundant: the timer plan's
+criteria decide, read from the library copy's own recording log. The recording
+counts as a duplicate only when the plan would not record it again. It stays
+unique when the library copy has a missing or unusable log, an `Errors:` sum above
+zero, or a `log_include` hit — the new recording would replace that copy — and when
+it offers a better audio layout (multichannel against stereo) or at least
+`quality.resolution_min_improvement_percent` more pixels, which Avior-Go replaces
+or keeps beside the existing file. An inferior pool file is a duplicate whatever
+the log says: Avior-Go never replaces a better copy with a worse one.
+
 A move carries every file of the recording — `.ts`, `.log`, `.ts.INFO.log`,
 `.txt` — so the archive never holds half a recording. Nothing is deleted and
 nothing is overwritten: an existing file in the archive blocks the move instead.

@@ -18,11 +18,11 @@ import shutil
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
-from typing import Iterable, Sequence
+from typing import Callable, Iterable, Sequence
 
 from .avior_filename import build_avior_output_name
 from .config import QualityConfig
-from .log_metadata import multichannel_state
+from .log_metadata import LogFacts, multichannel_state
 from .library import (
     LibraryIndex,
     MovieFile,
@@ -127,17 +127,24 @@ class PoolScan:
 
     @property
     def duplicates(self) -> tuple[PoolMatch, ...]:
-        """Name matches whose copy is not better than what the library holds.
+        """Name matches whose copy the plan would not replace.
 
         A pool recording with the better picture is no duplicate: discarding it
-        would throw away the copy the operator wants. It is offered under
-        "unique" instead, where a move stays a manual decision.
+        would throw away the copy the operator wants. The same holds when any
+        library copy would be replaced - a broken log, encoding errors or a
+        `log_include` hit. It is offered under "unique" instead, where a move
+        stays a manual decision.
         """
-        return tuple(match for match in self.matches if match.verdict != "better")
+        replaceable = {
+            match.recording.stem for match in self.matches if match.verdict == "better"
+        }
+        return tuple(
+            match for match in self.matches if match.recording.stem not in replaceable
+        )
 
     @property
     def unique(self) -> tuple[PoolRecording, ...]:
-        matched = {match.recording.stem for match in self.matches if match.verdict != "better"}
+        matched = {match.recording.stem for match in self.duplicates}
         return tuple(rec for rec in self.recordings if rec.stem not in matched)
 
     def match_for(self, stem: str) -> PoolMatch | None:
@@ -388,17 +395,27 @@ def scan_pool(
     index: LibraryIndex,
     policy: PoolPolicy | None = None,
     quality: QualityConfig | None = None,
+    log_reader: Callable[[MovieFile], LogFacts | None] | None = None,
 ) -> PoolScan:
     """Match every recording in the pool against the library index.
 
     Read-only: the scan reports what *could* be moved, and leaves the decision
     to the operator. A name that exists in the library makes the pool recording
-    redundant - the rule Avior-Go applies when it decides what to keep.
+    redundant - the rule Avior-Go applies when it decides what to keep. With a
+    log reader the same criteria as the timer plan apply: a library copy the plan
+    would replace does not make the pool file redundant.
     """
     policy = policy or PoolPolicy()
     recordings: list[PoolRecording] = []
     matches: list[PoolMatch] = []
     errors: list[str] = []
+    facts: dict[Path, LogFacts | None] = {}
+
+    def read_log(movie: MovieFile) -> LogFacts | None:
+        """One log read per library file, however many pool rows hit it."""
+        if movie.path not in facts:
+            facts[movie.path] = log_reader(movie)
+        return facts[movie.path]
 
     if not source.is_dir():
         return PoolScan(source=source, archive=archive, errors=(f"pool folder not available: {source}",))
@@ -433,12 +450,23 @@ def scan_pool(
                     library_duration_seconds=movie.duration_seconds,
                     library_width=movie.width,
                     library_height=movie.height,
-                    verdict=quality_verdict(
-                        recording,
-                        movie,
-                        resolution_min_improvement_percent=(
-                            quality.resolution_min_improvement_percent if quality else 20
-                        ),
+                    verdict=(
+                        quality_verdict(
+                            recording,
+                            movie,
+                            resolution_min_improvement_percent=(
+                                quality.resolution_min_improvement_percent if quality else 20
+                            ),
+                        )
+                        if log_reader is None
+                        else pool_copy_verdict(
+                            recording,
+                            movie,
+                            read_log,
+                            resolution_min_improvement_percent=(
+                                quality.resolution_min_improvement_percent if quality else 20
+                            ),
+                        )
                     ),
                 )
             )
@@ -499,6 +527,34 @@ def quality_verdict(
             return "worse"
 
     return "equal"
+
+
+def pool_copy_verdict(
+    recording: PoolRecording,
+    movie: MovieFile,
+    read_log: Callable[[MovieFile], LogFacts | None],
+    *,
+    resolution_min_improvement_percent: int = 20,
+) -> str:
+    """The planner's question for a pool recording: would it be recorded again?
+
+    "better" means Avior-Go would replace the library copy or keep the pool file
+    beside it, so the file is not redundant. The media comparison comes first, as
+    in the plan: an inferior recording is never kept, whatever the library log
+    says. A missing or unusable log, encoding errors or a `log_include` hit then
+    make the pool file the copy worth keeping.
+    """
+    verdict = quality_verdict(
+        recording,
+        movie,
+        resolution_min_improvement_percent=resolution_min_improvement_percent,
+    )
+    if verdict == "worse":
+        return verdict
+    facts = read_log(movie)
+    if facts is None or not facts.usable or facts.errors > 0 or facts.include_hits:
+        return "better"
+    return verdict
 
 
 def _safe_size(path: Path) -> int:
@@ -803,6 +859,7 @@ def scan_short(
     policy: PoolPolicy | None = None,
     library: LibraryIndex | None = None,
     quality: QualityConfig | None = None,
+    log_reader: Callable[[MovieFile], LogFacts | None] | None = None,
 ) -> ShortScan:
     """Compare what was recorded with what the sidecar planned.
 
@@ -812,6 +869,14 @@ def scan_short(
     library will read once the file is converted.
     """
     policy = policy or PoolPolicy()
+    facts: dict[Path, LogFacts | None] = {}
+
+    def read_log(movie: MovieFile) -> LogFacts | None:
+        """One log read per library file, however many pool rows hit it."""
+        if movie.path not in facts:
+            facts[movie.path] = log_reader(movie)
+        return facts[movie.path]
+
     if not source.is_dir():
         return ShortScan(source=source, archive=archive, errors=(f"pool folder not available: {source}",))
 
@@ -919,22 +984,33 @@ def scan_short(
                 else library_candidates(library, identities[recording.stem], by_avior, tiers)
             )
             # One copy the recording does not beat is enough: the film is here.
-            matches = [
-                movie
-                for movie in hits
-                if quality_verdict(
-                    recording,
+            # A copy the plan would replace keeps the recording unique.
+            threshold = quality.resolution_min_improvement_percent if quality else 20
+            verdicts = [
+                (
                     movie,
-                    resolution_min_improvement_percent=(
-                        quality.resolution_min_improvement_percent if quality else 20
+                    quality_verdict(
+                        recording,
+                        movie,
+                        resolution_min_improvement_percent=threshold,
+                    )
+                    if log_reader is None
+                    else pool_copy_verdict(
+                        recording,
+                        movie,
+                        read_log,
+                        resolution_min_improvement_percent=threshold,
                     ),
                 )
-                != "better"
+                for movie in hits
             ]
-            if not matches:
+            matches = [movie for movie, verdict in verdicts if verdict != "better"]
+            replaced = [movie for movie, verdict in verdicts if verdict == "better"]
+            if replaced or not matches:
                 if hits:
-                    # Longer than every copy the library holds: keeping it is the
-                    # point, so it is never offered for a move.
+                    # The recording would replace a copy (better picture, broken
+                    # log) or is longer than every copy: keeping it is the point,
+                    # so it is never offered for a move.
                     better.add(recording.stem)
                 unique.append(recording)
             else:

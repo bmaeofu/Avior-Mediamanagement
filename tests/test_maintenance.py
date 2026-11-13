@@ -51,6 +51,23 @@ def movie(path: Path, duration: str, plot: str, info: str = "Spielfilm USA 1940"
     )
 
 
+def library_log(path: Path, errors: int = 0) -> None:
+    """A current-format recording log beside a library file, as Avior-Go writes it."""
+    path.with_suffix(".log").write_text(
+        "Device: DVBViewer\n"
+        "EventID: 1, PDC: 2026\n"
+        "Timer Name: Rebecca\n"
+        "Timer Start: 01.11.2026 20:15:00\n"
+        "Timer Duration: 02:05:00\n"
+        "arte HD (deu) 01/11/2026\n"
+        "20:13:06 / 00:00:00 (~ 0,00 MB) Start\n"
+        "21:00:00 / 00:44:00 (~ 10,00 MB) Stop\n"
+        "Total Size: 1,00 GB (1000 Bytes)\n"
+        f"Errors: {errors}\n",
+        encoding="utf-8",
+    )
+
+
 def index_with(*movies: MovieFile) -> LibraryIndex:
     by_key: dict[str, tuple[MovieFile, ...]] = {}
     for entry in movies:
@@ -615,6 +632,111 @@ def test_duration_difference_alone_does_not_change_pool_quality(tmp_path: Path) 
 
     assert verdicts == ["equal", "equal"]
 
+def test_a_library_copy_with_errors_keeps_the_pool_recording_unique(tmp_path: Path) -> None:
+    """A copy the planner would replace is no reason to discard the pool file."""
+    from avior_mediamanagement.log_metadata import LogFacts
+
+    pool = tmp_path / "pool"
+    pool.mkdir()
+    short_recording(pool, "Rebecca_2026-11-01-20-13-06-arte HD (deu)", "02:05:00", "02:04:00")
+    library = make_index(tmp_path)
+    broken = LogFacts(
+        current_format=True,
+        complete=True,
+        errors=3,
+        width=None,
+        height=None,
+        duration_seconds=None,
+        multichannel=None,
+        include_hits=(),
+    )
+
+    scan = scan_short(
+        pool, tmp_path / "archive", library=library, log_reader=lambda movie: broken
+    )
+
+    assert scan.duplicates == ()
+    assert [entry.stem for entry in scan.unique] == [
+        "Rebecca_2026-11-01-20-13-06-arte HD (deu)"
+    ]
+
+
+def test_a_library_copy_without_a_log_keeps_the_pool_recording_unique(tmp_path: Path) -> None:
+    pool = tmp_path / "pool"
+    pool.mkdir()
+    short_recording(pool, "Rebecca_2026-11-01-20-13-06-arte HD (deu)", "02:05:00", "02:04:00")
+    library = make_index(tmp_path)
+
+    scan = scan_short(
+        pool, tmp_path / "archive", library=library, log_reader=lambda movie: None
+    )
+
+    assert scan.duplicates == ()
+
+
+def test_a_healthy_library_copy_still_makes_the_recording_a_duplicate(tmp_path: Path) -> None:
+    from avior_mediamanagement.log_metadata import LogFacts
+
+    pool = tmp_path / "pool"
+    pool.mkdir()
+    short_recording(pool, "Rebecca_2026-11-01-20-13-06-arte HD (deu)", "02:05:00", "02:04:00")
+    library = make_index(tmp_path)
+    healthy = LogFacts(
+        current_format=True,
+        complete=True,
+        errors=0,
+        width=None,
+        height=None,
+        duration_seconds=None,
+        multichannel=None,
+        include_hits=(),
+    )
+
+    scan = scan_short(
+        pool, tmp_path / "archive", library=library, log_reader=lambda movie: healthy
+    )
+
+    assert [entry.stem for entry in scan.duplicates] == [
+        "Rebecca_2026-11-01-20-13-06-arte HD (deu)"
+    ]
+    assert scan.unique == ()
+
+
+def test_a_broken_library_copy_keeps_the_pool_recording_out_of_the_duplicates(
+    tmp_path: Path,
+) -> None:
+    """The long pool applies the same rule as the short one."""
+    from avior_mediamanagement.log_metadata import LogFacts
+
+    pool = tmp_path / "pool"
+    pool.mkdir()
+    pool_recording(pool, "Rebecca_2026-11-01-20-13-06-arte HD (deu)", "02:05:00", PLOT)
+    library = make_index(tmp_path)
+    broken = LogFacts(
+        current_format=True,
+        complete=True,
+        errors=1,
+        width=None,
+        height=None,
+        duration_seconds=None,
+        multichannel=None,
+        include_hits=(),
+    )
+
+    scan = scan_pool(
+        pool,
+        tmp_path / "archive",
+        library,
+        DEFAULT_POLICY,
+        log_reader=lambda movie: broken,
+    )
+
+    assert scan.duplicates == ()
+    assert [entry.stem for entry in scan.unique] == [
+        "Rebecca_2026-11-01-20-13-06-arte HD (deu)"
+    ]
+
+
 def test_the_pools_endpoint_answers_for_a_short_pool_with_duplicates(tmp_path: Path) -> None:
     """The report of a short pool names duplicates - and must not 500."""
     from fastapi.testclient import TestClient
@@ -652,6 +774,7 @@ timer:
         encoding="utf-8",
     )
     library = make_index(tmp_path)
+    library_log(library.movies[0].path)
     app = create_app(
         config,
         tmp_path / "state",
@@ -684,12 +807,10 @@ def test_a_duplicate_row_carries_play_links_for_both_recordings(tmp_path: Path) 
     short_recording(pool, "Rebecca_2026-11-01-20-13-06-arte HD (deu)", "02:05:00", "01:30:00")
 
     (tmp_path / "library").mkdir()
-    # The library path has to sit under a configured playback root, as it does in
-    # the container; the temporary file only exists for the scan.
-    library_movie = replace(
-        movie(tmp_path / "library" / "Rebecca.mkv", "02:05:00", PLOT),
-        path=Path("/media/tv/KrimiHD/Rebecca.mkv"),
-    )
+    # The real file has to exist under the configured playback root, so the scan
+    # can read its recording log; the path map turns it into a link.
+    library_movie = movie(tmp_path / "library" / "Rebecca.mkv", "02:05:00", PLOT)
+    library_log(library_movie.path)
     library = index_with(library_movie)
 
     config = tmp_path / "config.yaml"
@@ -705,6 +826,7 @@ playback:
     template: "dvbplay://{{{{path}}}}"
     path_map:
       "/media": 192.168.178.75/media
+      "{tmp_path.as_posix()}": 192.168.178.75/appdata
       "{pool.as_posix()}": 192.168.178.75/recording_pool
 channels: []
 film_rules: []
