@@ -487,7 +487,6 @@ def test_the_season_field_reads_the_standardised_marker() -> None:
             "channels": [],
             "film_rules": [],
             "quality": {
-                "duration_tolerance_percent": 20,
                 "resolution_min_improvement_percent": 20,
                 "audio_accuracy": "medium",
             },

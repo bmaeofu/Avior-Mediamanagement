@@ -377,7 +377,6 @@ class FilmRuleConfig(StrictModel):
 
 
 class QualityConfig(StrictModel):
-    duration_tolerance_percent: int = Field(ge=0, le=100)
     resolution_min_improvement_percent: int = Field(ge=0, le=100)
     audio_accuracy: Literal["low", "medium", "high"]
 

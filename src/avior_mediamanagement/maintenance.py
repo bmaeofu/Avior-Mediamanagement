@@ -439,9 +439,6 @@ def scan_pool(
                         resolution_min_improvement_percent=(
                             quality.resolution_min_improvement_percent if quality else 20
                         ),
-                        duration_tolerance_percent=(
-                            quality.duration_tolerance_percent if quality else 20
-                        ),
                     ),
                 )
             )
@@ -470,33 +467,16 @@ def video_file(files: Iterable[Path]) -> Path | None:
     )
 
 
-def _sidecar_seconds(value: str | None) -> int | None:
-    """`01:30:00` from a sidecar as seconds, None when it is not a time."""
-    if not value:
-        return None
-    parts = value.strip().split(":")
-    if len(parts) != 3:
-        return None
-    try:
-        hours, minutes, seconds = (int(part) for part in parts)
-    except ValueError:
-        return None
-    return hours * 3600 + minutes * 60 + seconds
-
-
 def quality_verdict(
     recording: PoolRecording,
     movie: MovieFile,
     *,
     resolution_min_improvement_percent: int = 20,
-    duration_tolerance_percent: int = 20,
 ) -> str:
-    """Whether a pool recording is better, equal or worse than the library copy.
+    """Compare picture and audio quality with an existing library copy.
 
-    The same rank the planner uses (`_quality_rank`): pixels plus the audio
-    channels, with the configured improvement needed before one side counts as
-    better. A copy of the same film that is clearly worse is no duplicate - it is
-    the broken file the pool is there for.
+    Recording length is not a quality dimension. Short-pool completeness is
+    evaluated separately against the planned slot using minute-based tolerances.
     """
     pool_pixels = (recording.width or 0) * (recording.height or 0)
     movie_pixels = (movie.width or 0) * (movie.height or 0)
@@ -518,17 +498,6 @@ def quality_verdict(
         if pool_channels < movie_channels:
             return "worse"
 
-    # A pool recording carries the planned length in its sidecar, a short one the
-    # length it actually reached - both answer "how long is this file".
-    pool_seconds = _sidecar_seconds(getattr(recording, "duration", None))
-    if pool_seconds is None:
-        pool_seconds = getattr(recording, "recorded_seconds", None)
-    if pool_seconds and movie.duration_seconds:
-        slack = movie.duration_seconds * (duration_tolerance_percent / 100)
-        if pool_seconds < movie.duration_seconds - slack:
-            return "worse"
-        if pool_seconds > movie.duration_seconds + slack:
-            return "better"
     return "equal"
 
 
@@ -958,9 +927,6 @@ def scan_short(
                     movie,
                     resolution_min_improvement_percent=(
                         quality.resolution_min_improvement_percent if quality else 20
-                    ),
-                    duration_tolerance_percent=(
-                        quality.duration_tolerance_percent if quality else 20
                     ),
                 )
                 != "better"

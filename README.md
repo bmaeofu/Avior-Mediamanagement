@@ -115,9 +115,8 @@ what the database holds. The cookie is `HttpOnly` and `SameSite=Lax`; it is not
 - `media.log_quality`: reads the recording `.log` beside a matched `.mkv`. The format is identified by the `Timer Name:` header line; the log supplies the encoding-error count (every `Errors: <n>` is summed, as avior-dedup does), the video resolution from the `PID ... Video` lines, and the audio layout from the recording start window. The last audio line in that window wins. A named layout decides (`5.1`/`5.0` surround, `stereo`/`2.0` stereo); otherwise the format does: MP2 and MP3 are DVB's two-channel formats and count as stereo, while AC3 without a layout and AAC stay unknown, because either layout is possible. A log with no recognisable audio line is unknown, never stereo. `resolution_pattern` and `audio_start_window_seconds` remain accepted for existing configurations.
   - `resolution_pattern`: regex with one capture group, applied to the `PID ... Video` lines.
   - `audio_start_window_seconds`: only the first N seconds after `Start` decide multichannel vs stereo, and the **last** AC3 audio-state line in that window wins (`AC3 Audio 5.1` → multichannel, `AC3 Audio Stereo` → stereo, `AC3 3/2` → multichannel). This mirrors avior-dedup's `is_multichannel_from_log()` so both tools reach the same verdict for the same file; 629 library recordings were verified identical.
-  - Recording duration comes from `Recorded/Length` at minute precision, sufficient for the configured percentage tolerance.
   - ffprobe only runs when the log is missing/outdated or a field cannot be read. Verified: zero ffprobe calls on 629 recordings with a current log.
-- `quality.duration_tolerance_percent`: maximum sidecar-runtime difference accepted as identity evidence and maximum recorded-duration shortfall accepted as complete. Resolution-improvement and audio-comparison thresholds are independent; missing metadata remains unknown.
+- Existing configs must remove the obsolete `quality.duration_tolerance_percent` key; strict validation rejects unknown fields. Short-pool completeness uses the minute-based `maintenance.short_pools[].tolerance` bands instead.
 - `timer.max_open_timers_per_movie`: maximum simultaneous active/future timers for a canonical movie. Candidates are spread across service dates before a second airing on one date is selected.
 - `timer.all_audio_tracks`: DVBMS records the audio track DVBViewer defined as the first one for that channel — the `(AC3,deu)` in the channel name. Set this to `true` to record every track instead. A film rule can override it per rule with `all_audio_tracks: true`; the value reaches the timer as the `audio` parameter.
 - `timer.reconciliation_interval_seconds`: automatic cycles follow the EPG refresh, because the plan cannot change while the snapshot is unchanged. The value is the minimum delay between two cycles and the retry delay after a failed one. Only a manual cycle (the Overview button or `POST /api/reconcile`) runs immediately. A config save, an exclusion and an inclusion are stored and apply with the next scheduled cycle, so no click starts a run of its own.
@@ -600,18 +599,11 @@ moved independently of the others.
 The compose file mounts the share as `/recording_pool:rw` — the only writable
 path besides `/config` and `/state`; the media roots stay read-only.
 
-**A recording counts as duplicate only when the library holds the same film with
-a comparable runtime *and* the same plot.** Both values come from the `.txt`
-beside each file, so two episodes of one series are not confused with each other,
-and a different cut is not thrown away. The plot is compared as a **word set**,
-not as a text: a broadcaster rewrites and reorders a description between airings,
-and 50 % shared words is what separates the cases measured here (one film, two
-airings: 100 %; two episodes of one series: 11 %). Comparable means within
-`quality.duration_tolerance_percent` — two airings of one film never carry the
-same EPG slot (01:30 one year, 01:35 the next), and an exact match would keep
-every re-airing in the pool. Everything that matches on the name alone but
-fails on runtime or plot stays in the pool and is listed under *Kept for review*
-with the reason.
+**Pool quality compares picture resolution and audio layout, not recording runtime.**
+The short-pool Length check is separate: it compares actual recorded duration with
+the planned EPG slot and marks a file too short only when the shortfall exceeds
+its configured tolerance. Defaults: 2 minutes for slots up to 10 minutes, 3 up to
+60, 4 up to 90, 5 up to 120, and 6 for longer slots.
 
 A move carries every file of the recording — `.ts`, `.log`, `.ts.INFO.log`,
 `.txt` — so the archive never holds half a recording. Nothing is deleted and

@@ -139,7 +139,6 @@ export const de: Record<string, string> = {
   "Describe what the pattern should match and give one or two examples. A local model drafts the pattern; the service compiles it and checks every example before you apply it.":
     "Beschreibe, was das Muster treffen soll, und gib ein oder zwei Beispiele. Ein lokales Modell entwirft das Muster; der Dienst kompiliert es und prüft jedes Beispiel, bevor du es übernimmst.",
   "Description of this airing": "Beschreibung dieser Sendung",
-  "Duplicate and quality thresholds": "Schwellen für Duplikate und Qualität",
   Duration: "Dauer",
   "Duration from": "Dauer ab",
   "Duration to": "Dauer bis",
@@ -267,7 +266,6 @@ export const de: Record<string, string> = {
   Previous: "Zurück",
   Programme: "Sendung",
   "Programmed because": "Eingeplant, weil",
-  "Quality policy": "Qualitätsrichtlinie",
   RECINFO: "DATEIEN",
   "Reconciliation runs": "Abgleich-Läufe",
   "Recorded by a timer": "Von einem Timer aufgenommen",
@@ -300,7 +298,6 @@ export const de: Record<string, string> = {
     "Regeln laufen deterministisch über EPG-Felder. Neue Regeln starten deaktiviert; ein optionales LLM klassifiziert nur ungeklärte Sendungen. „Treffer zählen“ wendet die Regeln auf den aktuellen EPG-Snapshot an, sodass eine Bedingung, die nie greift, schon vor dem Speichern sichtbar wird.",
   "Run history": "Laufhistorie",
   Runtime: "Laufzeit",
-  "Runtime identity / completeness tolerance (%)": "Toleranz für Laufzeitidentität / Vollständigkeit (%)",
   "Save and apply": "Speichern und anwenden",
   "Save and apply configuration": "Konfiguration speichern und anwenden",
   "Saving validates and persists this policy. No run starts; the next scheduled cycle applies it. Only timers confirmed as app-managed can be edited or removed.":
@@ -350,8 +347,6 @@ export const de: Record<string, string> = {
     "Die Regel wird nur aus dem Editor entfernt. Die Konfiguration behält sie, bis du „Speichern und anwenden“ drückst; Abbrechen genügt, um sie zu behalten.",
   "The switch above shows matching / total.": "Der Schalter oben zeigt Treffer / Gesamt.",
   "The timer list could not be read": "Die Timer-Liste konnte nicht gelesen werden",
-  "The tolerance gates sidecar-runtime identity and recorded-duration completeness. Unknown metadata remains unknown. Resolution and audio refreshes are decided by the recording log against the EPG, not by a threshold.":
-    "Die Toleranz begrenzt Laufzeitidentität und Vollständigkeit der aufgezeichneten Dauer. Unbekannte Metadaten bleiben unbekannt. Auflösung und Audio werden über das Aufnahme-Log gegen das EPG entschieden, nicht über einen Schwellenwert.",
   "These timers were not created by this service — they come from saved searches in DVBMS. They are listed because a managed timer already records the same broadcast, or because the library holds that recording in a quality that passes the policy. Deleting them is not reversible here; DVBMS cannot recreate them.":
     "Diese Timer wurden nicht von diesem Dienst angelegt — sie stammen aus gespeicherten Suchen in DVBMS. Sie erscheinen, weil ein verwalteter Timer dieselbe Sendung bereits aufnimmt oder die Bibliothek diese Aufnahme in einer Qualität enthält, die der Richtlinie genügt. Löschen ist hier nicht umkehrbar; DVBMS kann sie nicht neu anlegen.",
   "These timers were not created by this service. They come from saved searches or from another client, and DVBMS cannot recreate them. The next reconciliation schedules the airings your rules want as managed timers again.":

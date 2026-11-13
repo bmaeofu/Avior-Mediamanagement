@@ -31,7 +31,6 @@ def valid_config() -> dict:
             }
         ],
         "quality": {
-            "duration_tolerance_percent": 20,
             "resolution_min_improvement_percent": 20,
             "audio_accuracy": "medium",
         },
@@ -164,7 +163,6 @@ def test_unknown_iana_timezone_is_rejected(tmp_path: Path) -> None:
     "section,key",
     [
         ("timer", "max_open_timers_per_movie"),
-        ("quality", "duration_tolerance_percent"),
         ("quality", "resolution_min_improvement_percent"),
         ("quality", "audio_accuracy"),
     ],
@@ -467,7 +465,6 @@ def test_every_pool_folder_is_one_task_with_its_own_archive(tmp_path: Path) -> N
 server:
   base_url: "http://dvbms:8089"
 quality:
-  duration_tolerance_percent: 20
   resolution_min_improvement_percent: 20
   audio_accuracy: "medium"
 timer:
@@ -503,7 +500,6 @@ def test_a_pool_folder_may_not_appear_twice(tmp_path: Path) -> None:
 server:
   base_url: "http://dvbms:8089"
 quality:
-  duration_tolerance_percent: 20
   resolution_min_improvement_percent: 20
   audio_accuracy: "medium"
 timer:

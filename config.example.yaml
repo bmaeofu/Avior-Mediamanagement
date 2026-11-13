@@ -321,9 +321,6 @@ film_rules:
         value: 'Tigerenten Club|Shaun das Schaf|Die Pfefferkörner|Rote Rosen|Sturm der Liebe|Wer weiß denn sowas|Gefragt - Gejagt|Meister des Alltags|Quizduell-Olymp'
 
 quality:
-  duration_tolerance_percent: 20
-  # Deprecated: kept so existing configurations stay valid. A refresh is decided
-  # by the recording log against the EPG, not by these thresholds.
   resolution_min_improvement_percent: 20
   audio_accuracy: "medium"
 

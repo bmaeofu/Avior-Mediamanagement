@@ -113,7 +113,6 @@ def policy(max_open: int = 2) -> TimerConfig:
 
 def quality() -> QualityConfig:
     return QualityConfig(
-        duration_tolerance_percent=20,
         resolution_min_improvement_percent=20,
         audio_accuracy="medium",
     )

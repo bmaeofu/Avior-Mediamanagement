@@ -239,8 +239,6 @@ film_rules:
         value: "Dokumentarischer"
 
 quality:
-  # Sidecar runtime must agree within 20% for identity; same tolerance for completeness.
-  duration_tolerance_percent: 20
   resolution_min_improvement_percent: 20
   audio_accuracy: "medium"
 

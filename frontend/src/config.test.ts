@@ -19,7 +19,7 @@ const publicConfig: AppConfig = {
     enabled: true,
     conditions: [{ field: "subtitle", operator: "contains", value: "Spielfilm" }],
   }],
-  quality: { duration_tolerance_percent: 20, resolution_min_improvement_percent: 20, audio_accuracy: "medium" },
+  quality: { resolution_min_improvement_percent: 20, audio_accuracy: "medium" },
   timer: {
     max_open_timers_per_movie: 2,
     pre_minutes: 2,
@@ -91,7 +91,7 @@ describe("config round trip", () => {
       "  exclude: [NaturNah]",
       "channels: []",
       "film_rules: []",
-      "quality: {duration_tolerance_percent: 20, resolution_min_improvement_percent: 20, audio_accuracy: medium}",
+      "quality: {resolution_min_improvement_percent: 20, audio_accuracy: medium}",
       "timer: {max_open_timers_per_movie: 2, pre_minutes: 2, post_minutes: 2, recording_folder: Auto,",
       "  recording_format: 2, priority: 50, after_process: null, reconciliation_interval_seconds: 300,",
       "  timezone: Europe/Berlin}",

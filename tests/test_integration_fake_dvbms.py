@@ -179,7 +179,6 @@ def _write_config(path: Path) -> None:
             "conditions": [{"field": "subtitle", "operator": "contains", "value": "Spielfilm"}],
         }],
         "quality": {
-            "duration_tolerance_percent": 20,
             "resolution_min_improvement_percent": 20,
             "audio_accuracy": "medium",
         },

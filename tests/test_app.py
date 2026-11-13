@@ -181,7 +181,6 @@ def write_config(path: Path, film_rules=None, schedule_at=None, search_paths=Non
             }
         ],
         "quality": {
-            "duration_tolerance_percent": 20,
             "resolution_min_improvement_percent": 20,
             "audio_accuracy": "medium",
         },
@@ -3159,7 +3158,6 @@ def test_a_channel_entry_overrides_the_timer_defaults() -> None:
             ],
             "film_rules": [],
             "quality": {
-                "duration_tolerance_percent": 20,
                 "resolution_min_improvement_percent": 20,
                 "audio_accuracy": "medium",
             },

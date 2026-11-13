@@ -585,6 +585,36 @@ def test_a_pool_copy_that_is_better_is_no_duplicate(tmp_path: Path) -> None:
     assert quality_verdict(worse, library_movie) == "worse"
     assert quality_verdict(same, library_movie) in {"equal", "better"}
 
+def test_duration_difference_alone_does_not_change_pool_quality(tmp_path: Path) -> None:
+    from avior_mediamanagement.maintenance import PoolRecording, quality_verdict
+
+    library_movie = replace(
+        make_index(tmp_path).movies[0],
+        duration_seconds=60 * 60,
+        width=None,
+        height=None,
+        audio_channels=(),
+    )
+    recording = PoolRecording(
+        stem="x",
+        title="X",
+        channel="arte",
+        recorded_at=datetime(2026, 1, 1),
+        files=(),
+        size=1,
+        duration="00:20:00",
+        width=None,
+        height=None,
+        audio=None,
+    )
+
+    verdicts = [
+        quality_verdict(recording, library_movie),
+        quality_verdict(replace(recording, duration="02:00:00"), library_movie),
+    ]
+
+    assert verdicts == ["equal", "equal"]
+
 def test_the_pools_endpoint_answers_for_a_short_pool_with_duplicates(tmp_path: Path) -> None:
     """The report of a short pool names duplicates - and must not 500."""
     from fastapi.testclient import TestClient
@@ -611,7 +641,6 @@ maintenance:
   - source: {pool.as_posix()}
     archive: {archive.as_posix()}
 quality:
-  duration_tolerance_percent: 20
   resolution_min_improvement_percent: 20
   audio_accuracy: medium
 timer:
@@ -684,7 +713,6 @@ maintenance:
   - source: {pool.as_posix()}
     archive: {archive.as_posix()}
 quality:
-  duration_tolerance_percent: 20
   resolution_min_improvement_percent: 20
   audio_accuracy: medium
 timer:

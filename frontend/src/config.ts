@@ -55,7 +55,6 @@ export interface AppConfig {
   channels: ChannelConfig[];
   film_rules: FilmRule[];
   quality: {
-    duration_tolerance_percent: number;
     resolution_min_improvement_percent: number;
     audio_accuracy: "low" | "medium" | "high";
   };

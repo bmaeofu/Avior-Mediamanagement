@@ -3821,14 +3821,6 @@ onBeforeUnmount(() => {
                 </v-card>
 
                 <v-card class="content-card">
-                  <div class="card-heading"><div><h3>{{ t("Duplicate and quality thresholds") }} <span class="eyebrow">{{ t("Quality policy") }}</span></h3></div><v-icon icon="mdi-shield-check-outline" /></div>
-                  <div class="field-grid">
-                    <v-text-field v-model.number="config.quality.duration_tolerance_percent" type="number" min="0" max="100" :label="t('Runtime identity / completeness tolerance (%)')" />
-                  </div>
-                  <p class="muted small-note">{{ t("The tolerance gates sidecar-runtime identity and recorded-duration completeness. Unknown metadata remains unknown. Resolution and audio refreshes are decided by the recording log against the EPG, not by a threshold.") }}</p>
-                </v-card>
-
-                <v-card class="content-card">
                   <div class="card-heading"><div><h3>{{ t("Scheduling defaults") }} <span class="eyebrow">{{ t("Timer policy") }}</span></h3></div><v-icon icon="mdi-timer-cog-outline" /></div>
                   <div class="field-grid">
                     <v-text-field v-model.number="config.timer.max_open_timers_per_movie" type="number" min="1" :label="t('Maximum open timers per movie')" />
