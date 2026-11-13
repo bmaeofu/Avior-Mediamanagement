@@ -702,6 +702,44 @@ def test_a_healthy_library_copy_still_makes_the_recording_a_duplicate(tmp_path: 
     assert scan.unique == ()
 
 
+def test_the_library_log_supplies_the_quality_the_index_does_not_hold(
+    tmp_path: Path,
+) -> None:
+    """A name-only index has no pixels; the log beside the file does."""
+    from avior_mediamanagement.log_metadata import LogFacts
+
+    pool = tmp_path / "pool"
+    pool.mkdir()
+    stem = "Rebecca_2026-11-01-20-13-06-arte HD (deu)"
+    short_recording(pool, stem, "02:05:00", "02:04:00")
+    with (pool / f"{stem}.log").open("a", encoding="utf-8") as handle:
+        handle.write(
+            "20:13:10 / 00:00:04 (~ 0,10 MB) PID 5351: H.264 Video, 16:9, 1920x1080, 50 fps\n"
+            "20:13:12 / 00:00:06 (~ 0,10 MB) PID 5356: AC3 Audio 5.1, 48 khz, 448 kbps\n"
+        )
+    # The index entry is name-only, as the live one is.
+    library = index_with(
+        replace(make_index(tmp_path).movies[0], width=None, height=None, audio_channels=())
+    )
+    smaller = LogFacts(
+        current_format=True,
+        complete=True,
+        errors=0,
+        width=1280,
+        height=720,
+        duration_seconds=None,
+        multichannel=False,
+        include_hits=(),
+    )
+
+    scan = scan_short(
+        pool, tmp_path / "archive", library=library, log_reader=lambda movie: smaller
+    )
+
+    assert scan.duplicates == ()
+    assert [entry.stem for entry in scan.unique] == [stem]
+
+
 def test_a_broken_library_copy_keeps_the_pool_recording_out_of_the_duplicates(
     tmp_path: Path,
 ) -> None:

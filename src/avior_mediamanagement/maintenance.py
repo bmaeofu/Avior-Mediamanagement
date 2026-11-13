@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import re
 import shutil
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
 from typing import Callable, Iterable, Sequence
@@ -544,17 +544,39 @@ def pool_copy_verdict(
     says. A missing or unusable log, encoding errors or a `log_include` hit then
     make the pool file the copy worth keeping.
     """
+    facts = read_log(movie)
     verdict = quality_verdict(
         recording,
-        movie,
+        _movie_with_log_quality(movie, facts),
         resolution_min_improvement_percent=resolution_min_improvement_percent,
     )
     if verdict == "worse":
         return verdict
-    facts = read_log(movie)
     if facts is None or not facts.usable or facts.errors > 0 or facts.include_hits:
         return "better"
     return verdict
+
+
+def _movie_with_log_quality(
+    movie: MovieFile, facts: LogFacts | None
+) -> MovieFile:
+    """Fill the picture and audio a name-only library index does not carry.
+
+    The walk reads names, so `width`, `height` and `audio_channels` stay empty for
+    most entries; the recording log beside the file states them. Without this the
+    comparison could only ever answer "equal".
+    """
+    if facts is None:
+        return movie
+    channels = movie.audio_channels
+    if not channels and facts.multichannel is not None:
+        channels = (6,) if facts.multichannel else (2,)
+    return replace(
+        movie,
+        width=movie.width or facts.width,
+        height=movie.height or facts.height,
+        audio_channels=channels,
+    )
 
 
 def _safe_size(path: Path) -> int:
