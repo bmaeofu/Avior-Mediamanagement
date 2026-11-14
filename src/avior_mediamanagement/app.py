@@ -2237,6 +2237,7 @@ class TimerApplication:
             ),
             self.config.quality,
             log_reader=self._default_log_reader(),
+            lower_quality_action=self.duplicate_policy.lower_quality_action,
         )
 
     def pool_scan(self, source: str) -> PoolScan | None:
@@ -2348,6 +2349,7 @@ class TimerApplication:
             self.last_library,
             self.config.quality,
             log_reader=self._default_log_reader(),
+            lower_quality_action=self.duplicate_policy.lower_quality_action,
         )
 
     def short_report(self, scan: ShortScan) -> dict[str, object]:

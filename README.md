@@ -616,8 +616,11 @@ unique when the library copy has a missing or unusable log, an `Errors:` sum abo
 zero, or a `log_include` hit — the new recording would replace that copy — and when
 it offers a better audio layout (multichannel against stereo) or at least
 `quality.resolution_min_improvement_percent` more pixels, which Avior-Go replaces
-or keeps beside the existing file. An inferior pool file is a duplicate whatever
-the log says: Avior-Go never replaces a better copy with a worse one.
+or keeps beside the existing file. An inferior pool file follows
+`lower_quality_action`: with `discard` it is a duplicate, with `keep` Avior-Go
+keeps it beside the better copy, so it stays unique. A missing or unusable log,
+`Errors:` above zero or a `log_include` hit in the library copy always keeps the
+recording unique: the plan would record that replacement.
 
 A move carries every file of the recording — `.ts`, `.log`, `.ts.INFO.log`,
 `.txt` — so the archive never holds half a recording. Nothing is deleted and

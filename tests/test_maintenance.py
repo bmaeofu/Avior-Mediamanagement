@@ -740,6 +740,50 @@ def test_the_library_log_supplies_the_quality_the_index_does_not_hold(
     assert [entry.stem for entry in scan.unique] == [stem]
 
 
+def test_a_worse_pool_copy_is_no_duplicate_when_avior_go_keeps_it(tmp_path: Path) -> None:
+    """With lower_quality_action = keep the file is encoded beside the copy."""
+    from avior_mediamanagement.log_metadata import LogFacts
+
+    pool = tmp_path / "pool"
+    pool.mkdir()
+    stem = "Rebecca_2026-11-01-20-13-06-arte HD (deu)"
+    short_recording(pool, stem, "02:05:00", "02:04:00")
+    with (pool / f"{stem}.log").open("a", encoding="utf-8") as handle:
+        handle.write("20:13:10 / 00:00:04 (~ 0,10 MB) PID 5351: H.264 Video, 16:9, 1280x720, 50 fps\n")
+    library = index_with(
+        replace(make_index(tmp_path).movies[0], width=None, height=None, audio_channels=())
+    )
+    bigger = LogFacts(
+        current_format=True,
+        complete=True,
+        errors=0,
+        width=1920,
+        height=1080,
+        duration_seconds=None,
+        multichannel=None,
+        include_hits=(),
+    )
+
+    kept = scan_short(
+        pool,
+        tmp_path / "archive",
+        library=library,
+        log_reader=lambda movie: bigger,
+        lower_quality_action="keep",
+    )
+    discarded = scan_short(
+        pool,
+        tmp_path / "archive",
+        library=library,
+        log_reader=lambda movie: bigger,
+        lower_quality_action="discard",
+    )
+
+    assert [entry.stem for entry in kept.unique] == [stem]
+    assert kept.duplicates == ()
+    assert [entry.stem for entry in discarded.duplicates] == [stem]
+
+
 def test_a_broken_library_copy_keeps_the_pool_recording_out_of_the_duplicates(
     tmp_path: Path,
 ) -> None:

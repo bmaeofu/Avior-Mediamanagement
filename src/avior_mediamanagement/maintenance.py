@@ -421,6 +421,7 @@ def scan_pool(
     policy: PoolPolicy | None = None,
     quality: QualityConfig | None = None,
     log_reader: Callable[[MovieFile], LogFacts | None] | None = None,
+    lower_quality_action: str = "discard",
 ) -> PoolScan:
     """Match every recording in the pool against the library index.
 
@@ -491,6 +492,7 @@ def scan_pool(
                             resolution_min_improvement_percent=(
                                 quality.resolution_min_improvement_percent if quality else 20
                             ),
+                            lower_quality_action=lower_quality_action,
                         )
                     ),
                 )
@@ -560,14 +562,19 @@ def pool_copy_verdict(
     read_log: Callable[[MovieFile], LogFacts | None],
     *,
     resolution_min_improvement_percent: int = 20,
+    lower_quality_action: str = "discard",
 ) -> str:
-    """The planner's question for a pool recording: would it be recorded again?
+    """The planner's question for a pool recording: would it be kept at all?
 
-    "better" means Avior-Go would replace the library copy or keep the pool file
-    beside it, so the file is not redundant. The media comparison comes first, as
-    in the plan: an inferior recording is never kept, whatever the library log
-    says. A missing or unusable log, encoding errors or a `log_include` hit then
-    make the pool file the copy worth keeping.
+    "better" means the pool file would survive Avior-Go's duplicate handling, so
+    it is not redundant: a better recording replaces the copy or is kept beside
+    it, and a worse one is kept beside it when `lower_quality_action` says
+    `keep` - both are encoded. A worse file with `discard` is thrown away, so it
+    stays a duplicate whatever the library log says.
+
+    Otherwise the library copy decides: a missing or unusable log, encoding
+    errors or a `log_include` hit make the pool file the replacement the plan
+    would record.
     """
     facts = read_log(movie)
     verdict = quality_verdict(
@@ -576,7 +583,7 @@ def pool_copy_verdict(
         resolution_min_improvement_percent=resolution_min_improvement_percent,
     )
     if verdict == "worse":
-        return verdict
+        return verdict if lower_quality_action == "discard" else "better"
     if facts is None or not facts.usable or facts.errors > 0 or facts.include_hits:
         return "better"
     return verdict
@@ -907,6 +914,7 @@ def scan_short(
     library: LibraryIndex | None = None,
     quality: QualityConfig | None = None,
     log_reader: Callable[[MovieFile], LogFacts | None] | None = None,
+    lower_quality_action: str = "discard",
 ) -> ShortScan:
     """Compare what was recorded with what the sidecar planned.
 
@@ -1047,6 +1055,7 @@ def scan_short(
                         movie,
                         read_log,
                         resolution_min_improvement_percent=threshold,
+                        lower_quality_action=lower_quality_action,
                     ),
                 )
                 for movie in hits
