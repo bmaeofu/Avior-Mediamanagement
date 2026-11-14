@@ -4615,6 +4615,19 @@ onBeforeUnmount(() => {
                               @click="openSidecars(entry.path, undefined, { path: entry.library_path, size: entry.library_size, minutes: entry.library_duration_minutes, resolution: entry.library_resolution })"
                             >
                               {{ t("RECINFO") }}</v-btn>
+                            <!-- The library copy carries its own text files; the
+                                 dialog above only names it. -->
+                            <v-btn
+                              v-if="entry.library_path"
+                              size="x-small"
+                              variant="outlined"
+                              color="primary"
+                              prepend-icon="mdi-file-document-multiple-outline"
+                              class="play-chip"
+                              :title="`Text files beside the library copy: ${entry.library_path}`"
+                              @click="openSidecars(entry.library_path ?? '')"
+                            >
+                              {{ t("RECINFO EX.") }}</v-btn>
                           </td>
                         </tr>
                       </tbody>
@@ -4710,6 +4723,19 @@ onBeforeUnmount(() => {
                               @click="openSidecars(entry.path)"
                             >
                               {{ t("RECINFO") }}</v-btn>
+                            <!-- The library copy carries its own text files and is
+                                 read on its own, not as context of the pool file. -->
+                            <v-btn
+                              v-if="entry.library_path"
+                              size="x-small"
+                              variant="outlined"
+                              color="primary"
+                              prepend-icon="mdi-file-document-multiple-outline"
+                              class="play-chip"
+                              :title="`Text files beside the library copy: ${entry.library_path}`"
+                              @click="openSidecars(entry.library_path ?? '')"
+                            >
+                              {{ t("RECINFO EX.") }}</v-btn>
                           </td>
                         </tr>
                       </tbody>

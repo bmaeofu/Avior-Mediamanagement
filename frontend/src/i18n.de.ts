@@ -267,6 +267,7 @@ export const de: Record<string, string> = {
   Programme: "Sendung",
   "Programmed because": "Eingeplant, weil",
   RECINFO: "DATEIEN",
+  "RECINFO EX.": "DATEIEN EX.",
   "Reconciliation runs": "Abgleich-Läufe",
   "Recorded by a timer": "Von einem Timer aufgenommen",
   RECORDINGS: "AUFNAHMEN",
