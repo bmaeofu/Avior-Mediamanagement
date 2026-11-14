@@ -22,7 +22,7 @@ from typing import Callable, Iterable, Sequence
 
 from .avior_filename import build_avior_output_name
 from .config import QualityConfig
-from .log_metadata import LogFacts, multichannel_state
+from .log_metadata import LogFacts, count_log_errors, multichannel_state
 from .library import (
     LibraryIndex,
     MovieFile,
@@ -97,6 +97,14 @@ class PoolRecording:
     # sidecar yields surrogates here, and those drop out of the comparison key
     # exactly like Go's RuneError drops them.
     raw_info_line: str | None = None
+    # The `Errors:` sum of the recording log; None when there is no log. The
+    # same number the planner reads from a library copy.
+    errors: int | None = None
+    # The slot the `.txt` planned and what the `.log` says was recorded, plus the
+    # shortfall tolerated for that slot length - the numbers the short pool shows.
+    planned_seconds: int | None = None
+    recorded_seconds: int | None = None
+    tolerance_minutes: int | None = None
 
 
 @dataclass(frozen=True)
@@ -259,6 +267,7 @@ def read_pool_recording(
         raw_fields.get("Info", ""), raw_fields.get("Description", "")
     )
     width, height = pool_video_size(source / f"{stem}.log", resolution_pattern)
+    planned = planned_seconds(source / f"{stem}.txt")
     return PoolRecording(
         stem=stem,
         title=title,
@@ -273,7 +282,23 @@ def read_pool_recording(
         width=width,
         height=height,
         raw_info_line=raw_info_line,
+        errors=pool_log_errors(source / f"{stem}.log"),
+        planned_seconds=planned or None,
+        recorded_seconds=recorded_seconds(source / f"{stem}.log"),
+        tolerance_minutes=(
+            tolerance_for(planned, DEFAULT_TOLERANCE).minutes if planned else None
+        ),
     )
+
+
+def pool_log_errors(log_path: Path) -> int | None:
+    """The `Errors:` sum of a pool recording's log; None when there is no log."""
+    if not log_path.is_file():
+        return None
+    try:
+        return count_log_errors(read_text_file(log_path))
+    except OSError:
+        return None
 
 
 def pool_identity(recording: PoolRecording, policy: PoolPolicy) -> PoolIdentity:

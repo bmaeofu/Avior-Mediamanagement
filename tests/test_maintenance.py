@@ -775,6 +775,89 @@ def test_a_broken_library_copy_keeps_the_pool_recording_out_of_the_duplicates(
     ]
 
 
+def test_a_pool_recording_reports_its_own_log_errors(tmp_path: Path) -> None:
+    """The row shows why the file is suspect; the planner reads the same number."""
+    pool = tmp_path / "pool"
+    pool.mkdir()
+    stem = "Rebecca_2026-11-01-20-13-06-arte HD (deu)"
+    pool_recording(pool, stem, "02:05:00", PLOT)
+    with (pool / f"{stem}.log").open("a", encoding="utf-8") as handle:
+        handle.write("Errors: 2\nErrors: 1\n")
+
+    recording = read_pool_recording(pool, stem)
+
+    assert recording is not None
+    assert recording.errors == 3
+
+
+def test_the_pool_report_names_the_error_count_of_each_row(tmp_path: Path) -> None:
+    from fastapi.testclient import TestClient
+
+    from avior_mediamanagement.app import create_app
+    from tests.test_app import FakeAviorDb
+
+    pool = tmp_path / "pool"
+    pool.mkdir()
+    archive = tmp_path / "archive"
+    archive.mkdir()
+    stem = "Rebecca_2026-11-01-20-13-06-arte HD (deu)"
+    pool_recording(pool, stem, "02:05:00", PLOT)
+    with (pool / f"{stem}.log").open("a", encoding="utf-8") as handle:
+        handle.write("21:30:00 / 02:04:00 (~ 10,00 MB) Stop\nErrors: 4\n")
+
+    library = make_index(tmp_path)
+    library_log(library.movies[0].path)
+
+    config = tmp_path / "config.yaml"
+    config.write_text(
+        f"""
+server:
+  base_url: http://dvbms:8089
+media:
+  search_paths: [/media/tv]
+channels: []
+film_rules: []
+maintenance:
+  recording_pools:
+  - source: {pool.as_posix()}
+    archive: {archive.as_posix()}
+quality:
+  resolution_min_improvement_percent: 20
+  audio_accuracy: medium
+timer:
+  max_open_timers_per_movie: 2
+  pre_minutes: 2
+  post_minutes: 2
+  timezone: Europe/Berlin
+""",
+        encoding="utf-8",
+    )
+    app = create_app(
+        config,
+        tmp_path / "state",
+        start_scheduler=False,
+        environment={"LLM_API_KEY": ""},
+        require_auth=False,
+        avior_db=FakeAviorDb(subtitle_excludes=("Spielfilm",)),
+        library_scanner=lambda roots, **_kwargs: library,
+    )
+    app.state.timer_service.last_library = library
+    # The name rules are filled from Avior during a cycle; the scan needs them now.
+    app.state.timer_service._filename_exclusions = ((), ("Spielfilm",))
+
+    response = TestClient(app).get("/api/maintenance/pools")
+
+    assert response.status_code == 200, response.text
+    task = response.json()["tasks"][0]
+    assert [entry["stem"] for entry in task["duplicates"]] == [stem]
+    row = task["duplicates"][0]
+    assert row["errors"] == 4
+    assert row["planned_seconds"] == 7500
+    assert row["recorded_seconds"] == 7440
+    assert row["shortfall_seconds"] == 60
+    assert row["tolerance_minutes"] == 6
+
+
 def test_the_pools_endpoint_answers_for_a_short_pool_with_duplicates(tmp_path: Path) -> None:
     """The report of a short pool names duplicates - and must not 500."""
     from fastapi.testclient import TestClient

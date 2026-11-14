@@ -2261,6 +2261,21 @@ class TimerApplication:
                 "name": match.name,
                 "year": match.year,
                 "audio": recording.audio,
+                # The recording's own log errors: the same number the planner
+                # reads, and the reason a pool file lands in a folder named
+                # after them.
+                "errors": recording.errors,
+                # The slot from the `.txt` against the runtime in the `.log`,
+                # with the tolerated shortfall for that length.
+                "planned_seconds": match.recording.planned_seconds,
+                "recorded_seconds": match.recording.recorded_seconds,
+                "shortfall_seconds": (
+                    match.recording.planned_seconds - match.recording.recorded_seconds
+                    if match.recording.planned_seconds
+                    and match.recording.recorded_seconds is not None
+                    else None
+                ),
+                "tolerance_minutes": match.recording.tolerance_minutes,
                 # The recording as it lies in the pool, for the play link.
                 "path": video.as_posix() if video is not None else None,
                 # Only a short pool reads the log's verdict; the duplicate pool
@@ -2292,6 +2307,16 @@ class TimerApplication:
                         "name": recording.title,
                         "year": recording.year,
                         "audio": recording.audio,
+                        "errors": recording.errors,
+                        "planned_seconds": recording.planned_seconds,
+                        "recorded_seconds": recording.recorded_seconds,
+                        "shortfall_seconds": (
+                            recording.planned_seconds - recording.recorded_seconds
+                            if recording.planned_seconds
+                            and recording.recorded_seconds is not None
+                            else None
+                        ),
+                        "tolerance_minutes": recording.tolerance_minutes,
                         "channel": recording.channel,
                         "recorded_at": recording.recorded_at.isoformat(),
                         "size": recording.size,

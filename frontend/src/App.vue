@@ -4634,7 +4634,10 @@ onBeforeUnmount(() => {
                           <th class="sortable" @click="togglePoolSort(`${poolKey(task)}:duplicates`, 'name')">{{ t("Name") }}<v-icon v-if="poolSort[`${poolKey(task)}:duplicates`]?.field === 'name'" :icon="poolSort[`${poolKey(task)}:duplicates`].descending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th>
                           <th class="sortable" @click="togglePoolSort(`${poolKey(task)}:duplicates`, 'year')">{{ t("Year") }}<v-icon v-if="poolSort[`${poolKey(task)}:duplicates`]?.field === 'year'" :icon="poolSort[`${poolKey(task)}:duplicates`].descending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th>
                           <th class="sortable" @click="togglePoolSort(`${poolKey(task)}:duplicates`, 'audio')">{{ t("Audio") }}<v-icon v-if="poolSort[`${poolKey(task)}:duplicates`]?.field === 'audio'" :icon="poolSort[`${poolKey(task)}:duplicates`].descending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th>
-                          <th class="sortable" @click="togglePoolSort(`${poolKey(task)}:duplicates`, 'size')">{{ t("Size") }}<v-icon v-if="poolSort[`${poolKey(task)}:duplicates`]?.field === 'size'" :icon="poolSort[`${poolKey(task)}:duplicates`].descending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th>
+                          <th>{{ t("Errors") }}</th>
+                          <th class="sortable" @click="togglePoolSort(`${poolKey(task)}:duplicates`, 'planned')">{{ t("Planned") }}<v-icon v-if="poolSort[`${poolKey(task)}:duplicates`]?.field === 'planned'" :icon="poolSort[`${poolKey(task)}:duplicates`].descending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th>
+                          <th class="sortable" @click="togglePoolSort(`${poolKey(task)}:duplicates`, 'missing')">{{ t("Missing") }}<v-icon v-if="poolSort[`${poolKey(task)}:duplicates`]?.field === 'missing'" :icon="poolSort[`${poolKey(task)}:duplicates`].descending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th>
+                          <th class="sortable" @click="togglePoolSort(`${poolKey(task)}:duplicates`, 'tolerance')">{{ t("Tolerance") }}<v-icon v-if="poolSort[`${poolKey(task)}:duplicates`]?.field === 'tolerance'" :icon="poolSort[`${poolKey(task)}:duplicates`].descending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th>
                           <th class="sortable" @click="togglePoolSort(`${poolKey(task)}:duplicates`, 'library')">{{ t("In the library") }}<v-icon v-if="poolSort[`${poolKey(task)}:duplicates`]?.field === 'library'" :icon="poolSort[`${poolKey(task)}:duplicates`].descending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th>
                           <th></th>
                         </tr>
@@ -4649,11 +4652,17 @@ onBeforeUnmount(() => {
                           </td>
                           <td>
                             <strong>{{ entry.name || entry.title }}</strong>
-                            <span class="table-subtitle">{{ entry.channel }} · {{ formatDate(entry.recorded_at) }}<template v-if="entry.duration"> · {{ entry.duration }}</template></span>
+                            <span class="table-subtitle">{{ entry.channel }} · {{ formatDate(entry.recorded_at) }}</span>
                           </td>
                           <td>{{ entry.year ?? "—" }}</td>
                           <td>{{ entry.audio ?? "—" }}</td>
-                          <td>{{ formatBytes(entry.size) }}</td>
+                          <td>{{ entry.errors ?? "—" }}</td>
+                          <td>{{ formatDuration(entry.planned_seconds) }}</td>
+                          <td>
+                            <strong v-if="(entry.shortfall_seconds ?? 0) > 0" class="text-error">{{ formatDuration(entry.shortfall_seconds) }}</strong>
+                            <template v-else>—</template>
+                          </td>
+                          <td>{{ entry.tolerance_minutes ? formatDuration(entry.tolerance_minutes * 60) : "—" }}</td>
                           <td>
                             <template v-if="entry.library_path">
                               {{ entry.library_path }}

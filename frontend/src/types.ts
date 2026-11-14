@@ -351,6 +351,14 @@ export interface PoolEntry {
   year?: number | null;
   /** "5.1" or "2.0" from the recording log; null when it does not say. */
   audio?: string | null;
+  /** The `Errors:` sum of the pool recording's own log; null without a log. */
+  errors?: number | null;
+  /** Slot length from the `.txt`, runtime from the `.log`, and their gap. */
+  planned_seconds?: number | null;
+  recorded_seconds?: number | null;
+  shortfall_seconds?: number | null;
+  /** Accepted shortfall for that slot length, in minutes. */
+  tolerance_minutes?: number | null;
   library_path?: string;
   library_size?: number;
   /// Play links for the library copy, beside `play` for the pool file.
