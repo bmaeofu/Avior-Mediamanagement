@@ -2633,7 +2633,7 @@ function poolRows(task: PoolTask): string[] {
 
 /// Housekeeping tables sort like every other table: a column head toggles the
 /// order, and each task keeps its own so one card does not move another.
-type PoolSortField = "name" | "year" | "planned" | "recorded" | "missing" | "tolerance" | "audio" | "size" | "library";
+type PoolSortField = "name" | "year" | "planned" | "recorded" | "missing" | "tolerance" | "audio" | "errors" | "size" | "library";
 const poolSort = ref<Record<string, { field: PoolSortField; descending: boolean }>>({});
 
 function togglePoolSort(key: string, field: PoolSortField): void {
@@ -2660,6 +2660,8 @@ function poolSortValue(entry: PoolEntry | ShortEntry, field: PoolSortField): str
       return short.tolerance_minutes ?? -1;
     case "audio":
       return (entry.audio ?? "").toLowerCase();
+    case "errors":
+      return entry.errors ?? -1;
     case "size":
       return entry.size ?? -1;
     case "library":
@@ -4634,7 +4636,7 @@ onBeforeUnmount(() => {
                           <th class="sortable" @click="togglePoolSort(`${poolKey(task)}:duplicates`, 'name')">{{ t("Name") }}<v-icon v-if="poolSort[`${poolKey(task)}:duplicates`]?.field === 'name'" :icon="poolSort[`${poolKey(task)}:duplicates`].descending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th>
                           <th class="sortable" @click="togglePoolSort(`${poolKey(task)}:duplicates`, 'year')">{{ t("Year") }}<v-icon v-if="poolSort[`${poolKey(task)}:duplicates`]?.field === 'year'" :icon="poolSort[`${poolKey(task)}:duplicates`].descending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th>
                           <th class="sortable" @click="togglePoolSort(`${poolKey(task)}:duplicates`, 'audio')">{{ t("Audio") }}<v-icon v-if="poolSort[`${poolKey(task)}:duplicates`]?.field === 'audio'" :icon="poolSort[`${poolKey(task)}:duplicates`].descending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th>
-                          <th>{{ t("Errors") }}</th>
+                          <th class="sortable" @click="togglePoolSort(`${poolKey(task)}:duplicates`, 'errors')">{{ t("Errors") }}<v-icon v-if="poolSort[`${poolKey(task)}:duplicates`]?.field === 'errors'" :icon="poolSort[`${poolKey(task)}:duplicates`].descending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th>
                           <th class="sortable" @click="togglePoolSort(`${poolKey(task)}:duplicates`, 'planned')">{{ t("Planned") }}<v-icon v-if="poolSort[`${poolKey(task)}:duplicates`]?.field === 'planned'" :icon="poolSort[`${poolKey(task)}:duplicates`].descending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th>
                           <th class="sortable" @click="togglePoolSort(`${poolKey(task)}:duplicates`, 'missing')">{{ t("Missing") }}<v-icon v-if="poolSort[`${poolKey(task)}:duplicates`]?.field === 'missing'" :icon="poolSort[`${poolKey(task)}:duplicates`].descending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th>
                           <th class="sortable" @click="togglePoolSort(`${poolKey(task)}:duplicates`, 'tolerance')">{{ t("Tolerance") }}<v-icon v-if="poolSort[`${poolKey(task)}:duplicates`]?.field === 'tolerance'" :icon="poolSort[`${poolKey(task)}:duplicates`].descending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th>
