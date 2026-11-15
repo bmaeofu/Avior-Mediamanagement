@@ -2360,6 +2360,8 @@ class TimerApplication:
                 "title": entry.title,
                 "name": entry.name,
                 "year": entry.year,
+                # Audio layout of the new recording, read from its own log.
+                "audio": entry.audio,
                 "channel": entry.channel,
                 "recorded_at": entry.recorded_at.isoformat(),
                 "size": entry.size,

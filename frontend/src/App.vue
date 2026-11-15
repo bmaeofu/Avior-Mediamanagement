@@ -4549,6 +4549,7 @@ onBeforeUnmount(() => {
                           <th></th>
                           <th class="sortable" @click="togglePoolSort(`${poolKey(task)}:short`, 'name')">{{ t("Name") }}<v-icon v-if="poolSort[`${poolKey(task)}:short`]?.field === 'name'" :icon="poolSort[`${poolKey(task)}:short`].descending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th>
                           <th class="sortable" @click="togglePoolSort(`${poolKey(task)}:short`, 'year')">{{ t("Year") }}<v-icon v-if="poolSort[`${poolKey(task)}:short`]?.field === 'year'" :icon="poolSort[`${poolKey(task)}:short`].descending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th>
+                          <th class="sortable" @click="togglePoolSort(`${poolKey(task)}:short`, 'audio')">{{ t("Audio") }}<v-icon v-if="poolSort[`${poolKey(task)}:short`]?.field === 'audio'" :icon="poolSort[`${poolKey(task)}:short`].descending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th>
                           <th class="sortable" @click="togglePoolSort(`${poolKey(task)}:short`, 'planned')">{{ t("Planned") }}<v-icon v-if="poolSort[`${poolKey(task)}:short`]?.field === 'planned'" :icon="poolSort[`${poolKey(task)}:short`].descending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th>
                           <th class="sortable" @click="togglePoolSort(`${poolKey(task)}:short`, 'recorded')">{{ t("Recorded") }}<v-icon v-if="poolSort[`${poolKey(task)}:short`]?.field === 'recorded'" :icon="poolSort[`${poolKey(task)}:short`].descending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th>
                           <th class="sortable" @click="togglePoolSort(`${poolKey(task)}:short`, 'missing')">{{ t("Missing") }}<v-icon v-if="poolSort[`${poolKey(task)}:short`]?.field === 'missing'" :icon="poolSort[`${poolKey(task)}:short`].descending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th>
@@ -4570,6 +4571,7 @@ onBeforeUnmount(() => {
                             <span v-if="entry.verdict" class="table-subtitle">{{ entry.verdict }}</span>
                           </td>
                           <td>{{ entry.year ?? "—" }}</td>
+                          <td>{{ entry.audio ?? "—" }}</td>
                           <td>{{ formatDuration(entry.planned_seconds) }}</td>
                           <td>{{ formatDuration(entry.recorded_seconds) }}</td>
                           <td>

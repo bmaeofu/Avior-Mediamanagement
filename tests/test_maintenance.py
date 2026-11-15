@@ -913,6 +913,8 @@ def test_the_pools_endpoint_answers_for_a_short_pool_with_duplicates(tmp_path: P
     archive = tmp_path / "archive"
     archive.mkdir()
     short_recording(pool, "Rebecca_2026-11-01-20-13-06-arte HD (deu)", "02:05:00", "01:30:00")
+    with (pool / "Rebecca_2026-11-01-20-13-06-arte HD (deu).log").open("a", encoding="utf-8") as handle:
+        handle.write("20:13:10 / 00:00:04 (~ 0,10 MB) PID 5356: AC3 Audio Stereo, 48 khz, 448 kb/s\n")
 
     config = tmp_path / "config.yaml"
     config.write_text(
@@ -958,6 +960,8 @@ timer:
     assert [entry["stem"] for entry in task["duplicates"]] == [
         "Rebecca_2026-11-01-20-13-06-arte HD (deu)"
     ]
+    # The new recording's own layout, not the library copy's.
+    assert task["duplicates"][0]["audio"] == "2.0"
 
 def test_a_duplicate_row_carries_play_links_for_both_recordings(tmp_path: Path) -> None:
     """The pool file and the library copy are two recordings; both are playable."""
