@@ -8,7 +8,7 @@ const props = withDefaults(
   defineProps<{
     items: TimerRecord[];
     timezone?: string;
-    sortField?: "start" | "year" | "state" | null;
+    sortField?: "programme" | "year" | "start" | "channel" | "reason" | "state" | null;
     sortDescending?: boolean;
   }>(),
   {
@@ -23,7 +23,7 @@ const emit = defineEmits<{
   text: [timer: TimerRecord];
   desc: [timer: TimerRecord];
   play: [timer: TimerRecord];
-  sort: [field: "start" | "year" | "state"];
+  sort: [field: "programme" | "year" | "start" | "channel" | "reason" | "state"];
 }>();
 
 function formatDate(value: string): string {
@@ -56,7 +56,10 @@ function runtime(timer: TimerRecord): string {
     <table class="data-table timer-overview">
       <thead>
         <tr>
-          <th>{{ t("Programme") }}</th>
+          <th class="sortable" @click="emit('sort', 'programme')">
+            {{ t("Programme") }}
+            <v-icon v-if="sortField === 'programme'" :icon="sortDescending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" />
+          </th>
           <th class="sortable" @click="emit('sort', 'year')">
             {{ t("Year") }}
             <v-icon v-if="sortField === 'year'" :icon="sortDescending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" />
@@ -65,8 +68,14 @@ function runtime(timer: TimerRecord): string {
             {{ t("Timer start") }}
             <v-icon v-if="sortField === 'start'" :icon="sortDescending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" />
           </th>
-          <th>{{ t("Channel and slot") }}</th>
-          <th>{{ t("Programmed because") }}</th>
+          <th class="sortable" @click="emit('sort', 'channel')">
+            {{ t("Channel and slot") }}
+            <v-icon v-if="sortField === 'channel'" :icon="sortDescending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" />
+          </th>
+          <th class="sortable" @click="emit('sort', 'reason')">
+            {{ t("Programmed because") }}
+            <v-icon v-if="sortField === 'reason'" :icon="sortDescending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" />
+          </th>
           <th class="sortable" @click="emit('sort', 'state')">
             {{ t("State") }}
             <v-icon v-if="sortField === 'state'" :icon="sortDescending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" />

@@ -1007,8 +1007,9 @@ const openExternal = computed(() =>
 const timerBaseCount = computed(() =>
   timerList.value === "external" ? openExternalAll.value.length : openManagedAll.value.length,
 );
-// Year is known for loaded timers; the timer start and displayed state are sortable too.
-type TimerSortField = "start" | "year" | "state";
+// Every column of the timer table is sortable, in the timer list and in the
+// overview, each with its own order.
+type TimerSortField = "programme" | "year" | "start" | "channel" | "reason" | "state";
 const timerSortField = ref<TimerSortField | null>(null);
 const timerSortDescending = ref(false);
 
@@ -1021,24 +1022,41 @@ function sortTimers(field: TimerSortField): void {
   timerSortDescending.value = false;
 }
 
-const selectedTimersSorted = computed(() => {
-  const rows = [...selectedTimers.value];
-  const field = timerSortField.value;
+function timerState(timer: TimerRecord): string {
+  return t(timer.recording ? "Recording" : timer.open ? "Scheduled" : "Completed");
+}
+
+function sortTimerRows(
+  rows: TimerRecord[],
+  field: TimerSortField | null,
+  descending: boolean,
+): TimerRecord[] {
   if (!field) return rows;
-  const direction = timerSortDescending.value ? -1 : 1;
+  const direction = descending ? -1 : 1;
+  const compare = (left: string, right: string) =>
+    left.localeCompare(right, locale.value, { sensitivity: "base" }) * direction;
   rows.sort((left, right) => {
-    if (field === "start") {
-      return (Date.parse(left.start) - Date.parse(right.start)) * direction;
+    switch (field) {
+      case "start":
+        return (Date.parse(left.start) - Date.parse(right.start)) * direction;
+      case "year":
+        return ((left.year ?? -1) - (right.year ?? -1)) * direction;
+      case "programme":
+        return compare(left.title ?? "", right.title ?? "");
+      case "channel":
+        return compare(left.channel_name ?? "", right.channel_name ?? "");
+      case "reason":
+        return compare(tServer(left.reason), tServer(right.reason));
+      default:
+        return compare(timerState(left), timerState(right));
     }
-    if (field === "year") {
-      return ((left.year ?? -1) - (right.year ?? -1)) * direction;
-    }
-    const leftState = t(left.recording ? "Recording" : left.open ? "Scheduled" : "Completed");
-    const rightState = t(right.recording ? "Recording" : right.open ? "Scheduled" : "Completed");
-    return leftState.localeCompare(rightState, locale.value, { sensitivity: "base" }) * direction;
   });
   return rows;
-});
+}
+
+const selectedTimersSorted = computed(() =>
+  sortTimerRows([...selectedTimers.value], timerSortField.value, timerSortDescending.value),
+);
 
 const selectedTimers = computed(() =>
   timerList.value === "external" ? openExternal.value : openManaged.value,
@@ -3058,6 +3076,23 @@ const globalTimerRows = computed(() => {
   });
 });
 
+// The overview shows the same table as the timer list, with its own order.
+const overviewTimerSortField = ref<TimerSortField | null>(null);
+const overviewTimerSortDescending = ref(false);
+
+function sortOverviewTimers(field: TimerSortField): void {
+  if (overviewTimerSortField.value === field) {
+    overviewTimerSortDescending.value = !overviewTimerSortDescending.value;
+    return;
+  }
+  overviewTimerSortField.value = field;
+  overviewTimerSortDescending.value = false;
+}
+
+const overviewTimerRows = computed(() =>
+  sortTimerRows([...globalTimerRows.value], overviewTimerSortField.value, overviewTimerSortDescending.value),
+);
+
 const globalHasFilters = computed(
   () =>
     Boolean(globalFrom.value || globalTo.value || globalGenre.value) ||
@@ -3570,26 +3605,21 @@ onBeforeUnmount(() => {
 
                 <section class="global-group">
                   <p class="eyebrow">{{ t("TIMERS") }}<span class="muted small-note"> · {{ globalTimerRows.length }}</span></p>
-                  <div v-if="!globalTimerHits.length" class="muted small-note">{{ t("Nothing there.") }}</div>
-                  <div v-else class="table-scroll">
-                    <table class="data-table">
-                      <tbody>
-                        <tr v-for="timer in globalTimerRows" :key="timer.timer_id">
-                          <td>
-                            <strong>{{ timer.file_name || timer.title }}</strong>
-                            <span class="table-subtitle">{{ timer.channel_name }} · {{ formatDate(timer.start) }}</span>
-                            <span v-if="timer.existing" class="table-subtitle timer-path">{{ timer.existing }}</span>
-                          </td>
-                          <td>
-                            <v-chip size="small" variant="tonal">{{ t(timer.recording ? "Recording" : timer.open ? "Scheduled" : "Completed") }}</v-chip>
-                          </td>
-                          <td>
-                            <v-btn size="small" variant="text" prepend-icon="mdi-text-box-outline" :disabled="!timer.description" @click="showTimerDescription(timer)">{{ t("DESC") }}</v-btn>
-                          </td>
-                        </tr>
-                      </tbody>
-                    </table>
-                  </div>
+                  <div v-if="!globalTimerRows.length" class="muted small-note">{{ t("Nothing there.") }}</div>
+                  <!-- The same table as the timer list: every column, the reason and
+                       the row actions, so a search hit can be read and acted on here. -->
+                  <TimerTable
+                    v-else
+                    :items="overviewTimerRows"
+                    :timezone="status?.timezone ?? config?.timer.timezone ?? 'Europe/Berlin'"
+                    :sort-field="overviewTimerSortField"
+                    :sort-descending="overviewTimerSortDescending"
+                    @sort="sortOverviewTimers"
+                    @exclude="onExcludeTimer"
+                    @text="(timer) => timer.existing && openSidecars(timer.existing)"
+                    @desc="showTimerDescription"
+                    @play="play"
+                  />
                 </section>
               </template>
             </v-card>
