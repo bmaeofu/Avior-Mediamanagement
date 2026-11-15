@@ -407,12 +407,13 @@ def test_an_ansi_sidecar_finds_the_copy_avior_go_named(tmp_path: Path) -> None:
     assert scan.duplicates[0].name == "Henker & Richter (16) - Die Daltons von Büdringhausen"
 
 
-def test_the_logged_dupe_path_names_the_library_copy(tmp_path: Path) -> None:
-    """The .INFO.log names the copy Avior-Go compared against.
+def test_the_logged_dupe_path_is_not_used_to_find_the_copy(tmp_path: Path) -> None:
+    """Avior-Go's `DupPath` names a comparison that already happened.
 
-    This sidecar carries no Info line, so the name built from Title alone has no
-    key the library answers to. Without the log the row reads as unique and the
-    operator looks for a copy the log names by path.
+    It goes stale as soon as the library file is renamed, so the scan asks the
+    current index by name. A recording whose name matches nothing stays unique
+    even when an old report points at a file - and that report is still shown as
+    the row's verdict.
     """
     pool = tmp_path / "pool"
     pool.mkdir()
@@ -448,7 +449,7 @@ def test_the_logged_dupe_path_names_the_library_copy(tmp_path: Path) -> None:
         movie(tmp_path / "library" / "Henker & Richter (16).mkv", "00:50:00", PLOT),
         path=Path(library_path),
     )
-    # No name key matches this recording; only the logged path does.
+    # The name this recording builds has no library key; only the old path did.
     library = LibraryIndex(
         movies=(library_movie,),
         by_canonical_key={},
@@ -458,9 +459,9 @@ def test_the_logged_dupe_path_names_the_library_copy(tmp_path: Path) -> None:
 
     scan = scan_short(pool, tmp_path / "archive", policy=DEFAULT_POLICY, library=library)
 
-    assert [entry.stem for entry in scan.duplicates] == [stem]
-    assert scan.library_match_for(scan.duplicates[0].name) == library_movie
-    # The row carries the line the operator's script matched, without its prefix.
+    assert scan.duplicates == ()
+    assert [entry.stem for entry in scan.unique] == [stem]
+    # The row still carries the line the operator's script matched.
     assert scan.recordings[0].verdict == (
         "new recording incomplete: 46m recorded vs 50m planned "
         "(shortfall 4m > tolerance 3m)"

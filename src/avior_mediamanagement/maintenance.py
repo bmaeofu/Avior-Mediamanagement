@@ -698,47 +698,34 @@ ELAPSED = re.compile(r"^\s*\d{2}:\d{2}:\d{2} / (\d{2}:\d{2}:\d{2}) ", re.MULTILI
 # "[0] Duration=00:45:00" - the slot DVBMS planned.
 PLANNED = re.compile(r"^Duration=(\d{2}:\d{2}:\d{2})\r?$", re.MULTILINE)
 
-# "DupPath: /media/tv/KrimiHD/.../*.mkv" - the copy Avior-Go compared against.
-DUPE_PATH = re.compile(r"^DupPath:\s*(.+?)\r?$", re.MULTILINE)
-
 # "DuplicateLengthCheckModule: no encode - new recording incomplete: ..." - the
 # verdict that put the file where it is. The pool folder is filled by a script
 # that greps this line, so the card shows the same line.
 DUPE_VERDICT = re.compile(r"^DuplicateLengthCheckModule:\s*(.+?)\r?$", re.MULTILINE)
 
 
-def info_log_facts(info_log: Path) -> tuple[str | None, Path | None]:
-    """What Avior-Go wrote about this recording: its verdict and the copy it compared.
+def info_log_verdict(info_log: Path) -> str | None:
+    """The line Avior-Go wrote about this recording, verbatim.
 
-    The verdict is the line the operator's script greps; the wording differs
-    between Avior-Go versions ("new recording incomplete", "new file too short for
-    replacement: ..."), so nothing parses the sentence - what the log said is what
-    the row shows.
+    The pool folder is filled by a script that greps this line, so the card shows
+    the same sentence. The wording differs between Avior-Go versions, so nothing
+    parses it.
 
-    The path is what the module actually compared against, so the row does not
-    depend on a name search that can diverge: the key comes from the strip
-    patterns in Avior's database, the year suffix and the episode title decide it,
-    and a sidecar without an Info line produces a name no library key answers to.
+    The `DupPath` in the same block is deliberately not read: it names the copy of
+    a comparison that already happened, and that name is outdated as soon as the
+    library file is renamed or moved. Which copy exists now is answered by the
+    name search, which asks the current index.
     """
     if not info_log.is_file():
-        return None, None
+        return None
     content = read_text_file(info_log)
-
-    verdict: str | None = None
     match = DUPE_VERDICT.search(content)
-    if match is not None:
-        value = match.group(1).strip()
-        if value.casefold().startswith("no encode - "):
-            value = value[len("no encode - ") :].strip()
-        verdict = value or None
-
-    dupe_path: Path | None = None
-    match = DUPE_PATH.search(content)
-    if match is not None:
-        value = match.group(1).strip().replace("\\", "/")
-        dupe_path = Path(value) if value else None
-
-    return verdict, dupe_path
+    if match is None:
+        return None
+    value = match.group(1).strip()
+    if value.casefold().startswith("no encode - "):
+        value = value[len("no encode - ") :].strip()
+    return value or None
 
 
 def hms_seconds(value: str) -> int | None:
@@ -942,7 +929,6 @@ def scan_short(
 
     recordings: list[ShortRecording] = []
     identities: dict[str, PoolIdentity] = {}
-    dupe_paths: dict[str, Path | None] = {}
     skipped: list[tuple[str, str]] = []
 
     for entry in entries:
@@ -992,8 +978,7 @@ def scan_short(
             source / f"{stem}.log", policy.resolution_pattern
         )
         identities[stem] = identity
-        verdict, dupe_path = info_log_facts(source / f"{stem}.ts.INFO.log")
-        dupe_paths[stem] = dupe_path
+        verdict = info_log_verdict(source / f"{stem}.ts.INFO.log")
         recordings.append(
             ShortRecording(
                 stem=stem,
@@ -1026,18 +1011,11 @@ def scan_short(
         # name or in the release year.
         by_avior = avior_index(library.movies, policy.strip_patterns) if policy.strip_patterns else {}
         tiers = quality_tier_index(library.movies, policy.quality_tier_pattern)
-        by_path = {movie.path.as_posix(): movie for movie in library.movies}
         for recording in recordings:
-            # The log names the copy Avior-Go compared against. It wins over the
-            # name search: a series airing carries a different title in the pool
-            # than in the library, and the log still says which file it was.
-            named = dupe_paths[recording.stem]
-            resolved = by_path.get(named.as_posix()) if named is not None else None
-            hits = (
-                [resolved]
-                if resolved is not None
-                else library_candidates(library, identities[recording.stem], by_avior, tiers)
-            )
+            # The copy is answered by the name search over the current index. The
+            # `DupPath` in Avior-Go's own report names the file of a comparison
+            # that already happened and goes stale as soon as that file is renamed.
+            hits = library_candidates(library, identities[recording.stem], by_avior, tiers)
             # One copy the recording does not beat is enough: the film is here.
             # A copy the plan would replace keeps the recording unique.
             threshold = quality.resolution_min_improvement_percent if quality else 20
