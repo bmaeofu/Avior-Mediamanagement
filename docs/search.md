@@ -76,11 +76,13 @@ looking like "nothing found".
 Name, year and the episode counter are ordered by the index itself, across every
 match. Length, resolution, audio, errors and the recording date are not in the
 index: they come from the `.log` beside each file. The service therefore reads
-those logs for the match set and pages the real order only while the set is at
-most **200** hits; above that it returns the name-ordered page and the table
-sorts what it received. The response says which happened (`sort_applied`,
-`sort_limited`, `sort_cap`) and the view states it under the table, so a page
-that is not globally ordered does not look like one that is.
+those logs for the match set and pages the real order while the set fits the
+window it may read: **at least 200 hits, and as many as the requested row count**
+(capped at 1000), because asking for 500 rows is the operator accepting 500 log
+reads. Above that it returns the name-ordered page and the table sorts what it
+received. The response says which happened (`sort_applied`, `sort_limited`,
+`sort_cap`) and the view states it above the table, so a page that is not
+globally ordered does not look like one that is.
 
 Names are collated the same way on both sides (`Ü` at `U`, `ß` as `ss`), so the
 page the server picks and the order the table shows agree.

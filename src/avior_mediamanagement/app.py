@@ -2830,6 +2830,10 @@ _LIBRARY_QUALITY_SORTS = {
     "recorded-desc": "recorded",
 }
 _LIBRARY_QUALITY_SORT_CAP = 200
+# The operator's page size is the budget they accept: asking for 500 rows means
+# 500 logs may be read to order them. Without this a search with 333 hits could
+# never be ordered as a whole while the page shows all of them.
+_LIBRARY_QUALITY_SORT_MAX = 1000
 
 
 def _library_sort_value(row: Mapping[str, object], field: str) -> object:
@@ -3404,14 +3408,15 @@ def create_app(
         quality_field = _LIBRARY_QUALITY_SORTS.get(sort)
         sort_applied = True
         sort_limited = False
+        quality_cap = min(max(_LIBRARY_QUALITY_SORT_CAP, limit), _LIBRARY_QUALITY_SORT_MAX)
         if quality_field:
             probe = await asyncio.to_thread(search, 1, 0, "name")
-            if probe["total"] > _LIBRARY_QUALITY_SORT_CAP:
+            if probe["total"] > quality_cap:
                 sort_applied = False
                 sort_limited = True
                 result = await asyncio.to_thread(search, search_limit, search_offset, "name")
             else:
-                full = await asyncio.to_thread(search, _LIBRARY_QUALITY_SORT_CAP, 0, "name")
+                full = await asyncio.to_thread(search, quality_cap, 0, "name")
                 filled = await asyncio.to_thread(
                     service.with_quality, {"recordings": full["recordings"]}
                 )
@@ -3429,7 +3434,7 @@ def create_app(
         result["sort"] = sort
         result["sort_applied"] = sort_applied
         result["sort_limited"] = sort_limited
-        result["sort_cap"] = _LIBRARY_QUALITY_SORT_CAP
+        result["sort_cap"] = quality_cap
         result["freshness"] = service.freshness()
         # A search can only find what the last scan covered. The response names the
         # roots that were not part of it, so an empty result does not read as

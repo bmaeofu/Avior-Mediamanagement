@@ -559,3 +559,19 @@ def test_a_quality_sort_reports_when_the_hit_set_exceeds_the_cap(tmp_path: Path)
     assert answer["sort_cap"] == 200
     # The page is the index order; the table sorts those rows itself.
     assert [row["name"] for row in answer["recordings"]][:2] == ["Film 000", "Film 001"]
+
+
+def test_a_page_larger_than_the_cap_orders_every_hit(tmp_path: Path) -> None:
+    """Asking for 500 rows makes all 333 matches orderable, not just 200."""
+    client = _quality_app(tmp_path, [f"Film {index:03d}" for index in range(205)])
+
+    wide = client.get("/api/library", params={"sort": "length", "limit": 500}).json()
+    narrow = client.get("/api/library", params={"sort": "length", "limit": 100}).json()
+
+    assert wide["sort_applied"] is True
+    assert wide["sort_limited"] is False
+    assert wide["sort_cap"] == 500
+    assert len(wide["recordings"]) == 205
+    # 205 hits against a 100-row page: the order cannot cover every hit.
+    assert narrow["sort_limited"] is True
+    assert narrow["sort_cap"] == 200

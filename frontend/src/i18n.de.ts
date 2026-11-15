@@ -552,8 +552,8 @@ export const de: Record<string, string> = {
   "Sorted by {field} ({order}) within the loaded rows.": "Sortiert nach {field} ({order}) innerhalb der geladenen Zeilen.",
   "Sorted by {field} ({order}) across all {total} hits.":
     "Sortiert nach {field} ({order}) über alle {total} Treffer.",
-  "Sorted by {field} ({order}) within the first {cap} hits only: {total} recordings match, so the order is not global.":
-    "Sortiert nach {field} ({order}) nur innerhalb der ersten {cap} Treffer: {total} Aufnahmen passen, die Reihenfolge ist also nicht global.",
+  "Sorted by {field} ({order}) within the first {cap} hits only: {total} recordings match, so the order is not global. Raise the row count to widen that window.":
+    "Sortiert nach {field} ({order}) nur innerhalb der ersten {cap} Treffer: {total} Aufnahmen passen, die Reihenfolge ist also nicht global. Erhöhe die Zeilenzahl, um dieses Fenster zu vergrößern.",
   "URL not configured": "URL nicht konfiguriert",
   "Needs attention": "Braucht Aufmerksamkeit",
   "Not scanned yet": "Noch nicht gescannt",

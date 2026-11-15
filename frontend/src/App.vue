@@ -1878,7 +1878,7 @@ const librarySortLabel = computed(() => {
   const label = SERVER_SORTED_FIELDS.includes(field) ? t(field) : field;
   if (result?.sort_limited) {
     return t(
-      "Sorted by {field} ({order}) within the first {cap} hits only: {total} recordings match, so the order is not global.",
+      "Sorted by {field} ({order}) within the first {cap} hits only: {total} recordings match, so the order is not global. Raise the row count to widen that window.",
       { field: label, order: t(order), cap: result.sort_cap ?? 0, total: result.total },
     );
   }
@@ -3048,7 +3048,7 @@ const globalSortLabel = computed(() => {
   const order = globalSortDescending.value ? "descending" : "ascending";
   if (globalSortLimited.value) {
     return t(
-      "Sorted by {field} ({order}) within the first {cap} hits only: {total} recordings match, so the order is not global.",
+      "Sorted by {field} ({order}) within the first {cap} hits only: {total} recordings match, so the order is not global. Raise the row count to widen that window.",
       { field: t(field), order: t(order), cap: globalSortCap.value, total: globalTotal.value },
     );
   }
