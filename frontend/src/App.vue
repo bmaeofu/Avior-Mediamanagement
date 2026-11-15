@@ -1085,9 +1085,11 @@ const capPage = ref(0);
 const capPageCount = computed(() =>
   Math.max(1, Math.ceil(timerGroups.value.length / CAP_PAGE_SIZE)),
 );
+// Ordering happens over every group, then the page is cut: sorting the page
+// alone would order 50 of 1575 and call it a sort.
 const capPageRows = computed(() => {
   const start = Math.min(capPage.value, capPageCount.value - 1) * CAP_PAGE_SIZE;
-  return timerGroups.value.slice(start, start + CAP_PAGE_SIZE);
+  return sortedCaps.value.slice(start, start + CAP_PAGE_SIZE);
 });
 const capPageLabel = computed(() => {
   const first = Math.min(capPage.value, capPageCount.value - 1) * CAP_PAGE_SIZE + 1;
@@ -2133,7 +2135,7 @@ const sortedRedundant = computed(() =>
 );
 
 const sortedCaps = computed(() =>
-  sortedRows("caps", capPageRows.value, (row, field) => {
+  sortedRows("caps", timerGroups.value, (row, field) => {
     switch (field) {
       case "open": return row.identityKnown ? row.openCount : -1;
       case "dates": return row.serviceDates.join(", ");
@@ -5380,7 +5382,7 @@ onBeforeUnmount(() => {
                   <table class="data-table">
                     <thead><tr><th class="sortable" @click="toggleListSort('caps', 'label')">{{ t("Movie identity") }}<v-icon v-if="listSortIcon('caps', 'label')" :icon="listSortIcon('caps', 'label') ?? ''" size="14" /></th><th class="sortable" @click="toggleListSort('caps', 'open')">{{ t("Open timers / cap") }}<v-icon v-if="listSortIcon('caps', 'open')" :icon="listSortIcon('caps', 'open') ?? ''" size="14" /></th><th class="sortable" @click="toggleListSort('caps', 'dates')">{{ t("Service dates") }}<v-icon v-if="listSortIcon('caps', 'dates')" :icon="listSortIcon('caps', 'dates') ?? ''" size="14" /></th><th class="sortable" @click="toggleListSort('caps', 'state')">{{ t("Policy state") }}<v-icon v-if="listSortIcon('caps', 'state')" :icon="listSortIcon('caps', 'state') ?? ''" size="14" /></th></tr></thead>
                     <tbody>
-                      <tr v-for="group in sortedCaps" :key="group.id">
+                      <tr v-for="group in capPageRows" :key="group.id">
                         <td><strong>{{ group.label }}</strong></td>
                         <td>
                           <v-chip size="small" :color="!group.identityKnown ? 'warning' : group.cap !== null && group.openCount > group.cap ? 'error' : 'success'" variant="tonal">
