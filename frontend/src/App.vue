@@ -2956,6 +2956,10 @@ const globalLimit = ref(100);
 const GLOBAL_PAGE_SIZES = [50, 100, 200, 500];
 const globalPage = ref(0);
 const globalTotal = ref(0);
+// Whether the returned order covers every hit (server-ordered) or only the page.
+const globalSortApplied = ref(true);
+const globalSortLimited = ref(false);
+const globalSortCap = ref(0);
 
 function onGlobalQuery(value: string | null): void {
   // v-model and a second @update:model-value listener compile to the same prop;
@@ -2988,17 +2992,20 @@ function globalFiltersRow(row: LibraryRow): boolean {
 
 // The server orders by the same keys; the options the log supplies (genre,
 // recorded, length, audio) only exist for the loaded rows.
+const GLOBAL_SERVER_SORTED: GlobalSortField[] = [
+  "name",
+  "episode",
+  "year",
+  "recorded",
+  "length",
+  "audio",
+];
+
 function globalServerSort(): string | undefined {
-  if (globalSortField.value === "name") {
-    return globalSortDescending.value ? "name-desc" : "name";
-  }
-  if (globalSortField.value === "episode") {
-    return globalSortDescending.value ? "episode-desc" : "episode";
-  }
-  if (globalSortField.value === "year") {
-    return globalSortDescending.value ? "year-desc" : "year";
-  }
-  return undefined;
+  const field = globalSortField.value;
+  if (!GLOBAL_SERVER_SORTED.includes(field)) return undefined;
+  const base = field === "name" ? "name" : field;
+  return globalSortDescending.value ? `${base}-desc` : base;
 }
 
 function globalSortValue(row: LibraryRow): string | number {
@@ -3025,6 +3032,9 @@ function globalSortValue(row: LibraryRow): string | number {
 }
 
 function globalSort(rows: LibraryRow[]): LibraryRow[] {
+  // The service already ordered every hit; ordering the page again would page
+  // by one key and display another.
+  if (globalSortApplied.value) return [...rows];
   const factor = globalSortDescending.value ? -1 : 1;
   return [...rows].sort((left, right) => {
     const a = globalSortValue(left);
@@ -3032,6 +3042,25 @@ function globalSort(rows: LibraryRow[]): LibraryRow[] {
     return a < b ? -factor : a > b ? factor : 0;
   });
 }
+
+const globalSortLabel = computed(() => {
+  const field = globalSortField.value;
+  const order = globalSortDescending.value ? "descending" : "ascending";
+  if (globalSortLimited.value) {
+    return t(
+      "Sorted by {field} ({order}) within the first {cap} hits only: {total} recordings match, so the order is not global.",
+      { field: t(field), order: t(order), cap: globalSortCap.value, total: globalTotal.value },
+    );
+  }
+  if (globalSortApplied.value) {
+    return t("Sorted by {field} ({order}) across all {total} hits.", {
+      field: t(field),
+      order: t(order),
+      total: globalTotal.value,
+    });
+  }
+  return t("Sorted by {field} ({order}) within the loaded rows.", { field: t(field), order: t(order) });
+});
 
 // The server filtered and paged already; only the order the table offers within
 // the page is still local.
@@ -3062,6 +3091,7 @@ function toggleGlobalSort(field: GlobalSortField): void {
     globalSortField.value = field;
     globalSortDescending.value = false;
   }
+  if (GLOBAL_SERVER_SORTED.includes(field)) void runGlobalSearch(true);
   // The index can order by name and by the episode counter for every hit, so the
   // server picks the page. The other columns only exist after reading each
   // file's log, so they order what is loaded.
@@ -3172,6 +3202,9 @@ async function runGlobalSearch(resetPage = false): Promise<void> {
       globalLibrary.value = result.recordings;
       globalRecordings.value = result.pending ?? [];
       globalTotal.value = result.total;
+      globalSortApplied.value = result.sort_applied ?? true;
+      globalSortLimited.value = result.sort_limited ?? false;
+      globalSortCap.value = result.sort_cap ?? 0;
     } catch (error) {
       if (sequence !== globalSequence) return;
       globalError.value = error instanceof Error ? error.message : String(error);
@@ -3553,6 +3586,7 @@ onBeforeUnmount(() => {
               <v-alert v-if="globalError" type="error" variant="tonal" density="compact" class="run-error">{{ globalError }}</v-alert>
 
               <template v-if="globalQuery.trim() || globalHasFilters">
+                <p class="muted small-note global-sort-note">{{ globalSortLabel }}</p>
                 <section class="global-group">
                   <p class="eyebrow">{{ t("MEDIA LIBRARY") }}<span class="muted small-note"> · {{ globalTotal }}</span></p>
                   <div v-if="!globalLibraryRows.length" class="muted small-note">{{ t("Nothing there.") }}</div>
