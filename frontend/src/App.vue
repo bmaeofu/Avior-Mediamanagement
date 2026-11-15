@@ -1691,18 +1691,6 @@ watch(activeTab, (tab) => {
 });
 
 
-function toggleSeriesSort(field: "number" | "episode" | "copies" | "year"): void {
-  if (field === "number") {
-    seriesSort.value = seriesSort.value === "number" ? "number-desc" : "number";
-    return;
-  }
-  if (field === "year") {
-    seriesSort.value = seriesSort.value === "year" ? "year-desc" : "year";
-    return;
-  }
-  seriesSort.value = field === "copies" ? "copies" : "episode";
-}
-
 function libraryPage(step: number): void {
   const total = libraryResult.value?.total ?? 0;
   const next = libraryOffset.value + step * libraryLimit.value;
@@ -1974,30 +1962,47 @@ const seriesResult = ref<SeriesResponse | null>(null);
 const seriesLoading = ref(false);
 const seriesError = ref("");
 const seriesLimit = ref(500);
-// Sorting where the field allows it: a number has an order, a title has an
-// alphabet, a list of airings has a start. Sorting by "Resolution" or "Log"
-// would produce groups nobody can read.
-const seriesSort = ref("number");
-const seriesSortOptions = [
-  { title: "Nr. ascending", value: "number" },
-  { title: "Nr. descending", value: "number-desc" },
-  { title: "Title A–Z", value: "episode" },
-  { title: "Most copies", value: "copies" },
-  { title: "Year ascending", value: "year" },
-  { title: "Year descending", value: "year-desc" },
-];
-const seriesPlannedSort = ref("start");
-const seriesPlannedSortOptions = [
-  { title: "Start ascending", value: "start" },
-  { title: "Start descending", value: "start-desc" },
-  { title: "Channel", value: "channel" },
-];
-const seriesAirSort = ref("start");
-const seriesAirSortOptions = [
-  { title: "Start ascending", value: "start" },
-  { title: "Start descending", value: "start-desc" },
-  { title: "Channel", value: "channel" },
-];
+// Every data table sorts by any column: one mechanism, one state per table, so
+// sorting one list never reorders another. Missing values sort last.
+type ListSort = { field: string; descending: boolean };
+const listSort = ref<Record<string, ListSort>>({});
+
+function toggleListSort(key: string, field: string): void {
+  const current = listSort.value[key];
+  listSort.value = {
+    ...listSort.value,
+    [key]: current?.field === field
+      ? { field, descending: !current.descending }
+      : { field, descending: false },
+  };
+}
+
+/// The arrow a header shows, or null while another column of that table sorts.
+function listSortIcon(key: string, field: string): string | null {
+  const current = listSort.value[key];
+  if (!current || current.field !== field) return null;
+  return current.descending ? "mdi-arrow-down" : "mdi-arrow-up";
+}
+
+/// One table's rows in its current order; the accessor names the column.
+function sortedRows<T>(
+  key: string,
+  rows: readonly T[],
+  value: (row: T, field: string) => string | number | null | undefined,
+): T[] {
+  const order = listSort.value[key];
+  if (!order) return [...rows];
+  const factor = order.descending ? -1 : 1;
+  return [...rows].sort((left, right) => {
+    const a = value(left, order.field);
+    const b = value(right, order.field);
+    const aMissing = a === null || a === undefined || a === "";
+    const bMissing = b === null || b === undefined || b === "";
+    if (aMissing || bMissing) return aMissing === bMissing ? 0 : aMissing ? 1 : -1;
+    if (typeof a === "number" && typeof b === "number") return (a - b) * factor;
+    return String(a).localeCompare(String(b), "de") * factor;
+  });
+}
 
 /// "12,4 s" - one decimal up to a minute, then minutes and seconds.
 function formatSeconds(value?: number): string {
@@ -2013,63 +2018,142 @@ function useSuggestion(name: string) {
   void onLoadSeries();
 }
 
-const sortedSeriesLibrary = computed(() => {
-  const rows = [...(seriesResult.value?.library ?? [])];
-  const byNumber = (left: number | null, right: number | null) =>
-    (left ?? Number.MAX_SAFE_INTEGER) - (right ?? Number.MAX_SAFE_INTEGER);
-  switch (seriesSort.value) {
-    case "number-desc":
-      return rows.sort((a, b) => byNumber(b.number, a.number));
-    case "episode":
-      return rows.sort((a, b) => a.episode.localeCompare(b.episode, "de"));
-    case "copies":
-      return rows.sort((a, b) => b.copies - a.copies || byNumber(a.number, b.number));
-    case "year":
-    case "year-desc":
-      return rows.sort((a, b) => {
-        if (a.year == null) return b.year == null ? 0 : 1;
-        if (b.year == null) return -1;
-        return (a.year - b.year) * (seriesSort.value === "year-desc" ? -1 : 1);
-      });
-    default:
-      return rows.sort((a, b) => byNumber(a.number, b.number));
-  }
-});
-
-function sortByStartOrChannel<T extends { start?: string | null; channel?: string | null }>(
-  rows: T[],
-  mode: string,
-): T[] {
-  const byStart = (a: T, b: T) => String(a.start ?? "").localeCompare(String(b.start ?? ""));
-  if (mode === "start-desc") return rows.sort((a, b) => byStart(b, a));
-  if (mode === "channel") {
-    return rows.sort(
-      (a, b) =>
-        String(a.channel ?? "").localeCompare(String(b.channel ?? ""), "de") || byStart(a, b),
-    );
-  }
-  return rows.sort(byStart);
-}
-
-const sortedSeriesPlanned = computed(() =>
-  sortByStartOrChannel([...(seriesResult.value?.planned ?? [])], seriesPlannedSort.value),
+const sortedSeriesLibrary = computed(() =>
+  sortedRows("seriesLibrary", seriesResult.value?.library ?? [], (row, field) => {
+    switch (field) {
+      case "number": return row.number;
+      case "copies": return row.copies;
+      case "year": return row.year;
+      case "recorded": return row.recorded_at;
+      case "resolution": return row.resolution ? Number(row.resolution.split("x")[1]) : null;
+      case "length": return row.duration_minutes;
+      case "file": return row.path;
+      default: return row.episode;
+    }
+  }),
 );
 
-const sortedSeriesAirings = computed(() => {
-  const rows = [...(seriesResult.value?.airing ?? [])];
-  switch (seriesAirSort.value) {
-    case "start-desc":
-      return rows.sort((a, b) => String(b.start ?? "").localeCompare(String(a.start ?? "")));
-    case "channel":
-      return rows.sort(
-        (a, b) =>
-          String(a.channel ?? "").localeCompare(String(b.channel ?? ""), "de") ||
-          String(a.start ?? "").localeCompare(String(b.start ?? "")),
-      );
-    default:
-      return rows.sort((a, b) => String(a.start ?? "").localeCompare(String(b.start ?? "")));
-  }
-});
+const sortedSeriesPlanned = computed(() =>
+  sortedRows("seriesPlanned", seriesResult.value?.planned ?? [], (row, field) => {
+    if (field === "channel") return row.channel;
+    if (field === "title") return row.title;
+    return row.start;
+  }),
+);
+
+const sortedSeriesAirings = computed(() =>
+  sortedRows("seriesAirings", seriesResult.value?.airing ?? [], (row, field) => {
+    switch (field) {
+      case "channel": return row.channel;
+      case "title": return row.title;
+      case "rule": return row.rule;
+      case "plan": return row.plan;
+      default: return row.start;
+    }
+  }),
+);
+
+const sortedIncludes = computed(() =>
+  sortedRows("includes", includes.value, (row, field) => {
+    switch (field) {
+      case "kind": return row.kind;
+      case "airings": return row.airings;
+      case "next": return row.next_start;
+      case "channel": return row.next_channel;
+      case "plan": return row.next_plan;
+      case "added": return row.created_at;
+      default: return row.label;
+    }
+  }),
+);
+
+const sortedExclusions = computed(() =>
+  sortedRows("exclusions", exclusions.value, (row, field) =>
+    field === "identity" ? row.key : row.label,
+  ),
+);
+
+const sortedRedundant = computed(() =>
+  sortedRows("redundant", redundantExternal.value?.examples ?? [], (row, field) => {
+    if (field === "start") return row.start;
+    if (field === "reason") return row.reason;
+    return row.title;
+  }),
+);
+
+const sortedCaps = computed(() =>
+  sortedRows("caps", capPageRows.value, (row, field) => {
+    switch (field) {
+      case "open": return row.identityKnown ? row.openCount : -1;
+      case "dates": return row.serviceDates.join(", ");
+      case "state":
+        if (!row.identityKnown) return -1;
+        if (row.cap === null) return 1;
+        return row.openCount > row.cap ? 3 : row.openCount === row.cap ? 2 : 0;
+      default: return row.label;
+    }
+  }),
+);
+
+const sortedPending = computed(() =>
+  sortedRows("pending", libraryResult.value?.pending ?? [], (row, field) =>
+    field === "recorded" ? row.recorded_at : row.name,
+  ),
+);
+
+const sortedLog = computed(() =>
+  sortedRows("log", logEntries.value, (row, field) => {
+    switch (field) {
+      case "level": return row.level;
+      case "area": return row.area;
+      case "message": return row.message;
+      case "count": return row.occurrences;
+      default: return row.last_seen_at;
+    }
+  }),
+);
+
+/// Seconds a run took, so the duration column sorts like a number.
+function runSeconds(run: { started_at: string; finished_at: string | null }): number | null {
+  if (!run.finished_at) return null;
+  const seconds = (Date.parse(run.finished_at) - Date.parse(run.started_at)) / 1000;
+  return Number.isFinite(seconds) ? seconds : null;
+}
+
+const sortedRuns = computed(() =>
+  sortedRows("runs", runs.value, (row, field) => {
+    switch (field) {
+      case "duration": return runSeconds(row);
+      case "status": return row.status;
+      case "trigger": return row.trigger;
+      case "added": return row.added;
+      case "edited": return row.edited;
+      case "deleted": return row.deleted;
+      case "skipped": return row.skipped;
+      case "managed": return row.managed_timers;
+      case "events": return row.epg_events;
+      case "library": return row.library_movies;
+      default: return row.started_at;
+    }
+  }),
+);
+
+const sortedPhases = computed(() =>
+  sortedRows("phases", Object.entries(runDetail.value?.sections ?? {}), (row, field) =>
+    field === "seconds" ? row[1] : row[0],
+  ),
+);
+
+const sortedOperations = computed(() =>
+  sortedRows("operations", runDetail.value?.operations ?? [], (row, field) => {
+    switch (field) {
+      case "outcome": return row.status;
+      case "movie": return row.movie_key;
+      case "event": return row.event_key;
+      default: return row.action;
+    }
+  }),
+);
 
 async function onLoadSeries() {
   const name = seriesName.value.trim();
@@ -4053,10 +4137,10 @@ onBeforeUnmount(() => {
                 <div class="table-scroll">
                   <table class="data-table">
                     <thead>
-                      <tr><th>{{ t("Title") }}</th><th>{{ t("Recorded") }}</th><th></th></tr>
+                      <tr><th class="sortable" @click="toggleListSort('pending', 'title')">{{ t("Title") }}<v-icon v-if="listSortIcon('pending', 'title')" :icon="listSortIcon('pending', 'title') ?? ''" size="14" /></th><th class="sortable" @click="toggleListSort('pending', 'recorded')">{{ t("Recorded") }}<v-icon v-if="listSortIcon('pending', 'recorded')" :icon="listSortIcon('pending', 'recorded') ?? ''" size="14" /></th><th></th></tr>
                     </thead>
                     <tbody>
-                      <tr v-for="row in libraryResult?.pending ?? []" :key="row.path">
+                      <tr v-for="row in sortedPending" :key="row.path">
                         <td>
                           <strong>{{ row.name }}</strong>
                           <span class="table-subtitle">{{ row.path }}</span>
@@ -4272,14 +4356,6 @@ onBeforeUnmount(() => {
                     <p class="muted small-note">
                       {{ t("Nr. = the number from the file name. \"—\" means the file carries none; those rows sort last.") }}</p>
                   </div>
-                  <v-select
-                    v-model="seriesSort"
-                    :items="seriesSortOptions"
-                    :label="t('Sort')"
-                    density="compact"
-                    hide-details
-                    class="play-target"
-                  />
                   <PlaybackTarget v-if="playTargetNames.length" v-model="playTarget" :targets="playTargetNames" />
                 </div>
                 <div v-if="!(seriesResult.library || []).length" class="empty-state">{{ t("No recording of this series in the index.") }}</div>
@@ -4287,14 +4363,14 @@ onBeforeUnmount(() => {
                   <table class="data-table">
                     <thead>
                       <tr>
-                        <th class="sortable" @click="toggleSeriesSort('number')">{{ t("Nr.") }}</th>
-                        <th class="sortable" @click="toggleSeriesSort('episode')">{{ t("Episode") }}</th>
-                        <th class="sortable" @click="toggleSeriesSort('copies')">{{ t("Copies") }}</th>
-                        <th class="sortable" @click="toggleSeriesSort('year')">{{ t("Year") }}<v-icon v-if="seriesSort === 'year' || seriesSort === 'year-desc'" :icon="seriesSort === 'year-desc' ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th>
-                        <th>{{ t("Recorded") }}</th>
-                        <th>{{ t("Resolution") }}</th>
-                        <th>{{ t("Length") }}</th>
-                        <th>{{ t("File") }}</th>
+                        <th class="sortable" @click="toggleListSort('seriesLibrary', 'number')">{{ t("Nr.") }}<v-icon v-if="listSortIcon('seriesLibrary', 'number')" :icon="listSortIcon('seriesLibrary', 'number') ?? ''" size="14" /></th>
+                        <th class="sortable" @click="toggleListSort('seriesLibrary', 'episode')">{{ t("Episode") }}<v-icon v-if="listSortIcon('seriesLibrary', 'episode')" :icon="listSortIcon('seriesLibrary', 'episode') ?? ''" size="14" /></th>
+                        <th class="sortable" @click="toggleListSort('seriesLibrary', 'copies')">{{ t("Copies") }}<v-icon v-if="listSortIcon('seriesLibrary', 'copies')" :icon="listSortIcon('seriesLibrary', 'copies') ?? ''" size="14" /></th>
+                        <th class="sortable" @click="toggleListSort('seriesLibrary', 'year')">{{ t("Year") }}<v-icon v-if="listSortIcon('seriesLibrary', 'year')" :icon="listSortIcon('seriesLibrary', 'year') ?? ''" size="14" /></th>
+                        <th class="sortable" @click="toggleListSort('seriesLibrary', 'recorded')">{{ t("Recorded") }}<v-icon v-if="listSortIcon('seriesLibrary', 'recorded')" :icon="listSortIcon('seriesLibrary', 'recorded') ?? ''" size="14" /></th>
+                        <th class="sortable" @click="toggleListSort('seriesLibrary', 'resolution')">{{ t("Resolution") }}<v-icon v-if="listSortIcon('seriesLibrary', 'resolution')" :icon="listSortIcon('seriesLibrary', 'resolution') ?? ''" size="14" /></th>
+                        <th class="sortable" @click="toggleListSort('seriesLibrary', 'length')">{{ t("Length") }}<v-icon v-if="listSortIcon('seriesLibrary', 'length')" :icon="listSortIcon('seriesLibrary', 'length') ?? ''" size="14" /></th>
+                        <th class="sortable" @click="toggleListSort('seriesLibrary', 'file')">{{ t("File") }}<v-icon v-if="listSortIcon('seriesLibrary', 'file')" :icon="listSortIcon('seriesLibrary', 'file') ?? ''" size="14" /></th>
                       </tr>
                     </thead>
                     <tbody>
@@ -4348,23 +4424,15 @@ onBeforeUnmount(() => {
                   <div>
                     <h3>{{ t("Planned or running — {count}", { count: seriesResult.planned_count || 0 }) }} <span class="eyebrow">{{ t("Recorded by a timer") }}</span></h3>
                   </div>
-                  <v-select
-                    v-model="seriesPlannedSort"
-                    :items="seriesPlannedSortOptions"
-                    :label="t('Sort')"
-                    density="compact"
-                    hide-details
-                    class="play-target"
-                  />
                 </div>
                 <div v-if="!(seriesResult.planned || []).length" class="empty-state">{{ t("No timer for this series.") }}</div>
                 <div v-else class="table-scroll">
                   <table class="data-table">
                     <thead>
                       <tr>
-                        <th class="sortable" @click="seriesPlannedSort = seriesPlannedSort === 'start' ? 'start-desc' : 'start'">{{ t("Start") }}</th>
-                        <th class="sortable" @click="seriesPlannedSort = 'channel'">{{ t("Channel") }}</th>
-                        <th>{{ t("Title") }}</th>
+                        <th class="sortable" @click="toggleListSort('seriesPlanned', 'start')">{{ t("Start") }}<v-icon v-if="listSortIcon('seriesPlanned', 'start')" :icon="listSortIcon('seriesPlanned', 'start') ?? ''" size="14" /></th>
+                        <th class="sortable" @click="toggleListSort('seriesPlanned', 'channel')">{{ t("Channel") }}<v-icon v-if="listSortIcon('seriesPlanned', 'channel')" :icon="listSortIcon('seriesPlanned', 'channel') ?? ''" size="14" /></th>
+                        <th class="sortable" @click="toggleListSort('seriesPlanned', 'title')">{{ t("Title") }}<v-icon v-if="listSortIcon('seriesPlanned', 'title')" :icon="listSortIcon('seriesPlanned', 'title') ?? ''" size="14" /></th>
                       </tr>
                     </thead>
                     <tbody>
@@ -4383,23 +4451,17 @@ onBeforeUnmount(() => {
                   <div>
                     <h3>{{ t("Airing ahead — {count}", { count: seriesResult.airing_count || 0 }) }} <span class="eyebrow">{{ t("In the guide") }}</span></h3>
                   </div>
-                  <v-select
-                    v-model="seriesAirSort"
-                    :items="seriesAirSortOptions"
-                    :label="t('Sort')"
-                    density="compact"
-                    hide-details
-                    class="play-target"
-                  />
                 </div>
                 <div v-if="!(seriesResult.airing || []).length" class="empty-state">{{ t("No upcoming airing in the snapshot.") }}</div>
                 <div v-else class="table-scroll">
                   <table class="data-table">
                     <thead>
                       <tr>
-                        <th class="sortable" @click="seriesAirSort = seriesAirSort === 'start' ? 'start-desc' : 'start'">{{ t("Start") }}</th>
-                        <th class="sortable" @click="seriesAirSort = 'channel'">{{ t("Channel") }}</th>
-                        <th>{{ t("Title") }}</th><th>{{ t("Rule decision") }}</th><th>{{ t("Timer plan") }}</th>
+                        <th class="sortable" @click="toggleListSort('seriesAirings', 'start')">{{ t("Start") }}<v-icon v-if="listSortIcon('seriesAirings', 'start')" :icon="listSortIcon('seriesAirings', 'start') ?? ''" size="14" /></th>
+                        <th class="sortable" @click="toggleListSort('seriesAirings', 'channel')">{{ t("Channel") }}<v-icon v-if="listSortIcon('seriesAirings', 'channel')" :icon="listSortIcon('seriesAirings', 'channel') ?? ''" size="14" /></th>
+                        <th class="sortable" @click="toggleListSort('seriesAirings', 'title')">{{ t("Title") }}<v-icon v-if="listSortIcon('seriesAirings', 'title')" :icon="listSortIcon('seriesAirings', 'title') ?? ''" size="14" /></th>
+                        <th class="sortable" @click="toggleListSort('seriesAirings', 'rule')">{{ t("Rule decision") }}<v-icon v-if="listSortIcon('seriesAirings', 'rule')" :icon="listSortIcon('seriesAirings', 'rule') ?? ''" size="14" /></th>
+                        <th class="sortable" @click="toggleListSort('seriesAirings', 'plan')">{{ t("Timer plan") }}<v-icon v-if="listSortIcon('seriesAirings', 'plan')" :icon="listSortIcon('seriesAirings', 'plan') ?? ''" size="14" /></th>
                       </tr>
                     </thead>
                     <tbody>
@@ -4982,9 +5044,9 @@ onBeforeUnmount(() => {
                   <div v-if="!includes.length" class="empty-state">{{ t("Nothing on the include list. Pick a broadcast in the timer plan view.") }}</div>
                   <div v-else class="table-scroll">
                     <table class="data-table">
-                      <thead><tr><th>{{ t("Title") }}</th><th>{{ t("Type") }}</th><th>{{ t("Airings") }}</th><th>{{ t("Next") }}</th><th>{{ t("Channel") }}</th><th>{{ t("Plan") }}</th><th>{{ t("Added") }}</th><th></th></tr></thead>
+                      <thead><tr><th class="sortable" @click="toggleListSort('includes', 'label')">{{ t("Title") }}<v-icon v-if="listSortIcon('includes', 'label')" :icon="listSortIcon('includes', 'label') ?? ''" size="14" /></th><th class="sortable" @click="toggleListSort('includes', 'kind')">{{ t("Type") }}<v-icon v-if="listSortIcon('includes', 'kind')" :icon="listSortIcon('includes', 'kind') ?? ''" size="14" /></th><th class="sortable" @click="toggleListSort('includes', 'airings')">{{ t("Airings") }}<v-icon v-if="listSortIcon('includes', 'airings')" :icon="listSortIcon('includes', 'airings') ?? ''" size="14" /></th><th class="sortable" @click="toggleListSort('includes', 'next')">{{ t("Next") }}<v-icon v-if="listSortIcon('includes', 'next')" :icon="listSortIcon('includes', 'next') ?? ''" size="14" /></th><th class="sortable" @click="toggleListSort('includes', 'channel')">{{ t("Channel") }}<v-icon v-if="listSortIcon('includes', 'channel')" :icon="listSortIcon('includes', 'channel') ?? ''" size="14" /></th><th class="sortable" @click="toggleListSort('includes', 'plan')">{{ t("Plan") }}<v-icon v-if="listSortIcon('includes', 'plan')" :icon="listSortIcon('includes', 'plan') ?? ''" size="14" /></th><th class="sortable" @click="toggleListSort('includes', 'added')">{{ t("Added") }}<v-icon v-if="listSortIcon('includes', 'added')" :icon="listSortIcon('includes', 'added') ?? ''" size="14" /></th><th></th></tr></thead>
                       <tbody>
-                        <tr v-for="entry in includes" :key="entry.key">
+                        <tr v-for="entry in sortedIncludes" :key="entry.key">
                           <td>{{ entry.label }}<span class="table-subtitle">{{ entry.key }}</span></td>
                           <td><v-chip size="small" variant="tonal">{{ entry.kind }}</v-chip></td>
                           <td>{{ entry.airings }}</td>
@@ -5024,9 +5086,9 @@ onBeforeUnmount(() => {
                     <div v-if="!exclusions.length" class="empty-state">{{ t("No name excluded.") }}</div>
                     <div v-else class="table-scroll">
                       <table class="data-table">
-                        <thead><tr><th>{{ t("Name") }}</th><th>{{ t("Identity") }}</th><th></th></tr></thead>
+                        <thead><tr><th class="sortable" @click="toggleListSort('exclusions', 'label')">{{ t("Name") }}<v-icon v-if="listSortIcon('exclusions', 'label')" :icon="listSortIcon('exclusions', 'label') ?? ''" size="14" /></th><th class="sortable" @click="toggleListSort('exclusions', 'identity')">{{ t("Identity") }}<v-icon v-if="listSortIcon('exclusions', 'identity')" :icon="listSortIcon('exclusions', 'identity') ?? ''" size="14" /></th><th></th></tr></thead>
                         <tbody>
-                          <tr v-for="entry in exclusions" :key="entry.key">
+                          <tr v-for="entry in sortedExclusions" :key="entry.key">
                             <td><strong>{{ entry.label }}</strong></td>
                             <td class="muted small-note">{{ entry.key }}</td>
                             <td>
@@ -5152,9 +5214,9 @@ onBeforeUnmount(() => {
                       <strong>{{ redundantExternal.count }}</strong> {{ t("foreign timer(s) would record something that is already there.") }}</p>
                     <div class="table-scroll">
                       <table class="data-table">
-                        <thead><tr><th>{{ t("Timer") }}</th><th>{{ t("Start") }}</th><th>{{ t("Why it is redundant") }}</th></tr></thead>
+                        <thead><tr><th class="sortable" @click="toggleListSort('redundant', 'title')">{{ t("Timer") }}<v-icon v-if="listSortIcon('redundant', 'title')" :icon="listSortIcon('redundant', 'title') ?? ''" size="14" /></th><th class="sortable" @click="toggleListSort('redundant', 'start')">{{ t("Start") }}<v-icon v-if="listSortIcon('redundant', 'start')" :icon="listSortIcon('redundant', 'start') ?? ''" size="14" /></th><th class="sortable" @click="toggleListSort('redundant', 'reason')">{{ t("Why it is redundant") }}<v-icon v-if="listSortIcon('redundant', 'reason')" :icon="listSortIcon('redundant', 'reason') ?? ''" size="14" /></th></tr></thead>
                         <tbody>
-                          <tr v-for="entry in redundantExternal.examples" :key="entry.timer_id">
+                          <tr v-for="entry in sortedRedundant" :key="entry.timer_id">
                             <td>{{ entry.title }}</td>
                             <td class="runtime-cell">{{ formatDate(entry.start) }}</td>
                             <td class="muted small-note">{{ entry.reason }}</td>
@@ -5219,9 +5281,9 @@ onBeforeUnmount(() => {
                 <div v-if="!timerGroups.length" class="empty-state">{{ t("No active or future timers.") }}</div>
                 <div v-else class="table-scroll">
                   <table class="data-table">
-                    <thead><tr><th>{{ t("Movie identity") }}</th><th>{{ t("Open timers / cap") }}</th><th>{{ t("Service dates") }}</th><th>{{ t("Policy state") }}</th></tr></thead>
+                    <thead><tr><th class="sortable" @click="toggleListSort('caps', 'label')">{{ t("Movie identity") }}<v-icon v-if="listSortIcon('caps', 'label')" :icon="listSortIcon('caps', 'label') ?? ''" size="14" /></th><th class="sortable" @click="toggleListSort('caps', 'open')">{{ t("Open timers / cap") }}<v-icon v-if="listSortIcon('caps', 'open')" :icon="listSortIcon('caps', 'open') ?? ''" size="14" /></th><th class="sortable" @click="toggleListSort('caps', 'dates')">{{ t("Service dates") }}<v-icon v-if="listSortIcon('caps', 'dates')" :icon="listSortIcon('caps', 'dates') ?? ''" size="14" /></th><th class="sortable" @click="toggleListSort('caps', 'state')">{{ t("Policy state") }}<v-icon v-if="listSortIcon('caps', 'state')" :icon="listSortIcon('caps', 'state') ?? ''" size="14" /></th></tr></thead>
                     <tbody>
-                      <tr v-for="group in capPageRows" :key="group.id">
+                      <tr v-for="group in sortedCaps" :key="group.id">
                         <td><strong>{{ group.label }}</strong></td>
                         <td>
                           <v-chip size="small" :color="!group.identityKnown ? 'warning' : group.cap !== null && group.openCount > group.cap ? 'error' : 'success'" variant="tonal">
@@ -5498,17 +5560,10 @@ onBeforeUnmount(() => {
               <div v-else class="table-scroll">
                 <table class="data-table">
                   <thead>
-                    <tr>
-                      <th>{{ t("When") }}</th>
-                      <th>{{ t("Class") }}</th>
-                      <th>{{ t("Area") }}</th>
-                      <th>{{ t("Message") }}</th>
-                      <th>{{ t("Count") }}</th>
-                      <th></th>
-                    </tr>
+                    <tr><th class="sortable" @click="toggleListSort('log', 'when')">{{ t("When") }}<v-icon v-if="listSortIcon('log', 'when')" :icon="listSortIcon('log', 'when') ?? ''" size="14" /></th><th class="sortable" @click="toggleListSort('log', 'level')">{{ t("Class") }}<v-icon v-if="listSortIcon('log', 'level')" :icon="listSortIcon('log', 'level') ?? ''" size="14" /></th><th class="sortable" @click="toggleListSort('log', 'area')">{{ t("Area") }}<v-icon v-if="listSortIcon('log', 'area')" :icon="listSortIcon('log', 'area') ?? ''" size="14" /></th><th class="sortable" @click="toggleListSort('log', 'message')">{{ t("Message") }}<v-icon v-if="listSortIcon('log', 'message')" :icon="listSortIcon('log', 'message') ?? ''" size="14" /></th><th class="sortable" @click="toggleListSort('log', 'count')">{{ t("Count") }}<v-icon v-if="listSortIcon('log', 'count')" :icon="listSortIcon('log', 'count') ?? ''" size="14" /></th><th></th></tr>
                   </thead>
                   <tbody>
-                    <tr v-for="entry in logEntries" :key="entry.entry_id">
+                    <tr v-for="entry in sortedLog" :key="entry.entry_id">
                       <td class="date-cell">{{ formatDate(entry.last_seen_at) }}</td>
                       <td><v-chip size="small" variant="tonal" :color="logLevelColor(entry.level)">{{ entry.level.toUpperCase() }}</v-chip></td>
                       <td>{{ entry.area }}</td>
@@ -5564,9 +5619,9 @@ onBeforeUnmount(() => {
               <div v-if="!runs.length" class="empty-state">{{ t("No cycle has been recorded yet.") }}</div>
               <div v-else class="table-scroll">
                 <table class="data-table">
-                  <thead><tr><th>{{ t("Started") }}</th><th>{{ t("Duration") }}</th><th>{{ t("Status") }}</th><th>{{ t("Trigger") }}</th><th>{{ t("Added") }}</th><th>{{ t("Edited") }}</th><th>{{ t("Deleted") }}</th><th>{{ t("Skipped") }}</th><th>{{ t("Managed") }}</th><th>{{ t("Events") }}</th><th>{{ t("Library") }}</th></tr></thead>
+                  <thead><tr><th class="sortable" @click="toggleListSort('runs', 'started')">{{ t("Started") }}<v-icon v-if="listSortIcon('runs', 'started')" :icon="listSortIcon('runs', 'started') ?? ''" size="14" /></th><th class="sortable" @click="toggleListSort('runs', 'duration')">{{ t("Duration") }}<v-icon v-if="listSortIcon('runs', 'duration')" :icon="listSortIcon('runs', 'duration') ?? ''" size="14" /></th><th class="sortable" @click="toggleListSort('runs', 'status')">{{ t("Status") }}<v-icon v-if="listSortIcon('runs', 'status')" :icon="listSortIcon('runs', 'status') ?? ''" size="14" /></th><th class="sortable" @click="toggleListSort('runs', 'trigger')">{{ t("Trigger") }}<v-icon v-if="listSortIcon('runs', 'trigger')" :icon="listSortIcon('runs', 'trigger') ?? ''" size="14" /></th><th class="sortable" @click="toggleListSort('runs', 'added')">{{ t("Added") }}<v-icon v-if="listSortIcon('runs', 'added')" :icon="listSortIcon('runs', 'added') ?? ''" size="14" /></th><th class="sortable" @click="toggleListSort('runs', 'edited')">{{ t("Edited") }}<v-icon v-if="listSortIcon('runs', 'edited')" :icon="listSortIcon('runs', 'edited') ?? ''" size="14" /></th><th class="sortable" @click="toggleListSort('runs', 'deleted')">{{ t("Deleted") }}<v-icon v-if="listSortIcon('runs', 'deleted')" :icon="listSortIcon('runs', 'deleted') ?? ''" size="14" /></th><th class="sortable" @click="toggleListSort('runs', 'skipped')">{{ t("Skipped") }}<v-icon v-if="listSortIcon('runs', 'skipped')" :icon="listSortIcon('runs', 'skipped') ?? ''" size="14" /></th><th class="sortable" @click="toggleListSort('runs', 'managed')">{{ t("Managed") }}<v-icon v-if="listSortIcon('runs', 'managed')" :icon="listSortIcon('runs', 'managed') ?? ''" size="14" /></th><th class="sortable" @click="toggleListSort('runs', 'events')">{{ t("Events") }}<v-icon v-if="listSortIcon('runs', 'events')" :icon="listSortIcon('runs', 'events') ?? ''" size="14" /></th><th class="sortable" @click="toggleListSort('runs', 'library')">{{ t("Library") }}<v-icon v-if="listSortIcon('runs', 'library')" :icon="listSortIcon('runs', 'library') ?? ''" size="14" /></th></tr></thead>
                   <tbody>
-                    <tr v-for="run in runs" :key="run.run_id" class="clickable-row" @click="openRun(run.run_id)">
+                    <tr v-for="run in sortedRuns" :key="run.run_id" class="clickable-row" @click="openRun(run.run_id)">
                       <td class="date-cell">{{ formatDate(run.started_at) }}</td>
                       <td>{{ runDuration(run) }}</td>
                       <td><v-chip size="small" :color="actionColor(run.status)" variant="tonal">{{ run.status }}</v-chip><span v-if="run.error" class="table-subtitle error-text">{{ run.error }}</span></td>
@@ -5736,9 +5791,9 @@ onBeforeUnmount(() => {
               <p class="eyebrow" style="margin-top: 8px">{{ t("PHASES") }}</p>
               <div class="table-scroll">
                 <table class="data-table">
-                  <thead><tr><th>{{ t("Phase") }}</th><th>{{ t("Seconds") }}</th></tr></thead>
+                  <thead><tr><th class="sortable" @click="toggleListSort('phases', 'phase')">{{ t("Phase") }}<v-icon v-if="listSortIcon('phases', 'phase')" :icon="listSortIcon('phases', 'phase') ?? ''" size="14" /></th><th class="sortable" @click="toggleListSort('phases', 'seconds')">{{ t("Seconds") }}<v-icon v-if="listSortIcon('phases', 'seconds')" :icon="listSortIcon('phases', 'seconds') ?? ''" size="14" /></th></tr></thead>
                   <tbody>
-                    <tr v-for="(seconds, phase) in runDetail.sections" :key="phase">
+                    <tr v-for="[phase, seconds] in sortedPhases" :key="phase">
                       <td>{{ phase }}</td><td>{{ seconds.toFixed(2) }}</td>
                     </tr>
                     <tr v-if="!Object.keys(runDetail.sections).length"><td colspan="2">{{ t("No timings recorded.") }}</td></tr>
@@ -5760,9 +5815,9 @@ onBeforeUnmount(() => {
               <p class="eyebrow" style="margin-top: 8px">{{ t("OPERATIONS ({count})", { count: runDetail.operations.length }) }}</p>
               <div class="table-scroll">
                 <table class="data-table">
-                  <thead><tr><th>{{ t("Action") }}</th><th>{{ t("Outcome") }}</th><th>{{ t("Movie") }}</th><th>{{ t("Event") }}</th></tr></thead>
+                  <thead><tr><th class="sortable" @click="toggleListSort('operations', 'action')">{{ t("Action") }}<v-icon v-if="listSortIcon('operations', 'action')" :icon="listSortIcon('operations', 'action') ?? ''" size="14" /></th><th class="sortable" @click="toggleListSort('operations', 'outcome')">{{ t("Outcome") }}<v-icon v-if="listSortIcon('operations', 'outcome')" :icon="listSortIcon('operations', 'outcome') ?? ''" size="14" /></th><th class="sortable" @click="toggleListSort('operations', 'movie')">{{ t("Movie") }}<v-icon v-if="listSortIcon('operations', 'movie')" :icon="listSortIcon('operations', 'movie') ?? ''" size="14" /></th><th class="sortable" @click="toggleListSort('operations', 'event')">{{ t("Event") }}<v-icon v-if="listSortIcon('operations', 'event')" :icon="listSortIcon('operations', 'event') ?? ''" size="14" /></th></tr></thead>
                   <tbody>
-                    <tr v-for="operation in runDetail.operations" :key="operation.operation_id">
+                    <tr v-for="operation in sortedOperations" :key="operation.operation_id">
                       <td><v-chip size="small" variant="tonal">{{ operation.action }}</v-chip></td>
                       <td><v-chip size="small" :color="actionColor(operation.status)" variant="tonal">{{ operation.status }}</v-chip><span v-if="operation.error" class="table-subtitle error-text">{{ operation.error }}</span></td>
                       <td>{{ operation.movie_key }}</td>
