@@ -161,6 +161,66 @@ def test_log_include_terms_are_reported_when_present() -> None:
     assert parsed.include_hits == ("Morden im Norden",)
 
 
+AVIOR_PROCESSED_LOG = """WDR HD Köln (AC3,deu) 26/11/2024
+Device: Tvheadend:9983 20d48b009f 6
+EventID: 2971, PDC: 0xD5D8F
+Timer Name: Der Zürich-Krimi: Borchert und der eisige Tod
+Timer Start: 26/11/2024 22:13:00
+Timer Duration: 01:29:00 (89 min. incl. 2 min. lead time)
+22:15:37 / 00:00:03 (~ 4,84 MB) PID 101: H.264 Video, 16:9, 1280x720, 50 fps
+22:15:37 / 00:00:03 (~ 4,84 MB) PID 106: AC3 Audio 5.1, 48 khz, 448 kbps
+23:43:11 / 01:27:37 (~ 6852,55 MB) Stop
+Total Size: 6852,6 MB (7185423920 Bytes)
+
+avior-go info
+Module Results:
+LengthModule: noch nicht - ok: r:87m / l:85m (d:-2% / t:20%)
+
+Dupe Module Results:
+DupPath: \\\\192.168.178.75\\media\\tv\\KrimiHD\\Der Zürich-Krimi Borchert und der eisige Tod.mkv
+ErrorReplaceModule: noch nicht - ok
+LogMatchModule: allow replacement - include match (mode include): -af aformat=channel_layouts=5.1
+
+Encoder Info:
+OutputPath: \\\\192.168.178.75\\media\\tv\\KrimiHD\\Der Zürich-Krimi Borchert und der eisige Tod.mkv
+Parameters: -c:v av1_qsv -global_quality:v 26
+"""
+
+
+def test_the_dupe_module_report_is_not_searched_for_include_terms() -> None:
+    """The report echoes the term that decided the last comparison.
+
+    Searching it would find every term on every processed file and refresh it
+    forever, which is exactly the loop this check exists to prevent.
+    """
+    parsed = facts(
+        AVIOR_PROCESSED_LOG,
+        include_terms=("-af aformat=channel_layouts=5.1",),
+    )
+
+    assert parsed.include_hits == ()
+
+
+def test_an_include_term_in_the_recording_section_still_counts() -> None:
+    log = AVIOR_PROCESSED_LOG.replace(
+        "Timer Duration: 01:29:00",
+        "Timer Options: All Audio Tracks=1\nTimer Duration: 01:29:00",
+    )
+
+    parsed = facts(log, include_terms=("All Audio Tracks=1",))
+
+    assert parsed.include_hits == ("All Audio Tracks=1",)
+
+
+def test_an_include_term_in_the_encoder_parameters_still_counts() -> None:
+    parsed = facts(
+        AVIOR_PROCESSED_LOG,
+        include_terms=("-c:v av1_qsv -global_quality:v",),
+    )
+
+    assert parsed.include_hits == ("-c:v av1_qsv -global_quality:v",)
+
+
 def test_an_audio_line_without_ac3_state_is_unknown_not_stereo() -> None:
     """AAC/MP2-only logs say nothing about surround; that must not read as stereo."""
     log = TVHEADEND_LOG.replace(

@@ -37,6 +37,9 @@ LOG_FORMAT_MARKER = "Timer Name:"
 LOG_COMPLETE_MARKER = "Total Size:"
 # Counted the way avior-dedup does: every "Errors: <n>" anywhere in the log.
 _ERRORS_ANY_RE = re.compile(r"Errors:\s*(\d+)")
+# avior-go's duplicate report, from its heading to the next blank line. It echoes
+# the term that decided the previous comparison, so it must not be searched.
+_DUPE_REPORT = re.compile(r"(?ms)^Dupe Module Results:.*?(?=\r?\n\r?\n|\Z)")
 _ELAPSED_RE = re.compile(r"/\s*(\d+):(\d+):(\d+)")
 # The old format states the broadcast window in its header: "20:15..21:45".
 _BROADCAST_WINDOW = re.compile(r"\b(\d{1,2}):(\d{2})\s*\.\.\s*(\d{1,2}):(\d{2})\b")
@@ -182,7 +185,10 @@ def parse_log_facts(
         resolution_pattern,
     )
     multichannel = multichannel_state(lines, max_seconds=audio_window_seconds)
-    folded = text.casefold()
+    # The dupe report repeats the term that decided the previous comparison
+    # ("LogMatchModule: … include match (mode include): <term>"), so searching it
+    # would find every term on every processed file and refresh it forever.
+    folded = _DUPE_REPORT.sub("", text).casefold()
     hits = tuple(
         term for term in include_terms if term and term.casefold() in folded
     )
