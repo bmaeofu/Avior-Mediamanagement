@@ -352,3 +352,34 @@ def test_double_star_is_the_wildcard_that_crosses_path_separators() -> None:
     path = "/media/tv/series/Zebra.mkv"
     assert not match_query("path:/media/*/Z*", name="Zebra", path=path)
     assert match_query("path:/media/**/Z*", name="Zebra", path=path)
+
+
+def test_names_sort_by_the_collation_the_table_displays() -> None:
+    """Umlauts keep their base letter, so "Ü" sorts at "U" and not behind "Z".
+
+    Server and table used different keys before: Python put the umlaut names at
+    the very end, the browser re-sorted those rows to the middle, and the last
+    page of a descending title sort held the wrong films.
+    """
+    voices = [
+        movie("Zebra", ""),
+        movie("Überväter", ""),
+        movie("Traum", ""),
+        movie("Ärger", ""),
+    ]
+
+    ascending = library_search(voices, sort="name")
+    descending = library_search(voices, sort="name-desc")
+
+    assert [row["name"] for row in ascending["recordings"]] == [
+        "Ärger",
+        "Traum",
+        "Überväter",
+        "Zebra",
+    ]
+    assert [row["name"] for row in descending["recordings"]] == [
+        "Zebra",
+        "Überväter",
+        "Traum",
+        "Ärger",
+    ]

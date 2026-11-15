@@ -550,6 +550,10 @@ export const de: Record<string, string> = {
   "the file changed in that window": "die Datei wurde in diesem Zeitraum geändert",
   "The full list is in docs/search.md.": "Die vollständige Liste steht in docs/search.md.",
   "Sorted by {field} ({order}) within the loaded rows.": "Sortiert nach {field} ({order}) innerhalb der geladenen Zeilen.",
+  "Sorted by {field} ({order}) across all {total} hits.":
+    "Sortiert nach {field} ({order}) über alle {total} Treffer.",
+  "Sorted by {field} ({order}) within the first {cap} hits only: {total} recordings match, so the order is not global.":
+    "Sortiert nach {field} ({order}) nur innerhalb der ersten {cap} Treffer: {total} Aufnahmen passen, die Reihenfolge ist also nicht global.",
   "URL not configured": "URL nicht konfiguriert",
   "Needs attention": "Braucht Aufmerksamkeit",
   "Not scanned yet": "Noch nicht gescannt",

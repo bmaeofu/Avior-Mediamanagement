@@ -1624,6 +1624,13 @@ function librarySortKey(): string {
     return librarySortDescending.value ? "episode-desc" : "episode";
   }
   if (librarySortField.value === "title" && librarySortDescending.value) return "name-desc";
+  // Length, resolution, audio, errors and the recording date live in the log.
+  // The service answers them for a small hit set and says when it could not.
+  const quality = ["length", "resolution", "audio", "errors", "recorded"] as const;
+  const field = librarySortField.value as string | null;
+  if (field && (quality as readonly string[]).includes(field)) {
+    return librarySortDescending.value ? `${field}-desc` : field;
+  }
   return "name";
 }
 
@@ -1732,7 +1739,19 @@ type LibrarySortField =
   | "year";
 
 // Orders the index can produce for every hit, so the server decides the page.
-const SERVER_SORTED_FIELDS: LibrarySortField[] = ["title", "episode", "year"];
+// Fields whose order the service produces. The quality columns are in here too:
+// it answers them exactly while the hit set is small and reports when it could
+// not, so the browser must ask again instead of reordering the page.
+const SERVER_SORTED_FIELDS: LibrarySortField[] = [
+  "title",
+  "episode",
+  "year",
+  "length",
+  "resolution",
+  "audio",
+  "errors",
+  "recorded",
+];
 
 /// The counter at the end of the series head: "Serie (1153) - Titel" -> 1153.
 /// A season marker without a counter has none; it cannot be compared to one.
@@ -1792,6 +1811,9 @@ function resolutionScore(value?: string | null): number {
 const visibleLibraryRows = computed(() => {
   const rows = [...(libraryResult.value?.recordings ?? [])];
   const field = librarySortField.value;
+  // The service already ordered all hits; re-sorting the page here would put a
+  // different key on rows that were paged by the server's key.
+  if (libraryResult.value?.sort_applied) return rows;
   if (field) {
     const key = (row: (typeof rows)[number]): string | number => {
       switch (field) {
@@ -1851,10 +1873,21 @@ const visibleLibraryRows = computed(() => {
 const librarySortLabel = computed(() => {
   const field = librarySortField.value;
   if (!field) return "";
+  const result = libraryResult.value;
   const order = librarySortDescending.value ? "descending" : "ascending";
   const label = SERVER_SORTED_FIELDS.includes(field) ? t(field) : field;
-  if (SERVER_SORTED_FIELDS.includes(field)) {
-    return t("Sorted by {field} ({order}) across all hits.", { field: label, order: t(order) });
+  if (result?.sort_limited) {
+    return t(
+      "Sorted by {field} ({order}) within the first {cap} hits only: {total} recordings match, so the order is not global.",
+      { field: label, order: t(order), cap: result.sort_cap ?? 0, total: result.total },
+    );
+  }
+  if (result?.sort_applied) {
+    return t("Sorted by {field} ({order}) across all {total} hits.", {
+      field: label,
+      order: t(order),
+      total: result.total,
+    });
   }
   return t("Sorted by {field} ({order}) within the loaded rows.", { field: label, order: t(order) });
 });

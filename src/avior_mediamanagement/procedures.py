@@ -14,6 +14,7 @@ import time
 
 import re
 import collections
+import unicodedata
 from collections import defaultdict
 from dataclasses import dataclass, field
 from datetime import date, datetime
@@ -1288,6 +1289,18 @@ def count_known_genres(
     return sum(1 for movie in movies if movie.info_line or movie_genre(movie, heads))
 
 
+def name_sort_key(name: str) -> str:
+    """Order names the way the interface collates them.
+
+    Umlauts keep their base letter (``Ü`` sorts at ``U``, not behind ``Z``) and
+    ``ß`` becomes ``ss``, so the page the server pages and the order the table
+    displays use the same key. Without this the last page of a descending title
+    sort held the umlaut names while the browser re-sorted them into the middle.
+    """
+    folded = unicodedata.normalize("NFKD", name.casefold())
+    return "".join(character for character in folded if not unicodedata.combining(character))
+
+
 def library_search(
     movies: Iterable[MovieFile],
     *,
@@ -1380,7 +1393,7 @@ def library_search(
             key=lambda movie: (
                 movie.duration_seconds is None,
                 -(movie.duration_seconds or 0.0),
-                movie.path.stem.casefold(),
+                name_sort_key(movie.path.stem),
             )
         )
     elif sort == "duration-asc":
@@ -1388,7 +1401,7 @@ def library_search(
             key=lambda movie: (
                 movie.duration_seconds is None,
                 movie.duration_seconds or 0.0,
-                movie.path.stem.casefold(),
+                name_sort_key(movie.path.stem),
             )
         )
     elif sort == "year":
@@ -1396,7 +1409,7 @@ def library_search(
             key=lambda movie: (
                 movie.year is None,
                 movie.year or 0,
-                movie.path.stem.casefold(),
+                name_sort_key(movie.path.stem),
             )
         )
     elif sort == "year-desc":
@@ -1404,7 +1417,7 @@ def library_search(
             key=lambda movie: (
                 movie.year is None,
                 -(movie.year or 0),
-                movie.path.stem.casefold(),
+                name_sort_key(movie.path.stem),
             )
         )
     elif sort in {"episode", "episode-desc"}:
@@ -1421,14 +1434,14 @@ def library_search(
             if number is None:
                 # "S11_E14" names a season, not a position in the series; it
                 # cannot be compared with a counter, so it sorts behind.
-                return (True, 0, name.casefold())
-            return (False, -number if descending else number, name.casefold())
+                return (True, 0, name_sort_key(name))
+            return (False, -number if descending else number, name_sort_key(name))
 
         found.sort(key=episode_key)
     elif sort == "name-desc":
-        found.sort(key=lambda movie: movie.path.stem.casefold(), reverse=True)
+        found.sort(key=lambda movie: name_sort_key(movie.path.stem), reverse=True)
     else:
-        found.sort(key=lambda movie: movie.path.stem.casefold())
+        found.sort(key=lambda movie: name_sort_key(movie.path.stem))
     bounded = max(1, min(limit, 500))
     start = max(0, offset)
     # The scan records name, resolution and log state. The Info line with the

@@ -466,3 +466,96 @@ def test_the_description_separators_become_clean_lines(tmp_path) -> None:
         "Darsteller:\n"
         "Nadja - Henriette Heinze"
     )
+
+
+def _quality_app(tmp_path: Path, names: list[str]):
+    """An app whose library index points at real files beside real logs."""
+    from fastapi.testclient import TestClient
+
+    from avior_mediamanagement.app import create_app
+    from tests.test_app import FakeAviorDb, write_config
+    from avior_mediamanagement.library import LibraryIndex, MovieFile
+
+    header = (
+        "Device: Tvheadend:9983 1\n"
+        "EventID: 1, PDC: 0x1\n"
+        "Timer Name: X\n"
+        "Timer Start: 05/09/2024 20:13:00\n"
+        "Timer Duration: 01:34:00\n"
+    )
+    movies = []
+    for index, name in enumerate(names):
+        video = tmp_path / f"{name}.mkv"
+        video.write_bytes(b"")
+        # 20, 30, 40 … minutes, so the expected order is known without a log read.
+        minutes = 20 + index * 10
+        video.with_suffix(".log").write_text(
+            header
+            + f"20:15:38 / 00:00:01 (~ 2 MB) PID 6110: H.264 Video, 16:9, 1280x720, 50 fps\n"
+            + f"21:00:00 / {minutes // 60:02d}:{minutes % 60:02d}:00 (~ 9000 MB) Stop\n"
+            + "Total Size: 9188,7 MB (9635092684 Bytes)\n",
+            encoding="utf-8",
+        )
+        movies.append(
+            MovieFile(
+                path=video,
+                canonical_key=name.casefold(),
+                aliases=(),
+                year=None,
+                log_status="current",
+                metadata=None,
+                duration_seconds=None,
+                width=None,
+                height=None,
+                audio_codecs=(),
+                audio_channels=(),
+            )
+        )
+    index = LibraryIndex(
+        movies=tuple(movies),
+        by_canonical_key={movie.canonical_key: (movie,) for movie in movies},
+        scan_errors=(),
+        by_name_key={movie.canonical_key: (movie,) for movie in movies},
+    )
+    config = tmp_path / "config.yaml"
+    write_config(config)
+    app = create_app(
+        config,
+        tmp_path / "state",
+        start_scheduler=False,
+        environment={"LLM_API_KEY": ""},
+        require_auth=False,
+        avior_db=FakeAviorDb(),
+        library_scanner=lambda roots, **_kwargs: index,
+    )
+    app.state.timer_service.last_library = index
+    return TestClient(app)
+
+
+def test_a_quality_sort_orders_every_hit_while_the_set_is_small(tmp_path: Path) -> None:
+    """Length is not in the index; up to the cap the endpoint reads the logs."""
+    client = _quality_app(tmp_path, ["Alpha", "Beta", "Gamma"])
+
+    ascending = client.get("/api/library", params={"sort": "length"}).json()
+    descending = client.get("/api/library", params={"sort": "length-desc"}).json()
+
+    assert ascending["sort_applied"] is True
+    assert ascending["sort_limited"] is False
+    assert [row["name"] for row in ascending["recordings"]] == ["Alpha", "Beta", "Gamma"]
+    assert [row["name"] for row in descending["recordings"]] == ["Gamma", "Beta", "Alpha"]
+    # The page carries what the order was built from, not a second read.
+    assert ascending["recordings"][0]["duration_minutes"] == 20
+
+
+def test_a_quality_sort_reports_when_the_hit_set_exceeds_the_cap(tmp_path: Path) -> None:
+    """Above the cap the order cannot be global, and the answer says so."""
+    client = _quality_app(tmp_path, [f"Film {index:03d}" for index in range(205)])
+
+    answer = client.get("/api/library", params={"sort": "length"}).json()
+
+    assert answer["total"] == 205
+    assert answer["sort_applied"] is False
+    assert answer["sort_limited"] is True
+    assert answer["sort_cap"] == 200
+    # The page is the index order; the table sorts those rows itself.
+    assert [row["name"] for row in answer["recordings"]][:2] == ["Film 000", "Film 001"]

@@ -2812,6 +2812,50 @@ def _decision_view(entry: object) -> dict[str, object]:
     }
 
 
+# A quality column is not in the index, so a global order would mean reading a
+# log per recording. Up to this many hits the endpoint reads them and pages the
+# real order; above it the page keeps the name order the index can guarantee and
+# the table sorts only what it received - the response says which of the two
+# happened.
+_LIBRARY_QUALITY_SORTS = {
+    "length": "length",
+    "length-desc": "length",
+    "resolution": "resolution",
+    "resolution-desc": "resolution",
+    "audio": "audio",
+    "audio-desc": "audio",
+    "errors": "errors",
+    "errors-desc": "errors",
+    "recorded": "recorded",
+    "recorded-desc": "recorded",
+}
+_LIBRARY_QUALITY_SORT_CAP = 200
+
+
+def _library_sort_value(row: Mapping[str, object], field: str) -> object:
+    """The value one quality column orders by, read from the row's log facts."""
+    if field == "length":
+        return row.get("duration_minutes")
+    if field == "resolution":
+        match = re.match(r"(\d{3,4})x(\d{3,4})", str(row.get("resolution") or ""))
+        return int(match.group(1)) * int(match.group(2)) if match else None
+    if field == "audio":
+        return {"5.1": 2, "2.0": 1}.get(str(row.get("audio") or ""))
+    if field == "errors":
+        return row.get("errors")
+    return row.get("recorded_at")
+
+
+def _sort_library_rows(
+    rows: Sequence[Mapping[str, object]], field: str, descending: bool
+) -> list[Mapping[str, object]]:
+    """Order rows by a log-backed column; rows without the value stay last."""
+    present = [row for row in rows if _library_sort_value(row, field) is not None]
+    missing = [row for row in rows if _library_sort_value(row, field) is None]
+    present.sort(key=lambda row: _library_sort_value(row, field), reverse=descending)  # type: ignore[arg-type,return-value]
+    return [*present, *missing]
+
+
 def create_app(
     config_path: str | Path = "/config/config.yaml",
     state_dir: str | Path = "/state",
@@ -3294,6 +3338,8 @@ def create_app(
         """The prepared procedures with their parameters and result shapes."""
         return {"procedures": procedures_module.catalogue()}
 
+
+
     @app.get("/api/library")
     async def get_library(
         q: str = "",
@@ -3335,23 +3381,55 @@ def create_app(
         genres_known = await service.known_genres(library)
         # The match runs over every recording, so it runs off the event loop -
         # otherwise one search stalls the status polling of every open tab.
-        result = await asyncio.to_thread(
-            procedures_module.library_search,
-            movies,
-            query=q,
-            kind=kind,
-            limit=search_limit,
-            offset=search_offset,
-            root=root,
-            log_status=log_status,
-            sort=sort,
-            roots=service.config.media.search_paths,
-            days=days,
-            year_from=year_from,
-            year_to=year_to,
-            genres_known=genres_known,
-            episode_patterns=service.config.series.episode_patterns,
-        )
+        def search(scoped_limit: int, scoped_offset: int, order: str) -> dict[str, object]:
+            return procedures_module.library_search(
+                movies,
+                query=q,
+                kind=kind,
+                limit=scoped_limit,
+                offset=scoped_offset,
+                root=root,
+                log_status=log_status,
+                sort=order,
+                roots=service.config.media.search_paths,
+                days=days,
+                year_from=year_from,
+                year_to=year_to,
+                genres_known=genres_known,
+                episode_patterns=service.config.series.episode_patterns,
+            )
+
+        # A name, year or episode order is the index's own business. A quality
+        # column needs the logs, so it is only exact while the hit set is small.
+        quality_field = _LIBRARY_QUALITY_SORTS.get(sort)
+        sort_applied = True
+        sort_limited = False
+        if quality_field:
+            probe = await asyncio.to_thread(search, 1, 0, "name")
+            if probe["total"] > _LIBRARY_QUALITY_SORT_CAP:
+                sort_applied = False
+                sort_limited = True
+                result = await asyncio.to_thread(search, search_limit, search_offset, "name")
+            else:
+                full = await asyncio.to_thread(search, _LIBRARY_QUALITY_SORT_CAP, 0, "name")
+                filled = await asyncio.to_thread(
+                    service.with_quality, {"recordings": full["recordings"]}
+                )
+                ordered = _sort_library_rows(
+                    filled["recordings"], quality_field, sort.endswith("-desc")
+                )
+                start = max(0, offset)
+                full["recordings"] = ordered[start : start + limit]
+                full["limit"] = limit
+                full["offset"] = start
+                full["returned"] = len(full["recordings"])
+                result = full
+        else:
+            result = await asyncio.to_thread(search, search_limit, search_offset, sort)
+        result["sort"] = sort
+        result["sort_applied"] = sort_applied
+        result["sort_limited"] = sort_limited
+        result["sort_cap"] = _LIBRARY_QUALITY_SORT_CAP
         result["freshness"] = service.freshness()
         # A search can only find what the last scan covered. The response names the
         # roots that were not part of it, so an empty result does not read as

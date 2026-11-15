@@ -70,3 +70,17 @@ Measured on a library of 67,866 recordings: `ext:mp4` 693, `ext:mp4|mkv` 68,411,
 grouping operators, and the `folder:` / `file:` split are not implemented. An unknown `dm:` value is reported
 back in the answer (`ignored_terms`), so an empty result says why instead of
 looking like "nothing found".
+
+## Ordering a list
+
+Name, year and the episode counter are ordered by the index itself, across every
+match. Length, resolution, audio, errors and the recording date are not in the
+index: they come from the `.log` beside each file. The service therefore reads
+those logs for the match set and pages the real order only while the set is at
+most **200** hits; above that it returns the name-ordered page and the table
+sorts what it received. The response says which happened (`sort_applied`,
+`sort_limited`, `sort_cap`) and the view states it under the table, so a page
+that is not globally ordered does not look like one that is.
+
+Names are collated the same way on both sides (`Ü` at `U`, `ß` as `ss`), so the
+page the server picks and the order the table shows agree.

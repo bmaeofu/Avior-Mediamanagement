@@ -327,6 +327,11 @@ export interface LibraryResponse {
   returned: number;
   limit: number;
   offset: number;
+  /** True when the server ordered every hit, not just the returned page. */
+  sort_applied?: boolean;
+  /** True when the hit set exceeded `sort_cap` and only the page could be ordered. */
+  sort_limited?: boolean;
+  sort_cap?: number;
   genres_known: number;
   // Pool files offered only when the library has no hit.
   pending?: LibraryRow[];
