@@ -114,6 +114,7 @@ const TAB_ROLES: Record<string, Role[]> = {
   timers: ["admin", "user_ti"],
   configuration: ["admin"],
   library: ["admin"],
+  "movie-db": ["admin", "user_ti", "user_ro"],
   clean: ["admin"],
   history: ["admin"],
   log: ["admin"],
@@ -124,6 +125,7 @@ const tabs = [
   { value: "overview", title: "Overview", icon: "mdi-view-dashboard-outline" },
   { value: "configuration", title: "Configuration", icon: "mdi-tune-variant" },
   { value: "library", title: "Media Library", icon: "mdi-filmstrip-box-multiple" },
+  { value: "movie-db", title: "Filmdatenbank", icon: "mdi-movie-open-star-outline" },
   { value: "decisions", title: "Timer planning", icon: "mdi-format-list-checks" },
   { value: "clean", title: "Clean Recording drive", icon: "mdi-broom" },
   { value: "timers", title: "Timers", icon: "mdi-timer-outline" },
@@ -4741,6 +4743,17 @@ onBeforeUnmount(() => {
             </v-window>
           </v-window-item>
 
+          <v-window-item value="movie-db">
+            <!-- Its own application, its frame keeps its look; it speaks through
+                 the same origin, so no second login exists. -->
+            <iframe
+              v-if="activeTab === 'movie-db'"
+              class="movie-db-frame"
+              src="/movie-db/"
+              title="Filmdatenbank"
+            />
+          </v-window-item>
+
           <v-window-item value="clean">
             <section class="section-heading">
               <div>
@@ -6278,6 +6291,8 @@ h3 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -.015em; }
 .section-tabs .v-tab .v-icon { font-size: 20px; }
 .section-tabs .v-tab .v-btn__content { text-transform: none; }
 .content-window { overflow: visible; }
+/* The film database is its own page: the frame fills the area under the tabs. */
+.movie-db-frame { width: 100%; height: calc(100vh - 150px); border: 0; display: block; }
 .section-heading { justify-content: space-between; gap: 12px; margin: 4px 0 10px; }
 /* The label sits on the title line, so a section costs one line instead of two. */
 .section-heading h2 { display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 9px; }

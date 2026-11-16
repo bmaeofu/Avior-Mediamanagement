@@ -38,6 +38,28 @@ from pydantic import BaseModel
 _LOG_FORMAT = "%(asctime)s %(levelname)-8s %(name)s: %(message)s"
 _LOG_DATEFORMAT = "%Y-%m-%d %H:%M:%S"
 
+# Hop-by-hop headers and the ones this proxy answers itself. `content-encoding`
+# belongs here: httpx hands back the decoded body, so forwarding the header would
+# make the browser decompress plain bytes. `x-user-*` is rebuilt from the session,
+# never taken from the client.
+_MOVIE_DB_DROP_HEADERS = frozenset(
+    {
+        "host",
+        "cookie",
+        "connection",
+        "keep-alive",
+        "proxy-authenticate",
+        "proxy-authorization",
+        "te",
+        "trailer",
+        "transfer-encoding",
+        "upgrade",
+        "content-length",
+        "content-encoding",
+        "set-cookie",
+    }
+)
+
 # The pattern assistant is used in bursts while a rule is edited, so the model
 # stays resident for that session instead of reloading on every click. Ollama
 # forwards keep_alive on its OpenAI-compatible endpoint; other providers ignore
@@ -122,7 +144,14 @@ from .reconcile import (
     reconcile_timers,
 )
 from .applog import ApplicationLog
-from .oidc import OidcError, OidcSettings, build_oauth, provider_role, session_secret
+from .oidc import (
+    OidcError,
+    OidcSettings,
+    build_oauth,
+    groups_of,
+    provider_role,
+    session_secret,
+)
 from .auth import (
     ROLE_ADMIN,
     password_expired,
@@ -136,6 +165,7 @@ from .auth import (
     UserStore,
 )
 from .marks import LibraryMarks, mark_candidates
+from .movie_user_data import STATUSES as MOVIE_STATUSES, MovieUserData
 from .registry import ManagedTimer, TimerRegistry, timer_signature
 from .runs import RunHistory
 from .rules import (
@@ -254,6 +284,18 @@ class UserCreate(BaseModel):
 
 class PasswordReset(BaseModel):
     password: str
+
+
+class MovieRatingRequest(BaseModel):
+    sterne: int
+
+
+class MovieStatusRequest(BaseModel):
+    status: str
+
+
+class MovieNoteRequest(BaseModel):
+    text: str
 
 
 class MarkRequest(BaseModel):
@@ -659,6 +701,7 @@ class TimerApplication:
         self.log_reader = log_reader
         self.registry = TimerRegistry(self.state_dir / "timer-registry.sqlite")
         self.library_marks = LibraryMarks(self.state_dir / "library-marks.sqlite")
+        self.movie_user_data = MovieUserData(self.state_dir / "movie-user-data.sqlite")
         self._mark_keys: dict[str, list[str]] = {}
         self.run_history = RunHistory(self.state_dir / "runs.sqlite")
         self.log = ApplicationLog(self.state_dir)
@@ -796,6 +839,7 @@ class TimerApplication:
             await self.client.close()
         if self.avior_db is not None:
             self.avior_db.close()
+        self.movie_user_data.close()
 
     async def update_config(self, content: str) -> AppConfig:
         self.config_path.parent.mkdir(parents=True, exist_ok=True)
@@ -2942,6 +2986,9 @@ def create_app(
                 except asyncio.CancelledError:
                     pass
             await service.close()
+            movie_db = getattr(_app.state, "movie_db", None)
+            if movie_db is not None:
+                await movie_db.aclose()
 
     users = UserStore(Path(state_dir) / "users.sqlite")
     environment_values = dict(os.environ if environment is None else environment)
@@ -3010,6 +3057,12 @@ def create_app(
         )
     app.state.timer_service = service
     app.state.users = users
+    # The film database runs as its own container behind this one. No proxy
+    # negotiation: inside the compose network there is no environment to trust.
+    movie_db_url = environment_values.get("MOVIE_DB_URL", "http://movie-db:3000")
+    app.state.movie_db = httpx.AsyncClient(
+        base_url=movie_db_url, timeout=30.0, trust_env=False
+    )
 
     def allowed(role: str, method: str, path: str) -> bool:
         """Which endpoint a role may reach. Admin is not listed: it may all."""
@@ -4999,7 +5052,13 @@ def create_app(
             claims.get(oidc_settings.username_claim) or claims.get("email") or subject
         )
         try:
-            user = users.apply_provider_role(username, granted, subject)
+            user = users.apply_provider_role(
+                username,
+                granted,
+                subject,
+                email=str(claims.get("email") or ""),
+                groups=sorted(groups_of(claims, oidc_settings)),
+            )
         except AuthError as exc:
             return RedirectResponse(f"/?oidc_error={quote(str(exc))}", status_code=302)
         answer = RedirectResponse("/", status_code=302)
@@ -5112,6 +5171,163 @@ def create_app(
         except AuthError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         return {"user": user_payload(updated) | {"created_at": updated.created_at}}
+
+    # --- the film database ------------------------------------------------
+    # Its marks belong to an account of this service, so they live here and the
+    # client asks this origin. The rest of /movie-db/* is the container, which is
+    # told who is signed in through headers it cannot get from a browser.
+
+    def movie_mark_user(request: Request) -> User:
+        user = current_user(request)
+        if user is None:
+            raise HTTPException(status_code=401, detail="Anmeldung erforderlich")
+        return user
+
+    def movie_tmdb_id(tmdb_id: int) -> int:
+        if tmdb_id <= 0:
+            raise HTTPException(status_code=400, detail="Ungültige Film-ID")
+        return tmdb_id
+
+    @app.get("/movie-db/api/me/user-data")
+    async def get_movie_user_data(request: Request):
+        user = movie_mark_user(request)
+        return {
+            "mine": {
+                str(key): value
+                for key, value in service.movie_user_data.mine(user.username).items()
+            },
+            "ratings": {
+                str(key): value for key, value in service.movie_user_data.ratings().items()
+            },
+        }
+
+    @app.put("/movie-db/api/me/movies/{tmdb_id}/rating", status_code=204)
+    async def put_movie_rating(
+        tmdb_id: int, payload: MovieRatingRequest, request: Request
+    ) -> None:
+        user = movie_mark_user(request)
+        if not 1 <= payload.sterne <= 5:
+            raise HTTPException(
+                status_code=400, detail="Die Bewertung liegt zwischen 1 und 5 Sternen"
+            )
+        service.movie_user_data.set_rating(
+            user.username, movie_tmdb_id(tmdb_id), payload.sterne
+        )
+
+    @app.put("/movie-db/api/me/movies/{tmdb_id}/watch-status", status_code=204)
+    async def put_movie_watch_status(
+        tmdb_id: int, payload: MovieStatusRequest, request: Request
+    ) -> None:
+        user = movie_mark_user(request)
+        if payload.status not in MOVIE_STATUSES:
+            raise HTTPException(status_code=400, detail="Unbekannter Status")
+        service.movie_user_data.set_status(
+            user.username, movie_tmdb_id(tmdb_id), payload.status
+        )
+
+    @app.put("/movie-db/api/me/movies/{tmdb_id}/note", status_code=204)
+    async def put_movie_note(
+        tmdb_id: int, payload: MovieNoteRequest, request: Request
+    ) -> None:
+        user = movie_mark_user(request)
+        text = payload.text.strip()
+        if not text:
+            raise HTTPException(status_code=400, detail="Die Notiz ist leer")
+        service.movie_user_data.set_note(user.username, movie_tmdb_id(tmdb_id), text)
+
+    @app.delete("/movie-db/api/me/movies/{tmdb_id}/note", status_code=204)
+    async def delete_movie_note(tmdb_id: int, request: Request) -> None:
+        user = movie_mark_user(request)
+        service.movie_user_data.delete_note(user.username, movie_tmdb_id(tmdb_id))
+
+    def movie_db_marks_filter(user: User, query: list[tuple[str, str]]) -> list[tuple[str, str]]:
+        """Übersetzt die Marken-Filter in ID-Listen, die die Filmdatenbank versteht.
+
+        Status und eigene Bewertung gehören dem Konto und liegen hier, die Filme
+        drüben: der Proxy rechnet die eine Hälfte in die andere um. Alles andere
+        geht unverändert weiter.
+        """
+        sentinel = "-1"  # keine positive TMDB-Kennung, also ein leeres Ergebnis
+        status = next((value for key, value in query if key == "status" and value), "")
+        rating_min = next(
+            (value for key, value in query if key == "rating_min" and value), ""
+        )
+        sort = next((value for key, value in query if key == "sort" and value), "")
+        rest = [
+            (key, value)
+            for key, value in query
+            if key not in {"status", "rating_min", "order_ids"}
+        ]
+        include: list[int] | None = None
+        if status in MOVIE_STATUSES and status == "neu":
+            others = service.movie_user_data.ids_with_other_status(user.username, status)
+            if others:
+                rest.append(("exclude_ids", ",".join(str(entry) for entry in others)))
+        elif status in MOVIE_STATUSES:
+            include = service.movie_user_data.status_ids(user.username, status)
+        try:
+            minimum = int(rating_min)
+        except ValueError:
+            minimum = 0
+        if 1 <= minimum <= 5:
+            rated = set(service.movie_user_data.rated_ids(user.username, minimum))
+            # Zwei Filter zugleich schneiden sich; die Filmdatenbank bekommt das
+            # Ergebnis als eine Liste.
+            include = sorted(rated if include is None else rated.intersection(include))
+        if include is not None:
+            # "neu" ist die Abwesenheit einer Marke: dort zählt die Ausschlussliste.
+            rest.append(
+                ("ids", ",".join(str(entry) for entry in include) or sentinel)
+            )
+        if sort == "bewertung":
+            ranked = service.movie_user_data.ids_by_average()
+            rest.append(("order_ids", ",".join(str(entry) for entry in ranked) or sentinel))
+        return rest
+
+    @app.api_route(
+        "/movie-db/{path:path}",
+        methods=["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"],
+        include_in_schema=False,
+    )
+    async def proxy_movie_db(path: str, request: Request):
+        user = current_user(request)
+        if path.startswith("api/") and user is None:
+            return JSONResponse({"detail": "Anmeldung erforderlich"}, status_code=401)
+        headers = {
+            key: value
+            for key, value in request.headers.items()
+            if key.lower() not in _MOVIE_DB_DROP_HEADERS
+            and not key.lower().startswith("x-user-")
+        }
+        if user is not None:
+            headers["x-user-id"] = user.identity()
+            headers["x-user-name"] = user.username
+            headers["x-user-email"] = user.email
+            headers["x-user-groups"] = ",".join(user.groups)
+        query = request.query_params.multi_items()
+        if user is not None and path in {"api/collection", "api/collection/count"}:
+            query = movie_db_marks_filter(user, query)
+        try:
+            answer = await request.app.state.movie_db.request(
+                request.method,
+                "/" + path,
+                params=query,
+                content=await request.body(),
+                headers=headers,
+            )
+        except httpx.HTTPError as exc:
+            return JSONResponse(
+                {"detail": f"Filmdatenbank nicht erreichbar: {exc}"}, status_code=502
+            )
+        return Response(
+            content=answer.content,
+            status_code=answer.status_code,
+            headers={
+                key: value
+                for key, value in answer.headers.items()
+                if key.lower() not in _MOVIE_DB_DROP_HEADERS
+            },
+        )
 
     static_dir = Path(__file__).parent / "static"
     index_file = static_dir / "index.html"

@@ -40,8 +40,40 @@ GUI hides the tabs that go with it.
 | Role | May open |
 |---|---|
 | `admin` | everything, and is the only role that manages accounts |
-| `user_ti` | Overview, Chat, Timer planning, Timers |
-| `user_ro` | Overview, Chat |
+| `user_ti` | Overview, Chat, Timer planning, Timers, Filmdatenbank |
+| `user_ro` | Overview, Chat, Filmdatenbank |
+
+### The film database tab
+
+**Filmdatenbank** embeds the film database (`vendor/movie-db`, a submodule of
+`bmaeofu/movie-db`) as a second container of this stack: `movie-db` serves
+`http://movie-db:3000` inside the compose network, this service proxies it under
+`/movie-db/` and forwards the signed-in identity as `x-user-id`, `x-user-name`,
+`x-user-email` and `x-user-groups`. The film database therefore has no login of
+its own and needs no session; a request without those headers is refused.
+
+The stack needs `TMDB_API_KEY` (and optionally `OMDB_API_KEY`) for that container,
+and the data directory exists once:
+
+```sh
+mkdir -p /mnt/user/appdata/avior_mediamanagement/movie-db
+cp -a /mnt/user/appdata/movie-db/filmdatenbank.db* /mnt/user/appdata/avior_mediamanagement/movie-db/
+chown -R 99:100 /mnt/user/appdata/avior_mediamanagement/movie-db
+```
+
+Watch status, own ratings and notes belong to the account, not to the film, so
+they live in `state/movie-user-data.sqlite` here. `tools/import_movie_db_userdata.py`
+moves the old rows over: it maps each old user name to an account by name or by
+the local part of the provider address, prints `NICHT ZUGEORDNET` for names it
+cannot place, and only drops the old tables when every name was placed:
+
+```sh
+python tools/import_movie_db_userdata.py   --films /mnt/user/appdata/avior_mediamanagement/movie-db/filmdatenbank.db   --users /mnt/user/appdata/avior_mediamanagement/state/users.sqlite   --target /mnt/user/appdata/avior_mediamanagement/state/movie-user-data.sqlite   --apply
+```
+
+`--map ALT=KONTO` assigns a name by hand; `--drop` removes the old tables once
+nothing is left unassigned, and refuses to run without a
+`filmdatenbank.db.pre-import` copy beside the database.
 
 ### Single sign-on
 

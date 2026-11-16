@@ -3465,3 +3465,145 @@ def test_an_unreachable_avior_database_is_reported_as_error(tmp_path: Path) -> N
     service = app.state.timer_service
 
     assert asyncio.run(service.check_avior_connection()) == "error"
+
+
+# --- the film database ---------------------------------------------------------
+
+
+def _movie_db_app(tmp_path: Path, *, require_auth: bool = True):
+    """The app with the login gate, and a film database replaced by a mock."""
+    config_path = tmp_path / "config.yaml"
+    write_config(config_path)
+    app = _app_factory(
+        config_path,
+        tmp_path / "state",
+        client=FakeDvbms(),
+        avior_db=FakeAviorDb(),
+        library_scanner=empty_library,
+        start_scheduler=False,
+        require_auth=require_auth,
+        environment={"ADMIN_PASSWORD": "startpasswort-1"},
+    )
+    app.state.users.set_password("admin", "startpasswort-1", must_change_password=False)
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(200, json={"ok": True}, headers={"content-type": "application/json"})
+
+    app.state.movie_db = httpx.AsyncClient(
+        transport=httpx.MockTransport(handler), base_url="http://movie-db:3000"
+    )
+    return app, seen
+
+
+def test_the_film_database_api_needs_a_session_and_static_files_do_not(
+    tmp_path: Path,
+) -> None:
+    app, seen = _movie_db_app(tmp_path)
+
+    async def scenario(web):
+        api = await web.get("/movie-db/api/collection")
+        static = await web.get("/movie-db/index.html")
+        return api, static
+
+    api, static = asyncio.run(_run(app, scenario))
+
+    assert api.status_code == 401
+    assert static.status_code == 200
+    assert [str(request.url) for request in seen] == ["http://movie-db:3000/index.html"]
+
+
+def test_the_proxy_passes_the_signed_in_account_and_drops_cookies(
+    tmp_path: Path,
+) -> None:
+    app, seen = _movie_db_app(tmp_path)
+
+    async def scenario(web):
+        await web.post(
+            "/api/auth/login", json={"username": "admin", "password": "startpasswort-1"}
+        )
+        return await web.get(
+            "/movie-db/api/collection?sort=titel",
+            headers={"x-user-id": "fremd", "x-user-name": "Fremd"},
+        )
+
+    answer = asyncio.run(_run(app, scenario))
+
+    assert answer.status_code == 200
+    forwarded = seen[-1]
+    assert forwarded.headers["x-user-id"] == "local:admin"
+    assert forwarded.headers["x-user-name"] == "admin"
+    assert forwarded.headers["x-user-email"] == ""
+    assert forwarded.headers["x-user-groups"] == ""
+    assert "cookie" not in forwarded.headers
+    assert forwarded.url.params["sort"] == "titel"
+
+
+def test_the_proxy_translates_the_watch_status_filter_into_ids(tmp_path: Path) -> None:
+    app, seen = _movie_db_app(tmp_path)
+
+    async def scenario(web):
+        await web.post(
+            "/api/auth/login", json={"username": "admin", "password": "startpasswort-1"}
+        )
+        service = app.state.timer_service
+        service.movie_user_data.set_status("admin", 11, "gesehen")
+        service.movie_user_data.set_status("admin", 12, "schauen")
+        seen_filtered = await web.get("/movie-db/api/collection?status=gesehen")
+        seen_new = await web.get("/movie-db/api/collection?status=neu")
+        seen_rating = await web.get("/movie-db/api/collection?rating_min=4")
+        return seen_filtered, seen_new, seen_rating
+
+    asyncio.run(_run(app, scenario))
+
+    filtered, fresh, rating = seen[-3], seen[-2], seen[-1]
+    assert filtered.url.params["ids"] == "11"
+    assert "status" not in filtered.url.params
+    assert fresh.url.params["exclude_ids"] == "11,12"
+    assert "ids" not in fresh.url.params
+    assert rating.url.params["ids"] == "-1"
+
+
+def test_the_marks_of_the_signed_in_account(tmp_path: Path) -> None:
+    app, _seen = _movie_db_app(tmp_path)
+
+    async def scenario(web):
+        anonymous = await web.get("/movie-db/api/me/user-data")
+        await web.post(
+            "/api/auth/login", json={"username": "admin", "password": "startpasswort-1"}
+        )
+        too_many = await web.put(
+            "/movie-db/api/me/movies/27205/rating", json={"sterne": 6}
+        )
+        written = await web.put(
+            "/movie-db/api/me/movies/27205/rating", json={"sterne": 4}
+        )
+        status = await web.put(
+            "/movie-db/api/me/movies/27205/watch-status", json={"status": "gesehen"}
+        )
+        note = await web.put(
+            "/movie-db/api/me/movies/27205/note", json={"text": "  Traum im Traum  "}
+        )
+        data = await web.get("/movie-db/api/me/user-data")
+        return anonymous, too_many, written, status, note, data
+
+    anonymous, too_many, written, status, note, data = asyncio.run(_run(app, scenario))
+
+    assert anonymous.status_code == 401
+    assert too_many.status_code == 400
+    assert (written.status_code, status.status_code, note.status_code) == (204, 204, 204)
+    assert data.json()["mine"] == {
+        "27205": {"rating": 4, "status": "gesehen", "note": "Traum im Traum"}
+    }
+    assert data.json()["ratings"] == {"27205": {"avg": 4.0, "count": 1}}
+
+
+def _run(app, scenario):
+    async def wrapper():
+        async with app.router.lifespan_context(app):
+            transport = httpx.ASGITransport(app=app)
+            async with httpx.AsyncClient(transport=transport, base_url="http://test") as web:
+                return await scenario(web)
+
+    return wrapper()

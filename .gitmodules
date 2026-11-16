@@ -1,0 +1,4 @@
+[submodule "vendor/movie-db"]
+	path = vendor/movie-db
+	url = https://github.com/bmaeofu/movie-db.git
+	branch = feat/oidc-integration

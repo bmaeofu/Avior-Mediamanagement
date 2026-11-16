@@ -14,11 +14,13 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import json
 import secrets
 import sqlite3
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from typing import Sequence
 
 ROLE_ADMIN = "admin"
 ROLE_TI = "user_ti"
@@ -50,6 +52,14 @@ class User:
     # "local" for a password account, "oidc" for one the identity provider owns.
     source: str = "local"
     password_changed_at: str = ""
+    # Filled by the provider on every sign-in; empty for a local account.
+    subject: str = ""
+    email: str = ""
+    groups: tuple[str, ...] = ()
+
+    def identity(self) -> str:
+        """Stable key for services behind this app: the provider subject, else the account."""
+        return self.subject or f"local:{self.username}"
 
 
 def _hash_password(password: str, salt: bytes | None = None) -> str:
@@ -66,6 +76,19 @@ def _verify_password(password: str, stored: str) -> bool:
         return False
     candidate = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, PASSWORD_ITERATIONS)
     return hmac.compare_digest(candidate.hex(), digest_hex)
+
+
+def _stored_groups(raw: object) -> tuple[str, ...]:
+    """The provider's groups as stored, tolerant of rows written before them."""
+    if not raw:
+        return ()
+    try:
+        parsed = json.loads(str(raw))
+    except ValueError:
+        return ()
+    if not isinstance(parsed, list):
+        return ()
+    return tuple(str(entry) for entry in parsed)
 
 
 def _token_digest(token: str) -> str:
@@ -158,6 +181,12 @@ class UserStore:
                 )
             if "subject" not in columns:
                 connection.execute("ALTER TABLE users ADD COLUMN subject TEXT")
+            # The provider's address and groups: what the film database needs to
+            # recognise a person, and what the admin group decides there.
+            if "email" not in columns:
+                connection.execute("ALTER TABLE users ADD COLUMN email TEXT")
+            if "groups" not in columns:
+                connection.execute("ALTER TABLE users ADD COLUMN groups TEXT")
             if "password_changed_at" not in columns:
                 connection.execute("ALTER TABLE users ADD COLUMN password_changed_at TEXT")
                 # Accounts from before the expiry rule start their clock now, so
@@ -211,7 +240,7 @@ class UserStore:
         with self._connect() as connection:
             row = connection.execute(
                 "SELECT username, role, must_change_password, created_at, source,"
-                " password_changed_at FROM users WHERE username = ?",
+                " password_changed_at, subject, email, groups FROM users WHERE username = ?",
                 (username,),
             ).fetchone()
         return self._user(row) if row else None
@@ -220,12 +249,18 @@ class UserStore:
         with self._connect() as connection:
             rows = connection.execute(
                 "SELECT username, role, must_change_password, created_at, source,"
-                " password_changed_at FROM users ORDER BY username"
+                " password_changed_at, subject, email, groups FROM users ORDER BY username"
             ).fetchall()
         return [self._user(row) for row in rows]
 
     def apply_provider_role(
-        self, username: str, granted: str, subject: str
+        self,
+        username: str,
+        granted: str,
+        subject: str,
+        *,
+        email: str = "",
+        groups: Sequence[str] = (),
     ) -> User:
         """The account an OIDC provider vouches for, created or updated.
 
@@ -250,22 +285,27 @@ class UserStore:
                 role = row["role"]
             else:
                 role = ROLE_RO
+            stored_groups = json.dumps(sorted(groups)) if groups else None
             if row is None:
                 connection.execute(
                     "INSERT INTO users (username, password, role, must_change_password,"
-                    " created_at, source, subject) VALUES (?, ?, ?, 0, ?, 'oidc', ?)",
+                    " created_at, source, subject, email, groups)"
+                    " VALUES (?, ?, ?, 0, ?, 'oidc', ?, ?, ?)",
                     (
                         name,
                         _hash_password(secrets.token_urlsafe(32)),
                         role,
                         datetime.now(timezone.utc).isoformat(),
                         subject,
+                        email or None,
+                        stored_groups,
                     ),
                 )
             else:
                 connection.execute(
-                    "UPDATE users SET role = ?, subject = ? WHERE username = ?",
-                    (role, subject, name),
+                    "UPDATE users SET role = ?, subject = ?, email = ?, groups = ?"
+                    " WHERE username = ?",
+                    (role, subject, email or None, stored_groups, name),
                 )
         user = self.get(name)
         if user is None:
@@ -399,6 +439,9 @@ class UserStore:
             password_changed_at=(
                 row["password_changed_at"] if "password_changed_at" in keys else ""
             ) or "",
+            subject=(row["subject"] if "subject" in keys else "") or "",
+            email=(row["email"] if "email" in keys else "") or "",
+            groups=_stored_groups(row["groups"] if "groups" in keys else None),
         )
 
     # --- sessions -----------------------------------------------------------
