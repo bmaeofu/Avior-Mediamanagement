@@ -174,7 +174,14 @@ async function submitNewPassword(): Promise<void> {
             </v-btn>
           </form>
 
-          <form v-else class="auth-form" @submit.prevent="submitNewPassword">
+          <!-- Only the forced change of a local password belongs here. Without the
+               local login there is nothing to change, and a bare `v-else` would show
+               this form on a page that never asked for a password. -->
+          <form
+            v-else-if="changing"
+            class="auth-form"
+            @submit.prevent="submitNewPassword"
+          >
             <p class="muted small-note">
               {{ t("This is the initial password. Choose your own before the account is usable.") }}
             </p>
