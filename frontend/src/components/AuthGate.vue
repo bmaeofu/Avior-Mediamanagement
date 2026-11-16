@@ -138,7 +138,7 @@ async function submitNewPassword(): Promise<void> {
           <div class="auth-head">
             <v-icon icon="mdi-television-play" size="26" />
             <div>
-              <h1>{{ t("Timer Control") }}</h1>
+              <h1>{{ t("Avior Mediamanagement") }}</h1>
               <p class="muted small-note">{{ pending?.username ?? t("Sign in to continue.") }}</p>
             </div>
           </div>
