@@ -179,13 +179,13 @@ export function getLibraryMarks(): Promise<LibraryMarksResponse> {
 }
 
 export function setLibraryMark(
-  key: string,
+  path: string,
   patch: { watched?: boolean; wanted?: boolean },
 ): Promise<{ key: string; watched: boolean; wanted: boolean }> {
   return request("/api/library/marks", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ key, ...patch }),
+    body: JSON.stringify({ path, ...patch }),
   });
 }
 

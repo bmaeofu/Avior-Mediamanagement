@@ -135,7 +135,7 @@ from .auth import (
     User,
     UserStore,
 )
-from .marks import LibraryMarks
+from .marks import LibraryMarks, mark_candidates
 from .registry import ManagedTimer, TimerRegistry, timer_signature
 from .runs import RunHistory
 from .rules import (
@@ -257,8 +257,8 @@ class PasswordReset(BaseModel):
 
 
 class MarkRequest(BaseModel):
-    # Avior's comparison key of the work, without the quality suffix.
-    key: str
+    # The recording the operator clicked; the service derives the work from it.
+    path: str
     # None keeps the stored value, so one column can be toggled alone.
     watched: bool | None = None
     wanted: bool | None = None
@@ -659,6 +659,7 @@ class TimerApplication:
         self.log_reader = log_reader
         self.registry = TimerRegistry(self.state_dir / "timer-registry.sqlite")
         self.library_marks = LibraryMarks(self.state_dir / "library-marks.sqlite")
+        self._mark_keys: dict[str, list[str]] = {}
         self.run_history = RunHistory(self.state_dir / "runs.sqlite")
         self.log = ApplicationLog(self.state_dir)
         self.chat_history = ChatHistory(self.state_dir / "chats.sqlite")
@@ -2118,9 +2119,13 @@ class TimerApplication:
             return False
         return any(str(movie.path) == path for movie in library.movies)
 
-    def mark_key(self, name: str) -> str:
-        """Avior's comparison key of a name without its quality suffix."""
-        return duplicate_key(name_without_tier(name), self.duplicate_policy.strip_patterns)
+    def mark_keys(self, path: str) -> list[str]:
+        """Every key one recording answers to, best first, cached per path."""
+        if path not in self._mark_keys:
+            self._mark_keys[path] = mark_candidates(
+                Path(path), self.duplicate_policy.strip_patterns
+            )
+        return self._mark_keys[path]
 
     def log_facts(self, recording: Path):
         """The log facts of one recording, read once per library generation."""
@@ -2136,7 +2141,9 @@ class TimerApplication:
         self._log_facts[key] = facts
         return facts
 
-    def with_quality(self, result: dict[str, object]) -> dict[str, object]:
+    def with_quality(
+        self, result: dict[str, object], marks_user: str | None = None
+    ) -> dict[str, object]:
         """Fill resolution, length and log state of the rows a client asked for.
 
         The index is deliberately name-only: reading 66,000 sidecars on the share
@@ -2163,9 +2170,9 @@ class TimerApplication:
                 # A mark belongs to the work, not the file: the tier suffix is
                 # dropped and Avior's strip patterns apply, so every copy of the
                 # same film or episode answers to the same key.
-                mark_name = row.get("name")
-                row["mark_key"] = self.mark_key(
-                    mark_name if isinstance(mark_name, str) and mark_name else Path(path_value).stem
+                candidates = self.mark_keys(path_value)
+                row["mark_key"] = (
+                    self.library_marks.resolve(marks_user, candidates) if marks_user else candidates[0] if candidates else ""
                 )
                 # Upgrade old indexed date-only values when the .txt now supplies a clock time.
                 indexed_recorded_at = row.get("recorded_at")
@@ -3374,6 +3381,7 @@ def create_app(
 
     @app.get("/api/library")
     async def get_library(
+        request: Request,
         q: str = "",
         kind: str | None = None,
         limit: int = 50,
@@ -3398,6 +3406,7 @@ def create_app(
         so a question about them is answered for the matches of this page window
         only - the same fields the table prints.
         """
+        mark_user = (current_user(request).username if current_user(request) else None)
         view_filtered = any(
             value is not None
             for value in (genre, from_date, to_date, min_minutes, max_minutes)
@@ -3446,7 +3455,9 @@ def create_app(
             else:
                 full = await asyncio.to_thread(search, quality_cap, 0, "name")
                 filled = await asyncio.to_thread(
-                    service.with_quality, {"recordings": full["recordings"]}
+                    service.with_quality,
+                    {"recordings": full["recordings"]},
+                    mark_user,
                 )
                 ordered = _sort_library_rows(
                     filled["recordings"], quality_field, sort.endswith("-desc")
@@ -3480,7 +3491,7 @@ def create_app(
         )
         # The page is what the operator reads, so its resolution comes from the
         # log beside each file - the index itself is name-only.
-        result = service.with_quality(service.with_play_links(result))
+        result = service.with_quality(service.with_play_links(result), mark_user)
         if view_filtered:
             result = _apply_library_view_filters(
                 result,
@@ -3513,7 +3524,9 @@ def create_app(
             )
             if pending_result.get("recordings"):
                 pending_rows = service.with_play_links(
-                    {"recordings": pending_result["recordings"]}
+                    service.with_quality(
+                        {"recordings": pending_result["recordings"]}, mark_user
+                    )
                 )["recordings"]
                 pending_by_path = {movie.path.as_posix(): movie for movie in pending_movies}
                 for row in pending_rows:
@@ -3597,15 +3610,20 @@ def create_app(
         user = current_user(request)
         if user is None:
             raise HTTPException(status_code=401, detail="Anmeldung erforderlich")
-        if not payload.key.strip():
-            raise HTTPException(status_code=422, detail="key is required")
+        if not payload.path.strip():
+            raise HTTPException(status_code=422, detail="path is required")
+        candidates = service.mark_keys(payload.path)
+        if not candidates:
+            raise HTTPException(status_code=422, detail="path has no usable identity")
+        work_key = service.library_marks.resolve(user.username, candidates)
         marks = service.library_marks.set(
             user.username,
-            payload.key,
+            work_key,
+            candidates,
             watched=payload.watched,
             wanted=payload.wanted,
         )
-        return {"key": payload.key, **marks}
+        return {"key": work_key, **marks}
 
     @app.get("/api/library/sidecars")
     async def get_library_sidecars(path: str):
@@ -3795,8 +3813,9 @@ def create_app(
         return service.with_play_links(result)
 
     @app.get("/api/series-episodes")
-    async def get_series_episodes(name: str, limit: int = 500):
+    async def get_series_episodes(request: Request, name: str, limit: int = 500):
         """Every episode of one series: in the library, planned, upcoming."""
+        mark_user = (current_user(request).username if current_user(request) else None)
         library = service.last_library
         result = procedures_module.series_episodes(
             name,
@@ -3810,7 +3829,7 @@ def create_app(
             today=datetime.now(ZoneInfo(service.config.timer.timezone)).date(),
         )
         result["freshness"] = service.freshness()
-        return service.with_quality(service.with_play_links(result))
+        return service.with_quality(service.with_play_links(result), mark_user)
 
     async def run_chat_tool(name: str, arguments: dict[str, object]) -> dict[str, object]:
         """Run one procedure for the chat, with the service's own data."""

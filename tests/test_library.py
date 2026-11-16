@@ -587,18 +587,51 @@ def test_one_mark_covers_every_copy_of_the_work(tmp_path: Path) -> None:
     keys = {row["name"]: row["mark_key"] for row in rows}
 
     assert keys["Alpha"] == keys["Alpha (720p, STEREO)"]
-    assert keys["Alpha"]
+    assert keys["Alpha"].startswith("name:")
 
     saved = client.post(
-        "/api/library/marks", json={"key": keys["Alpha"], "watched": True}
+        "/api/library/marks", json={"path": rows[0]["path"], "watched": True}
     )
     assert saved.status_code == 200, saved.text
     marks = client.get("/api/library/marks").json()["marks"]
     assert marks[keys["Alpha"]] == {"watched": True, "wanted": False}
 
     # Clearing both marks leaves no row behind.
-    client.post("/api/library/marks", json={"key": keys["Alpha"], "watched": False})
+    client.post(
+        "/api/library/marks", json={"path": rows[0]["path"], "watched": False}
+    )
     assert client.get("/api/library/marks").json()["marks"] == {}
+
+
+def test_a_scraped_nfo_identifies_the_work_and_joins_the_name(tmp_path: Path) -> None:
+    """The TMDB id is the identity; the name key is bound to it as an alias.
+
+    A copy without an .nfo still resolves to the same mark, which is the case in
+    every folder except FilmeHD.
+    """
+    client = _quality_app(tmp_path, ["Beta", "Beta (720p)"] )
+    client.post("/api/auth/login", json={"username": "admin", "password": "admin"})
+    nfo = tmp_path / "Beta (720p).nfo"
+    nfo.write_text(
+        '<movie><uniqueid type="tmdb" default="true">852148</uniqueid>'
+        "<year>2020</year></movie>",
+        encoding="utf-8",
+    )
+
+    rows = client.get("/api/library").json()["recordings"]
+    keys = {row["name"]: row["mark_key"] for row in rows}
+    assert keys["Beta (720p)"] == "tmdb:852148"
+
+    target = next(row for row in rows if row["name"] == "Beta (720p)")
+    client.post("/api/library/marks", json={"path": target["path"], "wanted": True})
+
+    # The copy without an .nfo answers to the name key, which is bound to it.
+    again = client.get("/api/library").json()["recordings"]
+    joined = {row["name"]: row["mark_key"] for row in again}
+    assert joined["Beta"] == "tmdb:852148"
+    assert client.get("/api/library/marks").json()["marks"] == {
+        "tmdb:852148": {"watched": False, "wanted": True}
+    }
 
 
 def test_marks_belong_to_the_account_that_set_them(tmp_path: Path) -> None:

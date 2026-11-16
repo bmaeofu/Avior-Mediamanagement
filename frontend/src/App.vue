@@ -294,7 +294,16 @@ const globalMinMinutes = ref("");
 const globalMaxMinutes = ref("");
 const globalYearFrom = ref("");
 const globalYearTo = ref("");
-type GlobalSortField = "name" | "episode" | "genre" | "year" | "recorded" | "length" | "audio";
+type GlobalSortField =
+  | "name"
+  | "episode"
+  | "genre"
+  | "year"
+  | "recorded"
+  | "length"
+  | "audio"
+  | "watched"
+  | "wanted";
 const globalSortField = ref<GlobalSortField>("name");
 const globalSortDescending = ref(false);
 
@@ -1616,16 +1625,19 @@ async function toggleLibraryMark(
   row: { path?: string | null; mark_key?: string | null },
   kind: "watched" | "wanted",
 ): Promise<void> {
+  const path = row.path ?? "";
   const key = row.mark_key ?? "";
-  if (!key) return;
+  if (!path || !key) return;
   const before = marksFor(key);
   const next = { ...before, [kind]: !before[kind] };
   libraryMarks.value = { ...libraryMarks.value, [key]: next };
   try {
-    const saved = await setLibraryMark(key, { [kind]: next[kind] });
+    // The service resolves the work from the file: one mark covers every copy,
+    // and the answer names the key it settled on.
+    const saved = await setLibraryMark(path, { [kind]: next[kind] });
     libraryMarks.value = {
       ...libraryMarks.value,
-      [key]: { watched: saved.watched, wanted: saved.wanted },
+      [saved.key]: { watched: saved.watched, wanted: saved.wanted },
     };
   } catch (error) {
     libraryMarks.value = { ...libraryMarks.value, [key]: before };
@@ -1844,9 +1856,12 @@ function resolutionScore(value?: string | null): number {
 const visibleLibraryRows = computed(() => {
   const rows = [...(libraryResult.value?.recordings ?? [])];
   const field = librarySortField.value;
-  // The service already ordered all hits; re-sorting the page here would put a
-  // different key on rows that were paged by the server's key.
-  if (libraryResult.value?.sort_applied) return rows;
+  // The service already ordered all hits by this field; re-sorting the page here
+  // would put a different key on rows that were paged by the server's key. A
+  // local column (marks) is not part of that order and is sorted below.
+  if (libraryResult.value?.sort_applied && field && SERVER_SORTED_FIELDS.includes(field)) {
+    return rows;
+  }
   if (field) {
     const key = (row: (typeof rows)[number]): string | number => {
       switch (field) {
@@ -1913,6 +1928,9 @@ const librarySortLabel = computed(() => {
   const result = libraryResult.value;
   const order = librarySortDescending.value ? "descending" : "ascending";
   const label = SERVER_SORTED_FIELDS.includes(field) ? t(field) : field;
+  if (!SERVER_SORTED_FIELDS.includes(field)) {
+    return t("Sorted by {field} ({order}) within the loaded rows.", { field: label, order: t(order) });
+  }
   if (result?.sort_limited) {
     return t(
       "Sorted by {field} ({order}) within the first {cap} hits only: {total} recordings match, so the order is not global. Raise the row count to widen that window.",
@@ -2184,9 +2202,12 @@ const sortedCaps = computed(() =>
 );
 
 const sortedPending = computed(() =>
-  sortedRows("pending", libraryResult.value?.pending ?? [], (row, field) =>
-    field === "recorded" ? row.recorded_at : row.name,
-  ),
+  sortedRows("pending", libraryResult.value?.pending ?? [], (row, field) => {
+    if (field === "recorded") return row.recorded_at;
+    if (field === "watched") return marksFor(row.mark_key).watched ? 1 : 0;
+    if (field === "wanted") return marksFor(row.mark_key).wanted ? 1 : 0;
+    return row.name;
+  }),
 );
 
 const sortedLog = computed(() =>
@@ -3064,15 +3085,22 @@ function globalSortValue(row: LibraryRow): string | number {
     case "audio":
       // Rows without a log carry no codec; they sort behind the known ones.
       return (row.audio ?? "").toLowerCase();
+    case "watched":
+      return marksFor(row.mark_key).watched ? 1 : 0;
+    case "wanted":
+      return marksFor(row.mark_key).wanted ? 1 : 0;
     default:
       return (row.name ?? "").toLowerCase();
   }
 }
 
 function globalSort(rows: LibraryRow[]): LibraryRow[] {
-  // The service already ordered every hit; ordering the page again would page
-  // by one key and display another.
-  if (globalSortApplied.value) return [...rows];
+  // The service already ordered every hit by the chosen field; ordering the page
+  // again would page by one key and display another. A local column (marks) is
+  // not in the service's order and stays sorted here.
+  if (globalSortApplied.value && GLOBAL_SERVER_SORTED.includes(globalSortField.value)) {
+    return [...rows];
+  }
   const factor = globalSortDescending.value ? -1 : 1;
   return [...rows].sort((left, right) => {
     const a = globalSortValue(left);
@@ -3084,6 +3112,12 @@ function globalSort(rows: LibraryRow[]): LibraryRow[] {
 const globalSortLabel = computed(() => {
   const field = globalSortField.value;
   const order = globalSortDescending.value ? "descending" : "ascending";
+  if (!GLOBAL_SERVER_SORTED.includes(field)) {
+    return t("Sorted by {field} ({order}) within the loaded rows.", {
+      field: t(field),
+      order: t(order),
+    });
+  }
   if (globalSortLimited.value) {
     return t(
       "Sorted by {field} ({order}) within the first {cap} hits only: {total} recordings match, so the order is not global. Raise the row count to widen that window.",
@@ -3638,6 +3672,8 @@ onBeforeUnmount(() => {
                           <th class="sortable" @click="toggleGlobalSort('recorded')">{{ t("Recorded") }}<v-icon v-if="globalSortField === 'recorded'" :icon="globalSortDescending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th>
                           <th class="sortable" @click="toggleGlobalSort('length')">{{ t("Length") }}<v-icon v-if="globalSortField === 'length'" :icon="globalSortDescending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th>
                           <th class="sortable" @click="toggleGlobalSort('audio')">{{ t("Audio") }}<v-icon v-if="globalSortField === 'audio'" :icon="globalSortDescending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th>
+                          <th class="sortable" @click="toggleGlobalSort('watched')">{{ t("Seen") }}<v-icon v-if="globalSortField === 'watched'" :icon="globalSortDescending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th>
+                          <th class="sortable" @click="toggleGlobalSort('wanted')">{{ t("Wanted") }}<v-icon v-if="globalSortField === 'wanted'" :icon="globalSortDescending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th>
                           <th></th>
                         </tr>
                       </thead>
@@ -3649,6 +3685,22 @@ onBeforeUnmount(() => {
                           <td class="date-cell">{{ row.recorded_at ? formatDate(row.recorded_at) : "—" }}</td>
                           <td>{{ row.duration_minutes ? `${row.duration_minutes} min` : "—" }}</td>
                           <td>{{ row.audio || "—" }}</td>
+                          <td>
+                            <v-checkbox-btn
+                              :model-value="marksFor(row.mark_key).watched"
+                              density="compact"
+                              :aria-label="t('Seen')"
+                              @update:model-value="toggleLibraryMark(row, 'watched')"
+                            />
+                          </td>
+                          <td>
+                            <v-checkbox-btn
+                              :model-value="marksFor(row.mark_key).wanted"
+                              density="compact"
+                              :aria-label="t('Wanted')"
+                              @update:model-value="toggleLibraryMark(row, 'wanted')"
+                            />
+                          </td>
                           <td>
                             <v-btn v-if="playUrl(row)" size="x-small" variant="tonal" color="primary" prepend-icon="mdi-play" @click="play(row)">{{ t("Play") }}</v-btn>
                             <v-btn size="x-small" variant="outlined" color="primary" prepend-icon="mdi-text-box-outline" :title="`Description of ${row.name}`" @click="openSidecars(row.path, 'description')">{{ t("DESC") }}</v-btn>
@@ -3680,6 +3732,8 @@ onBeforeUnmount(() => {
                           <th class="sortable" @click="toggleGlobalSort('recorded')">{{ t("Recorded") }}<v-icon v-if="globalSortField === 'recorded'" :icon="globalSortDescending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th>
                           <th class="sortable" @click="toggleGlobalSort('length')">{{ t("Length") }}<v-icon v-if="globalSortField === 'length'" :icon="globalSortDescending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th>
                           <th class="sortable" @click="toggleGlobalSort('audio')">{{ t("Audio") }}<v-icon v-if="globalSortField === 'audio'" :icon="globalSortDescending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th>
+                          <th class="sortable" @click="toggleGlobalSort('watched')">{{ t("Seen") }}<v-icon v-if="globalSortField === 'watched'" :icon="globalSortDescending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th>
+                          <th class="sortable" @click="toggleGlobalSort('wanted')">{{ t("Wanted") }}<v-icon v-if="globalSortField === 'wanted'" :icon="globalSortDescending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th>
                           <th></th>
                         </tr>
                       </thead>
@@ -3697,6 +3751,22 @@ onBeforeUnmount(() => {
                           <td class="date-cell">{{ row.recorded_at ? formatDate(row.recorded_at) : "—" }}</td>
                           <td>{{ row.duration_minutes ? `${row.duration_minutes} min` : "—" }}</td>
                           <td>{{ row.audio || "—" }}</td>
+                          <td>
+                            <v-checkbox-btn
+                              :model-value="marksFor(row.mark_key).watched"
+                              density="compact"
+                              :aria-label="t('Seen')"
+                              @update:model-value="toggleLibraryMark(row, 'watched')"
+                            />
+                          </td>
+                          <td>
+                            <v-checkbox-btn
+                              :model-value="marksFor(row.mark_key).wanted"
+                              density="compact"
+                              :aria-label="t('Wanted')"
+                              @update:model-value="toggleLibraryMark(row, 'wanted')"
+                            />
+                          </td>
                           <td>
                             <v-btn v-if="playUrl(row)" size="x-small" variant="tonal" color="primary" prepend-icon="mdi-play" @click="play(row)">{{ t("Play") }}</v-btn>
                             <v-btn size="x-small" variant="outlined" color="primary" prepend-icon="mdi-text-box-outline" :title="`Description of ${row.name}`" @click="openSidecars(row.path, 'description')">{{ t("DESC") }}</v-btn>
@@ -4272,7 +4342,7 @@ onBeforeUnmount(() => {
                 <div class="table-scroll">
                   <table class="data-table">
                     <thead>
-                      <tr><th class="sortable" @click="toggleListSort('pending', 'title')">{{ t("Title") }}<v-icon v-if="listSortIcon('pending', 'title')" :icon="listSortIcon('pending', 'title') ?? ''" size="14" /></th><th class="sortable" @click="toggleListSort('pending', 'recorded')">{{ t("Recorded") }}<v-icon v-if="listSortIcon('pending', 'recorded')" :icon="listSortIcon('pending', 'recorded') ?? ''" size="14" /></th><th></th></tr>
+                      <tr><th class="sortable" @click="toggleListSort('pending', 'title')">{{ t("Title") }}<v-icon v-if="listSortIcon('pending', 'title')" :icon="listSortIcon('pending', 'title') ?? ''" size="14" /></th><th class="sortable" @click="toggleListSort('pending', 'recorded')">{{ t("Recorded") }}<v-icon v-if="listSortIcon('pending', 'recorded')" :icon="listSortIcon('pending', 'recorded') ?? ''" size="14" /></th><th class="sortable" @click="toggleListSort('pending', 'watched')">{{ t("Seen") }}<v-icon v-if="listSortIcon('pending', 'watched')" :icon="listSortIcon('pending', 'watched') ?? ''" size="14" /></th><th class="sortable" @click="toggleListSort('pending', 'wanted')">{{ t("Wanted") }}<v-icon v-if="listSortIcon('pending', 'wanted')" :icon="listSortIcon('pending', 'wanted') ?? ''" size="14" /></th><th></th></tr>
                     </thead>
                     <tbody>
                       <tr v-for="row in sortedPending" :key="row.path">
@@ -4281,6 +4351,22 @@ onBeforeUnmount(() => {
                           <span class="table-subtitle">{{ row.path }}</span>
                         </td>
                         <td class="date-cell">{{ row.recorded_at ? formatDate(row.recorded_at) : "—" }}</td>
+                        <td>
+                          <v-checkbox-btn
+                            :model-value="marksFor(row.mark_key).watched"
+                            density="compact"
+                            :aria-label="t('Seen')"
+                            @update:model-value="toggleLibraryMark(row, 'watched')"
+                          />
+                        </td>
+                        <td>
+                          <v-checkbox-btn
+                            :model-value="marksFor(row.mark_key).wanted"
+                            density="compact"
+                            :aria-label="t('Wanted')"
+                            @update:model-value="toggleLibraryMark(row, 'wanted')"
+                          />
+                        </td>
                         <td>
                           <v-btn
                             v-if="playUrl(row)"
