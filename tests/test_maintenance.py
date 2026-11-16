@@ -1032,3 +1032,99 @@ timer:
     assert duplicate["play"], "the pool recording must be playable"
     assert duplicate["library_play"], "the library copy must be playable"
     assert duplicate["play"][0]["url"] != duplicate["library_play"][0]["url"]
+
+
+def test_a_unique_pool_row_keeps_the_library_copy_it_matched(tmp_path: Path) -> None:
+    """The plan keeps the pool file because it is the better copy - the library
+    entry it matched is still known, and the row has to carry it so "play
+    existing" and the text files beside that copy stay reachable."""
+    from datetime import datetime
+
+    from avior_mediamanagement.app import create_app
+    from avior_mediamanagement.maintenance import PoolMatch, PoolRecording, PoolScan
+    from tests.test_app import FakeAviorDb
+
+    config = tmp_path / "config.yaml"
+    config.write_text(
+        f"""
+server:
+  base_url: http://dvbms:8089
+media:
+  search_paths: [/media/tv]
+channels: []
+film_rules: []
+maintenance:
+  recording_pools:
+  - source: {(tmp_path / "TooManyErrors").as_posix()}
+    archive: {(tmp_path / "archive").as_posix()}
+quality:
+  resolution_min_improvement_percent: 20
+  audio_accuracy: medium
+timer:
+  max_open_timers_per_movie: 2
+  pre_minutes: 2
+  post_minutes: 2
+  timezone: Europe/Berlin
+""",
+        encoding="utf-8",
+    )
+    app = create_app(
+        config,
+        tmp_path / "state",
+        start_scheduler=False,
+        environment={"LLM_API_KEY": ""},
+        require_auth=False,
+        avior_db=FakeAviorDb(),
+    )
+    service = app.state.timer_service
+
+    video = Path(
+        "/recording_pool/TooManyErrors/Marie Brand und die Leichen im Keller_"
+        "2026-11-10-20-13-07-zdf_neo HD (AC3,deu).ts"
+    )
+    recording = PoolRecording(
+        stem=video.stem,
+        title="Marie Brand und die Leichen im Keller",
+        channel="zdf_neo HD",
+        recorded_at=datetime(2026, 11, 10, 20, 13),
+        files=(video,),
+        size=1024,
+        errors=12,
+    )
+    elsewhere = PoolRecording(
+        stem="Fremdes_2026-11-10-20-13-07-zdf_neo HD (AC3,deu)",
+        title="Fremdes",
+        channel="zdf_neo HD",
+        recorded_at=datetime(2026, 11, 10, 20, 13),
+        files=(tmp_path / "Fremdes.ts",),
+        size=1024,
+    )
+    match = PoolMatch(
+        recording=recording,
+        library_path=Path("/media/tv/FilmeHD/Marie Brand und die Leichen im Keller.mkv"),
+        library_size=2048,
+        name="Marie Brand und die Leichen im Keller",
+        year=2026,
+        verdict="better",
+        library_duration_seconds=5400,
+        library_width=1920,
+        library_height=1080,
+    )
+    scan = PoolScan(
+        source=video.parent,
+        archive=Path("/recording_pool/.Recycle.Bin/TooManyErrors"),
+        recordings=(recording, elsewhere),
+        matches=(match,),
+    )
+
+    report = service.pool_report(scan)
+
+    assert report["duplicates"] == []
+    rows = {row["stem"]: row for row in report["unique"]}
+    assert rows[recording.stem]["library_path"] == (
+        "/media/tv/FilmeHD/Marie Brand und die Leichen im Keller.mkv"
+    )
+    assert rows[recording.stem]["library_duration_minutes"] == 90
+    assert rows[recording.stem]["library_resolution"] == "1920x1080"
+    # A recording nothing matched keeps the empty library fields.
+    assert rows[elsewhere.stem]["library_path"] is None

@@ -2402,39 +2402,58 @@ class TimerApplication:
                 ),
             }
 
+        def unmatched_row(recording: object) -> dict[str, object]:
+            """A pool recording the plan will not discard, with the copy it found.
+
+            The library entry is known - the verdict only said the pool copy is
+            the better one - so the row keeps it: "play existing" and the text
+            files beside that copy stay reachable, and the operator can compare
+            before deciding by hand.
+            """
+            match = scan.match_for(recording.stem)
+            video = video_file(recording.files)
+            return {
+                "stem": recording.stem,
+                "title": recording.title,
+                "name": recording.title,
+                "year": recording.year,
+                "audio": recording.audio,
+                "errors": recording.errors,
+                "planned_seconds": recording.planned_seconds,
+                "recorded_seconds": recording.recorded_seconds,
+                "shortfall_seconds": (
+                    recording.planned_seconds - recording.recorded_seconds
+                    if recording.planned_seconds
+                    and recording.recorded_seconds is not None
+                    else None
+                ),
+                "tolerance_minutes": recording.tolerance_minutes,
+                "channel": recording.channel,
+                "recorded_at": recording.recorded_at.isoformat(),
+                "size": recording.size,
+                "duration": recording.duration,
+                "files": [entry.name for entry in recording.files],
+                "path": video.as_posix() if video is not None else None,
+                "library_path": (
+                    match.library_path.as_posix() if match is not None else None
+                ),
+                "library_size": match.library_size if match is not None else None,
+                "library_duration_minutes": (
+                    round(match.library_duration_seconds / 60)
+                    if match is not None and match.library_duration_seconds
+                    else None
+                ),
+                "library_resolution": (
+                    f"{match.library_width}x{match.library_height}"
+                    if match is not None and match.library_width and match.library_height
+                    else None
+                ),
+            }
+
         return self.with_play_links(
             {
                 "duplicates": [row(match) for match in scan.duplicates],
-                "unique": [
-                    {
-                        "stem": recording.stem,
-                        "title": recording.title,
-                        "name": recording.title,
-                        "year": recording.year,
-                        "audio": recording.audio,
-                        "errors": recording.errors,
-                        "planned_seconds": recording.planned_seconds,
-                        "recorded_seconds": recording.recorded_seconds,
-                        "shortfall_seconds": (
-                            recording.planned_seconds - recording.recorded_seconds
-                            if recording.planned_seconds
-                            and recording.recorded_seconds is not None
-                            else None
-                        ),
-                        "tolerance_minutes": recording.tolerance_minutes,
-                        "channel": recording.channel,
-                        "recorded_at": recording.recorded_at.isoformat(),
-                        "size": recording.size,
-                        "duration": recording.duration,
-                        "files": [entry.name for entry in recording.files],
-                        "path": (
-                            video_file(recording.files).as_posix()
-                            if video_file(recording.files) is not None
-                            else None
-                        ),
-                    }
-                    for recording in scan.unique
-                ],
+                "unique": [unmatched_row(recording) for recording in scan.unique],
                 "errors": list(scan.errors),
             }
         )
