@@ -100,6 +100,10 @@ overrides that default:
 [auth] Erstes Konto 'admin' angelegt (Standard), Startpasswort: admin
 ```
 
+A wrong password is answered with a growing delay (after three attempts) and the
+client address is refused for five minutes after ten failures, so the form cannot
+be used to guess passwords. The counter is in memory: a restart forgets it.
+
 Every account - the first one included - must replace its initial password at
 the first sign-in; until then the account can do nothing else. The default
 password is deliberately exempt from the eight-character minimum for that reason. An administrator creates accounts under **Accounts**, sets

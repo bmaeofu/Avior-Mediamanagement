@@ -35,6 +35,16 @@ from pydantic import BaseModel
 # one-off films that simply air twice, three separate the magazines cleanly.
 # The planner uses the same threshold to keep magazines out of the refresh pass.
 
+# Guessing a password costs time and then the door closes for a while. The key is
+# the direct peer of the request: a forwarded header would be client-controlled,
+# and behind the reverse proxy one bucket for all outside clients is acceptable -
+# they are not supposed to use the password login anyway.
+_LOGIN_WINDOW_SECONDS = 300
+_LOGIN_FREE_FAILURES = 3
+_LOGIN_DELAY_SECONDS = 1.5
+_LOGIN_MAX_FAILURES = 10
+_LOGIN_TRACKED_CLIENTS = 10_000
+
 _LOG_FORMAT = "%(asctime)s %(levelname)-8s %(name)s: %(message)s"
 _LOG_DATEFORMAT = "%Y-%m-%d %H:%M:%S"
 
@@ -4949,23 +4959,63 @@ def create_app(
             ),
         }
 
+    # One bucket per client address: (monotonic expiry of the count, failures).
+    login_failures: dict[str, tuple[float, int]] = {}
+
+    def login_client(request: Request) -> str:
+        return request.client.host if request.client is not None else "unknown"
+
+    def forget_stale_failures(now: float) -> None:
+        for key, (expires_at, _failures) in list(login_failures.items()):
+            if now >= expires_at:
+                del login_failures[key]
+        if len(login_failures) > _LOGIN_TRACKED_CLIENTS:
+            # A stream of addresses must not grow the map without bound: the
+            # oldest entries are the ones worth dropping.
+            for key, _entry in list(login_failures.items())[
+                : len(login_failures) - _LOGIN_TRACKED_CLIENTS
+            ]:
+                del login_failures[key]
+
     @app.post("/api/auth/login")
-    async def post_login(payload: LoginRequest):
+    async def post_login(payload: LoginRequest, http_request: Request):
         if not oidc_settings.local_login:
             raise HTTPException(
                 status_code=403,
                 detail="Die Anmeldung mit Passwort ist abgeschaltet; bitte über den Identitätsanbieter anmelden",
             )
+        client = login_client(http_request)
+        now = time.monotonic()
+        forget_stale_failures(now)
+        expires_at, failures = login_failures.get(client, (now, 0))
+        if failures >= _LOGIN_MAX_FAILURES:
+            wait = max(1, int(expires_at - now))
+            return JSONResponse(
+                {
+                    "detail": "Zu viele Fehlversuche; bitte später erneut versuchen",
+                    "retry_after": wait,
+                },
+                status_code=429,
+                headers={"Retry-After": str(wait)},
+            )
         user = users.verify(payload.username, payload.password)
-        if user is None:
-            raise HTTPException(status_code=401, detail="Benutzername oder Passwort ist falsch")
-        if user.source == "oidc":
+        refused = user is None or user.source == "oidc"
+        if refused:
+            login_failures[client] = (now + _LOGIN_WINDOW_SECONDS, failures + 1)
+            if failures + 1 > _LOGIN_FREE_FAILURES:
+                # Every further guess costs the caller time before the answer.
+                await asyncio.sleep(_LOGIN_DELAY_SECONDS)
+            if user is None:
+                raise HTTPException(
+                    status_code=401, detail="Benutzername oder Passwort ist falsch"
+                )
             # The provider owns this account: a password here would be a second
             # way in that ignores its lockout, its policies and its MFA.
             raise HTTPException(
                 status_code=403,
                 detail="Dieses Konto wird über den Identitätsanbieter verwaltet",
             )
+        login_failures.pop(client, None)
         token = users.open_session(user)
         answer = JSONResponse({"authenticated": True, **user_payload(user)})
         set_session_cookie(answer, token)

@@ -364,3 +364,95 @@ def test_a_provider_account_gets_no_local_password(tmp_path: Path) -> None:
         assert "Identitätsanbieter" in str(exc)
     else:  # pragma: no cover - the guard is the point of this test
         raise AssertionError("set_password accepted a provider account")
+
+
+def run_from(app, client, scenario):
+    """Like `run`, but the app sees a fixed client address."""
+
+    async def wrapper():
+        async with app.router.lifespan_context(app):
+            transport = httpx.ASGITransport(app=app, client=client)
+            async with httpx.AsyncClient(transport=transport, base_url="http://test") as web:
+                return await scenario(web)
+
+    return asyncio.run(wrapper())
+
+
+def test_a_known_password_still_works_after_a_few_wrong_ones(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from avior_mediamanagement import app as app_module
+
+    monkeypatch.setattr(app_module, "_LOGIN_DELAY_SECONDS", 0.01)
+    app = make_app(tmp_path)
+
+    async def scenario(web):
+        wrong = [
+            await web.post("/api/auth/login", json={"username": "admin", "password": "falsch-falsch"})
+            for _ in range(3)
+        ]
+        right = await web.post(
+            "/api/auth/login", json={"username": "admin", "password": ADMIN_PASSWORD}
+        )
+        return wrong, right
+
+    wrong, right = run_from(app, ("10.1.2.3", 5000), scenario)
+
+    assert [answer.status_code for answer in wrong] == [401, 401, 401]
+    assert right.status_code == 200
+    assert right.json()["authenticated"] is True
+
+
+def test_too_many_failures_refuse_even_the_correct_password(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from avior_mediamanagement import app as app_module
+
+    monkeypatch.setattr(app_module, "_LOGIN_DELAY_SECONDS", 0.0)
+    monkeypatch.setattr(app_module, "_LOGIN_MAX_FAILURES", 3)
+    app = make_app(tmp_path)
+
+    async def block(web):
+        for _ in range(3):
+            await web.post(
+                "/api/auth/login", json={"username": "admin", "password": "falsch-falsch"}
+            )
+        return await web.post(
+            "/api/auth/login", json={"username": "admin", "password": ADMIN_PASSWORD}
+        )
+
+    async def elsewhere(web):
+        return await web.post(
+            "/api/auth/login", json={"username": "admin", "password": ADMIN_PASSWORD}
+        )
+
+    blocked = run_from(app, ("10.9.9.9", 5000), block)
+    assert blocked.status_code == 429
+    assert int(blocked.headers["retry-after"]) >= 1
+    assert "Fehlversuche" in blocked.json()["detail"]
+    # Another address is a separate bucket.
+    assert run_from(app, ("10.9.9.10", 5000), elsewhere).status_code == 200
+
+
+def test_a_successful_sign_in_clears_the_failure_count(tmp_path: Path, monkeypatch) -> None:
+    from avior_mediamanagement import app as app_module
+
+    monkeypatch.setattr(app_module, "_LOGIN_DELAY_SECONDS", 0.0)
+    monkeypatch.setattr(app_module, "_LOGIN_MAX_FAILURES", 2)
+    app = make_app(tmp_path)
+
+    async def scenario(web):
+        first = await web.post(
+            "/api/auth/login", json={"username": "admin", "password": "falsch-falsch"}
+        )
+        good = await web.post(
+            "/api/auth/login", json={"username": "admin", "password": ADMIN_PASSWORD}
+        )
+        again = await web.post(
+            "/api/auth/login", json={"username": "admin", "password": "falsch-falsch"}
+        )
+        return first, good, again
+
+    first, good, again = run_from(app, ("10.4.4.4", 5000), scenario)
+
+    assert (first.status_code, good.status_code, again.status_code) == (401, 200, 401)
