@@ -685,7 +685,9 @@ The folder name is that module's log line, not this card's verdict.
 `DuplicateLengthCheckModule` refuses a new recording with "new file too short for
 replacement" when it ran shorter than its planned runtime by more than the
 tolerance for that length - the bands above, one comparison, against the slot
-only. Nothing is compared with another copy of the film.
+only. Nothing is compared with another copy of the film. The module still exists
+in Avior-Go but is switched off on the running installation, so new reports no
+longer carry that line; the card shows it when an older report has one.
 
 Whether the library already holds the film is a separate question, and the card
 asks it separately ("Film in the library" / "Not in the library"). A recording

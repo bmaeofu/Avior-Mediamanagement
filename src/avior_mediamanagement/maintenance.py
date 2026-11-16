@@ -700,7 +700,9 @@ PLANNED = re.compile(r"^Duration=(\d{2}:\d{2}:\d{2})\r?$", re.MULTILINE)
 
 # "DuplicateLengthCheckModule: no encode - new recording incomplete: ..." - the
 # verdict that put the file where it is. The pool folder is filled by a script
-# that greps this line, so the card shows the same line.
+# that greps this line, so the card shows the same line. The module exists in
+# Avior-Go but is switched off on the current installation, so the line only
+# appears in reports written before that change.
 DUPE_VERDICT = re.compile(r"^DuplicateLengthCheckModule:\s*(.+?)\r?$", re.MULTILINE)
 
 
