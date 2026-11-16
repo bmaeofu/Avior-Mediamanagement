@@ -77,6 +77,7 @@ from .library import (
     LibraryIndex,
     MovieFile,
     build_index,
+    duplicate_key,
     log_facts_for,
     log_recorded_at,
     movie_year,
@@ -106,6 +107,7 @@ from . import procedures as procedures_module
 from .pending import PendingCache, pending_movies
 from .planner import (
     RECURRENCE_DAYS,
+    name_without_tier,
     quality_tier_index,
     DesiredTimerSet,
     _existing_copies_status,
@@ -133,6 +135,7 @@ from .auth import (
     User,
     UserStore,
 )
+from .marks import LibraryMarks
 from .registry import ManagedTimer, TimerRegistry, timer_signature
 from .runs import RunHistory
 from .rules import (
@@ -253,6 +256,14 @@ class PasswordReset(BaseModel):
     password: str
 
 
+class MarkRequest(BaseModel):
+    # Avior's comparison key of the work, without the quality suffix.
+    key: str
+    # None keeps the stored value, so one column can be toggled alone.
+    watched: bool | None = None
+    wanted: bool | None = None
+
+
 class ConfigUpdate(BaseModel):
     yaml: str
     # The revision the editor loaded. A save whose base is stale is refused.
@@ -301,6 +312,8 @@ ACCESS: dict[str, dict[str, frozenset[str]]] = {
         "/api/config": frozenset({"GET"}),
         "/api/channels": frozenset({"GET"}),
         "/api/library": frozenset({"GET"}),
+        # A mark belongs to the account that set it, so every role may write its own.
+        "/api/library/marks": frozenset({"GET", "POST"}),
         "/api/timers": frozenset({"GET"}),
         "/api/log": frozenset({"GET"}),
         "/api/chat": frozenset({"POST"}),
@@ -312,6 +325,8 @@ ACCESS: dict[str, dict[str, frozenset[str]]] = {
         "/api/config": frozenset({"GET"}),
         "/api/channels": frozenset({"GET"}),
         "/api/library": frozenset({"GET"}),
+        # A mark belongs to the account that set it, so every role may write its own.
+        "/api/library/marks": frozenset({"GET", "POST"}),
         "/api/timers": frozenset({"GET", "POST", "DELETE"}),
         "/api/log": frozenset({"GET"}),
         "/api/chat": frozenset({"POST"}),
@@ -643,6 +658,7 @@ class TimerApplication:
         self.library_scanner = library_scanner
         self.log_reader = log_reader
         self.registry = TimerRegistry(self.state_dir / "timer-registry.sqlite")
+        self.library_marks = LibraryMarks(self.state_dir / "library-marks.sqlite")
         self.run_history = RunHistory(self.state_dir / "runs.sqlite")
         self.log = ApplicationLog(self.state_dir)
         self.chat_history = ChatHistory(self.state_dir / "chats.sqlite")
@@ -2102,6 +2118,10 @@ class TimerApplication:
             return False
         return any(str(movie.path) == path for movie in library.movies)
 
+    def mark_key(self, name: str) -> str:
+        """Avior's comparison key of a name without its quality suffix."""
+        return duplicate_key(name_without_tier(name), self.duplicate_policy.strip_patterns)
+
     def log_facts(self, recording: Path):
         """The log facts of one recording, read once per library generation."""
         key = str(recording)
@@ -2130,6 +2150,7 @@ class TimerApplication:
         """
         quality = self.config.media.log_quality
         for key in ("library", "recordings", "pending"):
+
             rows = result.get(key)
             if not isinstance(rows, list):
                 continue
@@ -2139,6 +2160,13 @@ class TimerApplication:
                 path_value = row.get("path")
                 if not isinstance(path_value, str) or not path_value:
                     continue
+                # A mark belongs to the work, not the file: the tier suffix is
+                # dropped and Avior's strip patterns apply, so every copy of the
+                # same film or episode answers to the same key.
+                mark_name = row.get("name")
+                row["mark_key"] = self.mark_key(
+                    mark_name if isinstance(mark_name, str) and mark_name else Path(path_value).stem
+                )
                 # Upgrade old indexed date-only values when the .txt now supplies a clock time.
                 indexed_recorded_at = row.get("recorded_at")
                 if isinstance(indexed_recorded_at, str) and len(indexed_recorded_at) == 10:
@@ -3555,6 +3583,29 @@ def create_app(
         """Rescan the media roots and answer from the fresh index."""
         roots = payload.roots if payload is not None else None
         return await service.rescan_library(roots)
+
+    @app.get("/api/library/marks")
+    async def get_library_marks(request: Request):
+        """The marks of the signed-in account: seen and still to watch."""
+        user = current_user(request)
+        if user is None:
+            raise HTTPException(status_code=401, detail="Anmeldung erforderlich")
+        return {"marks": service.library_marks.all(user.username)}
+
+    @app.post("/api/library/marks")
+    async def post_library_mark(payload: MarkRequest, request: Request):
+        user = current_user(request)
+        if user is None:
+            raise HTTPException(status_code=401, detail="Anmeldung erforderlich")
+        if not payload.key.strip():
+            raise HTTPException(status_code=422, detail="key is required")
+        marks = service.library_marks.set(
+            user.username,
+            payload.key,
+            watched=payload.watched,
+            wanted=payload.wanted,
+        )
+        return {"key": payload.key, **marks}
 
     @app.get("/api/library/sidecars")
     async def get_library_sidecars(path: str):

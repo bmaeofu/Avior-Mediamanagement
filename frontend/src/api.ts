@@ -1,4 +1,5 @@
 import type { AppConfig } from "./config";
+import type { LibraryMark } from "./types";
 import type {
   ChannelAvailability,
   DecisionResult,
@@ -166,6 +167,26 @@ export interface LoadedConfig {
   config: AppConfig;
   // Fingerprint of the file the editor loaded; a save sends it back.
   revision: string;
+}
+
+export interface LibraryMarksResponse {
+  marks: Record<string, LibraryMark>;
+}
+
+/// The marks of the signed-in account, keyed by the work's Avior name key.
+export function getLibraryMarks(): Promise<LibraryMarksResponse> {
+  return request("/api/library/marks");
+}
+
+export function setLibraryMark(
+  key: string,
+  patch: { watched?: boolean; wanted?: boolean },
+): Promise<{ key: string; watched: boolean; wanted: boolean }> {
+  return request("/api/library/marks", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ key, ...patch }),
+  });
 }
 
 export async function loadConfig(): Promise<LoadedConfig> {

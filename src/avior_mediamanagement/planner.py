@@ -624,6 +624,15 @@ _QUALITY_TIER = re.compile(
 )
 
 
+def name_without_tier(name: str) -> str:
+    """The recording name without Avior-Go's quality suffix.
+
+    "(720p)", "(1080p, 5.1)" and "(720p, STEREO)" name the same work as the bare
+    name; a mark set on one copy has to apply to the others.
+    """
+    return _QUALITY_TIER.sub("", name).strip()
+
+
 def quality_tier_index(
     movies: Sequence[MovieFile], pattern: str | None = None
 ) -> dict[str, tuple[MovieFile, ...]]:

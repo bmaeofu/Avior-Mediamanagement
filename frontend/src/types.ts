@@ -258,6 +258,8 @@ export interface SeriesLibraryRow {
   copies: number;
   path: string;
   resolution: string | null;
+  /** Avior's name key of the work, shared by every copy of it. */
+  mark_key?: string;
   play?: SeriesPlayLink[];
 }
 
@@ -310,6 +312,8 @@ export interface LibraryRow {
   library_matches?: string[];
   /** "5.1" or "2.0" from the log; null when it does not say. */
   audio?: string | null;
+  /** Avior's name key of the work, shared by every copy of it. */
+  mark_key?: string;
   play?: SeriesPlayLink[];
 }
 
@@ -342,6 +346,11 @@ export interface LibraryResponse {
   suggestions?: string[];
   scanned_at?: string | null;
   freshness?: Record<string, unknown>;
+}
+
+export interface LibraryMark {
+  watched: boolean;
+  wanted: boolean;
 }
 
 export interface PoolEntry {

@@ -299,6 +299,8 @@ export const de: Record<string, string> = {
     "Regeln laufen deterministisch über EPG-Felder. Neue Regeln starten deaktiviert; ein optionales LLM klassifiziert nur ungeklärte Sendungen. „Treffer zählen“ wendet die Regeln auf den aktuellen EPG-Snapshot an, sodass eine Bedingung, die nie greift, schon vor dem Speichern sichtbar wird.",
   "Run history": "Laufhistorie",
   Runtime: "Laufzeit",
+  Seen: "Gesehen",
+  Wanted: "Ansehen",
   "Save and apply": "Speichern und anwenden",
   "Save and apply configuration": "Konfiguration speichern und anwenden",
   "Saving validates and persists this policy. No run starts; the next scheduled cycle applies it. Only timers confirmed as app-managed can be edited or removed.":

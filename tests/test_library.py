@@ -575,3 +575,39 @@ def test_a_page_larger_than_the_cap_orders_every_hit(tmp_path: Path) -> None:
     # 205 hits against a 100-row page: the order cannot cover every hit.
     assert narrow["sort_limited"] is True
     assert narrow["sort_cap"] == 200
+
+
+def test_one_mark_covers_every_copy_of_the_work(tmp_path: Path) -> None:
+    """The key drops the quality suffix, so "X" and "X (720p, STEREO)" share it."""
+    client = _quality_app(tmp_path, ["Alpha", "Alpha (720p, STEREO)"])
+    # A mark belongs to an account, so the client signs in first.
+    client.post("/api/auth/login", json={"username": "admin", "password": "admin"})
+
+    rows = client.get("/api/library").json()["recordings"]
+    keys = {row["name"]: row["mark_key"] for row in rows}
+
+    assert keys["Alpha"] == keys["Alpha (720p, STEREO)"]
+    assert keys["Alpha"]
+
+    saved = client.post(
+        "/api/library/marks", json={"key": keys["Alpha"], "watched": True}
+    )
+    assert saved.status_code == 200, saved.text
+    marks = client.get("/api/library/marks").json()["marks"]
+    assert marks[keys["Alpha"]] == {"watched": True, "wanted": False}
+
+    # Clearing both marks leaves no row behind.
+    client.post("/api/library/marks", json={"key": keys["Alpha"], "watched": False})
+    assert client.get("/api/library/marks").json()["marks"] == {}
+
+
+def test_marks_belong_to_the_account_that_set_them(tmp_path: Path) -> None:
+    from avior_mediamanagement.marks import LibraryMarks
+
+    store = LibraryMarks(tmp_path / "marks.sqlite")
+    store.set("alice", "filmx", watched=True)
+    store.set("bob", "filmx", wanted=True)
+
+    assert store.all("alice") == {"filmx": {"watched": True, "wanted": False}}
+    assert store.all("bob") == {"filmx": {"watched": False, "wanted": True}}
+    store.close()

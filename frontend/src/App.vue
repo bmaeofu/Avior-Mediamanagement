@@ -33,9 +33,11 @@ import {
   removeInclude,
   getStatus,
   getLibrary,
+  getLibraryMarks,
   getLibrarySidecar,
   getLibrarySidecars,
   getLibrarySuggestions,
+  setLibraryMark,
   rescanLibrary,
   getPoolReports,
   movePoolRecordings,
@@ -67,6 +69,7 @@ import type {
   HistoryEntry,
   RunDetail,
   RunSummary,
+  LibraryMark,
   LibraryResponse,
   LibraryRow,
   PoolEntry,
@@ -1603,6 +1606,32 @@ const libraryLogStatuses = computed(() => [
 const libraryLimit = ref(100);
 const libraryOffset = ref(0);
 const libraryResult = ref<LibraryResponse | null>(null);
+// Seen / still to watch, per account, keyed by the work's Avior name key. One
+// mark therefore covers every copy of the same film or episode.
+const libraryMarks = ref<Record<string, LibraryMark>>({});
+const marksFor = (key?: string | null): LibraryMark =>
+  libraryMarks.value[key ?? ""] ?? { watched: false, wanted: false };
+
+async function toggleLibraryMark(
+  row: { path?: string | null; mark_key?: string | null },
+  kind: "watched" | "wanted",
+): Promise<void> {
+  const key = row.mark_key ?? "";
+  if (!key) return;
+  const before = marksFor(key);
+  const next = { ...before, [kind]: !before[kind] };
+  libraryMarks.value = { ...libraryMarks.value, [key]: next };
+  try {
+    const saved = await setLibraryMark(key, { [kind]: next[kind] });
+    libraryMarks.value = {
+      ...libraryMarks.value,
+      [key]: { watched: saved.watched, wanted: saved.wanted },
+    };
+  } catch (error) {
+    libraryMarks.value = { ...libraryMarks.value, [key]: before };
+    apiErrors.value = { ...apiErrors.value, marks: errorMessage(error) };
+  }
+}
 // Antworten kommen in beliebiger Reihenfolge zurück: "wils" darf die später
 // gestartete Suche nach "wilsberg" nicht überschreiben.
 let librarySequence = 0;
@@ -1738,6 +1767,8 @@ type LibrarySortField =
   | "length"
   | "log"
   | "errors"
+  | "watched"
+  | "wanted"
   | "year";
 
 // Orders the index can produce for every hit, so the server decides the page.
@@ -1833,6 +1864,10 @@ const visibleLibraryRows = computed(() => {
           return row.log_status || "";
         case "errors":
           return row.errors ?? -1;
+        case "watched":
+          return marksFor(row.mark_key).watched ? 1 : 0;
+        case "wanted":
+          return marksFor(row.mark_key).wanted ? 1 : 0;
         case "year":
           // A row without a year sorts behind the dated ones, like the length.
           return row.year ?? -1;
@@ -2075,12 +2110,12 @@ const sortedSeriesLibrary = computed(() =>
   sortedRows("seriesLibrary", seriesResult.value?.library ?? [], (row, field) => {
     switch (field) {
       case "number": return row.number;
-      case "copies": return row.copies;
       case "year": return row.year;
       case "recorded": return row.recorded_at;
       case "resolution": return row.resolution ? Number(row.resolution.split("x")[1]) : null;
       case "length": return row.duration_minutes;
-      case "file": return row.path;
+      case "watched": return marksFor(row.mark_key).watched ? 1 : 0;
+      case "wanted": return marksFor(row.mark_key).wanted ? 1 : 0;
       default: return row.episode;
     }
   }),
@@ -2420,6 +2455,9 @@ async function refreshAll(): Promise<void> {
     const plansTimers = isAdmin || session.value?.role === "user_ti";
     await Promise.all([
       statusTask,
+      loadResource("marks", getLibraryMarks, (value) => {
+        libraryMarks.value = value.marks;
+      }),
       // The configuration is readable for every role; only editing it needs an
       // administrator, and the tab for that is not shown to anybody else.
       loadResource("channels", getChannels, (value) => {
@@ -4284,6 +4322,8 @@ onBeforeUnmount(() => {
                       <th class="sortable" @click="sortLibraryBy('length')">{{ t("Length") }}</th>
                       <th class="sortable" @click="sortLibraryBy('log')">{{ t("Log") }}</th>
                       <th class="sortable" @click="sortLibraryBy('errors')">{{ t("Errors") }}</th>
+                      <th class="sortable" @click="sortLibraryBy('watched')">{{ t("Seen") }}<v-icon v-if="librarySortField === 'watched'" :icon="librarySortDescending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th>
+                      <th class="sortable" @click="sortLibraryBy('wanted')">{{ t("Wanted") }}<v-icon v-if="librarySortField === 'wanted'" :icon="librarySortDescending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th>
                       <th></th>
                     </tr>
                   </thead>
@@ -4299,6 +4339,22 @@ onBeforeUnmount(() => {
                       <td>{{ tServer(row.log_status) || "—" }}</td>
                       <td :class="{ 'error-count': (row.errors ?? 0) > 0 }">
                         {{ row.errors === null || row.errors === undefined ? "—" : row.errors }}
+                      </td>
+                      <td>
+                        <v-checkbox-btn
+                          :model-value="marksFor(row.mark_key).watched"
+                          density="compact"
+                          :aria-label="t('Seen')"
+                          @update:model-value="toggleLibraryMark(row, 'watched')"
+                        />
+                      </td>
+                      <td>
+                        <v-checkbox-btn
+                          :model-value="marksFor(row.mark_key).wanted"
+                          density="compact"
+                          :aria-label="t('Wanted')"
+                          @update:model-value="toggleLibraryMark(row, 'wanted')"
+                        />
                       </td>
                       <td class="row-actions">
                         <v-btn
@@ -4462,19 +4518,40 @@ onBeforeUnmount(() => {
                       <tr>
                         <th class="sortable" @click="toggleListSort('seriesLibrary', 'number')">{{ t("Nr.") }}<v-icon v-if="listSortIcon('seriesLibrary', 'number')" :icon="listSortIcon('seriesLibrary', 'number') ?? ''" size="14" /></th>
                         <th class="sortable" @click="toggleListSort('seriesLibrary', 'episode')">{{ t("Episode") }}<v-icon v-if="listSortIcon('seriesLibrary', 'episode')" :icon="listSortIcon('seriesLibrary', 'episode') ?? ''" size="14" /></th>
-                        <th class="sortable" @click="toggleListSort('seriesLibrary', 'copies')">{{ t("Copies") }}<v-icon v-if="listSortIcon('seriesLibrary', 'copies')" :icon="listSortIcon('seriesLibrary', 'copies') ?? ''" size="14" /></th>
                         <th class="sortable" @click="toggleListSort('seriesLibrary', 'year')">{{ t("Year") }}<v-icon v-if="listSortIcon('seriesLibrary', 'year')" :icon="listSortIcon('seriesLibrary', 'year') ?? ''" size="14" /></th>
                         <th class="sortable" @click="toggleListSort('seriesLibrary', 'recorded')">{{ t("Recorded") }}<v-icon v-if="listSortIcon('seriesLibrary', 'recorded')" :icon="listSortIcon('seriesLibrary', 'recorded') ?? ''" size="14" /></th>
                         <th class="sortable" @click="toggleListSort('seriesLibrary', 'resolution')">{{ t("Resolution") }}<v-icon v-if="listSortIcon('seriesLibrary', 'resolution')" :icon="listSortIcon('seriesLibrary', 'resolution') ?? ''" size="14" /></th>
                         <th class="sortable" @click="toggleListSort('seriesLibrary', 'length')">{{ t("Length") }}<v-icon v-if="listSortIcon('seriesLibrary', 'length')" :icon="listSortIcon('seriesLibrary', 'length') ?? ''" size="14" /></th>
-                        <th class="sortable" @click="toggleListSort('seriesLibrary', 'file')">{{ t("File") }}<v-icon v-if="listSortIcon('seriesLibrary', 'file')" :icon="listSortIcon('seriesLibrary', 'file') ?? ''" size="14" /></th>
+                        <th class="sortable" @click="toggleListSort('seriesLibrary', 'watched')">{{ t("Seen") }}<v-icon v-if="listSortIcon('seriesLibrary', 'watched')" :icon="listSortIcon('seriesLibrary', 'watched') ?? ''" size="14" /></th>
+                        <th class="sortable" @click="toggleListSort('seriesLibrary', 'wanted')">{{ t("Wanted") }}<v-icon v-if="listSortIcon('seriesLibrary', 'wanted')" :icon="listSortIcon('seriesLibrary', 'wanted') ?? ''" size="14" /></th>
+                        <th></th>
                       </tr>
                     </thead>
                     <tbody>
                       <tr v-for="row in sortedSeriesLibrary" :key="row.path">
                         <td class="series-number">{{ row.number ?? "—" }}</td>
+                        <td>{{ row.episode }}</td>
+                        <td>{{ row.year || "—" }}</td>
+                        <td>{{ row.recorded_at || "—" }}</td>
+                        <td>{{ row.resolution || "—" }}</td>
+                        <td>{{ row.duration_minutes ? `${row.duration_minutes} min` : "—" }}</td>
                         <td>
-                          {{ row.episode }}
+                          <v-checkbox-btn
+                            :model-value="marksFor(row.mark_key).watched"
+                            density="compact"
+                            :aria-label="t('Seen')"
+                            @update:model-value="toggleLibraryMark(row, 'watched')"
+                          />
+                        </td>
+                        <td>
+                          <v-checkbox-btn
+                            :model-value="marksFor(row.mark_key).wanted"
+                            density="compact"
+                            :aria-label="t('Wanted')"
+                            @update:model-value="toggleLibraryMark(row, 'wanted')"
+                          />
+                        </td>
+                        <td class="row-actions">
                           <v-btn
                             v-if="playUrl(row)"
                             size="x-small"
@@ -4504,12 +4581,6 @@ onBeforeUnmount(() => {
                           >
                             {{ t("RECINFO") }}</v-btn>
                         </td>
-                        <td>{{ row.copies }}</td>
-                        <td>{{ row.year || "—" }}</td>
-                        <td>{{ row.recorded_at || "—" }}</td>
-                        <td>{{ row.resolution || "—" }}</td>
-                        <td>{{ row.duration_minutes ? `${row.duration_minutes} min` : "—" }}</td>
-                        <td class="series-path">{{ row.path }}</td>
                       </tr>
                     </tbody>
                   </table>
