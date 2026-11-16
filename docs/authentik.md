@@ -78,6 +78,10 @@ OIDC_REDIRECT_URL=https://timer.example.com/api/auth/oidc/callback
 OIDC_SCOPE=openid profile email groups
 OIDC_ADMIN_GROUP=rc-timercontrol-admins
 OIDC_USER_GROUP=rc-timercontrol-users
+# Which claim carries the group list and which the account name. The defaults are
+# Authentik's; a name containing "@" is refused by the account rules.
+OIDC_ROLE_CLAIM=groups
+OIDC_USERNAME_CLAIM=preferred_username
 # true keeps the local password login as a way in when Authentik is down
 OIDC_LOCAL_LOGIN=true
 # optional; without it a random key is generated once in /state/session.key

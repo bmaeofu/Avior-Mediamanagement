@@ -21,6 +21,12 @@ services:
       OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:-}
       OIDC_REDIRECT_URL: ${OIDC_REDIRECT_URL:-}
       OIDC_SCOPE: ${OIDC_SCOPE:-openid profile email groups}
+      # auto enables single sign-on once issuer, client id and redirect url are set.
+      OIDC_ENABLED: ${OIDC_ENABLED:-auto}
+      # Which claims carry the group list and the account name; the defaults are
+      # Authentik's. A value with "@" cannot be an account name here.
+      OIDC_ROLE_CLAIM: ${OIDC_ROLE_CLAIM:-groups}
+      OIDC_USERNAME_CLAIM: ${OIDC_USERNAME_CLAIM:-preferred_username}
       OIDC_ADMIN_GROUP: ${OIDC_ADMIN_GROUP:-rc-timercontrol-admins}
       OIDC_USER_GROUP: ${OIDC_USER_GROUP:-rc-timercontrol-users}
       OIDC_LOCAL_LOGIN: ${OIDC_LOCAL_LOGIN:-true}
