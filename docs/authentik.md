@@ -105,9 +105,10 @@ sees internally.
    it.
 4. An account in no group is refused with a message naming both groups.
 
-An account that Authentik owns has no local password: "Reset password" and the
-own password change are refused for it, and the account line shows where it comes
-from.
+An account that Authentik owns has no local password: "Reset password", the own
+password change and the password login itself are refused for it, so the provider
+stays the only way in - its lockout, its policies and its second factor keep
+applying. The local login form stays for accounts this service owns.
 
 ## 6. Keeping the way in
 

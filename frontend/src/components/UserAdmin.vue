@@ -241,7 +241,15 @@ onMounted(load);
             <td>{{ user.must_change_password ? t("yes") : t("no") }}</td>
             <td>{{ expiryLabel(user) }}</td>
             <td class="user-actions">
-              <v-btn size="x-small" variant="outlined" @click="resetTarget = user.username">{{ t("Reset password") }}</v-btn>
+              <v-btn
+                size="x-small"
+                variant="outlined"
+                :disabled="user.source === 'oidc'"
+                :title="user.source === 'oidc' ? t('The identity provider manages this account') : t('Reset password')"
+                @click="resetTarget = user.username"
+              >
+                {{ t("Reset password") }}
+              </v-btn>
               <v-btn
                 size="x-small"
                 variant="text"

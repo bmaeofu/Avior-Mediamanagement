@@ -3,12 +3,20 @@
 from __future__ import annotations
 
 import asyncio
+import sqlite3
 from pathlib import Path
 
 import httpx
 
 from avior_mediamanagement.app import create_app
-from avior_mediamanagement.auth import ROLE_ADMIN, ROLE_RO, ROLE_TI, UserStore
+from avior_mediamanagement.auth import (
+    ROLE_ADMIN,
+    ROLE_RO,
+    ROLE_TI,
+    AuthError,
+    UserStore,
+    _hash_password,
+)
 
 from tests.test_app import FakeAviorDb, FakeDvbms, empty_library, write_config
 
@@ -314,3 +322,45 @@ def test_admin_password_recovers_an_account_that_was_never_used(tmp_path: Path) 
     store.set_password("admin", "eigenes-passwort-1", must_change_password=False)
     assert store.ensure_admin("nochmal-1")[1] == ""
     assert store.verify("admin", "eigenes-passwort-1") is not None
+
+
+def test_an_account_of_the_provider_refuses_a_password_login(tmp_path: Path) -> None:
+    """The provider owns these accounts: a password would be a second way in."""
+    app = make_app(tmp_path)
+    users = app.state.users
+    user = users.apply_provider_role("rschiegg", "admin", "sub-rschiegg", email="r@example.org")
+    # A hash that already sits in the row (written before the guard) must not
+    # open a session either.
+    connection = sqlite3.connect(users.path)
+    connection.execute(
+        "UPDATE users SET password = ? WHERE username = ?",
+        (_hash_password("bekanntes-passwort"), "rschiegg"),
+    )
+    connection.commit()
+    connection.close()
+
+    async def scenario(web):
+        login = await web.post(
+            "/api/auth/login",
+            json={"username": "rschiegg", "password": "bekanntes-passwort"},
+        )
+        return login
+
+    login = run(app, scenario)
+
+    assert user.source == "oidc"
+    assert login.status_code == 403
+    assert "Identitätsanbieter" in login.json()["detail"]
+
+
+def test_a_provider_account_gets_no_local_password(tmp_path: Path) -> None:
+    app = make_app(tmp_path)
+    users = app.state.users
+    users.apply_provider_role("rschiegg", "admin", "sub-rschiegg")
+
+    try:
+        users.set_password("rschiegg", "fremdes-passwort-1", must_change_password=False)
+    except AuthError as exc:
+        assert "Identitätsanbieter" in str(exc)
+    else:  # pragma: no cover - the guard is the point of this test
+        raise AssertionError("set_password accepted a provider account")

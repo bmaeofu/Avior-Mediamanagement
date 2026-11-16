@@ -322,7 +322,9 @@ class UserStore:
     def verify(self, username: str, password: str) -> User | None:
         with self._connect() as connection:
             row = connection.execute(
-                "SELECT username, password, role, must_change_password, created_at FROM users WHERE username = ?",
+                "SELECT username, password, role, must_change_password, created_at,"
+                " source, password_changed_at, subject, email, groups"
+                " FROM users WHERE username = ?",
                 (username,),
             ).fetchone()
         if row is None or not _verify_password(password, row["password"]):
@@ -339,6 +341,12 @@ class UserStore:
     ) -> User:
         if enforce_minimum:
             _validate_password(password)
+        existing = self.get(username.strip())
+        if existing is not None and existing.source == "oidc":
+            raise AuthError(
+                "Dieses Konto wird über den Identitätsanbieter verwaltet; "
+                "ein lokales Passwort ist nicht vorgesehen."
+            )
         with self._connect() as connection:
             cursor = connection.execute(
                 "UPDATE users SET password = ?, must_change_password = ?,"

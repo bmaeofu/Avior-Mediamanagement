@@ -4959,6 +4959,13 @@ def create_app(
         user = users.verify(payload.username, payload.password)
         if user is None:
             raise HTTPException(status_code=401, detail="Benutzername oder Passwort ist falsch")
+        if user.source == "oidc":
+            # The provider owns this account: a password here would be a second
+            # way in that ignores its lockout, its policies and its MFA.
+            raise HTTPException(
+                status_code=403,
+                detail="Dieses Konto wird über den Identitätsanbieter verwaltet",
+            )
         token = users.open_session(user)
         answer = JSONResponse({"authenticated": True, **user_payload(user)})
         set_session_cookie(answer, token)
