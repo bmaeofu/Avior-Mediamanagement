@@ -16,6 +16,8 @@ export function roleLabel(role: string): string {
 
 export interface SessionUser {
   username: string;
+  /** The built asset of the page, e.g. "index-D5HWIkdn.js"; empty when unbuilt. */
+  build?: string;
   role: Role;
   must_change_password: boolean;
   created_at?: string;
@@ -56,6 +58,10 @@ export async function fetchSession(): Promise<SessionUser | null> {
     username: body.username,
     role: body.role,
     must_change_password: Boolean(body.must_change_password),
+    // The page uses these two: the build marker in the header and the account's
+    // origin in the Accounts tab.
+    source: body.source,
+    build: body.build,
   };
 }
 
@@ -115,6 +121,7 @@ export async function resetPassword(username: string, password: string): Promise
 
 
 export interface AuthConfig {
+  build?: string;
   local_login: boolean;
   oidc_enabled: boolean;
   oidc_login_url: string;

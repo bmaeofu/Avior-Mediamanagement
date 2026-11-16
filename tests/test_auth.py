@@ -456,3 +456,27 @@ def test_a_successful_sign_in_clears_the_failure_count(tmp_path: Path, monkeypat
     first, good, again = run_from(app, ("10.4.4.4", 5000), scenario)
 
     assert (first.status_code, good.status_code, again.status_code) == (401, 200, 401)
+
+
+def test_the_served_build_is_reported(tmp_path: Path) -> None:
+    """The asset name of the built page: which frontend answers."""
+    app = make_app(tmp_path)
+
+    async def scenario(web):
+        config = await web.get("/api/auth/config")
+        anonymous = await web.get("/api/auth/me")
+        await web.post(
+            "/api/auth/login", json={"username": "admin", "password": ADMIN_PASSWORD}
+        )
+        signed_in = await web.get("/api/auth/me")
+        return config, anonymous, signed_in
+
+    config, anonymous, signed_in = run(app, scenario)
+
+    marker = config.json()["build"]
+    assert isinstance(marker, str)
+    assert anonymous.json()["build"] == marker
+    assert signed_in.json()["build"] == marker
+    if marker:
+        assert marker.startswith("index-")
+        assert marker.endswith(".js")

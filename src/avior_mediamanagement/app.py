@@ -45,6 +45,20 @@ _LOGIN_DELAY_SECONDS = 1.5
 _LOGIN_MAX_FAILURES = 10
 _LOGIN_TRACKED_CLIENTS = 10_000
 
+# The asset name vite gives the built page. It changes with every frontend
+# change, so it tells "which build am I looking at" without a version file.
+_FRONTEND_ASSET = re.compile(r"assets/(index-[A-Za-z0-9_.-]+\.js)")
+
+
+def frontend_build(index_file: Path) -> str:
+    """The built asset the page loads, e.g. `index-D5HWIkdn.js`; empty when unbuilt."""
+    try:
+        content = index_file.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return ""
+    match = _FRONTEND_ASSET.search(content)
+    return match.group(1) if match else ""
+
 _LOG_FORMAT = "%(asctime)s %(levelname)-8s %(name)s: %(message)s"
 _LOG_DATEFORMAT = "%Y-%m-%d %H:%M:%S"
 
@@ -3040,6 +3054,8 @@ def create_app(
             max_age=7 * 24 * 3600,
         )
 
+    static_dir = Path(__file__).parent / "static"
+    index_file = static_dir / "index.html"
     app = FastAPI(title="Avior Mediamanagement", lifespan=lifespan)
     # The decision list is megabytes of JSON; the browser gets it compressed and
     # the tab opens in the time of a small request.
@@ -5017,7 +5033,9 @@ def create_app(
             )
         login_failures.pop(client, None)
         token = users.open_session(user)
-        answer = JSONResponse({"authenticated": True, **user_payload(user)})
+        answer = JSONResponse(
+            {"authenticated": True, "build": frontend_build(index_file), **user_payload(user)}
+        )
         set_session_cookie(answer, token)
         return answer
 
@@ -5032,8 +5050,8 @@ def create_app(
     async def get_me(request: Request):
         user = current_user(request)
         if user is None:
-            return {"authenticated": False}
-        return {"authenticated": True, **user_payload(user)}
+            return {"authenticated": False, "build": frontend_build(index_file)}
+        return {"authenticated": True, "build": frontend_build(index_file), **user_payload(user)}
 
     @app.post("/api/auth/password")
     async def post_password(payload: PasswordChange, http_request: Request):
@@ -5057,7 +5075,13 @@ def create_app(
         # Changing a password ends every session of the account - including the one
         # that asked for it. The browser gets a fresh cookie, so the page that made
         # the change stays usable instead of falling back to the login.
-        answer = JSONResponse({"authenticated": True, **user_payload(updated)})
+        answer = JSONResponse(
+            {
+                "authenticated": True,
+                "build": frontend_build(index_file),
+                **user_payload(updated),
+            }
+        )
         set_session_cookie(answer, users.open_session(updated))
         return answer
 
@@ -5070,6 +5094,7 @@ def create_app(
             "oidc_login_url": "/api/auth/oidc/start",
             # The form has to say what it wants before anything is typed.
             "password": password_policy(),
+            "build": frontend_build(index_file),
         }
 
     @app.get("/api/auth/oidc/start")
@@ -5394,8 +5419,6 @@ def create_app(
             },
         )
 
-    static_dir = Path(__file__).parent / "static"
-    index_file = static_dir / "index.html"
     if static_dir.is_dir():
         app.mount("/assets", StaticFiles(directory=static_dir / "assets"), name="assets")
 

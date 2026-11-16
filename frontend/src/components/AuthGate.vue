@@ -216,6 +216,10 @@ async function submitNewPassword(): Promise<void> {
               {{ t("Save the password") }}
             </v-btn>
           </form>
+
+          <!-- Which build of the page is answering: the asset name changes with
+               every frontend change, so a stale tab is recognisable. -->
+          <p v-if="config.build" class="build-note">{{ t("Build") }} {{ config.build }}</p>
         </v-card>
       </div>
     </v-main>
@@ -246,6 +250,13 @@ async function submitNewPassword(): Promise<void> {
 .auth-form {
   display: grid;
   gap: 12px;
+}
+.build-note {
+  margin: 14px 0 0;
+  font-size: 11px;
+  color: #8a9a94;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
 }
 .auth-provider {
   display: grid;

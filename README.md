@@ -100,6 +100,10 @@ overrides that default:
 [auth] Erstes Konto 'admin' angelegt (Standard), Startpasswort: admin
 ```
 
+The asset name of the served build appears under the login card and in the header
+(`index-xxxxxxxx.js`): it changes with every frontend change, so a browser that
+still runs an older page is recognisable.
+
 A wrong password is answered with a growing delay (after three attempts) and the
 client address is refused for five minutes after ten failures, so the form cannot
 be used to guess passwords. The counter is in memory: a restart forgets it.

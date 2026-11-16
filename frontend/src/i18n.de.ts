@@ -496,6 +496,7 @@ export const de: Record<string, string> = {
   "Initial password": "Startpasswort",
   "Initial password pending": "Startpasswort noch nicht geändert",
   "Reset password": "Passwort zurücksetzen",
+  "Build": "Stand",
   "The identity provider manages this account": "Dieses Konto verwaltet der Identitätsanbieter",
   "New initial password": "Neues Startpasswort",
   "Create account": "Konto anlegen",

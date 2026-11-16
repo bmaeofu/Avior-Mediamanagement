@@ -3511,6 +3511,7 @@ onBeforeUnmount(() => {
                 {{ entry.short }}
               </v-btn>
             </v-btn-toggle>
+            <span v-if="session?.build" class="build-chip" :title="t('Build')">{{ session.build }}</span>
             <v-chip v-if="session" variant="tonal" prepend-icon="mdi-account-circle-outline">
               {{ session.username }} · {{ t(roleLabel(session.role)) }}
             </v-chip>
@@ -6286,6 +6287,7 @@ h1 .eyebrow { font-size: 9.5px; letter-spacing: .1em; }
 h2 { margin: 0 0 3px; font-size: clamp(19px, 2vw, 24px); font-weight: 740; letter-spacing: -.02em; }
 h3 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -.015em; }
 .topbar-actions { gap: 10px; }
+.build-chip { font-size: 11px; color: #8a9a94; font-variant-numeric: tabular-nums; }
 .section-tabs { border-bottom: 1px solid #dfe7e1; margin-bottom: 6px; }
 .section-tabs .v-tab.v-btn { height: 44px; min-height: 44px; padding-inline: 10px; font-size: clamp(15px, 1.25vw, 19px); text-transform: none; letter-spacing: 0; }
 .section-tabs .v-tab .v-icon { font-size: 20px; }
