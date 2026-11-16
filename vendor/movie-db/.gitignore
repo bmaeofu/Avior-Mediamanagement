@@ -1,0 +1,21 @@
+node_modules/
+dist/
+data/
+.env
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+test-results/
+playwright-report/
+
+# Agent-Scratch (Ledger, Briefs, Review-Pakete)
+.superpowers/
+
+# Korrektur-Listen (personenbezogene Medienpfade)
+movies_with_corrected_tmdb_id.txt
+unclear_tmdb_cases.txt
+no_land_films.txt
+kodi_orphan_films.txt
+incomplete_films.tsv
+kodi_noposter_app_has_poster.tsv

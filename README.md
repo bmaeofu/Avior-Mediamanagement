@@ -45,8 +45,10 @@ GUI hides the tabs that go with it.
 
 ### The film database tab
 
-**Filmdatenbank** embeds the film database (`vendor/movie-db`, a submodule of
-`bmaeofu/movie-db`) as a second container of this stack: `movie-db` serves
+**Filmdatenbank** embeds the film database (`vendor/movie-db`, the source tree of
+`bmaeofu/movie-db`; vendored because the stack deploy does not fetch submodules -
+changes there are copied back to that repository) as a second container of this
+stack: `movie-db` serves
 `http://movie-db:3000` inside the compose network, this service proxies it under
 `/movie-db/` and forwards the signed-in identity as `x-user-id`, `x-user-name`,
 `x-user-email` and `x-user-groups`. The film database therefore has no login of
