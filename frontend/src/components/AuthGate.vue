@@ -26,7 +26,9 @@ const pending = ref<SessionUser | null>(null);
 const busy = ref(false);
 const error = ref("");
 
-const changing = computed(() => pending.value !== null);
+// Without the password login there is no password to replace: the change form
+// would be a dead end, because the value could never open a session.
+const changing = computed(() => pending.value !== null && config.value.local_login);
 const config = ref<AuthConfig>({
   local_login: true,
   oidc_enabled: false,
