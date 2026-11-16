@@ -172,6 +172,7 @@ from .oidc import (
     OidcError,
     OidcSettings,
     build_oauth,
+    callback_error_text,
     groups_of,
     provider_role,
     session_secret,
@@ -5117,13 +5118,17 @@ def create_app(
         try:
             token = await oauth.oidc.authorize_access_token(request)
         except Exception as exc:  # noqa: BLE001 - authlib raises its own family
-            return RedirectResponse(f"/?oidc_error={quote(str(exc))}", status_code=302)
+            return RedirectResponse(
+                f"/?oidc_error={quote(callback_error_text(exc))}", status_code=302
+            )
         claims = dict(token.get("userinfo") or {})
         if not claims:
             try:
                 claims = dict(await oauth.oidc.userinfo(token=token))
             except Exception as exc:  # noqa: BLE001
-                return RedirectResponse(f"/?oidc_error={quote(str(exc))}", status_code=302)
+                return RedirectResponse(
+                    f"/?oidc_error={quote(callback_error_text(exc))}", status_code=302
+                )
         subject = str(claims.get("sub") or "")
         if not subject:
             return RedirectResponse("/?oidc_error=no_subject", status_code=302)

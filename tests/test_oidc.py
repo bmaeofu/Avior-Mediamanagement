@@ -268,3 +268,14 @@ def test_the_local_login_can_be_switched_off(tmp_path: Path, idp: MockIdp) -> No
     assert refused.status_code == 403
     assert config["oidc_enabled"] is True
     assert config["local_login"] is False
+
+
+def test_an_empty_key_set_is_explained() -> None:
+    """authlib says `'keys'`; the operator needs to know what to change."""
+    from avior_mediamanagement.oidc import callback_error_text
+
+    text = callback_error_text(KeyError("keys"))
+    assert "JWKS" in text
+    assert "Signing Key" in text
+    # Everything else stays as the provider phrased it.
+    assert callback_error_text(ValueError("invalid_scope")) == "invalid_scope"
