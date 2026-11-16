@@ -3535,9 +3535,28 @@ def test_the_proxy_passes_the_signed_in_account_and_drops_cookies(
     assert forwarded.headers["x-user-id"] == "local:admin"
     assert forwarded.headers["x-user-name"] == "admin"
     assert forwarded.headers["x-user-email"] == ""
-    assert forwarded.headers["x-user-groups"] == ""
+    # A local administrator administers the stack here, so the film database
+    # has to see the admin group even though the provider supplied none.
+    assert forwarded.headers["x-user-groups"] == "rc-timercontrol-admins"
     assert "cookie" not in forwarded.headers
     assert forwarded.url.params["sort"] == "titel"
+
+
+def test_a_read_only_account_carries_no_admin_group(tmp_path: Path) -> None:
+    app, seen = _movie_db_app(tmp_path)
+
+    async def scenario(web):
+        app.state.users.create(
+            "leser", "leser-passwort-1", "user_ro", must_change_password=False
+        )
+        await web.post(
+            "/api/auth/login", json={"username": "leser", "password": "leser-passwort-1"}
+        )
+        return await web.get("/movie-db/api/collection")
+
+    asyncio.run(_run(app, scenario))
+
+    assert seen[-1].headers["x-user-groups"] == ""
 
 
 def test_the_proxy_translates_the_watch_status_filter_into_ids(tmp_path: Path) -> None:

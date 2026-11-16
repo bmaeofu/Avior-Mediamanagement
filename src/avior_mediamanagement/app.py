@@ -5300,10 +5300,18 @@ def create_app(
             and not key.lower().startswith("x-user-")
         }
         if user is not None:
+            # This service decides who administers the stack; the provider only
+            # supplies the group when single sign-on runs. A local administrator
+            # therefore gets the configured admin group here.
+            groups = list(user.groups)
+            if user.role == ROLE_ADMIN and oidc_settings.admin_group.casefold() not in {
+                entry.casefold() for entry in groups
+            }:
+                groups.append(oidc_settings.admin_group)
             headers["x-user-id"] = user.identity()
             headers["x-user-name"] = user.username
             headers["x-user-email"] = user.email
-            headers["x-user-groups"] = ",".join(user.groups)
+            headers["x-user-groups"] = ",".join(groups)
         query = request.query_params.multi_items()
         if user is not None and path in {"api/collection", "api/collection/count"}:
             query = movie_db_marks_filter(user, query)
