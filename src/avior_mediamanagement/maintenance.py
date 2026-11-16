@@ -175,7 +175,10 @@ def sidecar_fields(path: Path, *, as_written: bool = False) -> dict[str, str]:
     """
     if not path.is_file():
         return {}
-    text = read_text_as_written(path) if as_written else read_text_file(path)
+    try:
+        text = read_text_as_written(path) if as_written else read_text_file(path)
+    except OSError:
+        return {}
     fields: dict[str, str] = {}
     for line in text.splitlines():
         if "=" not in line:
@@ -720,7 +723,12 @@ def info_log_verdict(info_log: Path) -> str | None:
     """
     if not info_log.is_file():
         return None
-    content = read_text_file(info_log)
+    try:
+        content = read_text_file(info_log)
+    except OSError:
+        # A sidecar we cannot read carries no verdict; it must not take the
+        # whole task down with it.
+        return None
     match = DUPE_VERDICT.search(content)
     if match is None:
         return None

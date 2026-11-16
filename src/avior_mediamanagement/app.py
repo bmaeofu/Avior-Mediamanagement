@@ -2383,9 +2383,9 @@ class TimerApplication:
                 "tolerance_minutes": match.recording.tolerance_minutes,
                 # The recording as it lies in the pool, for the play link.
                 "path": video.as_posix() if video is not None else None,
-                # Only a short pool reads the log's verdict; the duplicate pool
-                # has no such line and leaves the field out.
-                "verdict": getattr(recording, "verdict", None),
+                # The comparison the plan made: only an "equal" copy is a
+                # duplicate, so this is the number behind the row's group.
+                "verdict": match.verdict,
                 "library_path": match.library_path.as_posix(),
                 "library_size": match.library_size,
                 # A name match is only as good as what it points at: the operator
@@ -2448,6 +2448,8 @@ class TimerApplication:
                     if match is not None and match.library_width and match.library_height
                     else None
                 ),
+                # Why the row is not a duplicate: "better" kept it on purpose.
+                "verdict": match.verdict if match is not None else None,
             }
 
         return self.with_play_links(

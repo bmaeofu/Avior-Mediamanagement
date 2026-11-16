@@ -1126,5 +1126,24 @@ timer:
     )
     assert rows[recording.stem]["library_duration_minutes"] == 90
     assert rows[recording.stem]["library_resolution"] == "1920x1080"
+    # The verdict is why the row is not in the duplicates group.
+    assert rows[recording.stem]["verdict"] == "better"
     # A recording nothing matched keeps the empty library fields.
     assert rows[elsewhere.stem]["library_path"] is None
+    assert rows[elsewhere.stem]["verdict"] is None
+
+
+def test_an_unreadable_sidecar_is_not_a_reason_to_fail(tmp_path: Path, monkeypatch) -> None:
+    """A log the process cannot read carries no verdict - the task still answers."""
+    from avior_mediamanagement import maintenance
+
+    info_log = tmp_path / "recording.ts.INFO.log"
+    info_log.write_text("Dupe Module Results:\nDuplicateLengthCheckModule: x\n", encoding="utf-8")
+
+    def unreadable(_path):
+        raise PermissionError(13, "Permission denied")
+
+    monkeypatch.setattr(maintenance, "read_text_file", unreadable)
+
+    assert maintenance.info_log_verdict(info_log) is None
+    assert maintenance.sidecar_fields(info_log) == {}

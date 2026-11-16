@@ -371,6 +371,11 @@ export interface PoolEntry {
   planned_seconds?: number | null;
   recorded_seconds?: number | null;
   shortfall_seconds?: number | null;
+  /**
+   * The plan's comparison with the library copy: "equal", "better" or "worse".
+   * A short pool puts the duplicate-length line from the .INFO.log here instead.
+   */
+  verdict?: string | null;
   /** Accepted shortfall for that slot length, in minutes. */
   tolerance_minutes?: number | null;
   library_path?: string;
@@ -391,8 +396,6 @@ export interface ShortEntry extends PoolEntry {
   recorded_seconds: number;
   shortfall_seconds: number;
   tolerance_minutes: number;
-  /** The duplicate-length line from the .INFO.log, verbatim. */
-  verdict?: string | null;
 }
 
 export interface PoolTask {

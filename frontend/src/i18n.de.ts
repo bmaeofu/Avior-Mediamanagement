@@ -677,6 +677,7 @@ export const de: Record<string, string> = {
   "Planned": "Geplant",
   "Missing": "Fehlt",
   "Tolerance": "Toleranz",
+  "Verdict": "Urteil",
   "{count} recording(s) could not be measured and stay.": "{count} Aufnahme(n) ließen sich nicht messen und bleiben.",
   "Rescan library": "Bibliothek neu scannen",
   "Rescanned {count} roots: {movies} recordings in {seconds} s.": "{count} Wurzeln neu gescannt: {movies} Aufnahmen in {seconds} s.",

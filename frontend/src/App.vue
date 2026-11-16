@@ -2831,7 +2831,7 @@ function poolRows(task: PoolTask): string[] {
 
 /// Housekeeping tables sort like every other table: a column head toggles the
 /// order, and each task keeps its own so one card does not move another.
-type PoolSortField = "name" | "year" | "planned" | "recorded" | "missing" | "tolerance" | "audio" | "errors" | "size";
+type PoolSortField = "name" | "year" | "planned" | "recorded" | "missing" | "tolerance" | "audio" | "errors" | "size" | "verdict";
 const poolSort = ref<Record<string, { field: PoolSortField; descending: boolean }>>({});
 
 function togglePoolSort(key: string, field: PoolSortField): void {
@@ -2862,6 +2862,9 @@ function poolSortValue(entry: PoolEntry | ShortEntry, field: PoolSortField): str
       return entry.errors ?? -1;
     case "size":
       return entry.size ?? -1;
+    case "verdict":
+      // A row without a comparison sorts last, not first.
+      return (entry.verdict ?? "\uffff").toLowerCase();
     default:
       return (entry.name || entry.title || "").toLowerCase();
   }
@@ -2893,10 +2896,15 @@ function taskRows(task: PoolTask): ShortRow[] {
     if (!merged.has(entry.stem)) merged.set(entry.stem, { ...entry } as ShortRow);
   }
   const view = poolViewFor(task);
+  // The groups come from the server lists, not from a field: a row listed as
+  // unique still names the library copy it matched, and keying on that would
+  // put it into the duplicates view.
+  const duplicates = new Set((task.duplicates ?? []).map((entry) => entry.stem));
+  const unique = new Set((task.unique ?? []).map((entry) => entry.stem));
   const rows = [...merged.values()].filter((entry) => {
     if (view === "short") return (entry.shortfall_seconds ?? 0) > 0;
-    if (view === "duplicates") return !!entry.library_path;
-    if (view === "unique") return !entry.library_path;
+    if (view === "duplicates") return duplicates.has(entry.stem);
+    if (view === "unique") return unique.has(entry.stem);
     return true;
   });
   const order = poolSort.value[`${poolKey(task)}:${task.kind === "short" ? "short" : "duplicates"}`];
@@ -4982,6 +4990,7 @@ onBeforeUnmount(() => {
                           <th class="sortable" @click="togglePoolSort(`${poolKey(task)}:duplicates`, 'year')">{{ t("Year") }}<v-icon v-if="poolSort[`${poolKey(task)}:duplicates`]?.field === 'year'" :icon="poolSort[`${poolKey(task)}:duplicates`].descending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th>
                           <th class="sortable" @click="togglePoolSort(`${poolKey(task)}:duplicates`, 'audio')">{{ t("Audio") }}<v-icon v-if="poolSort[`${poolKey(task)}:duplicates`]?.field === 'audio'" :icon="poolSort[`${poolKey(task)}:duplicates`].descending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th>
                           <th class="sortable" @click="togglePoolSort(`${poolKey(task)}:duplicates`, 'errors')">{{ t("Errors") }}<v-icon v-if="poolSort[`${poolKey(task)}:duplicates`]?.field === 'errors'" :icon="poolSort[`${poolKey(task)}:duplicates`].descending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th>
+                          <th class="sortable" @click="togglePoolSort(`${poolKey(task)}:duplicates`, 'verdict')">{{ t("Verdict") }}<v-icon v-if="poolSort[`${poolKey(task)}:duplicates`]?.field === 'verdict'" :icon="poolSort[`${poolKey(task)}:duplicates`].descending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th>
                           <th class="sortable" @click="togglePoolSort(`${poolKey(task)}:duplicates`, 'planned')">{{ t("Planned") }}<v-icon v-if="poolSort[`${poolKey(task)}:duplicates`]?.field === 'planned'" :icon="poolSort[`${poolKey(task)}:duplicates`].descending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th>
                           <th class="sortable" @click="togglePoolSort(`${poolKey(task)}:duplicates`, 'missing')">{{ t("Missing") }}<v-icon v-if="poolSort[`${poolKey(task)}:duplicates`]?.field === 'missing'" :icon="poolSort[`${poolKey(task)}:duplicates`].descending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th>
                           <th class="sortable" @click="togglePoolSort(`${poolKey(task)}:duplicates`, 'tolerance')">{{ t("Tolerance") }}<v-icon v-if="poolSort[`${poolKey(task)}:duplicates`]?.field === 'tolerance'" :icon="poolSort[`${poolKey(task)}:duplicates`].descending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th>
@@ -4998,11 +5007,14 @@ onBeforeUnmount(() => {
                           </td>
                           <td>
                             <strong>{{ entry.name || entry.title }}</strong>
-                            <span class="table-subtitle">{{ entry.channel }} · {{ formatDate(entry.recorded_at) }}</span>
+                            <!-- The file itself: two recordings of the same title
+                                 are only distinguishable by their name. -->
+                            <span class="table-subtitle pool-file">{{ entry.stem }}</span>
                           </td>
                           <td>{{ entry.year ?? "—" }}</td>
                           <td>{{ entry.audio ?? "—" }}</td>
                           <td>{{ entry.errors ?? "—" }}</td>
+                          <td>{{ entry.verdict ?? "—" }}</td>
                           <td>{{ formatDuration(entry.planned_seconds) }}</td>
                           <td>
                             <strong v-if="(entry.shortfall_seconds ?? 0) > 0" class="text-error">{{ formatDuration(entry.shortfall_seconds) }}</strong>
@@ -6288,6 +6300,8 @@ h2 { margin: 0 0 3px; font-size: clamp(19px, 2vw, 24px); font-weight: 740; lette
 h3 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -.015em; }
 .topbar-actions { gap: 10px; }
 .build-chip { font-size: 11px; color: #8a9a94; font-variant-numeric: tabular-nums; }
+/* The pool file name: long, but the only unique part of a row. */
+.pool-file { display: block; max-width: 46ch; overflow-wrap: anywhere; }
 .section-tabs { border-bottom: 1px solid #dfe7e1; margin-bottom: 6px; }
 .section-tabs .v-tab.v-btn { height: 44px; min-height: 44px; padding-inline: 10px; font-size: clamp(15px, 1.25vw, 19px); text-transform: none; letter-spacing: 0; }
 .section-tabs .v-tab .v-icon { font-size: 20px; }
