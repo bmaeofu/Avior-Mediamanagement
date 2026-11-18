@@ -1144,6 +1144,10 @@ def test_an_unreadable_sidecar_is_not_a_reason_to_fail(tmp_path: Path, monkeypat
         raise PermissionError(13, "Permission denied")
 
     monkeypatch.setattr(maintenance, "read_text_file", unreadable)
+    assert maintenance.info_log_verdict(info_log) is None
+    assert maintenance.sidecar_fields(info_log) == {}
 
+    # The share can refuse even the stat; that is no reason either.
+    monkeypatch.setattr(Path, "is_file", unreadable, raising=False)
     assert maintenance.info_log_verdict(info_log) is None
     assert maintenance.sidecar_fields(info_log) == {}

@@ -173,9 +173,9 @@ def sidecar_fields(path: Path, *, as_written: bool = False) -> dict[str, str]:
     `as_written` keeps the bytes Avior-Go reads instead of the decoded text; the
     name built from those bytes is the one its file names answer to.
     """
-    if not path.is_file():
-        return {}
     try:
+        if not path.is_file():
+            return {}
         text = read_text_as_written(path) if as_written else read_text_file(path)
     except OSError:
         return {}
@@ -721,13 +721,13 @@ def info_log_verdict(info_log: Path) -> str | None:
     library file is renamed or moved. Which copy exists now is answered by the
     name search, which asks the current index.
     """
-    if not info_log.is_file():
-        return None
     try:
+        if not info_log.is_file():
+            return None
         content = read_text_file(info_log)
     except OSError:
-        # A sidecar we cannot read carries no verdict; it must not take the
-        # whole task down with it.
+        # A sidecar we cannot stat or read carries no verdict; it must not take
+        # the whole task down with it.
         return None
     match = DUPE_VERDICT.search(content)
     if match is None:
@@ -998,7 +998,9 @@ def scan_short(
                 channel=channel,
                 recorded_at=recorded_at,
                 files=files,
-                size=sum(item.stat().st_size for item in files),
+                # The share can refuse a stat; a size of zero is no reason to
+                # lose the whole task.
+                size=sum(_safe_size(item) for item in files),
                 planned_seconds=planned,
                 recorded_seconds=actual,
                 tolerance_minutes=tolerance_for(planned, rules).minutes,

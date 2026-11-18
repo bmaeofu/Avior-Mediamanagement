@@ -5074,7 +5074,7 @@ onBeforeUnmount(() => {
                           <th class="sortable" @click="togglePoolSort(`${poolKey(task)}:short`, 'planned')">{{ t("Planned") }}<v-icon v-if="poolSort[`${poolKey(task)}:short`]?.field === 'planned'" :icon="poolSort[`${poolKey(task)}:short`].descending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th>
                           <th class="sortable" @click="togglePoolSort(`${poolKey(task)}:short`, 'recorded')">{{ t("Recorded") }}<v-icon v-if="poolSort[`${poolKey(task)}:short`]?.field === 'recorded'" :icon="poolSort[`${poolKey(task)}:short`].descending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th>
                           <th class="sortable" @click="togglePoolSort(`${poolKey(task)}:short`, 'missing')">{{ t("Missing") }}<v-icon v-if="poolSort[`${poolKey(task)}:short`]?.field === 'missing'" :icon="poolSort[`${poolKey(task)}:short`].descending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th>
-                          <th class="sortable" @click="togglePoolSort(`${poolKey(task)}:short`, 'tolerance')">{{ t("Tolerance") }}<v-icon v-if="poolSort[`${poolKey(task)}:short`]?.field === 'tolerance'" :icon="poolSort[`${poolKey(task)}:short`].descending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th>
+                          <th class="sortable" @click="togglePoolSort(`${poolKey(task)}:short`, 'tolerance')">{{ t("Tolerance") }}<v-icon v-if="poolSort[`${poolKey(task)}:short`]?.field === 'tolerance'" :icon="poolSort[`${poolKey(task)}:short`].descending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th><th class="sortable verdict-cell" @click="togglePoolSort(`${poolKey(task)}:short`, 'verdict')">{{ t("Verdict") }}<v-icon v-if="poolSort[`${poolKey(task)}:short`]?.field === 'verdict'" :icon="poolSort[`${poolKey(task)}:short`].descending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th>
                           <th></th>
                         </tr>
                       </thead>
@@ -5089,7 +5089,6 @@ onBeforeUnmount(() => {
                           <td>
                             <strong>{{ entry.name || entry.title }}</strong>
                             <span class="table-subtitle">{{ entry.channel }} · {{ formatDate(entry.recorded_at) }}</span>
-                            <span v-if="entry.verdict" class="table-subtitle">{{ entry.verdict }}</span>
                           </td>
                           <td>{{ entry.year ?? "—" }}</td>
                           <td>{{ entry.audio ?? "—" }}</td>
@@ -5100,6 +5099,7 @@ onBeforeUnmount(() => {
                             <template v-else>—</template>
                           </td>
                           <td>{{ entry.tolerance_minutes ? formatDuration(entry.tolerance_minutes * 60) : "—" }}</td>
+                          <td class="verdict-cell" :title="entry.verdict ?? ''">{{ entry.verdict || "—" }}</td>
                           <td>
                             <v-btn
                               v-if="playUrl(entry)"
@@ -6546,6 +6546,8 @@ h3 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -.015em; }
 .mark-editor { display: grid; gap: 14px; }
 .mark-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .mark-label { min-width: 92px; color: #5b6b65; font-size: 13px; }
+/* The module's sentence is long: one line, the rest in the tooltip. */
+.verdict-cell { max-width: 34ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* The pool file name: long, but the only unique part of a row. */
 .pool-file { display: block; max-width: 46ch; overflow-wrap: anywhere; }
 .section-tabs { border-bottom: 1px solid #dfe7e1; margin-bottom: 6px; }
