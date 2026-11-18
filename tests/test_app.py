@@ -3567,8 +3567,8 @@ def test_the_proxy_translates_the_watch_status_filter_into_ids(tmp_path: Path) -
             "/api/auth/login", json={"username": "admin", "password": "startpasswort-1"}
         )
         service = app.state.timer_service
-        service.movie_user_data.set_status("admin", 11, "gesehen")
-        service.movie_user_data.set_status("admin", 12, "schauen")
+        service.media_marks.set_status("admin", 11, "gesehen")
+        service.media_marks.set_status("admin", 12, "schauen")
         seen_filtered = await web.get("/movie-db/api/collection?status=gesehen")
         seen_new = await web.get("/movie-db/api/collection?status=neu")
         seen_rating = await web.get("/movie-db/api/collection?rating_min=4")

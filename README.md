@@ -63,14 +63,21 @@ cp -a /mnt/user/appdata/movie-db/filmdatenbank.db* /mnt/user/appdata/avior_media
 chown -R 99:100 /mnt/user/appdata/avior_mediamanagement/movie-db
 ```
 
-Watch status, own ratings and notes belong to the account, not to the film, so
-they live in `state/movie-user-data.sqlite` here. `tools/import_movie_db_userdata.py`
-moves the old rows over: it maps each old user name to an account by name or by
-the local part of the provider address, prints `NICHT ZUGEORDNET` for names it
-cannot place, and only drops the old tables when every name was placed:
+Everything a person says about a work - seen, wanted, own rating, watch status
+and note - lives in **one** store, `state/media-marks.sqlite`: one row per account
+and work, keyed by `tmdb:<id>` when the metadata names it and by the Avior name
+key otherwise, with an alias table joining the two spellings. The media library
+and the film database therefore read and write the same row. The two files that
+held this separately (`library-marks.sqlite` and `movie-user-data.sqlite`) are
+read into that table once at the first start and can stay as backups.
+
+`tools/import_movie_db_userdata.py` moves the old rows over: it maps each old user
+name to an account by name or by the local part of the provider address, prints
+`NICHT ZUGEORDNET` for names it cannot place, and only drops the old tables when
+every name was placed:
 
 ```sh
-python tools/import_movie_db_userdata.py   --films /mnt/user/appdata/avior_mediamanagement/movie-db/filmdatenbank.db   --users /mnt/user/appdata/avior_mediamanagement/state/users.sqlite   --target /mnt/user/appdata/avior_mediamanagement/state/movie-user-data.sqlite   --apply
+python tools/import_movie_db_userdata.py   --films /mnt/user/appdata/avior_mediamanagement/movie-db/filmdatenbank.db   --users /mnt/user/appdata/avior_mediamanagement/state/users.sqlite   --target /mnt/user/appdata/avior_mediamanagement/state/media-marks.sqlite   --apply
 ```
 
 `--map ALT=KONTO` assigns a name by hand; `--drop` removes the old tables once

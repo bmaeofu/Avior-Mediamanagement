@@ -5,7 +5,8 @@ watch status, the ratings and the notes belong to a person and are now kept by
 this service, one row per account and TMDB id. This script reads the three old
 tables, maps each old user name to an account of this service (by account name or
 by the local part of the provider's e-mail address) and writes the result into
-`movie-user-data.sqlite`.
+`media-marks.sqlite` - the one store the service keeps for everything an
+account marked.
 
 The old tables are only dropped after the import succeeded, and only when a
 `.pre-import` copy of the film database sits next to it - the copy is the way
@@ -22,7 +23,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from avior_mediamanagement.movie_user_data import MovieUserData  # noqa: E402
+from avior_mediamanagement.media_marks import MediaMarks, work_key_for_tmdb  # noqa: E402
 
 COLUMN_KEYS = {"rating": "ratings", "status": "status", "note": "notes"}
 
@@ -31,7 +32,7 @@ def _args(argv: list[str] | None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--films", required=True, help="path to filmdatenbank.db")
     parser.add_argument("--users", required=True, help="path to this service's users.sqlite")
-    parser.add_argument("--target", required=True, help="path to movie-user-data.sqlite")
+    parser.add_argument("--target", required=True, help="path to media-marks.sqlite")
     parser.add_argument(
         "--map",
         action="append",
@@ -187,21 +188,30 @@ def main(argv: list[str] | None = None) -> int:
 
     if merged:
         target.parent.mkdir(parents=True, exist_ok=True)
-        # The store owns the schema; this script only fills it.
-        store = MovieUserData(target)
+        # The store owns the schema; this script only fills it. The work key is
+        # the same one the film database writes, so both halves meet on it.
+        store = MediaMarks(target)
         store.close()
         writer = sqlite3.connect(target)
         try:
             writer.executemany(
-                "INSERT INTO movie_user_data (username, tmdb_id, rating, status, note, updated_at)"
-                " VALUES (?, ?, ?, ?, ?, datetime('now'))"
-                " ON CONFLICT(username, tmdb_id) DO UPDATE SET"
-                " rating = coalesce(excluded.rating, rating),"
-                " status = coalesce(excluded.status, status),"
-                " note = coalesce(excluded.note, note),"
+                "INSERT INTO media_marks"
+                " (username, work_key, tmdb_id, rating, status, note, updated_at)"
+                " VALUES (?, ?, ?, ?, ?, ?, datetime('now'))"
+                " ON CONFLICT(username, work_key) DO UPDATE SET"
+                " rating = coalesce(excluded.rating, media_marks.rating),"
+                " status = coalesce(excluded.status, media_marks.status),"
+                " note = coalesce(excluded.note, media_marks.note),"
                 " updated_at = excluded.updated_at",
                 [
-                    (account, tmdb_id, values["rating"], values["status"], values["note"])
+                    (
+                        account,
+                        work_key_for_tmdb(tmdb_id),
+                        tmdb_id,
+                        values["rating"],
+                        values["status"],
+                        values["note"],
+                    )
                     for (account, tmdb_id), values in merged.items()
                 ],
             )

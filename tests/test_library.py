@@ -635,9 +635,9 @@ def test_a_scraped_nfo_identifies_the_work_and_joins_the_name(tmp_path: Path) ->
 
 
 def test_marks_belong_to_the_account_that_set_them(tmp_path: Path) -> None:
-    from avior_mediamanagement.marks import LibraryMarks
+    from avior_mediamanagement.media_marks import MediaMarks
 
-    store = LibraryMarks(tmp_path / "marks.sqlite")
+    store = MediaMarks(tmp_path / "marks.sqlite")
     store.set("alice", "filmx", watched=True)
     store.set("bob", "filmx", wanted=True)
 

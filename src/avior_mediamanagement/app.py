@@ -189,8 +189,8 @@ from .auth import (
     User,
     UserStore,
 )
-from .marks import LibraryMarks, mark_candidates
-from .movie_user_data import STATUSES as MOVIE_STATUSES, MovieUserData
+from .marks import mark_candidates
+from .media_marks import STATUSES as MOVIE_STATUSES, MediaMarks
 from .registry import ManagedTimer, TimerRegistry, timer_signature
 from .runs import RunHistory
 from .rules import (
@@ -725,8 +725,14 @@ class TimerApplication:
         self.library_scanner = library_scanner
         self.log_reader = log_reader
         self.registry = TimerRegistry(self.state_dir / "timer-registry.sqlite")
-        self.library_marks = LibraryMarks(self.state_dir / "library-marks.sqlite")
-        self.movie_user_data = MovieUserData(self.state_dir / "movie-user-data.sqlite")
+        # One row per account and work carries every field a person can set:
+        # seen, wanted, own rating, watch status and note. The two stores that
+        # held them separately are read into this table once.
+        self.media_marks = MediaMarks(self.state_dir / "media-marks.sqlite")
+        self.media_marks.import_legacy(
+            self.state_dir / "library-marks.sqlite",
+            self.state_dir / "movie-user-data.sqlite",
+        )
         self._mark_keys: dict[str, list[str]] = {}
         self.run_history = RunHistory(self.state_dir / "runs.sqlite")
         self.log = ApplicationLog(self.state_dir)
@@ -864,7 +870,7 @@ class TimerApplication:
             await self.client.close()
         if self.avior_db is not None:
             self.avior_db.close()
-        self.movie_user_data.close()
+        self.media_marks.close()
 
     async def update_config(self, content: str) -> AppConfig:
         self.config_path.parent.mkdir(parents=True, exist_ok=True)
@@ -2241,7 +2247,7 @@ class TimerApplication:
                 # same film or episode answers to the same key.
                 candidates = self.mark_keys(path_value)
                 row["mark_key"] = (
-                    self.library_marks.resolve(marks_user, candidates) if marks_user else candidates[0] if candidates else ""
+                    self.media_marks.resolve(marks_user, candidates) if marks_user else candidates[0] if candidates else ""
                 )
                 # Upgrade old indexed date-only values when the .txt now supplies a clock time.
                 indexed_recorded_at = row.get("recorded_at")
@@ -3704,7 +3710,7 @@ def create_app(
         user = current_user(request)
         if user is None:
             raise HTTPException(status_code=401, detail="Anmeldung erforderlich")
-        return {"marks": service.library_marks.all(user.username)}
+        return {"marks": service.media_marks.all(user.username)}
 
     @app.post("/api/library/marks")
     async def post_library_mark(payload: MarkRequest, request: Request):
@@ -3716,8 +3722,8 @@ def create_app(
         candidates = service.mark_keys(payload.path)
         if not candidates:
             raise HTTPException(status_code=422, detail="path has no usable identity")
-        work_key = service.library_marks.resolve(user.username, candidates)
-        marks = service.library_marks.set(
+        work_key = service.media_marks.resolve(user.username, candidates)
+        marks = service.media_marks.set(
             user.username,
             work_key,
             candidates,
@@ -5302,10 +5308,10 @@ def create_app(
         return {
             "mine": {
                 str(key): value
-                for key, value in service.movie_user_data.mine(user.username).items()
+                for key, value in service.media_marks.mine(user.username).items()
             },
             "ratings": {
-                str(key): value for key, value in service.movie_user_data.ratings().items()
+                str(key): value for key, value in service.media_marks.ratings().items()
             },
         }
 
@@ -5318,7 +5324,7 @@ def create_app(
             raise HTTPException(
                 status_code=400, detail="Die Bewertung liegt zwischen 1 und 5 Sternen"
             )
-        service.movie_user_data.set_rating(
+        service.media_marks.set_rating(
             user.username, movie_tmdb_id(tmdb_id), payload.sterne
         )
 
@@ -5329,7 +5335,7 @@ def create_app(
         user = movie_mark_user(request)
         if payload.status not in MOVIE_STATUSES:
             raise HTTPException(status_code=400, detail="Unbekannter Status")
-        service.movie_user_data.set_status(
+        service.media_marks.set_status(
             user.username, movie_tmdb_id(tmdb_id), payload.status
         )
 
@@ -5341,12 +5347,12 @@ def create_app(
         text = payload.text.strip()
         if not text:
             raise HTTPException(status_code=400, detail="Die Notiz ist leer")
-        service.movie_user_data.set_note(user.username, movie_tmdb_id(tmdb_id), text)
+        service.media_marks.set_note(user.username, movie_tmdb_id(tmdb_id), text)
 
     @app.delete("/movie-db/api/me/movies/{tmdb_id}/note", status_code=204)
     async def delete_movie_note(tmdb_id: int, request: Request) -> None:
         user = movie_mark_user(request)
-        service.movie_user_data.delete_note(user.username, movie_tmdb_id(tmdb_id))
+        service.media_marks.delete_note(user.username, movie_tmdb_id(tmdb_id))
 
     def movie_db_marks_filter(user: User, query: list[tuple[str, str]]) -> list[tuple[str, str]]:
         """Übersetzt die Marken-Filter in ID-Listen, die die Filmdatenbank versteht.
@@ -5368,17 +5374,17 @@ def create_app(
         ]
         include: list[int] | None = None
         if status in MOVIE_STATUSES and status == "neu":
-            others = service.movie_user_data.ids_with_other_status(user.username, status)
+            others = service.media_marks.ids_with_other_status(user.username, status)
             if others:
                 rest.append(("exclude_ids", ",".join(str(entry) for entry in others)))
         elif status in MOVIE_STATUSES:
-            include = service.movie_user_data.status_ids(user.username, status)
+            include = service.media_marks.status_ids(user.username, status)
         try:
             minimum = int(rating_min)
         except ValueError:
             minimum = 0
         if 1 <= minimum <= 5:
-            rated = set(service.movie_user_data.rated_ids(user.username, minimum))
+            rated = set(service.media_marks.rated_ids(user.username, minimum))
             # Zwei Filter zugleich schneiden sich; die Filmdatenbank bekommt das
             # Ergebnis als eine Liste.
             include = sorted(rated if include is None else rated.intersection(include))
@@ -5388,7 +5394,7 @@ def create_app(
                 ("ids", ",".join(str(entry) for entry in include) or sentinel)
             )
         if sort == "bewertung":
-            ranked = service.movie_user_data.ids_by_average()
+            ranked = service.media_marks.ids_by_average()
             rest.append(("order_ids", ",".join(str(entry) for entry in ranked) or sentinel))
         return rest
 
