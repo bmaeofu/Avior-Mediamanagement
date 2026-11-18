@@ -15,6 +15,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import os
 import secrets
 import sqlite3
 from dataclasses import dataclass
@@ -30,6 +31,9 @@ ROLES = (ROLE_ADMIN, ROLE_TI, ROLE_RO)
 SESSION_COOKIE = "dvb_session"
 SESSION_DAYS = 7
 PASSWORD_ITERATIONS = 200_000
+# The iteration count is a cost per hash, so a test run pays it for every account
+# it creates. A deployment never sets this; the default is the production value.
+PASSWORD_ITERATIONS_ENV = "AVIOR_PASSWORD_ITERATIONS"
 MINIMUM_PASSWORD_LENGTH = 8
 
 # The account a fresh state directory starts with. The password is the well-known
@@ -62,9 +66,21 @@ class User:
         return self.subject or f"local:{self.username}"
 
 
+def _iterations() -> int:
+    """Rounds for one hash: the constant, or the test hook when that is set."""
+    override = os.environ.get(PASSWORD_ITERATIONS_ENV)
+    if not override:
+        return PASSWORD_ITERATIONS
+    try:
+        value = int(override)
+    except ValueError:
+        return PASSWORD_ITERATIONS
+    return value if value > 0 else PASSWORD_ITERATIONS
+
+
 def _hash_password(password: str, salt: bytes | None = None) -> str:
     salt = salt or secrets.token_bytes(16)
-    digest = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, PASSWORD_ITERATIONS)
+    digest = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, _iterations())
     return f"{salt.hex()}${digest.hex()}"
 
 
@@ -74,7 +90,7 @@ def _verify_password(password: str, stored: str) -> bool:
         salt = bytes.fromhex(salt_hex)
     except ValueError:
         return False
-    candidate = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, PASSWORD_ITERATIONS)
+    candidate = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, _iterations())
     return hmac.compare_digest(candidate.hex(), digest_hex)
 
 

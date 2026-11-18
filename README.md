@@ -54,6 +54,9 @@ stack: `movie-db` serves
 `x-user-email` and `x-user-groups`. The film database therefore has no login of
 its own and needs no session; a request without those headers is refused.
 
+The proxied client is built on the first `/movie-db` request, not at start: it
+loads the TLS certificate store, which costs a quarter of a second on Windows.
+
 The film database's own data names files as Kodi sees them (`/media/FilmeHD/…`),
 while the share is mounted here one level deeper (`/media/tv/FilmeHD/…`); the
 container resolves a stored path at the direct place first and then under
@@ -1026,6 +1029,10 @@ npm ci
 npm test
 npm run build
 ```
+
+The suite sets `AVIOR_PASSWORD_ITERATIONS=1000` in `tests/conftest.py`: a
+password hash costs its iteration count, and the tests create an account in most
+of them. A deployment leaves the variable unset and keeps the 200 000 rounds.
 
 `npm run build` writes the production UI into `src/avior_mediamanagement/static/`; that generated directory is ignored by Git. The Docker build compiles the UI and installs it in the Python package automatically.
 

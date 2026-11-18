@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import socket
+import ssl
 import threading
 import time
 from pathlib import Path
@@ -21,6 +22,10 @@ from avior_mediamanagement.app import create_app
 from avior_mediamanagement.auth import ROLE_ADMIN, ROLE_RO, ROLE_TI
 
 from tests.test_app import FakeAviorDb, FakeDvbms, empty_library, write_config
+
+# One certificate store for every client in this module: httpx builds
+# its own per client, which costs ~260 ms each on Windows.
+VERIFY = ssl.create_default_context()
 
 CLIENT_ID = "timercontrol"
 CLIENT_SECRET = "geheim"
@@ -127,8 +132,9 @@ class MockIdp:
             self._server.should_exit = True
 
 
-@pytest.fixture()
+@pytest.fixture(scope="module")
 def idp() -> Iterator[MockIdp]:
+    """One provider for the whole module: starting uvicorn costs half a second."""
     provider = MockIdp()
     provider.start()
     try:
@@ -195,7 +201,7 @@ def build_running(tmp_path: Path, idp: MockIdp, **extra_env: str) -> RunningApp:
 
 def sign_in(runner: RunningApp) -> str | None:
     """Walk the whole flow and hand back the session cookie it produced."""
-    with httpx.Client(base_url=runner.base, follow_redirects=True, timeout=20) as client:
+    with httpx.Client(base_url=runner.base, follow_redirects=True, timeout=20, verify=VERIFY) as client:
         client.get("/api/auth/oidc/start")
         return client.cookies.get("dvb_session")
 
@@ -206,7 +212,7 @@ def test_the_admin_group_gets_the_admin_role(tmp_path: Path, idp: MockIdp) -> No
 
     with runner as server:
         cookie = sign_in(server)
-        with httpx.Client(base_url=server.base, timeout=20) as client:
+        with httpx.Client(base_url=server.base, timeout=20, verify=VERIFY) as client:
             client.cookies.set("dvb_session", cookie)
             me = client.get("/api/auth/me").json()
             users = client.get("/api/users")
@@ -224,7 +230,7 @@ def test_the_user_group_keeps_the_fine_grained_role(tmp_path: Path, idp: MockIdp
 
     with runner as server:
         cookie = sign_in(server)
-        with httpx.Client(base_url=server.base, timeout=20) as client:
+        with httpx.Client(base_url=server.base, timeout=20, verify=VERIFY) as client:
             client.cookies.set("dvb_session", cookie)
             first = client.get("/api/auth/me").json()
 
@@ -234,7 +240,7 @@ def test_the_user_group_keeps_the_fine_grained_role(tmp_path: Path, idp: MockIdp
         store.set_role("anna", ROLE_TI)
 
         cookie = sign_in(server)
-        with httpx.Client(base_url=server.base, timeout=20) as client:
+        with httpx.Client(base_url=server.base, timeout=20, verify=VERIFY) as client:
             client.cookies.set("dvb_session", cookie)
             second = client.get("/api/auth/me").json()
 
@@ -249,7 +255,7 @@ def test_an_account_without_a_group_is_refused(tmp_path: Path, idp: MockIdp) -> 
     with runner as server:
         with httpx.Client(base_url=server.base, follow_redirects=False, timeout=20) as client:
             start = client.get("/api/auth/oidc/start")
-            hop = httpx.get(start.headers["location"], follow_redirects=False, timeout=20)
+            hop = httpx.get(start.headers["location"], follow_redirects=False, timeout=20, verify=VERIFY)
             callback = client.get(hop.headers["location"])
 
     assert callback.status_code == 302
@@ -261,7 +267,7 @@ def test_the_local_login_can_be_switched_off(tmp_path: Path, idp: MockIdp) -> No
     runner = build_running(tmp_path, idp, OIDC_LOCAL_LOGIN="false")
 
     with runner as server:
-        with httpx.Client(base_url=server.base, timeout=20) as client:
+        with httpx.Client(base_url=server.base, timeout=20, verify=VERIFY) as client:
             refused = client.post("/api/auth/login", json={"username": "admin", "password": "admin"})
             config = client.get("/api/auth/config").json()
 

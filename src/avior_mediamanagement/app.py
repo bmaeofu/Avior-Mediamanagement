@@ -3222,10 +3222,16 @@ def create_app(
     app.state.users = users
     # The film database runs as its own container behind this one. No proxy
     # negotiation: inside the compose network there is no environment to trust.
+    # The client is built on the first proxied request: building it loads the
+    # certificate store (263 ms on Windows), and most starts never proxy.
     movie_db_url = environment_values.get("MOVIE_DB_URL", "http://movie-db:3000")
-    app.state.movie_db = httpx.AsyncClient(
-        base_url=movie_db_url, timeout=30.0, trust_env=False
-    )
+
+    def movie_db_client() -> httpx.AsyncClient:
+        client = getattr(app.state, "movie_db", None)
+        if client is None:
+            client = httpx.AsyncClient(base_url=movie_db_url, timeout=30.0, trust_env=False)
+            app.state.movie_db = client
+        return client
 
     def allowed(role: str, method: str, path: str) -> bool:
         """Which endpoint a role may reach. Admin is not listed: it may all."""
@@ -5591,7 +5597,7 @@ def create_app(
         if user is not None and path in {"api/collection", "api/collection/count"}:
             query = movie_db_marks_filter(user, query)
         try:
-            answer = await request.app.state.movie_db.request(
+            answer = await movie_db_client().request(
                 request.method,
                 "/" + path,
                 params=query,

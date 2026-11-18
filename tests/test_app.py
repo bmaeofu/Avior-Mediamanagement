@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import threading
 from dataclasses import replace
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -1859,7 +1860,7 @@ def test_the_scheduler_does_not_reconcile_on_startup() -> None:
     calls: list[str] = []
 
     class Fake:
-        config = SimpleNamespace(timer=SimpleNamespace(reconciliation_interval_seconds=0.4))
+        config = SimpleNamespace(timer=SimpleNamespace(reconciliation_interval_seconds=0.05))
         last_run_at = datetime.now(ZoneInfo("Europe/Berlin"))
 
         async def reconcile_once(self):
@@ -1867,13 +1868,17 @@ def test_the_scheduler_does_not_reconcile_on_startup() -> None:
             return {}
 
         def next_run_delay(self) -> float:
-            return 0.4
+            return 0.05
 
     async def run():
         task = asyncio.create_task(TimerApplication.run_scheduler(Fake()))
-        await asyncio.sleep(0.15)
+        # Nothing may run before the first interval has passed.
+        await asyncio.sleep(0)
         before = list(calls)
-        await asyncio.sleep(0.35)
+        for _ in range(200):
+            if calls:
+                break
+            await asyncio.sleep(0.005)
         after = list(calls)
         task.cancel()
         try:
@@ -3240,10 +3245,15 @@ def test_status_answers_while_a_slow_cycle_runs(tmp_path) -> None:
     config_path = tmp_path / "config.yaml"
     write_config(config_path)
     slow_started = {"at": None}
+    # The scan runs in a worker thread; it holds until the test has made its
+    # status call, so the test proves the same thing without waiting 1.2 s.
+    scanning = threading.Event()
+    release = threading.Event()
 
     def slow_scanner(roots, **kwargs):
         slow_started["at"] = time.perf_counter()
-        time.sleep(1.2)
+        scanning.set()
+        release.wait(timeout=10)
         return LibraryIndex(movies=(), by_canonical_key={}, scan_errors=(), scanned_roots=())
 
     async def run():
@@ -3259,27 +3269,23 @@ def test_status_answers_while_a_slow_cycle_runs(tmp_path) -> None:
         async with app.router.lifespan_context(app):
             transport = httpx.ASGITransport(app=app)
             async with httpx.AsyncClient(transport=transport, base_url="http://test") as web:
-                async def probe():
-                    # Queued before the cycle: it sleeps 0.1 s, by which time the
-                    # cycle reaches the scanner. If the scan runs on the loop, this
-                    # task resumes only after the whole scan.
-                    started = time.perf_counter()
-                    await asyncio.sleep(0.1)
-                    response = await web.get("/api/status")
-                    return response.status_code, time.perf_counter() - started
-
-                probe_task = asyncio.create_task(probe())
                 cycle = asyncio.create_task(web.post("/api/reconcile"))
-                status_code, waited = await probe_task
+                # The scan announces itself and then waits; only now is "a cycle
+                # runs" true, so the status call is the same experiment.
+                await asyncio.to_thread(scanning.wait, 10)
+                started = time.perf_counter()
+                response = await web.get("/api/status")
+                waited = time.perf_counter() - started
+                release.set()
                 await cycle
-                return status_code, waited
+                return response.status_code, waited
 
     status_code, waited = asyncio.run(run())
 
     assert slow_started["at"] is not None, "the cycle never reached the scanner"
     assert status_code == 200
-    # The scanner sleeps 1.2 s; the status call must not wait for it.
-    assert waited < 0.6, f"the status call waited {waited:.2f}s for the scan"
+    # The scan is held open; the status call must not wait for it.
+    assert waited < 0.5, f"the status call waited {waited:.2f}s for the scan"
 
 
 def test_a_library_row_reads_its_facts_from_the_log(tmp_path) -> None:
