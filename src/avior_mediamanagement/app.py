@@ -2434,7 +2434,22 @@ class TimerApplication:
             ),
             self.config.quality,
             probe=self.media_probe,
+            log_facts=self.library_log_facts,
             lower_quality_action=self.duplicate_policy.lower_quality_action,
+        )
+
+    def library_log_facts(self, path: Path) -> LogFacts | None:
+        """The sidecar facts of a library copy - the log, never the stream.
+
+        A library file is a re-encode: its own audio can name a layout the
+        broadcast never had (2026-11: an AV1/Opus 5.1 conversion of an
+        "AC3 Audio Stereo" recording). The log is the audio evidence.
+        """
+        quality = self.config.media.log_quality
+        return log_facts_for(
+            path,
+            resolution_pattern=quality.resolution_pattern,
+            audio_window_seconds=quality.audio_start_window_seconds,
         )
 
     def pool_scan(self, source: str) -> PoolScan | None:
@@ -2567,6 +2582,7 @@ class TimerApplication:
             self.last_library,
             self.config.quality,
             probe=self.media_probe,
+            log_facts=self.library_log_facts,
             lower_quality_action=self.duplicate_policy.lower_quality_action,
         )
 

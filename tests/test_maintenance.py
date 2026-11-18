@@ -58,6 +58,7 @@ _SAME_FACTS = MediaFacts(1920, 1080, 2)
 
 def probe_files(**facts: object):
     """Ein Probe, der je Dateiname antwortet - None heisst "nicht lesbar"."""
+    from avior_mediamanagement.log_metadata import LogFacts
     from avior_mediamanagement.probe import MediaFacts
 
     def probe(path: Path):
@@ -615,6 +616,84 @@ def test_a_pool_copy_that_is_better_is_no_duplicate(tmp_path: Path) -> None:
 
     assert quality_verdict(worse, library_movie) == "worse"
     assert quality_verdict(same, library_movie) in {"equal", "better"}
+
+def test_the_audio_class_decides_without_a_threshold(tmp_path: Path) -> None:
+    """Documented rule: audio first, by layout class only - never a count.
+
+    A converted library file reports 5.1 although the broadcast was stereo, so
+    the copy's log decides. The picture is equal here: no 20 % anywhere.
+    """
+    from dataclasses import replace
+
+    from avior_mediamanagement.maintenance import PoolRecording, quality_verdict
+
+    library_movie = replace(
+        make_index(tmp_path).movies[0], width=1280, height=720, audio_channels=(6,)
+    )
+    recording = PoolRecording(
+        stem="x", title="Rebecca", channel="arte", recorded_at=datetime(2026, 1, 1),
+        files=(), size=1, duration="00:29:00", width=1280, height=720, audio="2.0",
+    )
+
+    assert quality_verdict(recording, library_movie) == "worse"
+    assert quality_verdict(replace(recording, audio="5.1"), library_movie) == "equal"
+    assert quality_verdict(
+        replace(recording, audio="5.1"), replace(library_movie, audio_channels=(2,))
+    ) == "better"
+
+
+def test_the_picture_improvement_is_the_threshold_the_documentation_names(tmp_path: Path) -> None:
+    """Better needs 20 % more pixels; a drop is worse; the same is equal."""
+    from dataclasses import replace
+
+    from avior_mediamanagement.maintenance import PoolRecording, quality_verdict
+
+    library_movie = replace(
+        make_index(tmp_path).movies[0], width=1280, height=720, audio_channels=(2,)
+    )
+    recording = PoolRecording(
+        stem="x", title="Rebecca", channel="arte", recorded_at=datetime(2026, 1, 1),
+        files=(), size=1, duration="00:29:00", width=1280, height=720, audio="2.0",
+    )
+
+    assert quality_verdict(recording, library_movie) == "equal"
+    assert quality_verdict(replace(recording, width=1360), library_movie) == "equal"
+    assert quality_verdict(replace(recording, width=1536), library_movie) == "better"
+    assert quality_verdict(replace(recording, width=1024, height=576), library_movie) == "worse"
+
+
+def test_a_converted_library_file_is_judged_by_its_log(tmp_path: Path) -> None:
+    """The probe must not answer for the copy: the encoder invents channels."""
+    from avior_mediamanagement.log_metadata import LogFacts
+    from avior_mediamanagement.maintenance import PoolRecording, pool_copy_verdict
+    from avior_mediamanagement.probe import MediaFacts
+
+    library_movie = replace(
+        make_index(tmp_path).movies[0], width=1280, height=720, audio_channels=(2,)
+    )
+    recording = PoolRecording(
+        stem="x", title="Rebecca", channel="arte", recorded_at=datetime(2026, 1, 1),
+        files=(tmp_path / "x.ts",), size=1, duration="00:29:00",
+        width=1280, height=720, audio="2.0",
+    )
+
+    def probe(_path):
+        # The mkv in the library is an AV1/Opus re-encode: 6 channels, 15:07.
+        return MediaFacts(width=1280, height=720, audio_channels=6, duration_seconds=907.0)
+
+    def log_facts(_path):
+        # Its log names the broadcast: 720p, AC3 stereo.
+        return LogFacts(
+            current_format=True, complete=True, errors=0, width=1280, height=720,
+            duration_seconds=907.0, multichannel=False, include_hits=(),
+        )
+
+    name_only = replace(library_movie, width=None, height=None, audio_channels=())
+    # The log decides before the stream is asked.
+    assert pool_copy_verdict(recording, name_only, probe, log_facts=log_facts) == "equal"
+    # Without a log the probe is the only witness - and its 5.1 wins.
+    assert pool_copy_verdict(recording, name_only, probe) == "worse"
+
 
 def test_duration_difference_alone_does_not_change_pool_quality(tmp_path: Path) -> None:
     from avior_mediamanagement.maintenance import PoolRecording, quality_verdict

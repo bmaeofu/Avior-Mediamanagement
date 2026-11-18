@@ -691,6 +691,13 @@ scan if the library changed. `GET /api/maintenance/pools` reports the scan of
 every configured pool, `POST /api/maintenance/pools/move` takes `source` and
 `stems` and moves them into that pool's archive.
 
+The verdict compares the recording with the library copy of the same work, in
+the order above: audio layout class first, then the picture. The copy is judged
+by its own `.log`, exactly like an airing is; only a copy without a readable log
+is probed. A library file is a re-encode - an AV1/Opus conversion of an
+`AC3 Audio Stereo` recording reports 5.1 channels in the stream, and that
+encoder-made layout must not decide a comparison.
+
 The rows offer a play button where a playback target covers the path. The pool
 is not under `/media`, so its prefix belongs in the map:
 

@@ -22,7 +22,7 @@ from typing import Callable, Iterable, Sequence
 
 from .avior_filename import build_avior_output_name
 from .config import QualityConfig
-from .log_metadata import count_log_errors, multichannel_state
+from .log_metadata import LogFacts, count_log_errors, multichannel_state
 from .library import (
     LibraryIndex,
     MovieFile,
@@ -424,6 +424,7 @@ def scan_pool(
     policy: PoolPolicy | None = None,
     quality: QualityConfig | None = None,
     probe: Callable[[Path], MediaFacts | None] | None = None,
+    log_facts: Callable[[Path], LogFacts | None] | None = None,
     lower_quality_action: str = "discard",
 ) -> PoolScan:
     """Match every recording in the pool against the library index.
@@ -485,6 +486,7 @@ def scan_pool(
                             recording,
                             movie,
                             probe,
+                            log_facts=log_facts,
                             resolution_min_improvement_percent=(
                                 quality.resolution_min_improvement_percent if quality else 20
                             ),
@@ -518,6 +520,20 @@ def video_file(files: Iterable[Path]) -> Path | None:
     )
 
 
+def _audio_class(layout: str | None, channels: int = 0) -> str | None:
+    """`multichannel`, `stereo` or None - the layout class, never a count."""
+    value = (layout or "").strip().casefold()
+    if value in {"5.1", "5.0"}:
+        return "multichannel"
+    if value in {"2.0", "stereo"}:
+        return "stereo"
+    if channels >= 5:
+        return "multichannel"
+    if channels == 2:
+        return "stereo"
+    return None
+
+
 def quality_verdict(
     recording: PoolRecording,
     movie: MovieFile,
@@ -526,27 +542,29 @@ def quality_verdict(
 ) -> str:
     """Compare picture and audio quality with an existing library copy.
 
+    Audio first, and only by layout class: multichannel (5.0 or 5.1) against
+    stereo, never a channel count - a re-encode can invent channels that the
+    broadcast never had. A difference in the soundtrack ends the comparison.
+
+    Picture: better only when the pixel count improves by
+    `resolution_min_improvement_percent`, any drop counts as worse, and the same
+    size is equal.
+
     Recording length is not a quality dimension. Short-pool completeness is
     evaluated separately against the planned slot using minute-based tolerances.
     """
-    pool_pixels = (recording.width or 0) * (recording.height or 0)
-    movie_pixels = (movie.width or 0) * (movie.height or 0)
-    pool_channels = {"5.1": 6, "2.0": 2}.get(recording.audio or "", 0)
-    movie_channels = max(movie.audio_channels or (0,))
+    pool_class = _audio_class(recording.audio)
+    copy_class = _audio_class(None, max(movie.audio_channels or (0,)))
+    if pool_class and copy_class and pool_class != copy_class:
+        return "better" if pool_class == "multichannel" else "worse"
 
-    if pool_pixels and movie_pixels:
-        pool_rank = pool_pixels + pool_channels * 100_000
-        movie_rank = movie_pixels + movie_channels * 100_000
+    pool_pixels = (recording.width or 0) * (recording.height or 0)
+    copy_pixels = (movie.width or 0) * (movie.height or 0)
+    if pool_pixels and copy_pixels:
         threshold = max(0, resolution_min_improvement_percent) / 100
-        if pool_rank >= movie_rank * (1 + threshold):
+        if pool_pixels >= copy_pixels * (1 + threshold):
             return "better"
-        if movie_rank >= pool_rank * (1 + threshold):
-            return "worse"
-    elif pool_channels and movie_channels:
-        # No picture size on one side: the audio still says something.
-        if pool_channels > movie_channels:
-            return "better"
-        if pool_channels < movie_channels:
+        if pool_pixels < copy_pixels:
             return "worse"
 
     return "equal"
@@ -557,41 +575,55 @@ def pool_copy_verdict(
     movie: MovieFile,
     probe: Callable[[Path], MediaFacts | None],
     *,
+    log_facts: Callable[[Path], LogFacts | None] | None = None,
     resolution_min_improvement_percent: int = 20,
     lower_quality_action: str = "discard",
 ) -> str:
-    """Which copy is the better one - asked of the two files, not of a log.
+    """Which copy is the better one - judged from the evidence that exists.
 
-    The pool recording and the library copy are both probed: what the media says
-    is the answer, sidecars are not read. A copy ffprobe cannot open is no usable
-    copy, so the pool file is the one to keep.
+    The log carries the audio layout, so the copy is asked for its sidecar
+    first: a converted library file reports 5.1 although its own log says
+    "AC3 Audio Stereo". Only a copy without a readable log is probed.
 
-    "better" means the pool file would survive Avior-Go's duplicate handling: a
-    better recording replaces the copy or is kept beside it, and a worse one is
-    kept beside it when `lower_quality_action` says `keep`. A worse file with
-    `discard` is thrown away and stays a duplicate.
+    A copy with no usable evidence at all is no usable copy, so the pool file is
+    the one to keep. `lower_quality_action` decides whether a worse recording is
+    thrown away (`discard`, the verdict stands) or kept beside the copy
+    (`keep`, where it survives and therefore is no duplicate).
     """
-    copy_facts = probe(movie.path)
-    if copy_facts is None:
+    copy_width, copy_height = movie.width, movie.height
+    copy_channels = max(movie.audio_channels or (0,))
+    pool_width, pool_height, pool_layout = recording.width, recording.height, recording.audio
+
+    if (not (copy_width and copy_height) or not copy_channels) and log_facts is not None:
+        sidecar = log_facts(movie.path)
+        if sidecar is not None:
+            copy_width = copy_width or sidecar.width
+            copy_height = copy_height or sidecar.height
+            copy_channels = copy_channels or (6 if sidecar.multichannel else 2)
+    if not (copy_width and copy_height) or not copy_channels:
+        facts = probe(movie.path)
+        if facts is not None:
+            copy_width = copy_width or facts.width
+            copy_height = copy_height or facts.height
+            copy_channels = copy_channels or facts.audio_channels
+    if not ((copy_width and copy_height) or copy_channels):
         return "better"
-    video = video_file(recording.files)
-    pool_facts = probe(video) if video is not None else None
+
+    if not ((pool_width and pool_height) or pool_layout):
+        video = video_file(recording.files)
+        facts = probe(video) if video is not None else None
+        if facts is not None:
+            pool_width = pool_width or facts.width
+            pool_height = pool_height or facts.height
+            pool_layout = pool_layout or audio_layout(facts.audio_channels)
+
     verdict = quality_verdict(
-        replace(
-            recording,
-            width=recording.width or (pool_facts.width if pool_facts else None),
-            height=recording.height or (pool_facts.height if pool_facts else None),
-            audio=recording.audio
-            or (audio_layout(pool_facts.audio_channels) if pool_facts else None),
-        ),
+        replace(recording, width=pool_width, height=pool_height, audio=pool_layout),
         replace(
             movie,
-            width=movie.width or copy_facts.width,
-            height=movie.height or copy_facts.height,
-            audio_channels=(
-                movie.audio_channels
-                or ((copy_facts.audio_channels,) if copy_facts.audio_channels else ())
-            ),
+            width=copy_width,
+            height=copy_height,
+            audio_channels=(copy_channels,) if copy_channels else (),
         ),
         resolution_min_improvement_percent=resolution_min_improvement_percent,
     )
@@ -871,6 +903,7 @@ def scan_short(
     library: LibraryIndex | None = None,
     quality: QualityConfig | None = None,
     probe: Callable[[Path], MediaFacts | None] | None = None,
+    log_facts: Callable[[Path], LogFacts | None] | None = None,
     lower_quality_action: str = "discard",
 ) -> ShortScan:
     """Compare what was recorded with what the sidecar planned.
@@ -995,6 +1028,7 @@ def scan_short(
                         recording,
                         movie,
                         probe,
+                        log_facts=log_facts,
                         resolution_min_improvement_percent=threshold,
                         lower_quality_action=lower_quality_action,
                     ),
