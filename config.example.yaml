@@ -52,6 +52,11 @@ media:
   # compared as soon as the library holds the film, but never creates a
   # recording when nothing is there yet.
   refresh_known_recordings: true
+  # Where the files of the film database's paths live here. Kodi names its files
+  # from its own mount root (/media/FilmeHD2/…), this service sees the same
+  # share under these roots (/media/tv/FilmeHD2/…). The film database is the
+  # source of the path-to-film mapping, so both spellings go into the works copy.
+  kodi_path_roots: ["/media/tv"]
   series_banners: []
   # The suffix Avior-Go appends to a kept second copy: "(720p)",
   # "(720p, STEREO)", "(1080p, 5.1)". The planner strips it to find the copy
