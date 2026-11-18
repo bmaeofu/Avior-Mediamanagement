@@ -1,5 +1,17 @@
 # Project Rules
 
+## Working agreement
+
+- Implement exactly what was asked. No own ideas, no adjacent improvements, no
+  refactors "while here": propose the idea first, wait for approval, then build.
+- Read the documentation that covers the area (README sections, this file,
+  `docs/`) **before** implementing. Where the request contradicts it, stop and
+  report the contradiction instead of silently choosing one side.
+- Document every behaviour change in the same commit: the READMEs describe what
+  the code does, so a change without its documentation is an incomplete change.
+- Check the real data (files, logs, database rows) before claiming a cause. A
+  measured number beats a plausible explanation.
+
 ## UI: every table column is sortable
 
 Every data table in the GUI must sort by **any** column on a click of its header,
