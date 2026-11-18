@@ -708,6 +708,34 @@ PLANNED = re.compile(r"^Duration=(\d{2}:\d{2}:\d{2})\r?$", re.MULTILINE)
 # appears in reports written before that change.
 DUPE_VERDICT = re.compile(r"^DuplicateLengthCheckModule:\s*(.+?)\r?$", re.MULTILINE)
 
+# "ErrorSkipModule: no encode - file has too many errors (count/allowed): 9/8"
+# In the "Module Results" block every module that ran states its answer; the
+# decision is the last line that says "no encode". Reports written before the
+# duplicate-length module existed (or for files that never reached it) carry only
+# this block, and the reason is still the most useful word about the file.
+MODULE_LINE = re.compile(r"^([A-Za-z0-9]+Module):\s*(.+?)\r?$", re.MULTILINE)
+
+
+def module_verdict(info_log: Path) -> str | None:
+    """The module line that decided where the file went, as Avior-Go wrote it."""
+    try:
+        if not info_log.is_file():
+            return None
+        content = read_text_file(info_log)
+    except OSError:
+        return None
+    block = content.split("Module Results:", 1)
+    if len(block) < 2:
+        return None
+    lines = [
+        f"{match.group(1)}: {match.group(2)}"
+        for match in MODULE_LINE.finditer(block[1])
+    ]
+    if not lines:
+        return None
+    decided = [line for line in lines if "no encode" in line.casefold()]
+    return decided[-1] if decided else lines[-1]
+
 
 def info_log_verdict(info_log: Path) -> str | None:
     """The line Avior-Go wrote about this recording, verbatim.
@@ -988,7 +1016,8 @@ def scan_short(
             source / f"{stem}.log", policy.resolution_pattern
         )
         identities[stem] = identity
-        verdict = info_log_verdict(source / f"{stem}.ts.INFO.log")
+        info_log = source / f"{stem}.ts.INFO.log"
+        verdict = info_log_verdict(info_log) or module_verdict(info_log)
         recordings.append(
             ShortRecording(
                 stem=stem,

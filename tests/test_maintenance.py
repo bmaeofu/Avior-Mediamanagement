@@ -1151,3 +1151,34 @@ def test_an_unreadable_sidecar_is_not_a_reason_to_fail(tmp_path: Path, monkeypat
     monkeypatch.setattr(Path, "is_file", unreadable, raising=False)
     assert maintenance.info_log_verdict(info_log) is None
     assert maintenance.sidecar_fields(info_log) == {}
+
+
+def test_the_deciding_module_line_is_the_verdict_of_a_short_file(tmp_path: Path) -> None:
+    """Reports without the duplicate-length module still say why the file is here."""
+    from avior_mediamanagement.maintenance import module_verdict
+
+    info_log = tmp_path / "short.ts.INFO.log"
+    info_log.write_text(
+        "avior-go info\n\nModule Results:\n"
+        "LengthModule: noch nicht - ok: r:88m / l:90m (d:2% / t:20%)\n"
+        "MaxSizeModule: noch nicht - ok\n"
+        "ErrorSkipModule: no encode - file has too many errors (count/allowed): 9/8\n"
+        "\nJob Database Template:\n[\n]\n",
+        encoding="utf-8",
+    )
+
+    assert module_verdict(info_log) == (
+        "ErrorSkipModule: no encode - file has too many errors (count/allowed): 9/8"
+    )
+
+    # A report that names the duplicate-length module keeps that line as verdict.
+    info_log.write_text(
+        "Module Results:\nDuplicateLengthCheckModule: no encode - new recording "
+        "incomplete: 46m recorded vs 50m planned\n",
+        encoding="utf-8",
+    )
+    from avior_mediamanagement.maintenance import info_log_verdict
+
+    assert info_log_verdict(info_log) == (
+        "new recording incomplete: 46m recorded vs 50m planned"
+    )
