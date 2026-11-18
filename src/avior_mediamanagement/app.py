@@ -1041,20 +1041,14 @@ class TimerApplication:
                 self.last_status = "configuration-required"
                 self.last_error = "Configure the Avior MongoDB URL to load name_exclude/sub_exclude collections."
                 return self.status()
-            if self.avior_db is None:
-                raise AviorMongoError("Avior MongoDB repository is unavailable")
             try:
-                name_excludes, subtitle_excludes = self.avior_db.get_filename_exclusions()
-                self._filename_exclusions = (tuple(name_excludes), tuple(subtitle_excludes))
-                log_includes = self.avior_db.get_log_includes()
-                self._log_includes = tuple(log_includes)
-                # Avior-Go's own duplicate rules: which names count as the same
-                # work, and what it does with a new recording that duplicates one.
-                self.duplicate_policy = self.avior_db.get_duplicate_policy()
+                self.refresh_avior_rules()
             except AviorMongoError:
                 self.avior_go_status = "error"
                 raise
             self.avior_go_status = "connected"
+            name_excludes, subtitle_excludes = self._filename_exclusions
+            log_includes = self._log_includes
 
             timings: dict[str, float] = {}
 
@@ -1674,6 +1668,22 @@ class TimerApplication:
             "timezone": self.config.timer.timezone,
         }
 
+    def refresh_avior_rules(self) -> None:
+        """Read Avior-Go's name lists and duplicate rules from its database.
+
+        Every cycle calls this before it plans, and the start-time check calls
+        it too: the pool lists an operator opens before the first cycle judge
+        with the same rules as the cycle, not with the code defaults.
+        """
+        if self.avior_db is None:
+            raise AviorMongoError("Avior MongoDB repository is unavailable")
+        name_excludes, subtitle_excludes = self.avior_db.get_filename_exclusions()
+        self._filename_exclusions = (tuple(name_excludes), tuple(subtitle_excludes))
+        self._log_includes = tuple(self.avior_db.get_log_includes())
+        # Which names count as the same work, and what Avior-Go does with a new
+        # recording that duplicates an existing copy.
+        self.duplicate_policy = self.avior_db.get_duplicate_policy()
+
     async def check_avior_connection(self) -> str:
         """One look at the Avior database, without running a cycle.
 
@@ -1688,7 +1698,7 @@ class TimerApplication:
             self.avior_go_status = "error"
             return self.avior_go_status
         try:
-            await asyncio.to_thread(self.avior_db.get_duplicate_policy)
+            await asyncio.to_thread(self.refresh_avior_rules)
         except AviorMongoError:
             self.avior_go_status = "error"
         else:

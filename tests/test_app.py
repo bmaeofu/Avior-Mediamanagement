@@ -344,7 +344,10 @@ def test_reconcile_uses_mongo_exclusions_for_filename_match(tmp_path: Path) -> N
     assert result.json()["timers_added"] == 0
     assert decisions.json()[0]["timer_action"] == "skip"
     assert decisions.json()[0]["timer_reason"] == "acceptable existing movie"
-    assert avior.calls == 1
+    # Two reads: the start-time check loads the rules before the first cycle, and
+    # the cycle reads them again - a pool list opened in between must not judge
+    # with the code defaults.
+    assert avior.calls == 2
     assert dvbms.add_calls == 0
     assert avior.closed
 
@@ -3431,6 +3434,39 @@ def test_the_avior_status_is_answered_after_a_restart(tmp_path: Path) -> None:
 
     assert asyncio.run(service.check_avior_connection()) == "connected"
     assert service.status()["avior_go_status"] == "connected"
+
+
+def test_the_start_check_loads_the_duplicate_rules(tmp_path: Path) -> None:
+    """A pool list opened before the first cycle must judge with Avior's rules.
+
+    The start-time check used to read the policy and throw the answer away, so
+    `lower_quality_action` stayed at its code default until a cycle ran - and a
+    worse pool copy was offered as `worse` although Avior-Go keeps it.
+    """
+    from avior_mediamanagement.avior import DuplicatePolicy
+
+    config_path = tmp_path / "config.yaml"
+    write_config(config_path)
+    avior = FakeAviorDb()
+    avior.duplicate_policy = DuplicatePolicy(
+        strip_patterns=(r"\[.*?\]",), lower_quality_action="keep", higher_quality_action="keep"
+    )
+    app = create_app(
+        config_path,
+        tmp_path / "state",
+        client=FakeDvbms(),
+        avior_db=avior,
+        library_scanner=empty_library,
+        start_scheduler=False,
+    )
+    service = app.state.timer_service
+    assert service.duplicate_policy.lower_quality_action == "discard"
+
+    assert asyncio.run(service.check_avior_connection()) == "connected"
+
+    assert service.duplicate_policy.lower_quality_action == "keep"
+    assert service.duplicate_policy.higher_quality_action == "keep"
+    assert service.duplicate_policy.strip_patterns == (r"\[.*?\]",)
 
 
 def test_an_unreachable_avior_database_is_reported_as_error(tmp_path: Path) -> None:
