@@ -3334,7 +3334,9 @@ const globalHasFilters = computed(
   () =>
     Boolean(globalFrom.value || globalTo.value || globalGenre.value) ||
     Boolean(globalMinMinutes.value.trim() || globalMaxMinutes.value.trim()) ||
-    Boolean(globalYearFrom.value.trim() || globalYearTo.value.trim()),
+    Boolean(globalYearFrom.value.trim() || globalYearTo.value.trim()) ||
+    // A status alone is a question too: every film this account has marked.
+    Boolean(globalMarkStatus.value),
 );
 
 async function runGlobalSearch(resetPage = false): Promise<void> {
@@ -3744,7 +3746,7 @@ onBeforeUnmount(() => {
                 <v-text-field v-model="globalYearTo" type="number" min="1888" :label="t('Year to')" class="filter-year" density="compact" hide-details @update:model-value="onGlobalFilter" />
                 <v-select
                   v-model="globalMarkStatus"
-                  class="filter-narrow"
+                  class="filter-status"
                   :items="MARK_STATUS_FILTERS"
                   item-title="title"
                   item-value="value"
@@ -3805,35 +3807,14 @@ onBeforeUnmount(() => {
                           <td>
                             <v-btn v-if="playUrl(row)" size="x-small" variant="tonal" color="primary" prepend-icon="mdi-play" @click="play(row)">{{ t("Play") }}</v-btn>
 
-
-
-
-
-                          <v-btn
-                            size="x-small"
-                            variant="outlined"
-                            prepend-icon="mdi-file-document-multiple-outline"
-                            :title="`Text files beside ${row.path}`"
-                            @click="openSidecars(row.path)"
-                          >
-                            {{ t("RECINFO") }}</v-btn>
-                        <v-btn
-                                                  size="x-small"
-                                                  variant="outlined"
-                                                  prepend-icon="mdi-file-document-multiple-outline"
-                                                  :title="`Text files beside ${row.name}`"
-                                                  @click="openSidecars(row.path)"
-                                                >
-                                                  {{ t("RECINFO") }}</v-btn>
-                          <v-btn
-                                                      size="x-small"
-                                                      variant="outlined"
-                                                      color="primary"
-                                                      prepend-icon="mdi-file-document-multiple-outline"
-                                                      @click="openSidecars(row.path)"
-                                                    >{{ t("RECINFO") }}</v-btn>
-                            <v-btn size="x-small" variant="outlined" prepend-icon="mdi-file-document-multiple-outline" :title="`Text files beside ${row.name}`" @click="openSidecars(row.path)">{{ t("RECINFO") }}</v-btn>
-                            <v-btn size="x-small" variant="outlined" prepend-icon="mdi-file-document-multiple-outline" :title="`Text files beside ${row.name}`" @click="openSidecars(row.path)">{{ t("RECINFO") }}</v-btn>
+                            <v-btn
+                              size="x-small"
+                              variant="outlined"
+                              prepend-icon="mdi-file-document-multiple-outline"
+                              :title="`Text files beside ${row.path}`"
+                              @click="openSidecars(row.path)"
+                            >
+                              {{ t("RECINFO") }}</v-btn>
                             <v-btn size="x-small" variant="outlined" color="primary" prepend-icon="mdi-text-box-outline" :title="`Description of ${row.name}`" @click="openSidecars(row.path, 'description')">{{ t("DESC") }}</v-btn>
                                                         <v-btn
                               size="x-small"
@@ -4367,6 +4348,7 @@ onBeforeUnmount(() => {
                                             />
                                             <v-select
                                               v-model="libraryMarkStatus"
+                                              class="filter-status"
                                               :items="MARK_STATUS_FILTERS"
                                               item-title="title"
                                               item-value="value"
@@ -6518,6 +6500,8 @@ h3 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -.015em; }
 /* A select whose label is a sentence ("Added", "Sort by") needs the room
    its text asks for. */
 .filter-grid .filter-select { flex: 1 1 148px; }
+/* The mark status names five states; "Mark sta…" was not a label. */
+.filter-grid .filter-status { flex: 1 1 150px; max-width: 180px; }
 /* A date plus its calendar button: 140px cut "10.11.2026" at the last digit.
    The width is fixed so the value is always readable, never shrunk. */
 .filter-grid .filter-date { flex: 0 0 168px; min-width: 168px; max-width: 168px; }
