@@ -52,6 +52,29 @@ def test_replace_drops_the_old_list(tmp_path: Path) -> None:
     works.close()
 
 
+def test_without_a_film_database_the_sync_does_not_start(tmp_path) -> None:
+    """An unset MOVIE_DB_URL means this deployment has no second container.
+
+    The old default host name turned every start into a DNS timeout - three
+    seconds per test and a stalled boot in production.
+    """
+    from avior_mediamanagement.app import TimerApplication
+
+    from tests.test_app import FakeDvbms, write_config
+
+    write_config(tmp_path / "config.yaml")
+    service = TimerApplication(
+        tmp_path / "config.yaml",
+        tmp_path / "state",
+        client=FakeDvbms(),
+        environment={},
+    )
+    assert service.environment.get("MOVIE_DB_URL") is None
+
+    assert asyncio.run(service.sync_works()) == 0
+    assert service.works.count() == 0
+
+
 def test_the_service_pulls_the_list_from_the_film_database(tmp_path: Path) -> None:
     """Der Dienst fragt /api/collection/works und tauscht die Tabelle komplett."""
     from avior_mediamanagement.app import TimerApplication

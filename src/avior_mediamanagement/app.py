@@ -898,7 +898,12 @@ class TimerApplication:
         only keeps a copy of that list, so a library row can carry the film's
         identity without reading its `.nfo`.
         """
-        base = self.environment.get("MOVIE_DB_URL", "http://movie-db:3000")
+        # No host, no sync: the film database is a second container, and an
+        # unset variable means this deployment has none. Defaulting to a
+        # container name turned every start into a slow DNS timeout.
+        base = self.environment.get("MOVIE_DB_URL")
+        if not base:
+            return 0
         try:
             async with httpx.AsyncClient(base_url=base, timeout=30.0, trust_env=False) as client:
                 answer = await client.get(
