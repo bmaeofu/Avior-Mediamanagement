@@ -644,3 +644,58 @@ def test_marks_belong_to_the_account_that_set_them(tmp_path: Path) -> None:
     assert store.all("alice") == {"filmx": {"watched": True, "wanted": False}}
     assert store.all("bob") == {"filmx": {"watched": False, "wanted": True}}
     store.close()
+
+
+def test_rating_status_and_note_are_editable_beside_the_two_checkboxes(
+    tmp_path: Path,
+) -> None:
+    """One row per work: the library writes what the film database reads."""
+    client = _quality_app(tmp_path, ["Beta (720p)"])
+    client.post("/api/auth/login", json={"username": "admin", "password": "admin"})
+    (tmp_path / "Beta (720p).nfo").write_text(
+        '<movie><uniqueid type="tmdb" default="true">852148</uniqueid></movie>',
+        encoding="utf-8",
+    )
+    row = client.get("/api/library").json()["recordings"][0]
+    assert row["mark_key"] == "tmdb:852148"
+
+    empty = client.get("/api/library/marks/detail", params={"path": row["path"]}).json()
+    assert empty == {
+        "key": "tmdb:852148",
+        "watched": False,
+        "wanted": False,
+        "rating": None,
+        "status": None,
+        "note": None,
+    }
+
+    saved = client.post(
+        "/api/library/marks/detail",
+        json={"path": row["path"], "rating": 4, "status": "schauen", "note": " Tipp "},
+    )
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["note"] == "Tipp"
+
+    # The film database answers from the same row.
+    mine = client.get("/movie-db/api/me/user-data").json()["mine"]
+    assert mine["852148"] == {"rating": 4, "status": "schauen", "note": "Tipp"}
+
+    # The list itself carries both fields, so its columns need no extra request.
+    row = client.get("/api/library").json()["recordings"][0]
+    assert (row["rating"], row["status"]) == (4, "schauen")
+
+    cleared = client.post(
+        "/api/library/marks/detail",
+        json={"path": row["path"], "rating": None, "status": None, "note": None},
+    )
+    assert cleared.json()["rating"] is None
+    assert client.get("/movie-db/api/me/user-data").json()["mine"] == {}
+
+    assert client.post(
+        "/api/library/marks/detail",
+        json={"path": row["path"], "rating": 6},
+    ).status_code == 400
+    assert client.post(
+        "/api/library/marks/detail",
+        json={"path": row["path"], "status": "egal"},
+    ).status_code == 400

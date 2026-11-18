@@ -311,6 +311,15 @@ class PasswordReset(BaseModel):
     password: str
 
 
+class LibraryMarkEditRequest(BaseModel):
+    """Rating, watch status and note of one recording, keyed by its file."""
+
+    path: str
+    rating: int | None = None
+    status: str | None = None
+    note: str | None = None
+
+
 class MovieRatingRequest(BaseModel):
     sterne: int
 
@@ -2231,6 +2240,8 @@ class TimerApplication:
         library of thousands of recordings look like an index of names.
         """
         quality = self.config.media.log_quality
+        # The rows on screen, so their rating and status can be read at once.
+        marked: list[dict[str, object]] = []
         for key in ("library", "recordings", "pending"):
 
             rows = result.get(key)
@@ -2249,6 +2260,7 @@ class TimerApplication:
                 row["mark_key"] = (
                     self.media_marks.resolve(marks_user, candidates) if marks_user else candidates[0] if candidates else ""
                 )
+                marked.append(row)
                 # Upgrade old indexed date-only values when the .txt now supplies a clock time.
                 indexed_recorded_at = row.get("recorded_at")
                 if isinstance(indexed_recorded_at, str) and len(indexed_recorded_at) == 10:
@@ -2324,6 +2336,17 @@ class TimerApplication:
                     )
                     if recorded_at:
                         row["recorded_at"] = recorded_at
+        if marks_user and marked:
+            # Rating and status belong to the work: read them for exactly these
+            # rows, not for the thousands of works the account has marked.
+            summary = self.media_marks.summaries(
+                marks_user,
+                [str(row.get("mark_key")) for row in marked if row.get("mark_key")],
+            )
+            for row in marked:
+                entry = summary.get(str(row.get("mark_key") or "")) or {}
+                row["rating"] = entry.get("rating")
+                row["status"] = entry.get("status")
         return result
 
     def _pool_scan(self, pool: RecordingPoolConfig) -> PoolScan:
@@ -3731,6 +3754,47 @@ def create_app(
             wanted=payload.wanted,
         )
         return {"key": work_key, **marks}
+
+    @app.get("/api/library/marks/detail")
+    async def get_library_mark_detail(path: str, request: Request):
+        """Rating, watch status and note of one recording, for the editor."""
+        user = current_user(request)
+        if user is None:
+            raise HTTPException(status_code=401, detail="Anmeldung erforderlich")
+        candidates = service.mark_keys(path)
+        if not candidates:
+            raise HTTPException(status_code=422, detail="path has no usable identity")
+        work_key = service.media_marks.resolve(user.username, candidates)
+        return {"key": work_key, **service.media_marks.detail(user.username, work_key)}
+
+    @app.post("/api/library/marks/detail")
+    async def post_library_mark_detail(payload: LibraryMarkEditRequest, request: Request):
+        """Write all three fields; an empty value clears it."""
+        user = current_user(request)
+        if user is None:
+            raise HTTPException(status_code=401, detail="Anmeldung erforderlich")
+        if not payload.path.strip():
+            raise HTTPException(status_code=422, detail="path is required")
+        if payload.rating is not None and not 1 <= payload.rating <= 5:
+            raise HTTPException(
+                status_code=400, detail="Die Bewertung liegt zwischen 1 und 5 Sternen"
+            )
+        if payload.status is not None and payload.status not in MOVIE_STATUSES:
+            raise HTTPException(status_code=400, detail="Unbekannter Status")
+        candidates = service.mark_keys(payload.path)
+        if not candidates:
+            raise HTTPException(status_code=422, detail="path has no usable identity")
+        work_key = service.media_marks.resolve(user.username, candidates)
+        service.media_marks.edit(
+            user.username,
+            work_key,
+            {
+                "rating": payload.rating,
+                "status": payload.status,
+                "note": (payload.note or "").strip() or None,
+            },
+        )
+        return {"key": work_key, **service.media_marks.detail(user.username, work_key)}
 
     @app.get("/api/library/sidecars")
     async def get_library_sidecars(path: str):

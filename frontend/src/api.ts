@@ -1,5 +1,5 @@
 import type { AppConfig } from "./config";
-import type { LibraryMark } from "./types";
+import type { LibraryMark, LibraryMarkDetail } from "./types";
 import type {
   ChannelAvailability,
   DecisionResult,
@@ -186,6 +186,22 @@ export function setLibraryMark(
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ path, ...patch }),
+  });
+}
+
+/// Rating, watch status and note of one recording, for the editor dialog.
+export function getLibraryMarkDetail(path: string): Promise<LibraryMarkDetail> {
+  return request(`/api/library/marks/detail?path=${encodeURIComponent(path)}`);
+}
+
+export function setLibraryMarkDetail(
+  path: string,
+  fields: { rating: number | null; status: string | null; note: string | null },
+): Promise<LibraryMarkDetail> {
+  return request("/api/library/marks/detail", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ path, ...fields }),
   });
 }
 

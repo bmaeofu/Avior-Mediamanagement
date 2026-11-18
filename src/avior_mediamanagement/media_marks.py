@@ -111,7 +111,7 @@ class MediaMarks:
     # --- reading -----------------------------------------------------------
 
     def all(self, username: str) -> dict[str, dict[str, bool]]:
-        """Every seen/wanted mark of one account, keyed by the work."""
+        """The two checkboxes of one account, keyed by the work."""
         rows = self._db.execute(
             "SELECT work_key, watched, wanted FROM media_marks WHERE username = ?"
             " AND (watched = 1 OR wanted = 1)",
@@ -124,6 +124,32 @@ class MediaMarks:
             }
             for row in rows
         }
+
+    def summaries(
+        self, username: str, work_keys: Sequence[str]
+    ) -> dict[str, dict[str, object]]:
+        """Rating and watch status of the listed works, for the rows on screen.
+
+        Only the keys a page shows are read: an account carries a status for
+        thousands of films, and sending them all would cost a megabyte per page.
+        """
+        wanted = [key for key in dict.fromkeys(work_keys) if key]
+        found: dict[str, dict[str, object]] = {}
+        for start in range(0, len(wanted), 500):
+            chunk = wanted[start : start + 500]
+            placeholders = ",".join("?" for _ in chunk)
+            rows = self._db.execute(
+                "SELECT work_key, rating, status FROM media_marks WHERE username = ?"
+                f" AND (rating IS NOT NULL OR status IS NOT NULL)"
+                f" AND work_key IN ({placeholders})",
+                (username, *chunk),
+            ).fetchall()
+            for row in rows:
+                found[str(row["work_key"])] = {
+                    "rating": row["rating"],
+                    "status": row["status"],
+                }
+        return found
 
     def watched_keys(self, username: str) -> frozenset[str]:
         rows = self._db.execute(
@@ -167,6 +193,30 @@ class MediaMarks:
             int(row["tmdb_id"]): {"avg": row["avg"], "count": int(row["count"])}
             for row in rows
         }
+
+    def detail(self, username: str, work_key: str) -> dict[str, object]:
+        """Everything one account said about one work, for the editor."""
+        row = self._db.execute(
+            "SELECT watched, wanted, rating, status, note FROM media_marks"
+            " WHERE username = ? AND work_key = ?",
+            (username, work_key),
+        ).fetchone()
+        if row is None:
+            return {"watched": False, "wanted": False, "rating": None, "status": None, "note": None}
+        return {
+            "watched": bool(row["watched"]),
+            "wanted": bool(row["wanted"]),
+            "rating": row["rating"],
+            "status": row["status"],
+            "note": row["note"],
+        }
+
+    def edit(self, username: str, work_key: str, fields: Mapping[str, object]) -> None:
+        """Write the fields a caller names; a value of `None` clears it."""
+        unknown = set(fields) - {"rating", "status", "note"}
+        if unknown:
+            raise ValueError(f"unknown field(s): {', '.join(sorted(unknown))}")
+        self._update(username, work_key, **fields)
 
     # --- the id lists the collection filters need --------------------------
 

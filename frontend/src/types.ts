@@ -260,6 +260,10 @@ export interface SeriesLibraryRow {
   resolution: string | null;
   /** Avior's name key of the work, shared by every copy of it. */
   mark_key?: string;
+  /** The account's own rating of this work, 1-5, or null. */
+  rating?: number | null;
+  /** The account's watch status of this work; null when it has none. */
+  status?: string | null;
   play?: SeriesPlayLink[];
 }
 
@@ -292,6 +296,10 @@ export interface SeriesResponse {
 
 export interface LibraryRow {
   name: string;
+  /** The account's own rating of this work, 1-5, or null. */
+  rating?: number | null;
+  /** The account's watch status of this work; null when it has none. */
+  status?: string | null;
   /** Release year from the file name or the sidecar. */
   year?: number | null;
   /** True when the file is still in the pool, not in the library. */
@@ -351,6 +359,14 @@ export interface LibraryResponse {
 export interface LibraryMark {
   watched: boolean;
   wanted: boolean;
+}
+
+/// Everything one account said about one work, as the editor shows it.
+export interface LibraryMarkDetail extends LibraryMark {
+  key: string;
+  rating: number | null;
+  status: string | null;
+  note: string | null;
 }
 
 export interface PoolEntry {

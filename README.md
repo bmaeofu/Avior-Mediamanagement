@@ -67,7 +67,9 @@ Everything a person says about a work - seen, wanted, own rating, watch status
 and note - lives in **one** store, `state/media-marks.sqlite`: one row per account
 and work, keyed by `tmdb:<id>` when the metadata names it and by the Avior name
 key otherwise, with an alias table joining the two spellings. The media library
-and the film database therefore read and write the same row. The two files that
+and the film database therefore read and write the same row. Every library row
+offers **Seen** and **Wanted** as checkboxes plus **MARKS** for the own rating,
+watch status and note; the lists show rating and status as sortable columns. The two files that
 held this separately (`library-marks.sqlite` and `movie-user-data.sqlite`) are
 read into that table once at the first start and can stay as backups.
 

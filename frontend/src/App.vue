@@ -33,11 +33,13 @@ import {
   removeInclude,
   getStatus,
   getLibrary,
+  getLibraryMarkDetail,
   getLibraryMarks,
   getLibrarySidecar,
   getLibrarySidecars,
   getLibrarySuggestions,
   setLibraryMark,
+  setLibraryMarkDetail,
   rescanLibrary,
   getPoolReports,
   movePoolRecordings,
@@ -305,7 +307,9 @@ type GlobalSortField =
   | "length"
   | "audio"
   | "watched"
-  | "wanted";
+  | "wanted"
+  | "rating"
+  | "status";
 const globalSortField = ref<GlobalSortField>("name");
 const globalSortDescending = ref(false);
 
@@ -1646,6 +1650,115 @@ async function toggleLibraryMark(
     apiErrors.value = { ...apiErrors.value, marks: errorMessage(error) };
   }
 }
+// The editor behind the star button: rating, watch status and note of one work,
+// read from the same row the two checkboxes use.
+const markEditor = ref<{
+  path: string;
+  name: string;
+  key: string;
+  rating: number | null;
+  status: string | null;
+  note: string;
+  loading: boolean;
+  busy: boolean;
+  error: string;
+} | null>(null);
+
+/// Keep the visible rows in step after the editor wrote a work's fields.
+function applyWorkFields(
+  key: string,
+  fields: { rating: number | null; status: string | null },
+): void {
+  const patch = <T extends { mark_key?: string }>(rows: T[]): T[] =>
+    rows.map((row) => (row.mark_key === key ? { ...row, ...fields } : row));
+  const result = libraryResult.value;
+  if (result) {
+    libraryResult.value = {
+      ...result,
+      recordings: patch(result.recordings ?? []),
+      pending: patch(result.pending ?? []),
+    };
+  }
+  globalLibrary.value = patch(globalLibrary.value);
+  globalRecordings.value = patch(globalRecordings.value);
+  const series = seriesResult.value;
+  if (series) {
+    seriesResult.value = { ...series, library: patch(series.library ?? []) };
+  }
+}
+
+/// The status a row carries, in the language of the page.
+function statusLabel(value?: string | null): string {
+  const option = MARK_STATUSES.find((entry) => entry.value === value);
+  return option ? t(option.label) : "—";
+}
+
+const MARK_STATUSES: { value: string; label: string }[] = [
+  { value: "neu", label: "Status new" },
+  { value: "schauen", label: "Status watching" },
+  { value: "gesehen", label: "Status seen" },
+  { value: "kein_interesse", label: "Status no interest" },
+];
+
+async function openMarkEditor(row: {
+  path?: string | null;
+  name?: string | null;
+  title?: string | null;
+}): Promise<void> {
+  const path = row.path ?? "";
+  if (!path) return;
+  markEditor.value = {
+    path,
+    name: row.name ?? row.title ?? path,
+    key: "",
+    rating: null,
+    status: null,
+    note: "",
+    loading: true,
+    busy: false,
+    error: "",
+  };
+  try {
+    const detail = await getLibraryMarkDetail(path);
+    if (!markEditor.value || markEditor.value.path !== path) return;
+    markEditor.value = {
+      ...markEditor.value,
+      key: detail.key,
+      rating: detail.rating,
+      status: detail.status,
+      note: detail.note ?? "",
+      loading: false,
+    };
+  } catch (error) {
+    markEditor.value = { ...markEditor.value, loading: false, error: errorMessage(error) };
+  }
+}
+
+async function saveMarkEditor(): Promise<void> {
+  const editor = markEditor.value;
+  if (!editor) return;
+  editor.busy = true;
+  editor.error = "";
+  try {
+    const saved = await setLibraryMarkDetail(editor.path, {
+      rating: editor.rating,
+      status: editor.status,
+      note: editor.note.trim() || null,
+    });
+    // The two checkboxes read the same row; keep the local map in step.
+    libraryMarks.value = {
+      ...libraryMarks.value,
+      [saved.key]: { watched: saved.watched, wanted: saved.wanted },
+    };
+    applyWorkFields(saved.key, { rating: saved.rating, status: saved.status });
+    markEditor.value = null;
+  } catch (error) {
+    editor.error = errorMessage(error);
+  } finally {
+    editor.busy = false;
+  }
+}
+
 // Antworten kommen in beliebiger Reihenfolge zurück: "wils" darf die später
 // gestartete Suche nach "wilsberg" nicht überschreiben.
 let librarySequence = 0;
@@ -1783,6 +1896,8 @@ type LibrarySortField =
   | "errors"
   | "watched"
   | "wanted"
+  | "rating"
+  | "status"
   | "year";
 
 // Orders the index can produce for every hit, so the server decides the page.
@@ -1885,6 +2000,13 @@ const visibleLibraryRows = computed(() => {
           return marksFor(row.mark_key).watched ? 1 : 0;
         case "wanted":
           return marksFor(row.mark_key).wanted ? 1 : 0;
+        case "rating":
+          return (
+            row.rating ??
+            (librarySortDescending.value ? Number.MIN_SAFE_INTEGER : Number.MAX_SAFE_INTEGER)
+          );
+        case "status":
+          return (row.status ?? "").toLowerCase();
         case "year":
           // A row without a year sorts behind the dated ones, like the length.
           return row.year ?? -1;
@@ -2136,6 +2258,8 @@ const sortedSeriesLibrary = computed(() =>
       case "length": return row.duration_minutes;
       case "watched": return marksFor(row.mark_key).watched ? 1 : 0;
       case "wanted": return marksFor(row.mark_key).wanted ? 1 : 0;
+      case "rating": return row.rating;
+      case "status": return row.status;
       default: return row.episode;
     }
   }),
@@ -2208,6 +2332,8 @@ const sortedPending = computed(() =>
     if (field === "recorded") return row.recorded_at;
     if (field === "watched") return marksFor(row.mark_key).watched ? 1 : 0;
     if (field === "wanted") return marksFor(row.mark_key).wanted ? 1 : 0;
+    if (field === "rating") return row.rating;
+    if (field === "status") return row.status;
     return row.name;
   }),
 );
@@ -3099,6 +3225,13 @@ function globalSortValue(row: LibraryRow): string | number {
       return marksFor(row.mark_key).watched ? 1 : 0;
     case "wanted":
       return marksFor(row.mark_key).wanted ? 1 : 0;
+    case "rating":
+      return (
+        row.rating ??
+        (globalSortDescending.value ? Number.MIN_SAFE_INTEGER : Number.MAX_SAFE_INTEGER)
+      );
+    case "status":
+      return (row.status ?? "").toLowerCase();
     default:
       return (row.name ?? "").toLowerCase();
   }
@@ -3684,7 +3817,7 @@ onBeforeUnmount(() => {
                           <th class="sortable" @click="toggleGlobalSort('length')">{{ t("Length") }}<v-icon v-if="globalSortField === 'length'" :icon="globalSortDescending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th>
                           <th class="sortable" @click="toggleGlobalSort('audio')">{{ t("Audio") }}<v-icon v-if="globalSortField === 'audio'" :icon="globalSortDescending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th>
                           <th class="sortable" @click="toggleGlobalSort('watched')">{{ t("Seen") }}<v-icon v-if="globalSortField === 'watched'" :icon="globalSortDescending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th>
-                          <th class="sortable" @click="toggleGlobalSort('wanted')">{{ t("Wanted") }}<v-icon v-if="globalSortField === 'wanted'" :icon="globalSortDescending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th>
+                          <th class="sortable" @click="toggleGlobalSort('wanted')">{{ t("Wanted") }}<v-icon v-if="globalSortField === 'wanted'" :icon="globalSortDescending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th><th class="sortable" @click="toggleGlobalSort('rating')">{{ t("Rating") }}<v-icon v-if="globalSortField === 'rating'" :icon="globalSortDescending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th><th class="sortable" @click="toggleGlobalSort('status')">{{ t("Watch status") }}<v-icon v-if="globalSortField === 'status'" :icon="globalSortDescending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th>
                           <th></th>
                         </tr>
                       </thead>
@@ -3712,9 +3845,19 @@ onBeforeUnmount(() => {
                               @update:model-value="toggleLibraryMark(row, 'wanted')"
                             />
                           </td>
+                          <td>{{ row.rating ?? "—" }}</td>
+                        <td>{{ statusLabel(row.status) }}</td>
                           <td>
                             <v-btn v-if="playUrl(row)" size="x-small" variant="tonal" color="primary" prepend-icon="mdi-play" @click="play(row)">{{ t("Play") }}</v-btn>
                             <v-btn size="x-small" variant="outlined" color="primary" prepend-icon="mdi-text-box-outline" :title="`Description of ${row.name}`" @click="openSidecars(row.path, 'description')">{{ t("DESC") }}</v-btn>
+                            <v-btn
+  size="x-small"
+  variant="outlined"
+  color="primary"
+  prepend-icon="mdi-star-outline"
+  :title="t('Rating, status and note')"
+  @click="openMarkEditor(row)"
+>{{ t("MARKS") }}</v-btn>
                             <v-btn size="x-small" variant="outlined" prepend-icon="mdi-file-document-multiple-outline" :title="`Text files beside ${row.name}`" @click="openSidecars(row.path)">{{ t("RECINFO") }}</v-btn>
                           </td>
                         </tr>
@@ -3744,7 +3887,7 @@ onBeforeUnmount(() => {
                           <th class="sortable" @click="toggleGlobalSort('length')">{{ t("Length") }}<v-icon v-if="globalSortField === 'length'" :icon="globalSortDescending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th>
                           <th class="sortable" @click="toggleGlobalSort('audio')">{{ t("Audio") }}<v-icon v-if="globalSortField === 'audio'" :icon="globalSortDescending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th>
                           <th class="sortable" @click="toggleGlobalSort('watched')">{{ t("Seen") }}<v-icon v-if="globalSortField === 'watched'" :icon="globalSortDescending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th>
-                          <th class="sortable" @click="toggleGlobalSort('wanted')">{{ t("Wanted") }}<v-icon v-if="globalSortField === 'wanted'" :icon="globalSortDescending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th>
+                          <th class="sortable" @click="toggleGlobalSort('wanted')">{{ t("Wanted") }}<v-icon v-if="globalSortField === 'wanted'" :icon="globalSortDescending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th><th class="sortable" @click="toggleGlobalSort('rating')">{{ t("Rating") }}<v-icon v-if="globalSortField === 'rating'" :icon="globalSortDescending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th><th class="sortable" @click="toggleGlobalSort('status')">{{ t("Watch status") }}<v-icon v-if="globalSortField === 'status'" :icon="globalSortDescending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th>
                           <th></th>
                         </tr>
                       </thead>
@@ -3778,9 +3921,19 @@ onBeforeUnmount(() => {
                               @update:model-value="toggleLibraryMark(row, 'wanted')"
                             />
                           </td>
+                          <td>{{ row.rating ?? "—" }}</td>
+                        <td>{{ statusLabel(row.status) }}</td>
                           <td>
                             <v-btn v-if="playUrl(row)" size="x-small" variant="tonal" color="primary" prepend-icon="mdi-play" @click="play(row)">{{ t("Play") }}</v-btn>
                             <v-btn size="x-small" variant="outlined" color="primary" prepend-icon="mdi-text-box-outline" :title="`Description of ${row.name}`" @click="openSidecars(row.path, 'description')">{{ t("DESC") }}</v-btn>
+                            <v-btn
+  size="x-small"
+  variant="outlined"
+  color="primary"
+  prepend-icon="mdi-star-outline"
+  :title="t('Rating, status and note')"
+  @click="openMarkEditor(row)"
+>{{ t("MARKS") }}</v-btn>
                             <v-btn size="x-small" variant="outlined" prepend-icon="mdi-file-document-multiple-outline" :title="`Text files beside ${row.name}`" @click="openSidecars(row.path)">{{ t("RECINFO") }}</v-btn>
                           </td>
                         </tr>
@@ -4353,7 +4506,7 @@ onBeforeUnmount(() => {
                 <div class="table-scroll">
                   <table class="data-table">
                     <thead>
-                      <tr><th class="sortable" @click="toggleListSort('pending', 'title')">{{ t("Title") }}<v-icon v-if="listSortIcon('pending', 'title')" :icon="listSortIcon('pending', 'title') ?? ''" size="14" /></th><th class="sortable" @click="toggleListSort('pending', 'recorded')">{{ t("Recorded") }}<v-icon v-if="listSortIcon('pending', 'recorded')" :icon="listSortIcon('pending', 'recorded') ?? ''" size="14" /></th><th class="sortable" @click="toggleListSort('pending', 'watched')">{{ t("Seen") }}<v-icon v-if="listSortIcon('pending', 'watched')" :icon="listSortIcon('pending', 'watched') ?? ''" size="14" /></th><th class="sortable" @click="toggleListSort('pending', 'wanted')">{{ t("Wanted") }}<v-icon v-if="listSortIcon('pending', 'wanted')" :icon="listSortIcon('pending', 'wanted') ?? ''" size="14" /></th><th></th></tr>
+                      <tr><th class="sortable" @click="toggleListSort('pending', 'title')">{{ t("Title") }}<v-icon v-if="listSortIcon('pending', 'title')" :icon="listSortIcon('pending', 'title') ?? ''" size="14" /></th><th class="sortable" @click="toggleListSort('pending', 'recorded')">{{ t("Recorded") }}<v-icon v-if="listSortIcon('pending', 'recorded')" :icon="listSortIcon('pending', 'recorded') ?? ''" size="14" /></th><th class="sortable" @click="toggleListSort('pending', 'watched')">{{ t("Seen") }}<v-icon v-if="listSortIcon('pending', 'watched')" :icon="listSortIcon('pending', 'watched') ?? ''" size="14" /></th><th class="sortable" @click="toggleListSort('pending', 'wanted')">{{ t("Wanted") }}<v-icon v-if="listSortIcon('pending', 'wanted')" :icon="listSortIcon('pending', 'wanted') ?? ''" size="14" /></th><th class="sortable" @click="toggleListSort('pending', 'rating')">{{ t("Rating") }}<v-icon v-if="listSortIcon('pending', 'rating')" :icon="listSortIcon('pending', 'rating') ?? ''" size="14" /></th><th class="sortable" @click="toggleListSort('pending', 'status')">{{ t("Watch status") }}<v-icon v-if="listSortIcon('pending', 'status')" :icon="listSortIcon('pending', 'status') ?? ''" size="14" /></th><th></th></tr>
                     </thead>
                     <tbody>
                       <tr v-for="row in sortedPending" :key="row.path">
@@ -4378,6 +4531,8 @@ onBeforeUnmount(() => {
                             @update:model-value="toggleLibraryMark(row, 'wanted')"
                           />
                         </td>
+                        <td>{{ row.rating ?? "—" }}</td>
+                        <td>{{ statusLabel(row.status) }}</td>
                         <td>
                           <v-btn
                             v-if="playUrl(row)"
@@ -4387,6 +4542,14 @@ onBeforeUnmount(() => {
                             prepend-icon="mdi-play"
                             @click="play(row)"
                           >{{ t("Play") }}</v-btn>
+                          <v-btn
+    size="x-small"
+    variant="outlined"
+    color="primary"
+    prepend-icon="mdi-star-outline"
+    :title="t('Rating, status and note')"
+    @click="openMarkEditor(row)"
+  >{{ t("MARKS") }}</v-btn>
                           <v-btn
                             size="x-small"
                             variant="outlined"
@@ -4420,7 +4583,7 @@ onBeforeUnmount(() => {
                       <th class="sortable" @click="sortLibraryBy('log')">{{ t("Log") }}</th>
                       <th class="sortable" @click="sortLibraryBy('errors')">{{ t("Errors") }}</th>
                       <th class="sortable" @click="sortLibraryBy('watched')">{{ t("Seen") }}<v-icon v-if="librarySortField === 'watched'" :icon="librarySortDescending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th>
-                      <th class="sortable" @click="sortLibraryBy('wanted')">{{ t("Wanted") }}<v-icon v-if="librarySortField === 'wanted'" :icon="librarySortDescending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th>
+                      <th class="sortable" @click="sortLibraryBy('wanted')">{{ t("Wanted") }}<v-icon v-if="librarySortField === 'wanted'" :icon="librarySortDescending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th><th class="sortable" @click="sortLibraryBy('rating')">{{ t("Rating") }}<v-icon v-if="librarySortField === 'rating'" :icon="librarySortDescending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th><th class="sortable" @click="sortLibraryBy('status')">{{ t("Watch status") }}<v-icon v-if="librarySortField === 'status'" :icon="librarySortDescending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th>
                       <th></th>
                     </tr>
                   </thead>
@@ -4453,6 +4616,8 @@ onBeforeUnmount(() => {
                           @update:model-value="toggleLibraryMark(row, 'wanted')"
                         />
                       </td>
+                      <td>{{ row.rating ?? "—" }}</td>
+                        <td>{{ statusLabel(row.status) }}</td>
                       <td class="row-actions">
                         <v-btn
                           v-if="playUrl(row)"
@@ -4474,6 +4639,14 @@ onBeforeUnmount(() => {
                           @click="openSidecars(row.path, 'description')"
                         >
                           {{ t("DESC") }}</v-btn>
+                        <v-btn
+    size="x-small"
+    variant="outlined"
+    color="primary"
+    prepend-icon="mdi-star-outline"
+    :title="t('Rating, status and note')"
+    @click="openMarkEditor(row)"
+  >{{ t("MARKS") }}</v-btn>
                         <v-btn
                           size="x-small"
                           variant="outlined"
@@ -4620,7 +4793,7 @@ onBeforeUnmount(() => {
                         <th class="sortable" @click="toggleListSort('seriesLibrary', 'resolution')">{{ t("Resolution") }}<v-icon v-if="listSortIcon('seriesLibrary', 'resolution')" :icon="listSortIcon('seriesLibrary', 'resolution') ?? ''" size="14" /></th>
                         <th class="sortable" @click="toggleListSort('seriesLibrary', 'length')">{{ t("Length") }}<v-icon v-if="listSortIcon('seriesLibrary', 'length')" :icon="listSortIcon('seriesLibrary', 'length') ?? ''" size="14" /></th>
                         <th class="sortable" @click="toggleListSort('seriesLibrary', 'watched')">{{ t("Seen") }}<v-icon v-if="listSortIcon('seriesLibrary', 'watched')" :icon="listSortIcon('seriesLibrary', 'watched') ?? ''" size="14" /></th>
-                        <th class="sortable" @click="toggleListSort('seriesLibrary', 'wanted')">{{ t("Wanted") }}<v-icon v-if="listSortIcon('seriesLibrary', 'wanted')" :icon="listSortIcon('seriesLibrary', 'wanted') ?? ''" size="14" /></th>
+                        <th class="sortable" @click="toggleListSort('seriesLibrary', 'wanted')">{{ t("Wanted") }}<v-icon v-if="listSortIcon('seriesLibrary', 'wanted')" :icon="listSortIcon('seriesLibrary', 'wanted') ?? ''" size="14" /></th><th class="sortable" @click="toggleListSort('seriesLibrary', 'rating')">{{ t("Rating") }}<v-icon v-if="listSortIcon('seriesLibrary', 'rating')" :icon="listSortIcon('seriesLibrary', 'rating') ?? ''" size="14" /></th><th class="sortable" @click="toggleListSort('seriesLibrary', 'status')">{{ t("Watch status") }}<v-icon v-if="listSortIcon('seriesLibrary', 'status')" :icon="listSortIcon('seriesLibrary', 'status') ?? ''" size="14" /></th>
                         <th></th>
                       </tr>
                     </thead>
@@ -4648,6 +4821,8 @@ onBeforeUnmount(() => {
                             @update:model-value="toggleLibraryMark(row, 'wanted')"
                           />
                         </td>
+                        <td>{{ row.rating ?? "—" }}</td>
+                        <td>{{ statusLabel(row.status) }}</td>
                         <td class="row-actions">
                           <v-btn
                             v-if="playUrl(row)"
@@ -4669,6 +4844,14 @@ onBeforeUnmount(() => {
                             @click="openSidecars(row.path, 'description')"
                           >
                             {{ t("DESC") }}</v-btn>
+                          <v-btn
+    size="x-small"
+    variant="outlined"
+    color="primary"
+    prepend-icon="mdi-star-outline"
+    :title="t('Rating, status and note')"
+    @click="openMarkEditor(row)"
+  >{{ t("MARKS") }}</v-btn>
                           <v-btn
                             size="x-small"
                             variant="outlined"
@@ -5969,6 +6152,65 @@ onBeforeUnmount(() => {
           </v-card>
         </v-dialog>
 
+        <!-- Rating, watch status and note of one recording: the three fields that
+             are not the two checkboxes of the list. -->
+        <v-dialog
+          :model-value="markEditor !== null"
+          max-width="540"
+          @update:model-value="(value) => { if (!value) markEditor = null; }"
+        >
+          <v-card v-if="markEditor">
+            <v-card-title class="sidecar-title">
+              <span>{{ t("Rating, status and note") }} · {{ markEditor.name }}</span>
+              <v-btn icon="mdi-close" variant="text" size="small" @click="markEditor = null" />
+            </v-card-title>
+            <v-card-text>
+              <div class="mark-editor">
+                <div class="mark-row">
+                  <span class="mark-label">{{ t("Rating") }}</span>
+                  <v-btn
+                    v-for="stars in 5"
+                    :key="stars"
+                    size="small"
+                    variant="text"
+                    :color="(markEditor.rating ?? 0) >= stars ? 'primary' : undefined"
+                    :aria-label="`${stars}`"
+                    @click="markEditor.rating = markEditor.rating === stars ? null : stars"
+                  >
+                    <v-icon :icon="(markEditor.rating ?? 0) >= stars ? 'mdi-star' : 'mdi-star-outline'" />
+                  </v-btn>
+                </div>
+                <div class="mark-row">
+                  <span class="mark-label">{{ t("Watch status") }}</span>
+                  <v-btn
+                    v-for="option in MARK_STATUSES"
+                    :key="option.value"
+                    size="small"
+                    :variant="markEditor.status === option.value ? 'flat' : 'outlined'"
+                    :color="markEditor.status === option.value ? 'primary' : undefined"
+                    @click="markEditor.status = markEditor.status === option.value ? null : option.value"
+                  >
+                    {{ t(option.label) }}
+                  </v-btn>
+                </div>
+                <v-textarea
+                  v-model="markEditor.note"
+                  :label="t('Note')"
+                  rows="3"
+                  density="compact"
+                  hide-details
+                />
+                <p v-if="markEditor.error" class="error">{{ markEditor.error }}</p>
+              </div>
+            </v-card-text>
+            <v-card-actions>
+              <v-spacer />
+              <v-btn variant="text" @click="markEditor = null">{{ t("Close") }}</v-btn>
+              <v-btn color="primary" :loading="markEditor.busy" @click="saveMarkEditor()">{{ t("Save") }}</v-btn>
+            </v-card-actions>
+          </v-card>
+        </v-dialog>
+
         <v-dialog v-model="sidecarOpen" max-width="900">
               <v-card>
                 <v-card-title class="sidecar-title">
@@ -6300,6 +6542,10 @@ h2 { margin: 0 0 3px; font-size: clamp(19px, 2vw, 24px); font-weight: 740; lette
 h3 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -.015em; }
 .topbar-actions { gap: 10px; }
 .build-chip { font-size: 11px; color: #8a9a94; font-variant-numeric: tabular-nums; }
+/* The editor for rating, status and note: one row per field. */
+.mark-editor { display: grid; gap: 14px; }
+.mark-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.mark-label { min-width: 92px; color: #5b6b65; font-size: 13px; }
 /* The pool file name: long, but the only unique part of a row. */
 .pool-file { display: block; max-width: 46ch; overflow-wrap: anywhere; }
 .section-tabs { border-bottom: 1px solid #dfe7e1; margin-bottom: 6px; }

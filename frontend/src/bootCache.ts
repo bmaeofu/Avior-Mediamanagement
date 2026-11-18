@@ -77,13 +77,22 @@ export async function saveBootCache(payload: BootCache): Promise<void> {
  * is stored next to the boot state rather than inside it - rewriting the boot
  * record would clone every decision again.
  */
+/**
+ * Bumped whenever the row payload gains a field: a page cached by the previous
+ * version would be shown without it and the new columns would read empty.
+ */
+const LIBRARY_CACHE_VERSION = 2;
+
 export async function saveLibraryCache(page: unknown): Promise<void> {
   const database = await open();
   if (!database) return;
   try {
     const { promise, resolve } = Promise.withResolvers<void>();
     const transaction = database.transaction(STORE, "readwrite");
-    transaction.objectStore(STORE).put(JSON.parse(JSON.stringify({ page })), LIBRARY_KEY);
+    transaction.objectStore(STORE).put(
+      JSON.parse(JSON.stringify({ page, version: LIBRARY_CACHE_VERSION })),
+      LIBRARY_KEY,
+    );
     transaction.oncomplete = () => resolve();
     transaction.onerror = () => resolve();
     await promise;
@@ -101,7 +110,10 @@ export async function loadLibraryCache<T>(): Promise<T | null> {
     request.onsuccess = () => resolve();
     request.onerror = () => resolve();
     await promise;
-    return (request.result as { page?: T } | undefined)?.page ?? null;
+    const stored = request.result as { page?: T; version?: number } | undefined;
+    // An older page carries fewer fields than the table now renders.
+    if (!stored || stored.version !== LIBRARY_CACHE_VERSION) return null;
+    return stored.page ?? null;
   } finally {
     database.close();
   }
