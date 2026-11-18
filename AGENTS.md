@@ -12,6 +12,15 @@
 - Check the real data (files, logs, database rows) before claiming a cause. A
   measured number beats a plausible explanation.
 
+## The film database lives here
+
+`vendor/movie-db` is a plain copy and the **only** source of the film database:
+changes are made in this repository and nowhere else. The external repository
+`bmaeofu/movie-db` is retired: nothing is pushed to it or read from it. Its
+data sits in `/mnt/user/appdata/avior_mediamanagement/movie-db/`, which compose
+mounts; the shared media library is the one external resource, and reusing what
+its files and logs already say beats writing new code for it.
+
 ## UI: every table column is sortable
 
 Every data table in the GUI must sort by **any** column on a click of its header,
