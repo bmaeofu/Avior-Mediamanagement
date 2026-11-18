@@ -682,6 +682,8 @@ export const de: Record<string, string> = {
   "Rating": "Bewertung",
   "Rating, status and note": "Bewertung, Status und Notiz",
   "Watch status": "Status",
+  "Mark status": "Status",
+  "Any status": "Jeder Status",
   "Status new": "Neu",
   "Status watching": "Schauen",
   "Status seen": "Gesehen",

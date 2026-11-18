@@ -402,6 +402,9 @@ export interface LibraryQuery {
   toDate?: string | null;
   minMinutes?: number | null;
   maxMinutes?: number | null;
+  // The account's watch status of the film a recording belongs to; the server
+  // knows the film through the works copy, so this filters every recording.
+  markStatus?: string | null;
 }
 
 export function getLibrary(query: LibraryQuery = {}): Promise<LibraryResponse> {
@@ -420,6 +423,7 @@ export function getLibrary(query: LibraryQuery = {}): Promise<LibraryResponse> {
   if (query.toDate) params.set("to_date", query.toDate);
   if (query.minMinutes) params.set("min_minutes", String(query.minMinutes));
   if (query.maxMinutes) params.set("max_minutes", String(query.maxMinutes));
+  if (query.markStatus) params.set("mark_status", query.markStatus);
   params.set("limit", String(query.limit ?? 100));
   params.set("offset", String(query.offset ?? 0));
   return request(`/api/library?${params.toString()}`);

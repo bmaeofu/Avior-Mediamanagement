@@ -19,7 +19,7 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from pathlib import Path
-from typing import Iterable, Mapping, Sequence
+from typing import Callable, Iterable, Mapping, Sequence
 
 from .domain import EpgEvent
 from .genres import classify, directory_genre, library_genre, matches
@@ -1317,6 +1317,8 @@ def library_search(
     year_to: int | None = None,
     genres_known: int | None = None,
     episode_patterns: Sequence[object] = (),
+    mark_status_ids: frozenset[int] | None = None,
+    tmdb_of: Callable[[str], int | None] | None = None,
 ) -> dict[str, object]:
     """The recordings in the index that match a title fragment or a genre.
 
@@ -1373,6 +1375,12 @@ def library_search(
             or movie.path.as_posix() == root_prefix
         )
         and (not status_needle or movie.log_status.casefold() == status_needle)
+        # The account's watch status lives with the work, and the work is the
+        # film the file belongs to - a lookup, no sidecar read.
+        and (
+            mark_status_ids is None
+            or (tmdb_of is not None and tmdb_of(movie.path.as_posix()) in mark_status_ids)
+        )
         # The release year comes from the file name or the sidecar. A row without
         # one cannot satisfy a year question, so it drops out of the range.
         and (

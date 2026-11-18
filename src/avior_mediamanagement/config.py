@@ -102,6 +102,11 @@ class MediaConfig(StrictModel):
     # in the Media Library search while the library has no hit - named as
     # Avior-Go will name them - but never enter the index the planner decides on.
     pending_paths: tuple[str, ...] = ()
+    # Where the film database's file paths live in this container. It stores them
+    # as Kodi sees them, rooted at "/media"; the same files sit under these roots
+    # here, so both spellings are kept and a library row finds its film either
+    # way. Kodi and Avior reach the same share, only through different mounts.
+    kodi_path_roots: tuple[str, ...] = ("/media/tv",)
 
     # Series banners that broadcasters prepend and the EPG omits, e.g.
     # "Heiter bis toedlich - Morden im Norden (3)". The planner also tries the

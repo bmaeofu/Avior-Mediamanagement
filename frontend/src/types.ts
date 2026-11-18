@@ -391,6 +391,7 @@ export interface PoolEntry {
    * The plan's comparison with the library copy: "equal", "better" or "worse".
    * A short pool puts the duplicate-length line from the .INFO.log here instead.
    */
+  /** The plan's comparison ("equal"/"better"/"worse") or the module's line. */
   verdict?: string | null;
   /** Accepted shortfall for that slot length, in minutes. */
   tolerance_minutes?: number | null;

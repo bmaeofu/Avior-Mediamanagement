@@ -54,6 +54,12 @@ stack: `movie-db` serves
 `x-user-email` and `x-user-groups`. The film database therefore has no login of
 its own and needs no session; a request without those headers is refused.
 
+The film database's own data names files as Kodi sees them (`/media/FilmeHD/…`),
+while the share is mounted here one level deeper (`/media/tv/FilmeHD/…`); the
+container resolves a stored path at the direct place first and then under
+`MEDIA_PATH_PREFIX` (default `/media/tv`), which is what makes the posters and
+file links of the Kodi entries appear.
+
 The stack needs `TMDB_API_KEY` (and optionally `OMDB_API_KEY`) for that container,
 and the data directory exists once:
 

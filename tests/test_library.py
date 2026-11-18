@@ -699,3 +699,28 @@ def test_rating_status_and_note_are_editable_beside_the_two_checkboxes(
         "/api/library/marks/detail",
         json={"path": row["path"], "status": "egal"},
     ).status_code == 400
+
+
+def test_the_watch_status_filter_runs_over_the_whole_index(tmp_path: Path) -> None:
+    """The film's status comes from the works copy, not from the page's rows."""
+    client = _quality_app(tmp_path, ["Alpha", "Beta"])
+    client.post("/api/auth/login", json={"username": "admin", "password": "admin"})
+    rows = client.get("/api/library").json()["recordings"]
+    alpha = next(row for row in rows if row["name"] == "Alpha")
+
+    # The standby database knows this file; the account marked the film.
+    client.app.state.timer_service.works.replace(  # type: ignore[attr-defined]
+        [(alpha["path"], 424242, "Alpha")]
+    )
+    client.app.state.timer_service.media_marks.set_status(  # type: ignore[attr-defined]
+        "admin", 424242, "gesehen"
+    )
+
+    filtered = client.get("/api/library", params={"mark_status": "gesehen"}).json()
+    assert [row["name"] for row in filtered["recordings"]] == ["Alpha"]
+    assert filtered["total"] == 1
+
+    other = client.get("/api/library", params={"mark_status": "kein_interesse"}).json()
+    assert other["recordings"] == []
+    # An unknown value is a bad request, not an empty list.
+    assert client.get("/api/library", params={"mark_status": "egal"}).status_code == 400

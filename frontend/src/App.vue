@@ -34,11 +34,9 @@ import {
   getStatus,
   getLibrary,
   getLibraryMarkDetail,
-  getLibraryMarks,
   getLibrarySidecar,
   getLibrarySidecars,
   getLibrarySuggestions,
-  setLibraryMark,
   setLibraryMarkDetail,
   rescanLibrary,
   getPoolReports,
@@ -298,6 +296,8 @@ const globalMinMinutes = ref("");
 const globalMaxMinutes = ref("");
 const globalYearFrom = ref("");
 const globalYearTo = ref("");
+// The same watch-status filter as the Media Library, over the same works copy.
+const globalMarkStatus = ref<string | null>(null);
 type GlobalSortField =
   | "name"
   | "episode"
@@ -306,8 +306,6 @@ type GlobalSortField =
   | "recorded"
   | "length"
   | "audio"
-  | "watched"
-  | "wanted"
   | "rating"
   | "status";
 const globalSortField = ref<GlobalSortField>("name");
@@ -1592,6 +1590,9 @@ const libraryQuery = ref("");
 const libraryGenre = ref<string | null>(null);
 const libraryRoot = ref<string | null>(null);
 const libraryStatus = ref<string | null>(null);
+// The watch status of the film a recording belongs to. The server resolves the
+// film through its works copy, so this filters every recording, not a page.
+const libraryMarkStatus = ref<string | null>(null);
 // Length and log state are only known for the rows whose log was read, so these
 // two filter what is loaded - not the 67,000 names of the index. The note under
 // the filter bar says so; a server-side length filter would have to read every
@@ -1621,37 +1622,8 @@ const libraryLogStatuses = computed(() => [
 const libraryLimit = ref(100);
 const libraryOffset = ref(0);
 const libraryResult = ref<LibraryResponse | null>(null);
-// Seen / still to watch, per account, keyed by the work's Avior name key. One
-// mark therefore covers every copy of the same film or episode.
-const libraryMarks = ref<Record<string, LibraryMark>>({});
-const marksFor = (key?: string | null): LibraryMark =>
-  libraryMarks.value[key ?? ""] ?? { watched: false, wanted: false };
-
-async function toggleLibraryMark(
-  row: { path?: string | null; mark_key?: string | null },
-  kind: "watched" | "wanted",
-): Promise<void> {
-  const path = row.path ?? "";
-  const key = row.mark_key ?? "";
-  if (!path || !key) return;
-  const before = marksFor(key);
-  const next = { ...before, [kind]: !before[kind] };
-  libraryMarks.value = { ...libraryMarks.value, [key]: next };
-  try {
-    // The service resolves the work from the file: one mark covers every copy,
-    // and the answer names the key it settled on.
-    const saved = await setLibraryMark(path, { [kind]: next[kind] });
-    libraryMarks.value = {
-      ...libraryMarks.value,
-      [saved.key]: { watched: saved.watched, wanted: saved.wanted },
-    };
-  } catch (error) {
-    libraryMarks.value = { ...libraryMarks.value, [key]: before };
-    apiErrors.value = { ...apiErrors.value, marks: errorMessage(error) };
-  }
-}
 // The editor behind the star button: rating, watch status and note of one work,
-// read from the same row the two checkboxes use.
+// read from the same row the list prints.
 const markEditor = ref<{
   path: string;
   name: string;
@@ -1686,6 +1658,12 @@ function applyWorkFields(
     seriesResult.value = { ...series, library: patch(series.library ?? []) };
   }
 }
+
+/// The status filter: "any" plus the four values a status can take.
+const MARK_STATUS_FILTERS = computed(() => [
+  { value: null, title: t("Any status") },
+  ...MARK_STATUSES.map((option) => ({ value: option.value, title: t(option.label) })),
+]);
 
 /// The status a row carries, in the language of the page.
 function statusLabel(value?: string | null): string {
@@ -1745,11 +1723,6 @@ async function saveMarkEditor(): Promise<void> {
       status: editor.status,
       note: editor.note.trim() || null,
     });
-    // The two checkboxes read the same row; keep the local map in step.
-    libraryMarks.value = {
-      ...libraryMarks.value,
-      [saved.key]: { watched: saved.watched, wanted: saved.wanted },
-    };
     applyWorkFields(saved.key, { rating: saved.rating, status: saved.status });
     markEditor.value = null;
   } catch (error) {
@@ -1803,6 +1776,7 @@ async function loadLibrary(resetOffset = false): Promise<void> {
       kind: libraryGenre.value,
       root: libraryRoot.value,
       logStatus: libraryStatus.value,
+      markStatus: libraryMarkStatus.value,
       // The server order decides which rows are paged in; the column order below
       // decides how they are shown. Title is the one field both can provide.
       sort: librarySortKey(),
@@ -1894,8 +1868,6 @@ type LibrarySortField =
   | "length"
   | "log"
   | "errors"
-  | "watched"
-  | "wanted"
   | "rating"
   | "status"
   | "year";
@@ -1996,10 +1968,6 @@ const visibleLibraryRows = computed(() => {
           return row.log_status || "";
         case "errors":
           return row.errors ?? -1;
-        case "watched":
-          return marksFor(row.mark_key).watched ? 1 : 0;
-        case "wanted":
-          return marksFor(row.mark_key).wanted ? 1 : 0;
         case "rating":
           return (
             row.rating ??
@@ -2175,6 +2143,7 @@ function clearLibraryFilters(): void {
   libraryGenre.value = null;
   libraryRoot.value = null;
   libraryStatus.value = null;
+  libraryMarkStatus.value = null;
   libraryFrom.value = "";
   libraryTo.value = "";
   libraryLengthRange.value = null;
@@ -2256,8 +2225,6 @@ const sortedSeriesLibrary = computed(() =>
       case "recorded": return row.recorded_at;
       case "resolution": return row.resolution ? Number(row.resolution.split("x")[1]) : null;
       case "length": return row.duration_minutes;
-      case "watched": return marksFor(row.mark_key).watched ? 1 : 0;
-      case "wanted": return marksFor(row.mark_key).wanted ? 1 : 0;
       case "rating": return row.rating;
       case "status": return row.status;
       default: return row.episode;
@@ -2330,8 +2297,6 @@ const sortedCaps = computed(() =>
 const sortedPending = computed(() =>
   sortedRows("pending", libraryResult.value?.pending ?? [], (row, field) => {
     if (field === "recorded") return row.recorded_at;
-    if (field === "watched") return marksFor(row.mark_key).watched ? 1 : 0;
-    if (field === "wanted") return marksFor(row.mark_key).wanted ? 1 : 0;
     if (field === "rating") return row.rating;
     if (field === "status") return row.status;
     return row.name;
@@ -2604,9 +2569,6 @@ async function refreshAll(): Promise<void> {
     const plansTimers = isAdmin || session.value?.role === "user_ti";
     await Promise.all([
       statusTask,
-      loadResource("marks", getLibraryMarks, (value) => {
-        libraryMarks.value = value.marks;
-      }),
       // The configuration is readable for every role; only editing it needs an
       // administrator, and the tab for that is not shown to anybody else.
       loadResource("channels", getChannels, (value) => {
@@ -3221,10 +3183,6 @@ function globalSortValue(row: LibraryRow): string | number {
     case "audio":
       // Rows without a log carry no codec; they sort behind the known ones.
       return (row.audio ?? "").toLowerCase();
-    case "watched":
-      return marksFor(row.mark_key).watched ? 1 : 0;
-    case "wanted":
-      return marksFor(row.mark_key).wanted ? 1 : 0;
     case "rating":
       return (
         row.rating ??
@@ -3339,6 +3297,7 @@ function clearGlobalFilters(): void {
   globalMaxMinutes.value = "";
   globalYearFrom.value = "";
   globalYearTo.value = "";
+  globalMarkStatus.value = null;
   void runGlobalSearch(true);
 }
 
@@ -3411,6 +3370,7 @@ async function runGlobalSearch(resetPage = false): Promise<void> {
         maxMinutes: globalMaxMinutes.value.trim() ? Number(globalMaxMinutes.value) : null,
         yearFrom: globalYearFrom.value.trim() ? Number(globalYearFrom.value) : null,
         yearTo: globalYearTo.value.trim() ? Number(globalYearTo.value) : null,
+        markStatus: globalMarkStatus.value,
         pending: true,
       });
       if (sequence !== globalSequence) return;
@@ -3782,6 +3742,18 @@ onBeforeUnmount(() => {
                 <v-text-field v-model="globalMaxMinutes" type="number" min="0" suffix="min" :label="t('Duration to')" class="filter-narrow" density="compact" hide-details @update:model-value="onGlobalFilter" />
                 <v-text-field v-model="globalYearFrom" type="number" min="1888" :label="t('Year from')" class="filter-year" density="compact" hide-details @update:model-value="onGlobalFilter" />
                 <v-text-field v-model="globalYearTo" type="number" min="1888" :label="t('Year to')" class="filter-year" density="compact" hide-details @update:model-value="onGlobalFilter" />
+                <v-select
+                  v-model="globalMarkStatus"
+                  class="filter-narrow"
+                  :items="MARK_STATUS_FILTERS"
+                  item-title="title"
+                  item-value="value"
+                  :label="t('Mark status')"
+                  density="compact"
+                  hide-details
+                  clearable
+                  @update:model-value="onGlobalFilter"
+                />
                 <!-- Name and episode counter are the orders the index can produce
                      for every hit; the other columns order what is loaded. -->
                 <!-- An icon keeps the whole filter bar on one line: the label cost
@@ -3816,8 +3788,7 @@ onBeforeUnmount(() => {
                           <th class="sortable" @click="toggleGlobalSort('recorded')">{{ t("Recorded") }}<v-icon v-if="globalSortField === 'recorded'" :icon="globalSortDescending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th>
                           <th class="sortable" @click="toggleGlobalSort('length')">{{ t("Length") }}<v-icon v-if="globalSortField === 'length'" :icon="globalSortDescending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th>
                           <th class="sortable" @click="toggleGlobalSort('audio')">{{ t("Audio") }}<v-icon v-if="globalSortField === 'audio'" :icon="globalSortDescending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th>
-                          <th class="sortable" @click="toggleGlobalSort('watched')">{{ t("Seen") }}<v-icon v-if="globalSortField === 'watched'" :icon="globalSortDescending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th>
-                          <th class="sortable" @click="toggleGlobalSort('wanted')">{{ t("Wanted") }}<v-icon v-if="globalSortField === 'wanted'" :icon="globalSortDescending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th><th class="sortable" @click="toggleGlobalSort('rating')">{{ t("Rating") }}<v-icon v-if="globalSortField === 'rating'" :icon="globalSortDescending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th><th class="sortable" @click="toggleGlobalSort('status')">{{ t("Watch status") }}<v-icon v-if="globalSortField === 'status'" :icon="globalSortDescending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th>
+                          <th class="sortable" @click="toggleGlobalSort('rating')">{{ t("Rating") }}<v-icon v-if="globalSortField === 'rating'" :icon="globalSortDescending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th><th class="sortable" @click="toggleGlobalSort('status')">{{ t("Mark status") }}<v-icon v-if="globalSortField === 'status'" :icon="globalSortDescending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th>
                           <th></th>
                         </tr>
                       </thead>
@@ -3829,1029 +3800,15 @@ onBeforeUnmount(() => {
                           <td class="date-cell">{{ row.recorded_at ? formatDate(row.recorded_at) : "—" }}</td>
                           <td>{{ row.duration_minutes ? `${row.duration_minutes} min` : "—" }}</td>
                           <td>{{ row.audio || "—" }}</td>
-                          <td>
-                            <v-checkbox-btn
-                              :model-value="marksFor(row.mark_key).watched"
-                              density="compact"
-                              :aria-label="t('Seen')"
-                              @update:model-value="toggleLibraryMark(row, 'watched')"
-                            />
-                          </td>
-                          <td>
-                            <v-checkbox-btn
-                              :model-value="marksFor(row.mark_key).wanted"
-                              density="compact"
-                              :aria-label="t('Wanted')"
-                              @update:model-value="toggleLibraryMark(row, 'wanted')"
-                            />
-                          </td>
                           <td>{{ row.rating ?? "—" }}</td>
                         <td>{{ statusLabel(row.status) }}</td>
                           <td>
                             <v-btn v-if="playUrl(row)" size="x-small" variant="tonal" color="primary" prepend-icon="mdi-play" @click="play(row)">{{ t("Play") }}</v-btn>
-                            <v-btn size="x-small" variant="outlined" color="primary" prepend-icon="mdi-text-box-outline" :title="`Description of ${row.name}`" @click="openSidecars(row.path, 'description')">{{ t("DESC") }}</v-btn>
-                            <v-btn
-  size="x-small"
-  variant="outlined"
-  color="primary"
-  prepend-icon="mdi-star-outline"
-  :title="t('Rating, status and note')"
-  @click="openMarkEditor(row)"
->{{ t("MARKS") }}</v-btn>
-                            <v-btn size="x-small" variant="outlined" prepend-icon="mdi-file-document-multiple-outline" :title="`Text files beside ${row.name}`" @click="openSidecars(row.path)">{{ t("RECINFO") }}</v-btn>
-                          </td>
-                        </tr>
-                      </tbody>
-                    </table>
-                  </div>
-                  <div v-if="globalPageCount > 1" class="table-pager global-pager">
-                    <span class="muted small-note">{{ t("Page {page} of {pages}", { page: globalPage + 1, pages: globalPageCount }) }}</span>
-                    <div class="pager-buttons">
-                      <v-btn size="small" variant="text" :disabled="globalPage === 0" @click="globalGoToPage(globalPage - 1)">{{ t("Previous") }}</v-btn>
-                      <v-btn size="small" variant="text" :disabled="globalPage >= globalPageCount - 1" @click="globalGoToPage(globalPage + 1)">{{ t("Next") }}</v-btn>
-                    </div>
-                  </div>
-                </section>
-
-                <section class="global-group">
-                  <p class="eyebrow">{{ t("RECORDING DRIVE") }}<span class="muted small-note"> · {{ globalRecordingRows.length }}</span></p>
-                  <div v-if="!globalRecordingRows.length" class="muted small-note">{{ t("Nothing there.") }}</div>
-                  <div v-else class="table-scroll">
-                    <table class="data-table">
-                      <thead>
-                        <tr>
-                          <th class="sortable" :title="t('Click to sort by name, again for descending, again for the episode order')" @click="toggleGlobalSort('name')">{{ t("Name") }}<v-icon v-if="globalSortField === 'name'" :icon="globalSortDescending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /><v-icon v-else-if="globalSortField === 'episode'" icon="mdi-sort-numeric-descending" size="14" /></th>
-                          <th class="sortable" @click="toggleGlobalSort('genre')">{{ t("Genre") }}<v-icon v-if="globalSortField === 'genre'" :icon="globalSortDescending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th>
-                          <th class="sortable" @click="toggleGlobalSort('year')">{{ t("Year") }}<v-icon v-if="globalSortField === 'year'" :icon="globalSortDescending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th>
-                          <th class="sortable" @click="toggleGlobalSort('recorded')">{{ t("Recorded") }}<v-icon v-if="globalSortField === 'recorded'" :icon="globalSortDescending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th>
-                          <th class="sortable" @click="toggleGlobalSort('length')">{{ t("Length") }}<v-icon v-if="globalSortField === 'length'" :icon="globalSortDescending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th>
-                          <th class="sortable" @click="toggleGlobalSort('audio')">{{ t("Audio") }}<v-icon v-if="globalSortField === 'audio'" :icon="globalSortDescending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th>
-                          <th class="sortable" @click="toggleGlobalSort('watched')">{{ t("Seen") }}<v-icon v-if="globalSortField === 'watched'" :icon="globalSortDescending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th>
-                          <th class="sortable" @click="toggleGlobalSort('wanted')">{{ t("Wanted") }}<v-icon v-if="globalSortField === 'wanted'" :icon="globalSortDescending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th><th class="sortable" @click="toggleGlobalSort('rating')">{{ t("Rating") }}<v-icon v-if="globalSortField === 'rating'" :icon="globalSortDescending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th><th class="sortable" @click="toggleGlobalSort('status')">{{ t("Watch status") }}<v-icon v-if="globalSortField === 'status'" :icon="globalSortDescending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th>
-                          <th></th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        <tr v-for="row in globalRecordingRows" :key="row.path">
-                          <td>
-                            <strong>{{ row.name }}</strong>
-                            <span class="table-subtitle">{{ row.path }}</span>
-                            <span v-for="path in row.library_matches ?? []" :key="path" class="table-subtitle">
-                              {{ t("Same Avior name in library: {path}", { path }) }}
-                            </span>
-                          </td>
-                          <td>{{ row.genre || "—" }}</td>
-                          <td>{{ row.year ?? "—" }}</td>
-                          <td class="date-cell">{{ row.recorded_at ? formatDate(row.recorded_at) : "—" }}</td>
-                          <td>{{ row.duration_minutes ? `${row.duration_minutes} min` : "—" }}</td>
-                          <td>{{ row.audio || "—" }}</td>
-                          <td>
-                            <v-checkbox-btn
-                              :model-value="marksFor(row.mark_key).watched"
-                              density="compact"
-                              :aria-label="t('Seen')"
-                              @update:model-value="toggleLibraryMark(row, 'watched')"
-                            />
-                          </td>
-                          <td>
-                            <v-checkbox-btn
-                              :model-value="marksFor(row.mark_key).wanted"
-                              density="compact"
-                              :aria-label="t('Wanted')"
-                              @update:model-value="toggleLibraryMark(row, 'wanted')"
-                            />
-                          </td>
-                          <td>{{ row.rating ?? "—" }}</td>
-                        <td>{{ statusLabel(row.status) }}</td>
-                          <td>
-                            <v-btn v-if="playUrl(row)" size="x-small" variant="tonal" color="primary" prepend-icon="mdi-play" @click="play(row)">{{ t("Play") }}</v-btn>
-                            <v-btn size="x-small" variant="outlined" color="primary" prepend-icon="mdi-text-box-outline" :title="`Description of ${row.name}`" @click="openSidecars(row.path, 'description')">{{ t("DESC") }}</v-btn>
-                            <v-btn
-  size="x-small"
-  variant="outlined"
-  color="primary"
-  prepend-icon="mdi-star-outline"
-  :title="t('Rating, status and note')"
-  @click="openMarkEditor(row)"
->{{ t("MARKS") }}</v-btn>
-                            <v-btn size="x-small" variant="outlined" prepend-icon="mdi-file-document-multiple-outline" :title="`Text files beside ${row.name}`" @click="openSidecars(row.path)">{{ t("RECINFO") }}</v-btn>
-                          </td>
-                        </tr>
-                      </tbody>
-                    </table>
-                  </div>
-                </section>
-
-                <section class="global-group">
-                  <p class="eyebrow">{{ t("TIMERS") }}<span class="muted small-note"> · {{ globalTimerRows.length }}</span></p>
-                  <div v-if="!globalTimerRows.length" class="muted small-note">{{ t("Nothing there.") }}</div>
-                  <!-- The same table as the timer list: every column, the reason and
-                       the row actions, so a search hit can be read and acted on here. -->
-                  <TimerTable
-                    v-else
-                    :items="overviewTimerRows"
-                    :timezone="status?.timezone ?? config?.timer.timezone ?? 'Europe/Berlin'"
-                    :sort-field="overviewTimerSortField"
-                    :sort-descending="overviewTimerSortDescending"
-                    @sort="sortOverviewTimers"
-                    @exclude="onExcludeTimer"
-                    @text="(timer) => timer.existing && openSidecars(timer.existing)"
-                    @desc="showTimerDescription"
-                    @play="play"
-                  />
-                </section>
-              </template>
-            </v-card>
-
-            <v-alert
-              v-if="status?.unavailable_channels?.length"
-              type="warning"
-              variant="tonal"
-              class="run-error"
-              density="compact"
-            >
-              <div class="run-error-title">{{ t("Configured channels are not in the Media Server") }}</div>
-              <ul class="channel-list">
-                <li v-for="name in status.unavailable_channels" :key="name">{{ name }}</li>
-              </ul>
-            </v-alert>
-
-            <div class="metric-grid">
-              <v-card class="metric-card">
-                <div class="metric-top"><span>{{ t("Media Server") }}</span><v-icon icon="mdi-server-network" /></div>
-                <div class="metric-value" :class="`text-${connectionColor}`">{{ connectionLabel }}</div>
-                <div class="metric-foot">{{ status?.server_url ?? t("URL not configured") }}</div>
-              </v-card>
-              <v-card class="metric-card">
-                <div class="metric-top"><span>{{ t("EPG events reviewed") }}</span><v-icon icon="mdi-calendar-search" /></div>
-                <div class="metric-value">{{ status?.epg_events_seen ?? 0 }}</div>
-                <div class="metric-foot">
-                  {{ status?.epg_refreshed_at
-                     ? t("EPG fetched {when}", { when: new Date(status.epg_refreshed_at).toLocaleString(dateLocale) })
-                     : t("EPG not fetched yet") }}
-                </div>
-              </v-card>
-              <v-card class="metric-card">
-                <div class="metric-top"><span>{{ t("Managed timers") }}</span><v-icon icon="mdi-timer-check-outline" /></div>
-                <div class="metric-value">{{ timers.managed.length }}</div>
-                <div class="metric-foot">{{ t("{count} external timers left untouched", { count: timers.external.length }) }}</div>
-              </v-card>
-              <v-card class="metric-card">
-                <div class="metric-top"><span>{{ t("Last reconciliation") }}</span><v-icon icon="mdi-clock-outline" /></div>
-                <div class="metric-value metric-date">{{ formatDate(status?.last_run_at) }}</div>
-                <div class="metric-foot">{{ status?.last_error ?? "Latest service result" }}</div>
-              </v-card>
-            </div>
-
-            <div class="overview-grid">
-              <v-card class="content-card">
-                <div class="card-heading">
-                  <div><h3>{{ t("Configured movie roots") }} <span class="eyebrow">{{ t("Library") }}</span></h3></div>
-                  <v-chip size="small" :color="status?.scan_errors.length ? 'warning' : 'success'" variant="tonal">
-                    {{ status?.scan_errors.length ? t("Needs attention") : status?.library_scanned_at ? t("{count} recordings", { count: (status?.library_movies ?? 0).toLocaleString(dateLocale) }) : t("Waiting for scan") }}
-                  </v-chip>
-                </div>
-                <div v-if="rootList.length" class="root-list">
-                  <div v-for="root in rootList" :key="root" class="root-row">
-                    <span class="root-indicator" :class="scannedRootSet.has(root) ? 'root-ok' : 'root-pending'" />
-                    <span class="root-path">{{ root }}</span>
-                    <span class="root-state">
-                      <template v-if="scannedRootSet.has(root)">
-                        {{ t("{count} files", { count: (status?.root_counts?.[root] ?? 0).toLocaleString(dateLocale) }) }}
-                        <template v-if="status?.root_bytes?.[root]">
-                          · {{ formatBytes(status.root_bytes[root]) }}
-                        </template>
-                      </template>
-                      <template v-else>{{ t(status?.last_run_at ? "Not scanned yet" : "Not scanned") }}</template>
-                    </span>
-                  </div>
-                </div>
-                <div v-else class="empty-state">{{ t("Configure at least one movie root.") }}</div>
-                <v-alert v-for="error in status?.scan_errors ?? []" :key="error" class="root-error" type="error" variant="tonal" density="compact">{{ error }}</v-alert>
-              </v-card>
-
-              <v-card class="content-card">
-                <div class="card-heading">
-                  <div><h3>{{ t("Reconciliation result") }} <span class="eyebrow">{{ t("Latest run") }}</span></h3></div>
-                  <v-chip size="small" :color="statusColor" variant="tonal">{{ status?.status ?? "not-run" }}</v-chip>
-                </div>
-                <div v-if="status?.status === 'running'" class="phase-live">
-                  <strong>{{ t(status?.phase || "working") }}</strong>
-                  <span v-if="status?.phase_detail"> · {{ status.phase_detail }}</span>
-                </div>
-                <div class="run-counts">
-                  <div><strong>{{ status?.timers_added ?? 0 }}</strong><span>{{ t("added") }}</span></div>
-                  <div><strong>{{ status?.timers_edited ?? 0 }}</strong><span>{{ t("edited") }}</span></div>
-                  <div><strong>{{ status?.timers_deleted ?? 0 }}</strong><span>{{ t("removed") }}</span></div>
-                  <div><strong>{{ status?.timers_skipped ?? 0 }}</strong><span>{{ t("skipped") }}</span></div>
-                </div>
-                <v-alert v-for="conflict in status?.reconciliation_conflicts ?? []" :key="conflict" class="root-error" type="warning" variant="tonal" density="compact">{{ conflict }}</v-alert>
-                <p v-if="!status?.reconciliation_conflicts.length && !status?.last_error" class="muted small-note">{{ t("Managed timers are reconciled against current EPG and library data.") }}</p>
-                <div v-if="status?.phase_timings && Object.keys(status.phase_timings).length" class="phase-timings">
-                  <span v-for="(seconds, phase) in status.phase_timings" :key="phase" class="phase-item">
-                    {{ phase }} {{ seconds.toFixed(1) }}s
-                  </span>
-                </div>
-              </v-card>
-            </div>
-          </v-window-item>
-
-          <v-window-item value="configuration">
-            <section class="section-heading">
-              <div>
-                <div class="heading-line"><h2>{{ t("Configuration") }} <span class="eyebrow">{{ t("Automation policy") }}</span></h2>
-                <v-menu location="bottom start" offset="6">
-                  <template #activator="{ props }">
-                    <v-btn v-bind="props" class="info-button" icon="mdi-information-outline" variant="text" size="small" :title="t('About this view')" :aria-label="t('About this view')" />
-                  </template>
-                  <v-card class="info-card"><div class="info-text">{{ t("Edit the channel whitelist, film rules, library roots, quality policy, and timer defaults.") }}</div></v-card>
-                </v-menu></div>
-              </div>
-              <div class="heading-actions">
-                <v-btn color="primary" prepend-icon="mdi-content-save-check-outline" :disabled="!config || !configEditing" :loading="saving" @click="saveConfirmation = true">{{ t("Save and apply") }}</v-btn>
-                <v-btn
-                  variant="outlined"
-                  prepend-icon="mdi-eye-outline"
-                  :loading="rulePlanMode === 'preview'"
-                  :disabled="rulePlanMode !== null || configDirty"
-                  :title="configDirty ? t('Save the configuration first') : ''"
-                  @click="runRulePlan(true)"
-                >
-                  {{ t("Preview rule change") }}</v-btn>
-                <v-btn
-                  variant="outlined"
-                  color="primary"
-                  prepend-icon="mdi-playlist-check"
-                  :loading="rulePlanMode === 'apply'"
-                  :disabled="rulePlanMode !== null || configDirty"
-                  :title="configDirty ? t('Save the configuration first') : ''"
-                  @click="runRulePlan(false)"
-                >
-                  {{ t("Apply rule change") }}</v-btn>
-              </div>
-            </section>
-
-            <v-alert
-              v-if="rulePlan"
-              :type="rulePlan.mode === 'preview' ? 'info' : 'success'"
-              variant="tonal"
-              class="run-error"
-              density="compact"
-              closable
-              @click:close="rulePlan = null"
-            >
-              <div class="run-error-title">
-                {{ t(rulePlan.mode === "preview" ? "Preview of the current rules - nothing was written" : "Rules applied") }}
-              </div>
-              <p>
-                {{ t("{count} to add,", { count: rulePlan.result.timers_added }) }}
-                {{ t("{count} to update,", { count: rulePlan.result.timers_edited }) }}
-                {{ t("{count} to remove,", { count: rulePlan.result.timers_deleted }) }}
-                {{ t("{count} unchanged.", { count: rulePlan.result.timers_skipped }) }}
-              </p>
-              <ul v-if="rulePlan.result.reconciliation_conflicts.length" class="channel-list">
-                <li v-for="conflict in rulePlan.result.reconciliation_conflicts" :key="conflict">{{ conflict }}</li>
-              </ul>
-              <p class="muted">
-                {{ t("EPG snapshot and library were reused: no scan, no EPG fetch, {seconds} s for the commit.", { seconds: rulePlan.result.phase_timings.commit?.toFixed(1) ?? "0.0" }) }}
-              </p>
-            </v-alert>
 
 
 
-            <v-alert v-if="configError" class="config-alert" type="error" variant="tonal">{{ configError }}</v-alert>
-            <v-alert class="config-alert" type="info" variant="tonal" density="compact">
-              {{ t("Server credentials remain in environment secrets. A valid save stores the configuration; the next scheduled cycle applies it.") }}</v-alert>
 
-            <v-alert v-if="!configEditing" class="config-alert" type="info" variant="tonal" density="compact">
-              {{ t("Read-only view. Editing is off; turning it on reloads the file from disk, so the form starts from the state that is really there.") }}</v-alert>
-            <v-switch
-              v-model="configEditing"
-              :label="t('Edit configuration')"
-              color="primary"
-              hide-details
-              inset
-              class="edit-toggle"
-              @update:model-value="onToggleConfigEditing"
-            />
 
-            <div v-if="config" class="config-layout" :class="{ 'config-readonly': !configEditing }">
-              <div class="config-sections">
-                <v-card class="content-card">
-                  <div class="card-heading"><div><h3>{{ t("Media Server") }} <span class="eyebrow">{{ t("Connection") }}</span></h3></div><v-icon icon="mdi-server-outline" /></div>
-                  <v-text-field v-model="config.server.base_url" :label="t('Base URL')" :placeholder="t('http://dvbms:8089')" />
-                  <v-text-field v-model="config.avior_go.mongo_url" :label="t('Avior MongoDB URL')" :placeholder="t('mongodb://192.168.178.75:27017')" />
-                  <v-text-field v-model="config.avior_go.database" :label="t('Database')" />
-                  <v-text-field v-model.number="config.avior_go.timeout_seconds" type="number" min="1" max="60" :label="t('Connection timeout (s)')" />
-                  <p class="muted small-note">{{ t("Read-only `name_exclude` and `sub_exclude` collections (`Name` field) supply the live filename filters.") }}</p>
-                  <div class="credential-note"><v-icon icon="mdi-lock-check-outline" size="18" />
-                    {{ t(config.server.authenticated ? "Credentials are supplied securely by the service environment." : "No authenticated credentials are configured.") }}
-                  </div>
-                </v-card>
-
-                <v-card class="content-card">
-                  <div class="card-heading"><div><h3>{{ t("Allowed HD channels") }} <span class="eyebrow">{{ t("Channel whitelist") }}</span></h3></div><v-chip size="small" variant="tonal">{{ config.channels.length }} selected</v-chip></div>
-                  <p class="muted small-note">{{ t("Only checked channels are scanned. New DVBMS channels are never added implicitly.") }}</p>
-                  <div v-if="uniqueChannels.length" class="channel-grid">
-                    <v-checkbox
-                      v-for="entry in uniqueChannels"
-                      :key="entry.channel.channel_id"
-                      :model-value="isAllowed(entry)"
-                      :label="entry.channel.name"
-                      color="primary"
-                      hide-details
-                      @update:model-value="setAllowed(entry, $event)"
-                    />
-                  </div>
-                  <v-alert v-else type="warning" variant="tonal" density="compact">{{ t("No DVBMS channels are available. Check the service connection.") }}</v-alert>
-                  <div v-if="config.channels.some((item) => !uniqueChannels.some((entry) => entry.channel.channel_id === item.channel_id))" class="orphan-channels">
-                    {{ t("Configured channel IDs not currently returned by DVBMS are retained until removed or restored.") }}</div>
-                </v-card>
-
-                <v-card class="content-card">
-                  <div class="card-heading"><div><h3>{{ t("Recursive search paths") }} <span class="eyebrow">{{ t("Movie library") }}</span></h3></div><v-icon icon="mdi-folder-search-outline" /></div>
-                  <div v-for="(path, index) in config.media.search_paths" :key="index" :data-path-index="index" class="path-row">
-                    <v-text-field v-model="config.media.search_paths[index]" :label="t('Container path')" hide-details />
-                    <v-btn icon="mdi-delete-outline" variant="text" color="error" aria-label="Remove search path" @click="removeSearchPath(index)" />
-                  </div>
-                  <div class="path-add">
-                    <v-text-field v-model="pathToAdd" :label="t('Add a path under /media')" hide-details @keyup.enter="addSearchPath" />
-                    <v-btn variant="tonal" prepend-icon="mdi-plus" @click="addSearchPath">{{ t("Add path") }}</v-btn>
-                  </div>
-                  <p class="muted small-note">{{ t("Only .mkv files are inspected. All paths must remain under the read-only /media mount.") }}</p>
-                </v-card>
-
-                <v-card class="content-card">
-                  <div class="card-heading">
-                    <div><h3>{{ t("Film rules") }} <span class="eyebrow">{{ t("Film classification") }}</span></h3></div>
-                    <div class="rule-actions">
-                      <v-btn variant="text" size="small" :loading="previewing" @click="refreshRuleMatches">{{ t("Count matches") }}</v-btn>
-                      <v-btn variant="tonal" size="small" prepend-icon="mdi-plus" @click="addRule">{{ t("Add rule") }}</v-btn>
-                    </div>
-                  </div>
-                  <p class="muted small-note">
-                    {{ t("Rules run deterministically over EPG fields. New rules start disabled; an optional LLM only classifies unresolved events. “Count matches” runs the rules against the current EPG snapshot, so a condition that never fires is visible before saving.") }}</p>
-                  <v-text-field v-model="ruleSearch" :label="t('Filter rules by id, decision or value')" density="compact" hide-details clearable class="rule-search" />
-                  <div v-if="!config.film_rules.length" class="empty-state">{{ t("No rules configured. Automatic scheduling remains disabled until a rule is added.") }}</div>
-                  <v-card v-for="entry in visibleRules" :key="entry.index" :data-rule-id="entry.rule.id" class="rule-card" variant="outlined">
-                    <div class="rule-heading">
-                      <v-text-field v-model="entry.rule.id" :label="t('Rule ID')" hide-details />
-                      <v-select v-model="entry.rule.decision" :items="ruleDecisions" :label="t('Decision')" hide-details />
-                      <v-select v-model="entry.rule.mode" :items="ruleModes" :label="t('Match mode')" hide-details />
-                      <v-switch v-model="entry.rule.enabled" :label="t('Enabled')" color="primary" hide-details inset />
-                      <v-chip v-if="ruleMatches[entry.index]" size="small" :color="ruleMatches[entry.index].matches ? 'success' : 'warning'" variant="tonal"
-                              :title="ruleMatches[entry.index].examples.join('\n')">
-                        {{ t("{count} match(es)", { count: ruleMatches[entry.index].matches }) }}
-                      </v-chip>
-                      <v-chip v-if="ruleMatchErrors[entry.index]" size="small" color="error" variant="tonal" :title="ruleMatchErrors[entry.index]">{{ t("invalid") }}</v-chip>
-                      <v-btn icon="mdi-content-copy" variant="text" aria-label="Duplicate rule" @click="duplicateRule(entry.index)" />
-                      <v-btn icon="mdi-delete-outline" variant="text" color="error" aria-label="Remove rule" @click="askRemoveRule(entry.index)" />
-                    </div>
-                    <div v-for="(condition, conditionIndex) in entry.rule.conditions" :key="conditionIndex" class="condition-row">
-                      <v-select
-                        v-model="condition.field"
-                        :items="conditionFields"
-                        :hint="fieldHints[condition.field] ?? ''"
-                        :persistent-hint="Boolean(fieldHints[condition.field])"
-                        :hide-details="!fieldHints[condition.field]"
-                        :label="t('EPG field')"
-                      />
-                      <v-select v-model="condition.operator" :items="conditionOperators" :label="t('Operator')" hide-details />
-                      <v-textarea
-                        v-model="condition.value"
-                        :label="t('Value')"
-                        rows="1"
-                        auto-grow
-                        :hint="condition.field === 'content_code'
-                          ? contentCodeHint(condition.value)
-                          : isTermList(condition.operator)
-                            ? 'separate terms with |; a match on any term counts'
-                            : ''"
-                        :persistent-hint="condition.field === 'content_code' || isTermList(condition.operator)"
-                        :hide-details="condition.field !== 'content_code' && !isTermList(condition.operator)"
-                      />
-                      <v-btn
-                        v-if="condition.operator === 'regex' && regexAlternatives(String(condition.value ?? ''))"
-                        size="small"
-                        variant="text"
-                        prepend-icon="mdi-format-list-bulleted"
-                        @click="openValueDialog(entry.rule, condition)"
-                      >{{ t("Values") }}</v-btn>
-                      <v-menu v-if="condition.field === 'content_code'" location="bottom start">
-                        <template #activator="{ props }">
-                          <v-btn
-                            v-bind="props"
-                            icon="mdi-help-circle-outline"
-                            variant="text"
-                            size="small"
-                            aria-label="Content code reference"
-                          />
-                        </template>
-                        <v-card class="content-code-help" max-width="380">
-                          <v-card-text>
-                            <p class="eyebrow">{{ t("DVB CONTENT CODES") }}</p>
-                            <table class="data-table">
-                              <thead><tr><th>{{ t("Decimal") }}</th><th>{{ t("Hex") }}</th><th>{{ t("Genre") }}</th></tr></thead>
-                              <tbody>
-                                <tr
-                                  v-for="row in contentCodeTable"
-                                  :key="row.code"
-                                  :class="{ 'content-code-current': row.nibble === (Number(condition.value) >> 4) }"
-                                >
-                                  <td>{{ row.code }}</td>
-                                  <td>0x{{ row.hex }}</td>
-                                  <td>{{ row.label }}</td>
-                                </tr>
-                              </tbody>
-                            </table>
-                            <p class="muted small-note">
-                              {{ t("The high nibble names the genre, the low nibble is the broadcaster's sub-genre; broadcasters map it loosely, so only the coarse category is reliable.") }}</p>
-                          </v-card-text>
-                        </v-card>
-                      </v-menu>
-                      <v-btn icon="mdi-close" variant="text" aria-label="Remove condition" @click="removeCondition(entry.rule, conditionIndex)" />
-                    </div>
-                    <v-btn variant="text" size="small" prepend-icon="mdi-plus" @click="addCondition(entry.rule)">{{ t("Add condition") }}</v-btn>
-                  </v-card>
-                </v-card>
-
-                <v-card class="content-card">
-                  <div class="card-heading"><div><h3>{{ t("Scheduling defaults") }} <span class="eyebrow">{{ t("Timer policy") }}</span></h3></div><v-icon icon="mdi-timer-cog-outline" /></div>
-                  <div class="field-grid">
-                    <v-text-field v-model.number="config.timer.max_open_timers_per_movie" type="number" min="1" :label="t('Maximum open timers per movie')" />
-                    <v-text-field v-model.number="config.timer.pre_minutes" type="number" min="0" :label="t('Padding before (minutes)')" />
-                    <v-text-field v-model.number="config.timer.post_minutes" type="number" min="0" :label="t('Padding after (minutes)')" />
-                    <v-text-field v-model.number="config.timer.priority" type="number" min="0" max="100" :label="t('Timer priority')" />
-                    <v-text-field v-model="config.timer.recording_folder" :label="t('Recording folder')" />
-                    <v-select v-model="config.timer.recording_format" :items="timerFormats" :label="t('Recording format')" />
-                    <v-text-field v-model="config.timer.after_process" :label="t('After-process command')" />
-                    <v-text-field v-model="config.timer.reconciliation_interval_seconds" type="number" min="30" :label="t('Reconcile interval (seconds)')" />
-                    <v-text-field v-model="config.timer.timezone" :label="t('IANA timezone')" :placeholder="t('Europe/Berlin')" />
-                  </div>
-                </v-card>
-
-                <v-card class="content-card">
-                  <div class="card-heading"><div><h3>{{ t("LLM settings") }} <span class="eyebrow">{{ t("Optional classifier") }}</span></h3></div><v-switch v-model="config.llm.enabled" :label="t('Enabled')" color="primary" hide-details inset /></div>
-                  <div class="field-grid">
-                    <v-text-field v-model="config.llm.base_url" :label="t('OpenAI-compatible base URL')" :disabled="!config.llm.enabled" />
-                    <v-text-field v-model="config.llm.model" :label="t('Model')" :disabled="!config.llm.enabled" />
-                    <v-text-field v-model.number="config.llm.minimum_confidence" type="number" min="0" max="1" step="0.01" :label="t('Minimum confidence')" :disabled="!config.llm.enabled" />
-                  </div>
-                  <p class="muted small-note">{{ t("LLM credentials use the optional LLM_API_KEY environment secret. The classifier cannot mutate timers.") }}</p>
-                </v-card>
-              </div>
-
-              <v-card class="yaml-card">
-                <div class="card-heading"><div><h3>{{ t("Validated YAML") }} <span class="eyebrow">{{ t("Advanced") }}</span></h3></div><v-btn size="small" variant="tonal" @click="applyYamlToForm">{{ t("Apply to form") }}</v-btn></div>
-                <p class="muted small-note">{{ t("Changes in the form update this document. To edit YAML directly, apply it to the form before saving.") }}</p>
-                <v-textarea v-model="configYaml" class="yaml-editor" auto-grow rows="32" spellcheck="false" aria-label="Configuration YAML" />
-                <v-btn block color="primary" prepend-icon="mdi-content-save-check-outline" :loading="saving" @click="saveConfirmation = true">{{ t("Save and apply configuration") }}</v-btn>
-              </v-card>
-            </div>
-            <v-skeleton-loader v-else type="article, article" />
-          </v-window-item>
-
-          <v-window-item value="library">
-            <v-window v-model="librarySection" class="content-window">
-              <v-window-item value="all">
-            <section class="section-heading">
-              <div>
-                <div class="heading-line"><h2>{{ t("Media Library") }} <span class="eyebrow">{{ t("The recording index") }}</span></h2>
-                <v-menu location="bottom start" offset="6">
-                  <template #activator="{ props }">
-                    <v-btn v-bind="props" class="info-button" icon="mdi-information-outline" variant="text" size="small" :title="t('About this view')" :aria-label="t('About this view')" />
-                  </template>
-                  <v-card class="info-card"><div class="info-text">{{ t("Every recording the last scan found under the configured roots. The index reads names only; the resolution of the visible page comes from the recording log beside each file.") }}</div></v-card>
-                </v-menu></div>
-              </div>
-              <div class="library-head-actions">
-                <v-btn-toggle v-model="librarySection" mandatory divided density="compact" variant="outlined" class="section-switch">
-                  <v-btn value="all" size="small">{{ t("All") }}</v-btn>
-                  <v-btn value="series" size="small">{{ t("Series") }}</v-btn>
-                </v-btn-toggle>
-                <v-chip variant="tonal">
-                  {{ t("{count} recordings", { count: libraryResult?.total ?? 0 }) }}<template v-if="libraryResult?.scanned_at">
-                    · {{ t("scanned {when}", { when: formatDate(libraryResult.scanned_at) }) }}</template>
-                </v-chip>
-                <v-btn
-                  variant="outlined"
-                  color="primary"
-                  prepend-icon="mdi-folder-refresh-outline"
-                  :loading="libraryRescanning"
-                  @click="rescanLibraryManually"
-                >
-                  {{ t("Rescan library") }}</v-btn>
-              </div>
-            </section>
-
-            <div v-if="libraryRescanNote" class="rescan-note">
-              <span class="muted small-note">{{ libraryRescanNote }}</span>
-              <!-- A partial scan cannot bring back a recording outside those
-                   folders. When a search stays empty, the way out sits next to
-                   the message that announced the shortcut. -->
-              <v-btn
-                v-if="!(libraryResult?.total ?? 0)"
-                size="small"
-                variant="text"
-                color="primary"
-                :loading="libraryRescanning"
-                @click="rescanWholeLibrary"
-              >{{ t("Scan the whole library") }}</v-btn>
-            </div>
-
-            <v-card class="content-card decision-filters">
-              <div class="filter-grid">
-                <v-combobox
-                  v-model="libraryQuery"
-                  :items="librarySuggestionItems"
-                  :label="t('Title or series')"
-                  density="compact"
-                  hide-details
-                  clearable
-                  hide-no-data
-                  no-filter
-                  class="filter-wide"
-                  :placeholder="t('Freundschaft')"
-                  @update:search="(value) => refreshLibrarySuggestions(value ?? '')"
-                  @keyup.enter="loadLibrary(true)"
-                />
-                <v-combobox
-                  v-model="libraryGenre"
-                  :items="libraryGenres"
-                  :label="t('Genre')"
-                  density="compact"
-                  hide-details
-                  clearable
-                />
-                <v-select
-                  v-model="libraryRoot"
-                  :items="libraryResult?.roots ?? []"
-                  :label="t('Root')"
-                  density="compact"
-                  hide-details
-                  clearable
-                />
-                <v-select
-                  v-model="libraryStatus"
-                  :items="libraryLogStatuses"
-                  :label="t('Log status')"
-                  density="compact"
-                  hide-details
-                  clearable
-                />
-                <DateField
-                  :model-value="libraryFrom"
-                  :label="t('Added from')"
-                  class="filter-date"
-                  @update:model-value="(value) => { libraryFrom = value; loadLibrary(true); }"
-                />
-                <DateField
-                  :model-value="libraryTo"
-                  :label="t('Added to')"
-                  class="filter-date"
-                  @update:model-value="(value) => { libraryTo = value; loadLibrary(true); }"
-                />
-                <v-text-field
-                  v-model="libraryYearFrom"
-                  class="filter-year"
-                  type="number"
-                  min="1888"
-                  :label="t('Year from')"
-                  density="compact"
-                  hide-details
-                  clearable
-                  @update:model-value="loadLibrary(true)"
-                />
-                <v-text-field
-                  v-model="libraryYearTo"
-                  class="filter-year"
-                  type="number"
-                  min="1888"
-                  :label="t('Year to')"
-                  density="compact"
-                  hide-details
-                  clearable
-                  @update:model-value="loadLibrary(true)"
-                />
-                <v-select
-                  v-model="libraryLengthRange"
-                  :items="libraryLengthRanges"
-                  :label="t('Length')"
-                  density="compact"
-                  hide-details
-                />
-                <v-select
-                  v-model.number="libraryLimit"
-                  class="filter-narrow"
-                  :items="[50, 100, 200, 500]"
-                  :label="t('Rows')"
-                  density="compact"
-                  hide-details
-                />
-                <PlaybackTarget v-if="playTargetNames.length" v-model="playTarget" :targets="playTargetNames" />
-                <v-btn color="primary" :loading="libraryLoading" @click="loadLibrary(true)">{{ t("Search") }}</v-btn>
-                <SearchHelp />
-                <v-btn icon="mdi-filter-remove-outline" variant="text" size="small" :title="t('Clear filters')" :aria-label="t('Clear filters')" @click="clearLibraryFilters" />
-              </div>
-              <p class="muted small-note">
-                <template v-if="librarySortLabel">{{ librarySortLabel }} </template>
-                {{ t("{shown} of {loaded} loaded rows match · {total} recordings in total. Genre comes from the directory or the Info line of the sidecar. Resolution, length and log state are read from the log of each loaded row, so the two filters for them apply to what is loaded, not to the whole index.", { shown: visibleLibraryRows.length, loaded: libraryResult?.returned ?? 0, total: libraryResult?.total ?? 0 }) }}
-              </p>
-              <v-alert v-if="libraryError" type="warning" variant="tonal" density="compact" class="run-error">
-                {{ libraryError }}
-                <v-btn size="small" variant="text" @click="loadLibrary()">{{ t("Retry") }}</v-btn>
-              </v-alert>
-            </v-card>
-
-            <!-- An empty search is only as good as the index behind it: name the
-                 roots the last scan never covered instead of claiming the data is
-                 missing. -->
-            <v-alert
-              v-if="(libraryResult?.missing_roots ?? []).length"
-              type="warning"
-              variant="tonal"
-              density="compact"
-              class="run-error"
-            >
-              <div>
-                {{ t("The index was built from {covered} of {all} roots; these were not scanned:", {
-                  covered: Math.max(0, (libraryResult?.roots_configured ?? 0) - (libraryResult?.missing_roots?.length ?? 0)),
-                  all: libraryResult?.roots_configured ?? 0,
-                }) }}
-              </div>
-              <div class="table-subtitle">{{ (libraryResult?.missing_roots ?? []).join(" · ") }}</div>
-              <v-btn size="small" variant="text" color="primary" :loading="libraryRescanning" @click="rescanWholeLibrary">
-                {{ t("Scan the whole library") }}
-              </v-btn>
-            </v-alert>
-            <v-alert v-else-if="libraryResult?.hint" type="info" variant="tonal" density="compact" class="run-error">
-              {{ libraryResult.hint }}
-            </v-alert>
-
-            <v-card class="content-card table-card">
-              <div class="card-heading">
-                <p class="eyebrow">{{ t("RECORDINGS") }}</p>
-                <span class="panel-meta">{{ t("Page {page} of {pages}", { page: libraryPageNumber, pages: libraryPageCount }) }}</span>
-              </div>
-              <div v-if="libraryLoading && !libraryResult" class="empty-state">{{ t("Loading the index…") }}</div>
-              <div v-else-if="libraryError" class="empty-state">
-                {{ t("The list could not be loaded — see the message above.") }}</div>
-              <div v-else-if="!(libraryResult?.recordings ?? []).length && !(libraryResult?.pending ?? []).length" class="empty-state">
-                {{ t("No recording matches these filters.") }}</div>
-              <div v-else-if="!(libraryResult?.recordings ?? []).length" class="pool-hits">
-                <p class="eyebrow">{{ t("RECORDED, NOT IN THE LIBRARY YET") }}</p>
-                <p class="muted small-note">
-                  {{ t("These files are still in the recording pool. Avior-Go has not converted them, so the index does not know them — the names shown are the names it will write.") }}
-                </p>
-                <div class="table-scroll">
-                  <table class="data-table">
-                    <thead>
-                      <tr><th class="sortable" @click="toggleListSort('pending', 'title')">{{ t("Title") }}<v-icon v-if="listSortIcon('pending', 'title')" :icon="listSortIcon('pending', 'title') ?? ''" size="14" /></th><th class="sortable" @click="toggleListSort('pending', 'recorded')">{{ t("Recorded") }}<v-icon v-if="listSortIcon('pending', 'recorded')" :icon="listSortIcon('pending', 'recorded') ?? ''" size="14" /></th><th class="sortable" @click="toggleListSort('pending', 'watched')">{{ t("Seen") }}<v-icon v-if="listSortIcon('pending', 'watched')" :icon="listSortIcon('pending', 'watched') ?? ''" size="14" /></th><th class="sortable" @click="toggleListSort('pending', 'wanted')">{{ t("Wanted") }}<v-icon v-if="listSortIcon('pending', 'wanted')" :icon="listSortIcon('pending', 'wanted') ?? ''" size="14" /></th><th class="sortable" @click="toggleListSort('pending', 'rating')">{{ t("Rating") }}<v-icon v-if="listSortIcon('pending', 'rating')" :icon="listSortIcon('pending', 'rating') ?? ''" size="14" /></th><th class="sortable" @click="toggleListSort('pending', 'status')">{{ t("Watch status") }}<v-icon v-if="listSortIcon('pending', 'status')" :icon="listSortIcon('pending', 'status') ?? ''" size="14" /></th><th></th></tr>
-                    </thead>
-                    <tbody>
-                      <tr v-for="row in sortedPending" :key="row.path">
-                        <td>
-                          <strong>{{ row.name }}</strong>
-                          <span class="table-subtitle">{{ row.path }}</span>
-                        </td>
-                        <td class="date-cell">{{ row.recorded_at ? formatDate(row.recorded_at) : "—" }}</td>
-                        <td>
-                          <v-checkbox-btn
-                            :model-value="marksFor(row.mark_key).watched"
-                            density="compact"
-                            :aria-label="t('Seen')"
-                            @update:model-value="toggleLibraryMark(row, 'watched')"
-                          />
-                        </td>
-                        <td>
-                          <v-checkbox-btn
-                            :model-value="marksFor(row.mark_key).wanted"
-                            density="compact"
-                            :aria-label="t('Wanted')"
-                            @update:model-value="toggleLibraryMark(row, 'wanted')"
-                          />
-                        </td>
-                        <td>{{ row.rating ?? "—" }}</td>
-                        <td>{{ statusLabel(row.status) }}</td>
-                        <td>
-                          <v-btn
-                            v-if="playUrl(row)"
-                            size="x-small"
-                            variant="tonal"
-                            color="primary"
-                            prepend-icon="mdi-play"
-                            @click="play(row)"
-                          >{{ t("Play") }}</v-btn>
-                          <v-btn
-    size="x-small"
-    variant="outlined"
-    color="primary"
-    prepend-icon="mdi-star-outline"
-    :title="t('Rating, status and note')"
-    @click="openMarkEditor(row)"
-  >{{ t("MARKS") }}</v-btn>
-                          <v-btn
-                            size="x-small"
-                            variant="outlined"
-                            color="primary"
-                            prepend-icon="mdi-file-document-multiple-outline"
-                            @click="openSidecars(row.path)"
-                          >{{ t("RECINFO") }}</v-btn>
-                        </td>
-                      </tr>
-                    </tbody>
-                  </table>
-                </div>
-              </div>
-              <div v-else class="table-scroll">
-                <table class="data-table">
-                  <thead>
-                    <tr>
-                      <th class="sortable" :title="t('Click to sort by name, again for descending, again for the episode order')" @click="sortLibraryBy('title')">
-                        {{ t("Title") }}<v-icon
-                          v-if="librarySortField === 'title'"
-                          :icon="librarySortDescending ? 'mdi-arrow-down' : 'mdi-arrow-up'"
-                          size="14"
-                        /><v-icon v-else-if="librarySortField === 'episode'" icon="mdi-sort-numeric-descending" size="14" />
-                      </th>
-                      <th class="sortable" @click="sortLibraryBy('genre')">{{ t("Genre") }}</th>
-                      <th class="sortable" @click="sortLibraryBy('year')">{{ t("Year") }}<v-icon v-if="librarySortField === 'year'" :icon="librarySortDescending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th>
-                      <th class="sortable" @click="sortLibraryBy('recorded')">{{ t("Recorded") }}</th>
-                      <th class="sortable" @click="sortLibraryBy('resolution')">{{ t("Resolution") }}</th>
-                      <th class="sortable" @click="sortLibraryBy('audio')">{{ t("Audio") }}</th>
-                      <th class="sortable" @click="sortLibraryBy('length')">{{ t("Length") }}</th>
-                      <th class="sortable" @click="sortLibraryBy('log')">{{ t("Log") }}</th>
-                      <th class="sortable" @click="sortLibraryBy('errors')">{{ t("Errors") }}</th>
-                      <th class="sortable" @click="sortLibraryBy('watched')">{{ t("Seen") }}<v-icon v-if="librarySortField === 'watched'" :icon="librarySortDescending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th>
-                      <th class="sortable" @click="sortLibraryBy('wanted')">{{ t("Wanted") }}<v-icon v-if="librarySortField === 'wanted'" :icon="librarySortDescending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th><th class="sortable" @click="sortLibraryBy('rating')">{{ t("Rating") }}<v-icon v-if="librarySortField === 'rating'" :icon="librarySortDescending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th><th class="sortable" @click="sortLibraryBy('status')">{{ t("Watch status") }}<v-icon v-if="librarySortField === 'status'" :icon="librarySortDescending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th>
-                      <th></th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    <tr v-for="row in visibleLibraryRows" :key="row.path">
-                      <td>{{ row.name }}</td>
-                      <td>{{ row.genre || "—" }}</td>
-                      <td>{{ row.year ?? "—" }}</td>
-                      <td class="date-cell">{{ row.recorded_at ? formatDate(row.recorded_at) : "—" }}</td>
-                      <td>{{ row.resolution || (row.width && row.height ? `${row.width}x${row.height}` : "—") }}</td>
-                      <td>{{ row.audio || "—" }}</td>
-                      <td>{{ row.duration_minutes ? `${row.duration_minutes} min` : "—" }}</td>
-                      <td>{{ tServer(row.log_status) || "—" }}</td>
-                      <td :class="{ 'error-count': (row.errors ?? 0) > 0 }">
-                        {{ row.errors === null || row.errors === undefined ? "—" : row.errors }}
-                      </td>
-                      <td>
-                        <v-checkbox-btn
-                          :model-value="marksFor(row.mark_key).watched"
-                          density="compact"
-                          :aria-label="t('Seen')"
-                          @update:model-value="toggleLibraryMark(row, 'watched')"
-                        />
-                      </td>
-                      <td>
-                        <v-checkbox-btn
-                          :model-value="marksFor(row.mark_key).wanted"
-                          density="compact"
-                          :aria-label="t('Wanted')"
-                          @update:model-value="toggleLibraryMark(row, 'wanted')"
-                        />
-                      </td>
-                      <td>{{ row.rating ?? "—" }}</td>
-                        <td>{{ statusLabel(row.status) }}</td>
-                      <td class="row-actions">
-                        <v-btn
-                          v-if="playUrl(row)"
-                          size="x-small"
-                          variant="tonal"
-                          color="primary"
-                          prepend-icon="mdi-play"
-                          class="play-chip"
-                          :title="row.path"
-                          @click="play(row)"
-                        >
-                          {{ t("Play") }}</v-btn>
-                        <v-btn
-                          size="x-small"
-                          variant="outlined"
-                          color="primary"
-                          prepend-icon="mdi-text-box-outline"
-                          :title="`Description of ${row.name}`"
-                          @click="openSidecars(row.path, 'description')"
-                        >
-                          {{ t("DESC") }}</v-btn>
-                        <v-btn
-    size="x-small"
-    variant="outlined"
-    color="primary"
-    prepend-icon="mdi-star-outline"
-    :title="t('Rating, status and note')"
-    @click="openMarkEditor(row)"
-  >{{ t("MARKS") }}</v-btn>
-                        <v-btn
-                          size="x-small"
-                          variant="outlined"
-                          prepend-icon="mdi-file-document-multiple-outline"
-                          :title="`Text files beside ${row.name}`"
-                          @click="openSidecars(row.path)"
-                        >
-                          {{ t("RECINFO") }}</v-btn>
-                      </td>
-                    </tr>
-                  </tbody>
-                </table>
-              </div>
-              <div class="pager-buttons library-pager">
-                <v-btn size="small" variant="text" :disabled="libraryOffset === 0" @click="libraryPage(-1)">{{ t("Previous") }}</v-btn>
-                <v-btn
-                  size="small"
-                  variant="text"
-                  :disabled="libraryOffset + (libraryResult?.limit ?? 0) >= (libraryResult?.total ?? 0)"
-                  @click="libraryPage(1)"
-                >{{ t("Next") }}</v-btn>
-              </div>
-            </v-card>
-
-          </v-window-item>
-              <v-window-item value="series">
-            <section class="section-heading">
-              <div>
-                <div class="heading-line"><h2>{{ t("Series episodes") }} <span class="eyebrow">{{ t("One series, every episode") }}</span></h2>
-                <v-menu location="bottom start" offset="6">
-                  <template #activator="{ props }">
-                    <v-btn v-bind="props" class="info-button" icon="mdi-information-outline" variant="text" size="small" :title="t('About this view')" :aria-label="t('About this view')" />
-                  </template>
-                  <v-card class="info-card"><div class="info-text">{{ t("What the library holds, what a timer records, what airs next — grouped by the same series key the planner uses, so a file called \"Serie - Folge\" and an airing called \"Serie (716)\" land in the same list.") }}</div></v-card>
-                </v-menu></div>
-              </div>
-              <div class="library-head-actions">
-                <!-- The switch has to be reachable from both views: the series
-                     view has no other way back to the full index. -->
-                <v-btn-toggle v-model="librarySection" mandatory divided density="compact" variant="outlined" class="section-switch">
-                  <v-btn value="all" size="small">{{ t("All") }}</v-btn>
-                  <v-btn value="series" size="small">{{ t("Series") }}</v-btn>
-                </v-btn-toggle>
-                <v-chip v-if="seriesResult && !seriesResult.reason" variant="tonal">
-                {{ t("{library} in library · {planned} planned · {airing} airings ahead", { library: seriesResult.library_count || 0, planned: seriesResult.planned_count || 0, airing: seriesResult.airing_count || 0 }) }}
-                </v-chip>
-              </div>
-            </section>
-
-            <v-card class="content-card decision-filters">
-              <div class="filter-grid">
-                <v-combobox
-                  v-model="seriesName"
-                  :items="seriesNameSuggestions"
-                  :label="t('Series name')"
-                  density="compact"
-                  hide-details
-                  clearable
-                  hide-no-data
-                  no-filter
-                  class="filter-wide"
-                  :placeholder="t('In aller Freundschaft')"
-                  @update:search="(value) => refreshSeriesSuggestions(value ?? '')"
-                  @keyup.enter="onLoadSeries"
-                />
-                <v-text-field
-                  v-model.number="seriesLimit"
-                  type="number"
-                  min="1"
-                  max="500"
-                  :label="t('Rows per list')"
-                  density="compact"
-                  hide-details
-                />
-                <v-btn color="primary" :loading="seriesLoading" :disabled="!seriesName.trim()" @click="onLoadSeries">
-                  {{ t("Show episodes") }}</v-btn>
-              </div>
-              <v-alert
-                v-if="seriesResult?.truncated"
-                type="warning"
-                variant="tonal"
-                density="compact"
-                class="run-error"
-              >
-                {{ seriesResult.hint }}
-              </v-alert>
-              <p class="muted small-note">
-                {{ t("The name is matched the way the planner matches it, ignoring case: the series is the segment that carries the episode number, so a file called \"Serie - Ableger (120) - Folge\" counts for the spin-off, not for \"Serie\". Ask for \"In aller Freundschaft\", not for an episode title. The three lists come from the last cycle's snapshot — a timer created after it shows up once the cycle ran.") }}</p>
-            </v-card>
-
-            <v-alert
-              v-if="!(config?.playback?.targets ?? []).length"
-              type="info"
-              variant="tonal"
-              density="compact"
-              class="run-error"
-            >
-              {{ t("No playback target is configured, so no \"▶\" button appears next to a recording. Add a `playback.targets` block in the Configuration tab — the first target decides what a click hands to the operating system.") }}</v-alert>
-            <v-alert v-if="seriesError" type="error" variant="tonal" density="compact" class="run-error">{{ seriesError }}</v-alert>
-            <v-alert v-if="seriesResult?.reason" type="info" variant="tonal" density="compact" class="run-error">
-              {{ seriesResult.reason }}
-            </v-alert>
-            <v-alert
-              v-else-if="(seriesResult?.suggestions || []).length"
-              type="warning"
-              variant="tonal"
-              density="compact"
-              class="run-error"
-            >
-              <div>{{ t("No series “{name}” found. Did you mean:", { name: seriesResult?.series ?? "" }) }}</div>
-              <div class="suggestion-row">
-                <v-chip
-                  v-for="name in seriesResult?.suggestions || []"
-                  :key="name"
-                  size="small"
-                  variant="tonal"
-                  color="primary"
-                  @click="useSuggestion(name)"
-                >
-                  {{ name }}
-                </v-chip>
-              </div>
-            </v-alert>
-
-            <template v-if="seriesResult && !seriesResult.reason">
-              <v-card class="content-card table-card">
-                <div class="card-heading">
-                  <div>
-                    <h3>{{ t("{series} — {count} episodes", { series: seriesResult.series, count: seriesResult.library_count || 0 }) }} <span class="eyebrow">{{ t("In the library") }}</span></h3>
-                    <p class="muted small-note">
-                      {{ t("Nr. = the number from the file name. \"—\" means the file carries none; those rows sort last.") }}</p>
-                  </div>
-                  <PlaybackTarget v-if="playTargetNames.length" v-model="playTarget" :targets="playTargetNames" />
-                </div>
-                <div v-if="!(seriesResult.library || []).length" class="empty-state">{{ t("No recording of this series in the index.") }}</div>
-                <div v-else class="table-scroll">
-                  <table class="data-table">
-                    <thead>
-                      <tr>
-                        <th class="sortable" @click="toggleListSort('seriesLibrary', 'number')">{{ t("Nr.") }}<v-icon v-if="listSortIcon('seriesLibrary', 'number')" :icon="listSortIcon('seriesLibrary', 'number') ?? ''" size="14" /></th>
-                        <th class="sortable" @click="toggleListSort('seriesLibrary', 'episode')">{{ t("Episode") }}<v-icon v-if="listSortIcon('seriesLibrary', 'episode')" :icon="listSortIcon('seriesLibrary', 'episode') ?? ''" size="14" /></th>
-                        <th class="sortable" @click="toggleListSort('seriesLibrary', 'year')">{{ t("Year") }}<v-icon v-if="listSortIcon('seriesLibrary', 'year')" :icon="listSortIcon('seriesLibrary', 'year') ?? ''" size="14" /></th>
-                        <th class="sortable" @click="toggleListSort('seriesLibrary', 'recorded')">{{ t("Recorded") }}<v-icon v-if="listSortIcon('seriesLibrary', 'recorded')" :icon="listSortIcon('seriesLibrary', 'recorded') ?? ''" size="14" /></th>
-                        <th class="sortable" @click="toggleListSort('seriesLibrary', 'resolution')">{{ t("Resolution") }}<v-icon v-if="listSortIcon('seriesLibrary', 'resolution')" :icon="listSortIcon('seriesLibrary', 'resolution') ?? ''" size="14" /></th>
-                        <th class="sortable" @click="toggleListSort('seriesLibrary', 'length')">{{ t("Length") }}<v-icon v-if="listSortIcon('seriesLibrary', 'length')" :icon="listSortIcon('seriesLibrary', 'length') ?? ''" size="14" /></th>
-                        <th class="sortable" @click="toggleListSort('seriesLibrary', 'watched')">{{ t("Seen") }}<v-icon v-if="listSortIcon('seriesLibrary', 'watched')" :icon="listSortIcon('seriesLibrary', 'watched') ?? ''" size="14" /></th>
-                        <th class="sortable" @click="toggleListSort('seriesLibrary', 'wanted')">{{ t("Wanted") }}<v-icon v-if="listSortIcon('seriesLibrary', 'wanted')" :icon="listSortIcon('seriesLibrary', 'wanted') ?? ''" size="14" /></th><th class="sortable" @click="toggleListSort('seriesLibrary', 'rating')">{{ t("Rating") }}<v-icon v-if="listSortIcon('seriesLibrary', 'rating')" :icon="listSortIcon('seriesLibrary', 'rating') ?? ''" size="14" /></th><th class="sortable" @click="toggleListSort('seriesLibrary', 'status')">{{ t("Watch status") }}<v-icon v-if="listSortIcon('seriesLibrary', 'status')" :icon="listSortIcon('seriesLibrary', 'status') ?? ''" size="14" /></th>
-                        <th></th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      <tr v-for="row in sortedSeriesLibrary" :key="row.path">
-                        <td class="series-number">{{ row.number ?? "—" }}</td>
-                        <td>{{ row.episode }}</td>
-                        <td>{{ row.year || "—" }}</td>
-                        <td>{{ row.recorded_at || "—" }}</td>
-                        <td>{{ row.resolution || "—" }}</td>
-                        <td>{{ row.duration_minutes ? `${row.duration_minutes} min` : "—" }}</td>
-                        <td>
-                          <v-checkbox-btn
-                            :model-value="marksFor(row.mark_key).watched"
-                            density="compact"
-                            :aria-label="t('Seen')"
-                            @update:model-value="toggleLibraryMark(row, 'watched')"
-                          />
-                        </td>
-                        <td>
-                          <v-checkbox-btn
-                            :model-value="marksFor(row.mark_key).wanted"
-                            density="compact"
-                            :aria-label="t('Wanted')"
-                            @update:model-value="toggleLibraryMark(row, 'wanted')"
-                          />
-                        </td>
-                        <td>{{ row.rating ?? "—" }}</td>
-                        <td>{{ statusLabel(row.status) }}</td>
-                        <td class="row-actions">
-                          <v-btn
-                            v-if="playUrl(row)"
-                            size="x-small"
-                            variant="tonal"
-                            color="primary"
-                            prepend-icon="mdi-play"
-                            class="play-chip"
-                            :title="row.path"
-                            @click="play(row)"
-                          >
-                            {{ t("Play") }}</v-btn>
-                          <v-btn
-                            size="x-small"
-                            variant="outlined"
-                            color="primary"
-                            prepend-icon="mdi-text-box-outline"
-                            :title="`Description of ${row.path}`"
-                            @click="openSidecars(row.path, 'description')"
-                          >
-                            {{ t("DESC") }}</v-btn>
-                          <v-btn
-    size="x-small"
-    variant="outlined"
-    color="primary"
-    prepend-icon="mdi-star-outline"
-    :title="t('Rating, status and note')"
-    @click="openMarkEditor(row)"
-  >{{ t("MARKS") }}</v-btn>
                           <v-btn
                             size="x-small"
                             variant="outlined"
@@ -4860,6 +3817,953 @@ onBeforeUnmount(() => {
                             @click="openSidecars(row.path)"
                           >
                             {{ t("RECINFO") }}</v-btn>
+                        <v-btn
+                                                  size="x-small"
+                                                  variant="outlined"
+                                                  prepend-icon="mdi-file-document-multiple-outline"
+                                                  :title="`Text files beside ${row.name}`"
+                                                  @click="openSidecars(row.path)"
+                                                >
+                                                  {{ t("RECINFO") }}</v-btn>
+                          <v-btn
+                                                      size="x-small"
+                                                      variant="outlined"
+                                                      color="primary"
+                                                      prepend-icon="mdi-file-document-multiple-outline"
+                                                      @click="openSidecars(row.path)"
+                                                    >{{ t("RECINFO") }}</v-btn>
+                            <v-btn size="x-small" variant="outlined" prepend-icon="mdi-file-document-multiple-outline" :title="`Text files beside ${row.name}`" @click="openSidecars(row.path)">{{ t("RECINFO") }}</v-btn>
+                            <v-btn size="x-small" variant="outlined" prepend-icon="mdi-file-document-multiple-outline" :title="`Text files beside ${row.name}`" @click="openSidecars(row.path)">{{ t("RECINFO") }}</v-btn>
+                            <v-btn size="x-small" variant="outlined" color="primary" prepend-icon="mdi-text-box-outline" :title="`Description of ${row.name}`" @click="openSidecars(row.path, 'description')">{{ t("DESC") }}</v-btn>
+                                                        <v-btn
+                              size="x-small"
+                              variant="outlined"
+                              color="primary"
+                              prepend-icon="mdi-star-outline"
+                              :title="t('Rating, status and note')"
+                              @click="openMarkEditor(row)"
+                            >{{ t("MARKS") }}</v-btn>
+                                                      </td>
+                                                    </tr>
+                                                  </tbody>
+                                                </table>
+                                              </div>
+                                              <div v-if="globalPageCount > 1" class="table-pager global-pager">
+                                                <span class="muted small-note">{{ t("Page {page} of {pages}", { page: globalPage + 1, pages: globalPageCount }) }}</span>
+                                                <div class="pager-buttons">
+                                                  <v-btn size="small" variant="text" :disabled="globalPage === 0" @click="globalGoToPage(globalPage - 1)">{{ t("Previous") }}</v-btn>
+                                                  <v-btn size="small" variant="text" :disabled="globalPage >= globalPageCount - 1" @click="globalGoToPage(globalPage + 1)">{{ t("Next") }}</v-btn>
+                                                </div>
+                                              </div>
+                                            </section>
+                            
+                                            <section class="global-group">
+                                              <p class="eyebrow">{{ t("RECORDING DRIVE") }}<span class="muted small-note"> · {{ globalRecordingRows.length }}</span></p>
+                                              <div v-if="!globalRecordingRows.length" class="muted small-note">{{ t("Nothing there.") }}</div>
+                                              <div v-else class="table-scroll">
+                                                <table class="data-table">
+                                                  <thead>
+                                                    <tr>
+                                                      <th class="sortable" :title="t('Click to sort by name, again for descending, again for the episode order')" @click="toggleGlobalSort('name')">{{ t("Name") }}<v-icon v-if="globalSortField === 'name'" :icon="globalSortDescending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /><v-icon v-else-if="globalSortField === 'episode'" icon="mdi-sort-numeric-descending" size="14" /></th>
+                                                      <th class="sortable" @click="toggleGlobalSort('genre')">{{ t("Genre") }}<v-icon v-if="globalSortField === 'genre'" :icon="globalSortDescending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th>
+                                                      <th class="sortable" @click="toggleGlobalSort('year')">{{ t("Year") }}<v-icon v-if="globalSortField === 'year'" :icon="globalSortDescending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th>
+                                                      <th class="sortable" @click="toggleGlobalSort('recorded')">{{ t("Recorded") }}<v-icon v-if="globalSortField === 'recorded'" :icon="globalSortDescending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th>
+                                                      <th class="sortable" @click="toggleGlobalSort('length')">{{ t("Length") }}<v-icon v-if="globalSortField === 'length'" :icon="globalSortDescending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th>
+                                                      <th class="sortable" @click="toggleGlobalSort('audio')">{{ t("Audio") }}<v-icon v-if="globalSortField === 'audio'" :icon="globalSortDescending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th>
+                            <th class="sortable" @click="toggleGlobalSort('rating')">{{ t("Rating") }}<v-icon v-if="globalSortField === 'rating'" :icon="globalSortDescending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th><th class="sortable" @click="toggleGlobalSort('status')">{{ t("Mark status") }}<v-icon v-if="globalSortField === 'status'" :icon="globalSortDescending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th>
+                                                      <th></th>
+                                                    </tr>
+                                                  </thead>
+                                                  <tbody>
+                                                    <tr v-for="row in globalRecordingRows" :key="row.path">
+                                                      <td>
+                                                        <strong>{{ row.name }}</strong>
+                                                        <span class="table-subtitle">{{ row.path }}</span>
+                                                        <span v-for="path in row.library_matches ?? []" :key="path" class="table-subtitle">
+                                                          {{ t("Same Avior name in library: {path}", { path }) }}
+                                                        </span>
+                                                      </td>
+                                                      <td>{{ row.genre || "—" }}</td>
+                                                      <td>{{ row.year ?? "—" }}</td>
+                                                      <td class="date-cell">{{ row.recorded_at ? formatDate(row.recorded_at) : "—" }}</td>
+                                                      <td>{{ row.duration_minutes ? `${row.duration_minutes} min` : "—" }}</td>
+                                                      <td>{{ row.audio || "—" }}</td>
+                                                      <td>{{ row.rating ?? "—" }}</td>
+                                                    <td>{{ statusLabel(row.status) }}</td>
+                                                      <td>
+                                                        <v-btn v-if="playUrl(row)" size="x-small" variant="tonal" color="primary" prepend-icon="mdi-play" @click="play(row)">{{ t("Play") }}</v-btn>
+                                                        <v-btn size="x-small" variant="outlined" color="primary" prepend-icon="mdi-text-box-outline" :title="`Description of ${row.name}`" @click="openSidecars(row.path, 'description')">{{ t("DESC") }}</v-btn>
+                                                        <v-btn
+                              size="x-small"
+                              variant="outlined"
+                              color="primary"
+                              prepend-icon="mdi-star-outline"
+                              :title="t('Rating, status and note')"
+                              @click="openMarkEditor(row)"
+                            >{{ t("MARKS") }}</v-btn>
+                                                      </td>
+                                                    </tr>
+                                                  </tbody>
+                                                </table>
+                                              </div>
+                                            </section>
+                            
+                                            <section class="global-group">
+                                              <p class="eyebrow">{{ t("TIMERS") }}<span class="muted small-note"> · {{ globalTimerRows.length }}</span></p>
+                                              <div v-if="!globalTimerRows.length" class="muted small-note">{{ t("Nothing there.") }}</div>
+                                              <!-- The same table as the timer list: every column, the reason and
+                                                   the row actions, so a search hit can be read and acted on here. -->
+                                              <TimerTable
+                                                v-else
+                                                :items="overviewTimerRows"
+                                                :timezone="status?.timezone ?? config?.timer.timezone ?? 'Europe/Berlin'"
+                                                :sort-field="overviewTimerSortField"
+                                                :sort-descending="overviewTimerSortDescending"
+                                                @sort="sortOverviewTimers"
+                                                @exclude="onExcludeTimer"
+                                                @text="(timer) => timer.existing && openSidecars(timer.existing)"
+                                                @desc="showTimerDescription"
+                                                @play="play"
+                                              />
+                                            </section>
+                                          </template>
+                                        </v-card>
+                            
+                                        <v-alert
+                                          v-if="status?.unavailable_channels?.length"
+                                          type="warning"
+                                          variant="tonal"
+                                          class="run-error"
+                                          density="compact"
+                                        >
+                                          <div class="run-error-title">{{ t("Configured channels are not in the Media Server") }}</div>
+                                          <ul class="channel-list">
+                                            <li v-for="name in status.unavailable_channels" :key="name">{{ name }}</li>
+                                          </ul>
+                                        </v-alert>
+                            
+                                        <div class="metric-grid">
+                                          <v-card class="metric-card">
+                                            <div class="metric-top"><span>{{ t("Media Server") }}</span><v-icon icon="mdi-server-network" /></div>
+                                            <div class="metric-value" :class="`text-${connectionColor}`">{{ connectionLabel }}</div>
+                                            <div class="metric-foot">{{ status?.server_url ?? t("URL not configured") }}</div>
+                                          </v-card>
+                                          <v-card class="metric-card">
+                                            <div class="metric-top"><span>{{ t("EPG events reviewed") }}</span><v-icon icon="mdi-calendar-search" /></div>
+                                            <div class="metric-value">{{ status?.epg_events_seen ?? 0 }}</div>
+                                            <div class="metric-foot">
+                                              {{ status?.epg_refreshed_at
+                                                 ? t("EPG fetched {when}", { when: new Date(status.epg_refreshed_at).toLocaleString(dateLocale) })
+                                                 : t("EPG not fetched yet") }}
+                                            </div>
+                                          </v-card>
+                                          <v-card class="metric-card">
+                                            <div class="metric-top"><span>{{ t("Managed timers") }}</span><v-icon icon="mdi-timer-check-outline" /></div>
+                                            <div class="metric-value">{{ timers.managed.length }}</div>
+                                            <div class="metric-foot">{{ t("{count} external timers left untouched", { count: timers.external.length }) }}</div>
+                                          </v-card>
+                                          <v-card class="metric-card">
+                                            <div class="metric-top"><span>{{ t("Last reconciliation") }}</span><v-icon icon="mdi-clock-outline" /></div>
+                                            <div class="metric-value metric-date">{{ formatDate(status?.last_run_at) }}</div>
+                                            <div class="metric-foot">{{ status?.last_error ?? "Latest service result" }}</div>
+                                          </v-card>
+                                        </div>
+                            
+                                        <div class="overview-grid">
+                                          <v-card class="content-card">
+                                            <div class="card-heading">
+                                              <div><h3>{{ t("Configured movie roots") }} <span class="eyebrow">{{ t("Library") }}</span></h3></div>
+                                              <v-chip size="small" :color="status?.scan_errors.length ? 'warning' : 'success'" variant="tonal">
+                                                {{ status?.scan_errors.length ? t("Needs attention") : status?.library_scanned_at ? t("{count} recordings", { count: (status?.library_movies ?? 0).toLocaleString(dateLocale) }) : t("Waiting for scan") }}
+                                              </v-chip>
+                                            </div>
+                                            <div v-if="rootList.length" class="root-list">
+                                              <div v-for="root in rootList" :key="root" class="root-row">
+                                                <span class="root-indicator" :class="scannedRootSet.has(root) ? 'root-ok' : 'root-pending'" />
+                                                <span class="root-path">{{ root }}</span>
+                                                <span class="root-state">
+                                                  <template v-if="scannedRootSet.has(root)">
+                                                    {{ t("{count} files", { count: (status?.root_counts?.[root] ?? 0).toLocaleString(dateLocale) }) }}
+                                                    <template v-if="status?.root_bytes?.[root]">
+                                                      · {{ formatBytes(status.root_bytes[root]) }}
+                                                    </template>
+                                                  </template>
+                                                  <template v-else>{{ t(status?.last_run_at ? "Not scanned yet" : "Not scanned") }}</template>
+                                                </span>
+                                              </div>
+                                            </div>
+                                            <div v-else class="empty-state">{{ t("Configure at least one movie root.") }}</div>
+                                            <v-alert v-for="error in status?.scan_errors ?? []" :key="error" class="root-error" type="error" variant="tonal" density="compact">{{ error }}</v-alert>
+                                          </v-card>
+                            
+                                          <v-card class="content-card">
+                                            <div class="card-heading">
+                                              <div><h3>{{ t("Reconciliation result") }} <span class="eyebrow">{{ t("Latest run") }}</span></h3></div>
+                                              <v-chip size="small" :color="statusColor" variant="tonal">{{ status?.status ?? "not-run" }}</v-chip>
+                                            </div>
+                                            <div v-if="status?.status === 'running'" class="phase-live">
+                                              <strong>{{ t(status?.phase || "working") }}</strong>
+                                              <span v-if="status?.phase_detail"> · {{ status.phase_detail }}</span>
+                                            </div>
+                                            <div class="run-counts">
+                                              <div><strong>{{ status?.timers_added ?? 0 }}</strong><span>{{ t("added") }}</span></div>
+                                              <div><strong>{{ status?.timers_edited ?? 0 }}</strong><span>{{ t("edited") }}</span></div>
+                                              <div><strong>{{ status?.timers_deleted ?? 0 }}</strong><span>{{ t("removed") }}</span></div>
+                                              <div><strong>{{ status?.timers_skipped ?? 0 }}</strong><span>{{ t("skipped") }}</span></div>
+                                            </div>
+                                            <v-alert v-for="conflict in status?.reconciliation_conflicts ?? []" :key="conflict" class="root-error" type="warning" variant="tonal" density="compact">{{ conflict }}</v-alert>
+                                            <p v-if="!status?.reconciliation_conflicts.length && !status?.last_error" class="muted small-note">{{ t("Managed timers are reconciled against current EPG and library data.") }}</p>
+                                            <div v-if="status?.phase_timings && Object.keys(status.phase_timings).length" class="phase-timings">
+                                              <span v-for="(seconds, phase) in status.phase_timings" :key="phase" class="phase-item">
+                                                {{ phase }} {{ seconds.toFixed(1) }}s
+                                              </span>
+                                            </div>
+                                          </v-card>
+                                        </div>
+                                      </v-window-item>
+                            
+                                      <v-window-item value="configuration">
+                                        <section class="section-heading">
+                                          <div>
+                                            <div class="heading-line"><h2>{{ t("Configuration") }} <span class="eyebrow">{{ t("Automation policy") }}</span></h2>
+                                            <v-menu location="bottom start" offset="6">
+                                              <template #activator="{ props }">
+                                                <v-btn v-bind="props" class="info-button" icon="mdi-information-outline" variant="text" size="small" :title="t('About this view')" :aria-label="t('About this view')" />
+                                              </template>
+                                              <v-card class="info-card"><div class="info-text">{{ t("Edit the channel whitelist, film rules, library roots, quality policy, and timer defaults.") }}</div></v-card>
+                                            </v-menu></div>
+                                          </div>
+                                          <div class="heading-actions">
+                                            <v-btn color="primary" prepend-icon="mdi-content-save-check-outline" :disabled="!config || !configEditing" :loading="saving" @click="saveConfirmation = true">{{ t("Save and apply") }}</v-btn>
+                                            <v-btn
+                                              variant="outlined"
+                                              prepend-icon="mdi-eye-outline"
+                                              :loading="rulePlanMode === 'preview'"
+                                              :disabled="rulePlanMode !== null || configDirty"
+                                              :title="configDirty ? t('Save the configuration first') : ''"
+                                              @click="runRulePlan(true)"
+                                            >
+                                              {{ t("Preview rule change") }}</v-btn>
+                                            <v-btn
+                                              variant="outlined"
+                                              color="primary"
+                                              prepend-icon="mdi-playlist-check"
+                                              :loading="rulePlanMode === 'apply'"
+                                              :disabled="rulePlanMode !== null || configDirty"
+                                              :title="configDirty ? t('Save the configuration first') : ''"
+                                              @click="runRulePlan(false)"
+                                            >
+                                              {{ t("Apply rule change") }}</v-btn>
+                                          </div>
+                                        </section>
+                            
+                                        <v-alert
+                                          v-if="rulePlan"
+                                          :type="rulePlan.mode === 'preview' ? 'info' : 'success'"
+                                          variant="tonal"
+                                          class="run-error"
+                                          density="compact"
+                                          closable
+                                          @click:close="rulePlan = null"
+                                        >
+                                          <div class="run-error-title">
+                                            {{ t(rulePlan.mode === "preview" ? "Preview of the current rules - nothing was written" : "Rules applied") }}
+                                          </div>
+                                          <p>
+                                            {{ t("{count} to add,", { count: rulePlan.result.timers_added }) }}
+                                            {{ t("{count} to update,", { count: rulePlan.result.timers_edited }) }}
+                                            {{ t("{count} to remove,", { count: rulePlan.result.timers_deleted }) }}
+                                            {{ t("{count} unchanged.", { count: rulePlan.result.timers_skipped }) }}
+                                          </p>
+                                          <ul v-if="rulePlan.result.reconciliation_conflicts.length" class="channel-list">
+                                            <li v-for="conflict in rulePlan.result.reconciliation_conflicts" :key="conflict">{{ conflict }}</li>
+                                          </ul>
+                                          <p class="muted">
+                                            {{ t("EPG snapshot and library were reused: no scan, no EPG fetch, {seconds} s for the commit.", { seconds: rulePlan.result.phase_timings.commit?.toFixed(1) ?? "0.0" }) }}
+                                          </p>
+                                        </v-alert>
+                            
+                            
+                            
+                                        <v-alert v-if="configError" class="config-alert" type="error" variant="tonal">{{ configError }}</v-alert>
+                                        <v-alert class="config-alert" type="info" variant="tonal" density="compact">
+                                          {{ t("Server credentials remain in environment secrets. A valid save stores the configuration; the next scheduled cycle applies it.") }}</v-alert>
+                            
+                                        <v-alert v-if="!configEditing" class="config-alert" type="info" variant="tonal" density="compact">
+                                          {{ t("Read-only view. Editing is off; turning it on reloads the file from disk, so the form starts from the state that is really there.") }}</v-alert>
+                                        <v-switch
+                                          v-model="configEditing"
+                                          :label="t('Edit configuration')"
+                                          color="primary"
+                                          hide-details
+                                          inset
+                                          class="edit-toggle"
+                                          @update:model-value="onToggleConfigEditing"
+                                        />
+                            
+                                        <div v-if="config" class="config-layout" :class="{ 'config-readonly': !configEditing }">
+                                          <div class="config-sections">
+                                            <v-card class="content-card">
+                                              <div class="card-heading"><div><h3>{{ t("Media Server") }} <span class="eyebrow">{{ t("Connection") }}</span></h3></div><v-icon icon="mdi-server-outline" /></div>
+                                              <v-text-field v-model="config.server.base_url" :label="t('Base URL')" :placeholder="t('http://dvbms:8089')" />
+                                              <v-text-field v-model="config.avior_go.mongo_url" :label="t('Avior MongoDB URL')" :placeholder="t('mongodb://192.168.178.75:27017')" />
+                                              <v-text-field v-model="config.avior_go.database" :label="t('Database')" />
+                                              <v-text-field v-model.number="config.avior_go.timeout_seconds" type="number" min="1" max="60" :label="t('Connection timeout (s)')" />
+                                              <p class="muted small-note">{{ t("Read-only `name_exclude` and `sub_exclude` collections (`Name` field) supply the live filename filters.") }}</p>
+                                              <div class="credential-note"><v-icon icon="mdi-lock-check-outline" size="18" />
+                                                {{ t(config.server.authenticated ? "Credentials are supplied securely by the service environment." : "No authenticated credentials are configured.") }}
+                                              </div>
+                                            </v-card>
+                            
+                                            <v-card class="content-card">
+                                              <div class="card-heading"><div><h3>{{ t("Allowed HD channels") }} <span class="eyebrow">{{ t("Channel whitelist") }}</span></h3></div><v-chip size="small" variant="tonal">{{ config.channels.length }} selected</v-chip></div>
+                                              <p class="muted small-note">{{ t("Only checked channels are scanned. New DVBMS channels are never added implicitly.") }}</p>
+                                              <div v-if="uniqueChannels.length" class="channel-grid">
+                                                <v-checkbox
+                                                  v-for="entry in uniqueChannels"
+                                                  :key="entry.channel.channel_id"
+                                                  :model-value="isAllowed(entry)"
+                                                  :label="entry.channel.name"
+                                                  color="primary"
+                                                  hide-details
+                                                  @update:model-value="setAllowed(entry, $event)"
+                                                />
+                                              </div>
+                                              <v-alert v-else type="warning" variant="tonal" density="compact">{{ t("No DVBMS channels are available. Check the service connection.") }}</v-alert>
+                                              <div v-if="config.channels.some((item) => !uniqueChannels.some((entry) => entry.channel.channel_id === item.channel_id))" class="orphan-channels">
+                                                {{ t("Configured channel IDs not currently returned by DVBMS are retained until removed or restored.") }}</div>
+                                            </v-card>
+                            
+                                            <v-card class="content-card">
+                                              <div class="card-heading"><div><h3>{{ t("Recursive search paths") }} <span class="eyebrow">{{ t("Movie library") }}</span></h3></div><v-icon icon="mdi-folder-search-outline" /></div>
+                                              <div v-for="(path, index) in config.media.search_paths" :key="index" :data-path-index="index" class="path-row">
+                                                <v-text-field v-model="config.media.search_paths[index]" :label="t('Container path')" hide-details />
+                                                <v-btn icon="mdi-delete-outline" variant="text" color="error" aria-label="Remove search path" @click="removeSearchPath(index)" />
+                                              </div>
+                                              <div class="path-add">
+                                                <v-text-field v-model="pathToAdd" :label="t('Add a path under /media')" hide-details @keyup.enter="addSearchPath" />
+                                                <v-btn variant="tonal" prepend-icon="mdi-plus" @click="addSearchPath">{{ t("Add path") }}</v-btn>
+                                              </div>
+                                              <p class="muted small-note">{{ t("Only .mkv files are inspected. All paths must remain under the read-only /media mount.") }}</p>
+                                            </v-card>
+                            
+                                            <v-card class="content-card">
+                                              <div class="card-heading">
+                                                <div><h3>{{ t("Film rules") }} <span class="eyebrow">{{ t("Film classification") }}</span></h3></div>
+                                                <div class="rule-actions">
+                                                  <v-btn variant="text" size="small" :loading="previewing" @click="refreshRuleMatches">{{ t("Count matches") }}</v-btn>
+                                                  <v-btn variant="tonal" size="small" prepend-icon="mdi-plus" @click="addRule">{{ t("Add rule") }}</v-btn>
+                                                </div>
+                                              </div>
+                                              <p class="muted small-note">
+                                                {{ t("Rules run deterministically over EPG fields. New rules start disabled; an optional LLM only classifies unresolved events. “Count matches” runs the rules against the current EPG snapshot, so a condition that never fires is visible before saving.") }}</p>
+                                              <v-text-field v-model="ruleSearch" :label="t('Filter rules by id, decision or value')" density="compact" hide-details clearable class="rule-search" />
+                                              <div v-if="!config.film_rules.length" class="empty-state">{{ t("No rules configured. Automatic scheduling remains disabled until a rule is added.") }}</div>
+                                              <v-card v-for="entry in visibleRules" :key="entry.index" :data-rule-id="entry.rule.id" class="rule-card" variant="outlined">
+                                                <div class="rule-heading">
+                                                  <v-text-field v-model="entry.rule.id" :label="t('Rule ID')" hide-details />
+                                                  <v-select v-model="entry.rule.decision" :items="ruleDecisions" :label="t('Decision')" hide-details />
+                                                  <v-select v-model="entry.rule.mode" :items="ruleModes" :label="t('Match mode')" hide-details />
+                                                  <v-switch v-model="entry.rule.enabled" :label="t('Enabled')" color="primary" hide-details inset />
+                                                  <v-chip v-if="ruleMatches[entry.index]" size="small" :color="ruleMatches[entry.index].matches ? 'success' : 'warning'" variant="tonal"
+                                                          :title="ruleMatches[entry.index].examples.join('\n')">
+                                                    {{ t("{count} match(es)", { count: ruleMatches[entry.index].matches }) }}
+                                                  </v-chip>
+                                                  <v-chip v-if="ruleMatchErrors[entry.index]" size="small" color="error" variant="tonal" :title="ruleMatchErrors[entry.index]">{{ t("invalid") }}</v-chip>
+                                                  <v-btn icon="mdi-content-copy" variant="text" aria-label="Duplicate rule" @click="duplicateRule(entry.index)" />
+                                                  <v-btn icon="mdi-delete-outline" variant="text" color="error" aria-label="Remove rule" @click="askRemoveRule(entry.index)" />
+                                                </div>
+                                                <div v-for="(condition, conditionIndex) in entry.rule.conditions" :key="conditionIndex" class="condition-row">
+                                                  <v-select
+                                                    v-model="condition.field"
+                                                    :items="conditionFields"
+                                                    :hint="fieldHints[condition.field] ?? ''"
+                                                    :persistent-hint="Boolean(fieldHints[condition.field])"
+                                                    :hide-details="!fieldHints[condition.field]"
+                                                    :label="t('EPG field')"
+                                                  />
+                                                  <v-select v-model="condition.operator" :items="conditionOperators" :label="t('Operator')" hide-details />
+                                                  <v-textarea
+                                                    v-model="condition.value"
+                                                    :label="t('Value')"
+                                                    rows="1"
+                                                    auto-grow
+                                                    :hint="condition.field === 'content_code'
+                                                      ? contentCodeHint(condition.value)
+                                                      : isTermList(condition.operator)
+                                                        ? 'separate terms with |; a match on any term counts'
+                                                        : ''"
+                                                    :persistent-hint="condition.field === 'content_code' || isTermList(condition.operator)"
+                                                    :hide-details="condition.field !== 'content_code' && !isTermList(condition.operator)"
+                                                  />
+                                                  <v-btn
+                                                    v-if="condition.operator === 'regex' && regexAlternatives(String(condition.value ?? ''))"
+                                                    size="small"
+                                                    variant="text"
+                                                    prepend-icon="mdi-format-list-bulleted"
+                                                    @click="openValueDialog(entry.rule, condition)"
+                                                  >{{ t("Values") }}</v-btn>
+                                                  <v-menu v-if="condition.field === 'content_code'" location="bottom start">
+                                                    <template #activator="{ props }">
+                                                      <v-btn
+                                                        v-bind="props"
+                                                        icon="mdi-help-circle-outline"
+                                                        variant="text"
+                                                        size="small"
+                                                        aria-label="Content code reference"
+                                                      />
+                                                    </template>
+                                                    <v-card class="content-code-help" max-width="380">
+                                                      <v-card-text>
+                                                        <p class="eyebrow">{{ t("DVB CONTENT CODES") }}</p>
+                                                        <table class="data-table">
+                                                          <thead><tr><th>{{ t("Decimal") }}</th><th>{{ t("Hex") }}</th><th>{{ t("Genre") }}</th></tr></thead>
+                                                          <tbody>
+                                                            <tr
+                                                              v-for="row in contentCodeTable"
+                                                              :key="row.code"
+                                                              :class="{ 'content-code-current': row.nibble === (Number(condition.value) >> 4) }"
+                                                            >
+                                                              <td>{{ row.code }}</td>
+                                                              <td>0x{{ row.hex }}</td>
+                                                              <td>{{ row.label }}</td>
+                                                            </tr>
+                                                          </tbody>
+                                                        </table>
+                                                        <p class="muted small-note">
+                                                          {{ t("The high nibble names the genre, the low nibble is the broadcaster's sub-genre; broadcasters map it loosely, so only the coarse category is reliable.") }}</p>
+                                                      </v-card-text>
+                                                    </v-card>
+                                                  </v-menu>
+                                                  <v-btn icon="mdi-close" variant="text" aria-label="Remove condition" @click="removeCondition(entry.rule, conditionIndex)" />
+                                                </div>
+                                                <v-btn variant="text" size="small" prepend-icon="mdi-plus" @click="addCondition(entry.rule)">{{ t("Add condition") }}</v-btn>
+                                              </v-card>
+                                            </v-card>
+                            
+                                            <v-card class="content-card">
+                                              <div class="card-heading"><div><h3>{{ t("Scheduling defaults") }} <span class="eyebrow">{{ t("Timer policy") }}</span></h3></div><v-icon icon="mdi-timer-cog-outline" /></div>
+                                              <div class="field-grid">
+                                                <v-text-field v-model.number="config.timer.max_open_timers_per_movie" type="number" min="1" :label="t('Maximum open timers per movie')" />
+                                                <v-text-field v-model.number="config.timer.pre_minutes" type="number" min="0" :label="t('Padding before (minutes)')" />
+                                                <v-text-field v-model.number="config.timer.post_minutes" type="number" min="0" :label="t('Padding after (minutes)')" />
+                                                <v-text-field v-model.number="config.timer.priority" type="number" min="0" max="100" :label="t('Timer priority')" />
+                                                <v-text-field v-model="config.timer.recording_folder" :label="t('Recording folder')" />
+                                                <v-select v-model="config.timer.recording_format" :items="timerFormats" :label="t('Recording format')" />
+                                                <v-text-field v-model="config.timer.after_process" :label="t('After-process command')" />
+                                                <v-text-field v-model="config.timer.reconciliation_interval_seconds" type="number" min="30" :label="t('Reconcile interval (seconds)')" />
+                                                <v-text-field v-model="config.timer.timezone" :label="t('IANA timezone')" :placeholder="t('Europe/Berlin')" />
+                                              </div>
+                                            </v-card>
+                            
+                                            <v-card class="content-card">
+                                              <div class="card-heading"><div><h3>{{ t("LLM settings") }} <span class="eyebrow">{{ t("Optional classifier") }}</span></h3></div><v-switch v-model="config.llm.enabled" :label="t('Enabled')" color="primary" hide-details inset /></div>
+                                              <div class="field-grid">
+                                                <v-text-field v-model="config.llm.base_url" :label="t('OpenAI-compatible base URL')" :disabled="!config.llm.enabled" />
+                                                <v-text-field v-model="config.llm.model" :label="t('Model')" :disabled="!config.llm.enabled" />
+                                                <v-text-field v-model.number="config.llm.minimum_confidence" type="number" min="0" max="1" step="0.01" :label="t('Minimum confidence')" :disabled="!config.llm.enabled" />
+                                              </div>
+                                              <p class="muted small-note">{{ t("LLM credentials use the optional LLM_API_KEY environment secret. The classifier cannot mutate timers.") }}</p>
+                                            </v-card>
+                                          </div>
+                            
+                                          <v-card class="yaml-card">
+                                            <div class="card-heading"><div><h3>{{ t("Validated YAML") }} <span class="eyebrow">{{ t("Advanced") }}</span></h3></div><v-btn size="small" variant="tonal" @click="applyYamlToForm">{{ t("Apply to form") }}</v-btn></div>
+                                            <p class="muted small-note">{{ t("Changes in the form update this document. To edit YAML directly, apply it to the form before saving.") }}</p>
+                                            <v-textarea v-model="configYaml" class="yaml-editor" auto-grow rows="32" spellcheck="false" aria-label="Configuration YAML" />
+                                            <v-btn block color="primary" prepend-icon="mdi-content-save-check-outline" :loading="saving" @click="saveConfirmation = true">{{ t("Save and apply configuration") }}</v-btn>
+                                          </v-card>
+                                        </div>
+                                        <v-skeleton-loader v-else type="article, article" />
+                                      </v-window-item>
+                            
+                                      <v-window-item value="library">
+                                        <v-window v-model="librarySection" class="content-window">
+                                          <v-window-item value="all">
+                                        <section class="section-heading">
+                                          <div>
+                                            <div class="heading-line"><h2>{{ t("Media Library") }} <span class="eyebrow">{{ t("The recording index") }}</span></h2>
+                                            <v-menu location="bottom start" offset="6">
+                                              <template #activator="{ props }">
+                                                <v-btn v-bind="props" class="info-button" icon="mdi-information-outline" variant="text" size="small" :title="t('About this view')" :aria-label="t('About this view')" />
+                                              </template>
+                                              <v-card class="info-card"><div class="info-text">{{ t("Every recording the last scan found under the configured roots. The index reads names only; the resolution of the visible page comes from the recording log beside each file.") }}</div></v-card>
+                                            </v-menu></div>
+                                          </div>
+                                          <div class="library-head-actions">
+                                            <v-btn-toggle v-model="librarySection" mandatory divided density="compact" variant="outlined" class="section-switch">
+                                              <v-btn value="all" size="small">{{ t("All") }}</v-btn>
+                                              <v-btn value="series" size="small">{{ t("Series") }}</v-btn>
+                                            </v-btn-toggle>
+                                            <v-chip variant="tonal">
+                                              {{ t("{count} recordings", { count: libraryResult?.total ?? 0 }) }}<template v-if="libraryResult?.scanned_at">
+                                                · {{ t("scanned {when}", { when: formatDate(libraryResult.scanned_at) }) }}</template>
+                                            </v-chip>
+                                            <v-btn
+                                              variant="outlined"
+                                              color="primary"
+                                              prepend-icon="mdi-folder-refresh-outline"
+                                              :loading="libraryRescanning"
+                                              @click="rescanLibraryManually"
+                                            >
+                                              {{ t("Rescan library") }}</v-btn>
+                                          </div>
+                                        </section>
+                            
+                                        <div v-if="libraryRescanNote" class="rescan-note">
+                                          <span class="muted small-note">{{ libraryRescanNote }}</span>
+                                          <!-- A partial scan cannot bring back a recording outside those
+                                               folders. When a search stays empty, the way out sits next to
+                                               the message that announced the shortcut. -->
+                                          <v-btn
+                                            v-if="!(libraryResult?.total ?? 0)"
+                                            size="small"
+                                            variant="text"
+                                            color="primary"
+                                            :loading="libraryRescanning"
+                                            @click="rescanWholeLibrary"
+                                          >{{ t("Scan the whole library") }}</v-btn>
+                                        </div>
+                            
+                                        <v-card class="content-card decision-filters">
+                                          <div class="filter-grid">
+                                            <v-combobox
+                                              v-model="libraryQuery"
+                                              :items="librarySuggestionItems"
+                                              :label="t('Title or series')"
+                                              density="compact"
+                                              hide-details
+                                              clearable
+                                              hide-no-data
+                                              no-filter
+                                              class="filter-wide"
+                                              :placeholder="t('Freundschaft')"
+                                              @update:search="(value) => refreshLibrarySuggestions(value ?? '')"
+                                              @keyup.enter="loadLibrary(true)"
+                                            />
+                                            <v-combobox
+                                              v-model="libraryGenre"
+                                              :items="libraryGenres"
+                                              :label="t('Genre')"
+                                              density="compact"
+                                              hide-details
+                                              clearable
+                                            />
+                                            <v-select
+                                              v-model="libraryRoot"
+                                              :items="libraryResult?.roots ?? []"
+                                              :label="t('Root')"
+                                              density="compact"
+                                              hide-details
+                                              clearable
+                                            />
+                                            <v-select
+                                              v-model="libraryStatus"
+                                              :items="libraryLogStatuses"
+                                              :label="t('Log status')"
+                                              density="compact"
+                                              hide-details
+                                              clearable
+                                            />
+                                            <v-select
+                                              v-model="libraryMarkStatus"
+                                              :items="MARK_STATUS_FILTERS"
+                                              item-title="title"
+                                              item-value="value"
+                                              :label="t('Mark status')"
+                                              density="compact"
+                                              hide-details
+                                              clearable
+                                              @update:model-value="loadLibrary(true)"
+                                            />
+                                            <DateField
+                                              :model-value="libraryFrom"
+                                              :label="t('Added from')"
+                                              class="filter-date"
+                                              @update:model-value="(value) => { libraryFrom = value; loadLibrary(true); }"
+                                            />
+                                            <DateField
+                                              :model-value="libraryTo"
+                                              :label="t('Added to')"
+                                              class="filter-date"
+                                              @update:model-value="(value) => { libraryTo = value; loadLibrary(true); }"
+                                            />
+                                            <v-text-field
+                                              v-model="libraryYearFrom"
+                                              class="filter-year"
+                                              type="number"
+                                              min="1888"
+                                              :label="t('Year from')"
+                                              density="compact"
+                                              hide-details
+                                              clearable
+                                              @update:model-value="loadLibrary(true)"
+                                            />
+                                            <v-text-field
+                                              v-model="libraryYearTo"
+                                              class="filter-year"
+                                              type="number"
+                                              min="1888"
+                                              :label="t('Year to')"
+                                              density="compact"
+                                              hide-details
+                                              clearable
+                                              @update:model-value="loadLibrary(true)"
+                                            />
+                                            <v-select
+                                              v-model="libraryLengthRange"
+                                              :items="libraryLengthRanges"
+                                              :label="t('Length')"
+                                              density="compact"
+                                              hide-details
+                                            />
+                                            <v-select
+                                              v-model.number="libraryLimit"
+                                              class="filter-narrow"
+                                              :items="[50, 100, 200, 500]"
+                                              :label="t('Rows')"
+                                              density="compact"
+                                              hide-details
+                                            />
+                                            <PlaybackTarget v-if="playTargetNames.length" v-model="playTarget" :targets="playTargetNames" />
+                                            <v-btn color="primary" :loading="libraryLoading" @click="loadLibrary(true)">{{ t("Search") }}</v-btn>
+                                            <SearchHelp />
+                                            <v-btn icon="mdi-filter-remove-outline" variant="text" size="small" :title="t('Clear filters')" :aria-label="t('Clear filters')" @click="clearLibraryFilters" />
+                                          </div>
+                                          <p class="muted small-note">
+                                            <template v-if="librarySortLabel">{{ librarySortLabel }} </template>
+                                            {{ t("{shown} of {loaded} loaded rows match · {total} recordings in total. Genre comes from the directory or the Info line of the sidecar. Resolution, length and log state are read from the log of each loaded row, so the two filters for them apply to what is loaded, not to the whole index.", { shown: visibleLibraryRows.length, loaded: libraryResult?.returned ?? 0, total: libraryResult?.total ?? 0 }) }}
+                                          </p>
+                                          <v-alert v-if="libraryError" type="warning" variant="tonal" density="compact" class="run-error">
+                                            {{ libraryError }}
+                                            <v-btn size="small" variant="text" @click="loadLibrary()">{{ t("Retry") }}</v-btn>
+                                          </v-alert>
+                                        </v-card>
+                            
+                                        <!-- An empty search is only as good as the index behind it: name the
+                                             roots the last scan never covered instead of claiming the data is
+                                             missing. -->
+                                        <v-alert
+                                          v-if="(libraryResult?.missing_roots ?? []).length"
+                                          type="warning"
+                                          variant="tonal"
+                                          density="compact"
+                                          class="run-error"
+                                        >
+                                          <div>
+                                            {{ t("The index was built from {covered} of {all} roots; these were not scanned:", {
+                                              covered: Math.max(0, (libraryResult?.roots_configured ?? 0) - (libraryResult?.missing_roots?.length ?? 0)),
+                                              all: libraryResult?.roots_configured ?? 0,
+                                            }) }}
+                                          </div>
+                                          <div class="table-subtitle">{{ (libraryResult?.missing_roots ?? []).join(" · ") }}</div>
+                                          <v-btn size="small" variant="text" color="primary" :loading="libraryRescanning" @click="rescanWholeLibrary">
+                                            {{ t("Scan the whole library") }}
+                                          </v-btn>
+                                        </v-alert>
+                                        <v-alert v-else-if="libraryResult?.hint" type="info" variant="tonal" density="compact" class="run-error">
+                                          {{ libraryResult.hint }}
+                                        </v-alert>
+                            
+                                        <v-card class="content-card table-card">
+                                          <div class="card-heading">
+                                            <p class="eyebrow">{{ t("RECORDINGS") }}</p>
+                                            <span class="panel-meta">{{ t("Page {page} of {pages}", { page: libraryPageNumber, pages: libraryPageCount }) }}</span>
+                                          </div>
+                                          <div v-if="libraryLoading && !libraryResult" class="empty-state">{{ t("Loading the index…") }}</div>
+                                          <div v-else-if="libraryError" class="empty-state">
+                                            {{ t("The list could not be loaded — see the message above.") }}</div>
+                                          <div v-else-if="!(libraryResult?.recordings ?? []).length && !(libraryResult?.pending ?? []).length" class="empty-state">
+                                            {{ t("No recording matches these filters.") }}</div>
+                                          <div v-else-if="!(libraryResult?.recordings ?? []).length" class="pool-hits">
+                                            <p class="eyebrow">{{ t("RECORDED, NOT IN THE LIBRARY YET") }}</p>
+                                            <p class="muted small-note">
+                                              {{ t("These files are still in the recording pool. Avior-Go has not converted them, so the index does not know them — the names shown are the names it will write.") }}
+                                            </p>
+                                            <div class="table-scroll">
+                                              <table class="data-table">
+                                                <thead>
+                                                  <tr><th class="sortable" @click="toggleListSort('pending', 'title')">{{ t("Title") }}<v-icon v-if="listSortIcon('pending', 'title')" :icon="listSortIcon('pending', 'title') ?? ''" size="14" /></th><th class="sortable" @click="toggleListSort('pending', 'recorded')">{{ t("Recorded") }}<v-icon v-if="listSortIcon('pending', 'recorded')" :icon="listSortIcon('pending', 'recorded') ?? ''" size="14" /></th><th class="sortable" @click="toggleListSort('pending', 'rating')">{{ t("Rating") }}<v-icon v-if="listSortIcon('pending', 'rating')" :icon="listSortIcon('pending', 'rating') ?? ''" size="14" /></th><th class="sortable" @click="toggleListSort('pending', 'status')">{{ t("Mark status") }}<v-icon v-if="listSortIcon('pending', 'status')" :icon="listSortIcon('pending', 'status') ?? ''" size="14" /></th><th></th></tr>
+                                                </thead>
+                                                <tbody>
+                                                  <tr v-for="row in sortedPending" :key="row.path">
+                                                    <td>
+                                                      <strong>{{ row.name }}</strong>
+                                                      <span class="table-subtitle">{{ row.path }}</span>
+                                                    </td>
+                                                    <td class="date-cell">{{ row.recorded_at ? formatDate(row.recorded_at) : "—" }}</td>
+                                                    <td>{{ row.rating ?? "—" }}</td>
+                                                    <td>{{ statusLabel(row.status) }}</td>
+                                                    <td>
+                                                      <v-btn
+                                                        v-if="playUrl(row)"
+                                                        size="x-small"
+                                                        variant="tonal"
+                                                        color="primary"
+                                                        prepend-icon="mdi-play"
+                                                        @click="play(row)"
+                                                      >{{ t("Play") }}</v-btn>
+                                                      <v-btn
+                                size="x-small"
+                                variant="outlined"
+                                color="primary"
+                                prepend-icon="mdi-star-outline"
+                                :title="t('Rating, status and note')"
+                                @click="openMarkEditor(row)"
+                              >{{ t("MARKS") }}</v-btn>
+                                                  </td>
+                                                </tr>
+                                              </tbody>
+                                            </table>
+                                          </div>
+                                        </div>
+                                        <div v-else class="table-scroll">
+                                          <table class="data-table">
+                                            <thead>
+                                              <tr>
+                                                <th class="sortable" :title="t('Click to sort by name, again for descending, again for the episode order')" @click="sortLibraryBy('title')">
+                                                  {{ t("Title") }}<v-icon
+                                                    v-if="librarySortField === 'title'"
+                                                    :icon="librarySortDescending ? 'mdi-arrow-down' : 'mdi-arrow-up'"
+                                                    size="14"
+                                                  /><v-icon v-else-if="librarySortField === 'episode'" icon="mdi-sort-numeric-descending" size="14" />
+                                                </th>
+                                                <th class="sortable" @click="sortLibraryBy('genre')">{{ t("Genre") }}</th>
+                                                <th class="sortable" @click="sortLibraryBy('year')">{{ t("Year") }}<v-icon v-if="librarySortField === 'year'" :icon="librarySortDescending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th>
+                                                <th class="sortable" @click="sortLibraryBy('recorded')">{{ t("Recorded") }}</th>
+                                                <th class="sortable" @click="sortLibraryBy('resolution')">{{ t("Resolution") }}</th>
+                                                <th class="sortable" @click="sortLibraryBy('audio')">{{ t("Audio") }}</th>
+                                                <th class="sortable" @click="sortLibraryBy('length')">{{ t("Length") }}</th>
+                                                <th class="sortable" @click="sortLibraryBy('log')">{{ t("Log") }}</th>
+                                                <th class="sortable" @click="sortLibraryBy('errors')">{{ t("Errors") }}</th>
+                                                <th class="sortable" @click="sortLibraryBy('rating')">{{ t("Rating") }}<v-icon v-if="librarySortField === 'rating'" :icon="librarySortDescending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th><th class="sortable" @click="sortLibraryBy('status')">{{ t("Mark status") }}<v-icon v-if="librarySortField === 'status'" :icon="librarySortDescending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th>
+                                                <th></th>
+                                              </tr>
+                                            </thead>
+                                            <tbody>
+                                              <tr v-for="row in visibleLibraryRows" :key="row.path">
+                                                <td>{{ row.name }}</td>
+                                                <td>{{ row.genre || "—" }}</td>
+                                                <td>{{ row.year ?? "—" }}</td>
+                                                <td class="date-cell">{{ row.recorded_at ? formatDate(row.recorded_at) : "—" }}</td>
+                                                <td>{{ row.resolution || (row.width && row.height ? `${row.width}x${row.height}` : "—") }}</td>
+                                                <td>{{ row.audio || "—" }}</td>
+                                                <td>{{ row.duration_minutes ? `${row.duration_minutes} min` : "—" }}</td>
+                                                <td>{{ tServer(row.log_status) || "—" }}</td>
+                                                <td :class="{ 'error-count': (row.errors ?? 0) > 0 }">
+                                                  {{ row.errors === null || row.errors === undefined ? "—" : row.errors }}
+                                                </td>
+                                                <td>{{ row.rating ?? "—" }}</td>
+                                                  <td>{{ statusLabel(row.status) }}</td>
+                                                <td class="row-actions">
+                                                  <v-btn
+                                                    v-if="playUrl(row)"
+                                                    size="x-small"
+                                                    variant="tonal"
+                                                    color="primary"
+                                                    prepend-icon="mdi-play"
+                                                    class="play-chip"
+                                                    :title="row.path"
+                                                    @click="play(row)"
+                                                  >
+                                                    {{ t("Play") }}</v-btn>
+                                                  <v-btn
+                                                    size="x-small"
+                                                    variant="outlined"
+                                                    color="primary"
+                                                    prepend-icon="mdi-text-box-outline"
+                                                    :title="`Description of ${row.name}`"
+                                                    @click="openSidecars(row.path, 'description')"
+                                                  >
+                                                    {{ t("DESC") }}</v-btn>
+                                                  <v-btn
+                              size="x-small"
+                              variant="outlined"
+                              color="primary"
+                              prepend-icon="mdi-star-outline"
+                              :title="t('Rating, status and note')"
+                              @click="openMarkEditor(row)"
+                            >{{ t("MARKS") }}</v-btn>
+                                              </td>
+                                            </tr>
+                                          </tbody>
+                                        </table>
+                                      </div>
+                                      <div class="pager-buttons library-pager">
+                                        <v-btn size="small" variant="text" :disabled="libraryOffset === 0" @click="libraryPage(-1)">{{ t("Previous") }}</v-btn>
+                                        <v-btn
+                                          size="small"
+                                          variant="text"
+                                          :disabled="libraryOffset + (libraryResult?.limit ?? 0) >= (libraryResult?.total ?? 0)"
+                                          @click="libraryPage(1)"
+                                        >{{ t("Next") }}</v-btn>
+                                      </div>
+                                    </v-card>
+                        
+                                  </v-window-item>
+                                      <v-window-item value="series">
+                                    <section class="section-heading">
+                                      <div>
+                                        <div class="heading-line"><h2>{{ t("Series episodes") }} <span class="eyebrow">{{ t("One series, every episode") }}</span></h2>
+                                        <v-menu location="bottom start" offset="6">
+                                          <template #activator="{ props }">
+                                            <v-btn v-bind="props" class="info-button" icon="mdi-information-outline" variant="text" size="small" :title="t('About this view')" :aria-label="t('About this view')" />
+                                          </template>
+                                          <v-card class="info-card"><div class="info-text">{{ t("What the library holds, what a timer records, what airs next — grouped by the same series key the planner uses, so a file called \"Serie - Folge\" and an airing called \"Serie (716)\" land in the same list.") }}</div></v-card>
+                                        </v-menu></div>
+                                      </div>
+                                      <div class="library-head-actions">
+                                        <!-- The switch has to be reachable from both views: the series
+                                             view has no other way back to the full index. -->
+                                        <v-btn-toggle v-model="librarySection" mandatory divided density="compact" variant="outlined" class="section-switch">
+                                          <v-btn value="all" size="small">{{ t("All") }}</v-btn>
+                                          <v-btn value="series" size="small">{{ t("Series") }}</v-btn>
+                                        </v-btn-toggle>
+                                        <v-chip v-if="seriesResult && !seriesResult.reason" variant="tonal">
+                                        {{ t("{library} in library · {planned} planned · {airing} airings ahead", { library: seriesResult.library_count || 0, planned: seriesResult.planned_count || 0, airing: seriesResult.airing_count || 0 }) }}
+                                        </v-chip>
+                                      </div>
+                                    </section>
+                        
+                                    <v-card class="content-card decision-filters">
+                                      <div class="filter-grid">
+                                        <v-combobox
+                                          v-model="seriesName"
+                                          :items="seriesNameSuggestions"
+                                          :label="t('Series name')"
+                                          density="compact"
+                                          hide-details
+                                          clearable
+                                          hide-no-data
+                                          no-filter
+                                          class="filter-wide"
+                                          :placeholder="t('In aller Freundschaft')"
+                                          @update:search="(value) => refreshSeriesSuggestions(value ?? '')"
+                                          @keyup.enter="onLoadSeries"
+                                        />
+                                        <v-text-field
+                                          v-model.number="seriesLimit"
+                                          type="number"
+                                          min="1"
+                                          max="500"
+                                          :label="t('Rows per list')"
+                                          density="compact"
+                                          hide-details
+                                        />
+                                        <v-btn color="primary" :loading="seriesLoading" :disabled="!seriesName.trim()" @click="onLoadSeries">
+                                          {{ t("Show episodes") }}</v-btn>
+                                      </div>
+                                      <v-alert
+                                        v-if="seriesResult?.truncated"
+                                        type="warning"
+                                        variant="tonal"
+                                        density="compact"
+                                        class="run-error"
+                                      >
+                                        {{ seriesResult.hint }}
+                                      </v-alert>
+                                      <p class="muted small-note">
+                                        {{ t("The name is matched the way the planner matches it, ignoring case: the series is the segment that carries the episode number, so a file called \"Serie - Ableger (120) - Folge\" counts for the spin-off, not for \"Serie\". Ask for \"In aller Freundschaft\", not for an episode title. The three lists come from the last cycle's snapshot — a timer created after it shows up once the cycle ran.") }}</p>
+                                    </v-card>
+                        
+                                    <v-alert
+                                      v-if="!(config?.playback?.targets ?? []).length"
+                                      type="info"
+                                      variant="tonal"
+                                      density="compact"
+                                      class="run-error"
+                                    >
+                                      {{ t("No playback target is configured, so no \"▶\" button appears next to a recording. Add a `playback.targets` block in the Configuration tab — the first target decides what a click hands to the operating system.") }}</v-alert>
+                                    <v-alert v-if="seriesError" type="error" variant="tonal" density="compact" class="run-error">{{ seriesError }}</v-alert>
+                                    <v-alert v-if="seriesResult?.reason" type="info" variant="tonal" density="compact" class="run-error">
+                                      {{ seriesResult.reason }}
+                                    </v-alert>
+                                    <v-alert
+                                      v-else-if="(seriesResult?.suggestions || []).length"
+                                      type="warning"
+                                      variant="tonal"
+                                      density="compact"
+                                      class="run-error"
+                                    >
+                                      <div>{{ t("No series “{name}” found. Did you mean:", { name: seriesResult?.series ?? "" }) }}</div>
+                                      <div class="suggestion-row">
+                                        <v-chip
+                                          v-for="name in seriesResult?.suggestions || []"
+                                          :key="name"
+                                          size="small"
+                                          variant="tonal"
+                                          color="primary"
+                                          @click="useSuggestion(name)"
+                                        >
+                                          {{ name }}
+                                        </v-chip>
+                                      </div>
+                                    </v-alert>
+                        
+                                    <template v-if="seriesResult && !seriesResult.reason">
+                                      <v-card class="content-card table-card">
+                                        <div class="card-heading">
+                                          <div>
+                                            <h3>{{ t("{series} — {count} episodes", { series: seriesResult.series, count: seriesResult.library_count || 0 }) }} <span class="eyebrow">{{ t("In the library") }}</span></h3>
+                                            <p class="muted small-note">
+                                              {{ t("Nr. = the number from the file name. \"—\" means the file carries none; those rows sort last.") }}</p>
+                                          </div>
+                                          <PlaybackTarget v-if="playTargetNames.length" v-model="playTarget" :targets="playTargetNames" />
+                                        </div>
+                                        <div v-if="!(seriesResult.library || []).length" class="empty-state">{{ t("No recording of this series in the index.") }}</div>
+                                        <div v-else class="table-scroll">
+                                          <table class="data-table">
+                                            <thead>
+                                              <tr>
+                                                <th class="sortable" @click="toggleListSort('seriesLibrary', 'number')">{{ t("Nr.") }}<v-icon v-if="listSortIcon('seriesLibrary', 'number')" :icon="listSortIcon('seriesLibrary', 'number') ?? ''" size="14" /></th>
+                                                <th class="sortable" @click="toggleListSort('seriesLibrary', 'episode')">{{ t("Episode") }}<v-icon v-if="listSortIcon('seriesLibrary', 'episode')" :icon="listSortIcon('seriesLibrary', 'episode') ?? ''" size="14" /></th>
+                                                <th class="sortable" @click="toggleListSort('seriesLibrary', 'year')">{{ t("Year") }}<v-icon v-if="listSortIcon('seriesLibrary', 'year')" :icon="listSortIcon('seriesLibrary', 'year') ?? ''" size="14" /></th>
+                                                <th class="sortable" @click="toggleListSort('seriesLibrary', 'recorded')">{{ t("Recorded") }}<v-icon v-if="listSortIcon('seriesLibrary', 'recorded')" :icon="listSortIcon('seriesLibrary', 'recorded') ?? ''" size="14" /></th>
+                                                <th class="sortable" @click="toggleListSort('seriesLibrary', 'resolution')">{{ t("Resolution") }}<v-icon v-if="listSortIcon('seriesLibrary', 'resolution')" :icon="listSortIcon('seriesLibrary', 'resolution') ?? ''" size="14" /></th>
+                                                <th class="sortable" @click="toggleListSort('seriesLibrary', 'length')">{{ t("Length") }}<v-icon v-if="listSortIcon('seriesLibrary', 'length')" :icon="listSortIcon('seriesLibrary', 'length') ?? ''" size="14" /></th>
+                                                <th class="sortable" @click="toggleListSort('seriesLibrary', 'rating')">{{ t("Rating") }}<v-icon v-if="listSortIcon('seriesLibrary', 'rating')" :icon="listSortIcon('seriesLibrary', 'rating') ?? ''" size="14" /></th><th class="sortable" @click="toggleListSort('seriesLibrary', 'status')">{{ t("Mark status") }}<v-icon v-if="listSortIcon('seriesLibrary', 'status')" :icon="listSortIcon('seriesLibrary', 'status') ?? ''" size="14" /></th>
+                                                <th></th>
+                                              </tr>
+                                            </thead>
+                                            <tbody>
+                                              <tr v-for="row in sortedSeriesLibrary" :key="row.path">
+                                                <td class="series-number">{{ row.number ?? "—" }}</td>
+                                                <td>{{ row.episode }}</td>
+                                                <td>{{ row.year || "—" }}</td>
+                                                <td>{{ row.recorded_at || "—" }}</td>
+                                                <td>{{ row.resolution || "—" }}</td>
+                                                <td>{{ row.duration_minutes ? `${row.duration_minutes} min` : "—" }}</td>
+                                                <td>{{ row.rating ?? "—" }}</td>
+                                                <td>{{ statusLabel(row.status) }}</td>
+                                                <td class="row-actions">
+                                                  <v-btn
+                                                    v-if="playUrl(row)"
+                                                    size="x-small"
+                                                    variant="tonal"
+                                                    color="primary"
+                                                    prepend-icon="mdi-play"
+                                                    class="play-chip"
+                                                    :title="row.path"
+                                                    @click="play(row)"
+                                                  >
+                                                    {{ t("Play") }}</v-btn>
+                                                  <v-btn
+                                                    size="x-small"
+                                                    variant="outlined"
+                                                    color="primary"
+                                                    prepend-icon="mdi-text-box-outline"
+                                                    :title="`Description of ${row.path}`"
+                                                    @click="openSidecars(row.path, 'description')"
+                                                  >
+                                                    {{ t("DESC") }}</v-btn>
+                                                  <v-btn
+                            size="x-small"
+                            variant="outlined"
+                            color="primary"
+                            prepend-icon="mdi-star-outline"
+                            :title="t('Rating, status and note')"
+                            @click="openMarkEditor(row)"
+                          >{{ t("MARKS") }}</v-btn>
                         </td>
                       </tr>
                     </tbody>
@@ -5074,7 +4978,7 @@ onBeforeUnmount(() => {
                           <th class="sortable" @click="togglePoolSort(`${poolKey(task)}:short`, 'planned')">{{ t("Planned") }}<v-icon v-if="poolSort[`${poolKey(task)}:short`]?.field === 'planned'" :icon="poolSort[`${poolKey(task)}:short`].descending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th>
                           <th class="sortable" @click="togglePoolSort(`${poolKey(task)}:short`, 'recorded')">{{ t("Recorded") }}<v-icon v-if="poolSort[`${poolKey(task)}:short`]?.field === 'recorded'" :icon="poolSort[`${poolKey(task)}:short`].descending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th>
                           <th class="sortable" @click="togglePoolSort(`${poolKey(task)}:short`, 'missing')">{{ t("Missing") }}<v-icon v-if="poolSort[`${poolKey(task)}:short`]?.field === 'missing'" :icon="poolSort[`${poolKey(task)}:short`].descending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th>
-                          <th class="sortable" @click="togglePoolSort(`${poolKey(task)}:short`, 'tolerance')">{{ t("Tolerance") }}<v-icon v-if="poolSort[`${poolKey(task)}:short`]?.field === 'tolerance'" :icon="poolSort[`${poolKey(task)}:short`].descending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th><th class="sortable verdict-cell" @click="togglePoolSort(`${poolKey(task)}:short`, 'verdict')">{{ t("Verdict") }}<v-icon v-if="poolSort[`${poolKey(task)}:short`]?.field === 'verdict'" :icon="poolSort[`${poolKey(task)}:short`].descending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th>
+                          <th class="sortable" @click="togglePoolSort(`${poolKey(task)}:short`, 'tolerance')">{{ t("Tolerance") }}<v-icon v-if="poolSort[`${poolKey(task)}:short`]?.field === 'tolerance'" :icon="poolSort[`${poolKey(task)}:short`].descending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th><th class="sortable" @click="togglePoolSort(`${poolKey(task)}:short`, 'verdict')">{{ t("Verdict") }}<v-icon v-if="poolSort[`${poolKey(task)}:short`]?.field === 'verdict'" :icon="poolSort[`${poolKey(task)}:short`].descending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th>
                           <th></th>
                         </tr>
                       </thead>
@@ -6181,7 +6085,7 @@ onBeforeUnmount(() => {
                   </v-btn>
                 </div>
                 <div class="mark-row">
-                  <span class="mark-label">{{ t("Watch status") }}</span>
+                  <span class="mark-label">{{ t("Mark status") }}</span>
                   <v-btn
                     v-for="option in MARK_STATUSES"
                     :key="option.value"
@@ -6547,7 +6451,6 @@ h3 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -.015em; }
 .mark-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .mark-label { min-width: 92px; color: #5b6b65; font-size: 13px; }
 /* The module's sentence is long: one line, the rest in the tooltip. */
-.verdict-cell { max-width: 34ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* The pool file name: long, but the only unique part of a row. */
 .pool-file { display: block; max-width: 46ch; overflow-wrap: anywhere; }
 .section-tabs { border-bottom: 1px solid #dfe7e1; margin-bottom: 6px; }

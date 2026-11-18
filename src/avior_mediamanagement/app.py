@@ -191,6 +191,8 @@ from .auth import (
 )
 from .marks import mark_candidates
 from .media_marks import STATUSES as MOVIE_STATUSES, MediaMarks
+from .works import Works, work_entries
+from .probe import MediaFacts, ProbeCache, probe_media
 from .registry import ManagedTimer, TimerRegistry, timer_signature
 from .runs import RunHistory
 from .rules import (
@@ -713,6 +715,7 @@ class TimerApplication:
         avior_db: AviorMongoRepository | None = None,
         library_scanner: LibraryScanner = scan_library,
         log_reader: LogFactsReader | None = None,
+        media_probe: Callable[[Path], MediaFacts | None] | None = None,
         environment: Mapping[str, str] | None = None,
     ) -> None:
         self.config_path = Path(config_path)
@@ -742,6 +745,12 @@ class TimerApplication:
             self.state_dir / "library-marks.sqlite",
             self.state_dir / "movie-user-data.sqlite",
         )
+        # Which file belongs to which film: a copy of the film database's list,
+        # pulled from it so the library rows can carry a film's identity.
+        self.works = Works(self.state_dir / "works.sqlite")
+        # Quality is a property of the file: the comparison probes the recording
+        # and the library copy instead of reading a sidecar.
+        self.media_probe = ProbeCache(media_probe or probe_media)
         self._mark_keys: dict[str, list[str]] = {}
         self.run_history = RunHistory(self.state_dir / "runs.sqlite")
         self.log = ApplicationLog(self.state_dir)
@@ -880,6 +889,36 @@ class TimerApplication:
         if self.avior_db is not None:
             self.avior_db.close()
         self.media_marks.close()
+        self.works.close()
+
+    async def sync_works(self) -> int:
+        """Pull the film database's file list; the table is a copy of it.
+
+        The film database owns which file belongs to which film - this service
+        only keeps a copy of that list, so a library row can carry the film's
+        identity without reading its `.nfo`.
+        """
+        base = self.environment.get("MOVIE_DB_URL", "http://movie-db:3000")
+        try:
+            async with httpx.AsyncClient(base_url=base, timeout=30.0, trust_env=False) as client:
+                answer = await client.get(
+                    "/api/collection/works",
+                    # This service is the one caller that is allowed to ask.
+                    headers={"x-user-id": "service"},
+                )
+                answer.raise_for_status()
+                works = answer.json()["works"]
+        except (httpx.HTTPError, KeyError, ValueError) as exc:
+            self.log.record(
+                "warning",
+                "service",
+                "Filmdatenbank nicht erreichbar",
+                key="works-sync",
+                detail=str(exc),
+            )
+            return -1
+        rows = work_entries(works, kodi_roots=self.config.media.kodi_path_roots)
+        return self.works.replace(rows)
 
     async def update_config(self, content: str) -> AppConfig:
         self.config_path.parent.mkdir(parents=True, exist_ok=True)
@@ -2204,11 +2243,21 @@ class TimerApplication:
         return any(str(movie.path) == path for movie in library.movies)
 
     def mark_keys(self, path: str) -> list[str]:
-        """Every key one recording answers to, best first, cached per path."""
+        """Every key one recording answers to, best first, cached per path.
+
+        The film database's copy of the file list answers before any sidecar is
+        read: a recording whose `.nfo` is missing still carries the id of the
+        film it belongs to.
+        """
         if path not in self._mark_keys:
-            self._mark_keys[path] = mark_candidates(
+            candidates = mark_candidates(
                 Path(path), self.duplicate_policy.strip_patterns
             )
+            works_tmdb = self.works.tmdb_for(path)
+            if works_tmdb is not None:
+                key = f"tmdb:{works_tmdb}"
+                candidates = [key, *(entry for entry in candidates if entry != key)]
+            self._mark_keys[path] = candidates
         return self._mark_keys[path]
 
     def log_facts(self, recording: Path):
@@ -2369,7 +2418,7 @@ class TimerApplication:
                 resolution_pattern=self.config.media.log_quality.resolution_pattern,
             ),
             self.config.quality,
-            log_reader=self._default_log_reader(),
+            probe=self.media_probe,
             lower_quality_action=self.duplicate_policy.lower_quality_action,
         )
 
@@ -2502,7 +2551,7 @@ class TimerApplication:
             self._pool_policy(),
             self.last_library,
             self.config.quality,
-            log_reader=self._default_log_reader(),
+            probe=self.media_probe,
             lower_quality_action=self.duplicate_policy.lower_quality_action,
         )
 
@@ -2527,8 +2576,9 @@ class TimerApplication:
                 "recorded_seconds": entry.recorded_seconds,
                 "shortfall_seconds": entry.shortfall_seconds,
                 "tolerance_minutes": entry.tolerance_minutes,
-                # Why the file sits here: the module's own line from the log.
-                "verdict": getattr(entry, "verdict", None),
+                # Which copy is the better one - the same answer the duplicate
+                # pools give, asked of the files. No copy, no comparison.
+                "verdict": getattr(entry, "comparison", None),
             }
 
         def library_facts(entry: object) -> dict[str, object]:
@@ -3022,6 +3072,7 @@ def create_app(
     avior_db: AviorMongoRepository | None = None,
     library_scanner: LibraryScanner = scan_library,
     log_reader: LogFactsReader | None = None,
+    media_probe: Callable[[Path], MediaFacts | None] | None = None,
     environment: Mapping[str, str] | None = None,
     start_scheduler: bool = True,
     require_auth: bool = True,
@@ -3033,6 +3084,7 @@ def create_app(
         avior_db=avior_db,
         library_scanner=library_scanner,
         log_reader=log_reader,
+        media_probe=media_probe,
         environment=environment,
     )
 
@@ -3047,6 +3099,9 @@ def create_app(
             detail=f"{len(service.config.media.search_paths)} Wurzeln · {len(service.config.channels)} Sender",
         )
         asyncio.create_task(service.check_avior_connection())
+        # The film identity list is a copy: pulling it may fail while the film
+        # database container starts, and the next cycle retries it.
+        asyncio.create_task(service.sync_works())
         scheduler = asyncio.create_task(service.run_scheduler()) if start_scheduler else None
         cleanup = asyncio.create_task(service.run_finished_timer_cleanup()) if start_scheduler else None
         try:
@@ -3528,15 +3583,24 @@ def create_app(
         to_date: str | None = None,
         min_minutes: int | None = None,
         max_minutes: int | None = None,
+        mark_status: str | None = None,
     ):
         """Search and page the recording index the last cycle built.
 
         The title, the genre, the release year and the arrival window are answered
         by the index. Airing date and length live in the log beside a recording,
         so a question about them is answered for the matches of this page window
-        only - the same fields the table prints.
+        only - the same fields the table prints. The watch status is the film's,
+        read from the works copy, so its filter runs over every recording.
         """
         mark_user = (current_user(request).username if current_user(request) else None)
+        if mark_status is not None and mark_status not in MOVIE_STATUSES:
+            raise HTTPException(status_code=400, detail="Unbekannter Status")
+        mark_status_ids = (
+            frozenset(service.media_marks.status_ids(mark_user, mark_status))
+            if mark_user is not None and mark_status is not None
+            else None
+        )
         view_filtered = any(
             value is not None
             for value in (genre, from_date, to_date, min_minutes, max_minutes)
@@ -3568,6 +3632,8 @@ def create_app(
                 year_to=year_to,
                 genres_known=genres_known,
                 episode_patterns=service.config.series.episode_patterns,
+                mark_status_ids=mark_status_ids,
+                tmdb_of=service.works.tmdb_for if mark_status_ids is not None else None,
             )
 
         # A name, year or episode order is the index's own business. A quality

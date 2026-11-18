@@ -101,6 +101,9 @@ services:
       # A group of the identity provider; membership makes an administrator there.
       ADMIN_GROUP: ${OIDC_ADMIN_GROUP:-rc-timercontrol-admins}
       MEDIA_DIR: /media
+      # Kodi writes its paths from its own mount root (/media/…); the same files
+      # live under this prefix here, so posters and paths resolve.
+      MEDIA_PATH_PREFIX: ${MEDIA_PATH_PREFIX:-/media/tv}
     volumes:
       - /mnt/user/appdata/avior_mediamanagement/movie-db:/data:rw
       - /mnt/user/media:/media:ro
