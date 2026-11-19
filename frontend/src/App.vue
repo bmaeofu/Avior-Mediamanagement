@@ -3164,13 +3164,16 @@ async function applyPoolMove(task: PoolTask): Promise<void> {
       poolSelectionFor(task),
       poolMoveMode.value,
     );
+    poolMoveTask.value = null;
+    await scanPools();
     poolMoveResult.value = {
       moved: result.moved.length,
       freed: result.freed,
-      skipped: result.skipped.map((entry) => `${entry.stem}: ${entry.reason}`),
+      skipped: [
+        ...result.skipped.map((entry) => `${entry.stem}: ${entry.reason}`),
+        ...result.errors.map((entry) => `${entry.stem}: ${entry.error}`),
+      ],
     };
-    poolMoveTask.value = null;
-    await scanPools();
   } catch (error) {
     poolError.value = error instanceof Error ? error.message : String(error);
   } finally {

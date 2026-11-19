@@ -941,6 +941,37 @@ def test_the_probe_supplies_the_quality_the_index_does_not_hold(tmp_path: Path) 
     assert scan.unique[0].comparison == "better"
     assert scan.library_match_for(scan.recordings[0].name) == library.movies[0]
 
+def test_a_selected_too_short_better_copy_remains_moveable(tmp_path: Path) -> None:
+    from avior_mediamanagement.probe import MediaFacts
+
+    pool = tmp_path / "pool"
+    pool.mkdir()
+    stem = "Rebecca_2025-11-02-01-38-00-Das Erste HD (AC3,deu)"
+    short_recording(pool, stem, "02:14:00", "01:48:00")
+    library = index_with(
+        replace(make_index(tmp_path).movies[0], width=None, height=None, audio_channels=())
+    )
+
+    scan = scan_short(
+        pool,
+        tmp_path / "archive",
+        library=library,
+        probe=probe_files(
+            **{
+                library.movies[0].path.name: MediaFacts(1280, 720, 2),
+                f"{stem}.ts": MediaFacts(1920, 1080, 6),
+            }
+        ),
+    )
+
+    assert scan.too_short[0].comparison is None
+    assert scan.better_copies == frozenset({stem})
+    outcome = move_to_archive(scan, [stem])
+    assert [item.stem for item in outcome.moved] == [stem]
+    assert outcome.errors == ()
+    assert not (pool / f"{stem}.ts").exists()
+    assert (tmp_path / "archive" / f"{stem}.ts").exists()
+
 
 def test_a_worse_pool_copy_is_no_duplicate_when_avior_go_keeps_it(tmp_path: Path) -> None:
     """Mit lower_quality_action = keep wird die Datei neben die Kopie encodiert."""

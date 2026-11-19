@@ -871,18 +871,18 @@ class ShortScan:
         return ShortMatch(recording=entry, reason="the library already holds this recording")
 
     def move_candidate(self, stem: str) -> ShortRecording | None:
-        """A recording only moves while it is still too short.
+        """The selected pool recording, unless a better copy is protected.
 
-        Nothing is kept back here: the tolerance decides, so a file that grew
-        since the last scan stays.
+        An incomplete recording is still recyclable even when its picture is
+        better than the library copy; its shortfall is the operator's reason to
+        remove it.
         """
-        # Every recording in the pool is a possible move target: the operator
-        # picks the row, and the folder list shows what is there. What is not
-        # offered for a move is a copy that is better than the library's.
         entry = next((item for item in self.recordings if item.stem == stem), None)
         if entry is None:
             return None
-        return None if entry.stem in self.better_copies else entry
+        if entry.stem in self.better_copies and not entry.too_short:
+            return None
+        return entry
 
 
 def scan_short(
