@@ -311,9 +311,9 @@ type GlobalSortField =
 const globalSortField = ref<GlobalSortField>("name");
 const globalSortDescending = ref(false);
 
-const globalGenres = computed(() =>
-  [...new Set([...globalLibrary.value, ...globalRecordings.value].map((row) => row.genre).filter(Boolean))].sort(),
-);
+// Match the backend's canonical genres; deriving options from search hits makes
+// this filter empty before the first search and on pages without every genre.
+const globalGenres = ["doku", "krimi", "musik", "serie", "spielfilm", "unterhaltung"];
 const poolScanned = ref(false);
 const poolConfigured = computed(
   () => (config.value?.maintenance?.recording_pools?.length ?? 0) > 0,
