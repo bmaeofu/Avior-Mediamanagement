@@ -847,6 +847,104 @@ def test_an_edit_never_touches_a_timer_inside_its_slot(tmp_path) -> None:
     ids = [current.timer_id for current in client.timers]
     assert ids[0] == "79" and len(ids) == 2
 
+def _soon_and_far_apart(now):
+    """A timer that starts inside the window and one that starts much later."""
+    from datetime import timezone
+
+    moment = now if now.tzinfo else now.replace(tzinfo=timezone.utc)
+    soon = event("event-soon", "pdc-soon", moment + timedelta(minutes=10))
+    soon = replace(soon, stop=moment + timedelta(minutes=10, hours=1))
+    far = event("event-far", "pdc-far", moment + timedelta(hours=6))
+    return soon, far
+
+
+def test_a_timer_starting_inside_the_window_is_not_edited(tmp_path) -> None:
+    """A correction minutes before the start wrecks the coming recording."""
+    from datetime import datetime, timezone
+
+    now = datetime.now(timezone.utc).astimezone()
+    soon, _far = _soon_and_far_apart(now)
+    # The EPG moved the airing 5 minutes - normally a reason to rewrite.
+    moved = replace(soon, start=soon.start + timedelta(minutes=5))
+
+    live_timer = timer(soon, "80")
+    registry = TimerRegistry(tmp_path / "timer-state.sqlite")
+    operation = TimerOperation("seed", "channel-1|event-soon|pdc-soon", "allesgelogen:2024", "add", "{}")
+    registry.record_pending(operation)
+    registry.commit_operation("seed", live_timer)
+
+    client = StatefulDvbms([live_timer])
+    desired = DesiredTimerSet((add_intent(moved),), ())
+
+    result = asyncio.run(reconcile_timers(client, registry, desired, options()))
+
+    assert client.edit_calls == 0
+    assert result.frozen == 1
+    assert [current.timer_id for current in client.timers] == ["80"]
+
+
+def test_a_timer_starting_inside_the_window_is_not_deleted(tmp_path) -> None:
+    """An obsolete timer waits for the next cycle once its start is close."""
+    from datetime import datetime, timezone
+
+    now = datetime.now(timezone.utc).astimezone()
+    soon, _far = _soon_and_far_apart(now)
+
+    live_timer = timer(soon, "81")
+    registry = TimerRegistry(tmp_path / "timer-state.sqlite")
+    operation = TimerOperation("seed", "channel-1|event-soon|pdc-soon", "allesgelogen:2024", "add", "{}")
+    registry.record_pending(operation)
+    registry.commit_operation("seed", live_timer)
+    client = StatefulDvbms([live_timer])
+
+    result = asyncio.run(reconcile_timers(client, registry, DesiredTimerSet((), ()), options()))
+
+    assert result.deleted == 0
+    assert client.deleted_ids == []
+
+
+def test_a_timer_outside_the_window_is_adjusted_normally(tmp_path) -> None:
+    """Everything later than the window follows the plan as before."""
+    from datetime import datetime, timezone
+
+    now = datetime.now(timezone.utc).astimezone()
+    _soon, far = _soon_and_far_apart(now)
+
+    live_timer = timer(far, "82")
+    registry = TimerRegistry(tmp_path / "timer-state.sqlite")
+    operation = TimerOperation("seed", "channel-1|event-far|pdc-far", "allesgelogen:2024", "add", "{}")
+    registry.record_pending(operation)
+    registry.commit_operation("seed", live_timer)
+    client = StatefulDvbms([live_timer])
+
+    result = asyncio.run(reconcile_timers(client, registry, DesiredTimerSet((), ()), options()))
+
+    assert result.deleted == 1
+    assert client.deleted_ids == ["82"]
+
+
+def test_the_freeze_window_can_be_turned_off(tmp_path) -> None:
+    from datetime import datetime, timezone
+
+    now = datetime.now(timezone.utc).astimezone()
+    soon, _far = _soon_and_far_apart(now)
+
+    live_timer = timer(soon, "83")
+    registry = TimerRegistry(tmp_path / "timer-state.sqlite")
+    operation = TimerOperation("seed", "channel-1|event-soon|pdc-soon", "allesgelogen:2024", "add", "{}")
+    registry.record_pending(operation)
+    registry.commit_operation("seed", live_timer)
+    client = StatefulDvbms([live_timer])
+
+    result = asyncio.run(
+        reconcile_timers(
+            client, registry, DesiredTimerSet((), ()), options(), freeze_window_minutes=0
+        )
+    )
+
+    assert result.deleted == 1
+
+
 def test_finished_timers_are_deleted_before_the_next_plan(tmp_path) -> None:
     """A timer that ended at noon must not wait for the evening cycle."""
     registry = TimerRegistry(tmp_path / "timer-state.sqlite")

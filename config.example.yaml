@@ -342,6 +342,11 @@ timer:
   # Automatic cycles follow the EPG refresh; this is the floor between two
   # cycles and the retry delay after a failed one.
   reconciliation_interval_seconds: 300
+  # No cycle - scheduled or manual - changes a timer whose recording starts
+  # now or within this many minutes. A late EPG correction would wreck a
+  # recording that is about to run; the timer waits for the next cycle.
+  # Such a timer counts as "frozen" in the cycle report. 0 turns it off.
+  freeze_window_minutes: 30
   # Daily start of the automatic cycle in `timezone` ("22:30"). Empty keeps
   # the EPG-driven schedule: a cycle waits for the next EPG refresh.
   schedule_at: "22:30"

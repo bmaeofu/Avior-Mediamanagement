@@ -24,6 +24,7 @@ export interface StatusResponse {
   timers_edited: number;
   timers_deleted: number;
   timers_skipped: number;
+  timers_frozen: number;
   reconciliation_conflicts: string[];
   server_url?: string;
   timezone?: string;

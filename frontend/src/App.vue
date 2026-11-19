@@ -3991,6 +3991,7 @@ onBeforeUnmount(() => {
                                               <div><strong>{{ status?.timers_edited ?? 0 }}</strong><span>{{ t("edited") }}</span></div>
                                               <div><strong>{{ status?.timers_deleted ?? 0 }}</strong><span>{{ t("removed") }}</span></div>
                                               <div><strong>{{ status?.timers_skipped ?? 0 }}</strong><span>{{ t("skipped") }}</span></div>
+                                              <div v-if="(status?.timers_frozen ?? 0) > 0"><strong>{{ status?.timers_frozen }}</strong><span>{{ t("frozen") }}</span></div>
                                             </div>
                                             <v-alert v-for="conflict in status?.reconciliation_conflicts ?? []" :key="conflict" class="root-error" type="warning" variant="tonal" density="compact">{{ conflict }}</v-alert>
                                             <p v-if="!status?.reconciliation_conflicts.length && !status?.last_error" class="muted small-note">{{ t("Managed timers are reconciled against current EPG and library data.") }}</p>

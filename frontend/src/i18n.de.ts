@@ -387,6 +387,7 @@ export const de: Record<string, string> = {
   "must match": "muss treffen",
   removed: "entfernt",
   skipped: "übersprungen",
+  frozen: "kurz vor Start geschützt",
   // Labels that were German in the source before the translation existed.
   "Questions for the service": "Fragen an den Dienst",
   Question: "Frage",

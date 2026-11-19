@@ -417,6 +417,11 @@ class TimerConfig(StrictModel):
     # sequential behaviour. Adds and edits stay sequential: they carry PDC
     # monitoring, where a wrong order breaks the recording.
     parallel_deletes: int = Field(default=4, ge=1, le=16)
+    # No cycle - scheduled or manual - edits, repurposes or deletes a timer
+    # whose recording starts now or within this many minutes. A late EPG
+    # correction would otherwise wreck a recording that is about to run; the
+    # timer waits for the next cycle instead. 0 turns the window off.
+    freeze_window_minutes: int = Field(default=30, ge=0)
     # Daily start of the automatic cycle, in `timezone` ("22:30"). Empty keeps
     # the EPG-driven schedule: a cycle waits for the next EPG refresh.
     schedule_at: time | None = None

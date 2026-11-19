@@ -1355,6 +1355,7 @@ class TimerApplication:
                     timer_options,
                     channel_options,
                     dry_run=True,
+                    freeze_window_minutes=config.timer.freeze_window_minutes,
                 )
             elif intent_count or has_managed:
                 self._phase("commit", f"{intent_count} intents")
@@ -1366,6 +1367,7 @@ class TimerApplication:
                     timer_options,
                     channel_options,
                     parallel_deletes=config.timer.parallel_deletes,
+                    freeze_window_minutes=config.timer.freeze_window_minutes,
                 )
             else:
                 # No action to take, so the timer list is not read at all.
@@ -1377,6 +1379,16 @@ class TimerApplication:
             timings["commit"] = time.perf_counter() - started
             self.last_phase_timings = timings
             self.last_status = "ok"
+            if self.last_report.frozen:
+                # The window explains a plan that changed less than its rules
+                # asked for; the operator sees the count here, not a suspicion.
+                self.log.record(
+                    "info",
+                    "timers",
+                    f"{self.last_report.frozen} Timer stehen kurz vor dem Start und wurden nicht angefasst",
+                    key="frozen-timers",
+                    detail="Das Zeitfenster schützt laufende und unmittelbar bevorstehende Aufnahmen.",
+                )
         except Exception as exc:
             self.last_status = "error"
             self.last_error = f"{type(exc).__name__}: {exc}"
@@ -1663,6 +1675,9 @@ class TimerApplication:
             "timers_added": self.last_report.added,
             "timers_edited": self.last_report.edited,
             "timers_deleted": self.last_report.deleted,
+            # Timers the freeze window left alone, so the overview explains
+            # a plan that changed less than its rules asked for.
+            "timers_frozen": self.last_report.frozen,
             "timers_skipped": self.last_report.skipped,
             "reconciliation_conflicts": self.last_report.conflicts,
             "reconciliation_sections": self.last_report.sections,

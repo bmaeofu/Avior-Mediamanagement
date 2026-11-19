@@ -22,6 +22,8 @@ class ReconcileReport:
     edited: int = 0
     deleted: int = 0
     skipped: int = 0
+    # Timers inside the freeze window: their slot starts too soon to be touched.
+    frozen: int = 0
     conflicts: list[str] = field(default_factory=list)
     # Wall-clock seconds per section, so a slow cycle can be attributed without
     # attaching a profiler to the running container.
@@ -83,8 +85,14 @@ async def reconcile_timers(
     *,
     parallel_deletes: int = 1,
     dry_run: bool = False,
+    freeze_window_minutes: int = 30,
 ) -> ReconcileReport:
     """Converge the app-owned timers to the current desired event set.
+
+    A timer whose recording starts now or within `freeze_window_minutes` is not
+    edited, repurposed or deleted by this pass - a late EPG correction would
+   otherwise wreck a recording that is about to run. Adding a new timer stays
+    allowed: a slot that has not started cannot be broken by planning it.
 
     `dry_run` walks the same path but writes neither DVBMS nor the journal, so
     the report answers "what would this config do" before anything changes.
@@ -151,6 +159,11 @@ async def reconcile_timers(
                 report.skipped += 1
                 continue
             assigned_event_keys.add(owner.event_key)
+            if _slot_is_frozen(current, freeze_window_minutes):
+                # Its recording starts now or within the window; a change here
+                # could wreck what is about to run, so the timer waits.
+                report.frozen += 1
+                continue
             if (
                 _timer_needs_update(current, event, options)
                 or owner.event_key != event_key
@@ -189,6 +202,7 @@ async def reconcile_timers(
             owner_and_timer is not None
             and not owner_and_timer[1].recording
             and not _slot_is_running(owner_and_timer[1])
+            and not _slot_is_frozen(owner_and_timer[1], freeze_window_minutes)
         ):
             owner, existing = owner_and_timer
             if dry_run:
@@ -293,7 +307,11 @@ async def reconcile_timers(
         if owner.movie_key in blocked_movie_keys:
             continue
         current = cache.index().find_owner(owner)
-        if current is not None and (current.recording or _slot_is_running(current)):
+        if current is not None and (
+            current.recording
+            or _slot_is_running(current)
+            or _slot_is_frozen(current, freeze_window_minutes)
+        ):
             report.skipped += 1
             continue
         obsolete.append(owner)
@@ -314,6 +332,11 @@ async def reconcile_timers(
     # The list read at the start of the pass is enough to see a copy that was
     # there before it: the deletion below is verified against a fresh list.
     duplicates = _duplicate_api_timers(live_timers, registry)
+    duplicates = [
+        duplicate
+        for duplicate in duplicates
+        if not _slot_is_frozen(duplicate, freeze_window_minutes)
+    ]
     if duplicates and dry_run:
         report.deleted += len(duplicates)
     elif duplicates:
@@ -856,6 +879,26 @@ def _slot_is_running(timer: TimerRecord, now: datetime | None = None) -> bool:
         start, stop = start.replace(tzinfo=None), stop.replace(tzinfo=None)
         moment = moment.replace(tzinfo=None)
     return start <= moment < stop
+
+
+def _slot_is_frozen(timer: TimerRecord, window_minutes: int) -> bool:
+    """True when the timer's recording starts now or within the freeze window.
+
+    The planner hands every cycle a fresh picture, and a correction that arrives
+    minutes before the start can no longer be undone - the recording would miss
+    its beginning. Such a timer waits for the next cycle instead; new timers for
+    a slot that has not started are unaffected, because adding cannot break one.
+    """
+    if window_minutes <= 0:
+        return False
+    moment = datetime.now().astimezone()
+    start, stop = timer.start, timer.stop
+    if (start.tzinfo is None) != (moment.tzinfo is None):
+        start, stop = start.replace(tzinfo=None), stop.replace(tzinfo=None)
+        moment = moment.replace(tzinfo=None)
+    # A slot that already ended is history: it stays deletable, exactly as
+    # before. Only what still runs or is about to start waits.
+    return start <= moment + timedelta(minutes=window_minutes) and stop > moment
 
 
 def _timer_for_owner(owner: ManagedTimer, timers: Sequence[TimerRecord]) -> TimerRecord | None:
