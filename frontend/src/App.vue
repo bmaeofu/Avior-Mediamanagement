@@ -1675,7 +1675,7 @@ const MARK_STATUSES: { value: string; label: string }[] = [
   // The column and the filter field already name the concept, so the value
   // stays the bare state - "new", not "Status new".
   { value: "neu", label: "New" },
-  { value: "schauen", label: "Watching" },
+  { value: "schauen", label: "To watch" },
   { value: "gesehen", label: "Seen" },
   { value: "kein_interesse", label: "No interest" },
 ];
