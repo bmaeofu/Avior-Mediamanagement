@@ -1009,6 +1009,26 @@ def test_a_worse_airing_is_not_planned_even_when_its_log_asks_for_a_refresh() ->
     assert "while the channel offers" in desired.intents[0].reason
 
 
+def test_existing_errors_force_a_rerecord_even_for_a_worse_airing() -> None:
+    from avior_mediamanagement.avior import DuplicatePolicy
+
+    desired = plan_movie_timers(
+        [decision(epg_event(21))],
+        library(replace(library_movie(errors=2), path=Path("/media/tv/Alles gelogen.mkv"))),
+        timers=(),
+        channels=(),
+        policy=policy(1),
+        quality=quality(),
+        now=NOW,
+        channel_resolutions={"channel-21": 576},
+        log_reader=reader(replace(GOOD_LOG, errors=2, width=1920, height=1080, multichannel=True)),
+        duplicate_policy=DuplicatePolicy(lower_quality_action="discard"),
+    )
+
+    adds = [intent for intent in desired.intents if intent.action == "add"]
+    assert len(adds) == 1
+    assert "error" in adds[0].reason.casefold()
+
 def test_a_tier_copy_counts_as_the_existing_recording() -> None:
     """The library keeps one file per tier; an airing must find its own tier."""
     tier = replace(

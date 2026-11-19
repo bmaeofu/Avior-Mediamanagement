@@ -468,6 +468,9 @@ def _existing_copy_status(
     if facts is None:
         return True, False, "existing movie has no recording log", None, None
 
+    if facts.usable and facts.errors > 0:
+        return True, False, f"existing movie log reports {facts.errors} error(s)", None, None
+
     verdict, detail, better_keys = _quality_verdict(
         facts, events, channel_resolutions, quality
     )
@@ -475,8 +478,6 @@ def _existing_copy_status(
         return False, True, detail, None, verdict
     if not facts.usable:
         return True, False, "existing movie has an outdated log", None, verdict
-    if facts.errors > 0:
-        return True, False, f"existing movie log reports {facts.errors} error(s)", None, verdict
     if facts.include_hits:
         return True, False, f"existing movie log contains {facts.include_hits[0]!r}", None, verdict
     if verdict == "better":
