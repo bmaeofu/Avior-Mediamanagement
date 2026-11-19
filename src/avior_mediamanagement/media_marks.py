@@ -20,7 +20,11 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Mapping, Sequence
 
+# "neu" is a state the collection computes from a film's arrival, not a fact
+# an account states - so it stays valid in filters and answers, but it is no
+# longer a value the editor accepts or the table keeps.
 STATUSES = ("neu", "schauen", "gesehen", "kein_interesse")
+SETTABLE_STATUSES = ("schauen", "gesehen", "kein_interesse")
 
 # The columns a row carries beside its key. All of them are optional; a row
 # without any of them is deleted instead of lingering as an empty record.
@@ -77,6 +81,16 @@ class MediaMarks:
         self._db.execute(
             "CREATE INDEX IF NOT EXISTS media_marks_tmdb ON media_marks(username, tmdb_id)"
         )
+        # Stored "neu" rows were the old attempt at a default state. Absence
+        # says the same now, so the value is cleared once; a rating or a note
+        # on the row survives.
+        with self._db:
+            self._db.execute("UPDATE media_marks SET status = NULL WHERE status = 'neu'")
+            self._db.execute(
+                "DELETE FROM media_marks"
+                " WHERE rating IS NULL AND status IS NULL AND note IS NULL"
+                " AND watched = 0 AND wanted = 0"
+            )
         self._db.commit()
 
     def close(self) -> None:
@@ -228,6 +242,15 @@ class MediaMarks:
         ).fetchall()
         return [int(row["tmdb_id"]) for row in rows]
 
+    def ids_with_any_status(self, username: str) -> list[int]:
+        """TMDB ids the account has classified - everything else may be new."""
+        rows = self._db.execute(
+            "SELECT tmdb_id FROM media_marks WHERE username = ?"
+            " AND tmdb_id IS NOT NULL AND status IS NOT NULL",
+            (username,),
+        ).fetchall()
+        return [int(row["tmdb_id"]) for row in rows]
+
     def ids_with_other_status(self, username: str, status: str) -> list[int]:
         rows = self._db.execute(
             "SELECT tmdb_id FROM media_marks WHERE username = ?"
@@ -272,7 +295,8 @@ class MediaMarks:
     def set_rating(self, username: str, tmdb_id: int, sterne: int) -> None:
         self._update(username, work_key_for_tmdb(tmdb_id), rating=sterne)
 
-    def set_status(self, username: str, tmdb_id: int, status: str) -> None:
+    def set_status(self, username: str, tmdb_id: int, status: str | None) -> None:
+        """Set the account's verdict; None clears it (the computed "new")."""
         self._update(username, work_key_for_tmdb(tmdb_id), status=status)
 
     def set_note(self, username: str, tmdb_id: int, text: str) -> None:

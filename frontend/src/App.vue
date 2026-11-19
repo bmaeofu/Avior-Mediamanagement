@@ -1673,12 +1673,18 @@ function statusLabel(value?: string | null): string {
 
 const MARK_STATUSES: { value: string; label: string }[] = [
   // The column and the filter field already name the concept, so the value
-  // stays the bare state - "new", not "Status new".
+  // stays the bare state - "new", not "Status new". "New" is computed from a
+  // work's arrival, so the editor offers the three states an account states;
+  // the filter keeps all four.
   { value: "neu", label: "New" },
   { value: "schauen", label: "To watch" },
   { value: "gesehen", label: "Seen" },
   { value: "kein_interesse", label: "No interest" },
 ];
+
+// What the mark editor accepts: a decision, not a default the collection
+// computes anyway.
+const MARK_EDITOR_STATUSES = MARK_STATUSES.filter((option) => option.value !== "neu");
 
 async function openMarkEditor(row: {
   path?: string | null;
@@ -6072,7 +6078,7 @@ onBeforeUnmount(() => {
                 <div class="mark-row">
                   <span class="mark-label">{{ t("Mark status") }}</span>
                   <v-btn
-                    v-for="option in MARK_STATUSES"
+                    v-for="option in MARK_EDITOR_STATUSES"
                     :key="option.value"
                     size="small"
                     :variant="markEditor.status === option.value ? 'flat' : 'outlined'"

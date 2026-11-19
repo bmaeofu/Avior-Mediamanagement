@@ -468,7 +468,10 @@ def test_the_description_separators_become_clean_lines(tmp_path) -> None:
     )
 
 
-def _quality_app(tmp_path: Path, names: list[str]):
+def _quality_app(tmp_path: Path, names: list[str], ages_days: dict[str, int] | None = None):
+    """An app whose library index points at real files beside real logs."""
+    from dataclasses import replace
+
     """An app whose library index points at real files beside real logs."""
     from fastapi.testclient import TestClient
 
@@ -509,8 +512,22 @@ def _quality_app(tmp_path: Path, names: list[str]):
                 height=None,
                 audio_codecs=(),
                 audio_channels=(),
+                # The file's arrival time, so the computed state "new" has a
+                # real witness in these tests.
+                modified=video.stat().st_mtime,
             )
         )
+    if ages_days:
+        import os
+        import time as time_module
+
+        for name, days in ages_days.items():
+            moment = time_module.time() - days * 86400
+            os.utime(tmp_path / f"{name}.mkv", (moment, moment))
+            movies = [
+                replace(movie, modified=moment) if movie.path.stem == name else movie
+                for movie in movies
+            ]
     index = LibraryIndex(
         movies=tuple(movies),
         by_canonical_key={movie.canonical_key: (movie,) for movie in movies},
@@ -644,6 +661,78 @@ def test_marks_belong_to_the_account_that_set_them(tmp_path: Path) -> None:
     assert store.all("alice") == {"filmx": {"watched": True, "wanted": False}}
     assert store.all("bob") == {"filmx": {"watched": False, "wanted": True}}
     store.close()
+
+
+def test_an_unmarked_recent_recording_is_new_until_the_window_passes(tmp_path) -> None:
+    """\"New" is a fact of the collection: arrived within the window, no verdict."""
+    client = _quality_app(tmp_path, ["Frisch", "Alt"], ages_days={"Alt": 400})
+    client.post("/api/auth/login", json={"username": "admin", "password": "admin"})
+
+    rows = client.get("/api/library").json()["recordings"]
+    by_name = {row["name"]: row for row in rows}
+    assert by_name["Frisch"]["status"] == "neu"
+    assert by_name["Alt"]["status"] is None
+
+    # A stated verdict beats the computed state.
+    client.post(
+        "/api/library/marks/detail",
+        json={"path": by_name["Frisch"]["path"], "rating": None, "status": "gesehen", "note": None},
+    )
+    rows = client.get("/api/library").json()["recordings"]
+    assert {row["name"]: row for row in rows}["Frisch"]["status"] == "gesehen"
+
+
+def test_the_new_filter_lists_only_recent_unclassified_works(tmp_path) -> None:
+    """/api/library?mark_status=neu: recent, works-known, no verdict."""
+    client = _quality_app(tmp_path, ["Frisch", "Alt", "Sortiert"], ages_days={"Alt": 400})
+    client.post("/api/auth/login", json={"username": "admin", "password": "admin"})
+    service = client.app.state.timer_service
+    service.works.replace(
+        [
+            ((tmp_path / "Frisch.mkv").as_posix(), 101, "Frisch"),
+            ((tmp_path / "Alt.mkv").as_posix(), 102, "Alt"),
+            ((tmp_path / "Sortiert.mkv").as_posix(), 103, "Sortiert"),
+        ]
+    )
+    rows = client.get("/api/library").json()["recordings"]
+    client.post(
+        "/api/library/marks/detail",
+        json={
+            "path": [row for row in rows if row["name"] == "Sortiert"][0]["path"],
+            "rating": None,
+            "status": "kein_interesse",
+            "note": None,
+        },
+    )
+
+    answer = client.get("/api/library", params={"mark_status": "neu"}).json()
+
+    assert answer["total"] == 1
+    assert [row["name"] for row in answer["recordings"]] == ["Frisch"]
+
+
+def test_the_editor_rejects_the_computed_state(tmp_path) -> None:
+    """\"New" cannot be stated; the collection says it on its own."""
+    client = _quality_app(tmp_path, ["Beta"])
+    client.post("/api/auth/login", json={"username": "admin", "password": "admin"})
+    row = client.get("/api/library").json()["recordings"][0]
+
+    refused = client.post(
+        "/api/library/marks/detail",
+        json={"path": row["path"], "rating": None, "status": "neu", "note": None},
+    )
+    assert refused.status_code == 400
+
+    # The film database's "New" button clears a stated verdict instead of
+    # storing a value the collection computes anyway.
+    client.post(
+        "/api/library/marks/detail",
+        json={"path": row["path"], "rating": None, "status": "gesehen", "note": None},
+    )
+    put = client.put("/movie-db/api/me/movies/852148/watch-status", json={"status": "neu"})
+    assert put.status_code == 204
+    mine = client.get("/movie-db/api/me/user-data").json()["mine"]
+    assert "852148" not in mine or mine["852148"]["status"] is None
 
 
 def test_rating_status_and_note_are_editable_beside_the_two_checkboxes(

@@ -190,7 +190,11 @@ from .auth import (
     UserStore,
 )
 from .marks import mark_candidates
-from .media_marks import STATUSES as MOVIE_STATUSES, MediaMarks
+from .media_marks import (
+    SETTABLE_STATUSES,
+    STATUSES as MOVIE_STATUSES,
+    MediaMarks,
+)
 from .works import Works, work_entries
 from .probe import MediaFacts, ProbeCache, probe_media
 from .registry import ManagedTimer, TimerRegistry, timer_signature
@@ -2426,6 +2430,16 @@ class TimerApplication:
                 entry = summary.get(str(row.get("mark_key") or "")) or {}
                 row["rating"] = entry.get("rating")
                 row["status"] = entry.get("status")
+                # "New" is a fact of the collection, not of the account: a work
+                # that arrived within the window and has no stated status is
+                # new, and it stops being new on its own.
+                if (
+                    row.get("status") is None
+                    and self.config.media.new_window_days > 0
+                    and isinstance(row.get("modified"), (int, float))
+                    and row["modified"] >= time.time() - self.config.media.new_window_days * 86400
+                ):
+                    row["status"] = "neu"
         return result
 
     def _pool_scan(self, pool: RecordingPoolConfig) -> PoolScan:
@@ -3648,11 +3662,17 @@ def create_app(
         mark_user = (current_user(request).username if current_user(request) else None)
         if mark_status is not None and mark_status not in MOVIE_STATUSES:
             raise HTTPException(status_code=400, detail="Unbekannter Status")
-        mark_status_ids = (
-            frozenset(service.media_marks.status_ids(mark_user, mark_status))
-            if mark_user is not None and mark_status is not None
-            else None
-        )
+        new_days: int | None = None
+        if mark_user is None or mark_status is None:
+            mark_status_ids = None
+        elif mark_status == "neu":
+            # "New" is the complement: every work of the film database the
+            # account has not classified, restricted to the arrival window.
+            classified = frozenset(service.media_marks.ids_with_any_status(mark_user))
+            mark_status_ids = frozenset(service.works.all_ids()) - classified
+            new_days = service.config.media.new_window_days
+        else:
+            mark_status_ids = frozenset(service.media_marks.status_ids(mark_user, mark_status))
         view_filtered = any(
             value is not None
             for value in (genre, from_date, to_date, min_minutes, max_minutes)
@@ -3686,6 +3706,7 @@ def create_app(
                 episode_patterns=service.config.series.episode_patterns,
                 mark_status_ids=mark_status_ids,
                 tmdb_of=service.works.tmdb_for if mark_status_ids is not None else None,
+                new_days=new_days,
             )
 
         # A name, year or episode order is the index's own business. A quality
@@ -3897,7 +3918,9 @@ def create_app(
             raise HTTPException(
                 status_code=400, detail="Die Bewertung liegt zwischen 1 und 5 Sternen"
             )
-        if payload.status is not None and payload.status not in MOVIE_STATUSES:
+        # "neu" is a state the collection computes from a work's arrival; an
+        # account states one of the three decisions instead.
+        if payload.status is not None and payload.status not in SETTABLE_STATUSES:
             raise HTTPException(status_code=400, detail="Unbekannter Status")
         candidates = service.mark_keys(payload.path)
         if not candidates:
@@ -5517,9 +5540,10 @@ def create_app(
         user = movie_mark_user(request)
         if payload.status not in MOVIE_STATUSES:
             raise HTTPException(status_code=400, detail="Unbekannter Status")
-        service.media_marks.set_status(
-            user.username, movie_tmdb_id(tmdb_id), payload.status
-        )
+        # The film database's "New" button asks for the state the collection
+        # computes anyway; writing it back means clearing the verdict.
+        status = None if payload.status == "neu" else payload.status
+        service.media_marks.set_status(user.username, movie_tmdb_id(tmdb_id), status)
 
     @app.put("/movie-db/api/me/movies/{tmdb_id}/note", status_code=204)
     async def put_movie_note(

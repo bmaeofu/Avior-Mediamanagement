@@ -57,6 +57,9 @@ media:
   # share under these roots (/media/tv/FilmeHD2/…). The film database is the
   # source of the path-to-film mapping, so both spellings go into the works copy.
   kodi_path_roots: ["/media/tv"]
+  # A work is "new" for this many days after it arrived on the share - a state
+  # the collection computes, which expires on its own. 0 turns it off.
+  new_window_days: 90
   series_banners: []
   # The suffix Avior-Go appends to a kept second copy: "(720p)",
   # "(720p, STEREO)", "(1080p, 5.1)". The planner strips it to find the copy

@@ -107,6 +107,9 @@ class MediaConfig(StrictModel):
     # here, so both spellings are kept and a library row finds its film either
     # way. Kodi and Avior reach the same share, only through different mounts.
     kodi_path_roots: tuple[str, ...] = ("/media/tv",)
+    # A work is "new" for this many days after it arrived - a state the
+    # collection computes, which expires on its own. 0 turns the state off.
+    new_window_days: int = Field(default=90, ge=0)
 
     # Series banners that broadcasters prepend and the EPG omits, e.g.
     # "Heiter bis toedlich - Morden im Norden (3)". The planner also tries the

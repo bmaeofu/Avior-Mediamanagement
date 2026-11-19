@@ -65,6 +65,45 @@ def test_the_average_ignores_films_without_a_rating(tmp_path: Path) -> None:
     marks.close()
 
 
+def test_stored_new_rows_are_cleared_when_a_store_opens(tmp_path: Path) -> None:
+    """The old default state is absence now; ratings and notes survive."""
+    import sqlite3
+
+    raw = sqlite3.connect(tmp_path / "media-marks.sqlite")
+    raw.executescript(
+        """
+        CREATE TABLE media_marks (
+            username TEXT NOT NULL, work_key TEXT NOT NULL, tmdb_id INTEGER,
+            rating INTEGER, status TEXT, note TEXT,
+            watched INTEGER NOT NULL DEFAULT 0, wanted INTEGER NOT NULL DEFAULT 0,
+            updated_at TEXT NOT NULL,
+            PRIMARY KEY (username, work_key)
+        );
+        """
+    )
+    raw.executemany(
+        "INSERT INTO media_marks VALUES (?,?,?,?,?,?,?,?,?)",
+        [
+            ("anna", "tmdb:1", 1, None, "neu", None, 0, 0, "x"),
+            ("anna", "tmdb:2", 2, 4, "neu", "Tipp", 0, 0, "x"),
+            ("anna", "tmdb:3", 3, None, "gesehen", None, 0, 0, "x"),
+        ],
+    )
+    raw.commit()
+    raw.close()
+
+    marks = MediaMarks(tmp_path / "media-marks.sqlite")
+
+    assert marks.status_ids("anna", "neu") == []
+    assert marks.status_ids("anna", "gesehen") == [3]
+    detail = marks.detail("anna", "tmdb:2")
+    assert detail["rating"] == 4
+    assert detail["status"] is None
+    assert detail["note"] == "Tipp"
+    # The row that carried only "neu" is gone entirely.
+    assert marks.detail("anna", "tmdb:1")["rating"] is None
+
+
 def test_a_row_without_any_value_disappears(tmp_path: Path) -> None:
     marks = store(tmp_path)
     marks.set_note("anna", 9, "nur eine Notiz")

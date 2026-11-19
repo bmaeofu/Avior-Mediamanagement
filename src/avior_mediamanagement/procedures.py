@@ -1319,6 +1319,7 @@ def library_search(
     episode_patterns: Sequence[object] = (),
     mark_status_ids: frozenset[int] | None = None,
     tmdb_of: Callable[[str], int | None] | None = None,
+    new_days: int | None = None,
 ) -> dict[str, object]:
     """The recordings in the index that match a title fragment or a genre.
 
@@ -1348,6 +1349,11 @@ def library_search(
     cutoff = None
     if days is not None:
         cutoff = time.time() - max(1, days) * 86400
+    if new_days is not None:
+        # The computed "new" window tightens whatever the caller asked: a work
+        # that arrived earlier is not new, whatever else it is.
+        arrived = time.time() - max(1, new_days) * 86400
+        cutoff = arrived if cutoff is None else min(cutoff, arrived)
     # The query is parsed once, not once per recording: match_query re-splits its
     # argument, and with 8,000 recordings that was most of the search time.
     terms = _query_terms(effective_query)
@@ -1476,6 +1482,9 @@ def library_search(
             "duration_minutes": (
                 round(movie.duration_seconds / 60) if movie.duration_seconds else None
             ),
+            # When the file reached the share, in epoch seconds. The state "new"
+            # is computed from it; a re-encode is an arrival too.
+            "modified": movie.modified,
         }
         for movie in found[start : start + bounded]
     ]

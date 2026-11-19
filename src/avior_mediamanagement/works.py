@@ -46,6 +46,11 @@ class Works:
         ).fetchone()
         return int(row["tmdb_id"]) if row is not None else None
 
+    def all_ids(self) -> set[int]:
+        """Every TMDB id the film database knows - the complement of "new"."""
+        rows = self._db.execute("SELECT DISTINCT tmdb_id FROM work_files").fetchall()
+        return {int(row["tmdb_id"]) for row in rows}
+
     def count(self) -> int:
         return int(
             self._db.execute("SELECT COUNT(*) AS n FROM work_files").fetchone()["n"]
