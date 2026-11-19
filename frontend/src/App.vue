@@ -1672,10 +1672,12 @@ function statusLabel(value?: string | null): string {
 }
 
 const MARK_STATUSES: { value: string; label: string }[] = [
-  { value: "neu", label: "Status new" },
-  { value: "schauen", label: "Status watching" },
-  { value: "gesehen", label: "Status seen" },
-  { value: "kein_interesse", label: "Status no interest" },
+  // The column and the filter field already name the concept, so the value
+  // stays the bare state - "new", not "Status new".
+  { value: "neu", label: "New" },
+  { value: "schauen", label: "Watching" },
+  { value: "gesehen", label: "Seen" },
+  { value: "kein_interesse", label: "No interest" },
 ];
 
 async function openMarkEditor(row: {
