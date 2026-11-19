@@ -257,6 +257,84 @@ def test_admin_moves_dedicated_series_directory_and_undoes_it(tmp_path: Path, mo
     assert episode_two.read_bytes() == b"two"
     assert episode_three.read_bytes() == b"three"
 
+def test_series_search_syntax_filters_overview_and_media_library(
+    tmp_path: Path, monkeypatch
+) -> None:
+    app = make_app(tmp_path)
+    root = tmp_path / "media" / "tv"
+    genre = root / "DokHD"
+    genre.mkdir(parents=True)
+    names = [
+        "Wilsberg - Folge eins.mkv",
+        "Wilsberg - Folge zwei.mkv",
+        "Wilsberg - Folge drei.mkv",
+        "Einzelfilm - Teil (12).mkv",
+        "Einzelfilm ohne Marker.mkv",
+    ]
+    movies = []
+    for name in names:
+        path = genre / name
+        path.write_bytes(b"video")
+        movies.append(
+            MovieFile(
+                path=path,
+                canonical_key=path.stem.casefold(),
+                aliases=(),
+                year=None,
+                log_status="current",
+                metadata=None,
+                duration_seconds=None,
+                width=None,
+                height=None,
+                audio_codecs=(),
+                audio_channels=(),
+            )
+        )
+    app.state.timer_service.last_library = LibraryIndex(
+        tuple(movies), {}, (), (str(root),)
+    )
+
+    pending_path = tmp_path / "pending" / "Wilsberg - Folge vier.mkv"
+    pending_path.parent.mkdir()
+    pending_path.write_bytes(b"pending")
+    pending_movie = MovieFile(
+        path=pending_path,
+        canonical_key=pending_path.stem.casefold(),
+        aliases=(),
+        year=None,
+        log_status="current",
+        metadata=None,
+        duration_seconds=None,
+        width=None,
+        height=None,
+        audio_codecs=(),
+        audio_channels=(),
+    )
+    monkeypatch.setattr(
+        app.state.timer_service, "pending_movies", lambda: [pending_movie]
+    )
+
+    async def scenario(web):
+        await web.post(
+            "/api/auth/login",
+            json={"username": "admin", "password": ADMIN_PASSWORD},
+        )
+        overview = await web.get(
+            "/api/library", params={"q": "series:yes", "pending": "true"}
+        )
+        library = await web.get("/api/library", params={"q": "series:yes"})
+        non_series = await web.get("/api/library", params={"q": "!series:yes"})
+        return overview, library, non_series
+
+    overview, library, non_series = run(app, scenario)
+
+    expected = {Path(name).stem for name in names if name != "Einzelfilm ohne Marker.mkv"}
+    assert {row["name"] for row in overview.json()["recordings"]} == expected
+    assert [row["name"] for row in overview.json()["pending"]] == ["Wilsberg - Folge vier"]
+    assert {row["name"] for row in library.json()["recordings"]} == expected
+    assert [row["name"] for row in non_series.json()["recordings"]] == ["Einzelfilm ohne Marker"]
+
+
 def test_the_reader_sees_the_configuration_without_credentials(tmp_path: Path) -> None:
     app = make_app(tmp_path)
     app.state.users.create("leser", "leser-passwort-1", ROLE_RO, must_change_password=False)

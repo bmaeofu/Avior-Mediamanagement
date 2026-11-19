@@ -23,7 +23,7 @@ from typing import Callable, Iterable, Mapping, Sequence
 
 from .domain import EpgEvent
 from .genres import classify, directory_genre, library_genre, matches
-from .rules import series_key, series_label
+from .rules import episode_marker, series_key, series_label
 from .library import MovieFile, normalize_title
 
 # The three sources a question can draw on.
@@ -1317,6 +1317,7 @@ def library_search(
     year_to: int | None = None,
     genres_known: int | None = None,
     episode_patterns: Sequence[object] = (),
+    series_context: Iterable[MovieFile] | None = None,
     mark_status_ids: frozenset[int] | None = None,
     tmdb_of: Callable[[str], int | None] | None = None,
     new_days: int | None = None,
@@ -1357,6 +1358,31 @@ def library_search(
     # The query is parsed once, not once per recording: match_query re-splits its
     # argument, and with 8,000 recordings that was most of the search time.
     terms = _query_terms(effective_query)
+    series_filters: list[bool] = []
+    name_terms: list[str] = []
+    for term in terms:
+        normalized = term.casefold()
+        if normalized == "series:yes":
+            series_filters.append(True)
+        elif normalized == "!series:yes":
+            series_filters.append(False)
+        else:
+            name_terms.append(term)
+    terms = name_terms
+    series_heads = (
+        _series_heads(series_context if series_context is not None else movies)
+        if series_filters
+        else None
+    )
+
+    def matches_series(movie: MovieFile) -> bool:
+        if not series_filters:
+            return True
+        head = movie.path.stem.partition(" - ")[0].strip().casefold()
+        return episode_marker(movie.path.stem, episode_patterns) is not None or bool(
+            series_heads and series_heads.get(head, 0) >= RECURRING_SERIES
+        )
+
     moment = time.time()
 
     def matches_query(movie: MovieFile) -> bool:
@@ -1374,6 +1400,7 @@ def library_search(
         for movie in movies
         if (cutoff is None or (movie.modified or 0) >= cutoff)
         and matches_query(movie)
+        and all(matches_series(movie) == expected for expected in series_filters)
         and _matches_genre(movie, kind, heads)
         and (
             not root_prefix

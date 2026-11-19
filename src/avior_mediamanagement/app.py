@@ -3783,6 +3783,9 @@ def create_app(
             # 400 files over the share: the pool list is built in a thread, the
             # request waits once per cache window.
             pending_movies = await asyncio.to_thread(service.pending_movies)
+            series_context = (
+                (*movies, *pending_movies) if "series:" in q.casefold() else None
+            )
             pending_result = await asyncio.to_thread(
                 procedures_module.library_search,
                 pending_movies,
@@ -3797,6 +3800,8 @@ def create_app(
                 days=days,
                 year_from=year_from,
                 year_to=year_to,
+                episode_patterns=service.config.series.episode_patterns,
+                series_context=series_context,
             )
             if pending_result.get("recordings"):
                 pending_rows = service.with_play_links(
