@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { t, useLocale } from "../i18n";
 import { api, type AbgleichBericht, type DuplikatBericht, type RematchBericht } from "../api";
 
 type Aktion =
@@ -76,7 +77,7 @@ export default function AdminMaintenancePanel() {
         setDubletten(await api.dubletten());
       }
     } catch (e) {
-      setMeldung(e instanceof Error ? e.message : "Fehler");
+      setMeldung(e instanceof Error ? e.message : t("Fehler"));
     } finally {
       setBusy(null);
     }
@@ -97,7 +98,7 @@ export default function AdminMaintenancePanel() {
       );
       setAbgleich(await api.kodiAbgleich());
     } catch (e) {
-      setMeldung(e instanceof Error ? e.message : "Fehler");
+      setMeldung(e instanceof Error ? e.message : t("Fehler"));
     } finally {
       setBusy(null);
     }
@@ -124,7 +125,7 @@ export default function AdminMaintenancePanel() {
       );
       setRematch(await api.tmdbRematch());
     } catch (e) {
-      setMeldung(e instanceof Error ? e.message : "Fehler");
+      setMeldung(e instanceof Error ? e.message : t("Fehler"));
     } finally {
       setBusy(null);
     }
@@ -135,11 +136,11 @@ export default function AdminMaintenancePanel() {
 
   return (
     <section className="admin-panel">
-      <h2>Wartung</h2>
+      <h2>{t("Wartung")}</h2>
       <div className="admin-aktionen">
         {AKTIONEN.map((a) => (
-          <button key={a.key} onClick={() => void starte(a.key)} disabled={busy !== null} title={a.hinweis}>
-            {busy === a.key ? `${a.label} …` : a.label}
+          <button key={a.key} onClick={() => void starte(a.key)} disabled={busy !== null} title={t(a.hinweis)}>
+            {busy === a.key ? `${t(a.label)} …` : t(a.label)}
           </button>
         ))}
       </div>
@@ -147,7 +148,7 @@ export default function AdminMaintenancePanel() {
       {dubletten && (
         <div className="admin-meldung">
           {keineDubletten ? (
-            <p>Keine Dubletten gefunden.</p>
+            <p>{t("Keine Dubletten gefunden.")}</p>
           ) : (
             <>
               {dubletten.imdb_gruppen.map((g) => (
@@ -167,12 +168,12 @@ export default function AdminMaintenancePanel() {
       {abgleich && (
         <div className="admin-meldung">
           {abgleich.merges.length === 0 && abgleich.waisen.length === 0 && abgleich.waisenMitNutzerdaten.length === 0 ? (
-            <p>Alles abgeglichen — keine Abweichungen.</p>
+            <p>{t("Alles abgeglichen — keine Abweichungen.")}</p>
           ) : (
             <>
               {abgleich.merges.length > 0 && (
                 <>
-                  <p>Zusammenzuführen (gleicher Film unter anderer TMDB-ID):</p>
+                  <p>{t("Zusammenzuführen (gleicher Film unter anderer TMDB-ID):")}</p>
                   {abgleich.merges.map((m) => (
                     <p key={m.alt}>
                       {m.alt} → {m.neu}: „{m.titel}“ ({m.jahr ?? "?"})
@@ -182,7 +183,7 @@ export default function AdminMaintenancePanel() {
               )}
               {abgleich.waisen.length > 0 && (
                 <>
-                  <p>In Kodi nicht mehr vorhanden (löschbar):</p>
+                  <p>{t("In Kodi nicht mehr vorhanden (löschbar):")}</p>
                   {abgleich.waisen.map((w) => (
                     <p key={w.tmdb_id}>
                       {w.tmdb_id}: „{w.titel}“ ({w.jahr ?? "?"})
@@ -192,7 +193,7 @@ export default function AdminMaintenancePanel() {
               )}
               {abgleich.waisenMitNutzerdaten.length > 0 && (
                 <>
-                  <p>In Kodi nicht mehr vorhanden, aber mit Nutzerdaten (nicht automatisch gelöscht):</p>
+                  <p>{t("In Kodi nicht mehr vorhanden, aber mit Nutzerdaten (nicht automatisch gelöscht):")}</p>
                   {abgleich.waisenMitNutzerdaten.map((w) => (
                     <p key={w.tmdb_id}>
                       {w.tmdb_id}: „{w.titel}“ ({w.jahr ?? "?"})
@@ -205,7 +206,7 @@ export default function AdminMaintenancePanel() {
                 onClick={() => void bereinigeAbgleich()}
                 disabled={busy !== null || (abgleich.merges.length === 0 && abgleich.waisen.length === 0)}
               >
-                Bereinigen ({abgleich.merges.length + abgleich.waisen.length})
+                {t("Bereinigen")} ({abgleich.merges.length + abgleich.waisen.length})
               </button>
             </>
           )}
@@ -219,12 +220,12 @@ export default function AdminMaintenancePanel() {
             {rematch.nichts.length} nicht gefunden
           </p>
           {rematch.vorschlaege.length === 0 && rematch.unklar.length === 0 ? (
-            <p>Keine passenden TMDB-Einträge gefunden.</p>
+            <p>{t("Keine passenden TMDB-Einträge gefunden.")}</p>
           ) : (
             <>
               {rematch.vorschlaege.length > 0 && (
                 <>
-                  <p>Vorschläge:</p>
+                  <p>{t("Vorschläge:")}</p>
                   {rematch.vorschlaege.map((v) => (
                     <p key={v.alt}>
                       {v.alt} {v.alt === v.neu ? "" : `→ ${v.neu} `}„{v.titel}“ ({v.jahr ?? "?"}) —{" "}
@@ -234,22 +235,22 @@ export default function AdminMaintenancePanel() {
                     </p>
                   ))}
                   <button className="primary" onClick={() => void wendeRematchAn(false)} disabled={busy !== null}>
-                    Vorschläge anwenden ({rematch.vorschlaege.length})
+                    {t("Vorschläge anwenden")} ({rematch.vorschlaege.length})
                   </button>
                   {rematch.vorschlaege.some((v) => v.art === "medientyp") && (
                     <button
                       onClick={() => void wendeRematchAn(true)}
                       disabled={busy !== null}
-                      title="Nur Einträge, deren Nummer stimmt und die nur im falschen Namensraum liegen — ohne ID-Wechsel."
+                      title={t("Nur Einträge, deren Nummer stimmt und die nur im falschen Namensraum liegen — ohne ID-Wechsel.")}
                     >
-                      Nur Namensraum-Fixes ({rematch.vorschlaege.filter((v) => v.art === "medientyp").length})
+                      {t("Nur Namensraum-Fixes")} ({rematch.vorschlaege.filter((v) => v.art === "medientyp").length})
                     </button>
                   )}
                 </>
               )}
               {rematch.unklar.length > 0 && (
                 <>
-                  <p>Mehrdeutig (nicht automatisch übernommen):</p>
+                  <p>{t("Mehrdeutig (nicht automatisch übernommen):")}</p>
                   {rematch.unklar.map((u) => (
                     <p key={u.tmdb_id}>
                       {u.tmdb_id} „{u.titel}“ ({u.jahr ?? "?"}): {u.kandidaten.map((k) => `${k.medientyp} ${k.id}`).join(", ")}

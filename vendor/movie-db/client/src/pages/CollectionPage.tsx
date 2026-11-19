@@ -5,10 +5,12 @@ import MovieCard from "../components/MovieCard";
 import SearchModal from "../components/SearchModal";
 import MovieDetailModal from "../components/MovieDetailModal";
 import { withUserData } from "../userdata";
+import { t, useLocale } from "../i18n";
 
 const SEITENGROESSE = 60;
 
 export default function CollectionPage() {
+  useLocale();
   const [movies, setMovies] = useState<Movie[]>([]);
   const [ladend, setLadend] = useState(false);
   const [q, setQ] = useState("");
@@ -50,14 +52,14 @@ export default function CollectionPage() {
   const fehltFelder = fehlt.split(",").filter((f): f is EnrichField => f in ENRICH_FELD_LABELS);
 
   const SORT_LABELS: Record<string, string> = {
-    zuletzt_hinzugefuegt: "Zuletzt hinzugefügt",
-    titel: "Titel A–Z",
-    jahr: "Neueste zuerst",
-    bewertung: "Beste Bewertung",
-    tmdb_bewertung: "Beste TMDb-Bewertung",
-    imdb_bewertung: "Beste IMDb-Bewertung",
-    laufzeit_aufsteigend: "Kürzeste Laufzeit",
-    laufzeit_absteigend: "Längste Laufzeit",
+    zuletzt_hinzugefuegt: t("Zuletzt hinzugefügt"),
+    titel: t("Titel A–Z"),
+    jahr: t("Neueste zuerst"),
+    bewertung: t("Beste Bewertung"),
+    tmdb_bewertung: t("Beste TMDb-Bewertung"),
+    imdb_bewertung: t("Beste IMDb-Bewertung"),
+    laufzeit_aufsteigend: t("Kürzeste Laufzeit"),
+    laufzeit_absteigend: t("Längste Laufzeit"),
   };
 
   // Alle Filter werden serverseitig ausgewertet; die Liste kommt seitenweise.
@@ -212,23 +214,23 @@ export default function CollectionPage() {
           if (e.key === "Escape") resetFilters();
         }}
       >
-        <input placeholder="Titel suchen…" value={q} onChange={(e) => setQ(e.target.value)} />
-        <input placeholder="Alle Felder durchsuchen…" value={text} onChange={(e) => setText(e.target.value)} />
+        <input placeholder={t("Titel suchen…")} value={q} onChange={(e) => setQ(e.target.value)} />
+        <input placeholder={t("Alle Felder durchsuchen…")} value={text} onChange={(e) => setText(e.target.value)} />
         <select value={genre} onChange={(e) => setGenre(e.target.value)}>
-          <option value="">Alle Genres</option>
+          <option value="">{t("Alle Genres")}</option>
           {genres.map((g) => (
             <option key={g} value={g}>{g}</option>
           ))}
         </select>
         <select value={land} onChange={(e) => setLand(e.target.value)}>
-          <option value="">Alle Länder</option>
+          <option value="">{t("Alle Länder")}</option>
           {facets.laender.map((l) => (
             <option key={l} value={l}>{l}</option>
           ))}
         </select>
         <input
           list="regisseur-list"
-          placeholder="Regisseur suchen…"
+          placeholder={t("Regisseur suchen…")}
           value={regisseurInput}
           onChange={(e) => {
             const v = e.target.value;
@@ -247,7 +249,7 @@ export default function CollectionPage() {
         </datalist>
         <input
           list="schauspieler-list"
-          placeholder="Schauspieler suchen…"
+          placeholder={t("Schauspieler suchen…")}
           value={schauspielerInput}
           onChange={(e) => {
             const v = e.target.value;
@@ -274,65 +276,65 @@ export default function CollectionPage() {
           />
         )}
         <select value={jahr} onChange={(e) => setJahr(e.target.value)}>
-          <option value="">Alle Jahre</option>
+          <option value="">{t("Alle Jahre")}</option>
           {facets.jahre.map((y) => (
             <option key={y} value={String(y)}>{y}</option>
           ))}
         </select>
         <select value={tmdbWert} onChange={(e) => setTmdbWert(e.target.value)}>
-          <option value="">TMDb egal</option>
+          <option value="">{t("TMDb egal")}</option>
           {[8, 7.5, 7, 6.5, 6, 5.5, 5].map((v) => (
             <option key={v} value={String(v)}>TMDb ≥ {v.toFixed(1).replace(".0", "")}</option>
           ))}
-          <option value="<5">TMDb &lt; 5</option>
+          <option value="<5">{t("TMDb")} &lt; 5</option>
         </select>
         <select value={imdbWert} onChange={(e) => setImdbWert(e.target.value)}>
-          <option value="">IMDb egal</option>
+          <option value="">{t("IMDb egal")}</option>
           {[8, 7.5, 7, 6.5, 6, 5.5, 5].map((v) => (
             <option key={v} value={String(v)}>IMDb ≥ {v.toFixed(1).replace(".0", "")}</option>
           ))}
-          <option value="<5">IMDb &lt; 5</option>
+          <option value="<5">{t("IMDb")} &lt; 5</option>
         </select>
         <select value={benutzerWert} onChange={(e) => setBenutzerWert(e.target.value)}>
-          <option value="">Benutzerwertung egal</option>
+          <option value="">{t("Benutzerwertung egal")}</option>
           {[5, 4.5, 4, 3.5, 3, 2.5, 2, 1.5, 1].map((v) => (
             <option key={v} value={String(v)}>Benutzer ≥ {v.toFixed(1).replace(".0", "")}</option>
           ))}
         </select>
         <select value={medientyp} onChange={(e) => setMedientyp(e.target.value)}>
-          <option value="">Filme & Serien</option>
-          <option value="film">Filme</option>
-          <option value="serie">Serien</option>
+          <option value="">{t("Filme & Serien")}</option>
+          <option value="film">{t("Filme")}</option>
+          <option value="serie">{t("Serien")}</option>
         </select>
         <select value={status} onChange={(e) => setStatus(e.target.value)}>
-          <option value="">Jeder Status</option>
-          <option value="neu">Neu</option>
-          <option value="schauen">Schauen</option>
-          <option value="gesehen">Gesehen</option>
-          <option value="kein_interesse">Kein Interesse</option>
+          <option value="">{t("Jeder Status")}</option>
+          <option value="neu">{t("Neu")}</option>
+          <option value="schauen">{t("Schauen")}</option>
+          <option value="gesehen">{t("Gesehen")}</option>
+          <option value="kein_interesse">{t("Kein Interesse")}</option>
         </select>
         <select value={laufzeit} onChange={(e) => setLaufzeit(e.target.value)}>
-          <option value="">Laufzeit egal</option>
-          <option value="&lt;15">Unter 15 Min.</option>
-          <option value="15-30">15–30 Min.</option>
-          <option value="30-60">30–60 Min.</option>
-          <option value="60-90">60–90 Min.</option>
-          <option value="90-120">90–120 Min.</option>
-          <option value="120-150">120–150 Min.</option>
-          <option value="&gt;150">Über 150 Min.</option>
+          <option value="">{t("Laufzeit egal")}</option>
+          <option value="&lt;15">{t("Unter 15 Min.")}</option>
+          <option value="15-30">{t("15–30 Min.")}</option>
+          <option value="30-60">{t("30–60 Min.")}</option>
+          <option value="60-90">{t("60–90 Min.")}</option>
+          <option value="90-120">{t("90–120 Min.")}</option>
+          <option value="120-150">{t("120–150 Min.")}</option>
+          <option value="&gt;150">{t("Über 150 Min.")}</option>
         </select>
         <select value={sort} onChange={(e) => setSort(e.target.value)}>
-          <option value="zuletzt_hinzugefuegt">Zuletzt hinzugefügt</option>
-          <option value="titel">Titel A–Z</option>
-          <option value="jahr">Neueste zuerst</option>
-          <option value="bewertung">Beste Bewertung</option>
-          <option value="tmdb_bewertung">Beste TMDb-Bewertung</option>
-          <option value="imdb_bewertung">Beste IMDb-Bewertung</option>
-          <option value="laufzeit_aufsteigend">Kürzeste Laufzeit</option>
-          <option value="laufzeit_absteigend">Längste Laufzeit</option>
+          <option value="zuletzt_hinzugefuegt">{t("Zuletzt hinzugefügt")}</option>
+          <option value="titel">{t("Titel A–Z")}</option>
+          <option value="jahr">{t("Neueste zuerst")}</option>
+          <option value="bewertung">{t("Beste Bewertung")}</option>
+          <option value="tmdb_bewertung">{t("Beste TMDb-Bewertung")}</option>
+          <option value="imdb_bewertung">{t("Beste IMDb-Bewertung")}</option>
+          <option value="laufzeit_aufsteigend">{t("Kürzeste Laufzeit")}</option>
+          <option value="laufzeit_absteigend">{t("Längste Laufzeit")}</option>
         </select>
-        <button className="primary" onClick={() => setSearchOpen(true)}>+ Film hinzufügen</button>
-        <button onClick={resetFilters} disabled={!hasFilter}>Alle anzeigen</button>
+        <button className="primary" onClick={() => setSearchOpen(true)}>{t("+ Film hinzufügen")}</button>
+        <button onClick={resetFilters} disabled={!hasFilter}>{t("Alle anzeigen")}</button>
       </div>
 
       <p className="stat">
@@ -340,14 +342,14 @@ export default function CollectionPage() {
         {SORT_LABELS[sort] ?? sort}
         {fehltFelder.length > 0 && (
           <span className="status-badge" style={{ marginLeft: "0.5rem" }}>
-            Fehlt: {fehltFelder.map((f) => ENRICH_FELD_LABELS[f]).join(", ")}{" "}
+            {t("Fehlt")}: {fehltFelder.map((f) => t(ENRICH_FELD_LABELS[f])).join(", ")}{" "}
             <button
               onClick={() => {
                 const next = new URLSearchParams(searchParams);
                 next.delete("fehlt");
                 setSearchParams(next, { replace: true });
               }}
-              aria-label="Filter „fehlende Felder“ entfernen"
+              aria-label={t("Filter entfernen")}
             >
               ×
             </button>
@@ -356,7 +358,7 @@ export default function CollectionPage() {
       </p>
 
       {!ladend && movies.length === 0 ? (
-        <p className="empty">Keine Filme für diese Auswahl.</p>
+        <p className="empty">{t("Keine Filme für diese Auswahl.")}</p>
       ) : (
         <div className="grid">
           {movies.map((m) => (
@@ -368,7 +370,7 @@ export default function CollectionPage() {
       {movies.length > 0 && movies.length < (count ?? 0) && (
         <p className="stat">
           <button onClick={() => void ladeSeite(movies.length)} disabled={ladend}>
-            {ladend ? "Lädt …" : `Weitere ${Math.min(SEITENGROESSE, (count ?? 0) - movies.length)} laden`}
+            {ladend ? t("Lädt …") : `${t("Weitere")} ${Math.min(SEITENGROESSE, (count ?? 0) - movies.length)} ${t("laden")}`}
           </button>
         </p>
       )}

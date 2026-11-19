@@ -1,8 +1,10 @@
 import { useState, type FormEvent } from "react";
 import { api, type SearchResult } from "../api";
 import { assetUrl } from "../assets";
+import { t, useLocale } from "../i18n";
 
 export default function SearchModal({ onClose, onAdded }: { onClose: () => void; onAdded: (tmdbId: number, titel: string) => void }) {
+  useLocale();
   const [mode, setMode] = useState<"suche" | "manuell">("suche");
   const [q, setQ] = useState("");
   const [results, setResults] = useState<SearchResult[]>([]);
@@ -32,7 +34,7 @@ export default function SearchModal({ onClose, onAdded }: { onClose: () => void;
     try {
       setResults((await api.search(q.trim())).results);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Suche fehlgeschlagen");
+      setError(err instanceof Error ? err.message : t("Suche fehlgeschlagen"));
     } finally {
       setBusy(false);
     }
@@ -46,7 +48,7 @@ export default function SearchModal({ onClose, onAdded }: { onClose: () => void;
       setAddMsg({ text: res.message, isError: false });
       onAdded(r.tmdb_id, r.titel);
     } catch (err) {
-      setAddMsg({ text: err instanceof Error ? err.message : "Hinzufügen fehlgeschlagen", isError: true });
+      setAddMsg({ text: err instanceof Error ? err.message : t("Hinzufügen fehlgeschlagen"), isError: true });
     }
   }
 
@@ -57,7 +59,7 @@ export default function SearchModal({ onClose, onAdded }: { onClose: () => void;
     try {
       const j = jahr.trim() === "" ? null : Number(jahr);
       if (j !== null && (!Number.isInteger(j) || j < 1888 || j > 2100)) {
-        throw new Error("Jahr muss eine gültige Jahreszahl sein");
+        throw new Error(t("Jahr muss eine gültige Jahreszahl sein"));
       }
       const res = await api.addCustomMovie({
         titel: titel.trim(),
@@ -73,7 +75,7 @@ export default function SearchModal({ onClose, onAdded }: { onClose: () => void;
         }).filter((c) => c.name !== ""),
         overview: overview.trim() === "" ? null : overview.trim(),
       });
-      setManualMsg("Zur Sammlung hinzugefügt.");
+      setManualMsg(t("Zur Sammlung hinzugefügt."));
       setTitel("");
       setJahr("");
       setGenres("");
@@ -84,7 +86,7 @@ export default function SearchModal({ onClose, onAdded }: { onClose: () => void;
       setOverview("");
       onAdded(res.tmdb_id, titel.trim());
     } catch (err) {
-      setManualMsg(err instanceof Error ? err.message : "Fehler");
+      setManualMsg(err instanceof Error ? err.message : t("Fehler"));
       setManualErr(true);
     }
   }
@@ -92,21 +94,21 @@ export default function SearchModal({ onClose, onAdded }: { onClose: () => void;
   return (
     <div className="modal-backdrop" onClick={onClose}>
       <div className="modal" onClick={(e) => e.stopPropagation()}>
-        <h2>Film hinzufügen</h2>
+        <h2>{t("Film hinzufügen")}</h2>
         <div className="mode-toggle">
           <button className={mode === "suche" ? "active" : ""} onClick={() => setMode("suche")}>
-            TMDB-Suche
+            {t("TMDB-Suche")}
           </button>
           <button className={mode === "manuell" ? "active" : ""} onClick={() => setMode("manuell")}>
-            Manuell anlegen
+            {t("Manuell anlegen")}
           </button>
         </div>
 
         {mode === "suche" && (
           <>
             <form onSubmit={onSubmit}>
-              <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Titel bei TMDB suchen…" autoFocus />
-              <button type="submit" disabled={busy}>{busy ? "Suche…" : "Suchen"}</button>
+              <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={t("Titel bei TMDB suchen…")} autoFocus />
+              <button type="submit" disabled={busy}>{busy ? t("Suche…") : t("Suchen")}</button>
             </form>
             {error && <p className="error">{error}</p>}
             {addMsg && <p className={addMsg.isError ? "error" : "ok"}>{addMsg.text}</p>}
@@ -115,9 +117,9 @@ export default function SearchModal({ onClose, onAdded }: { onClose: () => void;
                 <li key={`${r.medientyp}-${r.tmdb_id}`}>
                   {r.poster_url && <img src={assetUrl(r.poster_url) ?? ""} alt="" />}
                   <div>
-                    <strong>{r.titel}</strong> {r.jahr ? `(${r.jahr})` : ""} – {r.medientyp === "film" ? "Film" : "Serie"}
+                    <strong>{r.titel}</strong> {r.jahr ? `(${r.jahr})` : ""} – {r.medientyp === "film" ? t("Film") : t("Serie")}
                   </div>
-                  <button onClick={() => add(r)}>Hinzufügen</button>
+                  <button onClick={() => add(r)}>{t("Hinzufügen")}</button>
                 </li>
               ))}
             </ul>
@@ -126,26 +128,26 @@ export default function SearchModal({ onClose, onAdded }: { onClose: () => void;
 
         {mode === "manuell" && (
           <form onSubmit={addManual} className="user-form">
-            <input value={titel} onChange={(e) => setTitel(e.target.value)} placeholder="Titel *" autoFocus />
+            <input value={titel} onChange={(e) => setTitel(e.target.value)} placeholder={t("Titel *")} autoFocus />
             <div className="manual-row">
-              <input value={jahr} onChange={(e) => setJahr(e.target.value)} placeholder="Jahr" inputMode="numeric" />
+              <input value={jahr} onChange={(e) => setJahr(e.target.value)} placeholder={t("Jahr")} inputMode="numeric" />
               <select value={medientyp} onChange={(e) => setMedientyp(e.target.value)}>
-                <option value="film">Film</option>
-                <option value="serie">Serie</option>
+                <option value="film">{t("Film")}</option>
+                <option value="serie">{t("Serie")}</option>
               </select>
             </div>
-            <input value={genres} onChange={(e) => setGenres(e.target.value)} placeholder="Genres (kommagetrennt, optional)" />
-            <input value={land} onChange={(e) => setLand(e.target.value)} placeholder="Land/Länder (kommagetrennt, optional)" />
-            <input value={regisseure} onChange={(e) => setRegisseure(e.target.value)} placeholder="Regisseure (kommagetrennt, optional)" />
-            <input value={autoren} onChange={(e) => setAutoren(e.target.value)} placeholder="Autoren (kommagetrennt, optional)" />
-            <textarea value={cast} onChange={(e) => setCast(e.target.value)} placeholder="Schauspieler (eine Zeile pro Person: Name|Rolle, optional)" />
-            <textarea value={overview} onChange={(e) => setOverview(e.target.value)} placeholder="Beschreibung (optional)" />
-            <button type="submit" className="primary">Zur Sammlung hinzufügen</button>
+            <input value={genres} onChange={(e) => setGenres(e.target.value)} placeholder={t("Genres (kommagetrennt, optional)")} />
+            <input value={land} onChange={(e) => setLand(e.target.value)} placeholder={t("Land/Länder (kommagetrennt, optional)")} />
+            <input value={regisseure} onChange={(e) => setRegisseure(e.target.value)} placeholder={t("Regisseure (kommagetrennt, optional)")} />
+            <input value={autoren} onChange={(e) => setAutoren(e.target.value)} placeholder={t("Autoren (kommagetrennt, optional)")} />
+            <textarea value={cast} onChange={(e) => setCast(e.target.value)} placeholder={t("Schauspieler (eine Zeile pro Person: Name|Rolle, optional)")} />
+            <textarea value={overview} onChange={(e) => setOverview(e.target.value)} placeholder={t("Beschreibung (optional)")} />
+            <button type="submit" className="primary">{t("Zur Sammlung hinzufügen")}</button>
             {manualMsg && <p className={manualErr ? "error" : "ok"}>{manualMsg}</p>}
           </form>
         )}
 
-        <button onClick={onClose}>Schließen</button>
+        <button onClick={onClose}>{t("Schließen")}</button>
       </div>
     </div>
   );
