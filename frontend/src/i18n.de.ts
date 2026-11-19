@@ -689,6 +689,7 @@ export const de: Record<string, string> = {
   "Missing": "Fehlt",
   "Tolerance": "Toleranz",
   "Verdict": "Urteil",
+  "Existing verdict": "Urteil Bestand",
   "MARKS": "BEWERTEN",
   "Rating": "Bewertung",
   "Rating, status and note": "Bewertung, Status und Notiz",
