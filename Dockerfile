@@ -4,6 +4,7 @@ WORKDIR /web
 COPY frontend/package.json frontend/package-lock.json ./frontend/
 RUN cd frontend && npm ci
 COPY frontend/ ./frontend/
+COPY docs/search.md ./docs/search.md
 RUN cd frontend && npm run build
 
 FROM python:3.12-slim AS runtime
