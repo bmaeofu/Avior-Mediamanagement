@@ -684,6 +684,9 @@ or keeps beside the existing file. An inferior pool file follows
 keeps it beside the better copy, so it stays unique. A missing or unusable log,
 `Errors:` above zero or a `log_include` hit in the library copy always keeps the
 recording unique: the plan would record that replacement.
+When both current logs provide an error count, fewer errors make that copy better;
+more errors make it worse, and equal counts defer to picture and audio quality.
+`lower_quality_action` still decides whether to keep an inferior pool copy.
 
 A move carries every file of the recording — `.ts`, `.log`, `.ts.INFO.log`,
 `.txt` — so the archive never holds half a recording. Nothing is deleted and

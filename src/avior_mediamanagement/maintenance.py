@@ -473,25 +473,15 @@ def scan_pool(
                     library_duration_seconds=movie.duration_seconds,
                     library_width=movie.width,
                     library_height=movie.height,
-                    verdict=(
-                        quality_verdict(
-                            recording,
-                            movie,
-                            resolution_min_improvement_percent=(
-                                quality.resolution_min_improvement_percent if quality else 20
-                            ),
-                        )
-                        if probe is None
-                        else pool_copy_verdict(
-                            recording,
-                            movie,
-                            probe,
-                            log_facts=log_facts,
-                            resolution_min_improvement_percent=(
-                                quality.resolution_min_improvement_percent if quality else 20
-                            ),
-                            lower_quality_action=lower_quality_action,
-                        )
+                    verdict=pool_copy_verdict(
+                        recording,
+                        movie,
+                        probe,
+                        log_facts=log_facts,
+                        resolution_min_improvement_percent=(
+                            quality.resolution_min_improvement_percent if quality else 20
+                        ),
+                        lower_quality_action=lower_quality_action,
                     ),
                 )
             )
@@ -571,45 +561,43 @@ def quality_verdict(
 
 
 def pool_copy_verdict(
-    recording: PoolRecording,
+    recording: PoolRecording | ShortRecording,
     movie: MovieFile,
-    probe: Callable[[Path], MediaFacts | None],
+    probe: Callable[[Path], MediaFacts | None] | None,
     *,
     log_facts: Callable[[Path], LogFacts | None] | None = None,
     resolution_min_improvement_percent: int = 20,
     lower_quality_action: str = "discard",
 ) -> str:
-    """Which copy is the better one - judged from the evidence that exists.
+    """Compare log errors before picture and audio quality.
 
-    The log carries the audio layout, so the copy is asked for its sidecar
-    first: a converted library file reports 5.1 although its own log says
-    "AC3 Audio Stereo". Only a copy without a readable log is probed.
-
-    A copy with no usable evidence at all is no usable copy, so the pool file is
-    the one to keep. `lower_quality_action` decides whether a worse recording is
-    thrown away (`discard`, the verdict stands) or kept beside the copy
-    (`keep`, where it survives and therefore is no duplicate).
+    Fewer errors are better; equal counts defer to media quality. The existing
+    `lower_quality_action` still decides whether an inferior copy is retained.
     """
+    sidecar = log_facts(movie.path) if log_facts is not None else None
+    if sidecar is not None and sidecar.usable and recording.errors is not None:
+        if recording.errors < sidecar.errors:
+            return "better"
+        if recording.errors > sidecar.errors:
+            return "worse" if lower_quality_action == "discard" else "better"
     copy_width, copy_height = movie.width, movie.height
     copy_channels = max(movie.audio_channels or (0,))
     pool_width, pool_height, pool_layout = recording.width, recording.height, recording.audio
 
-    if (not (copy_width and copy_height) or not copy_channels) and log_facts is not None:
-        sidecar = log_facts(movie.path)
-        if sidecar is not None:
-            copy_width = copy_width or sidecar.width
-            copy_height = copy_height or sidecar.height
-            copy_channels = copy_channels or (6 if sidecar.multichannel else 2)
-    if not (copy_width and copy_height) or not copy_channels:
+    if (not (copy_width and copy_height) or not copy_channels) and sidecar is not None:
+        copy_width = copy_width or sidecar.width
+        copy_height = copy_height or sidecar.height
+        copy_channels = copy_channels or (6 if sidecar.multichannel else 2)
+    if probe is not None and (not (copy_width and copy_height) or not copy_channels):
         facts = probe(movie.path)
         if facts is not None:
             copy_width = copy_width or facts.width
             copy_height = copy_height or facts.height
             copy_channels = copy_channels or facts.audio_channels
-    if not ((copy_width and copy_height) or copy_channels):
+    if probe is not None and not ((copy_width and copy_height) or copy_channels):
         return "better"
 
-    if not ((pool_width and pool_height) or pool_layout):
+    if probe is not None and not ((pool_width and pool_height) or pool_layout):
         video = video_file(recording.files)
         facts = probe(video) if video is not None else None
         if facts is not None:
@@ -811,6 +799,8 @@ class ShortRecording:
     audio: str | None = None
     width: int | None = None
     height: int | None = None
+    # The `Errors:` sum from this recording's own log.
+    errors: int | None = None
     # The duplicate-length verdict from the .INFO.log, verbatim.
     # The comparison with the library copy it matched: "equal", "better" or
     # "worse", asked of the two files. Without a copy there is nothing to compare.
@@ -992,6 +982,7 @@ def scan_short(
                 audio=pool_audio_layout(source / f"{stem}.log", policy.audio_window_seconds),
                 width=video_width,
                 height=video_height,
+                errors=pool_log_errors(source / f"{stem}.log"),
             )
         )
 
@@ -1018,13 +1009,7 @@ def scan_short(
             verdicts = [
                 (
                     movie,
-                    quality_verdict(
-                        recording,
-                        movie,
-                        resolution_min_improvement_percent=threshold,
-                    )
-                    if probe is None
-                    else pool_copy_verdict(
+                    pool_copy_verdict(
                         recording,
                         movie,
                         probe,

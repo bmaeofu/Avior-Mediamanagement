@@ -695,6 +695,144 @@ def test_a_converted_library_file_is_judged_by_its_log(tmp_path: Path) -> None:
     assert pool_copy_verdict(recording, name_only, probe) == "worse"
 
 
+def test_fewer_pool_errors_are_better_than_the_library_copy(tmp_path: Path) -> None:
+    from avior_mediamanagement.log_metadata import LogFacts
+    from avior_mediamanagement.maintenance import PoolRecording, pool_copy_verdict
+
+    movie = make_index(tmp_path).movies[0]
+    recording = PoolRecording(
+        stem="x",
+        title="Rebecca",
+        channel="arte",
+        recorded_at=datetime(2026, 1, 1),
+        files=(),
+        size=1,
+        duration="00:29:00",
+        errors=6,
+    )
+    existing_log = LogFacts(
+        current_format=True,
+        complete=True,
+        errors=7,
+        width=None,
+        height=None,
+        duration_seconds=None,
+        multichannel=None,
+        include_hits=(),
+    )
+
+    assert pool_copy_verdict(
+        recording, movie, None, log_facts=lambda _path: existing_log
+    ) == "better"
+
+
+def test_more_pool_errors_are_worse_than_better_media(tmp_path: Path) -> None:
+    from avior_mediamanagement.log_metadata import LogFacts
+    from avior_mediamanagement.probe import MediaFacts
+
+    pool = tmp_path / "pool"
+    pool.mkdir()
+    stem = "Rebecca_2026-11-01-20-13-06-arte HD (deu)"
+    pool_recording(pool, stem, "02:05:00", PLOT)
+    with (pool / f"{stem}.log").open("a", encoding="utf-8") as handle:
+        handle.write("Errors: 2\n")
+    library_movie = replace(
+        make_index(tmp_path).movies[0], width=1280, height=720, audio_channels=(2,)
+    )
+    library = index_with(library_movie)
+    library_facts = LogFacts(
+        current_format=True,
+        complete=True,
+        errors=0,
+        width=1280,
+        height=720,
+        duration_seconds=None,
+        multichannel=False,
+        include_hits=(),
+    )
+
+    scan = scan_pool(
+        pool,
+        tmp_path / "archive",
+        library,
+        DEFAULT_POLICY,
+        probe=lambda _path: MediaFacts(1920, 1080, 6),
+        log_facts=lambda _path: library_facts,
+        lower_quality_action="discard",
+    )
+
+    assert scan.matches[0].verdict == "worse"
+    assert scan.duplicates == scan.matches
+
+
+def test_error_free_pool_copy_replaces_library_copy_with_errors(tmp_path: Path) -> None:
+    from avior_mediamanagement.log_metadata import LogFacts
+
+    pool = tmp_path / "pool"
+    pool.mkdir()
+    stem = "Rebecca_2026-11-01-20-13-06-arte HD (deu)"
+    pool_recording(pool, stem, "02:05:00", PLOT)
+    library = make_index(tmp_path)
+    library_facts = LogFacts(
+        current_format=True,
+        complete=True,
+        errors=3,
+        width=1920,
+        height=1080,
+        duration_seconds=None,
+        multichannel=False,
+        include_hits=(),
+    )
+
+    scan = scan_pool(
+        pool,
+        tmp_path / "archive",
+        library,
+        DEFAULT_POLICY,
+        log_facts=lambda _path: library_facts,
+    )
+
+    assert scan.matches[0].verdict == "better"
+    assert scan.duplicates == ()
+    assert [recording.stem for recording in scan.unique] == [stem]
+
+
+def test_more_short_pool_errors_are_worse_than_better_media(tmp_path: Path) -> None:
+    from avior_mediamanagement.log_metadata import LogFacts
+    from avior_mediamanagement.probe import MediaFacts
+
+    pool = tmp_path / "pool"
+    pool.mkdir()
+    stem = "Rebecca_2026-11-01-20-13-06-arte HD (deu)"
+    short_recording(pool, stem, "02:05:00", "02:04:00")
+    with (pool / f"{stem}.log").open("a", encoding="utf-8") as handle:
+        handle.write("Errors: 2\n")
+    library_movie = replace(
+        make_index(tmp_path).movies[0], width=1280, height=720, audio_channels=(2,)
+    )
+    library_facts = LogFacts(
+        current_format=True,
+        complete=True,
+        errors=0,
+        width=1280,
+        height=720,
+        duration_seconds=None,
+        multichannel=False,
+        include_hits=(),
+    )
+
+    scan = scan_short(
+        pool,
+        tmp_path / "archive",
+        library=index_with(library_movie),
+        probe=lambda _path: MediaFacts(1920, 1080, 6),
+        log_facts=lambda _path: library_facts,
+        lower_quality_action="discard",
+    )
+
+    assert scan.duplicates[0].comparison == "worse"
+    assert scan.better_copies == frozenset()
+
 def test_duration_difference_alone_does_not_change_pool_quality(tmp_path: Path) -> None:
     from avior_mediamanagement.maintenance import PoolRecording, quality_verdict
 
