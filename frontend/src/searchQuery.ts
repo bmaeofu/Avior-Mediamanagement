@@ -62,7 +62,7 @@ export function parseQuery(query: string): SearchTerm[] {
     const usable = bodies
       .map((part) => part.trim().toLowerCase())
       .filter((part) =>
-        part && !/^(?:path:|dm:|ext:)/.test(part) && !part.startsWith("*."),
+        part && !/^(?:path:|dm:|ext:|series:)/.test(part) && !part.startsWith("*."),
       );
     if (!usable.length) {
       return negate && bodies.every((part) => !part.trim())

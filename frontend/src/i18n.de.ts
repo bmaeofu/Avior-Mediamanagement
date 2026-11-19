@@ -563,6 +563,7 @@ export const de: Record<string, string> = {
   "double asterisk can cross path separators": "Zwei Sternchen können Pfadtrenner überqueren",
   "the file changed in that window": "die Datei wurde in diesem Zeitraum geändert",
   "The full list is in docs/search.md.": "Die vollständige Liste steht in docs/search.md.",
+  "entries with a marker or a title head appearing at least three times": "Einträge mit Episodenmarker oder einem Serientitel, der mindestens dreimal vorkommt",
   "Sorted by {field} ({order}) within the loaded rows.": "Sortiert nach {field} ({order}) innerhalb der geladenen Zeilen.",
   "Sorted by {field} ({order}) across all {total} hits.":
     "Sortiert nach {field} ({order}) über alle {total} Treffer.",

@@ -21,10 +21,12 @@ Everything is case-insensitive: `wilsberg` and `WILSBERG` find the same rows.
 | `ext:name` | The file ends with `.name`. Several with `;` or `\|`. | `ext:mp4`, `ext:jpg;png`, `ext:mp4\|mkv` |
 | `path:text` | The full path contains the text. | `path:transcoded`, `path:FilmeHD` |
 | `dm:window` | The file changed inside the window. | `dm:7d`, `dm:today`, `dm:2026`, `dm:2026-10`, `dm:2026-10-21` |
+| `series:yes` | Has a configured episode marker, or shares its title head with at least two other library entries. | `series:yes` |
 
 A field term can be negated like any other: `!ext:mp4` lists everything that is
 not an MP4, `!path:transcoded wilsberg` lists the Wilsberg recordings outside the
 transcoded folders.
+The series filter can be negated too: `!series:yes` lists entries without an episode marker and without three entries sharing that title head.
 
 `dm:` takes
 
@@ -40,7 +42,7 @@ transcoded folders.
 
 | List | Fields it can answer |
 | --- | --- |
-| Media library, overview cross-search | name, path, extension, file time |
+| Media library, overview cross-search | name, path, extension, file time, `series:yes` |
 | Timer list, timer plan | name only (they carry no path and no file time) |
 
 A term the list cannot answer is ignored rather than silently matching
@@ -59,6 +61,8 @@ everything: on the timer lists `path:`, `ext:` and `dm:` change nothing.
 | `tatort* !trailer` | Tatort recordings, without trailers |
 | `path:transcoded wilsberg` | Wilsberg copies inside the transcoded folders |
 | `dm:7d` | everything recorded or changed in the last week |
+| `series:yes` | Every entry with an episode marker, plus entries whose title head occurs at least three times in the indexed library. |
+| `!series:yes` | Entries that satisfy neither series condition. |
 | `dm:today ext:mkv` | today's MKV files |
 
 Measured on a library of 67,866 recordings: `ext:mp4` 693, `ext:mp4|mkv` 68,411,

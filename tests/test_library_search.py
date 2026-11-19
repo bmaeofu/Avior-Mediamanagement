@@ -205,6 +205,34 @@ def test_the_series_suggestion_ignores_every_episode_marker() -> None:
     assert len(result["titles"]) == 3
 
 
+def test_series_filter_matches_episode_markers_or_three_same_heads() -> None:
+    from avior_mediamanagement.config import EpisodePattern
+
+    movies = [
+        movie("Wilsberg - Folge eins", ""),
+        movie("Wilsberg - Folge zwei", ""),
+        movie("Wilsberg - Folge drei", ""),
+        movie("Einzelfilm (12) - Teil", ""),
+        movie("Einzelfilm ohne Marker", ""),
+    ]
+    patterns = (EpisodePattern(name="number", pattern=r"\(\d+\)"),)
+
+    result = library_search(movies, query="series:yes", episode_patterns=patterns)
+
+    assert [row["name"] for row in result["recordings"]] == [
+        "Einzelfilm (12) - Teil",
+        "Wilsberg - Folge drei",
+        "Wilsberg - Folge eins",
+        "Wilsberg - Folge zwei",
+    ]
+    non_series = library_search(
+        movies, query="!series:yes", episode_patterns=patterns
+    )
+    assert [row["name"] for row in non_series["recordings"]] == [
+        "Einzelfilm ohne Marker"
+    ]
+
+
 def test_only_recent_files_match_a_day_window() -> None:
     """"Added this week" is a question about the file, not about the genre."""
     import time
