@@ -429,6 +429,32 @@ export function getLibrary(query: LibraryQuery = {}): Promise<LibraryResponse> {
   return request(`/api/library?${params.toString()}`);
 }
 
+export async function getLibraryMoveTargets(): Promise<string[]> {
+  const result = await request<{ directories: string[] }>("/api/library/move-targets");
+  return result.directories;
+}
+
+export function moveLibrary(
+  sources: string[],
+  targetDirectory: string,
+  series = false,
+  seriesName?: string,
+): Promise<{ moved: Record<string, unknown>[]; skipped: Record<string, string>[]; errors: Record<string, string>[] }> {
+  return request("/api/library/move", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ sources, target_directory: targetDirectory, series, series_name: seriesName }),
+  });
+}
+
+export function getLibraryMoveUndo(): Promise<{ available: boolean; count: number }> {
+  return request("/api/library/move-undo");
+}
+
+export function undoLibraryMove(): Promise<{ undone: Record<string, unknown>[] }> {
+  return request("/api/library/move-undo", { method: "POST" });
+}
+
 export function getLibrarySuggestions(
   q: string,
   limit = 20,

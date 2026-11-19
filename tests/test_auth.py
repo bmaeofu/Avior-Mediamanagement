@@ -8,6 +8,8 @@ from pathlib import Path
 
 import httpx
 
+from avior_mediamanagement import app as app_module
+from avior_mediamanagement.library import LibraryIndex, MovieFile
 from avior_mediamanagement.app import create_app
 from avior_mediamanagement.auth import (
     ROLE_ADMIN,
@@ -151,6 +153,109 @@ def test_the_read_only_role_reaches_the_overview_and_nothing_else(tmp_path: Path
     assert "password" not in config.json()["server"]
     assert decisions.status_code == 403
 
+
+def test_media_move_targets_are_admin_only(tmp_path: Path) -> None:
+    app = make_app(tmp_path)
+    app.state.users.create("leser", "leser-passwort-1", ROLE_RO, must_change_password=False)
+
+    async def scenario(web):
+        anonymous = await web.get("/api/library/move-targets")
+        anonymous_undo = await web.get("/api/library/move-undo")
+        await web.post("/api/auth/login", json={"username": "leser", "password": "leser-passwort-1"})
+        reader = await web.get("/api/library/move-targets")
+        reader_undo = await web.post("/api/library/move-undo")
+        await web.post("/api/auth/login", json={"username": "admin", "password": ADMIN_PASSWORD})
+        admin = await web.get("/api/library/move-targets")
+        admin_undo = await web.get("/api/library/move-undo")
+        return anonymous, anonymous_undo, reader, reader_undo, admin, admin_undo
+
+    anonymous, anonymous_undo, reader, reader_undo, admin, admin_undo = run(app, scenario)
+
+    assert anonymous.status_code == 401
+    assert anonymous_undo.status_code == 401
+    assert reader.status_code == 403
+    assert reader_undo.status_code == 403
+    assert admin.status_code == 200
+    assert "directories" in admin.json()
+    assert admin_undo.status_code == 200
+    assert admin_undo.json() == {"available": False, "count": 0}
+
+def test_admin_can_move_and_undo_movie_with_sidecars(tmp_path: Path, monkeypatch) -> None:
+    app = make_app(tmp_path)
+    root = tmp_path / "media" / "tv"
+    source = root / "DokHD"
+    target = root / "KrimiHD"
+    source.mkdir(parents=True)
+    target.mkdir()
+    movie = source / "Film.mkv"
+    movie.write_bytes(b"film")
+    movie.with_suffix(".nfo").write_text("metadata", encoding="utf-8")
+    monkeypatch.setattr(app_module, "MEDIA_TV_ROOT", root)
+    app.state.timer_service.last_library = LibraryIndex(
+        movies=(MovieFile(movie, "film", (), 2020, "current", None, None, None, None, (), ()),),
+        by_canonical_key={},
+        scan_errors=(),
+        scanned_roots=(str(root),),
+    )
+
+    async def scenario(web):
+        await web.post("/api/auth/login", json={"username": "admin", "password": ADMIN_PASSWORD})
+        moved = await web.post("/api/library/move", json={"sources": [movie.as_posix()], "target_directory": target.as_posix()})
+        undo_status = await web.get("/api/library/move-undo")
+        undone = await web.post("/api/library/move-undo")
+        return moved, undo_status, undone
+
+    moved, undo_status, undone = run(app, scenario)
+
+    assert moved.status_code == 200
+    assert moved.json()["moved"]
+    assert undo_status.json() == {"available": True, "count": 1}
+    assert undone.status_code == 200
+    assert movie.read_bytes() == b"film"
+    assert movie.with_suffix(".nfo").read_text(encoding="utf-8") == "metadata"
+    assert not (target / movie.name).exists()
+
+def test_admin_moves_dedicated_series_directory_and_undoes_it(tmp_path: Path, monkeypatch) -> None:
+    app = make_app(tmp_path)
+    root = tmp_path / "media" / "tv"
+    series = root / "SerienHD" / "Wilsberg"
+    target = root / "DokHD"
+    series.mkdir(parents=True)
+    target.mkdir(parents=True)
+    episode_one = series / "Season 1" / "Wilsberg (1) - Episode 1.mkv"
+    episode_two = series / "Season 1" / "Wilsberg (2) - Episode 2.mkv"
+    episode_three = series / "Season 2" / "Wilsberg (3) - Episode 3.mkv"
+    episode_one.parent.mkdir(parents=True)
+    episode_three.parent.mkdir(parents=True)
+    episode_one.write_bytes(b"one")
+    episode_two.write_bytes(b"two")
+    episode_three.write_bytes(b"three")
+    monkeypatch.setattr(app_module, "MEDIA_TV_ROOT", root)
+    movies = tuple(
+        MovieFile(path, path.stem, (), None, "current", None, None, None, None, (), ())
+        for path in (episode_one, episode_two, episode_three)
+    )
+    app.state.timer_service.last_library = LibraryIndex(movies, {}, (), (str(root),))
+
+    async def scenario(web):
+        await web.post("/api/auth/login", json={"username": "admin", "password": ADMIN_PASSWORD})
+        moved = await web.post("/api/library/move", json={"sources": [episode_one.as_posix(), episode_two.as_posix()], "target_directory": target.as_posix(), "series": True, "series_name": "Wilsberg"})
+        moved_path = target / "Wilsberg" / "Season 1" / episode_one.name
+        content_after_move = moved_path.read_bytes() if moved_path.exists() else None
+        episode_three_moved = (target / "Wilsberg" / "Season 2" / episode_three.name).read_bytes() if (target / "Wilsberg" / "Season 2" / episode_three.name).exists() else None
+        undone = await web.post("/api/library/move-undo")
+        return moved, undone, content_after_move, episode_three_moved
+
+    moved, undone, content_after_move, episode_three_moved = run(app, scenario)
+
+    assert moved.status_code == 200
+    assert moved.json()["moved"][0]["kind"] == "directory"
+    assert content_after_move == b"one"
+    assert episode_three_moved == b"three"
+    assert undone.status_code == 200
+    assert episode_one.read_bytes() == b"one"
+    assert episode_two.read_bytes() == b"two"
+    assert episode_three.read_bytes() == b"three"
 
 def test_the_reader_sees_the_configuration_without_credentials(tmp_path: Path) -> None:
     app = make_app(tmp_path)

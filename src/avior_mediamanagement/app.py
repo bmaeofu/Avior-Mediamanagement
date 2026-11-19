@@ -48,6 +48,7 @@ _LOGIN_TRACKED_CLIENTS = 10_000
 # The asset name vite gives the built page. It changes with every frontend
 # change, so it tells "which build am I looking at" without a version file.
 _FRONTEND_ASSET = re.compile(r"assets/(index-[A-Za-z0-9_.-]+\.js)")
+MEDIA_TV_ROOT = Path("/media/tv")
 
 
 def frontend_build(index_file: Path) -> str:
@@ -190,6 +191,7 @@ from .auth import (
     UserStore,
 )
 from .marks import mark_candidates
+from .media_moves import list_directories, move_recordings, save_last_move, undo_last_move
 from .media_marks import (
     SETTABLE_STATUSES,
     STATUSES as MOVIE_STATUSES,
@@ -284,6 +286,11 @@ class ChatRequest(BaseModel):
 class LibraryRescanRequest(BaseModel):
     roots: list[str] | None = None
 
+class LibraryMoveRequest(BaseModel):
+    sources: list[str]
+    target_directory: str
+    series: bool = False
+    series_name: str | None = None
 
 class PoolMoveRequest(BaseModel):
     kind: str = "duplicate"
@@ -3860,6 +3867,120 @@ def create_app(
                 result["pending"] = pending_rows
         return result
 
+    def require_library_admin(request: Request) -> User:
+        user = current_user(request)
+        if user is None:
+            raise HTTPException(status_code=401, detail="Anmeldung erforderlich")
+        if user.role != ROLE_ADMIN:
+            raise HTTPException(status_code=403, detail="Admin-Berechtigung erforderlich")
+        return user
+
+    def media_tv_root() -> Path:
+        configured = {Path(value).as_posix().rstrip("/") for value in service.config.media.search_paths}
+        if "/media/tv" not in configured:
+            raise HTTPException(status_code=409, detail="/media/tv ist nicht als Medienwurzel konfiguriert")
+        return MEDIA_TV_ROOT
+
+    @app.get("/api/library/move-targets")
+    async def get_library_move_targets(request: Request):
+        require_library_admin(request)
+        root = media_tv_root()
+        return {"directories": await asyncio.to_thread(list_directories, root)}
+
+    @app.post("/api/library/move")
+    async def post_library_move(payload: LibraryMoveRequest, request: Request):
+        require_library_admin(request)
+        if not payload.sources:
+            raise HTTPException(status_code=422, detail="Mindestens eine Quelle ist erforderlich")
+        root = media_tv_root()
+        library = service.last_library
+        if library is None:
+            raise HTTPException(status_code=409, detail="Die Medienbibliothek wurde noch nicht eingelesen")
+        known = {movie.path.resolve(): movie.path for movie in library.movies}
+        sources: list[Path] = []
+        source_keys: set[Path] = set()
+        for value in payload.sources:
+            try:
+                key = Path(value).resolve(strict=True)
+            except OSError:
+                key = None
+            path = known.get(key) if key is not None else None
+            if path is None:
+                raise HTTPException(status_code=404, detail=f"Aufnahme ist nicht im Index: {value}")
+            sources.append(path)
+            source_keys.add(key)
+        if payload.series:
+            if payload.series_name:
+                patterns = service.config.series.episode_patterns
+                wanted = series_key(payload.series_name.strip(), patterns)
+
+                def movie_series_key(path: Path) -> str:
+                    segments = [part.strip() for part in path.stem.split(" - ") if part.strip()]
+                    head = next(
+                        (part for part in segments if re.search(r"\(\s*\d{1,6}\s*\)$", part)),
+                        segments[0] if segments else path.stem,
+                    )
+                    return series_key(head, patterns)
+
+                complete_series = [
+                    movie.path for movie in library.movies
+                    if movie_series_key(movie.path) == wanted
+                ]
+                if not complete_series:
+                    raise HTTPException(status_code=404, detail=f"Keine indizierten Episoden für Serie: {payload.series_name}")
+                sources = complete_series
+                source_keys = {path.resolve() for path in complete_series}
+            try:
+                common = Path(os.path.commonpath([str(path.parent) for path in sources]))
+                common.resolve().relative_to(root.resolve())
+            except (OSError, ValueError):
+                common = root
+            genre_root = common
+            while genre_root != root and genre_root.parent != root:
+                genre_root = genre_root.parent
+            if genre_root.parent == root:
+                candidate = common
+                while candidate.parent != genre_root and candidate.parent != root:
+                    candidate = candidate.parent
+                if candidate.parent == genre_root:
+                    indexed = {
+                        movie.path.resolve()
+                        for movie in library.movies
+                        if candidate.resolve() in movie.path.resolve().parents
+                    }
+                    if indexed and indexed.issubset(source_keys):
+                        sources = [candidate]
+        result = await asyncio.to_thread(
+            move_recordings, sources, Path(payload.target_directory), root=root
+        )
+        if result.moved:
+            save_last_move(service.state_dir / "last-media-move.json", result)
+            await service.rescan_library([str(root)])
+        return {"moved": list(result.moved), "skipped": list(result.skipped), "errors": list(result.errors)}
+
+    @app.get("/api/library/move-undo")
+    async def get_library_move_undo(request: Request):
+        require_library_admin(request)
+        path = service.state_dir / "last-media-move.json"
+        try:
+            manifest = json.loads(path.read_text(encoding="utf-8"))
+            moves = manifest.get("moves", []) if isinstance(manifest, dict) else []
+        except (OSError, ValueError, TypeError):
+            moves = []
+        return {"available": bool(moves), "count": len(moves)}
+
+    @app.post("/api/library/move-undo")
+    async def post_library_move_undo(request: Request):
+        require_library_admin(request)
+        root = media_tv_root()
+        result = await asyncio.to_thread(
+            undo_last_move, service.state_dir / "last-media-move.json", root=root
+        )
+        if result.errors:
+            raise HTTPException(status_code=409, detail=result.errors[0]["error"])
+        await service.rescan_library([str(root)])
+        return {"undone": list(result.moved)}
+
     @app.post("/api/library/rescan")
     async def post_library_rescan(payload: LibraryRescanRequest | None = None):
         """Rescan the media roots and answer from the fresh index."""
@@ -4272,6 +4393,7 @@ def create_app(
                 kind=(str(arguments["kind"]) if arguments.get("kind") else None),
                 limit=number(arguments.get("limit"), 50),
                 days=(number(arguments.get("days"), 0) or None) if arguments.get("days") else None,
+                episode_patterns=service.config.series.episode_patterns,
             )
             result["freshness"] = service.freshness()
             result["scanned_at"] = (

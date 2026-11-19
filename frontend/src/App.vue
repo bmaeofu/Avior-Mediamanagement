@@ -41,6 +41,10 @@ import {
   rescanLibrary,
   getPoolReports,
   movePoolRecordings,
+  getLibraryMoveTargets,
+  moveLibrary,
+  getLibraryMoveUndo,
+  undoLibraryMove,
   getTimers,
   reconcileNow,
   removeExclusion,
@@ -160,6 +164,7 @@ async function onSignedIn(user: SessionUser): Promise<void> {
   void restoreLastChat();
   await hydrateThenRefresh();
   void hydrateLibraryFromCache();
+  void refreshLibraryUndo();
 }
 
 // A session that expires under the browser must show the login instead of a
@@ -1636,6 +1641,18 @@ const markEditor = ref<{
   error: string;
 } | null>(null);
 
+const libraryMove = ref<{ sources: string[]; series: boolean; label: string } | null>(null);
+const libraryMoveOpen = ref(false);
+const libraryMoveTargets = ref<string[]>([]);
+const libraryMoveTarget = ref("");
+const libraryMoveLoading = ref(false);
+const libraryMoveSaving = ref(false);
+const libraryMoveError = ref("");
+const libraryUndoAvailable = ref(false);
+const libraryUndoCount = ref(0);
+const libraryUndoBusy = ref(false);
+const libraryUndoError = ref("");
+
 /// Keep the visible rows in step after the editor wrote a work's fields.
 function applyWorkFields(
   key: string,
@@ -1737,6 +1754,85 @@ async function saveMarkEditor(): Promise<void> {
     editor.error = errorMessage(error);
   } finally {
     editor.busy = false;
+  }
+}
+
+async function openLibraryMove(sources: string[], series: boolean, label: string): Promise<void> {
+  if (!sources.length || session.value?.role !== "admin") return;
+  libraryMove.value = { sources, series, label };
+  libraryMoveOpen.value = true;
+  libraryMoveLoading.value = true;
+  libraryMoveError.value = "";
+  try {
+    libraryMoveTargets.value = await getLibraryMoveTargets();
+    libraryMoveTarget.value = "";
+  } catch (error) {
+    libraryMoveError.value = errorMessage(error);
+  } finally {
+    libraryMoveLoading.value = false;
+  }
+}
+
+async function applyLibraryMove(): Promise<void> {
+  const move = libraryMove.value;
+  if (!move || !libraryMoveTarget.value) return;
+  libraryMoveSaving.value = true;
+  libraryMoveError.value = "";
+  try {
+    const result = await moveLibrary(move.sources, libraryMoveTarget.value, move.series, move.series ? move.label : undefined);
+    await refreshLibraryUndo();
+    if (result.errors.length || result.skipped.length) {
+      libraryMoveError.value = [...result.errors.map((item) => item.error), ...result.skipped.map((item) => item.reason)].join(" · ");
+      const movedPaths = new Set(result.moved.map((item) => String(item.path ?? "")));
+      libraryMove.value = { ...move, sources: move.sources.filter((source) => !movedPaths.has(source)) };
+      if (result.moved.length) {
+        await Promise.all([runGlobalSearch(), loadLibrary()]);
+        if (move.series) await onLoadSeries();
+      }
+      return;
+    }
+    libraryMoveOpen.value = false;
+    libraryMove.value = null;
+    await Promise.all([runGlobalSearch(), loadLibrary()]);
+    if (move.series) await onLoadSeries();
+  } catch (error) {
+    libraryMoveError.value = errorMessage(error);
+  } finally {
+    libraryMoveSaving.value = false;
+  }
+}
+
+async function refreshLibraryUndo(): Promise<void> {
+  if (session.value?.role !== "admin") {
+    libraryUndoAvailable.value = false;
+    libraryUndoCount.value = 0;
+    return;
+  }
+  try {
+    const status = await getLibraryMoveUndo();
+    libraryUndoAvailable.value = status.available;
+    libraryUndoCount.value = status.count;
+  } catch {
+    libraryUndoAvailable.value = false;
+    libraryUndoCount.value = 0;
+  }
+}
+
+async function undoLastLibraryMove(): Promise<void> {
+  if (libraryUndoBusy.value) return;
+  libraryUndoBusy.value = true;
+  libraryUndoError.value = "";
+  try {
+    await undoLibraryMove();
+    libraryUndoAvailable.value = false;
+    libraryUndoCount.value = 0;
+    await Promise.all([runGlobalSearch(), loadLibrary()]);
+    if (seriesResult.value) await onLoadSeries();
+  } catch (error) {
+    libraryUndoError.value = errorMessage(error);
+  } finally {
+    libraryUndoBusy.value = false;
+    await refreshLibraryUndo();
   }
 }
 
@@ -3667,6 +3763,12 @@ onBeforeUnmount(() => {
           </v-expansion-panels>
         </v-alert>
 
+        <v-alert v-if="session?.role === 'admin' && libraryUndoAvailable" type="info" variant="tonal" density="compact" class="run-error">
+          {{ t("The last media move can be undone ({count} items).", { count: libraryUndoCount }) }}
+          <v-btn size="small" variant="text" :loading="libraryUndoBusy" @click="undoLastLibraryMove">{{ t("Undo last move") }}</v-btn>
+          <span v-if="libraryUndoError" class="error">{{ libraryUndoError }}</span>
+        </v-alert>
+
         <v-overlay :model-value="initialLoading" class="boot-overlay" persistent>
           <div class="boot-card">
             <div class="boot-head">
@@ -3832,6 +3934,7 @@ onBeforeUnmount(() => {
                               :title="t('Rating, status and note')"
                               @click="openMarkEditor(row)"
                             >{{ t("MARKS") }}</v-btn>
+                            <v-btn v-if="session?.role === 'admin'" size="x-small" variant="outlined" color="primary" prepend-icon="mdi-folder-move-outline" :title="t('Move movie and sidecars')" @click="openLibraryMove([row.path], false, row.name)">{{ t("Move") }}</v-btn>
                                                       </td>
                                                     </tr>
                                                   </tbody>
@@ -4575,6 +4678,7 @@ onBeforeUnmount(() => {
                               :title="t('Rating, status and note')"
                               @click="openMarkEditor(row)"
                             >{{ t("MARKS") }}</v-btn>
+                                                  <v-btn v-if="session?.role === 'admin'" size="x-small" variant="outlined" color="primary" prepend-icon="mdi-folder-move-outline" :title="t('Move movie and sidecars')" @click="openLibraryMove([row.path], false, row.name)">{{ t("Move") }}</v-btn>
                                               </td>
                                             </tr>
                                           </tbody>
@@ -4611,8 +4715,9 @@ onBeforeUnmount(() => {
                                           <v-btn value="series" size="small">{{ t("Series") }}</v-btn>
                                         </v-btn-toggle>
                                         <v-chip v-if="seriesResult && !seriesResult.reason" variant="tonal">
-                                        {{ t("{library} in library · {planned} planned · {airing} airings ahead", { library: seriesResult.library_count || 0, planned: seriesResult.planned_count || 0, airing: seriesResult.airing_count || 0 }) }}
+                                          {{ t("{library} in library · {planned} planned · {airing} airings ahead", { library: seriesResult.library_count || 0, planned: seriesResult.planned_count || 0, airing: seriesResult.airing_count || 0 }) }}
                                         </v-chip>
+                                        <v-btn v-if="session?.role === 'admin' && (seriesResult?.library?.length ?? 0) > 0" size="small" variant="outlined" color="primary" prepend-icon="mdi-folder-move-outline" :loading="libraryMoveLoading" @click="openLibraryMove((seriesResult?.library ?? []).map((row) => row.path), true, seriesResult?.series ?? seriesName)">{{ t("Move series") }}</v-btn>
                                       </div>
                                     </section>
                         
@@ -6049,6 +6154,24 @@ onBeforeUnmount(() => {
 
         <!-- Rating, watch status and note of one recording: the three fields that
              are not the two checkboxes of the list. -->
+        <v-dialog v-model="libraryMoveOpen" max-width="620" persistent>
+          <v-card>
+            <v-card-title>{{ t("Move {name}", { name: libraryMove?.label ?? "" }) }}</v-card-title>
+            <v-card-text>
+              <p>{{ libraryMove?.series ? t("Move this series directory or its indexed episodes and sidecars; other titles remain in place.") : t("Move only this movie and its sidecar files; other titles remain in place.") }}</p>
+              <p v-if="!libraryMove?.series" class="muted small-note">{{ t("Selected recordings: {count}", { count: libraryMove?.sources.length ?? 0 }) }}</p>
+              <p v-else class="muted small-note">{{ t("All indexed episodes are included, even when the series exceeds the current page.") }}</p>
+              <v-select v-model="libraryMoveTarget" :items="libraryMoveTargets" :label="t('Destination directory')" :loading="libraryMoveLoading" :disabled="libraryMoveLoading || libraryMoveSaving || !libraryMoveTargets.length" density="compact" hide-details="auto" />
+              <p v-if="libraryMoveError" class="error">{{ libraryMoveError }}</p>
+            </v-card-text>
+            <v-card-actions>
+              <v-btn variant="text" :disabled="libraryMoveSaving" @click="libraryMoveOpen = false">{{ t("Cancel") }}</v-btn>
+              <v-spacer />
+              <v-btn color="primary" :loading="libraryMoveSaving" :disabled="libraryMoveLoading || !libraryMoveTarget" @click="applyLibraryMove">{{ t("Move") }}</v-btn>
+            </v-card-actions>
+          </v-card>
+        </v-dialog>
+
         <v-dialog
           :model-value="markEditor !== null"
           max-width="540"
