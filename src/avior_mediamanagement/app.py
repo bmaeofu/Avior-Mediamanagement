@@ -2665,14 +2665,18 @@ class TimerApplication:
 
         return self.with_play_links(
             {
-                "too_short": [row(entry) for entry in scan.too_short],
+                "too_short": [
+                    {**row(entry), **library_facts(entry)} for entry in scan.too_short
+                ],
                 # A short pool is still a pool: what the library already holds is
                 # offered for the recycle bin, exactly like in the duplicate task.
                 "duplicates": [
                     {**row(entry), **library_facts(entry)}
                     for entry in scan.duplicates
                 ],
-                "unique": [row(entry) for entry in scan.unique],
+                "unique": [
+                    {**row(entry), **library_facts(entry)} for entry in scan.unique
+                ],
                 "skipped": [{"stem": stem, "reason": reason} for stem, reason in scan.skipped],
                 "errors": list(scan.errors),
             }

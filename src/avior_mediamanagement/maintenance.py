@@ -848,7 +848,7 @@ class ShortScan:
     # holds needs no re-encode - it belongs in the recycle bin.
     duplicates: tuple[ShortRecording, ...] = ()
     unique: tuple[ShortRecording, ...] = ()
-    # The library copy behind a duplicate, per recording name.
+    # One indexed library copy per recording name, regardless of which copy is better.
     library_hits: dict[str, MovieFile] = field(default_factory=dict)
     # Recordings whose copy is better than what the library holds: keeping them
     # is the point, so they are never offered for a move.
@@ -859,7 +859,7 @@ class ShortScan:
         return tuple(entry for entry in self.recordings if entry.too_short)
 
     def library_match_for(self, name: str) -> MovieFile | None:
-        """The library copy that makes this recording redundant, if any."""
+        """The indexed library copy, whether or not the pool copy is a duplicate."""
         return self.library_hits.get(name)
 
     def match_for(self, stem: str) -> ShortMatch | None:
@@ -1020,6 +1020,8 @@ def scan_short(
                 )
                 for movie in hits
             ]
+            if hits:
+                hits_by_name.setdefault(recording.name, hits[0])
             matches = [movie for movie, verdict in verdicts if verdict != "better"]
             replaced = [movie for movie, verdict in verdicts if verdict == "better"]
             # Which copy is the better one: the same sentence the duplicate
@@ -1036,7 +1038,6 @@ def scan_short(
                 unique.append(replace(recording, comparison=decided))
             else:
                 duplicates.append(replace(recording, comparison=decided))
-                hits_by_name[recording.name] = matches[0]
 
     return ShortScan(
         source=source,

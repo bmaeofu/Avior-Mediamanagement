@@ -335,6 +335,56 @@ def test_series_search_syntax_filters_overview_and_media_library(
     assert [row["name"] for row in non_series.json()["recordings"]] == ["Einzelfilm ohne Marker"]
 
 
+def test_short_report_includes_an_existing_copy_on_too_short_rows(tmp_path: Path) -> None:
+    from datetime import datetime
+
+    from avior_mediamanagement.maintenance import ShortRecording, ShortScan
+
+    app = make_app(tmp_path)
+    pool = tmp_path / "recording_pool" / "rec_too_short"
+    pool.mkdir(parents=True)
+    video = pool / "Rosemaries Baby_2025-11-02-01-38-00-Das Erste HD (AC3,deu).ts"
+    video.write_bytes(b"recording")
+    library_path = tmp_path / "media" / "tv" / "FilmeHD" / "FilmeHD1" / "Rosemaries Baby.mkv"
+    library_path.parent.mkdir(parents=True)
+    library_path.write_bytes(b"library copy")
+    entry = ShortRecording(
+        stem=video.stem,
+        title="Rosemaries Baby",
+        name="Rosemaries Baby",
+        year=1968,
+        channel="Das Erste HD",
+        recorded_at=datetime(2025, 11, 2, 1, 38),
+        files=(video,),
+        size=video.stat().st_size,
+        planned_seconds=9000,
+        recorded_seconds=7880,
+        tolerance_minutes=5,
+    )
+    copy = MovieFile(
+        path=library_path,
+        canonical_key="rosemariesbaby",
+        aliases=(),
+        year=1968,
+        log_status="current",
+        metadata=None,
+        duration_seconds=7800,
+        width=None,
+        height=None,
+        audio_codecs=(),
+        audio_channels=(),
+    )
+    scan = ShortScan(
+        source=pool,
+        archive=tmp_path / "archive",
+        recordings=(entry,),
+        library_hits={entry.name: copy},
+    )
+
+    report = app.state.timer_service.short_report(scan)
+
+    assert report["too_short"][0]["library_path"] == library_path.as_posix()
+
 def test_the_reader_sees_the_configuration_without_credentials(tmp_path: Path) -> None:
     app = make_app(tmp_path)
     app.state.users.create("leser", "leser-passwort-1", ROLE_RO, must_change_password=False)

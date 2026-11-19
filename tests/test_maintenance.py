@@ -939,6 +939,7 @@ def test_the_probe_supplies_the_quality_the_index_does_not_hold(tmp_path: Path) 
     assert scan.duplicates == ()
     assert [entry.stem for entry in scan.unique] == [stem]
     assert scan.unique[0].comparison == "better"
+    assert scan.library_match_for(scan.recordings[0].name) == library.movies[0]
 
 
 def test_a_worse_pool_copy_is_no_duplicate_when_avior_go_keeps_it(tmp_path: Path) -> None:
