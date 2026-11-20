@@ -4653,6 +4653,7 @@ onBeforeUnmount(() => {
                                                 <td>{{ row.rating ?? "—" }}</td>
                                                   <td>{{ statusLabel(row.status) }}</td>
                                                 <td class="row-actions">
+                                                  <div class="library-row-action-buttons">
                                                   <v-btn
                                                     v-if="playUrl(row)"
                                                     size="x-small"
@@ -4682,6 +4683,7 @@ onBeforeUnmount(() => {
                               @click="openMarkEditor(row)"
                             >{{ t("MARKS") }}</v-btn>
                                                   <v-btn v-if="session?.role === 'admin'" size="x-small" variant="outlined" color="primary" prepend-icon="mdi-folder-move-outline" :title="t('Move movie and sidecars')" @click="openLibraryMove([row.path], false, row.name)">{{ t("Move") }}</v-btn>
+                                                  </div>
                                               </td>
                                             </tr>
                                           </tbody>
@@ -6773,6 +6775,8 @@ h3 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -.015em; }
 .suggestion-row { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 .library-pager { display: flex; justify-content: flex-end; gap: 8px; padding: 4px 12px 8px; }
 .row-actions { white-space: nowrap; }
+ .library-row-action-buttons { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+ .library-row-action-buttons .v-btn { margin: 0; }
 .select-cell { white-space: nowrap; }
 .select-row { display: flex; align-items: center; gap: 2px; }
 /* The state reads as a state, but it is the control that takes the entry off
