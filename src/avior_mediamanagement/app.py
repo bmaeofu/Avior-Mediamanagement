@@ -3790,13 +3790,14 @@ def create_app(
             series_context = (
                 (*movies, *pending_movies) if "series:" in q.casefold() else None
             )
+            pending_date_filter = bool(from_date or to_date)
             pending_result = await asyncio.to_thread(
                 procedures_module.library_search,
                 pending_movies,
                 query=q,
                 kind=kind,
-                limit=limit,
-                offset=offset,
+                limit=500 if pending_date_filter else limit,
+                offset=0 if pending_date_filter else offset,
                 root=root,
                 log_status=log_status,
                 sort=sort,
@@ -3873,6 +3874,22 @@ def create_app(
                             if movie.path.suffix.casefold() == ".mkv":
                                 matches[path] = movie
                     row["library_matches"] = sorted(matches)
+                if pending_date_filter:
+                    filtered_pending = _apply_library_view_filters(
+                        {"recordings": pending_rows},
+                        genre=None,
+                        from_date=from_date,
+                        to_date=to_date,
+                        min_minutes=None,
+                        max_minutes=None,
+                        limit=limit,
+                        offset=offset,
+                    )
+                    pending_rows = [
+                        row
+                        for row in filtered_pending["recordings"]
+                        if isinstance(row, dict)
+                    ]
                 result["pending"] = pending_rows
         return result
 

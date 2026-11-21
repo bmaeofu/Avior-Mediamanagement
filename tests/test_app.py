@@ -769,6 +769,49 @@ def test_pending_search_marks_a_copy_already_in_the_library(tmp_path: Path) -> N
     assert result["pending"][0]["library_matches"] == [existing.as_posix()]
 
 
+def test_global_added_date_filter_excludes_old_pending_recordings(tmp_path: Path) -> None:
+    pool = tmp_path / "recording_pool" / "recording"
+    pool.mkdir(parents=True)
+    recordings = (
+        ("Old Recording_2024-01-11-23-38-00-arte HD (deu)", "11.01.2024"),
+        ("Recent Recording_2026-11-20-19-38-00-arte HD (deu)", "20.11.2026"),
+    )
+    for stem, recorded_date in recordings:
+        (pool / f"{stem}.ts").write_bytes(b"recording")
+        title = stem.split("_")[0]
+        (pool / f"{stem}.txt").write_text(
+            f"[0]\nDate={recorded_date}\nTime=23:38:00\nDuration=00:30:00\n"
+            f"Title={title}\nInfo=Documentary\n",
+            encoding="utf-8",
+        )
+
+    config_path = tmp_path / "config.yaml"
+    write_config(config_path)
+    config = yaml.safe_load(config_path.read_text(encoding="utf-8"))
+    config["media"]["pending_paths"] = [str(pool)]
+    config_path.write_text(yaml.safe_dump(config, allow_unicode=True), encoding="utf-8")
+    app = create_app(config_path, tmp_path / "state", client=FakeDvbms(), start_scheduler=False)
+
+    async def run():
+        async with app.router.lifespan_context(app):
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app), base_url="http://test"
+            ) as web:
+                response = await web.get(
+                    "/api/library",
+                    params={
+                        "pending": "true",
+                        "from_date": "2026-11-15",
+                        "to_date": "2026-11-21",
+                    },
+                )
+                return response.json()
+
+    result = asyncio.run(run())
+
+    assert [row["name"] for row in result["pending"]] == ["Recent Recording - Documentary"]
+
+
 def test_pending_library_match_respects_release_year_suffix(tmp_path: Path) -> None:
     library = tmp_path / "library"
     library.mkdir()
