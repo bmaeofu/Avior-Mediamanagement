@@ -2,6 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useLocale } from "vuetify";
 import { LOCALES, locale, setLocale, t, tServer } from "./i18n";
+import { pageWindow } from "./pagination";
 import {
   deleteDuplicateTimers,
   deleteExternalTimers,
@@ -660,6 +661,7 @@ type DecisionSortField = "event" | "channel" | "runtime" | "rule" | "timer" | "r
 const decisionSortField = ref<DecisionSortField | null>(null);
 const decisionSortDescending = ref(false);
 const decisionLimit = ref(DECISION_LIMIT);
+const decisionPage = ref(0);
 const DECISION_PAGE_SIZES = [50, 100, 200, 500];
 
 function decisionSortValue(item: DecisionResult, field: DecisionSortField): string | number {
@@ -699,8 +701,19 @@ const sortedDecisions = computed(() => {
     return a < b ? -factor : a > b ? factor : 0;
   });
 });
+const decisionWindow = computed(() =>
+  pageWindow(sortedDecisions.value, decisionPage.value, decisionLimit.value),
+);
+const visibleDecisions = computed(() => decisionWindow.value.rows);
+const decisionPageCount = computed(() => decisionWindow.value.pageCount);
+watch([filteredDecisions, decisionLimit], () => {
+  decisionPage.value = 0;
+});
 
-const visibleDecisions = computed(() => sortedDecisions.value.slice(0, decisionLimit.value));
+function moveDecisionPage(step: number): void {
+  decisionPage.value = decisionWindow.value.pageIndex + step;
+}
+
 
 // A log entry links to a decision row. The window mounts its item lazily and the
 // table is rendered a tick later, so the row is looked for until it exists - once
@@ -715,15 +728,18 @@ async function revealDecisionRow(): Promise<void> {
   const key = decisionFocus.value;
   if (!key) return;
   await nextTick();
-  // The table shows the first 200 matches; a row beyond that is not in the DOM.
-  // Narrowing to its title brings it into the list, which is what the operator
-  // wanted to look at anyway.
-  if (!visibleDecisions.value.some((item) => decisionKey(item) === key)) {
+  let targetIndex = sortedDecisions.value.findIndex((item) => decisionKey(item) === key);
+  if (targetIndex < 0) {
     const target = decisions.value.find((item) => decisionKey(item) === key);
     if (target && filterTitle.value !== target.event.title) {
       filterTitle.value = target.event.title;
       await nextTick();
     }
+    targetIndex = sortedDecisions.value.findIndex((item) => decisionKey(item) === key);
+  }
+  if (targetIndex >= 0) {
+    decisionPage.value = Math.floor(targetIndex / decisionLimit.value);
+    await nextTick();
   }
   const deadline = Date.now() + 4000;
   const look = () => {
@@ -750,7 +766,7 @@ function decisionRuntime(item: DecisionResult): string {
   return minutes === null ? "—" : `${minutes} min`;
 }
 const includableKeys = computed(() =>
-  visibleDecisions.value.map((item) => item.movie_key).filter((key): key is string => !!key),
+  filteredDecisions.value.map((item) => item.movie_key).filter((key): key is string => !!key),
 );
 const selectedIncludable = computed(() =>
   selectedDecisionKeys.value.filter((key) => includableKeys.value.includes(key)),
@@ -5364,7 +5380,6 @@ onBeforeUnmount(() => {
                   </div>
                   <p class="muted small-note">
                     {{ t("{shown} of {total} events match.", { shown: filteredDecisions.length, total: decisions.length }) }}
-                    <template v-if="filteredDecisions.length > decisionLimit"> {{ t("Showing the first {limit}; narrow the filters to see the rest.", { limit: decisionLimit }) }}</template>
                     {{ t("Included broadcasts are recorded on their own, whatever the rules decide.") }}</p>
                   <v-alert v-if="includeError" type="error" variant="tonal" density="compact" class="run-error">{{ includeError }}</v-alert>
                   <v-alert v-if="includeNotice" type="info" variant="tonal" density="compact" class="run-error">{{ includeNotice }}</v-alert>
@@ -5481,6 +5496,16 @@ onBeforeUnmount(() => {
                         </tr>
                       </tbody>
                     </table>
+                  </div>
+                  <div v-if="decisionPageCount > 1" class="table-pager">
+                    <span class="muted small-note">
+                      {{ t("Page {page} of {pages}", { page: decisionWindow.pageIndex + 1, pages: decisionPageCount }) }} ·
+                      {{ t("Showing {from}–{to} of {total}", { from: decisionWindow.from, to: decisionWindow.to, total: filteredDecisions.length }) }}
+                    </span>
+                    <div class="pager-buttons">
+                      <v-btn size="small" variant="text" :disabled="decisionWindow.pageIndex === 0" @click="moveDecisionPage(-1)">{{ t("Previous") }}</v-btn>
+                      <v-btn size="small" variant="text" :disabled="decisionWindow.pageIndex >= decisionPageCount - 1" @click="moveDecisionPage(1)">{{ t("Next") }}</v-btn>
+                    </div>
                   </div>
                 </v-card>
               </v-window-item>
