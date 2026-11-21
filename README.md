@@ -785,6 +785,9 @@ Avior name in library** and shows the existing path. This is a name match only,
 not a decision to keep, replace or discard either version; quality policy is a
 separate check.
 
+Personal ratings, watch status and notes belong to the persistent Media Library
+entries, not temporary recording-drive files.
+
 Recording Drive rows include the audio layout from the recording log: `5.1` or
 `2.0`; an unavailable or undecidable layout displays as `—`.
 

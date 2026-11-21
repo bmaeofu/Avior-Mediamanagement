@@ -3981,7 +3981,6 @@ onBeforeUnmount(() => {
                                                       <th class="sortable" @click="toggleGlobalSort('recorded')">{{ t("Recorded") }}<v-icon v-if="globalSortField === 'recorded'" :icon="globalSortDescending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th>
                                                       <th class="sortable" @click="toggleGlobalSort('length')">{{ t("Length") }}<v-icon v-if="globalSortField === 'length'" :icon="globalSortDescending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th>
                                                       <th class="sortable" @click="toggleGlobalSort('audio')">{{ t("Audio") }}<v-icon v-if="globalSortField === 'audio'" :icon="globalSortDescending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th>
-                            <th class="sortable" @click="toggleGlobalSort('rating')">{{ t("Rating") }}<v-icon v-if="globalSortField === 'rating'" :icon="globalSortDescending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th><th class="sortable" @click="toggleGlobalSort('status')">{{ t("Mark status") }}<v-icon v-if="globalSortField === 'status'" :icon="globalSortDescending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" /></th>
                                                       <th></th>
                                                     </tr>
                                                   </thead>
@@ -3999,19 +3998,9 @@ onBeforeUnmount(() => {
                                                       <td class="date-cell">{{ row.recorded_at ? formatDate(row.recorded_at) : "—" }}</td>
                                                       <td>{{ row.duration_minutes ? `${row.duration_minutes} min` : "—" }}</td>
                                                       <td>{{ row.audio || "—" }}</td>
-                                                      <td>{{ row.rating ?? "—" }}</td>
-                                                    <td>{{ statusLabel(row.status) }}</td>
                                                       <td>
                                                         <v-btn v-if="playUrl(row)" size="x-small" variant="tonal" color="primary" prepend-icon="mdi-play" @click="play(row)">{{ t("Play") }}</v-btn>
                                                         <v-btn size="x-small" variant="outlined" color="primary" prepend-icon="mdi-text-box-outline" :title="`Description of ${row.name}`" @click="openSidecars(row.path, 'description')">{{ t("DESC") }}</v-btn>
-                                                        <v-btn
-                              size="x-small"
-                              variant="outlined"
-                              color="primary"
-                              prepend-icon="mdi-star-outline"
-                              :title="t('Rating, status and note')"
-                              @click="openMarkEditor(row)"
-                            >{{ t("MARKS") }}</v-btn>
                                                       </td>
                                                     </tr>
                                                   </tbody>
