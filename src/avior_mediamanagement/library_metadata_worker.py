@@ -1,0 +1,231 @@
+"""Background sidecar enrichment for the persistent library metadata index."""
+
+from __future__ import annotations
+
+import asyncio
+import threading
+from collections.abc import Callable, Mapping, Sequence
+from pathlib import Path
+
+from .genres import library_genre
+from .library import (
+    LibraryIndex,
+    MovieFile,
+    log_facts_for,
+    log_recorded_at,
+    sidecar_fields,
+    sidecar_recorded_at,
+)
+from .library_metadata import LibraryMetadataIndex
+
+MetadataRow = Mapping[str, object]
+MetadataExtractor = Callable[[MovieFile], MetadataRow]
+
+
+def read_movie_metadata(
+    movie: MovieFile,
+    *,
+    resolution_pattern: str,
+    audio_window_seconds: int,
+) -> dict[str, object]:
+    """Extract the existing sidecar and log facts for one scanned video."""
+    sidecar_year, sidecar_info, _txt_duration = sidecar_fields(movie.path)
+    info_line = sidecar_info or movie.info_line
+    facts = log_facts_for(
+        movie.path,
+        resolution_pattern=resolution_pattern,
+        audio_window_seconds=audio_window_seconds,
+    )
+    resolution = (
+        f"{facts.width}x{facts.height}"
+        if facts is not None and facts.width and facts.height
+        else None
+    )
+    duration_minutes = (
+        round(facts.duration_seconds / 60)
+        if facts is not None and facts.duration_seconds and facts.duration_seconds >= 60
+        else None
+    )
+    multichannel = facts.multichannel if facts is not None else None
+    return {
+        "path": movie.path.as_posix(),
+        "video_mtime": movie.modified,
+        "recorded_at": sidecar_recorded_at(movie.path) or log_recorded_at(movie.path),
+        "year": movie.year if movie.year is not None else sidecar_year,
+        "genre": library_genre(movie.path, movie.path.stem, info_line=info_line or "") or None,
+        "info_line": info_line,
+        "duration_minutes": duration_minutes,
+        "resolution": resolution,
+        "audio": None if multichannel is None else ("5.1" if multichannel else "2.0"),
+        "errors": facts.errors if facts is not None else None,
+        "log_status": (
+            "missing" if facts is None else "current" if facts.current_format else "outdated"
+        ),
+    }
+
+
+class LibraryMetadataWorker:
+    """Serially enrich snapshots in bounded, restart-safe batches."""
+
+    def __init__(
+        self,
+        index: LibraryMetadataIndex,
+        *,
+        batch_size: int = 64,
+        extractor: MetadataExtractor | None = None,
+        resolution_pattern: str = r"(\d{3,4})x(\d{3,4})",
+        audio_window_seconds: int = 25,
+    ) -> None:
+        self.index = index
+        self.batch_size = max(1, batch_size)
+        self.extractor = extractor or (
+            lambda movie: read_movie_metadata(
+                movie,
+                resolution_pattern=resolution_pattern,
+                audio_window_seconds=audio_window_seconds,
+            )
+        )
+        self.rows: dict[str, dict[str, object]] = {}
+        self.lock = threading.RLock()
+        self._snapshot: LibraryIndex | None = None
+        self._revision = 0
+        self._processed = 0
+        self._total = 0
+        self._wake: asyncio.Event | None = None
+        self._task: asyncio.Task[None] | None = None
+        self._stopping = False
+
+    @property
+    def progress(self) -> tuple[int, int]:
+        return self._processed, self._total
+
+    @property
+    def complete(self) -> bool:
+        return self._processed == self._total
+
+    def set_library(self, library: LibraryIndex) -> None:
+        """Queue the newest complete library snapshot for the single worker."""
+        self._snapshot = library
+        self._revision += 1
+        self._processed = 0
+        self._total = len(library.movies)
+        if self._wake is not None:
+            self._wake.set()
+
+    def start(self) -> None:
+        """Start the background task once the application lifespan is active."""
+        if self._task is not None:
+            return
+        self._stopping = False
+        self._wake = asyncio.Event()
+        self._task = asyncio.create_task(self._run())
+        if self._snapshot is not None:
+            self._wake.set()
+
+    async def stop(self) -> None:
+        """Finish the active batch before shutting down the worker."""
+        if self._task is None:
+            return
+        self._stopping = True
+        assert self._wake is not None
+        self._wake.set()
+        await self._task
+        self._task = None
+
+    def _replace_rows(self, rows: dict[str, dict[str, object]]) -> None:
+        with self.lock:
+            self.rows = rows
+
+    def _merge_rows(self, rows: Sequence[Mapping[str, object]]) -> None:
+        with self.lock:
+            for row in rows:
+                path = str(row["path"])
+                self.rows[path] = dict(row)
+
+    def _read_and_store_batch(
+        self, movies: Sequence[MovieFile]
+    ) -> list[dict[str, object]]:
+        rows: list[dict[str, object]] = []
+        for movie in movies:
+            expected_mtime = movie.modified
+            if expected_mtime is None:
+                continue
+            try:
+                if movie.path.stat().st_mtime != expected_mtime:
+                    continue
+            except OSError:
+                continue
+            row = dict(self.extractor(movie))
+            try:
+                if movie.path.stat().st_mtime != expected_mtime:
+                    continue
+            except OSError:
+                continue
+            row["path"] = movie.path.as_posix()
+            row["video_mtime"] = expected_mtime
+            rows.append(row)
+        if rows:
+            self.index.upsert_batch(rows)
+        return rows
+
+    async def _run(self) -> None:
+        assert self._wake is not None
+        while True:
+            await self._wake.wait()
+            self._wake.clear()
+            if self._stopping:
+                return
+            while not self._stopping and self._snapshot is not None:
+                library = self._snapshot
+                revision = self._revision
+                movies = library.movies
+                paths = [movie.path.as_posix() for movie in movies]
+                pairs = [
+                    (movie.path.as_posix(), movie.modified)
+                    for movie in movies
+                    if movie.modified is not None
+                ]
+                saved = await asyncio.to_thread(self.index.get_many, pairs)
+                if self._stopping:
+                    return
+                if revision != self._revision:
+                    continue
+                await asyncio.to_thread(self._replace_rows, saved)
+                self._processed = len(saved)
+                pending = [
+                    movie
+                    for movie in movies
+                    if movie.modified is not None and movie.path.as_posix() not in saved
+                ]
+                progressed = False
+                for start in range(0, len(pending), self.batch_size):
+                    if self._stopping or revision != self._revision:
+                        break
+                    batch = pending[start : start + self.batch_size]
+                    rows = await asyncio.to_thread(self._read_and_store_batch, batch)
+                    if revision != self._revision:
+                        break
+                    if rows:
+                        await asyncio.to_thread(self._merge_rows, rows)
+                        self._processed += len(rows)
+                        progressed = True
+                if self._stopping:
+                    return
+                if revision != self._revision:
+                    continue
+                if self._processed == self._total:
+                    await asyncio.to_thread(self.index.remove_missing, paths)
+                    if revision != self._revision:
+                        continue
+                    break
+                elif not progressed:
+                    # A file changed or became inaccessible after the snapshot.
+                    # Leave it pending until a new full scan supplies its mtime.
+                    break
+                else:
+                    # Every row in this snapshot was attempted; failures remain
+                    # visibly incomplete instead of spinning on a bad share path.
+                    break
+
+
+__all__ = ["LibraryMetadataWorker", "read_movie_metadata"]

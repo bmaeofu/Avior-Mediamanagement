@@ -395,8 +395,8 @@ export interface LibraryQuery {
   pending?: boolean;
   yearFrom?: number | null;
   yearTo?: number | null;
-  // Answered from the log beside each recording, so the server filters them
-  // before it pages.
+  // Derived metadata is indexed in the background, so filters run over the full
+  // library before the server pages the matching rows.
   genre?: string | null;
   fromDate?: string | null;
   toDate?: string | null;

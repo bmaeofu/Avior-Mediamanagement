@@ -326,6 +326,12 @@ export interface LibraryRow {
   play?: SeriesPlayLink[];
 }
 
+export interface MetadataIndexProgress {
+  processed: number;
+  total: number;
+  complete: boolean;
+}
+
 export interface LibraryResponse {
   /** Configured roots the last scan did not cover. */
   missing_roots?: string[];
@@ -345,6 +351,10 @@ export interface LibraryResponse {
   /** True when the hit set exceeded `sort_cap` and only the page could be ordered. */
   sort_limited?: boolean;
   sort_cap?: number;
+  /** Background extraction progress for the complete library snapshot. */
+  metadata_index?: MetadataIndexProgress;
+  /** False while metadata-dependent filters still have unindexed candidates. */
+  total_exact?: boolean;
   genres_known: number;
   // Pool files offered only when the library has no hit.
   pending?: LibraryRow[];

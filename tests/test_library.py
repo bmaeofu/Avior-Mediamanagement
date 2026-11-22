@@ -546,52 +546,66 @@ def _quality_app(tmp_path: Path, names: list[str], ages_days: dict[str, int] | N
         library_scanner=lambda roots, **_kwargs: index,
     )
     app.state.timer_service.last_library = index
+    app.state.timer_service.library_metadata_worker.set_library(index)
     return TestClient(app)
 
 
-def test_a_quality_sort_orders_every_hit_while_the_set_is_small(tmp_path: Path) -> None:
-    """Length is not in the index; up to the cap the endpoint reads the logs."""
+
+
+def _wait_for_metadata(client) -> None:
+    import time
+
+    worker = client.app.state.timer_service.library_metadata_worker
+    for _ in range(500):
+        if worker.complete:
+            return
+        time.sleep(0.01)
+    raise AssertionError(f"metadata indexing stalled at {worker.progress}")
+
+
+def test_a_quality_sort_orders_the_full_index_after_backfill(tmp_path: Path) -> None:
+    """The background index supplies complete lengths before global sorting."""
     client = _quality_app(tmp_path, ["Alpha", "Beta", "Gamma"])
 
-    ascending = client.get("/api/library", params={"sort": "length"}).json()
-    descending = client.get("/api/library", params={"sort": "length-desc"}).json()
+    with client:
+        _wait_for_metadata(client)
+        ascending = client.get("/api/library", params={"sort": "length"}).json()
+        descending = client.get("/api/library", params={"sort": "length-desc"}).json()
 
     assert ascending["sort_applied"] is True
     assert ascending["sort_limited"] is False
     assert [row["name"] for row in ascending["recordings"]] == ["Alpha", "Beta", "Gamma"]
     assert [row["name"] for row in descending["recordings"]] == ["Gamma", "Beta", "Alpha"]
-    # The page carries what the order was built from, not a second read.
     assert ascending["recordings"][0]["duration_minutes"] == 20
-
-
-def test_a_quality_sort_reports_when_the_hit_set_exceeds_the_cap(tmp_path: Path) -> None:
-    """Above the cap the order cannot be global, and the answer says so."""
+def test_a_quality_sort_orders_more_hits_than_the_old_cap(tmp_path: Path) -> None:
     client = _quality_app(tmp_path, [f"Film {index:03d}" for index in range(205)])
 
-    answer = client.get("/api/library", params={"sort": "length"}).json()
+    with client:
+        _wait_for_metadata(client)
+        answer = client.get("/api/library", params={"sort": "length"}).json()
 
     assert answer["total"] == 205
-    assert answer["sort_applied"] is False
-    assert answer["sort_limited"] is True
-    assert answer["sort_cap"] == 200
-    # The page is the index order; the table sorts those rows itself.
+    assert answer["sort_applied"] is True
+    assert answer["sort_limited"] is False
+    assert answer["sort_cap"] == 0
     assert [row["name"] for row in answer["recordings"]][:2] == ["Film 000", "Film 001"]
 
 
-def test_a_page_larger_than_the_cap_orders_every_hit(tmp_path: Path) -> None:
-    """Asking for 500 rows makes all 333 matches orderable, not just 200."""
+def test_page_size_does_not_limit_global_quality_order(tmp_path: Path) -> None:
     client = _quality_app(tmp_path, [f"Film {index:03d}" for index in range(205)])
 
-    wide = client.get("/api/library", params={"sort": "length", "limit": 500}).json()
-    narrow = client.get("/api/library", params={"sort": "length", "limit": 100}).json()
+    with client:
+        _wait_for_metadata(client)
+        wide = client.get("/api/library", params={"sort": "length", "limit": 500}).json()
+        narrow = client.get("/api/library", params={"sort": "length", "limit": 100}).json()
 
     assert wide["sort_applied"] is True
     assert wide["sort_limited"] is False
-    assert wide["sort_cap"] == 500
+    assert wide["sort_cap"] == 0
     assert len(wide["recordings"]) == 205
-    # 205 hits against a 100-row page: the order cannot cover every hit.
-    assert narrow["sort_limited"] is True
-    assert narrow["sort_cap"] == 200
+    assert narrow["sort_applied"] is True
+    assert narrow["sort_limited"] is False
+    assert narrow["recordings"][0]["name"] == "Film 000"
 
 
 def test_one_mark_covers_every_copy_of_the_work(tmp_path: Path) -> None:

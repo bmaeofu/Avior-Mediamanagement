@@ -827,11 +827,15 @@ support terms, `|`, `!`, quotes, and whole-name `*`/`?` wildcards. `path:`,
 `ext:` and `dm:` require file metadata, so those terms are ignored in these
 lists.
 
-The cross-search in the overview asks the server and shows one page of 100 at a
-time. Title, genre, release year and the arrival window are answered by the index;
-the airing date and the length live in the log beside a recording, so the endpoint
-reads them for the matches of the search window (at most 500) and pages what
-survives. The group header counts the matches, the pager names the page.
+The Overview cross-search and Media Library filter, count and order matches from
+the complete scanned library before pagination. Names and file times come from
+the scan snapshot; recorded date/time, genre, sidecar release year and Info
+line, duration, resolution, audio layout, log state and errors come from a
+metadata index. A background worker enriches it in bounded batches and resumes
+matching rows after a restart. Both views show its progress; metadata-filtered
+totals are marked approximate and metadata-based ordering provisional until
+enrichment finishes. Metadata rows are keyed by path and video-file mtime, so a
+change to only a `.txt` or `.log` sidecar does not refresh indexed metadata.
 
 | Input | Meaning |
 |---|---|

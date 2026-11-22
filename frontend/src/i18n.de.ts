@@ -170,8 +170,8 @@ export const de: Record<string, string> = {
   Errors: "Fehler",
   Event: "Sendung",
   Events: "Sendungen",
-  "Every recording the last scan found under the configured roots. The index reads names only; the resolution of the visible page comes from the recording log beside each file.":
-    "Alle Aufnahmen, die der letzte Scan unter den konfigurierten Ordnern gefunden hat. Der Index liest nur Namen; die Auflösung der sichtbaren Seite stammt aus dem Aufnahme-Log neben jeder Datei.",
+  "Every recording the last scan found under the configured roots. A background metadata index fills in sidecar and log fields for filters, ordering and recorded dates.":
+    "Alle Aufnahmen, die der letzte Scan unter den konfigurierten Wurzeln gefunden hat. Ein Hintergrundindex ergänzt Sidecar- und Log-Felder für Filter, Sortierung und Aufnahmedaten.",
   "Example title": "Beispieltitel",
   Exclude: "Ausschließen",
   "An excluded name is never scheduled, whichever rule would match. A deleted exclusion makes it eligible again on the next cycle.":
@@ -423,7 +423,6 @@ export const de: Record<string, string> = {
   "{count} match(es)": "{count} Treffer",
   "{count} recordings": "{count} Aufnahmen",
   "scanned {when}": "gescannt {when}",
-  "{shown} of {loaded} loaded rows match · {total} recordings in total. Genre comes from the directory or the Info line of the sidecar. Resolution, length and log state are read from the log of each loaded row, so the two filters for them apply to what is loaded, not to the whole index.": "{shown} von {loaded} geladenen Zeilen treffen · {total} Aufnahmen insgesamt. Das Genre stammt aus dem Ordner oder der Info-Zeile der Sidecar. Auflösung, Länge und Log-Status werden aus dem Log jeder geladenen Zeile gelesen, daher wirken diese beiden Filter auf das Geladene, nicht auf den ganzen Index.",
   "Page {page} of {pages}": "Seite {page} von {pages}",
   "Showing {from}–{to} of {total}": "Treffer {from}–{to} von {total}",
   "{count} events": "{count} Sendungen",
@@ -565,10 +564,15 @@ export const de: Record<string, string> = {
   "The full list is in docs/search.md.": "Die vollständige Liste steht in docs/search.md.",
   "entries with a marker or a title head appearing at least three times": "Einträge mit Episodenmarker oder einem Serientitel, der mindestens dreimal vorkommt",
   "Sorted by {field} ({order}) within the loaded rows.": "Sortiert nach {field} ({order}) innerhalb der geladenen Zeilen.",
+  "Sorted by {field} ({order}) while metadata indexing is incomplete: {processed} of {total} recordings indexed.":
+    "Sortiert nach {field} ({order}), während die Metadaten indiziert werden: {processed} von {total} Aufnahmen indiziert.",
+  "Metadata index: {processed} of {total} recordings processed.":
+    "Metadatenindex: {processed} von {total} Aufnahmen verarbeitet.",
+  "Filtered counts are approximate until metadata indexing completes.":
+    "Gefilterte Trefferzahlen sind erst exakt, wenn die Metadatenindizierung abgeschlossen ist.",
+  "Metadata index progress": "Fortschritt des Metadatenindex",
   "Sorted by {field} ({order}) across all {total} hits.":
     "Sortiert nach {field} ({order}) über alle {total} Treffer.",
-  "Sorted by {field} ({order}) within the first {cap} hits only: {total} recordings match, so the order is not global. Raise the row count to widen that window.":
-    "Sortiert nach {field} ({order}) nur innerhalb der ersten {cap} Treffer: {total} Aufnahmen passen, die Reihenfolge ist also nicht global. Erhöhe die Zeilenzahl, um dieses Fenster zu vergrößern.",
   "URL not configured": "URL nicht konfiguriert",
   "Needs attention": "Braucht Aufmerksamkeit",
   "Not scanned yet": "Noch nicht gescannt",

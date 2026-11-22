@@ -138,6 +138,8 @@ from .library import (
     normalize_title,
     scan_library,
 )
+from .library_metadata import LibraryMetadataIndex
+from .library_metadata_worker import LibraryMetadataWorker
 from . import chat as chat_module
 from .maintenance import (
     MoveOutcome,
@@ -826,6 +828,16 @@ class TimerApplication:
         self._log_facts: dict[str, object | None] = {}
         self._library_scan_lock = asyncio.Lock()
         self.last_library: LibraryIndex | None = self._load_library()
+        self.library_metadata = LibraryMetadataIndex(
+            self.state_dir / "library-metadata.sqlite"
+        )
+        self.library_metadata_worker = LibraryMetadataWorker(
+            self.library_metadata,
+            resolution_pattern=self.config.media.log_quality.resolution_pattern,
+            audio_window_seconds=self.config.media.log_quality.audio_start_window_seconds,
+        )
+        if self.last_library is not None:
+            self.library_metadata_worker.set_library(self.last_library)
         # The genre count walks every recording once; it is kept beside the index
         # it describes instead of being recounted for every search.
         self._genres_known: tuple[LibraryIndex, int] | None = None
@@ -893,6 +905,7 @@ class TimerApplication:
         if self._closed:
             return
         self._closed = True
+        await self.library_metadata_worker.stop()
         if self.llm is not None and hasattr(self.llm, "close"):
             await self.llm.close()
         if hasattr(self.client, "close"):
@@ -1179,6 +1192,7 @@ class TimerApplication:
                 await asyncio.to_thread(
                     self._write_json, self.directories_path, self.directory_cache
                 )
+                self.library_metadata_worker.set_library(library)
             if library.scan_errors:
                 raise RuntimeError("library scan incomplete: " + "; ".join(library.scan_errors))
 
@@ -2198,6 +2212,7 @@ class TimerApplication:
                     link="/?goto=library",
                 )
             await self._save_library(index)
+            self.library_metadata_worker.set_library(index)
             self.pending_cache.invalidate()
             await asyncio.to_thread(
                 self.run_history.finish,
@@ -2316,7 +2331,11 @@ class TimerApplication:
         return facts
 
     def with_quality(
-        self, result: dict[str, object], marks_user: str | None = None
+        self,
+        result: dict[str, object],
+        marks_user: str | None = None,
+        *,
+        read_metadata: bool = True,
     ) -> dict[str, object]:
         """Fill resolution, length and log state of the rows a client asked for.
 
@@ -2351,6 +2370,8 @@ class TimerApplication:
                     self.media_marks.resolve(marks_user, candidates) if marks_user else candidates[0] if candidates else ""
                 )
                 marked.append(row)
+                if not read_metadata:
+                    continue
                 # Upgrade old indexed date-only values when the .txt now supplies a clock time.
                 indexed_recorded_at = row.get("recorded_at")
                 if isinstance(indexed_recorded_at, str) and len(indexed_recorded_at) == 10:
@@ -3087,54 +3108,6 @@ def _decision_view(entry: object) -> dict[str, object]:
     }
 
 
-# A quality column is not in the index, so a global order would mean reading a
-# log per recording. Up to this many hits the endpoint reads them and pages the
-# real order; above it the page keeps the name order the index can guarantee and
-# the table sorts only what it received - the response says which of the two
-# happened.
-_LIBRARY_QUALITY_SORTS = {
-    "length": "length",
-    "length-desc": "length",
-    "resolution": "resolution",
-    "resolution-desc": "resolution",
-    "audio": "audio",
-    "audio-desc": "audio",
-    "errors": "errors",
-    "errors-desc": "errors",
-    "recorded": "recorded",
-    "recorded-desc": "recorded",
-}
-_LIBRARY_QUALITY_SORT_CAP = 200
-# The operator's page size is the budget they accept: asking for 500 rows means
-# 500 logs may be read to order them. Without this a search with 333 hits could
-# never be ordered as a whole while the page shows all of them.
-_LIBRARY_QUALITY_SORT_MAX = 1000
-
-
-def _library_sort_value(row: Mapping[str, object], field: str) -> object:
-    """The value one quality column orders by, read from the row's log facts."""
-    if field == "length":
-        return row.get("duration_minutes")
-    if field == "resolution":
-        match = re.match(r"(\d{3,4})x(\d{3,4})", str(row.get("resolution") or ""))
-        return int(match.group(1)) * int(match.group(2)) if match else None
-    if field == "audio":
-        return {"5.1": 2, "2.0": 1}.get(str(row.get("audio") or ""))
-    if field == "errors":
-        return row.get("errors")
-    return row.get("recorded_at")
-
-
-def _sort_library_rows(
-    rows: Sequence[Mapping[str, object]], field: str, descending: bool
-) -> list[Mapping[str, object]]:
-    """Order rows by a log-backed column; rows without the value stay last."""
-    present = [row for row in rows if _library_sort_value(row, field) is not None]
-    missing = [row for row in rows if _library_sort_value(row, field) is None]
-    present.sort(key=lambda row: _library_sort_value(row, field), reverse=descending)  # type: ignore[arg-type,return-value]
-    return [*present, *missing]
-
-
 def create_app(
     config_path: str | Path = "/config/config.yaml",
     state_dir: str | Path = "/state",
@@ -3169,6 +3142,7 @@ def create_app(
             key="service-boot",
             detail=f"{len(service.config.media.search_paths)} Wurzeln · {len(service.config.channels)} Sender",
         )
+        service.library_metadata_worker.start()
         asyncio.create_task(service.check_avior_connection())
         # The film identity list is a copy: pulling it may fail while the film
         # database container starts, and the next cycle retries it.
@@ -3664,11 +3638,11 @@ def create_app(
     ):
         """Search and page the recording index the last cycle built.
 
-        The title, the genre, the release year and the arrival window are answered
-        by the index. Airing date and length live in the log beside a recording,
-        so a question about them is answered for the matches of this page window
-        only - the same fields the table prints. The watch status is the film's,
-        read from the works copy, so its filter runs over every recording.
+        The scanned snapshot supplies names and file times. A persistent
+        background index supplies sidecar and log metadata for full-library
+        filtering and ordering. Until enrichment completes, metadata-filtered
+        counts are partial and derived-field sorts are provisional; marks stay
+        account-specific through the works copy.
         """
         mark_user = (current_user(request).username if current_user(request) else None)
         if mark_status is not None and mark_status not in MOVIE_STATUSES:
@@ -3684,76 +3658,82 @@ def create_app(
             new_days = service.config.media.new_window_days
         else:
             mark_status_ids = frozenset(service.media_marks.status_ids(mark_user, mark_status))
-        view_filtered = any(
-            value is not None
-            for value in (genre, from_date, to_date, min_minutes, max_minutes)
-        )
-        # A view filter needs the log data of every candidate before it can page,
-        # so the search window is the cap instead of the page.
-        search_limit = 500 if view_filtered else limit
-        search_offset = 0 if view_filtered else offset
         library = service.last_library
         movies = library.movies if library is not None else ()
-        # Counting the genres walks every recording's parent directories: a second
-        # per search until the answer is kept with the index it describes.
-        genres_known = await service.known_genres(library)
-        # The match runs over every recording, so it runs off the event loop -
-        # otherwise one search stalls the status polling of every open tab.
-        def search(scoped_limit: int, scoped_offset: int, order: str) -> dict[str, object]:
-            return procedures_module.library_search(
-                movies,
-                query=q,
-                kind=kind,
-                limit=scoped_limit,
-                offset=scoped_offset,
-                root=root,
-                log_status=log_status,
-                sort=order,
-                roots=service.config.media.search_paths,
-                days=days,
-                year_from=year_from,
-                year_to=year_to,
-                genres_known=genres_known,
-                episode_patterns=service.config.series.episode_patterns,
-                mark_status_ids=mark_status_ids,
-                tmdb_of=service.works.tmdb_for if mark_status_ids is not None else None,
-                new_days=new_days,
-            )
+        metadata_worker = service.library_metadata_worker
+        indexed_count, indexed_total = metadata_worker.progress
+        metadata_complete = metadata_worker.complete
+        metadata_filter = bool(kind or genre or log_status or from_date or to_date) or any(
+            value is not None for value in (year_from, year_to, min_minutes, max_minutes)
+        )
+        metadata_sort = sort in {
+            "genre",
+            "genre-desc",
+            "log",
+            "log-desc",
+            "duration",
+            "duration-asc",
+            "length",
+            "length-desc",
+            "resolution",
+            "resolution-desc",
+            "audio",
+            "audio-desc",
+            "errors",
+            "errors-desc",
+            "recorded",
+            "recorded-desc",
+            "year",
+            "year-desc",
+        }
+        sort_limited = metadata_sort and not metadata_complete
+        sort_applied = not sort_limited
+        sort_cap = indexed_count if sort_limited else 0
 
-        # A name, year or episode order is the index's own business. A quality
-        # column needs the logs, so it is only exact while the hit set is small.
-        quality_field = _LIBRARY_QUALITY_SORTS.get(sort)
-        sort_applied = True
-        sort_limited = False
-        quality_cap = min(max(_LIBRARY_QUALITY_SORT_CAP, limit), _LIBRARY_QUALITY_SORT_MAX)
-        if quality_field:
-            probe = await asyncio.to_thread(search, 1, 0, "name")
-            if probe["total"] > quality_cap:
-                sort_applied = False
-                sort_limited = True
-                result = await asyncio.to_thread(search, search_limit, search_offset, "name")
-            else:
-                full = await asyncio.to_thread(search, quality_cap, 0, "name")
-                filled = await asyncio.to_thread(
-                    service.with_quality,
-                    {"recordings": full["recordings"]},
-                    mark_user,
+        # All matching, sorting and paging use the same persistent metadata view.
+        # The lock keeps a batch from changing the map while this worker thread
+        # reads it; sidecar parsing itself never runs in this request.
+        def search(scoped_limit: int, scoped_offset: int, order: str) -> dict[str, object]:
+            with metadata_worker.lock:
+                return procedures_module.library_search(
+                    movies,
+                    query=q,
+                    kind=kind,
+                    limit=scoped_limit,
+                    offset=scoped_offset,
+                    root=root,
+                    log_status=log_status,
+                    sort=order,
+                    roots=service.config.media.search_paths,
+                    days=days,
+                    year_from=year_from,
+                    year_to=year_to,
+                    episode_patterns=service.config.series.episode_patterns,
+                    mark_status_ids=mark_status_ids,
+                    tmdb_of=service.works.tmdb_for if mark_status_ids is not None else None,
+                    new_days=new_days,
+                    indexed_metadata=metadata_worker.rows,
+                    genre_filter=genre,
+                    from_date=from_date,
+                    to_date=to_date,
+                    min_minutes=min_minutes,
+                    max_minutes=max_minutes,
                 )
-                ordered = _sort_library_rows(
-                    filled["recordings"], quality_field, sort.endswith("-desc")
-                )
-                start = max(0, offset)
-                full["recordings"] = ordered[start : start + limit]
-                full["limit"] = limit
-                full["offset"] = start
-                full["returned"] = len(full["recordings"])
-                result = full
-        else:
-            result = await asyncio.to_thread(search, search_limit, search_offset, sort)
+
+        result = await asyncio.to_thread(search, limit, offset, sort)
         result["sort"] = sort
         result["sort_applied"] = sort_applied
         result["sort_limited"] = sort_limited
-        result["sort_cap"] = quality_cap
+        result["sort_cap"] = sort_cap
+        result["metadata_index"] = {
+            "processed": indexed_count,
+            "total": indexed_total,
+            "complete": metadata_complete,
+        }
+        result["total_exact"] = not (metadata_filter and not metadata_complete)
+        result = service.with_quality(
+            service.with_play_links(result), mark_user, read_metadata=False
+        )
         result["freshness"] = service.freshness()
         # A search can only find what the last scan covered. The response names the
         # roots that were not part of it, so an empty result does not read as
@@ -3769,20 +3749,6 @@ def create_app(
             if service.last_library_scanned_at
             else None
         )
-        # The page is what the operator reads, so its resolution comes from the
-        # log beside each file - the index itself is name-only.
-        result = service.with_quality(service.with_play_links(result), mark_user)
-        if view_filtered:
-            result = _apply_library_view_filters(
-                result,
-                genre=genre,
-                from_date=from_date,
-                to_date=to_date,
-                min_minutes=min_minutes,
-                max_minutes=max_minutes,
-                limit=limit,
-                offset=offset,
-            )
         if pending or (not result.get("recordings") and not result.get("total")):
             # 400 files over the share: the pool list is built in a thread, the
             # request waits once per cache window.

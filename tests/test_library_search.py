@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+from dataclasses import replace
 from pathlib import Path
 
 from avior_mediamanagement.library import MovieFile
@@ -411,3 +412,63 @@ def test_names_sort_by_the_collation_the_table_displays() -> None:
         "Traum",
         "Ärger",
     ]
+
+
+def test_indexed_metadata_filters_and_global_sort_apply_before_paging() -> None:
+    old = replace(movie("Old", ""), modified=101.0)
+    long = replace(movie("Long", ""), modified=102.0)
+    short = replace(movie("Short", ""), modified=103.0)
+    wrong_genre = replace(movie("Wrong genre", ""), modified=104.0)
+    metadata = {
+        old.path.as_posix(): {
+            "video_mtime": 101.0,
+            "genre": "doku",
+            "info_line": "Dokumentation",
+            "recorded_at": "2026-10-31T20:00:00",
+            "duration_minutes": 45,
+            "year": 2020,
+        },
+        long.path.as_posix(): {
+            "video_mtime": 102.0,
+            "genre": "doku",
+            "info_line": "Dokumentation",
+            "recorded_at": "2026-11-10T20:00:00",
+            "duration_minutes": 90,
+            "year": 2021,
+            "log_status": "current",
+        },
+        short.path.as_posix(): {
+            "video_mtime": 103.0,
+            "genre": "doku",
+            "info_line": "Dokumentation",
+            "recorded_at": "2026-11-12T20:00:00",
+            "duration_minutes": 60,
+            "year": 2022,
+            "log_status": "current",
+        },
+        wrong_genre.path.as_posix(): {
+            "video_mtime": 104.0,
+            "genre": "krimi",
+            "info_line": "Krimireihe",
+            "recorded_at": "2026-11-11T20:00:00",
+            "duration_minutes": 20,
+            "year": 2023,
+            "log_status": "outdated",
+        },
+    }
+
+    result = library_search(
+        [old, long, short, wrong_genre],
+        indexed_metadata=metadata,
+        genre_filter="doku",
+        from_date="2026-11-01",
+        min_minutes=60,
+        sort="length",
+        limit=1,
+    )
+
+    assert result["total"] == 2
+    assert result["returned"] == 1
+    assert result["recordings"][0]["name"] == "Short"
+    assert result["recordings"][0]["recorded_at"] == "2026-11-12T20:00:00"
+    assert result["recordings"][0]["duration_minutes"] == 60

@@ -3,6 +3,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue"
 import { useLocale } from "vuetify";
 import { LOCALES, locale, setLocale, t, tServer } from "./i18n";
 import { pageWindow } from "./pagination";
+import { metadataIndexPresentation } from "./metadataIndexPresentation";
 import {
   deleteDuplicateTimers,
   deleteExternalTimers,
@@ -1614,10 +1615,8 @@ const libraryStatus = ref<string | null>(null);
 // The watch status of the film a recording belongs to. The server resolves the
 // film through its works copy, so this filters every recording, not a page.
 const libraryMarkStatus = ref<string | null>(null);
-// Length and log state are only known for the rows whose log was read, so these
-// two filter what is loaded - not the 67,000 names of the index. The note under
-// the filter bar says so; a server-side length filter would have to read every
-// log on the share first.
+// Length and log-state filters use the persistent metadata index, so they apply
+// before pagination just like the title, genre and date filters.
 // The arrival window is a date range picked from a calendar; the presets
 // ("today", "7 days") only exist in the chat tools now.
 const libraryFrom = ref("");
@@ -1643,6 +1642,9 @@ const libraryLogStatuses = computed(() => [
 const libraryLimit = ref(100);
 const libraryOffset = ref(0);
 const libraryResult = ref<LibraryResponse | null>(null);
+const libraryMetadataPresentation = computed(() =>
+  metadataIndexPresentation(libraryResult.value?.metadata_index, libraryResult.value?.total_exact),
+);
 // The editor behind the star button: rating, watch status and note of one work,
 // read from the same row the list prints.
 const markEditor = ref<{
@@ -1875,8 +1877,12 @@ function librarySortKey(): string {
     return librarySortDescending.value ? "episode-desc" : "episode";
   }
   if (librarySortField.value === "title" && librarySortDescending.value) return "name-desc";
-  // Length, resolution, audio, errors and the recording date live in the log.
-  // The service answers them for a small hit set and says when it could not.
+  if (librarySortField.value === "genre" || librarySortField.value === "log") {
+    const field = librarySortField.value;
+    return librarySortDescending.value ? `${field}-desc` : field;
+  }
+  // These values come from the persistent metadata index; ordering stays
+  // provisional until its background backfill completes.
   const quality = ["length", "resolution", "audio", "errors", "recorded"] as const;
   const field = librarySortField.value as string | null;
   if (field && (quality as readonly string[]).includes(field)) {
@@ -1891,6 +1897,9 @@ async function loadLibrary(resetOffset = false): Promise<void> {
   libraryLoading.value = true;
   libraryError.value = "";
   try {
+    const [minText, maxText] = (libraryLengthRange.value ?? "").split("-");
+    const minMinutes = minText ? Number.parseInt(minText, 10) : null;
+    const maxMinutes = maxText ? Number.parseInt(maxText, 10) : null;
     const result = await getLibrary({
       q: libraryQuery.value.trim(),
       kind: libraryGenre.value,
@@ -1904,6 +1913,8 @@ async function loadLibrary(resetOffset = false): Promise<void> {
       toDate: libraryTo.value || null,
       yearFrom: Number(libraryYearFrom.value) || null,
       yearTo: Number(libraryYearTo.value) || null,
+      minMinutes,
+      maxMinutes,
       limit: libraryLimit.value,
       offset: libraryOffset.value,
     });
@@ -1975,9 +1986,8 @@ function libraryPage(step: number): void {
   void loadLibrary();
 }
 
-// The columns that need the file (resolution, length, log, errors) are only known
-// for the rows on this page, so a click on their header orders the loaded rows -
-// the server order above decides which rows are loaded at all.
+// The server orders persistent metadata fields across the full index; while the
+// backfill runs, it reports when a derived-field sort is provisional.
 type LibrarySortField =
   | "title"
   | "episode"
@@ -1992,17 +2002,17 @@ type LibrarySortField =
   | "status"
   | "year";
 
-// Orders the index can produce for every hit, so the server decides the page.
-// Fields whose order the service produces. The quality columns are in here too:
-// it answers them exactly while the hit set is small and reports when it could
-// not, so the browser must ask again instead of reordering the page.
+// These fields have a server-side full-result order. Personal marks remain
+// local because they are account-specific.
 const SERVER_SORTED_FIELDS: LibrarySortField[] = [
   "title",
   "episode",
+  "genre",
   "year",
   "length",
   "resolution",
   "audio",
+  "log",
   "errors",
   "recorded",
 ];
@@ -2075,7 +2085,7 @@ const visibleLibraryRows = computed(() => {
     const key = (row: (typeof rows)[number]): string | number => {
       switch (field) {
         case "genre":
-          return (row.genre || "").toLowerCase();
+          return row.genre ? row.genre.toLowerCase() : "\uffff";
         case "recorded":
           return row.recorded_at || "9999-99-99";
         case "resolution":
@@ -2085,7 +2095,9 @@ const visibleLibraryRows = computed(() => {
         case "length":
           return row.duration_minutes ?? -1;
         case "log":
-          return row.log_status || "";
+          return row.log_status && row.log_status !== "unknown"
+            ? row.log_status.toLowerCase()
+            : "\uffff";
         case "errors":
           return row.errors ?? -1;
         case "rating":
@@ -2119,20 +2131,7 @@ const visibleLibraryRows = computed(() => {
     });
     return rows;
   }
-  const range = libraryLengthRange.value ?? "";
-  const [minText, maxText] = range.split("-");
-  const min = minText ? Number.parseInt(minText, 10) : null;
-  const max = maxText ? Number.parseInt(maxText, 10) : null;
-  return rows.filter((row) => {
-    if (libraryStatus.value && row.log_status !== libraryStatus.value) return false;
-    if (min === null && max === null) return true;
-    const minutes = row.duration_minutes;
-    // A row without a length cannot be shown to match a length range.
-    if (minutes === null || minutes === undefined) return false;
-    if (min !== null && minutes < min) return false;
-    if (max !== null && minutes > max) return false;
-    return true;
-  });
+  return rows;
 });
 const librarySortLabel = computed(() => {
   const field = librarySortField.value;
@@ -2144,16 +2143,17 @@ const librarySortLabel = computed(() => {
     return t("Sorted by {field} ({order}) within the loaded rows.", { field: label, order: t(order) });
   }
   if (result?.sort_limited) {
+    const metadata = libraryMetadataPresentation.value;
     return t(
-      "Sorted by {field} ({order}) within the first {cap} hits only: {total} recordings match, so the order is not global. Raise the row count to widen that window.",
-      { field: label, order: t(order), cap: result.sort_cap ?? 0, total: result.total },
+      "Sorted by {field} ({order}) while metadata indexing is incomplete: {processed} of {total} recordings indexed.",
+      { field: label, order: t(order), processed: metadata.processed, total: metadata.total },
     );
   }
   if (result?.sort_applied) {
     return t("Sorted by {field} ({order}) across all {total} hits.", {
       field: label,
       order: t(order),
-      total: result.total,
+      total: `${result.total_exact === false ? "~" : ""}${result.total}`,
     });
   }
   return t("Sorted by {field} ({order}) within the loaded rows.", { field: label, order: t(order) });
@@ -2164,11 +2164,8 @@ const libraryGenres = computed(() => {
   return [...new Set(rows.map((row) => row.genre).filter(Boolean))].sort();
 });
 
-// Length is deliberately not offered: the index is name-only, so every row
-// carries no duration at all and the order would be a silent name sort. The
-// length is only read for the rows of a page, after the order was decided.
-// Completion while typing, the way the timer list offers the values in use. The
-// index is far too large to send once, so the service answers a fragment.
+// The metadata index supplies log facts for full-library filters and ordering.
+// Title suggestions still use fragments because the full index is too large to send.
 const libraryTitleSuggestions = ref<string[]>([]);
 const librarySeriesSuggestions = ref<string[]>([]);
 let librarySuggestTimer: ReturnType<typeof setTimeout> | null = null;
@@ -3236,10 +3233,14 @@ const globalLimit = ref(100);
 const GLOBAL_PAGE_SIZES = [50, 100, 200, 500];
 const globalPage = ref(0);
 const globalTotal = ref(0);
+const globalMetadataIndex = ref<LibraryResponse["metadata_index"]>();
+const globalTotalExact = ref(true);
+const globalMetadataPresentation = computed(() =>
+  metadataIndexPresentation(globalMetadataIndex.value, globalTotalExact.value),
+);
 // Whether the returned order covers every hit (server-ordered) or only the page.
 const globalSortApplied = ref(true);
 const globalSortLimited = ref(false);
-const globalSortCap = ref(0);
 
 function onGlobalQuery(value: string | null): void {
   // v-model and a second @update:model-value listener compile to the same prop;
@@ -3251,30 +3252,13 @@ function onGlobalQuery(value: string | null): void {
   void runGlobalSearch(true);
 }
 
-function globalFiltersRow(row: LibraryRow): boolean {
-  const day = (row.recorded_at ?? "").slice(0, 10);
-  if (globalFrom.value && (!day || day < globalFrom.value)) return false;
-  if (globalTo.value && (!day || day > globalTo.value)) return false;
-  const genre = (globalGenre.value ?? "").trim().toLowerCase();
-  if (genre && !(row.genre ?? "").toLowerCase().includes(genre)) return false;
-  const minutes = row.duration_minutes ?? null;
-  const min = globalMinMinutes.value.trim() ? Number(globalMinMinutes.value) : null;
-  const max = globalMaxMinutes.value.trim() ? Number(globalMaxMinutes.value) : null;
-  if (min !== null && !Number.isNaN(min) && (minutes === null || minutes < min)) return false;
-  if (max !== null && !Number.isNaN(max) && (minutes === null || minutes > max)) return false;
-  const year = row.year ?? null;
-  const yearFrom = globalYearFrom.value.trim() ? Number(globalYearFrom.value) : null;
-  const yearTo = globalYearTo.value.trim() ? Number(globalYearTo.value) : null;
-  if (yearFrom !== null && !Number.isNaN(yearFrom) && (year === null || year < yearFrom)) return false;
-  if (yearTo !== null && !Number.isNaN(yearTo) && (year === null || year > yearTo)) return false;
-  return true;
-}
 
-// The server orders by the same keys; the options the log supplies (genre,
-// recorded, length, audio) only exist for the loaded rows.
+// The metadata index supplies derived fields for the full result; its order is
+// provisional only while background enrichment is incomplete.
 const GLOBAL_SERVER_SORTED: GlobalSortField[] = [
   "name",
   "episode",
+  "genre",
   "year",
   "recorded",
   "length",
@@ -3298,7 +3282,7 @@ function globalSortValue(row: LibraryRow): string | number {
     case "year":
       return row.year ?? (globalSortDescending.value ? Number.MIN_SAFE_INTEGER : Number.MAX_SAFE_INTEGER);
     case "genre":
-      return (row.genre ?? "").toLowerCase();
+      return row.genre ? row.genre.toLowerCase() : "\uffff";
     case "recorded":
       return row.recorded_at ?? "";
     case "length":
@@ -3336,6 +3320,7 @@ function globalSort(rows: LibraryRow[]): LibraryRow[] {
 const globalSortLabel = computed(() => {
   const field = globalSortField.value;
   const order = globalSortDescending.value ? "descending" : "ascending";
+  const count = `${globalMetadataPresentation.value.countsPartial ? "~" : ""}${globalTotal.value}`;
   if (!GLOBAL_SERVER_SORTED.includes(field)) {
     return t("Sorted by {field} ({order}) within the loaded rows.", {
       field: t(field),
@@ -3343,16 +3328,17 @@ const globalSortLabel = computed(() => {
     });
   }
   if (globalSortLimited.value) {
+    const metadata = globalMetadataPresentation.value;
     return t(
-      "Sorted by {field} ({order}) within the first {cap} hits only: {total} recordings match, so the order is not global. Raise the row count to widen that window.",
-      { field: t(field), order: t(order), cap: globalSortCap.value, total: globalTotal.value },
+      "Sorted by {field} ({order}) while metadata indexing is incomplete: {processed} of {total} recordings indexed.",
+      { field: t(field), order: t(order), processed: metadata.processed, total: metadata.total },
     );
   }
   if (globalSortApplied.value) {
     return t("Sorted by {field} ({order}) across all {total} hits.", {
       field: t(field),
       order: t(order),
-      total: globalTotal.value,
+      total: count,
     });
   }
   return t("Sorted by {field} ({order}) within the loaded rows.", { field: t(field), order: t(order) });
@@ -3473,6 +3459,8 @@ async function runGlobalSearch(resetPage = false): Promise<void> {
     globalLibrary.value = [];
     globalRecordings.value = [];
     globalTotal.value = 0;
+    globalMetadataIndex.value = undefined;
+    globalTotalExact.value = true;
     return;
   }
   if (globalTimer) clearTimeout(globalTimer);
@@ -3481,8 +3469,8 @@ async function runGlobalSearch(resetPage = false): Promise<void> {
     if (sequence !== globalSequence) return;
     globalLoading.value = true;
     try {
-      // Filters and paging are the server's job: it owns the index and reads the
-      // log fields the table prints. The browser only shows the returned page.
+      // Filters, ordering and paging use the persistent metadata index; only
+      // the bounded page is sent to the browser.
       const result = await getLibrary({
         q: needle,
         sort: globalServerSort(),
@@ -3502,9 +3490,10 @@ async function runGlobalSearch(resetPage = false): Promise<void> {
       globalLibrary.value = result.recordings;
       globalRecordings.value = result.pending ?? [];
       globalTotal.value = result.total;
+      globalMetadataIndex.value = result.metadata_index;
+      globalTotalExact.value = result.total_exact ?? true;
       globalSortApplied.value = result.sort_applied ?? true;
       globalSortLimited.value = result.sort_limited ?? false;
-      globalSortCap.value = result.sort_cap ?? 0;
     } catch (error) {
       if (sequence !== globalSequence) return;
       globalError.value = error instanceof Error ? error.message : String(error);
@@ -3906,8 +3895,27 @@ onBeforeUnmount(() => {
 
               <template v-if="globalQuery.trim() || globalHasFilters">
                 <p class="muted small-note global-sort-note">{{ globalSortLabel }}</p>
+                <v-alert
+                  v-if="globalMetadataPresentation.indexing || globalMetadataPresentation.countsPartial"
+                  type="info"
+                  variant="tonal"
+                  density="compact"
+                  class="run-error"
+                  role="status"
+                  aria-live="polite"
+                >
+                  <v-progress-linear
+                    v-if="globalMetadataPresentation.indexing"
+                    :model-value="globalMetadataPresentation.percent"
+                    height="3"
+                    color="primary"
+                    :aria-label="t('Metadata index progress')"
+                  />
+                  <div v-if="globalMetadataPresentation.indexing">{{ t("Metadata index: {processed} of {total} recordings processed.", { processed: globalMetadataPresentation.processed, total: globalMetadataPresentation.total }) }}</div>
+                  <div v-if="globalMetadataPresentation.countsPartial">{{ t("Filtered counts are approximate until metadata indexing completes.") }}</div>
+                </v-alert>
                 <section class="global-group">
-                  <p class="eyebrow">{{ t("MEDIA LIBRARY") }}<span class="muted small-note"> · {{ globalTotal }}</span></p>
+                  <p class="eyebrow">{{ t("MEDIA LIBRARY") }}<span class="muted small-note"> · {{ globalMetadataPresentation.countsPartial ? "~" : "" }}{{ globalTotal }}</span></p>
                   <div v-if="!globalLibraryRows.length" class="muted small-note">{{ t("Nothing there.") }}</div>
                   <div v-else class="table-scroll">
                     <table class="data-table">
@@ -4388,7 +4396,7 @@ onBeforeUnmount(() => {
                                               <template #activator="{ props }">
                                                 <v-btn v-bind="props" class="info-button" icon="mdi-information-outline" variant="text" size="small" :title="t('About this view')" :aria-label="t('About this view')" />
                                               </template>
-                                              <v-card class="info-card"><div class="info-text">{{ t("Every recording the last scan found under the configured roots. The index reads names only; the resolution of the visible page comes from the recording log beside each file.") }}</div></v-card>
+                                              <v-card class="info-card"><div class="info-text">{{ t("Every recording the last scan found under the configured roots. A background metadata index fills in sidecar and log fields for filters, ordering and recorded dates.") }}</div></v-card>
                                             </v-menu></div>
                                           </div>
                                           <div class="library-head-actions">
@@ -4397,7 +4405,7 @@ onBeforeUnmount(() => {
                                               <v-btn value="series" size="small">{{ t("Series") }}</v-btn>
                                             </v-btn-toggle>
                                             <v-chip variant="tonal">
-                                              {{ t("{count} recordings", { count: libraryResult?.total ?? 0 }) }}<template v-if="libraryResult?.scanned_at">
+                                              {{ t("{count} recordings", { count: `${libraryMetadataPresentation.countsPartial ? "~" : ""}${libraryResult?.total ?? 0}` }) }}<template v-if="libraryResult?.scanned_at">
                                                 · {{ t("scanned {when}", { when: formatDate(libraryResult.scanned_at) }) }}</template>
                                             </v-chip>
                                             <v-btn
@@ -4518,6 +4526,7 @@ onBeforeUnmount(() => {
                                               :label="t('Length')"
                                               density="compact"
                                               hide-details
+                                              @update:model-value="loadLibrary(true)"
                                             />
                                             <v-select
                                               v-model.number="libraryLimit"
@@ -4534,8 +4543,27 @@ onBeforeUnmount(() => {
                                           </div>
                                           <p class="muted small-note">
                                             <template v-if="librarySortLabel">{{ librarySortLabel }} </template>
-                                            {{ t("{shown} of {loaded} loaded rows match · {total} recordings in total. Genre comes from the directory or the Info line of the sidecar. Resolution, length and log state are read from the log of each loaded row, so the two filters for them apply to what is loaded, not to the whole index.", { shown: visibleLibraryRows.length, loaded: libraryResult?.returned ?? 0, total: libraryResult?.total ?? 0 }) }}
+                                            {{ t("{shown} matching rows on this page. Genre, root, log status, mark status, date, year and length filters apply before pagination.", { shown: visibleLibraryRows.length }) }}
                                           </p>
+                                          <v-alert
+                                            v-if="libraryMetadataPresentation.indexing || libraryMetadataPresentation.countsPartial"
+                                            type="info"
+                                            variant="tonal"
+                                            density="compact"
+                                            class="run-error"
+                                            role="status"
+                                            aria-live="polite"
+                                          >
+                                            <v-progress-linear
+                                              v-if="libraryMetadataPresentation.indexing"
+                                              :model-value="libraryMetadataPresentation.percent"
+                                              height="3"
+                                              color="primary"
+                                              :aria-label="t('Metadata index progress')"
+                                            />
+                                            <div v-if="libraryMetadataPresentation.indexing">{{ t("Metadata index: {processed} of {total} recordings processed.", { processed: libraryMetadataPresentation.processed, total: libraryMetadataPresentation.total }) }}</div>
+                                            <div v-if="libraryMetadataPresentation.countsPartial">{{ t("Filtered counts are approximate until metadata indexing completes.") }}</div>
+                                          </v-alert>
                                           <v-alert v-if="libraryError" type="warning" variant="tonal" density="compact" class="run-error">
                                             {{ libraryError }}
                                             <v-btn size="small" variant="text" @click="loadLibrary()">{{ t("Retry") }}</v-btn>

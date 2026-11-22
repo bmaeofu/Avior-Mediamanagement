@@ -36,32 +36,33 @@
 - `upsert_batch(rows: Sequence[Mapping[str, object]]) -> None` commits a batch atomically.
 - `remove_missing(paths: Collection[str]) -> int` removes records no longer in the live library.
 
-- [ ] Write tests first for new rows, upsert replacing a changed video mtime, persistent reads after reopening the database, NULL metadata, batch rollback on failure, and deleting stale paths.
-- [ ] Run `PYTHONPATH="src;C:/repos/movie_nfo_lib" .venv/Scripts/python.exe -m pytest -q tests/test_library_metadata.py`; confirm the missing store API causes the expected failures.
-- [ ] Implement the SQLite table and methods with a unique video-path key, `video_mtime`, nullable derived columns, and explicit batch transactions.
-- [ ] Re-run the focused tests; verify all rows survive close/reopen and path replacement does not leave duplicate records.
-- [ ] Commit this independently testable store through the eval `commit` namespace.
+- [x] Write tests first for new rows, upsert replacing a changed video mtime, persistent reads after reopening the database, NULL metadata, Info-line persistence, batch rollback on failure, and deleting stale paths.
+- [x] Run `PYTHONPATH="src;C:/repos/movie_nfo_lib" .venv/Scripts/python.exe -m pytest -q tests/test_library_metadata.py`; confirm the missing store API causes the expected failures.
+- [x] Implement the SQLite table and methods with a unique video-path key, `video_mtime`, nullable derived columns including the source `info_line`, and explicit batch transactions.
+- [x] Re-run the focused tests; verify all rows survive close/reopen and path replacement does not leave duplicate records.
+- [x] Include the persistent store and tests in the final integrated commit through the eval `commit` namespace.
 
 ### Task 2: Resumable background enrichment
 
 **Files:**
 - Modify: `src/avior_mediamanagement/app.py`
-- Modify: `src/avior_mediamanagement/library.py` only if a shared row helper is required
+- Create: `src/avior_mediamanagement/library_metadata_worker.py`
+- Modify: `src/avior_mediamanagement/library.py` to expose its cached sidecar fields
 - Test: `tests/test_library_metadata_worker.py`
 
 **Interfaces:**
 - A worker receives the current `LibraryIndex`, `LibraryMetadataIndex`, and a batch size; it extracts the derived fields for one batch at a time.
 - The service owns one long-lived worker task, starts it at lifespan startup and signals it after each full library scan. A newer scan replaces the pending snapshot; the active batch commits before the worker switches to it. Shutdown waits for the active batch and worker to stop.
-- A bounded read helper returns recorded date, sidecar-year fallback, duration, genre, resolution, audio layout, error count and log status for one `MovieFile` using existing parsers.
+- A bounded read helper returns recorded date, sidecar-year fallback, source Info line, derived genre, duration, resolution, audio layout, error count and log status for one `MovieFile` using existing parsers.
 
-- [ ] Write tests for metadata extraction precedence (`.txt` Date/Time, then Created, then `.log` date), sidecar-year fallback, and NULL values when sidecars are absent.
-- [ ] Write async worker tests showing batches persist before completion, cancellation leaves resumable progress, a restart skips rows with matching video mtime, changed video mtime is reprocessed, and API-loop heartbeat continues while the worker performs blocking reads.
-- [ ] Run `PYTHONPATH="src;C:/repos/movie_nfo_lib" .venv/Scripts/python.exe -m pytest -q tests/test_library_metadata_worker.py`; verify the tests fail before implementation.
-- [ ] Start the worker after restoring `last_library`; enqueue the latest snapshot after a full scan. Read/write batches through `asyncio.to_thread`, check video mtime before each read, persist NULL for missing data, and persist the row's checked mtime even when no date is found. Derive progress by comparing current snapshot path/mtime pairs with persisted rows.
-- [ ] Do not re-read solely because `.txt`/`.log` mtime changed; document that the video mtime is the approved invalidator.
-- [ ] On scan replacement, process only paths in the newest snapshot and remove stale index rows after the new path set is committed.
-- [ ] Re-run worker tests and focused app lifecycle tests; verify restart resumes rather than restarts from zero.
-- [ ] Commit the worker and tests through the eval `commit` namespace.
+- [x] Write tests for metadata extraction precedence (`.txt` Date/Time, then Created, then `.log` date), sidecar-year and Info-line extraction, and NULL values when sidecars are absent.
+- [x] Write async worker tests showing batches persist before completion, cancellation leaves resumable progress, a restart skips rows with matching video mtime, changed video mtime is reprocessed, and API-loop heartbeat continues while the worker performs blocking reads.
+- [x] Run `PYTHONPATH="src;C:/repos/movie_nfo_lib" .venv/Scripts/python.exe -m pytest -q tests/test_library_metadata_worker.py`; verify the tests fail before implementation.
+- [x] Start the worker after restoring `last_library`; enqueue the latest snapshot after a full scan. Read/write batches through `asyncio.to_thread`, check video mtime before each read, persist NULL for missing data, and persist the row's checked mtime even when no date is found. Derive progress by comparing current snapshot path/mtime pairs with persisted rows.
+- [x] Do not re-read solely because `.txt`/`.log` mtime changed; document that the video mtime is the approved invalidator.
+- [x] On scan replacement, process only paths in the newest snapshot and remove stale index rows after the new path set is committed.
+- [x] Re-run worker tests and focused app lifecycle tests; verify restart resumes rather than restarts from zero.
+- [x] Include the worker and tests in the final integrated commit through the eval `commit` namespace.
 
 ### Task 3: Exact full-library filtering and sorting
 
@@ -74,14 +75,14 @@
 **Interfaces:**
 - `GET /api/library` joins each candidate with its current metadata-index row before applying global filters, counts and sort order.
 - The API response includes metadata-index progress/completeness and distinguishes partial totals from exact totals.
-- `recorded_at`, genre, duration, sidecar-year fallback and log-backed sort fields use indexed metadata; filename year, name/path and `dm:` continue to use existing index fields; mark status stays account-specific.
+- `recorded_at`, genre and source Info line, duration, sidecar-year fallback and log-backed sort fields use indexed metadata; filename year, name/path and `dm:` continue to use existing index fields; mark status stays account-specific.
 
-- [ ] Add regression tests with more than 500 candidates where a match after the old cap must be counted and returned; add sort tests proving the recorded/duration/genre order is global across pages.
-- [ ] Add API tests proving a pending metadata index marks counts partial, then exact after completion; preserve filters, name query, mark status and ordinary pagination together.
-- [ ] Run `PYTHONPATH="src;C:/repos/movie_nfo_lib" .venv/Scripts/python.exe -m pytest -q tests/test_library_search.py tests/test_app.py`; observe the cap-related regression fail before the query change.
-- [ ] Combine the stored metadata with library candidates before filtering; calculate exact totals and ordered page windows from the full match set. Remove the first-500 metadata-filter cap and old quality-sort cap for fields now fully indexed.
-- [ ] Re-run the focused backend tests and existing library sorting/filter tests; verify missing values remain last and filter counts include rows beyond 500.
-- [ ] Commit the query integration and tests through the eval `commit` namespace.
+- [x] Add regression tests with more than 500 candidates where a match after the old cap must be counted and returned; add sort tests proving the recorded/duration/genre order is global across pages.
+- [x] Add API tests proving a pending metadata index marks counts partial, then exact after completion; preserve filters, name query, mark status and ordinary pagination together.
+- [x] Run `PYTHONPATH="src;C:/repos/movie_nfo_lib" .venv/Scripts/python.exe -m pytest -q tests/test_library_search.py tests/test_app.py`; observe the cap-related regression fail before the query change.
+- [x] Combine the stored metadata with library candidates before filtering; calculate exact totals and ordered page windows from the full match set. Remove the first-500 metadata-filter cap and old quality-sort cap for fields now fully indexed.
+- [x] Re-run the focused backend tests and existing library sorting/filter tests; verify missing values remain last and filter counts include rows beyond 500.
+- [x] Include the query integration and tests in the final integrated commit through the eval `commit` namespace.
 
 ### Task 4: Search progress, documentation and end-to-end verification
 
@@ -96,10 +97,10 @@
 - The Search everywhere area shows processed/total while incomplete and labels filtered counts partial; it removes the warning only when the index is complete.
 - The existing Media Library and Search everywhere filter names continue to say Recorded from/to and use the exact indexed dates.
 
-- [ ] Add a focused test for mapping metadata progress and ensuring the UI state differentiates incomplete from complete counts.
-- [ ] Run `npm test -- src/api.test.ts` from `frontend/`; confirm the incomplete/complete state test fails before the UI change.
-- [ ] Add typed response fields and render a compact progress indicator plus partial-count message; do not block filters while indexing runs.
-- [ ] Update README's global-search section to describe the fields, full-result semantics, progress indication, video-mtime invalidation rule and sidecar-only change limitation.
-- [ ] Run `npx vue-tsc --noEmit`, `npm test`, and `npm run build` from `frontend/`.
-- [ ] Run `PYTHONPATH="src;C:/repos/movie_nfo_lib" .venv/Scripts/python.exe -m pytest -q tests/test_library_metadata.py tests/test_library_metadata_worker.py tests/test_library_search.py tests/test_app.py`.
-- [ ] Commit the UI and documentation through the eval `commit` namespace; push the finished branch with `git push`.
+- [x] Add a focused test for mapping metadata progress and ensuring the UI state differentiates incomplete from complete counts.
+- [x] Run `npm test -- src/metadataIndexPresentation.test.ts` from `frontend/`; observe the missing helper before implementation and verify the progress-state assertions pass afterward.
+- [x] Add typed response fields and render a compact progress indicator plus partial-count message; do not block filters while indexing runs.
+- [x] Update README's global-search section to describe the fields, full-result semantics, progress indication, video-mtime invalidation rule and sidecar-only change limitation.
+- [x] Run `npx vue-tsc --noEmit`, `npm test`, and `npm run build` from `frontend/`.
+- [x] Run `PYTHONPATH="src;C:/repos/movie_nfo_lib" .venv/Scripts/python.exe -m pytest -q tests/test_library_metadata.py tests/test_library_metadata_worker.py tests/test_library_search.py tests/test_app.py`.
+- [x] Commit the UI and documentation through the eval `commit` namespace; push the finished branch with `git push`.

@@ -1321,6 +1321,12 @@ def library_search(
     mark_status_ids: frozenset[int] | None = None,
     tmdb_of: Callable[[str], int | None] | None = None,
     new_days: int | None = None,
+    indexed_metadata: Mapping[str, Mapping[str, object]] | None = None,
+    genre_filter: str | None = None,
+    from_date: str | None = None,
+    to_date: str | None = None,
+    min_minutes: int | None = None,
+    max_minutes: int | None = None,
 ) -> dict[str, object]:
     """The recordings in the index that match a title fragment or a genre.
 
@@ -1333,7 +1339,7 @@ def library_search(
     # empty by then.
     movies = list(movies)
     needle = query.strip().casefold()
-    heads = _series_heads(movies) if kind else None
+    heads = _series_heads(movies) if kind or genre_filter else None
     ignored_query = ""
     effective_query = query
     if kind and needle in _GENRE_WORDS:
@@ -1395,86 +1401,180 @@ def library_search(
             for term in terms
         )
 
+    metadata_rows = indexed_metadata or {}
+
+    def metadata_for(movie: MovieFile) -> Mapping[str, object] | None:
+        row = metadata_rows.get(movie.path.as_posix())
+        return row if row is not None and row.get("video_mtime") == movie.modified else None
+
+    def year_for(movie: MovieFile) -> int | None:
+        row = metadata_for(movie)
+        value = row.get("year") if row is not None else None
+        return int(value) if isinstance(value, int) else movie.year
+
+    def info_line_for(movie: MovieFile) -> str:
+        row = metadata_for(movie)
+        if row is not None:
+            value = row.get("info_line")
+            return value if isinstance(value, str) else ""
+        return movie.info_line or ""
+
+    def genre_for(movie: MovieFile) -> str:
+        row = metadata_for(movie)
+        if row is None:
+            return movie_genre(movie, heads)
+        value = row.get("genre")
+        if isinstance(value, str) and value:
+            return value
+        genre = library_genre(movie.path, movie.path.stem, info_line=info_line_for(movie))
+        if genre:
+            return genre
+        head = movie.path.stem.partition(" - ")[0].strip().casefold()
+        return "serie" if heads and heads.get(head, 0) >= RECURRING_SERIES else ""
+
+    def matches_kind(movie: MovieFile) -> bool:
+        if not kind:
+            return True
+        needle = kind.strip().casefold()
+        if needle and needle in info_line_for(movie).casefold():
+            return True
+        row = metadata_for(movie)
+        if row is not None and isinstance(row.get("genre"), str) and row["genre"]:
+            return str(row["genre"]).casefold() == needle
+        return _matches_genre(movie, kind, heads)
+
+    def duration_minutes_for(movie: MovieFile) -> int | None:
+        row = metadata_for(movie)
+        value = row.get("duration_minutes") if row is not None else None
+        if isinstance(value, (int, float)):
+            return round(value)
+        return round(movie.duration_seconds / 60) if movie.duration_seconds else None
+
+    def duration_seconds_for(movie: MovieFile) -> float | None:
+        minutes = duration_minutes_for(movie)
+        return minutes * 60 if minutes is not None else movie.duration_seconds
+
+    def status_for(movie: MovieFile) -> str:
+        row = metadata_for(movie)
+        value = row.get("log_status") if row is not None else None
+        return value if isinstance(value, str) and value else movie.log_status
+
+    def recorded_at_for(movie: MovieFile) -> str | None:
+        row = metadata_for(movie)
+        value = row.get("recorded_at") if row is not None else None
+        return value if isinstance(value, str) and value else None
+
+    def resolution_for(movie: MovieFile) -> str | None:
+        row = metadata_for(movie)
+        value = row.get("resolution") if row is not None else None
+        if isinstance(value, str) and value:
+            return value
+        return f"{movie.width}x{movie.height}" if movie.width and movie.height else None
+
+    def dimensions_for(movie: MovieFile) -> tuple[int | None, int | None]:
+        resolution = resolution_for(movie)
+        match = re.fullmatch(r"(\d{3,4})x(\d{3,4})", resolution or "")
+        return (int(match.group(1)), int(match.group(2))) if match else (None, None)
+
+    def audio_for(movie: MovieFile) -> str | None:
+        row = metadata_for(movie)
+        value = row.get("audio") if row is not None else None
+        return value if isinstance(value, str) else None
+
+    def errors_for(movie: MovieFile) -> int | None:
+        row = metadata_for(movie)
+        if row is not None:
+            value = row.get("errors")
+            return int(value) if isinstance(value, int) else None
+        return movie.metadata.errors if movie.metadata is not None else None
+
+    def sort_by_value(value_for: Callable[[MovieFile], object | None], descending: bool) -> None:
+        present = [(value_for(movie), movie) for movie in found]
+        present_values = [(value, movie) for value, movie in present if value is not None]
+        missing = [movie for value, movie in present if value is None]
+        present_values.sort(key=lambda entry: name_sort_key(entry[1].path.stem))
+        present_values.sort(key=lambda entry: entry[0], reverse=descending)  # type: ignore[arg-type]
+        missing.sort(key=lambda movie: name_sort_key(movie.path.stem))
+        found[:] = [movie for _value, movie in present_values] + missing
+
+    genre_needle = (genre_filter or "").strip().casefold()
+    date_from = (from_date or "").strip()
+    date_to = (to_date or "").strip()
+
     found = [
         movie
         for movie in movies
         if (cutoff is None or (movie.modified or 0) >= cutoff)
         and matches_query(movie)
         and all(matches_series(movie) == expected for expected in series_filters)
-        and _matches_genre(movie, kind, heads)
+        and matches_kind(movie)
+        and (not genre_needle or genre_needle in genre_for(movie).casefold())
         and (
             not root_prefix
             or movie.path.as_posix().startswith(root_prefix + "/")
             or movie.path.as_posix() == root_prefix
         )
-        and (not status_needle or movie.log_status.casefold() == status_needle)
-        # The account's watch status lives with the work, and the work is the
-        # film the file belongs to - a lookup, no sidecar read.
+        and (not status_needle or status_for(movie).casefold() == status_needle)
         and (
             mark_status_ids is None
             or (tmdb_of is not None and tmdb_of(movie.path.as_posix()) in mark_status_ids)
         )
-        # The release year comes from the file name or the sidecar. A row without
-        # one cannot satisfy a year question, so it drops out of the range.
+        and (year_from is None or (year_for(movie) is not None and year_for(movie) >= year_from))
+        and (year_to is None or (year_for(movie) is not None and year_for(movie) <= year_to))
         and (
-            year_from is None
-            or (movie.year is not None and movie.year >= year_from)
+            not date_from
+            or (recorded_at_for(movie) is not None and recorded_at_for(movie)[:10] >= date_from)
         )
         and (
-            year_to is None
-            or (movie.year is not None and movie.year <= year_to)
+            not date_to
+            or (recorded_at_for(movie) is not None and recorded_at_for(movie)[:10] <= date_to)
         )
+        and (min_minutes is None or (duration_minutes_for(movie) is not None and duration_minutes_for(movie) >= min_minutes))
+        and (max_minutes is None or (duration_minutes_for(movie) is not None and duration_minutes_for(movie) <= max_minutes))
     ]
-    # The library is browsed, so the sort is part of the question. The index is
-    # name-only, so name is the one order it can guarantee; length is accepted for
-    # callers that hold durations, and resolution is never offered - it would
-    # group the 66,000 files the index knows nothing about.
     if sort == "duration":
-        found.sort(
-            key=lambda movie: (
-                movie.duration_seconds is None,
-                -(movie.duration_seconds or 0.0),
-                name_sort_key(movie.path.stem),
-            )
-        )
+        sort_by_value(duration_seconds_for, descending=True)
     elif sort == "duration-asc":
-        found.sort(
-            key=lambda movie: (
-                movie.duration_seconds is None,
-                movie.duration_seconds or 0.0,
-                name_sort_key(movie.path.stem),
-            )
+        sort_by_value(duration_seconds_for, descending=False)
+    elif sort in {"length", "length-desc"}:
+        sort_by_value(duration_minutes_for, descending=sort.endswith("-desc"))
+    elif sort in {"year", "year-desc"}:
+        sort_by_value(year_for, descending=sort.endswith("-desc"))
+    elif sort in {"genre", "genre-desc"}:
+        sort_by_value(
+            lambda movie: genre_for(movie).casefold() or None,
+            descending=sort.endswith("-desc"),
         )
-    elif sort == "year":
-        found.sort(
-            key=lambda movie: (
-                movie.year is None,
-                movie.year or 0,
-                name_sort_key(movie.path.stem),
-            )
+    elif sort in {"log", "log-desc"}:
+        def log_status_sort_value(movie: MovieFile) -> str | None:
+            value = status_for(movie).casefold()
+            return value if value and value != "unknown" else None
+
+        sort_by_value(log_status_sort_value, descending=sort.endswith("-desc"))
+    elif sort in {"resolution", "resolution-desc"}:
+        def resolution_value(movie: MovieFile) -> int | None:
+            resolution = resolution_for(movie)
+            match = re.fullmatch(r"(\d{3,4})x(\d{3,4})", resolution or "")
+            return int(match.group(1)) * int(match.group(2)) if match else None
+
+        sort_by_value(resolution_value, descending=sort.endswith("-desc"))
+    elif sort in {"audio", "audio-desc"}:
+        sort_by_value(
+            lambda movie: {"2.0": 1, "5.1": 2}.get(audio_for(movie) or ""),
+            descending=sort.endswith("-desc"),
         )
-    elif sort == "year-desc":
-        found.sort(
-            key=lambda movie: (
-                movie.year is None,
-                -(movie.year or 0),
-                name_sort_key(movie.path.stem),
-            )
-        )
+    elif sort in {"errors", "errors-desc"}:
+        sort_by_value(errors_for, descending=sort.endswith("-desc"))
+    elif sort in {"recorded", "recorded-desc"}:
+        sort_by_value(recorded_at_for, descending=sort.endswith("-desc"))
     elif sort in {"episode", "episode-desc"}:
-        # The counter inside the marker, not the text: "(999)" sorts behind
-        # "(1153)" as text, which put the oldest episodes on top of a list the
-        # operator opened to find the newest.
         descending = sort == "episode-desc"
 
         def episode_key(movie: MovieFile) -> tuple[bool, int, str]:
             name = movie.search_name or movie.path.stem
-            # The counter sits at the end of the series head: "Serie (1153) - Titel".
             head = name.partition(" - ")[0]
             number = episode_number(head)
             if number is None:
-                # "S11_E14" names a season, not a position in the series; it
-                # cannot be compared with a counter, so it sorts behind.
                 return (True, 0, name_sort_key(name))
             return (False, -number if descending else number, name_sort_key(name))
 
@@ -1485,40 +1585,37 @@ def library_search(
         found.sort(key=lambda movie: name_sort_key(movie.path.stem))
     bounded = max(1, min(limit, 500))
     start = max(0, offset)
-    # The scan records name, resolution and log state. The Info line with the
-    # genre lives in the .txt sidecar, which the scan does not open - so a genre
-    # question has no data behind it, and the answer must say that instead of
-    # counting the title matches and calling them crime films.
+    # The scan remains name-only. Sidecar metadata is added in the background;
+    # count known genre rows rather than treating every title as classified.
     if genres_known is None:
-        genres_known = count_known_genres(movies, heads)
-    rows = [
-        {
-            # A pool file carries DVBViewer's scheme; `search_name` holds the name
-            # the library will give it, which is what the operator searched for.
-            "name": movie.search_name or movie.path.stem,
-            "genre": movie_genre(movie, heads),
-            # The release year, from the file name or the sidecar. The view shows
-            # it next to the title: two films can share a name.
-            "year": movie.year,
-            # Forward slashes keep the path comparable with a configured path_map.
-            "path": movie.path.as_posix(),
-            "width": movie.width,
-            "height": movie.height,
-            "audio_channels": list(movie.audio_channels),
-            "log_status": movie.log_status,
-            "duration_minutes": (
-                round(movie.duration_seconds / 60) if movie.duration_seconds else None
-            ),
-            # When the file reached the share, in epoch seconds. The state "new"
-            # is computed from it; a re-encode is an arrival too.
-            "modified": movie.modified,
-        }
-        for movie in found[start : start + bounded]
-    ]
-    # The values the filters can offer, so the interface does not have to know
-    # the layout of the share by heart. The roots are the configured scan paths;
-    # the statuses are whatever the index recorded.
-    statuses = sorted({movie.log_status for movie in movies if movie.log_status})
+        if indexed_metadata is None:
+            genres_known = count_known_genres(movies, heads)
+        else:
+            genres_known = sum(
+                1 for movie in movies if info_line_for(movie) or genre_for(movie)
+            )
+    rows = []
+    for movie in found[start : start + bounded]:
+        width, height = dimensions_for(movie)
+        rows.append(
+            {
+                "name": movie.search_name or movie.path.stem,
+                "genre": genre_for(movie),
+                "year": year_for(movie),
+                "path": movie.path.as_posix(),
+                "width": width,
+                "height": height,
+                "resolution": resolution_for(movie),
+                "audio_channels": list(movie.audio_channels),
+                "audio": audio_for(movie),
+                "errors": errors_for(movie),
+                "recorded_at": recorded_at_for(movie),
+                "log_status": status_for(movie),
+                "duration_minutes": duration_minutes_for(movie),
+                "modified": movie.modified,
+            }
+        )
+    statuses = sorted({status_for(movie) for movie in movies if status_for(movie)})
     result: dict[str, object] = {
         "query": query,
         "ignored_query": ignored_query,

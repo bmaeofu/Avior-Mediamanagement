@@ -14,7 +14,16 @@ def row(path: str, video_mtime: float, **fields: object) -> dict[str, object]:
 def test_metadata_survives_reopen_and_nullable_fields_stay_missing(tmp_path) -> None:
     database = tmp_path / "library-metadata.sqlite"
     index = LibraryMetadataIndex(database)
-    index.upsert_batch([row("/media/Film.mkv", 123.5, recorded_at="2026-11-20T19:38:00")])
+    index.upsert_batch(
+        [
+            row(
+                "/media/Film.mkv",
+                123.5,
+                recorded_at="2026-11-20T19:38:00",
+                info_line="Dokumentation",
+            )
+        ]
+    )
 
     reopened = LibraryMetadataIndex(database)
     saved = reopened.get("/media/Film.mkv", 123.5)
@@ -23,14 +32,18 @@ def test_metadata_survives_reopen_and_nullable_fields_stay_missing(tmp_path) -> 
     assert saved["recorded_at"] == "2026-11-20T19:38:00"
     assert saved["year"] is None
     assert saved["genre"] is None
+    assert saved["info_line"] == "Dokumentation"
 
 
-def test_changed_video_mtime_makes_the_old_metadata_stale(tmp_path) -> None:
+def test_changed_video_mtime_replaces_the_stale_row(tmp_path) -> None:
     index = LibraryMetadataIndex(tmp_path / "library-metadata.sqlite")
     index.upsert_batch([row("/media/Film.mkv", 123.5, duration_minutes=42)])
 
     assert index.get("/media/Film.mkv", 124.0) is None
-    assert index.get("/media/Film.mkv", 123.5)["duration_minutes"] == 42
+    index.upsert_batch([row("/media/Film.mkv", 124.0, duration_minutes=51)])
+
+    assert index.get("/media/Film.mkv", 123.5) is None
+    assert index.get("/media/Film.mkv", 124.0)["duration_minutes"] == 51
 
 
 def test_get_many_matches_path_and_current_video_mtime_beyond_sqlite_parameter_limit(

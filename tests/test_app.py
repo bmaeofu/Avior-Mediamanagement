@@ -14,7 +14,13 @@ from avior_mediamanagement.avior import AviorMongoError
 
 from avior_mediamanagement.domain import Channel, Decision, EpgEvent, TimerRecord
 from avior_mediamanagement.dvbms import DvbmsError
-from avior_mediamanagement.library import LibraryIndex, MovieFile, normalize_title
+from avior_mediamanagement.library import (
+    LibraryIndex,
+    MovieFile,
+    build_index,
+    index_entry,
+    normalize_title,
+)
 from avior_mediamanagement.rules import canonical_movie_key
 from avior_mediamanagement.log_metadata import LogFacts, RecordingMetadata
 from avior_mediamanagement.app import TimerApplication
@@ -231,6 +237,216 @@ def test_rescan_reads_the_roots_with_the_default_scanner(tmp_path: Path) -> None
 
     assert result.status_code == 200
     assert result.json()["movies"] == 1
+
+
+def test_full_library_scan_queues_sidecar_metadata_in_background(tmp_path: Path) -> None:
+    media = tmp_path / "media"
+    media.mkdir()
+    video = media / "Film.mkv"
+    video.write_bytes(b"video")
+    video.with_suffix(".txt").write_text(
+        "[0]\nDate=20.11.2026\nTime=19:38:00\n"
+        "Info=Dokumentation\nDescription=Deutschland 2019|Sendungstext\n",
+        encoding="utf-8",
+    )
+    config_path = tmp_path / "config.yaml"
+    write_config(config_path)
+    app = create_app(config_path, tmp_path / "state", client=FakeDvbms(), start_scheduler=False)
+    service = app.state.timer_service
+
+    async def run() -> None:
+        async with app.router.lifespan_context(app):
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app), base_url="http://test"
+            ) as web:
+                response = await web.post("/api/library/rescan", json={"roots": [str(media)]})
+                assert response.status_code == 200
+                for _ in range(500):
+                    processed, total = service.library_metadata_worker.progress
+                    if processed == total == 1:
+                        break
+                    await asyncio.sleep(0.01)
+                else:
+                    raise AssertionError(
+                        f"metadata indexing stalled at {service.library_metadata_worker.progress}"
+                    )
+
+    asyncio.run(run())
+    saved = service.library_metadata.get(video.as_posix(), video.stat().st_mtime)
+
+    assert saved is not None
+    assert saved["recorded_at"] == "2026-11-20T19:38:00"
+    assert saved["year"] == 2019
+    assert saved["info_line"] == "Dokumentation"
+
+
+
+
+def test_library_metadata_filters_and_sorts_across_the_full_index(tmp_path: Path) -> None:
+    movies = tuple(
+        MovieFile(
+            path=Path(f"/media/tv/Film {number:03d}.mkv"),
+            canonical_key=f"film{number}",
+            aliases=(),
+            year=None,
+            log_status="unknown",
+            metadata=None,
+            duration_seconds=None,
+            width=None,
+            height=None,
+            audio_codecs=(),
+            audio_channels=(),
+            modified=float(number + 1),
+        )
+        for number in range(600)
+    )
+    library = build_index(
+        movies,
+        scanned_roots=("/media/tv",),
+        root_counts={"/media/tv": len(movies)},
+    )
+    config_path = tmp_path / "config.yaml"
+    write_config(config_path)
+    app = create_app(
+        config_path,
+        tmp_path / "state",
+        client=FakeDvbms(),
+        library_scanner=lambda _roots, **_kwargs: library,
+        start_scheduler=False,
+    )
+    service = app.state.timer_service
+    service.library_metadata.upsert_batch(
+        [
+            {
+                "path": movie.path.as_posix(),
+                "video_mtime": movie.modified,
+                "recorded_at": (
+                    "2026-11-20T19:38:00"
+                    if number == 550
+                    else "2024-01-01T10:00:00"
+                ),
+                "year": 1990 + number % 30,
+                "genre": "alpha" if number == 599 else "doku",
+                "info_line": "Dokumentation",
+                "duration_minutes": 600 - number,
+                "resolution": "1920x1080",
+                "audio": "5.1",
+                "errors": 0,
+                "log_status": "outdated" if number == 599 else "current",
+            }
+            for number, movie in enumerate(movies)
+        ]
+    )
+
+    async def run() -> tuple[dict, dict, dict, dict, dict]:
+        async with app.router.lifespan_context(app):
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app), base_url="http://test"
+            ) as web:
+                await web.post("/api/library/rescan", json={"roots": ["/media/tv"]})
+                for _ in range(500):
+                    if service.library_metadata_worker.complete:
+                        break
+                    await asyncio.sleep(0.01)
+                by_date = await web.get(
+                    "/api/library", params={"genre": "doku", "from_date": "2026-11-01"}
+                )
+                by_length = await web.get(
+                    "/api/library", params={"sort": "length", "limit": 1}
+                )
+                by_genre = await web.get(
+                    "/api/library", params={"sort": "genre", "limit": 1}
+                )
+                by_log = await web.get(
+                    "/api/library", params={"sort": "log-desc", "limit": 1}
+                )
+                by_recorded = await web.get(
+                    "/api/library", params={"sort": "recorded-desc", "limit": 1}
+                )
+                return by_date.json(), by_length.json(), by_genre.json(), by_log.json(), by_recorded.json()
+
+    by_date, by_length, by_genre, by_log, by_recorded = asyncio.run(run())
+
+    assert by_date["total"] == 1
+    assert by_date["recordings"][0]["name"] == "Film 550"
+    assert by_date["total_exact"] is True
+    assert by_length["total"] == 600
+    assert by_length["sort_applied"] is True
+    assert by_length["recordings"][0]["name"] == "Film 599"
+    assert by_length["recordings"][0]["duration_minutes"] == 1
+    assert by_log["sort_applied"] is True
+    assert by_log["recordings"][0]["name"] == "Film 599"
+    assert by_genre["sort_applied"] is True
+    assert by_genre["recordings"][0]["name"] == "Film 599"
+    assert by_genre["recordings"][0]["genre"] == "alpha"
+    assert by_recorded["sort_applied"] is True
+    assert by_recorded["recordings"][0]["name"] == "Film 550"
+    assert by_recorded["recordings"][0]["recorded_at"] == "2026-11-20T19:38:00"
+
+
+def test_metadata_filter_marks_partial_results_until_backfill_finishes(tmp_path: Path) -> None:
+    media = tmp_path / "media"
+    media.mkdir()
+    video = media / "Film.mkv"
+    video.write_bytes(b"video")
+    video.with_suffix(".txt").write_text(
+        "[0]\nDate=20.11.2026\nTime=19:38:00\n"
+        "Info=Dokumentation\nDescription=Deutschland 2019|Sendungstext\n",
+        encoding="utf-8",
+    )
+    movie = index_entry(video, modified=video.stat().st_mtime)
+    library = build_index((movie,), scanned_roots=(str(media),), root_counts={str(media): 1})
+    config_path = tmp_path / "config.yaml"
+    write_config(config_path)
+    app = create_app(
+        config_path,
+        tmp_path / "state",
+        client=FakeDvbms(),
+        library_scanner=lambda _roots, **_kwargs: library,
+        start_scheduler=False,
+    )
+    worker = app.state.timer_service.library_metadata_worker
+    original_extractor = worker.extractor
+    started = threading.Event()
+    release = threading.Event()
+
+    def blocked_extractor(recording):
+        started.set()
+        assert release.wait(2)
+        return original_extractor(recording)
+
+    worker.extractor = blocked_extractor
+
+    async def run() -> tuple[dict, dict]:
+        async with app.router.lifespan_context(app):
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app), base_url="http://test"
+            ) as web:
+                await web.post("/api/library/rescan", json={"roots": [str(media)]})
+                assert await asyncio.to_thread(started.wait, 1)
+                partial_response = await web.get(
+                    "/api/library", params={"from_date": "2026-11-01"}
+                )
+                release.set()
+                for _ in range(500):
+                    if worker.complete:
+                        break
+                    await asyncio.sleep(0.01)
+                complete_response = await web.get(
+                    "/api/library", params={"from_date": "2026-11-01"}
+                )
+                return partial_response.json(), complete_response.json()
+
+    try:
+        partial, complete = asyncio.run(run())
+    finally:
+        release.set()
+
+    assert partial["metadata_index"]["complete"] is False
+    assert partial["total_exact"] is False
+    assert complete["metadata_index"]["complete"] is True
+    assert complete["total_exact"] is True
+    assert complete["total"] == 1
 
 
 def test_full_scan_automatically_creates_timer_and_exposes_reason(tmp_path: Path) -> None:
@@ -1178,17 +1394,17 @@ def test_a_rescan_of_named_roots_keeps_the_rest_of_the_index(tmp_path: Path) -> 
 
 
 def test_the_log_of_a_recording_is_read_once_per_library(tmp_path: Path, monkeypatch) -> None:
-    """Every page reload asks for the same rows; the share must not be read twice."""
-    from avior_mediamanagement import app as app_module
+    """The background worker reads the log once; API pages use the stored row."""
+    from avior_mediamanagement import library_metadata_worker as worker_module
 
     reads: list[str] = []
-    original = app_module.log_facts_for
+    original = worker_module.log_facts_for
 
     def counting(recording, **kwargs):
         reads.append(str(recording))
         return original(recording, **kwargs)
 
-    monkeypatch.setattr(app_module, "log_facts_for", counting)
+    monkeypatch.setattr(worker_module, "log_facts_for", counting)
 
     media = tmp_path / "media"
     media.mkdir()
@@ -1205,8 +1421,18 @@ def test_the_log_of_a_recording_is_read_once_per_library(tmp_path: Path, monkeyp
 
     async def run():
         async with app.router.lifespan_context(app):
-            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as web:
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app), base_url="http://test"
+            ) as web:
                 await web.post("/api/library/rescan", json={"roots": [str(media)]})
+                for _ in range(500):
+                    if service.library_metadata_worker.complete:
+                        break
+                    await asyncio.sleep(0.01)
+                else:
+                    raise AssertionError(
+                        f"metadata indexing stalled at {service.library_metadata_worker.progress}"
+                    )
                 first = await web.get("/api/library", params={"q": "Ein Film"})
                 second = await web.get("/api/library", params={"q": "Ein Film"})
         return first, second
