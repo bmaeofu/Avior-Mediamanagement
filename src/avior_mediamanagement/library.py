@@ -12,6 +12,18 @@ def sidecar_fields(recording: Path) -> tuple[int | None, str | None, int | None]
     return None, None, None
 
 
+def sidecar_fields(recording: Path) -> tuple[int | None, str | None, int | None]:
+    """The cached release year, Info line and duration from a recording sidecar."""
+    base = str(recording.with_suffix(""))
+    for suffix in (".txt", ".log"):
+        try:
+            modified = Path(base + suffix).stat().st_mtime
+        except OSError:
+            continue
+        return _sidecar_fields(base, modified)
+    return None, None, None
+
+
 import os
 import re
 from dataclasses import dataclass, field, replace
