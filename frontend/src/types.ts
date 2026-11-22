@@ -334,6 +334,24 @@ export interface MetadataIndexProgress {
   pending: boolean;
 }
 
+export interface SeriesCatalogRow {
+  key: string;
+  name: string;
+  seasons: number | null;
+  episodes: number;
+}
+
+export interface SeriesCatalogResponse {
+  series: SeriesCatalogRow[];
+  total: number;
+  returned: number;
+  limit: number;
+  offset: number;
+  sort: string;
+  metadata_index?: MetadataIndexProgress;
+  total_exact?: boolean;
+}
+
 export interface LibraryResponse {
   /** Configured roots the last scan did not cover. */
   missing_roots?: string[];

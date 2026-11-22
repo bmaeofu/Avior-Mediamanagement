@@ -508,6 +508,131 @@ def test_library_metadata_filters_and_sorts_across_the_full_index(tmp_path: Path
     assert by_recorded["recordings"][0]["recorded_at"] == "2026-11-20T19:38:00"
 
 
+def test_library_series_route_filters_sorts_and_pages(tmp_path: Path) -> None:
+    names = (
+        "Alpha - First episode",
+        "Alpha - Second episode",
+        "Alpha - Third episode",
+        "Beta (120) - One episode",
+    )
+    movies = tuple(
+        MovieFile(
+            path=Path(f"/media/tv/{name}.mkv"),
+            canonical_key=normalize_title(name),
+            aliases=(),
+            year=None,
+            log_status="unknown",
+            metadata=None,
+            duration_seconds=None,
+            width=None,
+            height=None,
+            audio_codecs=(),
+            audio_channels=(),
+            modified=float(index + 1),
+        )
+        for index, name in enumerate(names)
+    )
+    library = build_index(
+        movies,
+        scanned_roots=("/media/tv",),
+        root_counts={"/media/tv": len(movies)},
+    )
+    config_path = tmp_path / "config.yaml"
+    write_config(config_path)
+    app = create_app(
+        config_path,
+        tmp_path / "state",
+        client=FakeDvbms(),
+        library_scanner=lambda _roots, **_kwargs: library,
+        start_scheduler=False,
+        require_auth=True,
+    )
+    service = app.state.timer_service
+    ids_by_path = {movie.path.as_posix(): index for index, movie in enumerate(movies, 11)}
+    service.works.tmdb_for = lambda path: ids_by_path.get(path)
+    service.library_metadata.upsert_batch(
+        [
+            {
+                "path": movie.path.as_posix(),
+                "video_mtime": movie.modified,
+                "genre": "crime" if index in {0, 3} else "drama",
+                "year": 2024 if index in {0, 3} else 2020,
+                "recorded_at": (
+                    "2026-11-20T20:00:00" if index in {0, 3} else "2025-01-01T20:00:00"
+                ),
+            }
+            for index, movie in enumerate(movies)
+        ]
+    )
+
+    async def run() -> tuple[dict, dict, dict]:
+        async with app.router.lifespan_context(app):
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app), base_url="http://test"
+            ) as web:
+                app.state.users.create(
+                    "series-admin", "series-admin-pass-1", "admin", must_change_password=False
+                )
+                login = await web.post(
+                    "/api/auth/login",
+                    json={"username": "series-admin", "password": "series-admin-pass-1"},
+                )
+                assert login.status_code == 200
+                await web.post("/api/library/rescan", json={"roots": ["/media/tv"]})
+                worker = service.library_metadata_worker
+                for _ in range(500):
+                    if worker.complete:
+                        break
+                    await asyncio.sleep(0.01)
+                assert worker.complete
+                service.media_marks.set_status(
+                    "series-admin", ids_by_path[movies[0].path.as_posix()], "gesehen"
+                )
+                filtered = await web.get(
+                    "/api/library/series",
+                    params={
+                        "genre": "crime",
+                        "year_from": 2024,
+                        "year_to": 2024,
+                        "mark_status": "gesehen",
+                        "from_date": "2026-11-20",
+                        "to_date": "2026-11-20",
+                        "sort": "episodes-desc",
+                        "limit": 1,
+                    },
+                )
+                assert filtered.status_code == 200
+                first = await web.get(
+                    "/api/library/series",
+                    params={"sort": "episodes", "limit": 1, "offset": 0},
+                )
+                second = await web.get(
+                    "/api/library/series",
+                    params={"sort": "episodes", "limit": 1, "offset": 1},
+                )
+                app.state.users.create(
+                    "reader", "reader-passwort-1", "user_ro", must_change_password=False
+                )
+                reader_login = await web.post(
+                    "/api/auth/login",
+                    json={"username": "reader", "password": "reader-passwort-1"},
+                )
+                assert reader_login.status_code == 200
+                assert (await web.get("/api/library/series")).status_code == 200
+                return filtered.json(), first.json(), second.json()
+
+    filtered, first, second = asyncio.run(run())
+
+    assert filtered["series"] == [
+        {"key": "alpha", "name": "Alpha", "seasons": None, "episodes": 3}
+    ]
+    assert filtered["metadata_index"]["complete"] is True
+    assert filtered["total_exact"] is True
+    assert first["total"] == second["total"] == 2
+    assert first["series"][0]["name"] == "Beta"
+    assert second["series"][0]["name"] == "Alpha"
+
+
 def test_metadata_filter_marks_partial_results_until_backfill_finishes(tmp_path: Path) -> None:
     media = tmp_path / "media"
     media.mkdir()

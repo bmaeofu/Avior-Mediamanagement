@@ -35,6 +35,7 @@ import {
   removeInclude,
   getStatus,
   getLibrary,
+  getLibrarySeries,
   getLibraryMarkDetail,
   getLibrarySidecar,
   getLibrarySidecars,
@@ -77,6 +78,7 @@ import type {
   RunSummary,
   LibraryMark,
   LibraryResponse,
+  SeriesCatalogResponse,
   LibraryRow,
   PoolEntry,
   PoolTask,
@@ -286,8 +288,8 @@ watch(activeTab, (tab) => {
 const poolReports = ref<PoolTask[]>([]);
 // Sub-navigation inside the Timer planning tab.
 const planSection = ref<"decisions" | "includes" | "exclusions">("decisions");
-// Media Library: the whole index and the series view.
-const librarySection = ref<"all" | "series">("all");
+// Media Library: all recordings, a series catalog, and series episode detail.
+const librarySection = ref<"all" | "series" | "series-episodes">("all");
 // One search over the library, the pool and the timers; the groups below the
 // overview answer the same question the tabs do, without switching tabs.
 const globalQuery = ref("");
@@ -2270,6 +2272,120 @@ function clearLibraryFilters(): void {
   librarySortDescending.value = false;
   void loadLibrary(true);
 }
+
+const seriesCatalogGenre = ref<string | null>(null);
+const seriesCatalogYearFrom = ref("");
+const seriesCatalogYearTo = ref("");
+const seriesCatalogMarkStatus = ref<string | null>(null);
+const seriesCatalogFrom = ref("");
+const seriesCatalogTo = ref("");
+const seriesCatalogLimit = ref(100);
+const seriesCatalogOffset = ref(0);
+type SeriesCatalogSortField = "name" | "seasons" | "episodes";
+const seriesCatalogSortField = ref<SeriesCatalogSortField>("name");
+const seriesCatalogSortDescending = ref(false);
+const seriesCatalogResult = ref<SeriesCatalogResponse | null>(null);
+const seriesCatalogLoading = ref(false);
+const seriesCatalogError = ref("");
+const seriesCatalogMetadataPresentation = computed(() =>
+  metadataIndexPresentation(
+    seriesCatalogResult.value?.metadata_index,
+    seriesCatalogResult.value?.total_exact,
+  ),
+);
+let seriesCatalogSequence = 0;
+
+const seriesCatalogPageCount = computed(() =>
+  Math.max(1, Math.ceil((seriesCatalogResult.value?.total ?? 0) / seriesCatalogLimit.value)),
+);
+const seriesCatalogPageNumber = computed(() =>
+  Math.floor(seriesCatalogOffset.value / seriesCatalogLimit.value) + 1,
+);
+
+function seriesCatalogSortKey(): string {
+  return seriesCatalogSortDescending.value
+    ? `${seriesCatalogSortField.value}-desc`
+    : seriesCatalogSortField.value;
+}
+
+function seriesCatalogSortIcon(field: SeriesCatalogSortField): string | null {
+  if (seriesCatalogSortField.value !== field) return null;
+  return seriesCatalogSortDescending.value ? "mdi-arrow-down" : "mdi-arrow-up";
+}
+
+function sortSeriesCatalog(field: SeriesCatalogSortField): void {
+  if (seriesCatalogSortField.value === field) {
+    seriesCatalogSortDescending.value = !seriesCatalogSortDescending.value;
+  } else {
+    seriesCatalogSortField.value = field;
+    seriesCatalogSortDescending.value = false;
+  }
+  void loadSeriesCatalog(true);
+}
+
+async function loadSeriesCatalog(resetOffset = false): Promise<void> {
+  if (resetOffset) seriesCatalogOffset.value = 0;
+  const sequence = ++seriesCatalogSequence;
+  seriesCatalogLoading.value = true;
+  seriesCatalogError.value = "";
+  try {
+    const yearFrom = seriesCatalogYearFrom.value
+      ? Number.parseInt(seriesCatalogYearFrom.value, 10)
+      : null;
+    const yearTo = seriesCatalogYearTo.value
+      ? Number.parseInt(seriesCatalogYearTo.value, 10)
+      : null;
+    const result = await getLibrarySeries({
+      genre: seriesCatalogGenre.value,
+      yearFrom: yearFrom !== null && Number.isFinite(yearFrom) ? yearFrom : null,
+      yearTo: yearTo !== null && Number.isFinite(yearTo) ? yearTo : null,
+      markStatus: seriesCatalogMarkStatus.value,
+      fromDate: seriesCatalogFrom.value || null,
+      toDate: seriesCatalogTo.value || null,
+      sort: seriesCatalogSortKey(),
+      limit: seriesCatalogLimit.value,
+      offset: seriesCatalogOffset.value,
+    });
+    if (sequence !== seriesCatalogSequence) return;
+    seriesCatalogResult.value = result;
+  } catch (error) {
+    if (sequence !== seriesCatalogSequence) return;
+    seriesCatalogError.value = error instanceof Error ? error.message : String(error);
+  } finally {
+    if (sequence === seriesCatalogSequence) seriesCatalogLoading.value = false;
+  }
+}
+
+function onSeriesCatalogFilterChange(): void {
+  void loadSeriesCatalog(true);
+}
+
+function clearSeriesCatalogFilters(): void {
+  seriesCatalogGenre.value = null;
+  seriesCatalogYearFrom.value = "";
+  seriesCatalogYearTo.value = "";
+  seriesCatalogMarkStatus.value = null;
+  seriesCatalogFrom.value = "";
+  seriesCatalogTo.value = "";
+  void loadSeriesCatalog(true);
+}
+
+function seriesCatalogPage(step: number): void {
+  const total = seriesCatalogResult.value?.total ?? 0;
+  const next = seriesCatalogOffset.value + step * seriesCatalogLimit.value;
+  seriesCatalogOffset.value = Math.max(0, Math.min(next, Math.max(0, total - 1)));
+  void loadSeriesCatalog();
+}
+
+function openSeriesEpisodes(name: string): void {
+  seriesName.value = name;
+  librarySection.value = "series-episodes";
+  void onLoadSeries();
+}
+
+watch([activeTab, librarySection], ([tab, section]) => {
+  if (tab === "library" && section === "series") void loadSeriesCatalog();
+});
 
 // The series view answers one question the chat used to answer by collecting
 // rows: which episodes of this series exist, which are planned, which air next.
@@ -4404,6 +4520,7 @@ onBeforeUnmount(() => {
                                             <v-btn-toggle v-model="librarySection" mandatory divided density="compact" variant="outlined" class="section-switch">
                                               <v-btn value="all" size="small">{{ t("All") }}</v-btn>
                                               <v-btn value="series" size="small">{{ t("Series") }}</v-btn>
+                                              <v-btn value="series-episodes" size="small">{{ t("Series Episodes") }}</v-btn>
                                             </v-btn-toggle>
                                             <v-chip variant="tonal">
                                               {{ t("{count} recordings", { count: `${libraryMetadataPresentation.countsPartial ? "~" : ""}${libraryResult?.total ?? 0}` }) }}<template v-if="libraryResult?.scanned_at">
@@ -4739,7 +4856,171 @@ onBeforeUnmount(() => {
                                       <v-window-item value="series">
                                     <section class="section-heading">
                                       <div>
-                                        <div class="heading-line"><h2>{{ t("Series episodes") }} <span class="eyebrow">{{ t("One series, every episode") }}</span></h2>
+                                        <div class="heading-line">
+                                          <h2>{{ t("Series") }} <span class="eyebrow">{{ t("Recorded series") }}</span></h2>
+                                          <v-menu location="bottom start" offset="6">
+                                            <template #activator="{ props }">
+                                              <v-btn v-bind="props" class="info-button" icon="mdi-information-outline" variant="text" size="small" :title="t('About this view')" :aria-label="t('About this view')" />
+                                            </template>
+                                            <v-card class="info-card"><div class="info-text">{{ t("Each recognized series appears once. Episode counts deduplicate year variants; seasons appear only when the recording marker identifies them.") }}</div></v-card>
+                                          </v-menu>
+                                        </div>
+                                      </div>
+                                      <div class="library-head-actions">
+                                        <v-btn-toggle v-model="librarySection" mandatory divided density="compact" variant="outlined" class="section-switch">
+                                          <v-btn value="all" size="small">{{ t("All") }}</v-btn>
+                                          <v-btn value="series" size="small">{{ t("Series") }}</v-btn>
+                                          <v-btn value="series-episodes" size="small">{{ t("Series Episodes") }}</v-btn>
+                                        </v-btn-toggle>
+                                        <v-chip v-if="seriesCatalogResult" variant="tonal">
+                                          {{ t("{count} series", { count: `${seriesCatalogMetadataPresentation.countsPartial ? "~" : ""}${seriesCatalogResult.total}` }) }}
+                                        </v-chip>
+                                      </div>
+                                    </section>
+
+                                    <v-card class="content-card decision-filters">
+                                      <div class="filter-grid">
+                                        <v-combobox
+                                          v-model="seriesCatalogGenre"
+                                          :items="libraryGenres"
+                                          :label="t('Genre')"
+                                          density="compact"
+                                          hide-details
+                                          clearable
+                                          class="filter-select"
+                                          @update:model-value="onSeriesCatalogFilterChange"
+                                        />
+                                        <v-text-field
+                                          v-model="seriesCatalogYearFrom"
+                                          class="filter-year"
+                                          type="number"
+                                          min="1888"
+                                          :label="t('Year from')"
+                                          density="compact"
+                                          hide-details
+                                          clearable
+                                          @update:model-value="onSeriesCatalogFilterChange"
+                                        />
+                                        <v-text-field
+                                          v-model="seriesCatalogYearTo"
+                                          class="filter-year"
+                                          type="number"
+                                          min="1888"
+                                          :label="t('Year to')"
+                                          density="compact"
+                                          hide-details
+                                          clearable
+                                          @update:model-value="onSeriesCatalogFilterChange"
+                                        />
+                                        <v-select
+                                          v-model="seriesCatalogMarkStatus"
+                                          class="filter-status"
+                                          :items="MARK_STATUS_FILTERS"
+                                          item-title="title"
+                                          item-value="value"
+                                          :label="t('Mark status')"
+                                          density="compact"
+                                          hide-details
+                                          clearable
+                                          @update:model-value="onSeriesCatalogFilterChange"
+                                        />
+                                        <DateField
+                                          :model-value="seriesCatalogFrom"
+                                          :label="t('Recorded from')"
+                                          class="filter-date"
+                                          @update:model-value="(value) => { seriesCatalogFrom = value; onSeriesCatalogFilterChange(); }"
+                                        />
+                                        <DateField
+                                          :model-value="seriesCatalogTo"
+                                          :label="t('Recorded to')"
+                                          class="filter-date"
+                                          @update:model-value="(value) => { seriesCatalogTo = value; onSeriesCatalogFilterChange(); }"
+                                        />
+                                        <v-select
+                                          v-model.number="seriesCatalogLimit"
+                                          class="filter-narrow"
+                                          :items="[50, 100, 200, 500]"
+                                          :label="t('Rows')"
+                                          density="compact"
+                                          hide-details
+                                          @update:model-value="onSeriesCatalogFilterChange"
+                                        />
+                                        <v-btn icon="mdi-filter-remove-outline" variant="text" size="small" :title="t('Clear filters')" :aria-label="t('Clear filters')" @click="clearSeriesCatalogFilters" />
+                                      </div>
+                                      <p class="muted small-note">{{ t("Filters select series through matching recordings; season and episode counts cover all recognized recordings.") }}</p>
+                                      <v-alert
+                                        v-if="seriesCatalogMetadataPresentation.indexing || seriesCatalogMetadataPresentation.pending || seriesCatalogMetadataPresentation.countsPartial"
+                                        type="info"
+                                        variant="tonal"
+                                        density="compact"
+                                        class="run-error"
+                                        role="status"
+                                        aria-live="polite"
+                                      >
+                                        <v-progress-linear
+                                          v-if="seriesCatalogMetadataPresentation.indexing"
+                                          :model-value="seriesCatalogMetadataPresentation.percent"
+                                          height="3"
+                                          color="primary"
+                                          :aria-label="t('Metadata index progress')"
+                                        />
+                                        <div v-if="seriesCatalogMetadataPresentation.indexing">{{ t("Metadata index: {processed} of {total} recordings processed.", { processed: seriesCatalogMetadataPresentation.processed, total: seriesCatalogMetadataPresentation.total }) }}</div>
+                                        <div v-if="seriesCatalogMetadataPresentation.pending">{{ t("Sidecar metadata will be updated on the next full run or Media Library rescan.") }}</div>
+                                        <div v-if="seriesCatalogMetadataPresentation.countsPartial">{{ t("Filtered counts are approximate until metadata indexing completes.") }}</div>
+                                      </v-alert>
+                                      <v-alert v-if="seriesCatalogError" type="warning" variant="tonal" density="compact" class="run-error">
+                                        {{ seriesCatalogError }}
+                                        <v-btn size="small" variant="text" @click="loadSeriesCatalog()">{{ t("Retry") }}</v-btn>
+                                      </v-alert>
+                                    </v-card>
+
+                                    <v-card class="content-card table-card">
+                                      <div class="card-heading">
+                                        <h3>{{ t("Series") }}</h3>
+                                        <span class="panel-meta">{{ t("Page {page} of {pages}", { page: seriesCatalogPageNumber, pages: seriesCatalogPageCount }) }}</span>
+                                      </div>
+                                      <v-progress-linear v-if="seriesCatalogLoading && seriesCatalogResult" indeterminate height="3" color="primary" :aria-label="t('Loading the series catalog…')" />
+                                      <div v-if="seriesCatalogLoading && !seriesCatalogResult" class="empty-state" role="status" aria-live="polite">{{ t("Loading the series catalog…") }}</div>
+                                      <div v-else-if="seriesCatalogError" class="empty-state">{{ t("The list could not be loaded — see the message above.") }}</div>
+                                      <div v-else-if="!(seriesCatalogResult?.series ?? []).length" class="empty-state">{{ t("No series matches these filters.") }}</div>
+                                      <div v-else class="table-scroll">
+                                        <table class="data-table">
+                                          <thead>
+                                            <tr>
+                                              <th class="sortable" scope="col" :aria-sort="seriesCatalogSortField === 'name' ? (seriesCatalogSortDescending ? 'descending' : 'ascending') : 'none'" tabindex="0" @click="sortSeriesCatalog('name')" @keydown.enter.prevent="sortSeriesCatalog('name')" @keydown.space.prevent="sortSeriesCatalog('name')">
+                                                {{ t("Series") }}<v-icon v-if="seriesCatalogSortIcon('name')" :icon="seriesCatalogSortIcon('name') ?? ''" size="14" />
+                                              </th>
+                                              <th class="sortable" scope="col" :aria-sort="seriesCatalogSortField === 'seasons' ? (seriesCatalogSortDescending ? 'descending' : 'ascending') : 'none'" tabindex="0" @click="sortSeriesCatalog('seasons')" @keydown.enter.prevent="sortSeriesCatalog('seasons')" @keydown.space.prevent="sortSeriesCatalog('seasons')">
+                                                {{ t("Seasons") }}<v-icon v-if="seriesCatalogSortIcon('seasons')" :icon="seriesCatalogSortIcon('seasons') ?? ''" size="14" />
+                                              </th>
+                                              <th class="sortable" scope="col" :aria-sort="seriesCatalogSortField === 'episodes' ? (seriesCatalogSortDescending ? 'descending' : 'ascending') : 'none'" tabindex="0" @click="sortSeriesCatalog('episodes')" @keydown.enter.prevent="sortSeriesCatalog('episodes')" @keydown.space.prevent="sortSeriesCatalog('episodes')">
+                                                {{ t("Episodes") }}<v-icon v-if="seriesCatalogSortIcon('episodes')" :icon="seriesCatalogSortIcon('episodes') ?? ''" size="14" />
+                                              </th>
+                                              <th scope="col"></th>
+                                            </tr>
+                                          </thead>
+                                          <tbody>
+                                            <tr v-for="row in seriesCatalogResult?.series ?? []" :key="row.key">
+                                              <td>{{ row.name }}</td>
+                                              <td>{{ row.seasons ?? "—" }}</td>
+                                              <td>{{ row.episodes }}</td>
+                                              <td class="row-actions">
+                                                <v-btn size="x-small" variant="text" color="primary" prepend-icon="mdi-playlist-play" @click="openSeriesEpisodes(row.name)">{{ t("Show episodes") }}</v-btn>
+                                              </td>
+                                            </tr>
+                                          </tbody>
+                                        </table>
+                                      </div>
+                                      <div class="pager-buttons library-pager">
+                                        <v-btn size="small" variant="text" :disabled="seriesCatalogOffset === 0" @click="seriesCatalogPage(-1)">{{ t("Previous") }}</v-btn>
+                                        <v-btn size="small" variant="text" :disabled="seriesCatalogOffset + (seriesCatalogResult?.limit ?? 0) >= (seriesCatalogResult?.total ?? 0)" @click="seriesCatalogPage(1)">{{ t("Next") }}</v-btn>
+                                      </div>
+                                    </v-card>
+                                  </v-window-item>
+                                      <v-window-item value="series-episodes">
+                                    <section class="section-heading">
+                                      <div>
+                                        <div class="heading-line"><h2>{{ t("Series Episodes") }} <span class="eyebrow">{{ t("One series, every episode") }}</span></h2>
                                         <v-menu location="bottom start" offset="6">
                                           <template #activator="{ props }">
                                             <v-btn v-bind="props" class="info-button" icon="mdi-information-outline" variant="text" size="small" :title="t('About this view')" :aria-label="t('About this view')" />
@@ -4748,11 +5029,11 @@ onBeforeUnmount(() => {
                                         </v-menu></div>
                                       </div>
                                       <div class="library-head-actions">
-                                        <!-- The switch has to be reachable from both views: the series
-                                             view has no other way back to the full index. -->
+                                        <!-- Keep all three Media Library sections reachable from the detail view. -->
                                         <v-btn-toggle v-model="librarySection" mandatory divided density="compact" variant="outlined" class="section-switch">
                                           <v-btn value="all" size="small">{{ t("All") }}</v-btn>
                                           <v-btn value="series" size="small">{{ t("Series") }}</v-btn>
+                                          <v-btn value="series-episodes" size="small">{{ t("Series Episodes") }}</v-btn>
                                         </v-btn-toggle>
                                         <v-chip v-if="seriesResult && !seriesResult.reason" variant="tonal">
                                           {{ t("{library} in library · {planned} planned · {airing} airings ahead", { library: seriesResult.library_count || 0, planned: seriesResult.planned_count || 0, airing: seriesResult.airing_count || 0 }) }}
@@ -6593,7 +6874,7 @@ body { margin: 0; min-width: 320px; background: var(--bg); caret-color: var(--fo
   background: #c6d4cc; border-radius: 99px; border: 2px solid transparent; background-clip: content-box;
 }
 .table-scroll::-webkit-scrollbar-thumb:hover { background: #adc0b5; background-clip: content-box; }
-a:focus-visible, .v-btn:focus-visible, .clickable-row:focus-visible {
+a:focus-visible, .v-btn:focus-visible, .clickable-row:focus-visible, .data-table th.sortable:focus-visible {
   outline: 2px solid var(--focus); outline-offset: 2px;
 }
 .app-shell { max-width: 1500px; margin: 0 auto; padding: 8px clamp(14px, 2.4vw, 30px) 14px; }

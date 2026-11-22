@@ -3861,6 +3861,72 @@ def create_app(
                 result["pending"] = pending_rows
         return result
 
+    @app.get("/api/library/series")
+    async def get_library_series(
+        request: Request,
+        genre: str | None = None,
+        year_from: int | None = None,
+        year_to: int | None = None,
+        mark_status: str | None = None,
+        from_date: str | None = None,
+        to_date: str | None = None,
+        sort: str = "name",
+        limit: int = 100,
+        offset: int = 0,
+    ):
+        """Catalog recorded series from the last indexed library snapshot."""
+        user = current_user(request)
+        mark_user = user.username if user is not None else None
+        if mark_status is not None and mark_status not in MOVIE_STATUSES:
+            raise HTTPException(status_code=400, detail="Unbekannter Status")
+        if mark_user is None or mark_status is None:
+            mark_status_ids = None
+        elif mark_status == "neu":
+            classified = frozenset(service.media_marks.ids_with_any_status(mark_user))
+            mark_status_ids = frozenset(service.works.all_ids()) - classified
+        else:
+            mark_status_ids = frozenset(
+                service.media_marks.status_ids(mark_user, mark_status)
+            )
+
+        library = service.last_library
+        movies = library.movies if library is not None else ()
+        metadata_worker = service.library_metadata_worker
+        indexed_count, indexed_total = metadata_worker.progress
+        metadata_complete = metadata_worker.complete
+        metadata_filter = bool(genre or from_date or to_date) or any(
+            value is not None for value in (year_from, year_to)
+        )
+
+        def catalog() -> dict[str, object]:
+            with metadata_worker.lock:
+                return procedures_module.library_series(
+                    movies,
+                    episode_patterns=service.config.series.episode_patterns,
+                    indexed_metadata=metadata_worker.rows,
+                    mark_status_ids=mark_status_ids,
+                    tmdb_of=service.works.tmdb_for if mark_status_ids is not None else None,
+                    genre_filter=genre,
+                    year_from=year_from,
+                    year_to=year_to,
+                    from_date=from_date,
+                    to_date=to_date,
+                    sort=sort,
+                    limit=limit,
+                    offset=offset,
+                )
+
+        result = await asyncio.to_thread(catalog)
+        result["metadata_index"] = {
+            "processed": indexed_count,
+            "total": indexed_total,
+            "complete": metadata_complete,
+            "running": metadata_worker.running,
+            "pending": metadata_worker.pending,
+        }
+        result["total_exact"] = not (metadata_filter and not metadata_complete)
+        return result
+
     def require_library_admin(request: Request) -> User:
         user = current_user(request)
         if user is None:

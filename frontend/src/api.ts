@@ -17,6 +17,7 @@ import type {
   PoolTask,
   PoolTasks,
   SeriesResponse,
+  SeriesCatalogResponse,
   StatusResponse,
   TimerResponse,
 } from "./types";
@@ -407,6 +408,18 @@ export interface LibraryQuery {
   markStatus?: string | null;
 }
 
+export interface LibrarySeriesQuery {
+  genre?: string | null;
+  yearFrom?: number | null;
+  yearTo?: number | null;
+  markStatus?: string | null;
+  fromDate?: string | null;
+  toDate?: string | null;
+  sort?: string;
+  limit?: number;
+  offset?: number;
+}
+
 export function getLibrary(query: LibraryQuery = {}): Promise<LibraryResponse> {
   const params = new URLSearchParams();
   if (query.q) params.set("q", query.q);
@@ -427,6 +440,22 @@ export function getLibrary(query: LibraryQuery = {}): Promise<LibraryResponse> {
   params.set("limit", String(query.limit ?? 100));
   params.set("offset", String(query.offset ?? 0));
   return request(`/api/library?${params.toString()}`);
+}
+
+export function getLibrarySeries(
+  query: LibrarySeriesQuery = {},
+): Promise<SeriesCatalogResponse> {
+  const params = new URLSearchParams();
+  if (query.genre) params.set("genre", query.genre);
+  if (query.yearFrom != null) params.set("year_from", String(query.yearFrom));
+  if (query.yearTo != null) params.set("year_to", String(query.yearTo));
+  if (query.markStatus) params.set("mark_status", query.markStatus);
+  if (query.fromDate) params.set("from_date", query.fromDate);
+  if (query.toDate) params.set("to_date", query.toDate);
+  if (query.sort) params.set("sort", query.sort);
+  params.set("limit", String(query.limit ?? 100));
+  params.set("offset", String(query.offset ?? 0));
+  return request(`/api/library/series?${params.toString()}`);
 }
 
 export async function getLibraryMoveTargets(): Promise<string[]> {

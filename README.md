@@ -921,9 +921,42 @@ The recording index the last scan built, browsable with the filters the other
 lists have: title fragment, genre, root, log status, length, arrival window, release
 year (`Jahr von` / `Jahr bis`), page size and paging.
 
-Every column can be ordered: click its header to sort ascending, click again for
-descending, or pick the field and the arrow in the toolbar. Title and release year
-are the fields the *server* can order, so they also decide which rows a page holds;
+The tab has three subviews: **All** is the recording index, **Series** is the
+catalog, and **Series Episodes** keeps the existing per-series view of library
+episodes, planned recordings and upcoming airings.
+
+The catalog shows one row per recognized recorded series. A configured episode
+marker can establish the series; an unmarked main title is recognized after it
+appears in at least three indexed recordings. A dash alone does not promote a
+one-off title. A marker-bearing later segment remains the series identity for a
+spin-off.
+
+Episode totals count distinct normalized episode titles, not file copies. For an
+already recognized series, a terminal four-digit year after the episode title is
+excluded from episode identity: `Morden im Norden - Am Abgrund` and `Morden im
+Norden - Am Abgrund (2024)` are one episode. A `.txt` description may corroborate
+a match, but it is not an exact- or semantic-similarity key; runtime identity is
+the recognized series key plus the yearless normalized episode title. Sidecars
+are metadata, never separate episodes.
+
+Genre, inclusive release-year, account-specific Mark Status and inclusive
+Recorded-date filters combine with AND for one recording. A series appears when
+at least one recording matches every active filter. Missing year or recorded
+date values do not match an active corresponding range. Displayed season and
+episode counts still cover every indexed episode of that series; seasons are
+counted only when a configured marker supplies the season number, and an unknown
+count displays as `—`. Metadata-backed filtered totals remain approximate until
+the background index completes.
+
+The Series catalog sorts **Series**, **Seasons** and **Episodes** across all
+matching series before paging. Names sort case-insensitively, counts numerically,
+and missing season counts stay last in either direction. The action column is not
+sortable, and the catalog keeps its own sort state.
+
+In **All**, every data column can be ordered: click its header to sort ascending,
+click again for descending, or pick the field and the arrow in the toolbar. Title
+and release year are the fields the *server* can order, so they also decide which
+rows a page holds;
 genre, recorded, resolution, length, log and errors are read from the file per row
 and therefore order what is loaded. The line under the filters says which of the two
 is in effect. `total` is always the number of matching recordings, never the page —
