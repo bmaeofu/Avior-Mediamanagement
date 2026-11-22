@@ -12,6 +12,12 @@ The library endpoint filters the complete recording index but returns at most 50
 
 The current `series_episodes()` title splitter also treats any segment ending in `(digits)` as the series segment. For `Morden im Norden - Am Abgrund (2024)`, that can mistake the episode's year suffix for a series marker. The shared title parser must distinguish this form from marker-bearing series names so the approved example groups under `Morden im Norden`.
 
+## Observed sidecar evidence
+
+The two supplied `.txt` files have the same `Title` and `Series` values, and their plot text before the `||` broadcast metadata is exactly identical (430 characters after decoding). Their `Info` values differ: `Deutschland 2023` versus `Spielfilm Deutschland 2024`. This supports treating the files as the same series episode despite the filename suffix. It does not prove which process added `(2024)` to the filename.
+
+Descriptions are corroborating evidence, not an independent episode identity key. The catalog does not automatically merge different episode titles based on exact or semantic description similarity.
+
 ## Approved architecture
 
 Keep the feature inside the Media Library. Its subviews become `All`, `Series Episodes` (the current detail view), and `Series` (the new catalog). Do not add a top-level navigation item or change the Media Library role policy.
@@ -24,7 +30,7 @@ Use a shared title-splitting helper from both the existing `series_episodes()` p
 
 - The library's indexed video files (`.mkv` and `.mp4`) are the episode candidates. Adjacent `.log` and `.txt` sidecars are metadata, not additional recordings or episodes.
 - An unmarked `Main title - Episode title` is a valid episode when `Main title` resolves to an already recognized series. It needs no season or episode number, and a single recording can add an episode to that known series. A dash alone does not establish an arbitrary new series.
-- In `Morden im Norden - Am Abgrund (2024)`, `Morden im Norden` is the recognized series and `Am Abgrund` is the episode. If the index already contains `Am Abgrund` without a year suffix or with a different year suffix, this recording is the same episode, not a second one.
+- In `Morden im Norden - Am Abgrund (2024)`, `Morden im Norden` is the recognized series and `Am Abgrund` is the episode. If the index already contains `Am Abgrund` without a year suffix or with a different year suffix, this recording is the same episode, not a second one. The matching description corroborates that identity; descriptions do not merge otherwise different episode-title keys.
 - Where an explicit episode marker identifies a later segment as a spin-off title, keep using that segment as the series identity, as the existing Series Episodes view does.
 - Group series case-insensitively by the normalized series key and display the readable series label.
 - Count unique normalized episode identities, not file copies. Under a recognized series, a terminal four-digit year suffix is ignored for episode matching, so year variants of the same episode do not increase the count.
@@ -69,4 +75,5 @@ Update the README to describe the new subviews, episode/year parsing, counts, fi
 - No changes to movie-db, authentication, user data, timer planning, recording scans, or the Media Library's access policy.
 - No new series-classification threshold or rule based solely on a title separator. Use existing series recognition; a lone dashed title without a recognized series key is not a series.
 - No counting or parsing of `.log` and `.txt` sidecars as episodes.
+- No automatic exact or semantic description-based episode matching. Description text is corroborating evidence only; normalized series and yearless episode titles determine identity.
 - No changes to the existing Series Episodes response beyond sharing the corrected title-splitting behavior.
