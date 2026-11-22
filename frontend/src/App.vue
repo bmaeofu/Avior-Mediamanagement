@@ -3866,8 +3866,8 @@ onBeforeUnmount(() => {
                   :loading="globalLoading"
                   @update:model-value="onGlobalQuery"
                 />
-                <DateField :model-value="globalFrom" :label="t('Added from')" class="filter-date" @update:model-value="(value) => { globalFrom = value; onGlobalFilter(); }" />
-                <DateField :model-value="globalTo" :label="t('Added to')" class="filter-date" @update:model-value="(value) => { globalTo = value; onGlobalFilter(); }" />
+                <DateField :model-value="globalFrom" :label="t('Recorded from')" class="filter-date" @update:model-value="(value) => { globalFrom = value; onGlobalFilter(); }" />
+                <DateField :model-value="globalTo" :label="t('Recorded to')" class="filter-date" @update:model-value="(value) => { globalTo = value; onGlobalFilter(); }" />
                 <v-select v-model="globalGenre" :items="globalGenres" :label="t('Genre')" density="compact" hide-details clearable @update:model-value="onGlobalFilter" />
                 <v-text-field v-model="globalMinMinutes" type="number" min="0" suffix="min" :label="t('Duration from')" class="filter-narrow" density="compact" hide-details @update:model-value="onGlobalFilter" />
                 <v-text-field v-model="globalMaxMinutes" type="number" min="0" suffix="min" :label="t('Duration to')" class="filter-narrow" density="compact" hide-details @update:model-value="onGlobalFilter" />
@@ -4480,13 +4480,13 @@ onBeforeUnmount(() => {
                                             />
                                             <DateField
                                               :model-value="libraryFrom"
-                                              :label="t('Added from')"
+                                              :label="t('Recorded from')"
                                               class="filter-date"
                                               @update:model-value="(value) => { libraryFrom = value; loadLibrary(true); }"
                                             />
                                             <DateField
                                               :model-value="libraryTo"
-                                              :label="t('Added to')"
+                                              :label="t('Recorded to')"
                                               class="filter-date"
                                               @update:model-value="(value) => { libraryTo = value; loadLibrary(true); }"
                                             />
