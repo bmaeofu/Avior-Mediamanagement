@@ -50,6 +50,24 @@ def test_metadata_extraction_reuses_sidecar_year_genre_and_log_parsers(tmp_path)
     assert saved["errors"] == 2
     assert saved["log_status"] == "current"
 
+def test_metadata_extraction_keeps_series_name_from_txt(tmp_path) -> None:
+    series_name = "42 - Die Antwort auf fast alles"
+    recording = movie(tmp_path / "42 - Die Antwort auf fast alles - Mikrobiom.mkv")
+    recording.path.with_suffix(".txt").write_text(
+        "[0]\nTitle=42 - Die Antwort auf fast alles\n"
+        "Info=Beherrscht uns das Mikrobiom?\n"
+        f"Series={series_name}\n",
+        encoding="utf-8",
+    )
+
+    saved = read_movie_metadata(
+        recording,
+        resolution_pattern=r"\b(\d{3,4}x\d{3,4})\b",
+        audio_window_seconds=25,
+    )
+
+    assert saved.get("series_name") == series_name
+
 
 def test_recorded_date_uses_created_then_log_fallbacks(tmp_path) -> None:
     created = movie(tmp_path / "Created.mkv")
@@ -207,6 +225,49 @@ def test_worker_resumes_matching_mtimes_and_reprocesses_changed_video(tmp_path) 
     assert calls == [recording.modified, changed.modified]
     assert store.get(path.as_posix(), recording.modified) is None
     assert store.get(path.as_posix(), changed.modified)["year"] == 2020
+
+def test_restored_library_reprocesses_missing_series_metadata(tmp_path) -> None:
+    recording = movie(tmp_path / "42 - Die Antwort auf fast alles - Mikrobiom.mkv")
+    library = build_index((recording,))
+    store = LibraryMetadataIndex(tmp_path / "metadata.sqlite")
+    store.upsert_batch(
+        [
+            {
+                "path": recording.path.as_posix(),
+                "video_mtime": recording.modified,
+                "series_name": None,
+            }
+        ]
+    )
+    extracted: list[str] = []
+    extracted_event = threading.Event()
+
+    def extract(item):
+        extracted.append(item.path.stem)
+        extracted_event.set()
+        return {"path": item.path.as_posix(), "series_name": "42 - Die Antwort auf fast alles"}
+
+    worker = LibraryMetadataWorker(store, extractor=extract)
+    worker.restore_library(library)
+
+    async def run() -> None:
+        worker.start()
+        try:
+            assert await asyncio.to_thread(extracted_event.wait, 1)
+            for _ in range(500):
+                if worker.complete:
+                    return
+                await asyncio.sleep(0.01)
+            raise AssertionError(f"metadata indexing stalled at {worker.progress}")
+        finally:
+            await worker.stop()
+
+    asyncio.run(run())
+
+    assert extracted == [recording.path.stem]
+    assert store.get(recording.path.as_posix(), recording.modified)["series_name"] == (
+        "42 - Die Antwort auf fast alles"
+    )
 
 def test_restoring_library_waits_for_scan_before_extracting(tmp_path) -> None:
     recording = movie(tmp_path / "Film.mkv")

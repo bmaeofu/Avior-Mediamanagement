@@ -38,6 +38,45 @@ def sidecar_fields(recording: Path) -> tuple[int | None, str | None, int | None]
 
 
 
+
+def sidecar_fields(recording: Path) -> tuple[int | None, str | None, int | None]:
+    """The cached release year, Info line and duration from a recording sidecar."""
+    base = str(recording.with_suffix(""))
+    for suffix in (".txt", ".log"):
+        try:
+            modified = Path(base + suffix).stat().st_mtime
+        except OSError:
+            continue
+        return _sidecar_fields(base, modified)
+    return None, None, None
+
+
+@lru_cache(maxsize=8192)
+def _sidecar_series_name(path: str, modified: float) -> str | None:
+    try:
+        text = read_text_file(Path(path))
+    except OSError:
+        return None
+    for line in text.splitlines():
+        key, separator, value = line.partition("=")
+        if separator and key.strip().casefold() == "series":
+            return value.strip() or None
+    return None
+
+
+def sidecar_series_name(recording: Path) -> str | None:
+    """The `.txt` Series field, cached per sidecar version."""
+    path = sidecar_path(recording, "txt")
+    if path is None:
+        return None
+    try:
+        modified = path.stat().st_mtime
+    except OSError:
+        return None
+    return _sidecar_series_name(str(path), modified)
+
+
+
 import os
 import re
 from dataclasses import dataclass, field, replace

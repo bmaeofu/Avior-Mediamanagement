@@ -34,6 +34,37 @@ def test_metadata_survives_reopen_and_nullable_fields_stay_missing(tmp_path) -> 
     assert saved["genre"] is None
     assert saved["info_line"] == "Dokumentation"
 
+def test_existing_metadata_schema_adds_series_name_without_losing_rows(tmp_path) -> None:
+    database = tmp_path / "library-metadata.sqlite"
+    with sqlite3.connect(database) as connection:
+        connection.execute(
+            """
+            CREATE TABLE library_metadata (
+                path TEXT PRIMARY KEY NOT NULL,
+                video_mtime REAL NOT NULL,
+                recorded_at TEXT,
+                year INTEGER,
+                genre TEXT,
+                info_line TEXT,
+                duration_minutes INTEGER,
+                resolution TEXT,
+                audio TEXT,
+                errors INTEGER,
+                log_status TEXT
+            )
+            """
+        )
+        connection.execute(
+            "INSERT INTO library_metadata (path, video_mtime, info_line) VALUES (?, ?, ?)",
+            ("/media/Film.mkv", 123.5, "Dokumentation"),
+        )
+
+    upgraded = LibraryMetadataIndex(database).get("/media/Film.mkv", 123.5)
+
+    assert upgraded is not None
+    assert upgraded["series_name"] is None
+    assert upgraded["info_line"] == "Dokumentation"
+
 
 def test_changed_video_mtime_replaces_the_stale_row(tmp_path) -> None:
     index = LibraryMetadataIndex(tmp_path / "library-metadata.sqlite")

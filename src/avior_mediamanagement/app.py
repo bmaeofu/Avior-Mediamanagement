@@ -4310,17 +4310,25 @@ def create_app(
         """Every episode of one series: in the library, planned, upcoming."""
         mark_user = (current_user(request).username if current_user(request) else None)
         library = service.last_library
-        result = procedures_module.series_episodes(
-            name,
-            decisions=service.last_decisions,
-            timer_rows=await all_timer_rows(),
-            library=library.movies if library is not None else (),
-            patterns=service.config.series.episode_patterns,
-            limit=limit,
-            # The container runs in UTC; "ahead" has to mean ahead of the
-            # operator's day, not ahead of Greenwich.
-            today=datetime.now(ZoneInfo(service.config.timer.timezone)).date(),
-        )
+        metadata_worker = service.library_metadata_worker
+        timer_rows = await all_timer_rows()
+
+        def series_detail():
+            with metadata_worker.lock:
+                return procedures_module.series_episodes(
+                    name,
+                    decisions=service.last_decisions,
+                    timer_rows=timer_rows,
+                    library=library.movies if library is not None else (),
+                    patterns=service.config.series.episode_patterns,
+                    indexed_metadata=metadata_worker.rows,
+                    limit=limit,
+                    # The container runs in UTC; "ahead" has to mean ahead of the
+                    # operator's day, not ahead of Greenwich.
+                    today=datetime.now(ZoneInfo(service.config.timer.timezone)).date(),
+                )
+
+        result = await asyncio.to_thread(series_detail)
         result["freshness"] = service.freshness()
         return service.with_quality(service.with_play_links(result), mark_user)
 
@@ -4397,17 +4405,25 @@ def create_app(
                 "note": "Nothing was started. The interface shows a button for the operator.",
             }
         if name == "series_episodes":
-            result = procedures_module.series_episodes(
-                str(arguments.get("name") or ""),
-                decisions=service.last_decisions,
-                timer_rows=await all_timer_rows(),
-                library=movies,
-                patterns=service.config.series.episode_patterns,
-                # 500 is the procedure's own cap: a chat answer about "the newest"
-                # needs the end of the list, and a default of 100 hid it.
-                limit=number(arguments.get("limit"), 500),
-                today=today,
-            )
+            metadata_worker = service.library_metadata_worker
+            timer_rows = await all_timer_rows()
+
+            def series_detail():
+                with metadata_worker.lock:
+                    return procedures_module.series_episodes(
+                        str(arguments.get("name") or ""),
+                        decisions=service.last_decisions,
+                        timer_rows=timer_rows,
+                        library=movies,
+                        patterns=service.config.series.episode_patterns,
+                        indexed_metadata=metadata_worker.rows,
+                        # 500 is the procedure's own cap: a chat answer about "the newest"
+                        # needs the end of the list, and a default of 100 hid it.
+                        limit=number(arguments.get("limit"), 500),
+                        today=today,
+                    )
+
+            result = await asyncio.to_thread(series_detail)
             result["freshness"] = service.freshness()
             return service.with_play_links(result)
         if name == "include_broadcast":

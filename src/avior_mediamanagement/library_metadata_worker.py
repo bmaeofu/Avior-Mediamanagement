@@ -15,6 +15,7 @@ from .library import (
     log_recorded_at,
     sidecar_fields,
     sidecar_recorded_at,
+    sidecar_series_name,
 )
 from .library_metadata import LibraryMetadataIndex
 
@@ -31,6 +32,7 @@ def read_movie_metadata(
     """Extract the existing sidecar and log facts for one scanned video."""
     sidecar_year, sidecar_info, _txt_duration = sidecar_fields(movie.path)
     info_line = sidecar_info or movie.info_line
+    series_name = sidecar_series_name(movie.path) or ""
     facts = log_facts_for(
         movie.path,
         resolution_pattern=resolution_pattern,
@@ -54,6 +56,7 @@ def read_movie_metadata(
         "year": movie.year if movie.year is not None else sidecar_year,
         "genre": library_genre(movie.path, movie.path.stem, info_line=info_line or "") or None,
         "info_line": info_line,
+        "series_name": series_name,
         "duration_minutes": duration_minutes,
         "resolution": resolution,
         "audio": None if multichannel is None else ("5.1" if multichannel else "2.0"),
@@ -115,7 +118,7 @@ class LibraryMetadataWorker:
         return self._ready and not self.complete and not self._running
 
     def restore_library(self, library: LibraryIndex) -> None:
-        """Restore matching saved rows without reading or changing sidecar data."""
+        """Restore matching rows, re-enriching cached rows missing series names."""
         self._snapshot = library
         self._revision += 1
         self._processed = 0
@@ -180,6 +183,7 @@ class LibraryMetadataWorker:
             except OSError:
                 continue
             row = dict(self.extractor(movie))
+            row.setdefault("series_name", "")
             try:
                 if movie.path.stat().st_mtime != expected_mtime:
                     continue
@@ -214,16 +218,32 @@ class LibraryMetadataWorker:
                     return
                 if revision != self._revision:
                     continue
+                missing_series = {
+                    path for path, row in saved.items() if row.get("series_name") is None
+                }
                 await asyncio.to_thread(self._replace_rows, saved)
-                self._processed = len(saved)
+                self._processed = len(saved) - len(missing_series)
                 self._ready = True
-                if not self._enrichment_requested:
+                if self._enrichment_requested:
+                    pending = [
+                        movie
+                        for movie in movies
+                        if movie.modified is not None
+                        and (
+                            movie.path.as_posix() not in saved
+                            or movie.path.as_posix() in missing_series
+                        )
+                    ]
+                elif missing_series:
+                    # The cache predates series identity; do not scan new paths.
+                    pending = [
+                        movie
+                        for movie in movies
+                        if movie.modified is not None
+                        and movie.path.as_posix() in missing_series
+                    ]
+                else:
                     break
-                pending = [
-                    movie
-                    for movie in movies
-                    if movie.modified is not None and movie.path.as_posix() not in saved
-                ]
                 progressed = False
                 self._running = bool(pending)
                 try:

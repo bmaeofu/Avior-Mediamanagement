@@ -312,6 +312,7 @@ def test_app_start_keeps_missing_metadata_pending_until_rescan(tmp_path: Path) -
                 "path": cached.path.as_posix(),
                 "video_mtime": cached.modified,
                 "genre": "saved",
+                "series_name": "",
             }
         ]
     )
@@ -452,6 +453,7 @@ def test_library_metadata_filters_and_sorts_across_the_full_index(tmp_path: Path
                 "year": 1990 + number % 30,
                 "genre": "alpha" if number == 599 else "doku",
                 "info_line": "Dokumentation",
+                "series_name": "",
                 "duration_minutes": 600 - number,
                 "resolution": "1920x1080",
                 "audio": "5.1",
@@ -557,6 +559,7 @@ def test_library_series_route_filters_sorts_and_pages(tmp_path: Path) -> None:
                 "video_mtime": movie.modified,
                 "genre": "crime" if index in {0, 3} else "drama",
                 "year": 2024 if index in {0, 3} else 2020,
+                "series_name": "",
                 "recorded_at": (
                     "2026-11-20T20:00:00" if index in {0, 3} else "2025-01-01T20:00:00"
                 ),
@@ -632,6 +635,68 @@ def test_library_series_route_filters_sorts_and_pages(tmp_path: Path) -> None:
     assert first["series"][0]["name"] == "Beta"
     assert second["series"][0]["name"] == "Alpha"
 
+
+def test_series_episodes_route_uses_txt_series_name(tmp_path: Path) -> None:
+    series_name = "42 - Die Antwort auf fast alles"
+    media = tmp_path / "series"
+    media.mkdir()
+    movies = []
+    for episode in ("Mikrobiom", "Psychopathisch", "Mikroben"):
+        path = media / f"{episode}.mkv"
+        path.write_bytes(b"video")
+        path.with_suffix(".txt").write_text(
+            "[0]\nTitle=42 - Die Antwort auf fast alles\n"
+            f"Info={episode}\nSeries={series_name}\n",
+            encoding="utf-8",
+        )
+        movies.append(index_entry(path, modified=path.stat().st_mtime))
+    library = build_index(
+        tuple(movies),
+        scanned_roots=(str(media),),
+        root_counts={str(media): len(movies)},
+    )
+    config_path = tmp_path / "config.yaml"
+    write_config(config_path)
+    app = create_app(
+        config_path,
+        tmp_path / "state",
+        client=FakeDvbms(),
+        library_scanner=lambda _roots, **_kwargs: library,
+        start_scheduler=False,
+        require_auth=False,
+    )
+
+    async def run() -> tuple[dict, dict]:
+        async with app.router.lifespan_context(app):
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app), base_url="http://test"
+            ) as web:
+                rescan = await web.post(
+                    "/api/library/rescan", json={"roots": ["/media/tv"]}
+                )
+                assert rescan.status_code == 200
+                worker = app.state.timer_service.library_metadata_worker
+                for _ in range(500):
+                    if worker.complete:
+                        break
+                    await asyncio.sleep(0.01)
+                assert worker.complete
+                catalog = await web.get("/api/library/series")
+                detail = await web.get(
+                    "/api/series-episodes", params={"name": series_name}
+                )
+                return catalog.json(), detail.json()
+
+    catalog, detail = asyncio.run(run())
+
+    assert catalog["series"][0]["name"] == series_name
+    assert catalog["series"][0]["episodes"] == 3
+    assert detail["library_count"] == 3
+    assert {row["episode"] for row in detail["library"]} == {
+        "Mikrobiom",
+        "Psychopathisch",
+        "Mikroben",
+    }
 
 def test_metadata_filter_marks_partial_results_until_backfill_finishes(tmp_path: Path) -> None:
     media = tmp_path / "media"

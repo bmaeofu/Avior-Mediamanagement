@@ -44,6 +44,214 @@ def test_library_series_deduplicates_year_variants_for_known_episode() -> None:
     episode = next(row for row in detail["library"] if row["episode"] == "Am Abgrund")
     assert episode["copies"] == 2
 
+def test_library_series_prefers_txt_series_name_to_first_title_segment() -> None:
+    import avior_mediamanagement.procedures as procedures_module
+    from avior_mediamanagement.config import load_config
+
+    series_name = "42 - Die Antwort auf fast alles"
+    library = [
+        recording("42 - Die Antwort auf fast alles - Mikrobiom"),
+        recording("42 - Die Antwort auf fast alles - Psychopathisch"),
+        recording("42 - Die Antwort auf fast alles - Mikroben"),
+    ]
+    indexed_metadata = {
+        movie.path.as_posix(): {"series_name": series_name} for movie in library
+    }
+
+    result = procedures_module.library_series(
+        library,
+        episode_patterns=load_config("config.example.yaml", {}).series.episode_patterns,
+        indexed_metadata=indexed_metadata,
+    )
+
+    assert result["total"] == 1
+    assert result["series"][0]["name"] == series_name
+    assert result["series"][0]["episodes"] == 3
+
+def test_series_episodes_uses_txt_series_name_for_hyphenated_titles() -> None:
+    from avior_mediamanagement.config import load_config
+
+    series_name = "42 - Die Antwort auf fast alles"
+    library = [
+        recording("Mikrobiom"),
+        recording("Psychopathisch"),
+        recording("Mikroben"),
+    ]
+    indexed_metadata = {
+        movie.path.as_posix(): {"series_name": series_name} for movie in library
+    }
+
+    result = series_episodes(
+        series_name,
+        decisions=[],
+        timer_rows=[],
+        library=library,
+        patterns=load_config("config.example.yaml", {}).series.episode_patterns,
+        indexed_metadata=indexed_metadata,
+        today=date(2026, 11, 1),
+    )
+
+    assert result["library_count"] == 3
+    assert {row["episode"] for row in result["library"]} == {
+        "Mikrobiom",
+        "Psychopathisch",
+        "Mikroben",
+    }
+
+def test_library_series_does_not_promote_unrecognized_dashed_title() -> None:
+    import avior_mediamanagement.procedures as procedures_module
+
+    result = procedures_module.library_series([recording("Film - Subtitle")])
+
+    assert result["total"] == 0
+    assert result["series"] == []
+
+
+def test_library_series_preserves_marker_based_spinoffs() -> None:
+    import avior_mediamanagement.procedures as procedures_module
+    from avior_mediamanagement.config import load_config
+
+    patterns = load_config("config.example.yaml", {}).series.episode_patterns
+    result = procedures_module.library_series(
+        [recording("In aller Freundschaft - Die jungen Ärzte (120) - Versteckte Wunden")],
+        episode_patterns=patterns,
+    )
+
+    assert result["total"] == 1
+    assert result["series"][0]["name"] == "Die jungen Ärzte"
+    assert result["series"][0]["episodes"] == 1
+
+
+def test_library_series_counts_known_seasons_and_leaves_unknown_missing() -> None:
+    import avior_mediamanagement.procedures as procedures_module
+    from avior_mediamanagement.config import load_config
+
+    patterns = load_config("config.example.yaml", {}).series.episode_patterns
+    library = [
+        recording("Morden im Norden S01E01 - Erste Folge"),
+        recording("Morden im Norden S01E02 - Zweite Folge"),
+        recording("Morden im Norden S02E01 - Dritte Folge"),
+        recording("SOKO Wismar - Folge eins"),
+        recording("SOKO Wismar - Folge zwei"),
+        recording("SOKO Wismar - Folge drei"),
+    ]
+
+    result = procedures_module.library_series(library, episode_patterns=patterns)
+    rows = {row["name"]: row for row in result["series"]}
+
+    assert rows["Morden im Norden"]["seasons"] == 2
+    assert rows["Morden im Norden"]["episodes"] == 3
+    assert rows["SOKO Wismar"]["seasons"] is None
+
+
+def test_library_series_filters_membership_but_keeps_full_counts() -> None:
+    import avior_mediamanagement.procedures as procedures_module
+    from avior_mediamanagement.config import load_config
+
+    patterns = load_config("config.example.yaml", {}).series.episode_patterns
+    library = [
+        recording("Morden im Norden - Am Abgrund"),
+        recording("Morden im Norden - Andere Folge"),
+        recording("Morden im Norden - Noch eine Folge"),
+    ]
+    ids_by_path = {movie.path.as_posix(): index for index, movie in enumerate(library, start=1)}
+    indexed_metadata = {
+        movie.path.as_posix(): {
+            "video_mtime": movie.modified,
+            "genre": "crime" if index == 1 else "drama",
+            "year": 2024 if index == 1 else 2020,
+            "recorded_at": "2026-11-20T20:00:00" if index == 1 else "2025-01-01T20:00:00",
+        }
+        for index, movie in enumerate(library, start=1)
+    }
+
+    result = procedures_module.library_series(
+        library,
+        episode_patterns=patterns,
+        indexed_metadata=indexed_metadata,
+        mark_status_ids=frozenset({1}),
+        tmdb_of=lambda path: ids_by_path[path],
+        genre_filter="crime",
+        year_from=2024,
+        year_to=2024,
+        from_date="2026-11-20",
+        to_date="2026-11-20",
+    )
+
+    assert result["total"] == 1
+    assert result["series"][0]["name"] == "Morden im Norden"
+    assert result["series"][0]["episodes"] == 3
+    assert result["series"][0]["seasons"] is None
+
+
+def test_library_series_sorts_before_paging() -> None:
+    import avior_mediamanagement.procedures as procedures_module
+    from avior_mediamanagement.config import load_config
+
+    patterns = load_config("config.example.yaml", {}).series.episode_patterns
+    library = [
+        recording("Alpha - Erste Folge"),
+        recording("Alpha - Zweite Folge"),
+        recording("Alpha - Dritte Folge"),
+        recording("Beta (120) - Eine Folge"),
+    ]
+
+    first = procedures_module.library_series(
+        library, episode_patterns=patterns, sort="episodes-desc", limit=1, offset=0
+    )
+    second = procedures_module.library_series(
+        library, episode_patterns=patterns, sort="episodes-desc", limit=1, offset=1
+    )
+
+    assert first["total"] == 2
+    assert first["series"][0]["name"] == "Alpha"
+    assert second["series"][0]["name"] == "Beta"
+
+
+    from avior_mediamanagement.config import load_config
+    patterns = load_config("config.example.yaml", {}).series.episode_patterns
+    result = series_episodes(
+        "Morden im Norden",
+        decisions=[],
+        timer_rows=[],
+        library=[
+            recording("Morden im Norden - Am Abgrund (2024)"),
+            recording("Morden im Norden - Andere Folge"),
+            recording("Morden im Norden - Noch eine Folge"),
+        ],
+        patterns=patterns,
+        today=date(2026, 11, 1),
+    )
+
+    assert result["library_count"] == 3
+    assert "Am Abgrund" in {row["episode"] for row in result["library"]}
+
+def test_library_series_deduplicates_year_variants_for_known_episode() -> None:
+    import avior_mediamanagement.procedures as procedures_module
+    from avior_mediamanagement.config import load_config
+
+    patterns = load_config("config.example.yaml", {}).series.episode_patterns
+    library = [
+        recording("Morden im Norden - Am Abgrund"),
+        recording("Morden im Norden - Am Abgrund (2024)"),
+        recording("Morden im Norden - Andere Folge"),
+        recording("Morden im Norden - Noch eine Folge"),
+    ]
+    result = procedures_module.library_series(library, episode_patterns=patterns)
+
+    row = next(row for row in result["series"] if row["name"] == "Morden im Norden")
+    assert row["episodes"] == 3
+    detail = series_episodes(
+        "Morden im Norden",
+        decisions=[],
+        timer_rows=[],
+        library=library,
+        patterns=patterns,
+        today=date(2026, 11, 1),
+    )
+    episode = next(row for row in detail["library"] if row["episode"] == "Am Abgrund")
+    assert episode["copies"] == 2
+
 def test_library_series_does_not_promote_unrecognized_dashed_title() -> None:
     import avior_mediamanagement.procedures as procedures_module
 
