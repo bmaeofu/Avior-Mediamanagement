@@ -94,6 +94,9 @@ class LibraryMetadataWorker:
         self._wake: asyncio.Event | None = None
         self._task: asyncio.Task[None] | None = None
         self._stopping = False
+        self._enrichment_requested = False
+        self._ready = False
+        self._running = False
 
     @property
     def progress(self) -> tuple[int, int]:
@@ -103,15 +106,36 @@ class LibraryMetadataWorker:
     def complete(self) -> bool:
         return self._processed == self._total
 
-    def set_library(self, library: LibraryIndex) -> None:
-        """Queue the newest complete library snapshot for the single worker."""
+    @property
+    def running(self) -> bool:
+        return self._running
+
+    @property
+    def pending(self) -> bool:
+        return self._ready and not self.complete and not self._running
+
+    def restore_library(self, library: LibraryIndex) -> None:
+        """Restore matching saved rows without reading or changing sidecar data."""
         self._snapshot = library
         self._revision += 1
         self._processed = 0
         self._total = len(library.movies)
+        self._enrichment_requested = False
+        self._ready = False
         if self._wake is not None:
             self._wake.set()
 
+
+    def set_library(self, library: LibraryIndex) -> None:
+        """Queue the newest snapshot for sidecar enrichment."""
+        self._snapshot = library
+        self._revision += 1
+        self._processed = 0
+        self._total = len(library.movies)
+        self._enrichment_requested = True
+        self._ready = False
+        if self._wake is not None:
+            self._wake.set()
     def start(self) -> None:
         """Start the background task once the application lifespan is active."""
         if self._task is not None:
@@ -192,23 +216,30 @@ class LibraryMetadataWorker:
                     continue
                 await asyncio.to_thread(self._replace_rows, saved)
                 self._processed = len(saved)
+                self._ready = True
+                if not self._enrichment_requested:
+                    break
                 pending = [
                     movie
                     for movie in movies
                     if movie.modified is not None and movie.path.as_posix() not in saved
                 ]
                 progressed = False
-                for start in range(0, len(pending), self.batch_size):
-                    if self._stopping or revision != self._revision:
-                        break
-                    batch = pending[start : start + self.batch_size]
-                    rows = await asyncio.to_thread(self._read_and_store_batch, batch)
-                    if revision != self._revision:
-                        break
-                    if rows:
-                        await asyncio.to_thread(self._merge_rows, rows)
-                        self._processed += len(rows)
-                        progressed = True
+                self._running = bool(pending)
+                try:
+                    for start in range(0, len(pending), self.batch_size):
+                        if self._stopping or revision != self._revision:
+                            break
+                        batch = pending[start : start + self.batch_size]
+                        rows = await asyncio.to_thread(self._read_and_store_batch, batch)
+                        if revision != self._revision:
+                            break
+                        if rows:
+                            await asyncio.to_thread(self._merge_rows, rows)
+                            self._processed += len(rows)
+                            progressed = True
+                finally:
+                    self._running = False
                 if self._stopping:
                     return
                 if revision != self._revision:

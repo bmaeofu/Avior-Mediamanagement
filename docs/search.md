@@ -80,13 +80,15 @@ looking like "nothing found".
 Names, paths, file times and episode identity come from the scanned snapshot.
 Genre, sidecar year and Info line, recorded date/time, duration, resolution,
 audio layout, log state and errors come from the persistent metadata index,
-which a background worker fills in bounded batches from adjacent `.txt` and
-`.log` files. Filtering, counting, sorting and pagination use the full match set.
+which a background worker fills in bounded batches only after a full
+reconciliation with a library scan (`scan_library=true`) or an explicit Media
+Library rescan. At service startup, matching SQLite rows are restored without
+opening sidecars; missing rows remain pending until an allowed scan.
 
 While that index is incomplete, metadata-filter counts are marked partial and
-metadata-based sorts are provisional; the response and UI show indexing
-progress. Rows are keyed by video-file modification time, so restarts reuse
-matching metadata and a sidecar-only change does not invalidate the row.
+metadata-based sorts are provisional. The response and UI distinguish active
+progress from pending work. Rows are keyed by video-file modification time, so
+a sidecar-only `.txt` or `.log` change does not invalidate a row.
 
 Names are collated the same way on both sides (`Ü` at `U`, `ß` as `ss`), so the
 page the server picks and the order the table shows agree.

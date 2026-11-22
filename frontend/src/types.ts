@@ -330,6 +330,8 @@ export interface MetadataIndexProgress {
   processed: number;
   total: number;
   complete: boolean;
+  running: boolean;
+  pending: boolean;
 }
 
 export interface LibraryResponse {

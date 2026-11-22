@@ -3896,7 +3896,7 @@ onBeforeUnmount(() => {
               <template v-if="globalQuery.trim() || globalHasFilters">
                 <p class="muted small-note global-sort-note">{{ globalSortLabel }}</p>
                 <v-alert
-                  v-if="globalMetadataPresentation.indexing || globalMetadataPresentation.countsPartial"
+                  v-if="globalMetadataPresentation.indexing || globalMetadataPresentation.pending || globalMetadataPresentation.countsPartial"
                   type="info"
                   variant="tonal"
                   density="compact"
@@ -3912,6 +3912,7 @@ onBeforeUnmount(() => {
                     :aria-label="t('Metadata index progress')"
                   />
                   <div v-if="globalMetadataPresentation.indexing">{{ t("Metadata index: {processed} of {total} recordings processed.", { processed: globalMetadataPresentation.processed, total: globalMetadataPresentation.total }) }}</div>
+                  <div v-if="globalMetadataPresentation.pending">{{ t("Sidecar metadata will be updated on the next full run or Media Library rescan.") }}</div>
                   <div v-if="globalMetadataPresentation.countsPartial">{{ t("Filtered counts are approximate until metadata indexing completes.") }}</div>
                 </v-alert>
                 <section class="global-group">
@@ -4546,7 +4547,7 @@ onBeforeUnmount(() => {
                                             {{ t("{shown} matching rows on this page. Genre, root, log status, mark status, date, year and length filters apply before pagination.", { shown: visibleLibraryRows.length }) }}
                                           </p>
                                           <v-alert
-                                            v-if="libraryMetadataPresentation.indexing || libraryMetadataPresentation.countsPartial"
+                                            v-if="libraryMetadataPresentation.indexing || libraryMetadataPresentation.pending || libraryMetadataPresentation.countsPartial"
                                             type="info"
                                             variant="tonal"
                                             density="compact"
@@ -4562,6 +4563,7 @@ onBeforeUnmount(() => {
                                               :aria-label="t('Metadata index progress')"
                                             />
                                             <div v-if="libraryMetadataPresentation.indexing">{{ t("Metadata index: {processed} of {total} recordings processed.", { processed: libraryMetadataPresentation.processed, total: libraryMetadataPresentation.total }) }}</div>
+                                            <div v-if="libraryMetadataPresentation.pending">{{ t("Sidecar metadata will be updated on the next full run or Media Library rescan.") }}</div>
                                             <div v-if="libraryMetadataPresentation.countsPartial">{{ t("Filtered counts are approximate until metadata indexing completes.") }}</div>
                                           </v-alert>
                                           <v-alert v-if="libraryError" type="warning" variant="tonal" density="compact" class="run-error">

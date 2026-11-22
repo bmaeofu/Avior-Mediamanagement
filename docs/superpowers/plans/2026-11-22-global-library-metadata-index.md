@@ -4,7 +4,7 @@
 
 **Goal:** Build a persistent background metadata index so global Media Library filters and sort orders cover the full indexed library without synchronously parsing sidecars per search.
 
-**Architecture:** Keep `library-index.json` as the fast source of file identity, names, filename year and video mtimes. Add a SQLite index for values derived from `.txt`/`.log` or other file metadata; populate it asynchronously in bounded batches at startup and after scans, keyed by video path and video mtime. Query code combines the two indexes before filtering, sorting and paging; the UI reports indexing progress and partial totals until the backfill is complete.
+**Architecture:** Keep `library-index.json` as the fast source of file identity, names, filename year and video mtimes. Add a SQLite index for values derived from `.txt`/`.log` or other file metadata; on startup, restore matching metadata rows from SQLite without reading or statting media files. Populate missing/stale rows asynchronously in bounded batches only after a full reconciliation with `scan_library=true` or an explicit Media Library rescan. Query code combines the two indexes before filtering, sorting and paging; the UI distinguishes active enrichment from work pending until an allowed scan.
 
 **Tech Stack:** Python 3.12, SQLite, FastAPI/asyncio, Vue 3/Vuetify, pytest, Vitest.
 
@@ -17,7 +17,7 @@
 - Use one long-lived worker task; an in-flight batch finishes before it switches to the newest snapshot, so cancelled `asyncio.to_thread` calls cannot overlap SQLite writes.
 - Bulk reads and stale-path cleanup must handle SQLite's parameter limit by chunking or a temporary table.
 - Keep missing/unreadable metadata as NULL; one bad sidecar must not abort the backfill.
-- Persist bounded batches so interrupted backfills resume after restart.
+- At startup, restore metadata rows read-only; sidecar IO is allowed only after a full reconciliation with `scan_library=true` or an explicit Media Library rescan.
 - Do not report a metadata-filter count as complete while its required index rows are still pending.
 - Test commands run from `C:/repos/DVBviewer_timer`; Python tests use `PYTHONPATH="src;C:/repos/movie_nfo_lib" .venv/Scripts/python.exe -m pytest`.
 
@@ -52,16 +52,16 @@
 
 **Interfaces:**
 - A worker receives the current `LibraryIndex`, `LibraryMetadataIndex`, and a batch size; it extracts the derived fields for one batch at a time.
-- The service owns one long-lived worker task, starts it at lifespan startup and signals it after each full library scan. A newer scan replaces the pending snapshot; the active batch commits before the worker switches to it. Shutdown waits for the active batch and worker to stop.
+- The service owns one long-lived worker task, started at lifespan startup. Startup restores matching SQLite rows without sidecar IO; only a full library scan or explicit Media Library rescan queues enrichment. A newer scan replaces the pending snapshot; the active batch finishes before the worker switches to it. Shutdown waits for the active batch and worker to stop.
 - A bounded read helper returns recorded date, sidecar-year fallback, source Info line, derived genre, duration, resolution, audio layout, error count and log status for one `MovieFile` using existing parsers.
 
 - [x] Write tests for metadata extraction precedence (`.txt` Date/Time, then Created, then `.log` date), sidecar-year and Info-line extraction, and NULL values when sidecars are absent.
 - [x] Write async worker tests showing batches persist before completion, cancellation leaves resumable progress, a restart skips rows with matching video mtime, changed video mtime is reprocessed, and API-loop heartbeat continues while the worker performs blocking reads.
 - [x] Run `PYTHONPATH="src;C:/repos/movie_nfo_lib" .venv/Scripts/python.exe -m pytest -q tests/test_library_metadata_worker.py`; verify the tests fail before implementation.
-- [x] Start the worker after restoring `last_library`; enqueue the latest snapshot after a full scan. Read/write batches through `asyncio.to_thread`, check video mtime before each read, persist NULL for missing data, and persist the row's checked mtime even when no date is found. Derive progress by comparing current snapshot path/mtime pairs with persisted rows.
+- [x] Restore matching rows from SQLite at startup without sidecar IO; leave missing rows pending. Queue enrichment only after a full scan or explicit rescan. Read/write batches through `asyncio.to_thread`, check video mtime before each read, persist NULL for missing data, and persist the row's checked mtime even when no date is found.
 - [x] Do not re-read solely because `.txt`/`.log` mtime changed; document that the video mtime is the approved invalidator.
 - [x] On scan replacement, process only paths in the newest snapshot and remove stale index rows after the new path set is committed.
-- [x] Re-run worker tests and focused app lifecycle tests; verify restart resumes rather than restarts from zero.
+- [x] Run focused worker and app lifecycle tests; verify startup performs no sidecar extraction, while a later full scan/rescan resumes pending rows and refreshes changed video mtimes.
 - [x] Include the worker and tests in the final integrated commit through the eval `commit` namespace.
 
 ### Task 3: Exact full-library filtering and sorting
@@ -94,7 +94,7 @@
 
 **Interfaces:**
 - `LibraryResponse` carries metadata indexing progress/completeness.
-- The Search everywhere area shows processed/total while incomplete and labels filtered counts partial; it removes the warning only when the index is complete.
+- The Search everywhere area shows active processed/total progress while enrichment runs and a pending message when a trigger is required; filtered counts stay partial until the index is complete.
 - The existing Media Library and Search everywhere filter names continue to say Recorded from/to and use the exact indexed dates.
 
 - [x] Add a focused test for mapping metadata progress and ensuring the UI state differentiates incomplete from complete counts.
@@ -104,3 +104,27 @@
 - [x] Run `npx vue-tsc --noEmit`, `npm test`, and `npm run build` from `frontend/`.
 - [x] Run `PYTHONPATH="src;C:/repos/movie_nfo_lib" .venv/Scripts/python.exe -m pytest -q tests/test_library_metadata.py tests/test_library_metadata_worker.py tests/test_library_search.py tests/test_app.py`.
 - [x] Commit the UI and documentation through the eval `commit` namespace; push the finished branch with `git push`.
+
+### Task 5: Gate metadata enrichment on full scans or rescans
+
+**Files:**
+- Modify: `src/avior_mediamanagement/app.py`
+- Modify: `src/avior_mediamanagement/library_metadata_worker.py`
+- Modify: `frontend/src/types.ts`, `frontend/src/metadataIndexPresentation.ts`, and `frontend/src/App.vue`
+- Modify: `README.md` and `docs/search.md`
+- Test: `tests/test_library_metadata_worker.py`, `tests/test_app.py`, and `frontend/src/metadataIndexPresentation.test.ts`
+
+**Interfaces:**
+- `LibraryMetadataWorker.restore_library(library: LibraryIndex)` loads only matching rows from `LibraryMetadataIndex`; it does not stat video paths, read sidecars, write rows, or delete stale rows.
+- `LibraryMetadataWorker.set_library(library: LibraryIndex)` remains the enrichment trigger; production callers are full reconciliation with `scan_library=true` and explicit Media Library rescan only.
+- `metadata_index` exposes whether enrichment is active or pending so the UI does not show a moving progress bar while waiting for an allowed scan.
+
+- [x] **Step 1: Write a failing worker test.** Add `test_restoring_library_waits_for_scan_before_extracting` to `tests/test_library_metadata_worker.py`. Create one video and a worker with an extractor that records calls; queue a restore-only snapshot and start the worker. Assert no extractor call, incomplete progress, and pending state. Then call `set_library`, wait for completion, and assert exactly one extraction.
+- [x] **Step 2: Run the worker test and confirm the expected failure.** Run `PYTHONPATH="src;C:/repos/movie_nfo_lib" .venv/Scripts/python.exe -m pytest -q tests/test_library_metadata_worker.py::test_restoring_library_waits_for_scan_before_extracting`; expect failure because restore-only queueing is not implemented.
+- [x] **Step 3: Write a failing app lifecycle test.** Add `test_app_start_keeps_missing_metadata_pending_until_rescan` to `tests/test_app.py`. Persist a library snapshot and matching metadata row, recreate the app with that state, instrument the worker extractor, enter lifespan, and assert cached metadata is restored with zero extractor calls. Also assert a non-scan reconciliation leaves missing rows pending until `/api/library/rescan` queues them.
+- [x] **Step 4: Run the app lifecycle test and confirm it fails on startup extraction.** Run `PYTHONPATH="src;C:/repos/movie_nfo_lib" .venv/Scripts/python.exe -m pytest -q tests/test_app.py::test_app_start_keeps_missing_metadata_pending_until_rescan`; expect the old startup queue to process a missing row.
+- [x] **Step 5: Implement restore-only worker mode and scan-gated enrichment.** Replace the constructor's startup `set_library(last_library)` call with `restore_library(last_library)`. The worker restores matching SQLite rows and stops before `read_movie_metadata`, `upsert_batch`, or `remove_missing`; full scan and rescan callers continue using `set_library`.
+- [x] **Step 6: Expose active and pending state.** Add typed `running` and `pending` fields to `metadata_index`; render progress only while running, and render a waiting-for-full-run-or-rescan message for pending work. Add focused presentation tests for both states and for completion.
+- [x] **Step 7: Document the trigger rule.** Update README and `docs/search.md`: startup restores cached SQLite data only; sidecar enrichment runs after a full reconciliation with `scan_library=true` or explicit Media Library rescan; partial results remain labeled until enrichment completes.
+- [x] **Step 8: Verify the affected behavior.** Run the two focused Python tests and `npm test -- src/metadataIndexPresentation.test.ts` from `frontend/`; then run `npx vue-tsc --noEmit` and the focused backend metadata/app tests.
+- [ ] **Step 9: Commit the implementation and documentation with the eval `commit` namespace, then push the current branch.**

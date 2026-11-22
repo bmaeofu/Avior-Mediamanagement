@@ -280,6 +280,130 @@ def test_full_library_scan_queues_sidecar_metadata_in_background(tmp_path: Path)
     assert saved["info_line"] == "Dokumentation"
 
 
+def test_app_start_keeps_missing_metadata_pending_until_rescan(tmp_path: Path) -> None:
+    media = tmp_path / "media"
+    media.mkdir()
+    cached_path = media / "Cached.mkv"
+    cached_path.write_bytes(b"video")
+    cached = index_entry(cached_path, modified=cached_path.stat().st_mtime)
+    missing_path = media / "Missing.mkv"
+    missing_path.write_bytes(b"video")
+    missing = index_entry(missing_path, modified=missing_path.stat().st_mtime)
+    library = build_index(
+        (cached, missing),
+        scanned_roots=(str(media),),
+        root_counts={str(media): 2},
+    )
+    config_path = tmp_path / "config.yaml"
+    state_path = tmp_path / "state"
+    write_config(config_path)
+    initial = create_app(
+        config_path,
+        state_path,
+        client=FakeDvbms(),
+        library_scanner=lambda _roots, **_kwargs: library,
+        start_scheduler=False,
+    )
+    initial_service = initial.state.timer_service
+    asyncio.run(initial_service._save_library(library))
+    initial_service.library_metadata.upsert_batch(
+        [
+            {
+                "path": cached.path.as_posix(),
+                "video_mtime": cached.modified,
+                "genre": "saved",
+            }
+        ]
+    )
+
+    restarted = create_app(
+        config_path,
+        state_path,
+        client=FakeDvbms(),
+        library_scanner=lambda _roots, **_kwargs: library,
+        start_scheduler=False,
+    )
+    service = restarted.state.timer_service
+    worker = service.library_metadata_worker
+    extracted: list[str] = []
+    original_extractor = worker.extractor
+
+    def extract(recording):
+        extracted.append(recording.path.stem)
+        return original_extractor(recording)
+
+    worker.extractor = extract
+
+    async def run() -> None:
+        async with restarted.router.lifespan_context(restarted):
+            for _ in range(500):
+                if worker.pending or worker.complete:
+                    break
+                await asyncio.sleep(0.01)
+            assert worker.pending
+            assert extracted == []
+            assert worker.rows[cached.path.as_posix()]["genre"] == "saved"
+            await service.reconcile_once(scan_library=False)
+            assert worker.pending
+            assert extracted == []
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=restarted), base_url="http://test"
+            ) as web:
+                before_rescan = await web.get("/api/library")
+                assert before_rescan.json()["metadata_index"]["pending"] is True
+                assert before_rescan.json()["metadata_index"]["running"] is False
+                response = await web.post("/api/library/rescan", json={"roots": [str(media)]})
+                assert response.status_code == 200
+            for _ in range(500):
+                if worker.complete:
+                    break
+                await asyncio.sleep(0.01)
+            assert worker.complete
+
+    asyncio.run(run())
+    assert extracted == ["Missing"]
+
+def test_full_reconciliation_enriches_sidecars(tmp_path: Path) -> None:
+    media = tmp_path / "media"
+    media.mkdir()
+    video = media / "Film.mkv"
+    video.write_bytes(b"video")
+    video.with_suffix(".txt").write_text(
+        "[0]\nDate=20.11.2026\nTime=19:38:00\nInfo=Dokumentation\n",
+        encoding="utf-8",
+    )
+    recording = index_entry(video, modified=video.stat().st_mtime)
+    library = build_index(
+        (recording,),
+        scanned_roots=(str(media),),
+        root_counts={str(media): 1},
+    )
+    config_path = tmp_path / "config.yaml"
+    write_config(config_path)
+    app = create_app(
+        config_path,
+        tmp_path / "state",
+        client=FakeDvbms(),
+        library_scanner=lambda _roots, **_kwargs: library,
+        start_scheduler=False,
+    )
+    service = app.state.timer_service
+    worker = service.library_metadata_worker
+
+    async def run() -> None:
+        async with app.router.lifespan_context(app):
+            await service.reconcile_once()
+            for _ in range(500):
+                if worker.complete and worker.progress == (1, 1):
+                    break
+                await asyncio.sleep(0.01)
+            assert worker.complete
+
+    asyncio.run(run())
+    saved = service.library_metadata.get(video.as_posix(), video.stat().st_mtime)
+    assert saved is not None
+    assert saved["recorded_at"] == "2026-11-20T19:38:00"
+
 
 
 def test_library_metadata_filters_and_sorts_across_the_full_index(tmp_path: Path) -> None:

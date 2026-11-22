@@ -207,3 +207,39 @@ def test_worker_resumes_matching_mtimes_and_reprocesses_changed_video(tmp_path) 
     assert calls == [recording.modified, changed.modified]
     assert store.get(path.as_posix(), recording.modified) is None
     assert store.get(path.as_posix(), changed.modified)["year"] == 2020
+
+def test_restoring_library_waits_for_scan_before_extracting(tmp_path) -> None:
+    recording = movie(tmp_path / "Film.mkv")
+    library = build_index((recording,))
+    store = LibraryMetadataIndex(tmp_path / "metadata.sqlite")
+    extracted: list[str] = []
+
+    def extract(item):
+        extracted.append(item.path.stem)
+        return {"path": item.path.as_posix(), "genre": "doku"}
+
+    worker = LibraryMetadataWorker(store, extractor=extract)
+    worker.restore_library(library)
+
+    async def run() -> None:
+        worker.start()
+        try:
+            for _ in range(500):
+                if worker.pending:
+                    break
+                await asyncio.sleep(0.01)
+            assert worker.pending
+            assert worker.progress == (0, 1)
+            assert extracted == []
+
+            worker.set_library(library)
+            for _ in range(500):
+                if worker.complete:
+                    break
+                await asyncio.sleep(0.01)
+            assert worker.complete
+        finally:
+            await worker.stop()
+
+    asyncio.run(run())
+    assert extracted == ["Film"]

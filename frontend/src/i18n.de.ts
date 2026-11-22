@@ -570,6 +570,8 @@ export const de: Record<string, string> = {
     "Metadatenindex: {processed} von {total} Aufnahmen verarbeitet.",
   "Filtered counts are approximate until metadata indexing completes.":
     "Gefilterte Trefferzahlen sind erst exakt, wenn die Metadatenindizierung abgeschlossen ist.",
+  "Sidecar metadata will be updated on the next full run or Media Library rescan.":
+    "Sidecar-Metadaten werden beim nächsten vollständigen Lauf oder Rescan der Media Library aktualisiert.",
   "Metadata index progress": "Fortschritt des Metadatenindex",
   "Sorted by {field} ({order}) across all {total} hits.":
     "Sortiert nach {field} ({order}) über alle {total} Treffer.",

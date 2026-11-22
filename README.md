@@ -831,11 +831,14 @@ The Overview cross-search and Media Library filter, count and order matches from
 the complete scanned library before pagination. Names and file times come from
 the scan snapshot; recorded date/time, genre, sidecar release year and Info
 line, duration, resolution, audio layout, log state and errors come from a
-metadata index. A background worker enriches it in bounded batches and resumes
-matching rows after a restart. Both views show its progress; metadata-filtered
-totals are marked approximate and metadata-based ordering provisional until
-enrichment finishes. Metadata rows are keyed by path and video-file mtime, so a
-change to only a `.txt` or `.log` sidecar does not refresh indexed metadata.
+metadata index. A background worker enriches it in bounded batches only after a
+full reconciliation with a library scan (`scan_library=true`) or an explicit
+Media Library rescan. On service startup, matching SQLite rows are restored
+without opening sidecars; missing rows remain pending until an allowed scan.
+Both views show active progress or pending status. Metadata-filtered totals are
+approximate and metadata-based ordering provisional until enrichment finishes.
+Metadata rows are keyed by path and video-file mtime, so a change to only a
+`.txt` or `.log` sidecar does not refresh indexed metadata.
 
 | Input | Meaning |
 |---|---|

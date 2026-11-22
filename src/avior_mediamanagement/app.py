@@ -837,7 +837,7 @@ class TimerApplication:
             audio_window_seconds=self.config.media.log_quality.audio_start_window_seconds,
         )
         if self.last_library is not None:
-            self.library_metadata_worker.set_library(self.last_library)
+            self.library_metadata_worker.restore_library(self.last_library)
         # The genre count walks every recording once; it is kept beside the index
         # it describes instead of being recounted for every search.
         self._genres_known: tuple[LibraryIndex, int] | None = None
@@ -3729,6 +3729,8 @@ def create_app(
             "processed": indexed_count,
             "total": indexed_total,
             "complete": metadata_complete,
+            "running": metadata_worker.running,
+            "pending": metadata_worker.pending,
         }
         result["total_exact"] = not (metadata_filter and not metadata_complete)
         result = service.with_quality(
