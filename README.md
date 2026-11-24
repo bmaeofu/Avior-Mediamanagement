@@ -672,21 +672,15 @@ the planned EPG slot and marks a file too short only when the shortfall exceeds
 its configured tolerance. Defaults: 2 minutes for slots up to 10 minutes, 3 up to
 60, 4 up to 90, 5 up to 120, and 6 for longer slots.
 
-A name match alone does not make a pool recording redundant: the timer plan's
-criteria decide, read from the library copy's own recording log. The recording
-counts as a duplicate only when the plan would not record it again. It stays
-unique when the library copy has a missing or unusable log, an `Errors:` sum above
-zero, or a `log_include` hit — the new recording would replace that copy — and when
-it offers a better audio layout (multichannel against stereo) or at least
-`quality.resolution_min_improvement_percent` more pixels, which Avior-Go replaces
-or keeps beside the existing file. An inferior pool file follows
-`lower_quality_action`: with `discard` it is a duplicate, with `keep` Avior-Go
-keeps it beside the better copy, so it stays unique. A missing or unusable log,
-`Errors:` above zero or a `log_include` hit in the library copy always keeps the
-recording unique: the plan would record that replacement.
-When both current logs provide an error count, fewer errors make that copy better;
-more errors make it worse, and equal counts defer to picture and audio quality.
-`lower_quality_action` still decides whether to keep an inferior pool copy.
+Current name matches place pool recordings under "Film in the library" regardless
+of quality; "Not in the library" contains only recordings without a current
+match. "Existing verdict" is a separate comparison with the matched library
+copy and never changes group membership.
+
+When both current logs provide an error count, fewer errors make that copy
+better; more errors make it worse, and equal counts defer to picture and audio
+quality. `lower_quality_action` still controls whether an inferior pool copy is
+retained.
 
 A move carries every file of the recording — `.ts`, `.log`, `.ts.INFO.log`,
 `.txt` — so the archive never holds half a recording. Nothing is deleted and
@@ -749,6 +743,9 @@ maintenance:
 The bands are inclusive. A recording is moved when `shortfall > tolerance`; one
 inside the tolerance stays, and so does one whose `.txt` or `.log` cannot be
 read — the task reports those under "could not be measured" instead of guessing.
+
+Shortfall and library presence are independent. A too-short recording with a
+library match remains under "Film in the library", with its comparison verdict.
 
 Live first run on `/recording_pool/NewFileTooShort`: 52 recordings, 13 flagged,
 39 kept.

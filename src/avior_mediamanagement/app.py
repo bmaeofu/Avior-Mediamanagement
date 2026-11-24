@@ -2568,14 +2568,7 @@ class TimerApplication:
             }
 
         def unmatched_row(recording: object) -> dict[str, object]:
-            """A pool recording the plan will not discard, with the copy it found.
-
-            The library entry is known - the verdict only said the pool copy is
-            the better one - so the row keeps it: "play existing" and the text
-            files beside that copy stay reachable, and the operator can compare
-            before deciding by hand.
-            """
-            match = scan.match_for(recording.stem)
+            """A pool recording with no match in the current library index."""
             video = video_file(recording.files)
             return {
                 "stem": recording.stem,
@@ -2599,22 +2592,11 @@ class TimerApplication:
                 "duration": recording.duration,
                 "files": [entry.name for entry in recording.files],
                 "path": video.as_posix() if video is not None else None,
-                "library_path": (
-                    match.library_path.as_posix() if match is not None else None
-                ),
-                "library_size": match.library_size if match is not None else None,
-                "library_duration_minutes": (
-                    round(match.library_duration_seconds / 60)
-                    if match is not None and match.library_duration_seconds
-                    else None
-                ),
-                "library_resolution": (
-                    f"{match.library_width}x{match.library_height}"
-                    if match is not None and match.library_width and match.library_height
-                    else None
-                ),
-                # Why the row is not a duplicate: "better" kept it on purpose.
-                "verdict": match.verdict if match is not None else None,
+                "library_path": None,
+                "library_size": None,
+                "library_duration_minutes": None,
+                "library_resolution": None,
+                "verdict": None,
             }
 
         return self.with_play_links(

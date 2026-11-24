@@ -135,25 +135,16 @@ class PoolScan:
 
     @property
     def duplicates(self) -> tuple[PoolMatch, ...]:
-        """Name matches whose copy the plan would not replace.
-
-        A pool recording with the better picture is no duplicate: discarding it
-        would throw away the copy the operator wants. The same holds when any
-        library copy would be replaced - a broken log, encoding errors or a
-        `log_include` hit. It is offered under "unique" instead, where a move
-        stays a manual decision.
-        """
-        replaceable = {
-            match.recording.stem for match in self.matches if match.verdict == "better"
-        }
-        return tuple(
-            match for match in self.matches if match.recording.stem not in replaceable
-        )
+        """Pool recordings with a library match, regardless of quality verdict."""
+        return self.matches
 
     @property
     def unique(self) -> tuple[PoolRecording, ...]:
-        matched = {match.recording.stem for match in self.duplicates}
-        return tuple(rec for rec in self.recordings if rec.stem not in matched)
+        """Pool recordings with no match in the current library index."""
+        matched = {match.recording.stem for match in self.matches}
+        return tuple(
+            recording for recording in self.recordings if recording.stem not in matched
+        )
 
     def match_for(self, stem: str) -> PoolMatch | None:
         return next((match for match in self.matches if match.recording.stem == stem), None)
@@ -427,13 +418,11 @@ def scan_pool(
     log_facts: Callable[[Path], LogFacts | None] | None = None,
     lower_quality_action: str = "discard",
 ) -> PoolScan:
-    """Match every recording in the pool against the library index.
+    """Match every recording in the pool against the current library index.
 
-    Read-only: the scan reports what *could* be moved, and leaves the decision
-    to the operator. A name that exists in the library makes the pool recording
-    redundant - the rule Avior-Go applies when it decides what to keep. With a
-    log reader the same criteria as the timer plan apply: a library copy the plan
-    would replace does not make the pool file redundant.
+    A name match places a recording in the library group regardless of quality.
+    The match carries a separate verdict comparing the pool and library copies.
+    The scan is read-only and leaves moves to the operator.
     """
     policy = policy or PoolPolicy()
     recordings: list[PoolRecording] = []
@@ -998,13 +987,12 @@ def scan_short(
         # name or in the release year.
         by_avior = avior_index(library.movies, policy.strip_patterns) if policy.strip_patterns else {}
         tiers = quality_tier_index(library.movies, policy.quality_tier_pattern)
-        for recording in recordings:
+        for recording_index, recording in enumerate(recordings):
             # The copy is answered by the name search over the current index. The
             # `DupPath` in Avior-Go's own report names the file of a comparison
             # that already happened and goes stale as soon as that file is renamed.
             hits = library_candidates(library, identities[recording.stem], by_avior, tiers)
-            # One copy the recording does not beat is enough: the film is here.
-            # A copy the plan would replace keeps the recording unique.
+            # Group membership depends on the library match, not its verdict.
             threshold = quality.resolution_min_improvement_percent if quality else 20
             verdicts = [
                 (
@@ -1022,22 +1010,19 @@ def scan_short(
             ]
             if hits:
                 hits_by_name.setdefault(recording.name, hits[0])
-            matches = [movie for movie, verdict in verdicts if verdict != "better"]
             replaced = [movie for movie, verdict in verdicts if verdict == "better"]
-            # Which copy is the better one: the same sentence the duplicate
-            # pools show. The first match decides, like it decides the group.
+            # Prefer a non-better verdict; if every match is better, use the first.
             decided = next(
                 (verdict for _movie, verdict in verdicts if verdict != "better"), None
             ) or next((verdict for _movie, verdict in verdicts), None)
-            if replaced or not matches:
-                if hits:
-                    # The recording would replace a copy (better picture, broken
-                    # log) or is longer than every copy: keeping it is the point,
-                    # so it is never offered for a move.
-                    better.add(recording.stem)
-                unique.append(replace(recording, comparison=decided))
+            if replaced:
+                better.add(recording.stem)
+            if hits:
+                compared = replace(recording, comparison=decided)
+                recordings[recording_index] = compared
+                duplicates.append(compared)
             else:
-                duplicates.append(replace(recording, comparison=decided))
+                unique.append(recording)
 
     return ShortScan(
         source=source,
