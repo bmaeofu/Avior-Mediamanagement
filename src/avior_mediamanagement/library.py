@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from functools import lru_cache
+
 def sidecar_fields(recording: Path) -> tuple[int | None, str | None, int | None]:
     """The cached release year, Info line and duration from a recording sidecar."""
     base = str(recording.with_suffix(""))
