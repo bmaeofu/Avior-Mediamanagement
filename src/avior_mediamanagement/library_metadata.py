@@ -14,6 +14,7 @@ _FIELDS = (
     "genre",
     "info_line",
     "series_name",
+    "series_name_source",
     "duration_minutes",
     "resolution",
     "audio",
@@ -49,6 +50,7 @@ class LibraryMetadataIndex:
                     genre TEXT,
                     info_line TEXT,
                     series_name TEXT,
+                    series_name_source TEXT,
                     duration_minutes INTEGER,
                     resolution TEXT,
                     audio TEXT,
@@ -63,6 +65,10 @@ class LibraryMetadataIndex:
             }
             if "series_name" not in columns:
                 connection.execute("ALTER TABLE library_metadata ADD COLUMN series_name TEXT")
+            if "series_name_source" not in columns:
+                connection.execute(
+                    "ALTER TABLE library_metadata ADD COLUMN series_name_source TEXT"
+                )
 
     def get(self, path: str, video_mtime: float) -> dict[str, object] | None:
         """Return metadata only for the version currently in the library."""

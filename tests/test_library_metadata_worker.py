@@ -69,6 +69,42 @@ def test_metadata_extraction_keeps_series_name_from_txt(tmp_path) -> None:
     assert saved.get("series_name") == series_name
 
 
+def test_metadata_extraction_prefers_title_to_series_field(tmp_path) -> None:
+    series_title = "42 - Die Antwort auf fast alles"
+    recording = movie(tmp_path / "42 - Folge.mkv")
+    recording.path.with_suffix(".txt").write_text(
+        f"[0]\nTitle={series_title}\nSeries=42\n",
+        encoding="utf-8",
+    )
+
+    saved = read_movie_metadata(
+        recording,
+        resolution_pattern=r"\b(\d{3,4}x\d{3,4})\b",
+        audio_window_seconds=25,
+    )
+
+    assert saved["series_name"] == series_title
+    assert saved["series_name_source"] == "title"
+
+
+def test_metadata_extraction_falls_back_to_series_when_title_is_missing(tmp_path) -> None:
+    recording = movie(tmp_path / "Morden im Norden - Folge.mkv")
+    recording.path.with_suffix(".txt").write_text(
+        "[0]\nSeries=Morden im Norden\n",
+        encoding="utf-8",
+    )
+
+    saved = read_movie_metadata(
+        recording,
+        resolution_pattern=r"\b(\d{3,4}x\d{3,4})\b",
+        audio_window_seconds=25,
+    )
+
+    assert saved["series_name"] == "Morden im Norden"
+    assert saved["series_name_source"] == "series"
+
+
+
 def test_recorded_date_uses_created_then_log_fallbacks(tmp_path) -> None:
     created = movie(tmp_path / "Created.mkv")
     created.path.with_suffix(".txt").write_text(
@@ -226,7 +262,8 @@ def test_worker_resumes_matching_mtimes_and_reprocesses_changed_video(tmp_path) 
     assert store.get(path.as_posix(), recording.modified) is None
     assert store.get(path.as_posix(), changed.modified)["year"] == 2020
 
-def test_restored_library_reprocesses_missing_series_metadata(tmp_path) -> None:
+
+def test_restored_library_reprocesses_legacy_series_metadata(tmp_path) -> None:
     recording = movie(tmp_path / "42 - Die Antwort auf fast alles - Mikrobiom.mkv")
     library = build_index((recording,))
     store = LibraryMetadataIndex(tmp_path / "metadata.sqlite")
@@ -235,7 +272,7 @@ def test_restored_library_reprocesses_missing_series_metadata(tmp_path) -> None:
             {
                 "path": recording.path.as_posix(),
                 "video_mtime": recording.modified,
-                "series_name": None,
+                "series_name": "42",
             }
         ]
     )
@@ -245,7 +282,11 @@ def test_restored_library_reprocesses_missing_series_metadata(tmp_path) -> None:
     def extract(item):
         extracted.append(item.path.stem)
         extracted_event.set()
-        return {"path": item.path.as_posix(), "series_name": "42 - Die Antwort auf fast alles"}
+        return {
+            "path": item.path.as_posix(),
+            "series_name": "42 - Die Antwort auf fast alles",
+            "series_name_source": "title",
+        }
 
     worker = LibraryMetadataWorker(store, extractor=extract)
     worker.restore_library(library)
@@ -265,9 +306,11 @@ def test_restored_library_reprocesses_missing_series_metadata(tmp_path) -> None:
     asyncio.run(run())
 
     assert extracted == [recording.path.stem]
-    assert store.get(recording.path.as_posix(), recording.modified)["series_name"] == (
-        "42 - Die Antwort auf fast alles"
-    )
+    saved = store.get(recording.path.as_posix(), recording.modified)
+    assert saved is not None
+    assert saved["series_name"] == "42 - Die Antwort auf fast alles"
+    assert saved["series_name_source"] == "title"
+
 
 def test_restoring_library_waits_for_scan_before_extracting(tmp_path) -> None:
     recording = movie(tmp_path / "Film.mkv")

@@ -63,6 +63,7 @@ def test_existing_metadata_schema_adds_series_name_without_losing_rows(tmp_path)
 
     assert upgraded is not None
     assert upgraded["series_name"] is None
+    assert upgraded["series_name_source"] is None
     assert upgraded["info_line"] == "Dokumentation"
 
 

@@ -313,6 +313,7 @@ def test_app_start_keeps_missing_metadata_pending_until_rescan(tmp_path: Path) -
                 "video_mtime": cached.modified,
                 "genre": "saved",
                 "series_name": "",
+                "series_name_source": "",
             }
         ]
     )
@@ -454,6 +455,7 @@ def test_library_metadata_filters_and_sorts_across_the_full_index(tmp_path: Path
                 "genre": "alpha" if number == 599 else "doku",
                 "info_line": "Dokumentation",
                 "series_name": "",
+                "series_name_source": "",
                 "duration_minutes": 600 - number,
                 "resolution": "1920x1080",
                 "audio": "5.1",
@@ -560,6 +562,7 @@ def test_library_series_route_filters_sorts_and_pages(tmp_path: Path) -> None:
                 "genre": "crime" if index in {0, 3} else "drama",
                 "year": 2024 if index in {0, 3} else 2020,
                 "series_name": "",
+                "series_name_source": "",
                 "recorded_at": (
                     "2026-11-20T20:00:00" if index in {0, 3} else "2025-01-01T20:00:00"
                 ),
@@ -636,7 +639,7 @@ def test_library_series_route_filters_sorts_and_pages(tmp_path: Path) -> None:
     assert second["series"][0]["name"] == "Alpha"
 
 
-def test_series_episodes_route_uses_txt_series_name(tmp_path: Path) -> None:
+def test_series_episodes_route_uses_txt_title_before_series_field(tmp_path: Path) -> None:
     series_name = "42 - Die Antwort auf fast alles"
     media = tmp_path / "series"
     media.mkdir()
@@ -646,7 +649,7 @@ def test_series_episodes_route_uses_txt_series_name(tmp_path: Path) -> None:
         path.write_bytes(b"video")
         path.with_suffix(".txt").write_text(
             "[0]\nTitle=42 - Die Antwort auf fast alles\n"
-            f"Info={episode}\nSeries={series_name}\n",
+            f"Info={episode}\nSeries=42\n",
             encoding="utf-8",
         )
         movies.append(index_entry(path, modified=path.stat().st_mtime))

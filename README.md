@@ -922,17 +922,18 @@ The tab has three subviews: **All** is the recording index, **Series** is the
 catalog, and **Series Episodes** keeps the existing per-series view of library
 episodes, planned recordings and upcoming airings.
 
-The catalog shows one row per recognized recorded series. A non-empty `.txt`
-`Series=` field is the authoritative base name, including titles containing
-` - `. Without that field, a configured episode marker can establish the
-series; an unmarked main title is recognized after it appears in at least three
-indexed recordings. A dash alone does not promote a one-off title. A
+The catalog shows one row per recognized recorded series. The `.txt Title=` field
+is the primary series name, including full titles containing ` - `. If it is
+empty, `.txt Series=` is used as a fallback; a conflicting `Series=` value does
+not override `Title=`. Without either value, a configured episode marker can
+establish the series; an unmarked main title is recognized after it appears in at
+least three indexed recordings. A dash alone does not promote a one-off title. A
 marker-bearing later segment remains the series identity for a spin-off.
 
-On upgrade, cached recordings missing this identity are re-read in the
-background when their video modification time still matches; new or changed
-files remain pending until a library scan.
-
+After this change, cached metadata without a series-name source marker is
+re-read in the background when its video modification time still matches, so
+previously indexed `Series=` values are replaced by `Title=` where available.
+New or changed files remain pending until a library scan.
 Episode totals count distinct normalized episode titles, not file copies. For an
 already recognized series, a terminal four-digit year after the episode title is
 excluded from episode identity: `Morden im Norden - Am Abgrund` and `Morden im

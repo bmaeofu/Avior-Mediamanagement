@@ -52,7 +52,39 @@ def sidecar_fields(recording: Path) -> tuple[int | None, str | None, int | None]
 
 
 @lru_cache(maxsize=8192)
-def _sidecar_series_name(path: str, modified: float) -> str | None:
+def _sidecar_series_fields(
+    path: str, modified: float
+) -> tuple[str | None, str | None]:
+    try:
+        text = read_text_file(Path(path))
+    except OSError:
+        return None, None
+    title = series = None
+    for line in text.splitlines():
+        key, separator, value = line.partition("=")
+        if not separator:
+            continue
+        field = key.strip().casefold()
+        value = value.strip() or None
+        if field == "title" and title is None:
+            title = value
+        elif field == "series" and series is None:
+            series = value
+    return title, series
+
+
+def sidecar_series_fields(recording: Path) -> tuple[str | None, str | None]:
+    """The `.txt` Title and Series fields, cached per sidecar version."""
+    path = sidecar_path(recording, "txt")
+    if path is None:
+        return None, None
+    try:
+        modified = path.stat().st_mtime
+    except OSError:
+        return None, None
+    return _sidecar_series_fields(str(path), modified)
+
+
     try:
         text = read_text_file(Path(path))
     except OSError:
