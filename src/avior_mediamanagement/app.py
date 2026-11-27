@@ -2492,7 +2492,6 @@ class TimerApplication:
             self.config.quality,
             probe=self.media_probe,
             log_facts=self.library_log_facts,
-            lower_quality_action=self.duplicate_policy.lower_quality_action,
         )
 
     def library_log_facts(self, path: Path) -> LogFacts | None:
@@ -2548,8 +2547,8 @@ class TimerApplication:
                 "tolerance_minutes": match.recording.tolerance_minutes,
                 # The recording as it lies in the pool, for the play link.
                 "path": video.as_posix() if video is not None else None,
-                # The comparison the plan made: only an "equal" copy is a
-                # duplicate, so this is the number behind the row's group.
+                # The library copy's verdict. The group follows the name match,
+                # never the verdict.
                 "verdict": match.verdict,
                 "library_path": match.library_path.as_posix(),
                 "library_size": match.library_size,
@@ -2622,7 +2621,6 @@ class TimerApplication:
             self.config.quality,
             probe=self.media_probe,
             log_facts=self.library_log_facts,
-            lower_quality_action=self.duplicate_policy.lower_quality_action,
         )
 
     def short_report(self, scan: ShortScan) -> dict[str, object]:
@@ -2646,8 +2644,8 @@ class TimerApplication:
                 "recorded_seconds": entry.recorded_seconds,
                 "shortfall_seconds": entry.shortfall_seconds,
                 "tolerance_minutes": entry.tolerance_minutes,
-                # Which copy is the better one - the same answer the duplicate
-                # pools give, asked of the files. No copy, no comparison.
+                # The library copy's verdict, from the files alone. No copy, no
+                # comparison.
                 "verdict": getattr(entry, "comparison", None),
             }
 

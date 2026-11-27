@@ -116,7 +116,7 @@ class PoolMatch:
     library_size: int
     name: str
     year: int | None
-    # Better, equal or worse than the library copy it matched by name.
+    # The library copy's verdict: better when the copy has the better file.
     verdict: str = "equal"
     # What the library copy actually is, so a name match can be judged.
     library_duration_seconds: float | None = None
@@ -416,7 +416,6 @@ def scan_pool(
     quality: QualityConfig | None = None,
     probe: Callable[[Path], MediaFacts | None] | None = None,
     log_facts: Callable[[Path], LogFacts | None] | None = None,
-    lower_quality_action: str = "discard",
 ) -> PoolScan:
     """Match every recording in the pool against the current library index.
 
@@ -462,7 +461,7 @@ def scan_pool(
                     library_duration_seconds=movie.duration_seconds,
                     library_width=movie.width,
                     library_height=movie.height,
-                    verdict=pool_copy_verdict(
+                    verdict=library_copy_verdict(
                         recording,
                         movie,
                         probe,
@@ -470,7 +469,6 @@ def scan_pool(
                         resolution_min_improvement_percent=(
                             quality.resolution_min_improvement_percent if quality else 20
                         ),
-                        lower_quality_action=lower_quality_action,
                     ),
                 )
             )
@@ -519,7 +517,7 @@ def quality_verdict(
     *,
     resolution_min_improvement_percent: int = 20,
 ) -> str:
-    """Compare picture and audio quality with an existing library copy.
+    """Compare picture and audio with a library copy, seen from the pool recording.
 
     Audio first, and only by layout class: multichannel (5.0 or 5.1) against
     stereo, never a channel count - a re-encode can invent channels that the
@@ -549,26 +547,22 @@ def quality_verdict(
     return "equal"
 
 
-def pool_copy_verdict(
+def _pool_copy_verdict(
     recording: PoolRecording | ShortRecording,
     movie: MovieFile,
     probe: Callable[[Path], MediaFacts | None] | None,
     *,
     log_facts: Callable[[Path], LogFacts | None] | None = None,
     resolution_min_improvement_percent: int = 20,
-    lower_quality_action: str = "discard",
 ) -> str:
-    """Compare log errors before picture and audio quality.
+    """Compare picture and audio of the pool recording with the library copy.
 
-    Fewer errors are better; equal counts defer to media quality. The existing
-    `lower_quality_action` still decides whether an inferior copy is retained.
+    The sidecar supplies the copy's quality only - its log states the layout and
+    resolution an indexed entry may lack. Error counts stay out of this
+    comparison: they are the pool file's own defect count and a separate
+    question from which of the two files is the better one.
     """
     sidecar = log_facts(movie.path) if log_facts is not None else None
-    if sidecar is not None and sidecar.usable and recording.errors is not None:
-        if recording.errors < sidecar.errors:
-            return "better"
-        if recording.errors > sidecar.errors:
-            return "worse" if lower_quality_action == "discard" else "better"
     copy_width, copy_height = movie.width, movie.height
     copy_channels = max(movie.audio_channels or (0,))
     pool_width, pool_height, pool_layout = recording.width, recording.height, recording.audio
@@ -594,7 +588,7 @@ def pool_copy_verdict(
             pool_height = pool_height or facts.height
             pool_layout = pool_layout or audio_layout(facts.audio_channels)
 
-    verdict = quality_verdict(
+    return quality_verdict(
         replace(recording, width=pool_width, height=pool_height, audio=pool_layout),
         replace(
             movie,
@@ -604,9 +598,38 @@ def pool_copy_verdict(
         ),
         resolution_min_improvement_percent=resolution_min_improvement_percent,
     )
-    if verdict == "worse":
-        return verdict if lower_quality_action == "discard" else "better"
-    return verdict
+
+
+# The same comparison read from the library side: the pool's "better" is the
+# copy's "worse".
+_LIBRARY_VERDICT = {"better": "worse", "worse": "better", "equal": "equal"}
+
+
+def library_copy_verdict(
+    recording: PoolRecording | ShortRecording,
+    movie: MovieFile,
+    probe: Callable[[Path], MediaFacts | None] | None,
+    *,
+    log_facts: Callable[[Path], LogFacts | None] | None = None,
+    resolution_min_improvement_percent: int = 20,
+) -> str:
+    """How the library copy compares with the pool recording - the "Existing verdict".
+
+    "better" means the copy is the better file: a multichannel soundtrack where
+    the recording has stereo, the higher resolution, or both together; "worse"
+    is the reverse case, "equal" when neither side wins. Strictly a property of
+    the two files - `lower_quality_action` and `higher_quality_action` say what
+    avior-go does with a file and never change which of the two is the better one.
+    """
+    return _LIBRARY_VERDICT[
+        _pool_copy_verdict(
+            recording,
+            movie,
+            probe,
+            log_facts=log_facts,
+            resolution_min_improvement_percent=resolution_min_improvement_percent,
+        )
+    ]
 
 
 def audio_layout(channels: int) -> str | None:
@@ -790,9 +813,9 @@ class ShortRecording:
     height: int | None = None
     # The `Errors:` sum from this recording's own log.
     errors: int | None = None
-    # The duplicate-length verdict from the .INFO.log, verbatim.
-    # The comparison with the library copy it matched: "equal", "better" or
-    # "worse", asked of the two files. Without a copy there is nothing to compare.
+    # The library copy's verdict: "better" when the copy is the better file,
+    # "worse" when this recording is, "equal" when neither wins. Without a copy
+    # there is nothing to compare.
     comparison: str | None = None
 
     @property
@@ -839,8 +862,8 @@ class ShortScan:
     unique: tuple[ShortRecording, ...] = ()
     # One indexed library copy per recording name, regardless of which copy is better.
     library_hits: dict[str, MovieFile] = field(default_factory=dict)
-    # Recordings whose copy is better than what the library holds: keeping them
-    # is the point, so they are never offered for a move.
+    # Recordings whose picture or sound beats the library copy they match:
+    # keeping them is the point, so they are not offered for a move.
     better_copies: frozenset[str] = frozenset()
 
     @property
@@ -883,7 +906,6 @@ def scan_short(
     quality: QualityConfig | None = None,
     probe: Callable[[Path], MediaFacts | None] | None = None,
     log_facts: Callable[[Path], LogFacts | None] | None = None,
-    lower_quality_action: str = "discard",
 ) -> ShortScan:
     """Compare what was recorded with what the sidecar planned.
 
@@ -997,23 +1019,25 @@ def scan_short(
             verdicts = [
                 (
                     movie,
-                    pool_copy_verdict(
+                    library_copy_verdict(
                         recording,
                         movie,
                         probe,
                         log_facts=log_facts,
                         resolution_min_improvement_percent=threshold,
-                        lower_quality_action=lower_quality_action,
                     ),
                 )
                 for movie in hits
             ]
             if hits:
                 hits_by_name.setdefault(recording.name, hits[0])
-            replaced = [movie for movie, verdict in verdicts if verdict == "better"]
-            # Prefer a non-better verdict; if every match is better, use the first.
+            # "worse" is the library copy's verdict, so this recording is the
+            # better file and must survive the recycle bin.
+            replaced = [movie for movie, verdict in verdicts if verdict == "worse"]
+            # Prefer a copy this recording does not beat; if it beats them all,
+            # the first one names the comparison.
             decided = next(
-                (verdict for _movie, verdict in verdicts if verdict != "better"), None
+                (verdict for _movie, verdict in verdicts if verdict != "worse"), None
             ) or next((verdict for _movie, verdict in verdicts), None)
             if replaced:
                 better.add(recording.stem)

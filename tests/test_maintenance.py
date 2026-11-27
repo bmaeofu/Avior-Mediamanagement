@@ -665,7 +665,7 @@ def test_the_picture_improvement_is_the_threshold_the_documentation_names(tmp_pa
 def test_a_converted_library_file_is_judged_by_its_log(tmp_path: Path) -> None:
     """The probe must not answer for the copy: the encoder invents channels."""
     from avior_mediamanagement.log_metadata import LogFacts
-    from avior_mediamanagement.maintenance import PoolRecording, pool_copy_verdict
+    from avior_mediamanagement.maintenance import PoolRecording, library_copy_verdict
     from avior_mediamanagement.probe import MediaFacts
 
     library_movie = replace(
@@ -689,17 +689,21 @@ def test_a_converted_library_file_is_judged_by_its_log(tmp_path: Path) -> None:
         )
 
     name_only = replace(library_movie, width=None, height=None, audio_channels=())
-    # The log decides before the stream is asked.
-    assert pool_copy_verdict(recording, name_only, probe, log_facts=log_facts) == "equal"
-    # Without a log the probe is the only witness - and its 5.1 wins.
-    assert pool_copy_verdict(recording, name_only, probe) == "worse"
+    # The log decides before the stream is asked: two equal files.
+    assert library_copy_verdict(recording, name_only, probe, log_facts=log_facts) == "equal"
+    # Without a log the probe is the only witness - and its 5.1 makes the copy
+    # the better file, although the encoder invented that layout.
+    assert library_copy_verdict(recording, name_only, probe) == "better"
 
 
-def test_fewer_pool_errors_are_better_than_the_library_copy(tmp_path: Path) -> None:
+def test_error_counts_alone_never_decide_the_verdict(tmp_path: Path) -> None:
+    """The pool's defect count is not quality: no picture or sound fact, no verdict."""
     from avior_mediamanagement.log_metadata import LogFacts
-    from avior_mediamanagement.maintenance import PoolRecording, pool_copy_verdict
+    from avior_mediamanagement.maintenance import PoolRecording, library_copy_verdict
 
-    movie = make_index(tmp_path).movies[0]
+    movie = replace(
+        make_index(tmp_path).movies[0], width=None, height=None, audio_channels=()
+    )
     recording = PoolRecording(
         stem="x",
         title="Rebecca",
@@ -721,12 +725,15 @@ def test_fewer_pool_errors_are_better_than_the_library_copy(tmp_path: Path) -> N
         include_hits=(),
     )
 
-    assert pool_copy_verdict(
+    # Six pool errors against seven in the copy, but neither file states a
+    # picture or a soundtrack - so neither is the better one.
+    assert library_copy_verdict(
         recording, movie, None, log_facts=lambda _path: existing_log
-    ) == "better"
+    ) == "equal"
 
 
-def test_more_pool_errors_are_worse_than_better_media(tmp_path: Path) -> None:
+def test_pool_log_errors_do_not_change_the_library_verdict(tmp_path: Path) -> None:
+    """The verdict is picture and sound only: error counts are a different question."""
     from avior_mediamanagement.log_metadata import LogFacts
     from avior_mediamanagement.probe import MediaFacts
 
@@ -756,17 +763,19 @@ def test_more_pool_errors_are_worse_than_better_media(tmp_path: Path) -> None:
         tmp_path / "archive",
         library,
         DEFAULT_POLICY,
-        probe=lambda _path: MediaFacts(1920, 1080, 6),
+        probe=lambda _path: MediaFacts(1280, 720, 2),
         log_facts=lambda _path: library_facts,
-        lower_quality_action="discard",
     )
 
-    assert scan.matches[0].verdict == "worse"
+    # Two pool errors against zero in the copy, same picture and sound: equal.
+    assert scan.matches[0].verdict == "equal"
     assert scan.duplicates == scan.matches
 
 
 def test_a_better_pool_copy_remains_in_library_group(tmp_path: Path) -> None:
+    """The group is the name match; the verdict names the copy - 720p stereo here."""
     from avior_mediamanagement.log_metadata import LogFacts
+    from avior_mediamanagement.probe import MediaFacts
 
     pool = tmp_path / "pool"
     pool.mkdir()
@@ -777,8 +786,8 @@ def test_a_better_pool_copy_remains_in_library_group(tmp_path: Path) -> None:
         current_format=True,
         complete=True,
         errors=3,
-        width=1920,
-        height=1080,
+        width=1280,
+        height=720,
         duration_seconds=None,
         multichannel=False,
         include_hits=(),
@@ -789,15 +798,16 @@ def test_a_better_pool_copy_remains_in_library_group(tmp_path: Path) -> None:
         tmp_path / "archive",
         library,
         DEFAULT_POLICY,
+        probe=lambda _path: MediaFacts(1920, 1080, 6),
         log_facts=lambda _path: library_facts,
     )
 
-    assert scan.matches[0].verdict == "better"
+    assert scan.matches[0].verdict == "worse"
     assert scan.duplicates == scan.matches
     assert scan.unique == ()
 
 
-def test_more_short_pool_errors_are_worse_than_better_media(tmp_path: Path) -> None:
+def test_more_short_pool_errors_do_not_change_the_library_verdict(tmp_path: Path) -> None:
     from avior_mediamanagement.log_metadata import LogFacts
     from avior_mediamanagement.probe import MediaFacts
 
@@ -825,12 +835,11 @@ def test_more_short_pool_errors_are_worse_than_better_media(tmp_path: Path) -> N
         pool,
         tmp_path / "archive",
         library=index_with(library_movie),
-        probe=lambda _path: MediaFacts(1920, 1080, 6),
+        probe=lambda _path: MediaFacts(1280, 720, 2),
         log_facts=lambda _path: library_facts,
-        lower_quality_action="discard",
     )
 
-    assert scan.duplicates[0].comparison == "worse"
+    assert scan.duplicates[0].comparison == "equal"
     assert scan.better_copies == frozenset()
 
 def test_duration_difference_alone_does_not_change_pool_quality(tmp_path: Path) -> None:
@@ -885,7 +894,7 @@ def test_unprobeable_library_match_still_counts_as_in_library(
 
     assert [entry.stem for entry in scan.duplicates] == [stem]
     assert scan.unique == ()
-    assert scan.duplicates[0].comparison == "better"
+    assert scan.duplicates[0].comparison == "worse"
 
 
 def test_a_readable_library_copy_still_makes_the_recording_a_duplicate(
@@ -936,10 +945,10 @@ def test_the_probe_supplies_the_quality_the_index_does_not_hold(tmp_path: Path) 
         ),
     )
 
-    # Group membership records the library hit; the verdict carries the comparison.
+    # Group membership records the library hit; the verdict names the copy.
     assert [entry.stem for entry in scan.duplicates] == [stem]
     assert scan.unique == ()
-    assert scan.duplicates[0].comparison == "better"
+    assert scan.duplicates[0].comparison == "worse"
     assert scan.library_match_for(scan.recordings[0].name) == library.movies[0]
 
 def test_a_selected_too_short_better_copy_remains_moveable(tmp_path: Path) -> None:
@@ -965,7 +974,7 @@ def test_a_selected_too_short_better_copy_remains_moveable(tmp_path: Path) -> No
         ),
     )
 
-    assert scan.too_short[0].comparison == "better"
+    assert scan.too_short[0].comparison == "worse"
     assert [entry.stem for entry in scan.duplicates] == [stem]
     assert scan.unique == ()
     assert scan.better_copies == frozenset({stem})
@@ -976,8 +985,12 @@ def test_a_selected_too_short_better_copy_remains_moveable(tmp_path: Path) -> No
     assert (tmp_path / "archive" / f"{stem}.ts").exists()
 
 
-def test_pool_library_group_is_independent_of_quality_action(tmp_path: Path) -> None:
-    """Mit lower_quality_action = keep wird die Datei neben die Kopie encodiert."""
+def test_a_worse_pool_copy_is_not_protected_from_the_move(tmp_path: Path) -> None:
+    """The library copy being better must not keep the pool file out of the bin.
+
+    lower_quality_action and higher_quality_action decide what avior-go does with
+    a file; they never turn an inferior recording into the better one.
+    """
     from avior_mediamanagement.probe import MediaFacts
 
     pool = tmp_path / "pool"
@@ -992,21 +1005,15 @@ def test_pool_library_group_is_independent_of_quality_action(tmp_path: Path) -> 
         f"{stem}.ts": MediaFacts(1280, 720, 2),
     }
 
-    kept = scan_short(
-        pool, tmp_path / "archive", library=library,
-        probe=probe_files(**facts), lower_quality_action="keep",
-    )
-    discarded = scan_short(
-        pool, tmp_path / "archive", library=library,
-        probe=probe_files(**facts), lower_quality_action="discard",
-    )
+    scan = scan_short(pool, tmp_path / "archive", library=library, probe=probe_files(**facts))
 
-    assert [entry.stem for entry in kept.duplicates] == [stem]
-    assert kept.unique == ()
-    assert kept.duplicates[0].comparison == "better"
-    assert [entry.stem for entry in discarded.duplicates] == [stem]
-    assert discarded.unique == ()
-    assert discarded.duplicates[0].comparison == "worse"
+    assert [entry.stem for entry in scan.duplicates] == [stem]
+    assert scan.unique == ()
+    # The copy has the better picture and the better soundtrack.
+    assert scan.duplicates[0].comparison == "better"
+    assert scan.better_copies == frozenset()
+    # Within the tolerance, yet still recyclable: the library holds the better file.
+    assert scan.move_candidate(stem) is not None
 
 
 def test_unprobeable_library_match_stays_in_library_group(

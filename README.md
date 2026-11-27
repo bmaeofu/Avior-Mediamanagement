@@ -674,13 +674,16 @@ its configured tolerance. Defaults: 2 minutes for slots up to 10 minutes, 3 up t
 
 Current name matches place pool recordings under "Film in the library" regardless
 of quality; "Not in the library" contains only recordings without a current
-match. "Existing verdict" is a separate comparison with the matched library
-copy and never changes group membership.
+match. "Existing verdict" judges the matched library copy and never changes
+group membership.
 
-When both current logs provide an error count, fewer errors make that copy
-better; more errors make it worse, and equal counts defer to picture and audio
-quality. `lower_quality_action` still controls whether an inferior pool copy is
-retained.
+The verdict is strictly a property of the two files: "better" means the copy is
+the better one, "worse" the reverse, "equal" when neither wins. Audio layout
+class decides first (multichannel against stereo, never a channel count), then
+the picture (20 % more pixels is better, any drop worse). Log error counts are
+not part of it - they describe the pool file, not which of the two is the better
+one. `lower_quality_action` and `higher_quality_action` decide what Avior-Go
+does with a file and never change the verdict.
 
 A move carries every file of the recording — `.ts`, `.log`, `.ts.INFO.log`,
 `.txt` — so the archive never holds half a recording. Nothing is deleted and
@@ -693,12 +696,13 @@ scan if the library changed. `GET /api/maintenance/pools` reports the scan of
 every configured pool, `POST /api/maintenance/pools/move` takes `source` and
 `stems` and moves them into that pool's archive.
 
-The verdict compares the recording with the library copy of the same work, in
-the order above: audio layout class first, then the picture. The copy is judged
-by its own `.log`, exactly like an airing is; only a copy without a readable log
-is probed. A library file is a re-encode - an AV1/Opus conversion of an
-`AC3 Audio Stereo` recording reports 5.1 channels in the stream, and that
-encoder-made layout must not decide a comparison.
+The verdict compares the library copy with the pool recording of the same work
+and names the copy: "better" when it is the better file. Audio layout class
+comes first, then the picture. The copy is judged by its own `.log`, exactly
+like an airing is; only a copy without a readable log is probed. A library file
+is a re-encode - an AV1/Opus conversion of an `AC3 Audio Stereo` recording
+reports 5.1 channels in the stream, and that encoder-made layout must not decide
+a comparison.
 
 The rows offer a play button where a playback target covers the path. The pool
 is not under `/media`, so its prefix belongs in the map:
@@ -746,6 +750,10 @@ read — the task reports those under "could not be measured" instead of guessin
 
 Shortfall and library presence are independent. A too-short recording with a
 library match remains under "Film in the library", with its comparison verdict.
+
+A recording inside the tolerance that beats at least one matching library copy is
+not offered for a move: its file is the one the plan keeps. The protection
+follows the verdict above and nothing else.
 
 Live first run on `/recording_pool/NewFileTooShort`: 52 recordings, 13 flagged,
 39 kept.

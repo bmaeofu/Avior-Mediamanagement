@@ -419,10 +419,9 @@ export interface PoolEntry {
   recorded_seconds?: number | null;
   shortfall_seconds?: number | null;
   /**
-   * The plan's comparison with the library copy: "equal", "better" or "worse".
-   * A short pool puts the duplicate-length line from the .INFO.log here instead.
+   * The matched library copy's verdict: "better" when the copy is the better
+   * file, "worse" when the pool recording is, "equal" when neither wins.
    */
-  /** The plan's comparison ("equal"/"better"/"worse") or the module's line. */
   verdict?: string | null;
   /** Accepted shortfall for that slot length, in minutes. */
   tolerance_minutes?: number | null;
