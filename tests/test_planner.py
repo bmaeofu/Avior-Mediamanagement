@@ -669,7 +669,8 @@ def test_a_50_airing_refreshes_a_stereo_recording() -> None:
 
     assert [intent.action for intent in desired.intents] == ["add"]
     assert desired.intents[0].reason == (
-        "existing movie is stereo while the airing offers multichannel"
+        "existing movie is stereo while the airing offers multichannel;"
+        " replaces the existing copy"
     )
 
 
@@ -905,7 +906,11 @@ def test_a_worse_airing_is_skipped_when_the_better_one_is_recorded() -> None:
     )
 
     actions = sorted((intent.action, intent.reason) for intent in desired.intents)
-    assert ("add", "existing movie is 1280x720 while the channel offers 225% of those pixels") in actions
+    assert (
+        "add",
+        "existing movie is 1280x720 while the channel offers 225% of those pixels;"
+        " replaces the existing copy",
+    ) in actions
     assert ("skip", "another airing of this movie is the better recording") in actions
 
 
@@ -965,9 +970,9 @@ def test_a_film_keeps_one_cap_across_its_airings() -> None:
     assert actions.count("skip") == 1
 
 
-@pytest.mark.parametrize("action", ["keep", "discard", "replace"])
-def test_a_worse_airing_is_never_planned(action: str) -> None:
-    """A worse copy cannot replace a better one, whatever Avior does with it."""
+@pytest.mark.parametrize("action", ["discard", "replace"])
+def test_a_worse_airing_is_not_planned_when_avior_would_discard_it(action: str) -> None:
+    """A worse copy cannot replace a better one; a discarded file wastes the timer."""
     from avior_mediamanagement.avior import DuplicatePolicy
 
     event = epg_event(21)
@@ -986,6 +991,68 @@ def test_a_worse_airing_is_never_planned(action: str) -> None:
 
     assert [intent.action for intent in desired.intents] == ["skip"]
     assert "while the channel offers" in desired.intents[0].reason
+    assert "discarded" in desired.intents[0].reason
+
+
+def test_a_worse_airing_is_planned_when_avior_keeps_it() -> None:
+    """lower_quality_action = keep: the operator wants the file beside the copy."""
+    from avior_mediamanagement.avior import DuplicatePolicy
+
+    desired = plan_movie_timers(
+        [decision(epg_event(21))],
+        library(replace(library_movie(), path=Path("/media/tv/Alles gelogen.mkv"))),
+        timers=(),
+        channels=(),
+        policy=policy(1),
+        quality=quality(),
+        now=NOW,
+        channel_resolutions={"channel-21": 576},
+        log_reader=reader(replace(GOOD_LOG, width=1920, height=1080, multichannel=True)),
+        duplicate_policy=DuplicatePolicy(lower_quality_action="keep"),
+    )
+
+    assert [intent.action for intent in desired.intents] == ["add"]
+    assert "kept beside the existing copy" in desired.intents[0].reason
+
+
+def test_a_kept_copy_at_that_quality_stops_the_next_recording() -> None:
+    """The kept file covers its own tier, so the next airing is not recorded again."""
+    from avior_mediamanagement.avior import DuplicatePolicy
+
+    better = replace(
+        library_movie(),
+        path=Path("/media/tv/Alles gelogen.mkv"),
+        width=1920,
+        height=1080,
+        audio_channels=(6,),
+    )
+    kept = replace(
+        library_movie(),
+        path=Path("/media/tv/FilmeHD1/Alles gelogen (720p).mkv"),
+        canonical_key="allesgelogen720p",
+    )
+    facts = {
+        "Alles gelogen.mkv": replace(
+            GOOD_LOG, width=1920, height=1080, multichannel=True
+        ),
+        "Alles gelogen (720p).mkv": GOOD_LOG,
+    }
+
+    desired = plan_movie_timers(
+        [decision(epg_event(21))],
+        library(better, kept),
+        timers=(),
+        channels=(),
+        policy=policy(1),
+        quality=quality(),
+        now=NOW,
+        channel_resolutions={"channel-21": 720},
+        log_reader=lambda movie: facts[movie.path.name],
+        duplicate_policy=DuplicatePolicy(lower_quality_action="keep"),
+    )
+
+    assert [intent.action for intent in desired.intents] == ["skip"]
+    assert desired.intents[0].reason == "a copy at this quality is already in the library"
 
 
 def test_a_worse_airing_is_not_planned_even_when_its_log_asks_for_a_refresh() -> None:
@@ -1185,6 +1252,12 @@ def test_a_better_airing_is_planned_for_both_higher_quality_actions() -> None:
         )
 
         assert [intent.action for intent in desired.intents] == ["add"], action
+        aftermath = (
+            "kept beside the existing copy"
+            if action == "keep"
+            else "replaces the existing copy"
+        )
+        assert aftermath in desired.intents[0].reason, action
 
 
 def test_an_equal_recording_suppresses_the_timer_whatever_the_action_says() -> None:

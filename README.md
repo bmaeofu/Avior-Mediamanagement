@@ -366,15 +366,21 @@ on the finished file — its audio, its length, its errors — so they cannot an
 must not be reproduced here. The service only decides whether Avior-Go receives a
 file for the encode queue at all.
 A better airing is scheduled individually, so a 720 airing is never recorded just
-because another channel is 1080. A worse airing is never scheduled: Avior-Go
-refuses to replace a better copy, and `lower_quality_action` only decides what
-happens to the new file afterwards — kept as an inferior second copy or
-discarded. Neither improves the library.
+because another channel is 1080; the reason names what Avior-Go does with the
+file — `replaces the existing copy` or `kept beside the existing copy`.
+
+A worse airing follows `lower_quality_action`. With `discard` it is not
+scheduled: Avior-Go would throw the file away, so the timer is wasted. With
+`keep` it is scheduled once per quality: Avior-Go keeps the new file beside the
+better copy under a tier name (`Alles gelogen (720p).mkv`), and that copy then
+covers every later airing at 720p, so no further timer is planned for it. A new
+quality level is recorded once, and `max_open_timers_per_movie` still caps the
+plan.
 
 With `lower_quality_action = discard` the best copy settles the question: a
-recording that is lower quality than it would be thrown away, so a second-tier
-log problem cannot justify one. With `keep` the other copies are compared too,
-because Avior-Go keeps the new file and it may replace a worse one.
+second-tier log problem cannot justify a recording that would be discarded. With
+`keep` the other copies are compared too, so a broken tier copy still justifies
+one.
 
 The comparison covers every copy of the film, including the ones whose name
 carries a quality tier (`FilmeHD1/Little Big Man (720p).mkv` beside

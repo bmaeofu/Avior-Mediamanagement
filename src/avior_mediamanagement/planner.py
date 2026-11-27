@@ -450,15 +450,16 @@ def _existing_copy_status(
     channel_resolutions: Mapping[str, int | None],
     read_log: Callable[[MovieFile], LogFacts | None],
     quality: QualityConfig,
+    policy: DuplicatePolicy | None = None,
 ) -> tuple[bool, bool, str, frozenset[str] | None, str | None]:
     """Decide whether one existing recording makes a refresh recording necessary.
 
-    An airing that is worse than the recording is never scheduled. Avior-Go will
-    not replace a better copy with a worse one - its resolution module refuses -
-    and what it then does with the new file (`lower_quality_action`) changes
-    nothing in the library: kept, it is a second, inferior file; discarded, the
-    timer was wasted. So inferiority is checked first and ends the question,
-    before a log problem can ask for a refresh that cannot happen.
+    A worse airing is not scheduled when Avior-Go would discard it - the timer
+    would only produce a file that is thrown away. With
+    ``lower_quality_action = keep`` Avior-Go keeps the new file beside the better
+    copy, which is what the operator asked for, so the airing is scheduled; the
+    caller stops once a healthy copy at that quality exists, because the kept
+    file then already covers every later airing of it.
 
     Otherwise a broken or outdated log, errors, or a log include hit justify a
     new recording, and a demonstrably better airing does too. Only those keys
@@ -475,13 +476,20 @@ def _existing_copy_status(
         facts, events, channel_resolutions, quality
     )
     if verdict == "worse":
-        return False, True, detail, None, verdict
+        if policy is not None and policy.lower_quality_action == "keep":
+            return True, False, f"{detail}; kept beside the existing copy", None, verdict
+        return False, True, f"{detail}; discarded", None, verdict
     if not facts.usable:
         return True, False, "existing movie has an outdated log", None, verdict
     if facts.include_hits:
         return True, False, f"existing movie log contains {facts.include_hits[0]!r}", None, verdict
     if verdict == "better":
-        return True, False, detail, frozenset(better_keys), verdict
+        aftermath = (
+            "kept beside the existing copy"
+            if policy is not None and policy.higher_quality_action == "keep"
+            else "replaces the existing copy"
+        )
+        return True, False, f"{detail}; {aftermath}", frozenset(better_keys), verdict
     if verdict == "unknown":
         # Neither side states its quality, so nothing proves a better recording
         # is possible. Avior-Go's modules answer "noch nicht" there and drop the
@@ -674,20 +682,29 @@ def _existing_copies_status(
     checks = [
         (
             movie,
-            *_existing_copy_status(movie, events, channel_resolutions, read_log, quality),
+            *_existing_copy_status(
+                movie, events, channel_resolutions, read_log, quality, policy
+            ),
         )
         for movie in movies
     ]
     best = _best_movie(movies)
-    if policy is not None and policy.lower_quality_action != "keep":
-        # Avior-Go discards a recording that is lower quality than the copy it
-        # compares against, so once the best copy is better than the airing the
-        # question is settled. Further versions cannot change it, and looking at
-        # them would only let a second-tier log problem schedule a recording
-        # that Avior-Go throws away.
-        entry = next(item for item in checks if item[0] is best)
-        if entry[5] == "worse":
-            return False, True, entry[3], best, None
+    best_entry = next(item for item in checks if item[0] is best)
+    keeping = policy is not None and policy.lower_quality_action == "keep"
+    if best_entry[5] == "worse":
+        if not keeping:
+            # Avior-Go discards a recording that is lower quality than the copy
+            # it compares against, so once the best copy is better than the
+            # airing the question is settled. Further versions cannot change it,
+            # and looking at them would only let a second-tier log problem
+            # schedule a recording that Avior-Go throws away.
+            return False, True, best_entry[3], best, None
+        # Avior-Go keeps the new file beside the better copy and names it after
+        # its quality tier. A healthy copy at the airing's quality therefore
+        # already covers it - another timer would only add the same file again,
+        # and every later airing of that quality would repeat it.
+        if any(entry[5] in {"equal", "unknown"} and not entry[1] for entry in checks):
+            return False, True, "a copy at this quality is already in the library", best, None
     error_match = next((entry for entry in checks if entry[3] and "error" in entry[3]), None)
     forced = error_match or next((entry for entry in checks if entry[1]), None)
     if forced is not None:
