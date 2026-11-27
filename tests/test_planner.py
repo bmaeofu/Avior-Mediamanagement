@@ -1028,14 +1028,14 @@ def test_a_kept_copy_at_that_quality_stops_the_next_recording() -> None:
     )
     kept = replace(
         library_movie(),
-        path=Path("/media/tv/FilmeHD1/Alles gelogen (720p).mkv"),
-        canonical_key="allesgelogen720p",
+        path=Path("/media/tv/FilmeHD1/Alles gelogen (720p, STEREO).mkv"),
+        canonical_key="allesgelogen720pstereo",
     )
     facts = {
         "Alles gelogen.mkv": replace(
             GOOD_LOG, width=1920, height=1080, multichannel=True
         ),
-        "Alles gelogen (720p).mkv": GOOD_LOG,
+        "Alles gelogen (720p, STEREO).mkv": GOOD_LOG,
     }
 
     desired = plan_movie_timers(
