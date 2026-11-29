@@ -298,6 +298,7 @@ async def reconcile_timers(
     desired_event_keys = {
         intent.event_key for intent in desired.intents if intent.action in {"add", "keep", "edit"}
     }
+    payloads = registry.load_operation_payloads()
     obsolete: list[ManagedTimer] = []
     for owner in registry.load_managed_timers():
         if owner.event_key in blocked_event_keys:
@@ -308,9 +309,8 @@ async def reconcile_timers(
             continue
         current = cache.index().find_owner(owner)
         if current is not None and (
-            current.recording
-            or _slot_is_running(current)
-            or _slot_is_frozen(current, freeze_window_minutes)
+            _slot_is_frozen(current, freeze_window_minutes)
+            or _still_within_its_airing(owner, current, payloads, freeze_window_minutes)
         ):
             report.skipped += 1
             continue
@@ -319,7 +319,12 @@ async def reconcile_timers(
         report.deleted += len(obsolete)
     elif obsolete:
         deleted, _failed, conflicts = await _delete_owned_timers(
-            client, registry, obsolete, parallel_deletes
+            client,
+            registry,
+            obsolete,
+            parallel_deletes,
+            freeze_window_minutes=freeze_window_minutes,
+            payloads=payloads,
         )
         report.deleted += deleted
         report.conflicts.extend(conflicts)
@@ -526,6 +531,7 @@ async def delete_finished_timers(
     registry: TimerRegistry,
     now: datetime,
     parallel_deletes: int = 1,
+    freeze_window_minutes: int = 30,
 ) -> int:
     """Remove the service's own timers once their recording window has closed.
 
@@ -550,7 +556,12 @@ async def delete_finished_timers(
     if not finished:
         return 0
     deleted, _failed, _conflicts = await _delete_owned_timers(
-        client, registry, finished, parallel_deletes
+        client,
+        registry,
+        finished,
+        parallel_deletes,
+        now=now,
+        freeze_window_minutes=freeze_window_minutes,
     )
     return deleted
 
@@ -560,6 +571,10 @@ async def _delete_owned_timers(
     registry: TimerRegistry,
     owners: Sequence[ManagedTimer],
     parallel: int = 1,
+    *,
+    now: datetime | None = None,
+    freeze_window_minutes: int = 30,
+    payloads: Mapping[str, dict[str, object]] | None = None,
 ) -> tuple[int, list[ManagedTimer], list[str]]:
     """Delete every obsolete timer with two list reads in total.
 
@@ -571,6 +586,8 @@ async def _delete_owned_timers(
     if not owners:
         return 0, [], []
     live = await client.get_timers()
+    if payloads is None:
+        payloads = registry.load_operation_payloads()
     deleted = 0
     failed: list[ManagedTimer] = []
     conflicts: list[str] = []
@@ -586,9 +603,12 @@ async def _delete_owned_timers(
             _commit_delete(registry, owner)
             deleted += 1
             continue
-        if current.recording or _slot_is_running(current):
+        if _still_within_its_airing(owner, current, payloads, freeze_window_minutes, now):
             failed.append(owner)
-            conflicts.append(f"timer is running: {owner.movie_key}")
+            conflicts.append(
+                "timer is still within its airing: "
+                f"{owner.movie_key} (reported slot {current.start:%H:%M}-{current.stop:%H:%M})"
+            )
             continue
         payload = json.dumps({"timer_id": current.timer_id, "timer_guid": current.guid})
         operation = TimerOperation(
@@ -899,6 +919,58 @@ def _slot_is_frozen(timer: TimerRecord, window_minutes: int) -> bool:
     # A slot that already ended is history: it stays deletable, exactly as
     # before. Only what still runs or is about to start waits.
     return start <= moment + timedelta(minutes=window_minutes) and stop > moment
+
+
+def _wall_time(value: datetime) -> datetime:
+    """Local wall time, so a naive timer value and an aware clock compare."""
+    return value.replace(tzinfo=None) if value.tzinfo is not None else value
+
+
+def _stored_airing_stop(
+    owner: ManagedTimer, payloads: Mapping[str, dict[str, object]]
+) -> datetime | None:
+    """The end of the airing as it was stored with the timer, if it has one."""
+    payload = payloads.get(owner.event_key) or {}
+    value = payload.get("stop")
+    if not isinstance(value, str) or not value:
+        return None
+    try:
+        return datetime.fromisoformat(value)
+    except ValueError:
+        return None
+
+
+def _still_within_its_airing(
+    owner: ManagedTimer,
+    current: TimerRecord,
+    payloads: Mapping[str, dict[str, object]],
+    freeze_window_minutes: int,
+    now: datetime | None = None,
+) -> bool:
+    """True while the timer can still be recording - a delete must wait.
+
+    The timer list is no witness for a running recording: the Media Server was
+    seen to answer `<Recording>0</Recording>` and a `Dur` that no longer covers
+    the slot while it was capturing, and the cleanup then deleted the running
+    timer. The airing stored with the timer keeps the event's end, so nothing is
+    deleted before that end plus the freeze window. An impossible slot without a
+    stored end is treated as running as well.
+    """
+    if current.recording or _slot_is_running(current, now):
+        return True
+    moment = _wall_time(now or datetime.now().astimezone())
+    # A timer that has not started cannot be recording; deleting it is safe.
+    if moment < _wall_time(current.start):
+        return False
+    ends: list[datetime] = []
+    if current.stop > current.start:
+        ends.append(_wall_time(current.stop))
+    stored = _stored_airing_stop(owner, payloads)
+    if stored is not None:
+        ends.append(_wall_time(stored))
+    if not ends:
+        return True
+    return moment < max(ends) + timedelta(minutes=max(0, freeze_window_minutes))
 
 
 def _timer_for_owner(owner: ManagedTimer, timers: Sequence[TimerRecord]) -> TimerRecord | None:

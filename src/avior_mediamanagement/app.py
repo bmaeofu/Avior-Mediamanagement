@@ -1545,6 +1545,7 @@ class TimerApplication:
                         self.registry,
                         now,
                         self.config.timer.parallel_deletes,
+                        freeze_window_minutes=self.config.timer.freeze_window_minutes,
                     )
                 if removed:
                     self.log.record(

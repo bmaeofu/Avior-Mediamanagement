@@ -180,6 +180,71 @@ def test_obsolete_managed_timer_is_deleted_but_manual_timer_is_preserved(tmp_pat
     assert [current.timer_id for current in client.timers] == ["42"]
     assert registry.load_managed_timers() == []
 
+
+def _managed_timer_with_airing(tmp_path, moment: datetime, live_stop: datetime):
+    """One managed timer whose stored airing ends 70 minutes after now."""
+    registry = TimerRegistry(tmp_path / "timer-state.sqlite")
+    live = replace(timer(event()), start=moment - timedelta(minutes=20), stop=live_stop)
+    payload = json.dumps(
+        {
+            "movie_key": "allesgelogen:2024",
+            "start": (moment - timedelta(minutes=22)).isoformat(),
+            "stop": (moment + timedelta(minutes=70)).isoformat(),
+            "reason": "rule match",
+        }
+    )
+    operation = TimerOperation(
+        "seed", "channel-1|event-1|pdc-1", "allesgelogen:2024", "add", payload
+    )
+    registry.record_pending(operation)
+    registry.commit_operation("seed", live)
+    return registry, live
+
+
+def test_a_running_timer_is_not_deleted_while_its_airing_runs(tmp_path) -> None:
+    """DVBMS shrinks the slot of a running timer; the stored airing decides."""
+    moment = datetime.now().replace(second=0, microsecond=0)
+    registry, live = _managed_timer_with_airing(
+        tmp_path, moment, moment - timedelta(minutes=1)
+    )
+    client = StatefulDvbms([live])
+
+    result = asyncio.run(reconcile_timers(client, registry, DesiredTimerSet((), ()), options()))
+
+    assert client.deleted_ids == []
+    assert result.deleted == 0
+    assert [owner.event_key for owner in registry.load_managed_timers()] == [
+        "channel-1|event-1|pdc-1"
+    ]
+
+
+def test_finished_timer_cleanup_leaves_a_running_recording(tmp_path) -> None:
+    """The housekeeping pass must not trust a slot that ended while recording."""
+    moment = datetime.now().replace(second=0, microsecond=0)
+    registry, live = _managed_timer_with_airing(
+        tmp_path, moment, moment - timedelta(minutes=1)
+    )
+    client = StatefulDvbms([live])
+
+    deleted = asyncio.run(delete_finished_timers(client, registry, moment))
+
+    assert deleted == 0
+    assert client.deleted_ids == []
+
+
+def test_a_timer_is_deleted_once_its_airing_and_the_window_passed(tmp_path) -> None:
+    """No leak: after the stored end plus the window the timer goes."""
+    moment = datetime.now().replace(second=0, microsecond=0)
+    registry, live = _managed_timer_with_airing(
+        tmp_path, moment - timedelta(minutes=200), moment - timedelta(minutes=181)
+    )
+    client = StatefulDvbms([live])
+
+    result = asyncio.run(reconcile_timers(client, registry, DesiredTimerSet((), ()), options()))
+
+    assert result.deleted == 1
+    assert client.deleted_ids == [live.timer_id]
+
 def test_manual_timer_for_same_event_suppresses_add_without_adoption(tmp_path) -> None:
     registry = TimerRegistry(tmp_path / "timer-state.sqlite")
     event_value = event()
