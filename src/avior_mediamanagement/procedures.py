@@ -352,6 +352,10 @@ PROCEDURES: list[dict[str, object]] = [
             "kind": "the genre filter as given",
             "total": "every recording that matches - answer counting questions with this",
             "returned": "how many rows the list below holds, capped by limit",
+            "rendered": (
+                "with `days`: the finished 'what was added' answer as text - print it "
+                "unchanged instead of rebuilding the list"
+            ),
             "genres_known": "recordings whose genre is known from the Info line or the directory",
             "ignored_query": "the title fragment that was dropped because it only named the genre",
             "hint": "present when the request cannot be answered from the index",
@@ -1799,6 +1803,11 @@ def library_search(
             }
         )
     statuses = sorted({status_for(movie) for movie in movies if status_for(movie)})
+    rendered = (
+        _render_library(found, days=days, genre=(kind or genre_filter or ""))
+        if days is not None
+        else None
+    )
     result: dict[str, object] = {
         "query": query,
         "ignored_query": ignored_query,
@@ -1816,6 +1825,8 @@ def library_search(
         "roots": [path.rstrip("/") for path in roots],
         "log_statuses": statuses,
     }
+    if rendered is not None:
+        result["rendered"] = rendered
     problems = query_problems(effective_query)
     if problems:
         result["ignored_terms"] = problems
@@ -2317,6 +2328,50 @@ def _render_plan(
                 for row in existing_rows[:40]
             ],
         ]
+    return "\n".join(parts)
+
+
+_GENRE_NOUNS = {
+    "krimi": ("Krimi", "Krimis"),
+    "doku": ("Doku", "Dokus"),
+    "spielfilm": ("Spielfilm", "Spielfilme"),
+    "serie": ("Serie", "Serien"),
+    "musik": ("Musikaufnahme", "Musikaufnahmen"),
+    "unterhaltung": ("Unterhaltungssendung", "Unterhaltungssendungen"),
+}
+
+
+def _render_library(movies: Sequence[MovieFile], *, days: int, genre: str) -> str:
+    """The "what was added" answer as text, newest file first.
+
+    The model rebuilt this list from the rows and then added titles that were
+    not there, listed one twice and stated a count it had made up. The text is
+    written here from the same rows, so the answer only has to be copied.
+    """
+    noun = genre.strip().casefold()
+    singular, plural = _GENRE_NOUNS.get(noun, ("Aufnahme", "Aufnahmen"))
+    total = len(movies)
+    window = f"In den letzten {days} Tagen"
+    if total == 0:
+        head = f"{window} kam nichts Neues dazu."
+    elif total == 1:
+        head = f"{window} kam 1 {singular} dazu."
+    else:
+        head = f"{window} kamen {total} {plural} dazu."
+    ordered = sorted(movies, key=lambda movie: movie.modified or 0, reverse=True)
+    lines: list[str] = []
+    for movie in ordered[:40]:
+        name = movie.search_name or movie.path.stem
+        if movie.modified:
+            stamp = datetime.fromtimestamp(movie.modified).strftime("%d.%m. %H:%M")
+            lines.append(f"- {stamp} — {name}")
+        else:
+            lines.append(f"- {name}")
+    parts = [head]
+    if lines:
+        parts += ["", *lines]
+    if total > len(lines):
+        parts += ["", "Die vollständige Liste steht in der Oberfläche."]
     return "\n".join(parts)
 
 

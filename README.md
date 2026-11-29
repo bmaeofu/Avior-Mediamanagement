@@ -244,9 +244,17 @@ tool's counting field (`total`, `count`, `library_count`), no row may appear
 twice, and titles and paths are copied character for character. The last point is
 not cosmetic - the search field splits on whitespace, so a typographic dash
 pasted from an answer becomes a term of its own and finds nothing (`SOKO Potsdam
-– Kalte` returns 0, `SOKO Potsdam - Kalte` returns the recording). Independently
-of the model, the service appends a warning to every path that no tool of the
-turn returned.
+– Kalte` returns 0, `SOKO Potsdam - Kalte` returns the recording).
+
+"Which recordings arrived" questions do not depend on the model at all:
+`library_search` with `days` returns the finished answer as text in `rendered` -
+the count from `total`, one line per recording with its file time, newest first,
+titles verbatim. The prompt tells the model to print that block unchanged instead
+of rebuilding the list; the same pattern `planned_recordings` already uses. On
+top of the prompt the service checks the answer it receives: a line that appears
+twice is removed and named, a stated count that differs from the result's only
+counting field is appended as a correction, and every path that no tool of the
+turn returned is marked as unverified.
 
 Primary and fallback are configured separately, because they are usually different
 hosts with different models:
