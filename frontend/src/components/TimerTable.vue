@@ -30,6 +30,18 @@ function formatDate(value: string): string {
   return formatServiceTime(value, props.timezone);
 }
 
+const AUDIO_HINTS: Record<string, string> = {
+  epg: "Audio stated by the airing's EPG",
+  library: "Audio of the existing recording",
+  series: "Audio of the other episodes in the library",
+  assumed: "Not stated by EPG or library - stereo assumed",
+};
+
+function audioHint(timer: TimerRecord): string {
+  const key = AUDIO_HINTS[timer.audio_source ?? ""];
+  return key ? t(key) : "";
+}
+
 function formatSlot(timer: TimerRecord): string {
   const start = formatServiceTimeOnly(timer.epg_start, props.timezone);
   const stop = formatServiceTimeOnly(timer.epg_stop, props.timezone);
@@ -102,7 +114,7 @@ function runtime(timer: TimerRecord): string {
             <span class="table-subtitle">{{ timer.movie_key ?? t("Movie identity unresolved") }}</span>
           </td>
           <td>{{ timer.year ?? "—" }}</td>
-          <td>{{ timer.audio || "—" }}</td>
+          <td :title="audioHint(timer)">{{ timer.audio || "—" }}</td>
           <td class="date-cell">{{ formatDate(timer.start) }}</td>
           <td>
             {{ timer.channel_name }}

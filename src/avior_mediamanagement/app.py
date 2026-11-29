@@ -3500,11 +3500,27 @@ def create_app(
             value["existing"] = existing
             value["open"] = timer.recording or timer.start > now
             value["channel_name"] = channel_names.get(timer.channel_id, timer.channel_id)
-            value["audio"] = (
+            # A layout for every row: the EPG names one for a few channels only.
+            # The library carries it for the same work, or for other episodes of
+            # the series; only when neither knows it is stereo assumed, and the
+            # interface says where the value came from.
+            audio = (
                 epg_audio_layout(matched_event.technical_tags)
                 if matched_event is not None
                 else None
             )
+            source = "epg" if audio else None
+            generated_name = str(value.get("file_name") or timer.title)
+            by_name, by_series = service.library_metadata.audio_layouts()
+            if audio is None:
+                audio = by_name.get(normalize_title(generated_name))
+                source = "library" if audio else None
+            if audio is None and value.get("is_series"):
+                head = generated_name.partition(" - ")[0]
+                audio = by_series.get(normalize_title(head))
+                source = "series" if audio else None
+            value["audio"] = audio or "2.0"
+            value["audio_source"] = source or "assumed"
             payload = payloads.get(event_key_by_timer.get(timer.timer_id, ""), {})
             value["subtitle"] = payload.get("subtitle") or ""
             # The plot: from the snapshot while the airing is in it, otherwise

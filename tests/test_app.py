@@ -806,6 +806,7 @@ def test_full_scan_automatically_creates_timer_and_exposes_reason(tmp_path: Path
     assert managed["subtitle"] == "Spielfilm Deutschland 2024"
     assert managed["channel_name"] == "ZDF HD (AC3,deu)"
     assert managed["audio"] == "5.1"
+    assert managed["audio_source"] == "epg"
     assert managed["epg_source"] == "journal"
     assert managed["epg_start"] == dvbms.event.start.isoformat()
     assert managed["epg_stop"] == dvbms.event.stop.isoformat()
@@ -817,6 +818,74 @@ def test_full_scan_automatically_creates_timer_and_exposes_reason(tmp_path: Path
     assert timers.json()["managed"][0]["open"] is True
     assert dvbms.add_calls == 1
     assert dvbms.closed
+
+
+def test_a_timer_row_states_a_layout_when_the_epg_names_none(tmp_path: Path) -> None:
+    """The EPG names the layout for a few channels only; the row says stereo."""
+    config_path = tmp_path / "config.yaml"
+    write_config(config_path)
+    app = create_app(
+        config_path,
+        tmp_path / "state",
+        client=FakeDvbms(),
+        library_scanner=empty_library,
+        start_scheduler=False,
+    )
+
+    async def run():
+        async with app.router.lifespan_context(app):
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app), base_url="http://test"
+            ) as web:
+                await web.post("/api/reconcile")
+                timers = await web.get("/api/timers")
+        return timers.json()["managed"][0]
+
+    row = asyncio.run(run())
+
+    assert row["audio"] == "2.0"
+    assert row["audio_source"] == "assumed"
+
+
+def test_a_library_copy_names_the_layout_of_a_planned_recording(tmp_path: Path) -> None:
+    config_path = tmp_path / "config.yaml"
+    write_config(config_path)
+    app = create_app(
+        config_path,
+        tmp_path / "state",
+        client=FakeDvbms(),
+        library_scanner=empty_library,
+        start_scheduler=False,
+    )
+
+    async def run():
+        async with app.router.lifespan_context(app):
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app), base_url="http://test"
+            ) as web:
+                await web.post("/api/reconcile")
+                # After the cycle: its library scan prunes metadata of files the
+                # (empty) index does not know.
+                app.state.timer_service.library_metadata.upsert_batch(
+                    [
+                        {
+                            "path": (
+                                "/media/tv/FilmeHD/"
+                                "Alles gelogen - Spielfilm Deutschland 2024.mkv"
+                            ),
+                            "video_mtime": 1.0,
+                            "audio": "5.1",
+                            "series_name": "",
+                        }
+                    ]
+                )
+                timers = await web.get("/api/timers")
+        return timers.json()["managed"][0]
+
+    row = asyncio.run(run())
+
+    assert row["audio"] == "5.1"
+    assert row["audio_source"] == "library"
 
 
 def test_reconcile_uses_mongo_exclusions_for_filename_match(tmp_path: Path) -> None:

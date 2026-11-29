@@ -90,8 +90,10 @@ export interface TimerRecord {
   play?: SeriesPlayLink[];
   open: boolean;
   channel_name: string;
-  /** The soundtrack the EPG names ("5.1", "5.0", "2.0"); null when it does not. */
+  /** The soundtrack the EPG names ("5.1", "5.0", "2.0"); never null, see `audio_source`. */
   audio?: string | null;
+  /** Where the layout came from: the EPG, a library copy, the series, or the stereo default. */
+  audio_source?: "epg" | "library" | "series" | "assumed" | null;
   subtitle: string;
   /** The airing's plot, from the snapshot or the journal. */
   description?: string;

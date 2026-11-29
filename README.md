@@ -657,10 +657,14 @@ instead of only behind DESC. Nothing else in the row is hidden: the plot stays o
 click away because it is long, not because the time or the path are.
 
 The timer overview shows the stored timer start in its own **Timer start** column
-and the soundtrack the EPG names for the airing in **Audio**: `5.1`, `5.0` or
-`2.0`, a dash when the airing does not state it — the same pre-recording evidence
-the planner compares, never a guess. Every column sorts: click a header to sort
-ascending, again to reverse; a row without a value sorts last in ascending order.
+and a soundtrack for every row in **Audio**: `5.1`, `5.0` or `2.0`. Each value has
+a stated origin, named by the cell's tooltip: the airing's EPG when it states one
+(few channels do - 3.8 % of the snapshot; Das Erste 15 %, arte 0 %), otherwise the
+recording of the same work in the library, otherwise the other episodes of the
+series, otherwise stereo is assumed and labelled as such. A dash was the honest
+answer before, but it left 96 % of the rows without a statement. Every column
+sorts: click a header to sort ascending, again to reverse; a row without a value
+sorts last in ascending order.
 
 ## Cleaning the recording drive
 

@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import sqlite3
+from collections import Counter
 from collections.abc import Collection, Mapping, Sequence
 from contextlib import closing
 from pathlib import Path
+
+from .library import normalize_title
 
 
 _FIELDS = (
@@ -37,6 +40,7 @@ class LibraryMetadataIndex:
 
     def __init__(self, path: Path) -> None:
         self.path = Path(path)
+        self._audio_cache: tuple[dict[str, str], dict[str, str]] | None = None
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with closing(sqlite3.connect(self.path)) as connection:
             connection.execute("PRAGMA journal_mode = WAL")
@@ -106,8 +110,39 @@ class LibraryMetadataIndex:
                         found[path] = dict(row)
         return found
 
+    def audio_layouts(self) -> tuple[dict[str, str], dict[str, str]]:
+        """The best-known audio layout per recording name and per series.
+
+        The timer overview has to state a layout for every planned recording,
+        but the EPG names one for only a few channels. The recordings already in
+        the library carry it in their own log: the same work, or other episodes
+        of the same series, are evidence - not a guess. Built once; every write
+        invalidates it.
+        """
+        if self._audio_cache is not None:
+            return self._audio_cache
+        by_name: dict[str, str] = {}
+        heads: dict[str, Counter[str]] = {}
+        with closing(sqlite3.connect(self.path)) as connection:
+            for path, audio in connection.execute(
+                "SELECT path, audio FROM library_metadata "
+                "WHERE audio IS NOT NULL AND audio != ''"
+            ):
+                layout = str(audio)
+                stem = Path(str(path)).stem
+                by_name.setdefault(normalize_title(stem), layout)
+                head = normalize_title(stem.partition(" - ")[0])
+                if head:
+                    heads.setdefault(head, Counter())[layout] += 1
+        by_series = {
+            head: counts.most_common(1)[0][0] for head, counts in heads.items()
+        }
+        self._audio_cache = (by_name, by_series)
+        return self._audio_cache
+
     def upsert_batch(self, rows: Sequence[Mapping[str, object]]) -> None:
         """Atomically persist one completed batch of parsed metadata."""
+        self._audio_cache = None
         values = (
             (row.get("path"), row.get("video_mtime"), *(row.get(field) for field in _FIELDS))
             for row in rows
@@ -118,6 +153,7 @@ class LibraryMetadataIndex:
 
     def remove_missing(self, paths: Collection[str]) -> int:
         """Delete entries outside the current library snapshot."""
+        self._audio_cache = None
         with closing(sqlite3.connect(self.path)) as connection:
             with connection:
                 connection.execute(

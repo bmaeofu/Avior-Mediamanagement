@@ -117,3 +117,42 @@ def test_remove_missing_deletes_stale_paths(tmp_path) -> None:
     assert index.remove_missing(["/media/Keep.mkv"]) == 1
     assert index.get("/media/Keep.mkv", 1.0) is not None
     assert index.get("/media/Remove.mkv", 2.0) is None
+
+
+def test_audio_layouts_map_names_and_series(tmp_path) -> None:
+    """The timer rows take the layout from a copy, or from the series' episodes."""
+    index = LibraryMetadataIndex(tmp_path / "meta.sqlite")
+    index.upsert_batch(
+        [
+            {
+                "path": "/media/tv/SerienHD/Küchen der Welt/Küchen der Welt - A.mkv",
+                "video_mtime": 1.0,
+                "audio": "2.0",
+                "series_name": "Küchen der Welt",
+            },
+            {
+                "path": "/media/tv/SerienHD/Küchen der Welt/Küchen der Welt - B.mkv",
+                "video_mtime": 1.0,
+                "audio": "2.0",
+                "series_name": "Küchen der Welt",
+            },
+            {
+                "path": "/media/tv/FilmeHD/Alles gelogen.mkv",
+                "video_mtime": 1.0,
+                "audio": "5.1",
+                "series_name": "",
+            },
+        ]
+    )
+
+    by_name, by_series = index.audio_layouts()
+
+    assert by_name["allesgelogen"] == "5.1"
+    assert by_series["küchenderwelt"] == "2.0"
+
+    # A write invalidates the map, so a new recording is picked up at once.
+    index.upsert_batch(
+        [{"path": "/media/tv/FilmeHD/Neu.mkv", "video_mtime": 2.0, "audio": "5.0"}]
+    )
+    by_name, _series = index.audio_layouts()
+    assert by_name["neu"] == "5.0"
