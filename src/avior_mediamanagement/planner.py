@@ -739,9 +739,29 @@ def _expected_resolution(channel_name: str, tags: Sequence[str]) -> tuple[int, i
     return None
 
 
+# The audio layout an EPG tag names: "[5.1]", "[5.0]", "[2.0]".
+_AUDIO_LAYOUT = re.compile(r"\[(\d+)\.(\d+)\]")
+
+
+def epg_audio_layout(tags: Sequence[str]) -> str | None:
+    """The soundtrack an airing's EPG tags name, as the interface shows it.
+
+    "5.1", "5.0" and "2.0" are the values DVBMS writes; "stereo" is the word
+    some channels use for 2.0. None means the EPG does not state it, and the
+    interface shows a dash instead of guessing.
+    """
+    combined = " ".join(tags).casefold()
+    match = _AUDIO_LAYOUT.search(combined)
+    if match is not None:
+        return f"{match.group(1)}.{match.group(2)}"
+    if "stereo" in combined:
+        return "2.0"
+    return None
+
+
 def _expected_audio_channels(tags: Sequence[str]) -> int | None:
     combined = " ".join(tags).casefold()
-    match = re.search(r"\[(\d+)\.(\d+)\]", combined)
+    match = _AUDIO_LAYOUT.search(combined)
     if match:
         return int(match.group(1)) + int(match.group(2))
     if "stereo" in combined:

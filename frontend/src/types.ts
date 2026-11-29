@@ -90,6 +90,8 @@ export interface TimerRecord {
   play?: SeriesPlayLink[];
   open: boolean;
   channel_name: string;
+  /** The soundtrack the EPG names ("5.1", "5.0", "2.0"); null when it does not. */
+  audio?: string | null;
   subtitle: string;
   /** The airing's plot, from the snapshot or the journal. */
   description?: string;

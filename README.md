@@ -638,8 +638,11 @@ that recording, prints its full path beneath it — the file is visible in the l
 instead of only behind DESC. Nothing else in the row is hidden: the plot stays one
 click away because it is long, not because the time or the path are.
 
-The timer overview shows the stored timer start in its own **Timer start** column.
-Click **Timer start** or **State** to sort ascending; click again to reverse.
+The timer overview shows the stored timer start in its own **Timer start** column
+and the soundtrack the EPG names for the airing in **Audio**: `5.1`, `5.0` or
+`2.0`, a dash when the airing does not state it — the same pre-recording evidence
+the planner compares, never a guess. Every column sorts: click a header to sort
+ascending, again to reverse; a row without a value sorts last in ascending order.
 
 ## Cleaning the recording drive
 

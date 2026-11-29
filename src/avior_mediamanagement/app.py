@@ -156,6 +156,7 @@ from . import procedures as procedures_module
 from .pending import PendingCache, pending_movies
 from .planner import (
     RECURRENCE_DAYS,
+    epg_audio_layout,
     name_without_tier,
     quality_tier_index,
     DesiredTimerSet,
@@ -3459,10 +3460,10 @@ def create_app(
             value["movie_key"] = service.movie_key_for_timer(timer, owners, lookup)
             # The release year: from the airing while it is in the snapshot,
             # otherwise from the journal entry written when the timer was made.
-            matched_for_year = service.event_for_timer(timer, lookup)
+            matched_event = service.event_for_timer(timer, lookup)
             year = None
-            if matched_for_year is not None:
-                _info, year = event_info_line_and_year(matched_for_year)
+            if matched_event is not None:
+                _info, year = event_info_line_and_year(matched_event)
             if year is None:
                 payload_year = payloads.get(event_key_by_timer.get(timer.timer_id, ""), {}).get(
                     "year"
@@ -3472,7 +3473,6 @@ def create_app(
             # The cap counts the recording, not the series: the name Avior-Go
             # writes carries the episode ("Abenteuer Wildnis - ..."), the movie
             # key carries only the title.
-            matched_event = service.event_for_timer(timer, lookup)
             if matched_event is not None:
                 value["file_name"] = _generated_file_name(
                     matched_event, name_excludes, subtitle_excludes
@@ -3503,6 +3503,11 @@ def create_app(
             value["existing"] = existing
             value["open"] = timer.recording or timer.start > now
             value["channel_name"] = channel_names.get(timer.channel_id, timer.channel_id)
+            value["audio"] = (
+                epg_audio_layout(matched_event.technical_tags)
+                if matched_event is not None
+                else None
+            )
             payload = payloads.get(event_key_by_timer.get(timer.timer_id, ""), {})
             value["subtitle"] = payload.get("subtitle") or ""
             # The plot: from the snapshot while the airing is in it, otherwise

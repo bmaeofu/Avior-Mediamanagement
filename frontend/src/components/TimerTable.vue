@@ -8,7 +8,7 @@ const props = withDefaults(
   defineProps<{
     items: TimerRecord[];
     timezone?: string;
-    sortField?: "programme" | "year" | "start" | "channel" | "reason" | "state" | null;
+    sortField?: "programme" | "year" | "audio" | "start" | "channel" | "reason" | "state" | null;
     sortDescending?: boolean;
   }>(),
   {
@@ -23,7 +23,7 @@ const emit = defineEmits<{
   text: [timer: TimerRecord];
   desc: [timer: TimerRecord];
   play: [timer: TimerRecord];
-  sort: [field: "programme" | "year" | "start" | "channel" | "reason" | "state"];
+  sort: [field: "programme" | "year" | "audio" | "start" | "channel" | "reason" | "state"];
 }>();
 
 function formatDate(value: string): string {
@@ -64,6 +64,10 @@ function runtime(timer: TimerRecord): string {
             {{ t("Year") }}
             <v-icon v-if="sortField === 'year'" :icon="sortDescending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" />
           </th>
+          <th class="sortable" @click="emit('sort', 'audio')">
+            {{ t("Audio") }}
+            <v-icon v-if="sortField === 'audio'" :icon="sortDescending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" />
+          </th>
           <th class="sortable" @click="emit('sort', 'start')">
             {{ t("Timer start") }}
             <v-icon v-if="sortField === 'start'" :icon="sortDescending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" />
@@ -98,6 +102,7 @@ function runtime(timer: TimerRecord): string {
             <span class="table-subtitle">{{ timer.movie_key ?? t("Movie identity unresolved") }}</span>
           </td>
           <td>{{ timer.year ?? "—" }}</td>
+          <td>{{ timer.audio || "—" }}</td>
           <td class="date-cell">{{ formatDate(timer.start) }}</td>
           <td>
             {{ timer.channel_name }}

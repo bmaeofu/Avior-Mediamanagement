@@ -770,6 +770,7 @@ def test_full_scan_automatically_creates_timer_and_exposes_reason(tmp_path: Path
     config_path = tmp_path / "config.yaml"
     write_config(config_path)
     dvbms = FakeDvbms()
+    dvbms.event = replace(dvbms.event, technical_tags=("[16:9]", "[5.1]"))
     app = create_app(
         config_path,
         tmp_path / "state",
@@ -803,6 +804,7 @@ def test_full_scan_automatically_creates_timer_and_exposes_reason(tmp_path: Path
     assert managed["reason"] == "new matching movie"
     assert managed["subtitle"] == "Spielfilm Deutschland 2024"
     assert managed["channel_name"] == "ZDF HD (AC3,deu)"
+    assert managed["audio"] == "5.1"
     assert managed["epg_source"] == "journal"
     assert managed["epg_start"] == dvbms.event.start.isoformat()
     assert managed["epg_stop"] == dvbms.event.stop.isoformat()

@@ -1049,7 +1049,7 @@ const timerBaseCount = computed(() =>
 );
 // Every column of the timer table is sortable, in the timer list and in the
 // overview, each with its own order.
-type TimerSortField = "programme" | "year" | "start" | "channel" | "reason" | "state";
+type TimerSortField = "programme" | "year" | "audio" | "start" | "channel" | "reason" | "state";
 const timerSortField = ref<TimerSortField | null>(null);
 const timerSortDescending = ref(false);
 
@@ -1081,6 +1081,8 @@ function sortTimerRows(
         return (Date.parse(left.start) - Date.parse(right.start)) * direction;
       case "year":
         return ((left.year ?? -1) - (right.year ?? -1)) * direction;
+      case "audio":
+        return compare(left.audio ?? "\uffff", right.audio ?? "\uffff");
       case "programme":
         return compare(left.title ?? "", right.title ?? "");
       case "channel":
