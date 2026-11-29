@@ -245,6 +245,56 @@ def test_a_timer_is_deleted_once_its_airing_and_the_window_passed(tmp_path) -> N
     assert result.deleted == 1
     assert client.deleted_ids == [live.timer_id]
 
+
+def test_an_unowned_duplicate_with_an_impossible_slot_is_kept(tmp_path) -> None:
+    """The duplicate cleanup also must not trust a slot that cannot be true."""
+    registry = TimerRegistry(tmp_path / "timer-state.sqlite")
+    moment = datetime.now().replace(second=0, microsecond=0)
+    start = moment - timedelta(minutes=20)
+    managed_event = replace(event(), start=start, stop=start + timedelta(minutes=90))
+    managed = timer(managed_event, "41")
+    operation = TimerOperation(
+        "seed", "channel-1|event-1|pdc-1", "allesgelogen:2024", "add",
+        json.dumps({"reason": "rule match"}),
+    )
+    registry.record_pending(operation)
+    registry.commit_operation("seed", managed)
+    # An API twin of the same broadcast that reports start == stop.
+    twin = replace(
+        timer(managed_event, "77", "API"),
+        start=start,
+        stop=start,
+    )
+    client = StatefulDvbms([managed, twin])
+    keep = TimerIntent(
+        "channel-1|event-1|pdc-1", "allesgelogen:2024", "keep", managed_event, "41",
+        "already scheduled",
+    )
+
+    result = asyncio.run(
+        reconcile_timers(client, registry, DesiredTimerSet((keep,), ()), options())
+    )
+
+    assert "77" not in client.deleted_ids
+    assert result.deleted == 0
+
+
+def test_the_reason_purge_leaves_a_running_recording(tmp_path) -> None:
+    """A manual purge must not stop a recording either."""
+    from avior_mediamanagement.reconcile import _delete_owned_timer
+
+    moment = datetime.now().replace(second=0, microsecond=0)
+    registry, live = _managed_timer_with_airing(
+        tmp_path, moment, moment - timedelta(minutes=1)
+    )
+    owner = registry.load_managed_timers()[0]
+    client = StatefulDvbms([live])
+
+    removed = asyncio.run(_delete_owned_timer(client, registry, owner))
+
+    assert removed is False
+    assert client.deleted_ids == []
+
 def test_manual_timer_for_same_event_suppresses_add_without_adoption(tmp_path) -> None:
     registry = TimerRegistry(tmp_path / "timer-state.sqlite")
     event_value = event()

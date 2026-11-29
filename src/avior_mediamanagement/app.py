@@ -1498,7 +1498,13 @@ class TimerApplication:
                 if live.recording:
                     continue
                 candidates += 1
-                if await _delete_owned_timer(self.client, self.registry, owner):
+                if await _delete_owned_timer(
+                    self.client,
+                    self.registry,
+                    owner,
+                    payloads,
+                    self.config.timer.freeze_window_minutes,
+                ):
                     deleted += 1
                 else:
                     failed += 1

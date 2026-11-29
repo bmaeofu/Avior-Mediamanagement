@@ -341,6 +341,12 @@ async def reconcile_timers(
         duplicate
         for duplicate in duplicates
         if not _slot_is_frozen(duplicate, freeze_window_minutes)
+        # The twin's stored airing is the witness the timer list is not.
+        and not _may_still_record(
+            duplicate,
+            _stored_airing_stop(_slot_key_for(duplicate), payloads),
+            freeze_window_minutes,
+        )
     ]
     if duplicates and dry_run:
         report.deleted += len(duplicates)
@@ -500,13 +506,17 @@ async def _delete_owned_timer(
     client,
     registry: TimerRegistry,
     owner: ManagedTimer,
+    payloads: Mapping[str, dict[str, object]] | None = None,
+    freeze_window_minutes: int = 30,
 ) -> bool:
     live_timers = await client.get_timers()
     current = _timer_for_owner(owner, live_timers)
     if current is None:
         _commit_delete(registry, owner)
         return True
-    if current.recording or _slot_is_running(current):
+    if payloads is None:
+        payloads = registry.load_operation_payloads()
+    if _still_within_its_airing(owner, current, payloads, freeze_window_minutes):
         return False
     payload = json.dumps({"timer_id": current.timer_id, "timer_guid": current.guid})
     operation = TimerOperation(uuid.uuid4().hex, owner.event_key, owner.movie_key, "delete", payload)
@@ -927,10 +937,10 @@ def _wall_time(value: datetime) -> datetime:
 
 
 def _stored_airing_stop(
-    owner: ManagedTimer, payloads: Mapping[str, dict[str, object]]
+    event_key: str, payloads: Mapping[str, dict[str, object]]
 ) -> datetime | None:
     """The end of the airing as it was stored with the timer, if it has one."""
-    payload = payloads.get(owner.event_key) or {}
+    payload = payloads.get(event_key) or {}
     value = payload.get("stop")
     if not isinstance(value, str) or not value:
         return None
@@ -940,10 +950,9 @@ def _stored_airing_stop(
         return None
 
 
-def _still_within_its_airing(
-    owner: ManagedTimer,
+def _may_still_record(
     current: TimerRecord,
-    payloads: Mapping[str, dict[str, object]],
+    stored_stop: datetime | None,
     freeze_window_minutes: int,
     now: datetime | None = None,
 ) -> bool:
@@ -965,12 +974,27 @@ def _still_within_its_airing(
     ends: list[datetime] = []
     if current.stop > current.start:
         ends.append(_wall_time(current.stop))
-    stored = _stored_airing_stop(owner, payloads)
-    if stored is not None:
-        ends.append(_wall_time(stored))
+    if stored_stop is not None:
+        ends.append(_wall_time(stored_stop))
     if not ends:
         return True
     return moment < max(ends) + timedelta(minutes=max(0, freeze_window_minutes))
+
+
+def _still_within_its_airing(
+    owner: ManagedTimer,
+    current: TimerRecord,
+    payloads: Mapping[str, dict[str, object]],
+    freeze_window_minutes: int,
+    now: datetime | None = None,
+) -> bool:
+    """The guard for a managed timer, with its stored airing as the witness."""
+    return _may_still_record(
+        current,
+        _stored_airing_stop(owner.event_key, payloads),
+        freeze_window_minutes,
+        now,
+    )
 
 
 def _timer_for_owner(owner: ManagedTimer, timers: Sequence[TimerRecord]) -> TimerRecord | None:
