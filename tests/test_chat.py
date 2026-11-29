@@ -51,6 +51,16 @@ def test_the_prompt_defines_the_terms_the_model_has_to_interpret() -> None:
     assert "GET /api/llm-context" in prompt
 
 
+def test_the_prompt_requires_a_self_check_before_answering() -> None:
+    """A promise in the chat is not enough; the rule has to be in the prompt."""
+    prompt = system_prompt(datetime(2026, 10, 30, 21, 15, tzinfo=BERLIN))
+
+    assert "prüfst du deine Antwort Zeile für Zeile" in prompt
+    assert "Keine Zeile doppelt, keine angekündigte Zeile fehlt." in prompt
+    assert "Zählfeld (`total`, `count`, `library_count`" in prompt
+    assert "Gedankenstrich" in prompt
+
+
 def test_the_prompt_uses_the_weekday_of_the_given_moment() -> None:
     prompt = system_prompt(datetime(2026, 11, 2, 8, 0, tzinfo=BERLIN))
 

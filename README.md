@@ -238,6 +238,16 @@ model invented a date range - asked what airs tonight, it searched October 2023 
 answered "nothing". Channel questions are answered by `planned_recordings` with its
 `channel` parameter: the service filters, the model only phrases the rows.
 
+The prompt also demands a self-check before the answer leaves: every title, date
+and count has to come from the tool result of that turn, the stated count is the
+tool's counting field (`total`, `count`, `library_count`), no row may appear
+twice, and titles and paths are copied character for character. The last point is
+not cosmetic - the search field splits on whitespace, so a typographic dash
+pasted from an answer becomes a term of its own and finds nothing (`SOKO Potsdam
+– Kalte` returns 0, `SOKO Potsdam - Kalte` returns the recording). Independently
+of the model, the service appends a warning to every path that no tool of the
+turn returned.
+
 Primary and fallback are configured separately, because they are usually different
 hosts with different models:
 
