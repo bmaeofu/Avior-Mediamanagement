@@ -41,7 +41,7 @@ GUI hides the tabs that go with it.
 |---|---|
 | `admin` | everything, and is the only role that manages accounts |
 | `user_ti` | Overview, Chat, Timer planning, Timers, Filmdatenbank |
-| `user_ro` | Overview, Chat, Filmdatenbank |
+| `user_ro` | Overview, Chat |
 
 ### The film database tab
 

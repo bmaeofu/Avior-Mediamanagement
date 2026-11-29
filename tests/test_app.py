@@ -624,7 +624,8 @@ def test_library_series_route_filters_sorts_and_pages(tmp_path: Path) -> None:
                     json={"username": "reader", "password": "reader-passwort-1"},
                 )
                 assert reader_login.status_code == 200
-                assert (await web.get("/api/library/series")).status_code == 200
+                # The read-only role has no library menu, so the route is closed.
+                assert (await web.get("/api/library/series")).status_code == 403
                 return filtered.json(), first.json(), second.json()
 
     filtered, first, second = asyncio.run(run())
@@ -4172,15 +4173,15 @@ def test_the_proxy_passes_the_signed_in_account_and_drops_cookies(
     assert forwarded.url.params["sort"] == "titel"
 
 
-def test_a_read_only_account_carries_no_admin_group(tmp_path: Path) -> None:
+def test_a_planner_account_carries_no_admin_group(tmp_path: Path) -> None:
     app, seen = _movie_db_app(tmp_path)
 
     async def scenario(web):
         app.state.users.create(
-            "leser", "leser-passwort-1", "user_ro", must_change_password=False
+            "planer", "planer-passwort-1", "user_ti", must_change_password=False
         )
         await web.post(
-            "/api/auth/login", json={"username": "leser", "password": "leser-passwort-1"}
+            "/api/auth/login", json={"username": "planer", "password": "planer-passwort-1"}
         )
         return await web.get("/movie-db/api/collection")
 

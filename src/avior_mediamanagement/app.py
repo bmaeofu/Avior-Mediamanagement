@@ -403,9 +403,6 @@ ACCESS: dict[str, dict[str, frozenset[str]]] = {
         # administrator. One rule instead of a list of cards that must not ask.
         "/api/config": frozenset({"GET"}),
         "/api/channels": frozenset({"GET"}),
-        "/api/library": frozenset({"GET"}),
-        # A mark belongs to the account that set it, so every role may write its own.
-        "/api/library/marks": frozenset({"GET", "POST"}),
         "/api/timers": frozenset({"GET"}),
         "/api/log": frozenset({"GET"}),
         "/api/chat": frozenset({"POST"}),
@@ -5690,6 +5687,12 @@ def create_app(
         user = current_user(request)
         if user is None:
             raise HTTPException(status_code=401, detail="Anmeldung erforderlich")
+        if user.role == ROLE_RO:
+            # The film database is not part of the read-only menu; the tab is
+            # hidden for that role and its data is refused here as well.
+            raise HTTPException(
+                status_code=403, detail="Kein Zugriff auf die Filmdatenbank"
+            )
         return user
 
     def movie_tmdb_id(tmdb_id: int) -> int:
@@ -5801,6 +5804,12 @@ def create_app(
     )
     async def proxy_movie_db(path: str, request: Request):
         user = current_user(request)
+        if user is not None and user.role == ROLE_RO:
+            # Neither the page nor its API: the read-only role has no film
+            # database in its menu.
+            return JSONResponse(
+                {"detail": "Kein Zugriff auf die Filmdatenbank"}, status_code=403
+            )
         if path.startswith("api/") and user is None:
             return JSONResponse({"detail": "Anmeldung erforderlich"}, status_code=401)
         headers = {

@@ -145,13 +145,36 @@ def test_the_read_only_role_reaches_the_overview_and_nothing_else(tmp_path: Path
     status, library, timers, config, decisions = run(app, scenario)
 
     assert status.status_code == 200
-    assert library.status_code == 200
+    # The media library is not part of the read-only menu, so its data is
+    # refused as well.
+    assert library.status_code == 403
     assert timers.status_code == 200
     # Reading the configuration is allowed for every role; the passwords are not
     # in that answer.
     assert config.status_code == 200
     assert "password" not in config.json()["server"]
     assert decisions.status_code == 403
+
+
+def test_the_read_only_role_cannot_open_the_film_database(tmp_path: Path) -> None:
+    """Neither the page nor the user data: the tab is hidden and the API refuses."""
+    app = make_app(tmp_path)
+    app.state.users.create("leser", "leser-passwort-1", ROLE_RO, must_change_password=False)
+    app.state.users.create("planer", "planer-passwort-1", ROLE_TI, must_change_password=False)
+
+    async def scenario(web):
+        await web.post("/api/auth/login", json={"username": "leser", "password": "leser-passwort-1"})
+        reader_page = await web.get("/movie-db/")
+        reader_data = await web.get("/movie-db/api/me/user-data")
+        await web.post("/api/auth/login", json={"username": "planer", "password": "planer-passwort-1"})
+        planner_data = await web.get("/movie-db/api/me/user-data")
+        return reader_page, reader_data, planner_data
+
+    reader_page, reader_data, planner_data = run(app, scenario)
+
+    assert reader_page.status_code == 403
+    assert reader_data.status_code == 403
+    assert planner_data.status_code == 200
 
 
 def test_media_move_targets_are_admin_only(tmp_path: Path) -> None:

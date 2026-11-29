@@ -122,7 +122,7 @@ const TAB_ROLES: Record<string, Role[]> = {
   timers: ["admin", "user_ti"],
   configuration: ["admin"],
   library: ["admin"],
-  "movie-db": ["admin", "user_ti", "user_ro"],
+  "movie-db": ["admin", "user_ti"],
   clean: ["admin"],
   history: ["admin"],
   log: ["admin"],
