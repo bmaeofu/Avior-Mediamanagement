@@ -34,6 +34,9 @@ class TimerIntent:
     reason: str
     # What the deciding rule asked for; None keeps the global timer setting.
     all_audio_tracks: bool | None = None
+    # The recording the plan compared this airing against; the GUI opens its
+    # text files from the row, so the operator can read the copy it replaces.
+    copy_path: str | None = None
 
 
 @dataclass(frozen=True)
@@ -252,6 +255,9 @@ def plan_movie_timers(
             quality,
             duplicate_policy,
         )
+        # POSIX form: the GUI and the sidecar API speak one separator, and a
+        # Windows development run must not change the payload.
+        copy_path = existing.path.as_posix() if existing is not None else None
         if triggering_keys is not None:
             # Only the airings that are actually better than the recording.
             better = [event for event in movie_events if _event_key(event) in triggering_keys]
@@ -266,6 +272,7 @@ def plan_movie_timers(
                         event,
                         None,
                         "another airing of this movie is the better recording",
+                        copy_path=copy_path,
                     )
                 )
             movie_events = better
@@ -291,7 +298,7 @@ def plan_movie_timers(
                     # the operator expected did not happen.
                     continue
                 reason = refresh_reason or "acceptable existing movie"
-                intents.append(TimerIntent(_event_key(event), movie_key, "skip", event, None, reason))
+                intents.append(TimerIntent(_event_key(event), movie_key, "skip", event, None, reason, copy_path=copy_path))
             continue
         if existing is not None and not force_refresh:
             for event in movie_events:
@@ -300,7 +307,7 @@ def plan_movie_timers(
                 # A copy that is not acceptable but also not worth replacing:
                 # Avior-Go would discard the new recording, so no timer.
                 reason = refresh_reason or "existing copy quality is unknown"
-                intents.append(TimerIntent(_event_key(event), movie_key, "unresolved", event, None, reason))
+                intents.append(TimerIntent(_event_key(event), movie_key, "unresolved", event, None, reason, copy_path=copy_path))
             continue
 
         open_timers = [
@@ -348,12 +355,13 @@ def plan_movie_timers(
                     None,
                     refresh_reason or "new matching movie",
                     _audio_setting(event, decisions),
+                    copy_path=copy_path,
                 )
             )
         for event in candidates:
             if _event_key(event) not in selected_keys and _event_key(event) not in relaxed_keys:
                 reason = "max_open_timers_per_movie reached"
-                intents.append(TimerIntent(_event_key(event), movie_key, "skip", event, None, reason))
+                intents.append(TimerIntent(_event_key(event), movie_key, "skip", event, None, reason, copy_path=copy_path))
 
         for event in movie_events:
             matched_timer = matched_timers.get(_event_key(event))
@@ -362,7 +370,7 @@ def plan_movie_timers(
                 # recording is worth it: the same comparison that plans a new
                 # timer names the copy it replaces.
                 reason = refresh_reason or "new matching movie"
-                intents.append(TimerIntent(_event_key(event), movie_key, "keep", event, matched_timer.timer_id, reason))
+                intents.append(TimerIntent(_event_key(event), movie_key, "keep", event, matched_timer.timer_id, reason, copy_path=copy_path))
 
     intents = _drop_same_broadcast_copies(
         intents,

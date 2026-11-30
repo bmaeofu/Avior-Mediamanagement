@@ -1009,6 +1009,8 @@ def test_reconcile_uses_mongo_exclusions_for_filename_match(tmp_path: Path) -> N
     assert result.json()["timers_added"] == 0
     assert decisions.json()[0]["timer_action"] == "skip"
     assert decisions.json()[0]["timer_reason"] == "acceptable existing movie"
+    # The row opens the text files of the copy the plan compared against.
+    assert decisions.json()[0]["copy_path"] == "/media/tv/Ach Egon - Spielfilm Deutschland 2024.mkv"
     # Two reads: the start-time check loads the rules before the first cycle, and
     # the cycle reads them again - a pool list opened in between must not judge
     # with the code defaults.

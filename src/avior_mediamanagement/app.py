@@ -1392,6 +1392,13 @@ class TimerApplication:
                             else "the plan did not reach this airing"
                         )
                     ),
+                    # The copy the plan compared against; the row opens its text
+                    # files so the operator can check what will be replaced.
+                    "copy_path": (
+                        intent_by_event[id(decision.event)].copy_path
+                        if id(decision.event) in intent_by_event
+                        else None
+                    ),
                 }
                 for decision in decisions
             ]

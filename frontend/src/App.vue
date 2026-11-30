@@ -5789,6 +5789,18 @@ onBeforeUnmount(() => {
                                 prepend-icon="mdi-text-box-outline"
                                 @click="showEventDescription(item)"
                               >{{ t("DESC") }}</v-btn>
+                              <!-- The copy the plan compared against: the same
+                                   dialog the library rows open, so the reason
+                                   can be checked against the file. -->
+                              <v-btn
+                                v-if="item.copy_path"
+                                size="x-small"
+                                variant="outlined"
+                                color="primary"
+                                prepend-icon="mdi-file-multiple-outline"
+                                :title="`${t('Files')}: ${item.copy_path}`"
+                                @click="openSidecars(item.copy_path!)"
+                              >{{ t("Files") }}</v-btn>
                             </div>
                           </td>
                           <td>

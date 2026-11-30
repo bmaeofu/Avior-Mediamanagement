@@ -60,6 +60,8 @@ export interface DecisionResult {
   origin: string;
   timer_action: string;
   timer_reason: string;
+  /** The library copy the plan compared against, if one exists. */
+  copy_path?: string | null;
   is_series: boolean;
   included: boolean;
   /** The title sits on the exclude list: no action is offered for it. */

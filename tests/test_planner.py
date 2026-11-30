@@ -1450,6 +1450,7 @@ def test_a_kept_timer_names_the_refresh_reason() -> None:
     )
 
     assert [intent.action for intent in desired.intents] == ["keep"]
+    assert desired.intents[0].copy_path == "/media/tv/FilmeHD/Alles gelogen.mkv"
     assert desired.intents[0].reason == (
         "existing copy is stereo at 1280x720; the airing offers 5.1;"
         " replaces the existing copy"
@@ -1485,6 +1486,7 @@ def test_a_kept_timer_of_a_new_film_names_the_absence_of_a_copy() -> None:
     )
 
     assert [intent.action for intent in desired.intents] == ["keep"]
+    assert desired.intents[0].copy_path is None
     assert desired.intents[0].reason == "new matching movie"
 
 

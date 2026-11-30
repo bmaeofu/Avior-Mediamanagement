@@ -519,6 +519,7 @@ export const de: Record<string, string> = {
   "Reset password": "Passwort zurücksetzen",
   "Deploy": "Stand",
   "Library version": "Bibliotheksversion",
+  "Files": "Dateien",
   "The identity provider manages this account": "Dieses Konto verwaltet der Identitätsanbieter",
   "New initial password": "Neues Startpasswort",
   "Create account": "Konto anlegen",
