@@ -67,7 +67,11 @@ The film database's own data names files as Kodi sees them (`/media/FilmeHD/…`
 while the share is mounted here one level deeper (`/media/tv/FilmeHD/…`); the
 container resolves a stored path at the direct place first and then under
 `MEDIA_PATH_PREFIX` (default `/media/tv`), which is what makes the posters and
-file links of the Kodi entries appear.
+file links of the Kodi entries appear. The Kodi root (`/media`) is removed
+before joining: `…/media/tv/media/FilmeHD/…` never existed, and the player
+received a path that does not resolve. **Abspielen** hands the *resolved* path to
+the client (`dvbplay://192.168.178.75/media/tv/FilmeHD/…`), so the dialog opens
+the file that is really on the share.
 
 The stack needs `TMDB_API_KEY` (and optionally `OMDB_API_KEY`) for that container,
 and the data directory exists once:

@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createApp } from "../src/app.js";
 import { createDb } from "../src/db.js";
+import { resolveMediaFile } from "../src/media.js";
 import type { TmdbClient } from "../src/tmdb.js";
 import { asUser } from "./helpers.js";
 
@@ -84,6 +85,22 @@ describe("Medien-Dateien", () => {
       .set(anna);
     expect(res.status).toBe(200);
     expect(String(res.body)).toBe("krimi-poster");
+  });
+
+  it("löst einen Kodi-Pfad für den Player unter dem Präfix auf", () => {
+    // Der Player bekommt den aufgelösten Pfad: .../media/tv/KrimiHD/… -
+    // ohne die Wurzel wäre es .../media/tv/media/KrimiHD/… und der Aufruf liefe ins Leere.
+    const dir = mkdtempSync(join(tmpdir(), "media-play-"));
+    const praefix = join(dir, "tv");
+    mkdirSync(join(praefix, "KrimiHD"), { recursive: true });
+    const datei = join(praefix, "KrimiHD", "Film.mkv");
+    writeFileSync(datei, "video");
+
+    expect(
+      resolveMediaFile(join(dir, "media"), "/media/KrimiHD/Film.mkv", [praefix])
+    ).toBe(datei);
+    expect(resolveMediaFile(join(dir, "media"), "/KrimiHD/Film.mkv", [praefix])).toBe(datei);
+    expect(resolveMediaFile(join(dir, "media"), "/media/KrimiHD/Fehlt.mkv", [praefix])).toBeNull();
   });
 });
 

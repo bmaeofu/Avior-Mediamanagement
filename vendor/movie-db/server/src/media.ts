@@ -21,11 +21,20 @@ export function resolveMediaFile(
   requested: string,
   prefixes: string[]
 ): string | null {
-  const rest = requested.replace(/^\/+/, "");
-  const direct = path.join(mediaDir, rest);
-  if (fs.existsSync(direct)) return direct;
-  for (const prefix of prefixes) {
-    const candidate = path.join(prefix, rest);
+  /*
+   * Zwei Formen kommen an:
+   * - "/media/KrimiHD/…" - Kodi schreibt ab seiner eigenen Mount-Wurzel; im
+   *   Container liegt dieselbe Datei unter dem Präfix ("/media/tv/KrimiHD/…").
+   * - "/KrimiHD/…" - der Poster-Endpunkt liefert den Pfad schon ohne Wurzel.
+   * Die Wurzel muss weg, sonst entsteht "/media/tv/media/KrimiHD/…", und der
+   * Player bekam einen Pfad, den es nicht gibt.
+   */
+  const rest = requested.replace(/\\/g, "/").replace(/^\/+/, "").replace(/^media\//, "");
+  const candidates = [
+    path.join(mediaDir, rest),
+    ...prefixes.map((prefix) => path.join(prefix, rest)),
+  ];
+  for (const candidate of candidates) {
     if (fs.existsSync(candidate)) return candidate;
   }
   return null;
