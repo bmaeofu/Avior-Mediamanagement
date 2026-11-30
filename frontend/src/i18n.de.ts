@@ -219,6 +219,38 @@ export const de: Record<string, string> = {
   Movie: "Film",
   "Movie identity": "Film-Identität",
   "New chat": "Neuer Chat",
+  "How to ask": "So fragst du",
+  "Ask in your own words, one question per turn. The answer is built from this service's data: it names the query it used and never invents a title, a date or a number.":
+    "Frag in eigenen Worten, eine Frage pro Zug. Die Antwort beruht auf den Daten dieses Dienstes: sie nennt die verwendete Abfrage und erfindet keinen Titel, kein Datum und keine Zahl.",
+  "What it answers": "Was er beantwortet",
+  "Recordings: whether a work is in the library, which episodes exist, genre, resolution and your own marks.":
+    "Aufnahmen: ob ein Werk in der Bibliothek liegt, welche Folgen es gibt, Genre, Auflösung und deine eigenen Markierungen.",
+  "Timer plan: what gets recorded next, why an airing was not planned, how the last cycle went.":
+    "Timer-Plan: was als Nächstes aufgenommen wird, warum eine Sendung nicht geplant wurde, wie der letzte Zyklus lief.",
+  "EPG: when something airs and whether the rules include or exclude it.":
+    "EPG: wann etwas läuft und ob die Regeln es aufnehmen oder ausschließen.",
+  "Recommendations: films above an IMDb rating, without the ones you marked seen, wanted or not interesting.":
+    "Empfehlungen: Filme ab einer IMDb-Bewertung, ohne die, die du als gesehen, vorgemerkt oder uninteressant markiert hast.",
+  "What it does not do": "Was er nicht macht",
+  "General knowledge or the web - only what this service stored.":
+    "Allgemeinwissen oder Internet – nur was dieser Dienst gespeichert hat.",
+  "A rating it does not have: it says the value is missing instead of guessing one.":
+    "Eine Bewertung, die er nicht hat: er sagt, dass sie fehlt, statt eine zu raten.",
+  "Change timers on its own - a full cycle is only offered, never run silently.":
+    "Timer von selbst ändern – ein voller Lauf wird nur angeboten, nie still ausgeführt.",
+  "Examples": "Beispiele",
+  "Click an example to put it into the question field.":
+    "Klick ein Beispiel, um es ins Fragenfeld zu übernehmen.",
+  "If the data is old, the answer says so and offers a full cycle; nothing is written to the timers without that confirmation.":
+    "Ist der Stand alt, sagt die Antwort das und bietet einen vollen Lauf an; ohne diese Bestätigung wird nichts an den Timern geändert.",
+  "Which 5 feature films with an IMDb rating of 7 or more are still open for me?":
+    "Welche 5 Spielfilme mit einer IMDb-Bewertung ab 7 sind für mich noch offen?",
+  "What gets recorded next week?": "Was wird nächste Woche aufgenommen?",
+  "Do we have Stralsund - Tote Träume?": "Haben wir Stralsund - Tote Träume?",
+  "When did the last plan run, and why was Wilsberg not planned?":
+    "Wann lief der letzte Plan, und warum wurde Wilsberg nicht geplant?",
+  "Which episodes of Morden im Norden are missing?":
+    "Welche Folgen von Morden im Norden fehlen?",
   Next: "Weiter",
   "No DVBMS channels are available. Check the service connection.":
     "Keine DVBMS-Sender verfügbar. Verbindung des Dienstes prüfen.",

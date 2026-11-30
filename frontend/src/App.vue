@@ -520,6 +520,20 @@ const chatPicker = ref(false);
 const chatPickerLoading = ref(false);
 const chatDeleteConfirm = ref(false);
 const chatReconciling = ref(false);
+// The "how to ask" dialog: the assistant only answers what the prepared queries
+// can support, so the operator has to know what those are.
+const chatHelp = ref(false);
+const chatExamples = computed(() => [
+  t("Which 5 feature films with an IMDb rating of 7 or more are still open for me?"),
+  t("What gets recorded next week?"),
+  t("Do we have Stralsund - Tote Träume?"),
+  t("When did the last plan run, and why was Wilsberg not planned?"),
+  t("Which episodes of Morden im Norden are missing?"),
+]);
+function useChatExample(example: string): void {
+  chatInput.value = example;
+  chatHelp.value = false;
+}
 const runDetail = ref<RunDetail | null>(null);
 const runDialog = ref(false);
 const runLoading = ref(false);
@@ -6142,6 +6156,7 @@ onBeforeUnmount(() => {
                   <v-card class="info-card"><div class="info-text">{{ t("Questions about scheduled recordings, the library and the service itself. Every answer rests on one of the prepared queries; which one was used is noted below it. Every conversation is archived.") }}</div></v-card>
                 </v-menu></div></div>
               <div class="heading-actions">
+                <v-btn variant="outlined" prepend-icon="mdi-help-circle-outline" @click="chatHelp = true">{{ t("How to ask") }}</v-btn>
                 <v-btn variant="outlined" prepend-icon="mdi-plus" @click="newChat" :disabled="!chatMessages.length">{{ t("New chat") }}</v-btn>
                 <v-btn variant="outlined" prepend-icon="mdi-history" @click="openChatPicker">{{ t("Continue chat") }}</v-btn>
                 <v-btn
@@ -6192,6 +6207,49 @@ onBeforeUnmount(() => {
                   <v-spacer />
                   <v-btn variant="text" @click="chatDeleteConfirm = false">{{ t("Cancel") }}</v-btn>
                   <v-btn color="error" variant="flat" @click="deleteCurrentChat">{{ t("Delete") }}</v-btn>
+                </v-card-actions>
+              </v-card>
+            </v-dialog>
+
+            <v-dialog v-model="chatHelp" max-width="760" scrollable>
+              <v-card>
+                <v-card-title>{{ t("How to ask") }}</v-card-title>
+                <v-card-text class="chat-help">
+                  <p>{{ t("Ask in your own words, one question per turn. The answer is built from this service's data: it names the query it used and never invents a title, a date or a number.") }}</p>
+
+                  <h4>{{ t("What it answers") }}</h4>
+                  <ul>
+                    <li>{{ t("Recordings: whether a work is in the library, which episodes exist, genre, resolution and your own marks.") }}</li>
+                    <li>{{ t("Timer plan: what gets recorded next, why an airing was not planned, how the last cycle went.") }}</li>
+                    <li>{{ t("EPG: when something airs and whether the rules include or exclude it.") }}</li>
+                    <li>{{ t("Recommendations: films above an IMDb rating, without the ones you marked seen, wanted or not interesting.") }}</li>
+                  </ul>
+
+                  <h4>{{ t("What it does not do") }}</h4>
+                  <ul>
+                    <li>{{ t("General knowledge or the web - only what this service stored.") }}</li>
+                    <li>{{ t("A rating it does not have: it says the value is missing instead of guessing one.") }}</li>
+                    <li>{{ t("Change timers on its own - a full cycle is only offered, never run silently.") }}</li>
+                  </ul>
+
+                  <h4>{{ t("Examples") }}</h4>
+                  <p class="muted">{{ t("Click an example to put it into the question field.") }}</p>
+                  <div class="chat-help-examples">
+                    <v-btn
+                      v-for="example in chatExamples"
+                      :key="example"
+                      size="small"
+                      variant="tonal"
+                      class="chat-example"
+                      @click="useChatExample(example)"
+                    >{{ example }}</v-btn>
+                  </div>
+
+                  <p class="muted">{{ t("If the data is old, the answer says so and offers a full cycle; nothing is written to the timers without that confirmation.") }}</p>
+                </v-card-text>
+                <v-card-actions>
+                  <v-spacer />
+                  <v-btn color="primary" @click="chatHelp = false">{{ t("Close") }}</v-btn>
                 </v-card-actions>
               </v-card>
             </v-dialog>
@@ -6870,6 +6928,11 @@ onBeforeUnmount(() => {
 .chat-tools { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .chat-offer { border: 1px solid var(--border, rgba(0,0,0,.12)); }
 .chat-input { display: flex; gap: 12px; align-items: flex-end; }
+.chat-help h4 { margin: 14px 0 4px; font-size: 13px; text-transform: uppercase; letter-spacing: .04em; }
+.chat-help ul { margin: 0 0 6px 18px; padding: 0; }
+.chat-help li { margin: 3px 0; }
+.chat-help-examples { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 10px; }
+.chat-example { text-transform: none; justify-content: flex-start; }
 .clickable-row { cursor: pointer; }
 .clickable-row:hover { background: rgba(0, 0, 0, 0.035); }
 .run-trace { max-height: 220px; overflow: auto; padding: 10px 12px; border-radius: 8px; background: rgba(0, 0, 0, 0.05); font-size: 12px; line-height: 1.45; white-space: pre-wrap; }

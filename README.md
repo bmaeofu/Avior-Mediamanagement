@@ -214,6 +214,13 @@ endpoint the turn reaches, so a switch mid-turn keeps what was said. The load
 request carries no conversation at all - it is `/api/generate` with an empty
 prompt, and the model is stateless, so it cannot displace the running chat.
 
+**How to ask** beside the heading opens the help: what the assistant answers
+(recordings, timer plan, EPG, recommendations by IMDb rating without the works
+the account marked seen, wanted or not interesting), what it does not do (general
+knowledge, guessing a missing rating, changing timers silently), and example
+questions. A click on an example puts it into the question field, so the wording
+can be adjusted instead of copied by hand.
+
 Before a turn the service asks `/api/ps` on every host: the one that holds the
 model answers "ready?" and the fastest wins; a host with a *different* model steps
 back, because swapping costs more than asking the other instance; when no host
