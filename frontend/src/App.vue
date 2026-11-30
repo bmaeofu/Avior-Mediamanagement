@@ -3,6 +3,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue"
 import { useLocale } from "vuetify";
 import { LOCALES, locale, setLocale, t, tServer } from "./i18n";
 import { pageWindow } from "./pagination";
+import { matchingSuggestions } from "./suggestions";
 import { metadataIndexPresentation } from "./metadataIndexPresentation";
 import {
   deleteDuplicateTimers,
@@ -626,8 +627,21 @@ const decisionSearchValues = computed(() => {
     if (item.event.title) values.add(item.event.title);
     if (item.event.subtitle) values.add(item.event.subtitle);
   }
-  return [...values].sort().slice(0, 5000);
+  return [...values].sort();
 });
+// The menu opens only while the operator types. Clicking into a filled field
+// resumes editing; it must not pop the whole snapshot open again.
+const decisionTyping = ref(false);
+const decisionSearchSuggestions = computed(() =>
+  decisionTyping.value
+    ? matchingSuggestions(decisionSearchValues.value, filterTitle.value ?? "")
+    : [],
+);
+function onDecisionText(value: unknown): void {
+  // Picking a suggestion sets the model to a listed value; typing does not.
+  decisionTyping.value =
+    typeof value !== "string" || !decisionSearchValues.value.includes(value);
+}
 const filteredDecisions = computed(() => {
   const channel = filterChannel.value;
   // EPG titles carry runs of spaces ("Gov't  Mule"); collapse them so a search
@@ -5662,7 +5676,7 @@ onBeforeUnmount(() => {
                 <v-card class="content-card decision-filters">
                   <div class="filter-grid">
                     <v-select v-model="filterChannel" :items="decisionChannels" :label="t('Channel')" clearable density="compact" hide-details />
-                    <v-combobox v-model="filterTitle" :items="decisionSearchValues" :label="t('Title or subtitle')" clearable density="compact" hide-details class="filter-wide" />
+                    <v-combobox v-model="filterTitle" :items="decisionSearchSuggestions" :label="t('Title or subtitle')" clearable density="compact" hide-details hide-no-data class="filter-wide" @update:model-value="onDecisionText" @blur="decisionTyping = false" />
                     <DateField v-model="filterFrom" :label="t('From')" class="filter-date" />
                     <DateField v-model="filterTo" :label="t('To')" class="filter-date" />
                     <v-text-field v-model="filterMinMinutes" type="number" min="0" suffix="min" :label="t('Duration from')" density="compact" hide-details />

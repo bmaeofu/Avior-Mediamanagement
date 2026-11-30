@@ -922,6 +922,12 @@ The three lists that filter in the browser search the text they show; `path:`,
 `ext:` and `dm:` have no relevant data there, so they only work in the Media
 Library and chat tools.
 
+The **Timer plan · Title or subtitle** field suggests titles and subtitles while
+you type: the menu narrows to the matching values (up to 50) and stays closed
+when the field is clicked without a keystroke, so an existing filter can be
+edited instead of the whole snapshot popping up. An empty field suggests
+nothing.
+
 ### Examples
 
 Media Library:
