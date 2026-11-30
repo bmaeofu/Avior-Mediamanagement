@@ -397,7 +397,10 @@ states both sides exactly, so the row can be checked without opening anything:
 erroring copy names its count and its quality: `existing copy has 2 error(s)
 (stereo at 1280x720)`. Only facts the log, the file metadata and the EPG
 actually carry appear — an airing without audio tags is described by its
-resolution alone.
+resolution alone. An airing that already has a timer carries the same reason:
+the timer plan and the timer overview name what the recording replaces or keeps
+beside, not the fact that a timer exists; without any copy the row says
+`new matching movie`.
 
 A worse airing follows `lower_quality_action`. With `discard` it is not
 scheduled: Avior-Go would throw the file away, so the timer is wasted. With

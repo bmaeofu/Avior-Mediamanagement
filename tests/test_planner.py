@@ -1421,6 +1421,73 @@ def test_a_second_airing_on_the_same_day_does_not_fill_the_spare_slot() -> None:
     assert len(adds) == 1
 
 
+def test_a_kept_timer_names_the_refresh_reason() -> None:
+    """The row says why the recording is worth it, not that a timer exists."""
+    event = epg_event(21, tags=("[5.1]",))
+    timer = TimerRecord(
+        timer_id="timer-21",
+        guid=None,
+        channel_id=event.channel_id,
+        event_id=event.event_id,
+        pdc=event.pdc,
+        start=event.start,
+        stop=event.stop,
+        title=event.title,
+        source="API",
+        recording=False,
+    )
+
+    desired = plan_movie_timers(
+        [decision(event)],
+        library(library_movie()),
+        timers=(timer,),
+        channels=(),
+        policy=policy(1),
+        quality=quality(),
+        now=NOW,
+        managed_timer_ids={"timer-21"},
+        log_reader=reader(),
+    )
+
+    assert [intent.action for intent in desired.intents] == ["keep"]
+    assert desired.intents[0].reason == (
+        "existing copy is stereo at 1280x720; the airing offers 5.1;"
+        " replaces the existing copy"
+    )
+
+
+def test_a_kept_timer_of_a_new_film_names_the_absence_of_a_copy() -> None:
+    """Without a recording the reason cannot name a copy it replaces."""
+    event = epg_event(21)
+    timer = TimerRecord(
+        timer_id="timer-21",
+        guid=None,
+        channel_id=event.channel_id,
+        event_id=event.event_id,
+        pdc=event.pdc,
+        start=event.start,
+        stop=event.stop,
+        title=event.title,
+        source="API",
+        recording=False,
+    )
+
+    desired = plan_movie_timers(
+        [decision(event)],
+        library(),
+        timers=(timer,),
+        channels=(),
+        policy=policy(1),
+        quality=quality(),
+        now=NOW,
+        managed_timer_ids={"timer-21"},
+        log_reader=reader(),
+    )
+
+    assert [intent.action for intent in desired.intents] == ["keep"]
+    assert desired.intents[0].reason == "new matching movie"
+
+
 def test_the_same_broadcast_on_two_channels_keeps_one_timer() -> None:
     """SR and SWR air the same film at the same minute - one recording is enough."""
     first = epg_event(21, channel_name="SR Fernsehen HD (AC3,deu)")

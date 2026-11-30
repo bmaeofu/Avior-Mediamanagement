@@ -358,7 +358,10 @@ def plan_movie_timers(
         for event in movie_events:
             matched_timer = matched_timers.get(_event_key(event))
             if matched_timer is not None:
-                reason = "timer already scheduled; refresh by current EPG identity"
+                # The timer already exists, but the row still has to say why the
+                # recording is worth it: the same comparison that plans a new
+                # timer names the copy it replaces.
+                reason = refresh_reason or "new matching movie"
                 intents.append(TimerIntent(_event_key(event), movie_key, "keep", event, matched_timer.timer_id, reason))
 
     intents = _drop_same_broadcast_copies(
