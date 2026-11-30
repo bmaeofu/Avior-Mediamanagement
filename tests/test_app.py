@@ -117,11 +117,13 @@ class FakeAviorDb:
         name_excludes=(),
         subtitle_excludes=(),
         log_includes=(),
+        log_excludes=(),
         error: Exception | None = None,
     ) -> None:
         self.name_excludes = tuple(name_excludes)
         self.subtitle_excludes = tuple(subtitle_excludes)
         self.log_includes = tuple(log_includes)
+        self.log_excludes = tuple(log_excludes)
         self.error = error
         self.calls = 0
         self.closed = False
@@ -136,6 +138,11 @@ class FakeAviorDb:
         if self.error:
             raise self.error
         return self.log_includes
+
+    def get_log_excludes(self):
+        if self.error:
+            raise self.error
+        return self.log_excludes
 
     def get_duplicate_policy(self):
         from avior_mediamanagement.avior import DuplicatePolicy
@@ -4144,6 +4151,9 @@ def test_an_unreachable_avior_database_is_reported_as_error(tmp_path: Path) -> N
             raise AviorMongoError("keine Verbindung")
 
         def get_log_includes(self):
+            raise AviorMongoError("keine Verbindung")
+
+        def get_log_excludes(self):
             raise AviorMongoError("keine Verbindung")
 
         def get_series_exclusions(self):

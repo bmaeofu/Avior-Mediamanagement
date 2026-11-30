@@ -68,6 +68,7 @@ def plan_movie_timers(
     episode_patterns: Sequence[object] = (),
     log_quality: LogQualityConfig | None = None,
     log_include: Sequence[str] = (),
+    log_exclude: Sequence[str] = (),
     channel_resolutions: Mapping[str, int | None] | None = None,
     log_reader: Callable[[MovieFile], LogFacts | None] | None = None,
     duplicate_policy: DuplicatePolicy | None = None,
@@ -97,6 +98,7 @@ def plan_movie_timers(
         )
     if log_reader is None:
         include_terms = tuple(log_include)
+        exclude_terms = tuple(log_exclude)
 
         def log_reader(movie: MovieFile) -> LogFacts | None:
             return log_facts(
@@ -104,6 +106,7 @@ def plan_movie_timers(
                 resolution_pattern=quality_config.resolution_pattern,
                 audio_window_seconds=quality_config.audio_start_window_seconds,
                 include_terms=include_terms,
+                exclude_terms=exclude_terms,
             )
     # Grouped by (movie identity, recorded episode name). The movie identity
     # stays the title so the Include list, exclusions and the registry keep

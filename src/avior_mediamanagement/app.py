@@ -849,6 +849,7 @@ class TimerApplication:
         # The exclusion lists that shape a name, filled by the next cycle.
         self._filename_exclusions: tuple[tuple[str, ...], tuple[str, ...]] = ((), ())
         self._log_includes: tuple[str, ...] = ()
+        self._log_excludes: tuple[str, ...] = ()
         self.last_library_count: int = len(self.last_library.movies) if self.last_library else 0
         self.last_library_scanned_at: datetime | None = (
             self.last_library.scanned_at if self.last_library else None
@@ -1076,6 +1077,7 @@ class TimerApplication:
             self.avior_go_status = "connected"
             name_excludes, subtitle_excludes = self._filename_exclusions
             log_includes = self._log_includes
+            log_excludes = self._log_excludes
 
             timings: dict[str, float] = {}
 
@@ -1300,6 +1302,7 @@ class TimerApplication:
                 episode_patterns=config.series.episode_patterns,
                 log_quality=config.media.log_quality,
                 log_include=log_includes,
+                log_exclude=log_excludes,
                 channel_resolutions={
                     channel.channel_id: channel.resolution
                     for channel in config.channels
@@ -1730,6 +1733,7 @@ class TimerApplication:
         name_excludes, subtitle_excludes = self.avior_db.get_filename_exclusions()
         self._filename_exclusions = (tuple(name_excludes), tuple(subtitle_excludes))
         self._log_includes = tuple(self.avior_db.get_log_includes())
+        self._log_excludes = tuple(self.avior_db.get_log_excludes())
         # Which names count as the same work, and what Avior-Go does with a new
         # recording that duplicates an existing copy.
         self.duplicate_policy = self.avior_db.get_duplicate_policy()
@@ -1779,6 +1783,7 @@ class TimerApplication:
         """The reader the planner builds when none was injected."""
         quality = self.config.media.log_quality
         terms = tuple(self._log_includes)
+        excludes = tuple(self._log_excludes)
 
         def read(movie: MovieFile) -> LogFacts | None:
             return log_facts(
@@ -1786,6 +1791,7 @@ class TimerApplication:
                 resolution_pattern=quality.resolution_pattern,
                 audio_window_seconds=quality.audio_start_window_seconds,
                 include_terms=terms,
+                exclude_terms=excludes,
             )
 
         return read

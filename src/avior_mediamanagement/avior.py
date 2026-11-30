@@ -41,6 +41,7 @@ class AviorMongoRepository:
     NAME_COLLECTION = "name_exclude"
     SUBTITLE_COLLECTION = "sub_exclude"
     LOG_INCLUDE_COLLECTION = "log_include"
+    LOG_EXCLUDE_COLLECTION = "log_exclude"
     STRIP_PATTERN_COLLECTION = "duplicate_strip_patterns"
     LOWER_QUALITY_COLLECTION = "lower_quality_action"
     HIGHER_QUALITY_COLLECTION = "higher_quality_action"
@@ -72,6 +73,16 @@ class AviorMongoRepository:
     def get_log_includes(self) -> tuple[str, ...]:
         """Terms whose presence in a recording log makes a refresh worthwhile."""
         return self._load_exclusions(self.LOG_INCLUDE_COLLECTION)
+
+    def get_log_excludes(self) -> tuple[str, ...]:
+        """Terms that mark a file as keep-worthy in the log match.
+
+        Avior-Go's LogMatchModule runs in "include" mode on the running
+        installation, where an include match wins over an exclude match and an
+        exclude-only match keeps the file. The list is read so the comparison
+        has both sides; it cannot veto an include hit in that mode.
+        """
+        return self._load_exclusions(self.LOG_EXCLUDE_COLLECTION)
 
     def get_duplicate_policy(self) -> DuplicatePolicy:
         """Avior-Go's duplicate rules: strip patterns and the two quality actions."""
