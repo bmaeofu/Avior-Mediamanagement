@@ -3991,7 +3991,7 @@ onBeforeUnmount(() => {
                 />
                 <DateField :model-value="globalFrom" :label="t('Recorded from')" class="filter-date" @update:model-value="(value) => { globalFrom = value; onGlobalFilter(); }" />
                 <DateField :model-value="globalTo" :label="t('Recorded to')" class="filter-date" @update:model-value="(value) => { globalTo = value; onGlobalFilter(); }" />
-                <v-select v-model="globalGenre" :items="globalGenres" :label="t('Genre')" density="compact" hide-details clearable @update:model-value="onGlobalFilter" />
+                <v-select v-model="globalGenre" :items="globalGenres" :label="t('Genre')" class="filter-genre" density="compact" hide-details clearable @update:model-value="onGlobalFilter" />
                 <v-text-field v-model="globalMinMinutes" type="number" min="0" suffix="min" :label="t('Duration from')" class="filter-narrow" density="compact" hide-details @update:model-value="onGlobalFilter" />
                 <v-text-field v-model="globalMaxMinutes" type="number" min="0" suffix="min" :label="t('Duration to')" class="filter-narrow" density="compact" hide-details @update:model-value="onGlobalFilter" />
                 <v-text-field v-model="globalYearFrom" type="number" min="1888" :label="t('Year from')" class="filter-year" density="compact" hide-details @update:model-value="onGlobalFilter" />
@@ -6983,6 +6983,9 @@ h3 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -.015em; }
 .filter-grid .filter-select { flex: 1 1 148px; }
 /* The mark status names five states; "Mark sta…" was not a label. */
 .filter-grid .filter-status { flex: 1 1 150px; max-width: 180px; }
+/* A genre name is a word, not an abbreviation: "spielfilm" has to fit beside
+   the clear and dropdown icons, so the field gets more room than a number. */
+.filter-grid .filter-genre { flex: 1 1 190px; min-width: 190px; max-width: 240px; }
 /* A date plus its calendar button: 140px cut "10.11.2026" at the last digit.
    The width is fixed so the value is always readable, never shrunk. */
 .filter-grid .filter-date { flex: 0 0 168px; min-width: 168px; max-width: 168px; }
