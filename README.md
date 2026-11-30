@@ -57,6 +57,12 @@ its own and needs no session; a request without those headers is refused.
 The proxied client is built on the first `/movie-db` request, not at start: it
 loads the TLS certificate store, which costs a quarter of a second on Windows.
 
+**Abspielen** in the film dialog hands the file to the client's player
+(`dvbplay://` on the desktop, an SMB intent on Android). Because the dialog runs
+inside this application's iframe, the click navigates the **top** window: browsers
+refuse to launch an external protocol from a sub-frame. The standalone film
+database keeps navigating its own window.
+
 The film database's own data names files as Kodi sees them (`/media/FilmeHD/…`),
 while the share is mounted here one level deeper (`/media/tv/FilmeHD/…`); the
 container resolves a stored path at the direct place first and then under

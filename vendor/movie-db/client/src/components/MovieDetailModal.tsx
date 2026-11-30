@@ -81,7 +81,22 @@ export default function MovieDetailModal({
   function abspielen() {
     const datei = play?.dateien[dateiIdx];
     const url = datei?.ziele.find((z) => z.name === ziel)?.url;
-    if (url) window.location.href = url;
+    if (!url) return;
+    // In der Hauptanwendung steckt diese Seite in einem iframe. Ein externes
+    // Protokoll (dvbplay://, intent://) startet der Browser nicht aus einem
+    // Unterrahmen - die Navigation muss aus dem obersten Fenster kommen. Sind
+    // beide nicht gleicher Herkunft, wirft der Zugriff und der Klick bleibt im
+    // Rahmen, wie vor dem Einbetten.
+    try {
+      const top = window.top;
+      if (top && top !== window) {
+        top.location.href = url;
+        return;
+      }
+    } catch {
+      // Fremde Herkunft: der oberste Rahmen ist nicht erreichbar.
+    }
+    window.location.href = url;
   }
 
   async function enrich() {
