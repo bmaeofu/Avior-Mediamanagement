@@ -201,6 +201,7 @@ from .planner import (
     name_without_tier,
     quality_tier_index,
     DesiredTimerSet,
+    _event_key,
     _existing_copies_status,
     plan_movie_timers,
 )
@@ -1430,6 +1431,7 @@ class TimerApplication:
                     channel_options,
                     dry_run=True,
                     freeze_window_minutes=config.timer.freeze_window_minutes,
+                    protected_until=self.airing_stops(),
                 )
             elif intent_count or has_managed:
                 self._phase("commit", f"{intent_count} intents")
@@ -1442,6 +1444,7 @@ class TimerApplication:
                     channel_options,
                     parallel_deletes=config.timer.parallel_deletes,
                     freeze_window_minutes=config.timer.freeze_window_minutes,
+                    protected_until=self.airing_stops(),
                 )
             else:
                 # No action to take, so the timer list is not read at all.
@@ -1553,6 +1556,7 @@ class TimerApplication:
                     owner,
                     payloads,
                     self.config.timer.freeze_window_minutes,
+                    self.airing_stops(),
                 ):
                     deleted += 1
                 else:
@@ -1601,6 +1605,7 @@ class TimerApplication:
                         now,
                         self.config.timer.parallel_deletes,
                         freeze_window_minutes=self.config.timer.freeze_window_minutes,
+                        protected_until=self.airing_stops(),
                     )
                 if removed:
                     self.log.record(
@@ -2844,6 +2849,22 @@ class TimerApplication:
                     if links:
                         row["library_play"] = links
         return result
+
+    def airing_stops(self) -> dict[str, datetime]:
+        """End of every airing the last plan saw, by event key.
+
+        The third witness for the delete guard: a recording is never removed
+        while the broadcast the plan knows is still running, even when the media
+        server reports a shorter slot or no recording flag.
+        """
+        stops: dict[str, datetime] = {}
+        for entry in self.last_decisions:
+            if not isinstance(entry, dict):
+                continue
+            event = entry.get("event")
+            if isinstance(event, EpgEvent):
+                stops[_event_key(event)] = event.stop
+        return stops
 
     def series_genres(self) -> dict[str, str]:
         """Genre per recorded series, rebuilt when the library changes."""

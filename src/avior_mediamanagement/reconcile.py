@@ -86,6 +86,7 @@ async def reconcile_timers(
     parallel_deletes: int = 1,
     dry_run: bool = False,
     freeze_window_minutes: int = 30,
+    protected_until: Mapping[str, datetime] | None = None,
 ) -> ReconcileReport:
     """Converge the app-owned timers to the current desired event set.
 
@@ -310,7 +311,9 @@ async def reconcile_timers(
         current = cache.index().find_owner(owner)
         if current is not None and (
             _slot_is_frozen(current, freeze_window_minutes)
-            or _still_within_its_airing(owner, current, payloads, freeze_window_minutes)
+            or _still_within_its_airing(
+                owner, current, payloads, freeze_window_minutes, protected_until=protected_until
+            )
         ):
             report.skipped += 1
             continue
@@ -325,6 +328,7 @@ async def reconcile_timers(
             parallel_deletes,
             freeze_window_minutes=freeze_window_minutes,
             payloads=payloads,
+            protected_until=protected_until,
         )
         report.deleted += deleted
         report.conflicts.extend(conflicts)
@@ -508,6 +512,7 @@ async def _delete_owned_timer(
     owner: ManagedTimer,
     payloads: Mapping[str, dict[str, object]] | None = None,
     freeze_window_minutes: int = 30,
+    protected_until: Mapping[str, datetime] | None = None,
 ) -> bool:
     live_timers = await client.get_timers()
     current = _timer_for_owner(owner, live_timers)
@@ -516,7 +521,9 @@ async def _delete_owned_timer(
         return True
     if payloads is None:
         payloads = registry.load_operation_payloads()
-    if _still_within_its_airing(owner, current, payloads, freeze_window_minutes):
+    if _still_within_its_airing(
+        owner, current, payloads, freeze_window_minutes, protected_until=protected_until
+    ):
         return False
     payload = json.dumps({"timer_id": current.timer_id, "timer_guid": current.guid})
     operation = TimerOperation(uuid.uuid4().hex, owner.event_key, owner.movie_key, "delete", payload)
@@ -542,6 +549,7 @@ async def delete_finished_timers(
     now: datetime,
     parallel_deletes: int = 1,
     freeze_window_minutes: int = 30,
+    protected_until: Mapping[str, datetime] | None = None,
 ) -> int:
     """Remove the service's own timers once their recording window has closed.
 
@@ -572,6 +580,7 @@ async def delete_finished_timers(
         parallel_deletes,
         now=now,
         freeze_window_minutes=freeze_window_minutes,
+        protected_until=protected_until,
     )
     return deleted
 
@@ -585,6 +594,7 @@ async def _delete_owned_timers(
     now: datetime | None = None,
     freeze_window_minutes: int = 30,
     payloads: Mapping[str, dict[str, object]] | None = None,
+    protected_until: Mapping[str, datetime] | None = None,
 ) -> tuple[int, list[ManagedTimer], list[str]]:
     """Delete every obsolete timer with two list reads in total.
 
@@ -613,7 +623,9 @@ async def _delete_owned_timers(
             _commit_delete(registry, owner)
             deleted += 1
             continue
-        if _still_within_its_airing(owner, current, payloads, freeze_window_minutes, now):
+        if _still_within_its_airing(
+            owner, current, payloads, freeze_window_minutes, now, protected_until
+        ):
             failed.append(owner)
             conflicts.append(
                 "timer is still within its airing: "
@@ -955,6 +967,7 @@ def _may_still_record(
     stored_stop: datetime | None,
     freeze_window_minutes: int,
     now: datetime | None = None,
+    airing_stop: datetime | None = None,
 ) -> bool:
     """True while the timer can still be recording - a delete must wait.
 
@@ -976,6 +989,8 @@ def _may_still_record(
         ends.append(_wall_time(current.stop))
     if stored_stop is not None:
         ends.append(_wall_time(stored_stop))
+    if airing_stop is not None:
+        ends.append(_wall_time(airing_stop))
     if not ends:
         return True
     return moment < max(ends) + timedelta(minutes=max(0, freeze_window_minutes))
@@ -987,13 +1002,22 @@ def _still_within_its_airing(
     payloads: Mapping[str, dict[str, object]],
     freeze_window_minutes: int,
     now: datetime | None = None,
+    protected_until: Mapping[str, datetime] | None = None,
 ) -> bool:
-    """The guard for a managed timer, with its stored airing as the witness."""
+    """The guard for a managed timer, with its stored airing as the witness.
+
+    Three witnesses: the live timer's own slot, the airing stored with the
+    registry row, and - when the caller passes it - the airing end from the
+    plan's snapshot. The snapshot is independent of both, so a timer the media
+    server reports wrongly (short slot, Recording=0) cannot be cut while the
+    broadcast still runs.
+    """
     return _may_still_record(
         current,
         _stored_airing_stop(owner.event_key, payloads),
         freeze_window_minutes,
         now,
+        (protected_until or {}).get(owner.event_key),
     )
 
 

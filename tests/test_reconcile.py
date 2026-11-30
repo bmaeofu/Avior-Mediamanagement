@@ -218,6 +218,41 @@ def test_a_running_timer_is_not_deleted_while_its_airing_runs(tmp_path) -> None:
     ]
 
 
+def test_a_delete_waits_for_the_airing_the_plan_still_knows(tmp_path) -> None:
+    """Incident 30 Nov: the server reported a slot that had ended, the plan's
+    snapshot knew the broadcast ran until 15:31 - the recording must not be cut."""
+    moment = datetime.now().replace(second=0, microsecond=0)
+    registry = TimerRegistry(tmp_path / "timer-state.sqlite")
+    live = replace(
+        timer(event()),
+        start=moment - timedelta(minutes=16),
+        stop=moment - timedelta(minutes=31),
+    )
+    operation = TimerOperation("seed", "channel-1|event-1|pdc-1", "allesgelogen:2024", "add", "{}")
+    registry.record_pending(operation)
+    registry.commit_operation("seed", live)
+    client = StatefulDvbms([live])
+    protected = {"channel-1|event-1|pdc-1": moment + timedelta(minutes=76)}
+
+    result = asyncio.run(
+        reconcile_timers(
+            client,
+            registry,
+            DesiredTimerSet((), ()),
+            options(),
+            protected_until=protected,
+        )
+    )
+    assert client.deleted_ids == []
+    assert result.deleted == 0
+
+    deleted = asyncio.run(
+        delete_finished_timers(client, registry, moment, protected_until=protected)
+    )
+    assert deleted == 0
+    assert client.deleted_ids == []
+
+
 def test_finished_timer_cleanup_leaves_a_running_recording(tmp_path) -> None:
     """The housekeeping pass must not trust a slot that ended while recording."""
     moment = datetime.now().replace(second=0, microsecond=0)
