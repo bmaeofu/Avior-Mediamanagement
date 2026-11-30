@@ -4411,7 +4411,9 @@ def create_app(
         result["freshness"] = service.freshness()
         return service.with_quality(service.with_play_links(result), mark_user)
 
-    async def run_chat_tool(name: str, arguments: dict[str, object]) -> dict[str, object]:
+    async def run_chat_tool(
+        name: str, arguments: dict[str, object], username: str | None = None
+    ) -> dict[str, object]:
         """Run one procedure for the chat, with the service's own data."""
         today = datetime.now(ZoneInfo(service.config.timer.timezone)).date()
         library = service.last_library
@@ -4436,6 +4438,13 @@ def create_app(
             """A number the model sent, or the default - "abc" must not raise."""
             try:
                 return int(str(value).strip())
+            except (TypeError, ValueError):
+                return default
+
+        def decimal(value: object, default: float) -> float:
+            """A decimal the model sent; "7" and "7,5" both arrive as text."""
+            try:
+                return float(str(value).strip().replace(",", "."))
             except (TypeError, ValueError):
                 return default
         if name == "service_status":
@@ -4586,6 +4595,34 @@ def create_app(
             if ignored:
                 result["ignored_arguments"] = ignored
             return result
+        if name == "recommend_films":
+            # The rating and the film's identity come from the film database's
+            # copy of the works list; the status is the account's own row. Both
+            # are already stored - the chat just never read them before.
+            entries = [
+                {
+                    "title": movie.aliases[0] if movie.aliases else movie.path.stem,
+                    "year": movie.year,
+                    "path": movie.path.as_posix(),
+                    "tmdb_id": service.works.tmdb_for(movie.path.as_posix()),
+                    "imdb_rating": service.works.imdb_for(movie.path.as_posix()),
+                }
+                for movie in movies
+            ]
+            result = procedures_module.recommend(
+                entries,
+                service.media_marks.mine(username) if username else {},
+                minimum=decimal(arguments.get("min_rating"), 7.0),
+                limit=max(1, min(50, number(arguments.get("limit"), 5))),
+            )
+            result["freshness"] = service.freshness()
+            if not username:
+                result["hint"] = (
+                    "No signed-in account: seen and wanted marks cannot be applied."
+                )
+            if ignored:
+                result["ignored_arguments"] = ignored
+            return result
         if name == "lookup":
             result = procedures_module.lookup(
                 str(arguments.get("q") or ""),
@@ -4607,8 +4644,10 @@ def create_app(
         return {"error": f"unknown procedure: {name}"}
 
     @app.post("/api/chat")
-    async def post_chat(request: ChatRequest):
+    async def post_chat(request: ChatRequest, http_request: Request):
         """Answer one turn of the chat, running the prepared procedures."""
+        viewer = current_user(http_request)
+        viewer_name = viewer.username if viewer is not None else None
         config = service.config
         chat_config = config.llm.chat
         endpoints: list[dict[str, object]] = []
@@ -4669,7 +4708,9 @@ def create_app(
             result = await chat_module.chat(
                 endpoints=endpoints,
                 messages=messages,
-                run_tool=run_chat_tool,
+                run_tool=lambda name, arguments: run_chat_tool(
+                    name, arguments, viewer_name
+                ),
                 result_chars=config.llm.result_chars,
                 history=config.llm.history_messages,
                 now=datetime.now(ZoneInfo(config.timer.timezone)),

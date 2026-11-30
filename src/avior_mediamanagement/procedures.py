@@ -454,6 +454,50 @@ PROCEDURES: list[dict[str, object]] = [
             ],
         },
     },
+    {
+        "name": "recommend_films",
+        "path": "/api/library",
+        "summary": "Library films worth watching, by IMDb rating, minus what the account settled.",
+        "description": (
+            "Answers 'which films should I watch' from the recordings the service "
+            "holds. The rating is the IMDb value the film database scraped, never "
+            "estimated. Works the signed-in account marked as seen, wanted or not "
+            "interesting are left out, and each copy of one film counts once. A "
+            "film without a rating in the film database is not recommended - say so "
+            "instead of guessing a number."
+        ),
+        "parameters": [
+            {
+                "name": "min_rating",
+                "type": "number",
+                "required": False,
+                "default": 7,
+                "description": "Lowest IMDb rating, 0 to 10. 'ab 7' means 7.",
+            },
+            {
+                "name": "limit",
+                "type": "integer",
+                "required": False,
+                "default": 5,
+                "description": "Maximum films returned, 1 to 50.",
+            },
+        ],
+        "returns": {
+            "min_rating": "the threshold used",
+            "total": "films above it that the account has not settled",
+            "excluded_seen": "how many were dropped because the account marked them seen",
+            "excluded_wanted": "how many because they are wanted or marked not interesting",
+            "without_rating": "recordings the film database has no rating for",
+            "films": [
+                {
+                    "title": "the film's title",
+                    "year": "release year, null when unknown",
+                    "imdb_rating": "IMDb value, one decimal",
+                    "path": "one recording the operator can play",
+                }
+            ],
+        },
+    },
 ]
 
 
@@ -1387,6 +1431,67 @@ def resolve_include(
         "event": event,
         "channel": event.channel_name or event.channel_id,
         "start": event.start.isoformat(),
+    }
+
+
+def recommend(
+    entries: Iterable[Mapping[str, object]],
+    marks: Mapping[int, Mapping[str, object]],
+    *,
+    minimum: float = 7.0,
+    limit: int = 5,
+) -> dict[str, object]:
+    """Films at or above an IMDb rating that the account has not settled.
+
+    `entries` are recordings with the film database's identity (`tmdb_id`,
+    `imdb_rating`, `title`); `marks` is the account's `MediaMarks.mine()` - the
+    status the dialog writes. Seen, wanted and not-interested all remove the
+    work: the question is what is left to watch.
+    """
+    excluded_seen = 0
+    excluded_wanted = 0
+    without_rating = 0
+    films: list[dict[str, object]] = []
+    handled: set[int] = set()
+    for entry in entries:
+        raw_id = entry.get("tmdb_id")
+        if raw_id is None:
+            without_rating += 1
+            continue
+        tmdb_id = int(raw_id)
+        if tmdb_id in handled:
+            continue
+        raw_rating = entry.get("imdb_rating")
+        if raw_rating is None:
+            without_rating += 1
+            continue
+        rating = float(raw_rating)
+        if rating < minimum:
+            continue
+        status = (marks.get(tmdb_id) or {}).get("status")
+        if status == "gesehen":
+            excluded_seen += 1
+            continue
+        if status in {"schauen", "kein_interesse"}:
+            excluded_wanted += 1
+            continue
+        handled.add(tmdb_id)
+        films.append(
+            {
+                "title": str(entry.get("title") or ""),
+                "year": entry.get("year"),
+                "imdb_rating": round(rating, 1),
+                "path": entry.get("path"),
+            }
+        )
+    films.sort(key=lambda film: (-float(film["imdb_rating"]), str(film["title"]).casefold()))
+    return {
+        "min_rating": minimum,
+        "total": len(films),
+        "excluded_seen": excluded_seen,
+        "excluded_wanted": excluded_wanted,
+        "without_rating": without_rating,
+        "films": films[: max(1, limit)],
     }
 
 

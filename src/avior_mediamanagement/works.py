@@ -31,10 +31,17 @@ class Works:
                 path TEXT PRIMARY KEY,
                 tmdb_id INTEGER NOT NULL,
                 titel TEXT NOT NULL,
+                imdb_rating REAL,
                 updated_at TEXT NOT NULL
             )
             """
         )
+        columns = {
+            str(row[1])
+            for row in self._db.execute("PRAGMA table_info(work_files)")
+        }
+        if "imdb_rating" not in columns:
+            self._db.execute("ALTER TABLE work_files ADD COLUMN imdb_rating REAL")
         self._db.commit()
 
     def close(self) -> None:
@@ -46,6 +53,15 @@ class Works:
         ).fetchone()
         return int(row["tmdb_id"]) if row is not None else None
 
+    def imdb_for(self, path: str) -> float | None:
+        """The film's IMDb rating, as the film database scraped it."""
+        row = self._db.execute(
+            "SELECT imdb_rating FROM work_files WHERE path = ?", (path,)
+        ).fetchone()
+        if row is None or row["imdb_rating"] is None:
+            return None
+        return float(row["imdb_rating"])
+
     def all_ids(self) -> set[int]:
         """Every TMDB id the film database knows - the complement of "new"."""
         rows = self._db.execute("SELECT DISTINCT tmdb_id FROM work_files").fetchall()
@@ -56,8 +72,8 @@ class Works:
             self._db.execute("SELECT COUNT(*) AS n FROM work_files").fetchone()["n"]
         )
 
-    def replace(self, entries: Iterable[tuple[str, int, str]]) -> int:
-        """Swap the whole table for the given `(path, tmdb_id, title)` rows.
+    def replace(self, entries: Iterable[tuple[str, int, str, float | None]]) -> int:
+        """Swap the whole table for the given `(path, tmdb_id, title, rating)` rows.
 
         The film database is the source; a partial update would let a renamed
         file keep the film it no longer belongs to.
@@ -67,9 +83,9 @@ class Works:
         with self._db:
             self._db.execute("DELETE FROM work_files")
             self._db.executemany(
-                "INSERT OR IGNORE INTO work_files (path, tmdb_id, titel, updated_at)"
-                " VALUES (?, ?, ?, ?)",
-                [(path, tmdb_id, title, now) for path, tmdb_id, title in rows],
+                "INSERT OR IGNORE INTO work_files (path, tmdb_id, titel, imdb_rating, updated_at)"
+                " VALUES (?, ?, ?, ?, ?)",
+                [(path, tmdb_id, title, rating, now) for path, tmdb_id, title, rating in rows],
             )
         return len(rows)
 
@@ -78,17 +94,23 @@ def work_entries(
     works: Sequence[Mapping[str, object]],
     *,
     kodi_roots: Sequence[str],
-) -> list[tuple[str, int, str]]:
+) -> list[tuple[str, int, str, float | None]]:
     """Every path of every film, in Kodi's spelling and in the library's.
 
     `works` are the film database's rows: `pfade` under Kodi's root (`/media`),
-    and the library sees the same files under one of `kodi_roots`.
+    and the library sees the same files under one of `kodi_roots`. The IMDb
+    rating comes along, so a recommendation needs no second request.
     """
-    entries: list[tuple[str, int, str]] = []
+    entries: list[tuple[str, int, str, float | None]] = []
     seen: set[str] = set()
     for work in works:
         tmdb_id = int(work["tmdb_id"])
         title = str(work.get("titel") or "")
+        try:
+            raw_rating = work.get("imdb_bewertung")
+            imdb_rating = float(raw_rating) if raw_rating is not None else None
+        except (TypeError, ValueError):
+            imdb_rating = None
         for raw in work.get("pfade") or ():
             path = str(raw)
             spellings = [path]
@@ -99,5 +121,5 @@ def work_entries(
             for spelling in spellings:
                 if spelling not in seen:
                     seen.add(spelling)
-                    entries.append((spelling, tmdb_id, title))
+                    entries.append((spelling, tmdb_id, title, imdb_rating))
     return entries

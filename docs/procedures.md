@@ -218,6 +218,35 @@ planned?"* can be answered from the data instead of guessed.
 
 ---
 
+## 4. `recommend_films` — what to watch next
+
+Answers "which films should I watch" from the recordings. The rating is the IMDb
+value the film database scraped; the service keeps it in its copy of the works
+list (`state/works.sqlite`), filled by `/api/collection/works`, so no `.nfo` is
+read at question time.
+
+### Parameters
+
+| Name | Type | Required | Default | Meaning |
+|---|---|---|---|---|
+| `min_rating` | number | no | `7` | lowest IMDb value, `7` and `7,5` both work |
+| `limit` | integer | no | `5` | at most this many films, 1–50 |
+
+### Result
+
+| Key | Meaning |
+|---|---|
+| `total` | films above the threshold the account has not settled |
+| `excluded_seen` | dropped because the account marked them seen |
+| `excluded_wanted` | dropped because they are wanted or marked not interesting |
+| `without_rating` | recordings the film database has no rating for |
+| `films` | `title`, `year`, `imdb_rating`, `path`, best rating first |
+
+The exclusion is the account's own row in `media_marks` (the Seen / To watch /
+No interest buttons of the film dialog), keyed by the film's TMDB id. A copy of
+a film that appears twice in the library counts once. A film without a rating is
+never guessed: it is counted under `without_rating`.
+
 ## How a chat client uses this
 
 1. Article the question into a call: *"Welche Krimis aus der Stralsund-Serie sind

@@ -147,6 +147,7 @@ READ_PROCEDURES = (
     "library_search",
     "planned_recordings",
     "plan_summary",
+    "recommend_films",
     "service_status",
     "series_episodes",
     "include_broadcast",

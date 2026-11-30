@@ -344,6 +344,13 @@ result, so a client can be configured from the running service instead of a copy
 goes stale. `docs/procedures.md` explains the same for a human reader, including the
 verdict rules (`planned`, `have_it`, `airing_not_planned`, `not_found`).
 
+`recommend_films` answers "which films should I watch": it ranks the library by the
+IMDb value the film database scraped and leaves out what the signed-in account
+marked seen, to watch or not interesting. The rating arrives with the works list
+(`/api/collection/works`, stored in `state/works.sqlite`), so no `.nfo` is read at
+question time; a film the film database has no rating for is not guessed - the
+answer counts it as unrated.
+
 ### Duplicate handling mirrors Avior-Go
 
 The service must not record what Avior-Go would then throw away, so the

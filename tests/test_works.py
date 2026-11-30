@@ -21,6 +21,7 @@ def test_both_spellings_of_a_path_find_their_film(tmp_path: Path) -> None:
             {
                 "tmdb_id": 14,
                 "titel": "American Beauty",
+                "imdb_bewertung": 8.3,
                 "pfade": ["/media/FilmeHD/FilmeHD2/American Beauty.mkv"],
             }
         ],
@@ -29,22 +30,54 @@ def test_both_spellings_of_a_path_find_their_film(tmp_path: Path) -> None:
 
     assert entries == [
         # Kodi-Schreibweise und die der Bibliothek, ein Film.
-        ("/media/FilmeHD/FilmeHD2/American Beauty.mkv", 14, "American Beauty"),
-        ("/media/tv/FilmeHD/FilmeHD2/American Beauty.mkv", 14, "American Beauty"),
+        ("/media/FilmeHD/FilmeHD2/American Beauty.mkv", 14, "American Beauty", 8.3),
+        ("/media/tv/FilmeHD/FilmeHD2/American Beauty.mkv", 14, "American Beauty", 8.3),
     ]
     assert works.replace(entries) == 2
     assert works.tmdb_for("/media/tv/FilmeHD/FilmeHD2/American Beauty.mkv") == 14
     assert works.tmdb_for("/media/FilmeHD/FilmeHD2/American Beauty.mkv") == 14
+    assert works.imdb_for("/media/tv/FilmeHD/FilmeHD2/American Beauty.mkv") == 8.3
     assert works.tmdb_for("/media/tv/Sonstiges.mkv") is None
+    assert works.imdb_for("/media/tv/Sonstiges.mkv") is None
+    works.close()
+
+
+def test_an_unrated_film_stays_unrated(tmp_path: Path) -> None:
+    """The film database has no rating for some films; guessing one is worse."""
+    works = store(tmp_path)
+    works.replace([("/media/tv/Ohne Wert.mkv", 99, "Ohne Wert", None)])
+
+    assert works.imdb_for("/media/tv/Ohne Wert.mkv") is None
+    works.close()
+
+
+def test_an_old_table_gains_the_rating_column(tmp_path: Path) -> None:
+    """The synchronisation replaces rows; the schema has to catch up first."""
+    import sqlite3
+
+    path = tmp_path / "works.sqlite"
+    with sqlite3.connect(path) as connection:
+        connection.execute(
+            "CREATE TABLE work_files (path TEXT PRIMARY KEY, tmdb_id INTEGER NOT NULL,"
+            " titel TEXT NOT NULL, updated_at TEXT NOT NULL)"
+        )
+        connection.execute(
+            "INSERT INTO work_files VALUES ('/media/tv/Alt.mkv', 7, 'Alt', 'now')"
+        )
+
+    works = Works(path)
+    works.replace([("/media/tv/Alt.mkv", 7, "Alt", 7.4)])
+
+    assert works.imdb_for("/media/tv/Alt.mkv") == 7.4
     works.close()
 
 
 def test_replace_drops_the_old_list(tmp_path: Path) -> None:
     works = store(tmp_path)
-    works.replace([("/media/tv/Alt.mkv", 1, "Alt")])
+    works.replace([("/media/tv/Alt.mkv", 1, "Alt", 6.0)])
     assert works.count() == 1
 
-    works.replace([("/media/tv/Neu.mkv", 2, "Neu")])
+    works.replace([("/media/tv/Neu.mkv", 2, "Neu", 7.2)])
 
     assert works.count() == 1
     assert works.tmdb_for("/media/tv/Alt.mkv") is None

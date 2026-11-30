@@ -703,9 +703,9 @@ def test_the_new_filter_lists_only_recent_unclassified_works(tmp_path) -> None:
     service = client.app.state.timer_service
     service.works.replace(
         [
-            ((tmp_path / "Frisch.mkv").as_posix(), 101, "Frisch"),
-            ((tmp_path / "Alt.mkv").as_posix(), 102, "Alt"),
-            ((tmp_path / "Sortiert.mkv").as_posix(), 103, "Sortiert"),
+            ((tmp_path / "Frisch.mkv").as_posix(), 101, "Frisch", 7.5),
+            ((tmp_path / "Alt.mkv").as_posix(), 102, "Alt", 6.1),
+            ((tmp_path / "Sortiert.mkv").as_posix(), 103, "Sortiert", 8.0),
         ]
     )
     rows = client.get("/api/library").json()["recordings"]
@@ -813,7 +813,7 @@ def test_the_watch_status_filter_runs_over_the_whole_index(tmp_path: Path) -> No
 
     # The standby database knows this file; the account marked the film.
     client.app.state.timer_service.works.replace(  # type: ignore[attr-defined]
-        [(alpha["path"], 424242, "Alpha")]
+        [(alpha["path"], 424242, "Alpha", 7.0)]
     )
     client.app.state.timer_service.media_marks.set_status(  # type: ignore[attr-defined]
         "admin", 424242, "gesehen"

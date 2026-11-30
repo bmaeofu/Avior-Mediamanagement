@@ -18,6 +18,7 @@ from avior_mediamanagement.procedures import (
     lookup,
     plan_summary,
     planned,
+    recommend,
     resolve_include,
     series_episodes,
 )
@@ -212,6 +213,7 @@ def test_the_catalogue_documents_parameters_and_results() -> None:
         "library_search",
         "planned_recordings",
         "plan_summary",
+        "recommend_films",
         "series_episodes",
         "include_broadcast",
         "service_status",
@@ -262,7 +264,7 @@ def test_the_api_serves_the_catalogue_and_the_library(tmp_path: Path) -> None:
     procedures_response, library_response, lookup_response, planned_response = asyncio.run(run())
 
     assert procedures_response.status_code == 200
-    assert len(procedures_response.json()["procedures"]) == 8
+    assert len(procedures_response.json()["procedures"]) == 9
     assert library_response.status_code == 200
     assert library_response.json()["total"] == 1
     assert library_response.json()["returned"] == 1
@@ -1667,3 +1669,42 @@ def test_an_empty_window_is_rendered_as_such() -> None:
     rendered = library_search([], days=7, kind="krimi", indexed_metadata={})["rendered"]
 
     assert rendered == "In den letzten 7 Tagen kam nichts Neues dazu."
+
+def test_recommend_keeps_high_ratings_and_drops_settled_works() -> None:
+    """Seen and wanted are the account's own statuses - the only exclusion."""
+    entries = [
+        {"title": "Gut", "year": 2001, "path": "/gut.mkv", "tmdb_id": 1, "imdb_rating": 8.1},
+        {"title": "Grenze", "year": 2002, "path": "/grenze.mkv", "tmdb_id": 2, "imdb_rating": 7.0},
+        {"title": "Zu schlecht", "year": 2003, "path": "/schlecht.mkv", "tmdb_id": 3, "imdb_rating": 6.9},
+        {"title": "Gesehen", "year": 2004, "path": "/gesehen.mkv", "tmdb_id": 4, "imdb_rating": 8.5},
+        {"title": "Geplant", "year": 2005, "path": "/geplant.mkv", "tmdb_id": 5, "imdb_rating": 9.0},
+        {"title": "Kein Interesse", "year": 2006, "path": "/kein.mkv", "tmdb_id": 6, "imdb_rating": 7.9},
+    ]
+    marks = {
+        4: {"status": "gesehen"},
+        5: {"status": "schauen"},
+        6: {"status": "kein_interesse"},
+    }
+
+    result = recommend(entries, marks, minimum=7.0, limit=5)
+
+    assert [film["title"] for film in result["films"]] == ["Gut", "Grenze"]
+    assert result["total"] == 2
+    assert result["excluded_seen"] == 1
+    assert result["excluded_wanted"] == 2
+
+
+def test_recommend_counts_one_row_per_film_and_names_unrated_copies() -> None:
+    """A film with two tiers is still one recommendation."""
+    entries = [
+        {"title": "Film", "path": "/a/720p.mkv", "tmdb_id": 7, "imdb_rating": 7.8},
+        {"title": "Film", "path": "/a/1080p.mkv", "tmdb_id": 7, "imdb_rating": 7.8},
+        {"title": "Ohne Wert", "path": "/ohne.mkv", "tmdb_id": 8, "imdb_rating": None},
+        {"title": "Ohne Film", "path": "/fremd.mkv", "tmdb_id": None, "imdb_rating": None},
+    ]
+
+    result = recommend(entries, {}, minimum=7.0, limit=5)
+
+    assert len(result["films"]) == 1
+    assert result["films"][0]["path"] == "/a/720p.mkv"
+    assert result["without_rating"] == 2
