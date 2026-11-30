@@ -1380,6 +1380,36 @@ def test_a_bare_number_in_the_sidecar_name_is_an_episode_marker() -> None:
     assert suggestion["series"] == ["Agatha Christies Hjerson"]
 
 
+def test_the_catalog_reports_the_filtered_and_the_full_count() -> None:
+    """With a filter the chip answers "12 of 623", not just one number."""
+    import avior_mediamanagement.procedures as procedures_module
+    from avior_mediamanagement.config import load_config
+
+    patterns = load_config("config.example.yaml", {}).series.episode_patterns
+    library = [
+        recording("Krimiserie - Folge eins"),
+        recording("Krimiserie - Folge zwei"),
+        recording("Dokureihe - Teil eins"),
+        recording("Dokureihe - Teil zwei"),
+    ]
+    metadata = {
+        library[0].path.as_posix(): {"genre": "krimi"},
+        library[1].path.as_posix(): {"genre": "krimi"},
+        library[2].path.as_posix(): {"genre": "doku"},
+        library[3].path.as_posix(): {"genre": "doku"},
+    }
+
+    result = procedures_module.library_series(
+        library,
+        episode_patterns=patterns,
+        indexed_metadata=metadata,
+        genre_filter="krimi",
+    )
+
+    assert result["total"] == 1
+    assert result["total_all"] == 2
+
+
 def test_library_series_prefers_txt_series_name_to_first_title_segment() -> None:
     import avior_mediamanagement.procedures as procedures_module
     from avior_mediamanagement.config import load_config
