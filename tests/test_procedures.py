@@ -1352,6 +1352,34 @@ def test_a_part_marker_names_the_episode_not_the_series() -> None:
     assert result["series"][0]["episodes"] == 2
 
 
+def test_a_bare_number_in_the_sidecar_name_is_an_episode_marker() -> None:
+    """The Title of a part carries "(2)"; the catalog shows the work's name."""
+    import avior_mediamanagement.procedures as procedures_module
+    from avior_mediamanagement.config import load_config
+
+    patterns = load_config("config.example.yaml", {}).series.episode_patterns
+    library = [
+        recording(f"Agatha Christies Hjerson ({index})") for index in (1, 2, 3, 4)
+    ]
+    metadata = {
+        movie.path.as_posix(): {
+            "series_name": f"Agatha Christies Hjerson ({index})"
+        }
+        for index, movie in enumerate(library, 1)
+    }
+
+    result = procedures_module.library_series(
+        library, episode_patterns=patterns, indexed_metadata=metadata
+    )
+    suggestion = procedures_module.library_suggest(
+        library, "hjerson", 5, indexed_metadata=metadata
+    )
+
+    assert [row["name"] for row in result["series"]] == ["Agatha Christies Hjerson"]
+    assert result["series"][0]["episodes"] == 4
+    assert suggestion["series"] == ["Agatha Christies Hjerson"]
+
+
 def test_library_series_prefers_txt_series_name_to_first_title_segment() -> None:
     import avior_mediamanagement.procedures as procedures_module
     from avior_mediamanagement.config import load_config

@@ -955,6 +955,16 @@ def _series_parts(
     return key, series_label(head, patterns), episode.strip(" -:.,;")
 
 
+def _clean_series_label(name: str, patterns: Sequence[object]) -> str:
+    """The display name: the marker names the episode, not the series.
+
+    "Agatha Christies Hjerson (2)" and "1864 … (1/8)" are labels of parts; the
+    catalog, the suggestions and the episode header show the work's name.
+    """
+    cleaned = _PART_MARKER.sub("", series_label(name, patterns).strip()).strip()
+    return cleaned or name.strip()
+
+
 def _series_parts_for_name(
     title: str, name: str, patterns: Sequence[object]
 ) -> tuple[str, str, str] | None:
@@ -975,7 +985,7 @@ def _series_parts_for_name(
             episode_parts = segments[:start] + segments[end:]
             episode = " - ".join(episode_parts).strip(" -:.,;")
             episode = _SERIES_YEAR_SUFFIX.sub("", episode)
-            return key, name.strip(), episode
+            return key, _clean_series_label(name, patterns), episode
     return None
 
 
@@ -992,7 +1002,7 @@ def _series_parts_for_movie(
             return parsed
         key = series_key(metadata_name, patterns)
         if key:
-            return key, metadata_name, movie.path.stem
+            return key, _clean_series_label(metadata_name, patterns), movie.path.stem
     return _series_parts(movie.path.stem, patterns, known_series_keys)
 
 
@@ -2320,7 +2330,16 @@ def library_suggest(
     for movie in movies:
         name = movie.path.stem
         metadata_name = _indexed_series_name(movie, metadata_rows)
-        head = metadata_name or series_part(name)
+        head = series_part(name)
+        if metadata_name:
+            # The sidecar Title names the episode ("… (2)"), so the marker has
+            # to go before the name is offered as the series.
+            stripped = metadata_name
+            previous = None
+            while previous != stripped:
+                previous = stripped
+                stripped = marker.sub("", stripped).strip()
+            head = stripped or metadata_name
         if head and head.casefold() != name.casefold() and needle in head.casefold():
             series.setdefault(head.casefold(), head)
         if needle not in name.casefold():
