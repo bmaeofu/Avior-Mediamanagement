@@ -3429,6 +3429,17 @@ def create_app(
         payloads = service.registry.load_operation_payloads()
         now = datetime.now(ZoneInfo(service.config.timer.timezone)).replace(tzinfo=None)
         lookup = service.build_timer_lookup(owners)
+        # The reason a row shows is the current plan's verdict for that airing,
+        # not the journal text from the cycle that created the timer. A reason
+        # that outlives its verdict reads like a live evaluation and is wrong.
+        decision_reasons: dict[tuple[str, str, str], str] = {}
+        for entry in service.last_decisions:
+            if not isinstance(entry, dict):
+                continue
+            event = entry.get("event")
+            reason = entry.get("timer_reason")
+            if isinstance(event, EpgEvent) and isinstance(reason, str) and reason:
+                decision_reasons[(event.channel_id, event.event_id or "", event.pdc or "")] = reason
         channel_names = {
             channel.channel_id: channel.name for channel in service.config.channels
         }
@@ -3581,6 +3592,15 @@ def create_app(
                 value["epg_stop"] = timer.stop.isoformat()
                 value["epg_source"] = "timer"
             reason = payload.get("reason")
+            if matched_event is not None and timer.timer_id in managed_ids:
+                reason = decision_reasons.get(
+                    (
+                        matched_event.channel_id,
+                        matched_event.event_id or "",
+                        matched_event.pdc or "",
+                    ),
+                    reason,
+                )
             if not reason:
                 reason = (
                     "external timer, not created by this service"

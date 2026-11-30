@@ -827,6 +827,35 @@ def test_full_scan_automatically_creates_timer_and_exposes_reason(tmp_path: Path
     assert dvbms.closed
 
 
+def test_a_timer_row_shows_the_current_plan_reason(tmp_path: Path) -> None:
+    """A stored reason from the creating cycle must not outlive the verdict."""
+    config_path = tmp_path / "config.yaml"
+    write_config(config_path)
+    app = create_app(
+        config_path,
+        tmp_path / "state",
+        client=FakeDvbms(),
+        library_scanner=empty_library,
+        start_scheduler=False,
+    )
+
+    async def run():
+        async with app.router.lifespan_context(app):
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app), base_url="http://test"
+            ) as web:
+                await web.post("/api/reconcile")
+                for entry in app.state.timer_service.last_decisions:
+                    if isinstance(entry, dict) and entry.get("timer_reason"):
+                        entry["timer_reason"] = "an existing copy already matches at 1280x720"
+                timers = await web.get("/api/timers")
+        return timers.json()["managed"][0]
+
+    row = asyncio.run(run())
+
+    assert row["reason"] == "an existing copy already matches at 1280x720"
+
+
 def test_a_timer_row_states_a_layout_when_the_epg_names_none(tmp_path: Path) -> None:
     """The EPG names the layout for a few channels only; the row says stereo."""
     config_path = tmp_path / "config.yaml"

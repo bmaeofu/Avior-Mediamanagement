@@ -665,7 +665,10 @@ series, otherwise stereo is assumed and labelled as such. A dash was the honest
 answer before, but it left 96 % of the rows without a statement. **State** is
 shown only in the search results, which also list completed timers; the timer
 list holds open timers only, so it drops the column and marks the row that is
-being recorded with an "Aufnahme" chip next to its title. Every column sorts:
+being recorded with an "Aufnahme" chip next to its title. The reason column shows
+the **current plan's** verdict for that airing; only when the airing has left the
+EPG snapshot does it fall back to the journal text written when the timer was
+created. Every column sorts:
 click a header to sort ascending, again to reverse; a row without a value sorts
 last in ascending order.
 
