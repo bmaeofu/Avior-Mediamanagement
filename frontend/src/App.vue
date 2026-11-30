@@ -2311,6 +2311,17 @@ const seriesCatalogFrom = ref("");
 const seriesCatalogTo = ref("");
 const seriesCatalogLimit = ref(100);
 const seriesCatalogOffset = ref(0);
+// The row size is not a filter: only a selection changes "X of Y series".
+const seriesCatalogFilterActive = computed(() =>
+  Boolean(
+    seriesCatalogGenre.value
+    || seriesCatalogYearFrom.value
+    || seriesCatalogYearTo.value
+    || seriesCatalogMarkStatus.value
+    || seriesCatalogFrom.value
+    || seriesCatalogTo.value,
+  ),
+);
 type SeriesCatalogSortField = "name" | "seasons" | "episodes";
 const seriesCatalogSortField = ref<SeriesCatalogSortField>("name");
 const seriesCatalogSortDescending = ref(false);
@@ -4911,7 +4922,15 @@ onBeforeUnmount(() => {
                                           <v-btn value="series-episodes" size="small">{{ t("Series Episodes") }}</v-btn>
                                         </v-btn-toggle>
                                         <v-chip v-if="seriesCatalogResult" variant="tonal">
-                                          {{ t("{count} series", { count: `${seriesCatalogMetadataPresentation.countsPartial ? "~" : ""}${seriesCatalogResult.total}` }) }}
+                                          <template v-if="seriesCatalogFilterActive">
+                                            {{ t("{filtered} of {total} series", {
+                                              filtered: `${seriesCatalogMetadataPresentation.countsPartial ? "~" : ""}${seriesCatalogResult.total}`,
+                                              total: seriesCatalogResult.total_all ?? seriesCatalogResult.total,
+                                            }) }}
+                                          </template>
+                                          <template v-else>
+                                            {{ t("{count} series", { count: `${seriesCatalogMetadataPresentation.countsPartial ? "~" : ""}${seriesCatalogResult.total}` }) }}
+                                          </template>
                                         </v-chip>
                                       </div>
                                     </section>

@@ -219,6 +219,7 @@ export const de: Record<string, string> = {
   Movie: "Film",
   "Movie identity": "Film-Identität",
   "New chat": "Neuer Chat",
+  "{filtered} of {total} series": "{filtered} von {total} Serien",
   "How to ask": "So fragst du",
   "Ask in your own words, one question per turn. The answer is built from this service's data: it names the query it used and never invents a title, a date or a number.":
     "Frag in eigenen Worten, eine Frage pro Zug. Die Antwort beruht auf den Daten dieses Dienstes: sie nennt die verwendete Abfrage und erfindet keinen Titel, kein Datum und keine Zahl.",

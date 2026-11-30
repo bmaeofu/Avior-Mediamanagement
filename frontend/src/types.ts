@@ -350,6 +350,8 @@ export interface SeriesCatalogRow {
 export interface SeriesCatalogResponse {
   series: SeriesCatalogRow[];
   total: number;
+  /** The catalog size without the per-recording filters. */
+  total_all?: number;
   returned: number;
   limit: number;
   offset: number;

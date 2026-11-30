@@ -1054,6 +1054,10 @@ counted only when a configured marker supplies the season number, and an unknown
 count displays as `—`. Metadata-backed filtered totals remain approximate until
 the background index completes.
 
+The chip beside the subviews counts the catalog. With a filter applied it reads
+"12 of 623 series": the first number is what the filters leave, the second the
+catalog size, so the effect of a filter is visible without clearing it.
+
 The Series catalog sorts **Series**, **Seasons** and **Episodes** across all
 matching series before paging. Names sort case-insensitively, counts numerically,
 and missing season counts stay last in either direction. The action column is not

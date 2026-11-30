@@ -2054,7 +2054,10 @@ def library_series(
                 record_matches = False
         aggregates[key] = (name, episode_keys, season_keys, matched or record_matches)
 
-    rows = [
+    # One recording is a film, not a series: the catalog lists a work only when
+    # at least two distinct episodes exist. Copies of one episode collapse into
+    # one key, so they cannot make a "series" out of a film.
+    all_rows = [
         {
             "key": key,
             "name": name,
@@ -2062,10 +2065,14 @@ def library_series(
             "episodes": len(episodes),
         }
         for key, (name, episodes, seasons, matched) in aggregates.items()
-        # One recording is a film, not a series: the catalog lists a work only
-        # when at least two distinct episodes exist. Copies of one episode
-        # collapse into one key, so they cannot make a "series" out of a film.
-        if matched and len(episodes) >= 2
+        if len(episodes) >= 2
+    ]
+    # The filter picks which of those rows match; the full number stays visible
+    # so "12 of 623 series" is answerable without clearing the filters.
+    rows = [
+        row
+        for row in all_rows
+        if aggregates[row["key"]][3]
     ]
     valid_sorts = {
         "name",
@@ -2094,6 +2101,7 @@ def library_series(
     return {
         "series": page,
         "total": len(rows),
+        "total_all": len(all_rows),
         "returned": len(page),
         "limit": bounded,
         "offset": start,
