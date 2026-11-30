@@ -6046,6 +6046,7 @@ onBeforeUnmount(() => {
                   :timezone="status?.timezone ?? config?.timer.timezone ?? 'Europe/Berlin'"
                   :sort-field="timerSortField"
                   :sort-descending="timerSortDescending"
+                  :show-status="false"
                   @sort="sortTimers"
                   @exclude="onExcludeTimer"
                   @text="(timer) => timer.existing && openSidecars(timer.existing)"

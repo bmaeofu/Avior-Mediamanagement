@@ -662,9 +662,12 @@ a stated origin, named by the cell's tooltip: the airing's EPG when it states on
 (few channels do - 3.8 % of the snapshot; Das Erste 15 %, arte 0 %), otherwise the
 recording of the same work in the library, otherwise the other episodes of the
 series, otherwise stereo is assumed and labelled as such. A dash was the honest
-answer before, but it left 96 % of the rows without a statement. Every column
-sorts: click a header to sort ascending, again to reverse; a row without a value
-sorts last in ascending order.
+answer before, but it left 96 % of the rows without a statement. **State** is
+shown only in the search results, which also list completed timers; the timer
+list holds open timers only, so it drops the column and marks the row that is
+being recorded with an "Aufnahme" chip next to its title. Every column sorts:
+click a header to sort ascending, again to reverse; a row without a value sorts
+last in ascending order.
 
 ## Cleaning the recording drive
 

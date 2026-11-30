@@ -10,11 +10,15 @@ const props = withDefaults(
     timezone?: string;
     sortField?: "programme" | "year" | "audio" | "start" | "channel" | "reason" | "state" | null;
     sortDescending?: boolean;
+    // The timer list only holds open timers, so "Geplant" repeats in every row.
+    // The search table also shows completed ones and keeps the column.
+    showStatus?: boolean;
   }>(),
   {
     timezone: "Europe/Berlin",
     sortField: null,
     sortDescending: false,
+    showStatus: true,
   },
 );
 
@@ -92,7 +96,7 @@ function runtime(timer: TimerRecord): string {
             {{ t("Programmed because") }}
             <v-icon v-if="sortField === 'reason'" :icon="sortDescending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" />
           </th>
-          <th class="sortable" @click="emit('sort', 'state')">
+          <th v-if="showStatus" class="sortable" @click="emit('sort', 'state')">
             {{ t("State") }}
             <v-icon v-if="sortField === 'state'" :icon="sortDescending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" />
           </th>
@@ -103,6 +107,11 @@ function runtime(timer: TimerRecord): string {
         <tr v-for="timer in items" :key="timer.guid || timer.timer_id">
           <td>
             <strong>{{ timer.title }}</strong>
+            <!-- The list without the state column still has to show the one row
+                 that is being captured right now. -->
+            <v-chip v-if="!showStatus && timer.recording" size="x-small" color="warning" variant="tonal" class="recording-chip">
+              {{ t("Recording") }}
+            </v-chip>
             <!-- The name Avior-Go will write: it carries the episode title for a
                  series and the Info line for a film, and it is computed for a
                  foreign timer as well. -->
@@ -126,7 +135,7 @@ function runtime(timer: TimerRecord): string {
           </td>
 
           <td class="reason-cell">{{ tServer(timer.reason) || "—" }}</td>
-          <td>
+          <td v-if="showStatus">
             <v-chip size="small" :color="timer.recording ? 'warning' : timer.open ? 'success' : 'secondary'" variant="tonal">
               {{ t(timer.recording ? "Recording" : timer.open ? "Scheduled" : "Completed") }}
             </v-chip>
@@ -182,6 +191,7 @@ function runtime(timer: TimerRecord): string {
 
 <style scoped>
 .row-actions { white-space: nowrap; }
+.recording-chip { margin-left: 8px; }
 .reason-cell {
   max-width: 340px;
   white-space: normal;
