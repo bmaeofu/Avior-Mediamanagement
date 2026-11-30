@@ -3858,7 +3858,9 @@ onBeforeUnmount(() => {
                 {{ entry.short }}
               </v-btn>
             </v-btn-toggle>
-            <span v-if="session?.build" class="build-chip" :title="t('Build')">{{ session.build }}</span>
+            <span v-if="session?.deploy" class="build-chip" :title="t('Deploy') + ' · ' + t('Library version')">
+              {{ session.deploy }}<template v-if="session.library"> · {{ session.library }}</template>
+            </span>
             <v-chip v-if="session" variant="tonal" prepend-icon="mdi-account-circle-outline">
               {{ session.username }} · {{ t(roleLabel(session.role)) }}
             </v-chip>

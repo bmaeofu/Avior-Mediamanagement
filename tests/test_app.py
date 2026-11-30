@@ -27,6 +27,29 @@ from avior_mediamanagement.app import TimerApplication
 from avior_mediamanagement.app import _apply_library_series
 from avior_mediamanagement.app import _apply_series_inclusion
 from avior_mediamanagement.app import create_app as _app_factory
+from avior_mediamanagement.app import deploy_hash, library_version
+
+
+def test_the_deploy_marker_prefers_the_built_commit() -> None:
+    """The image passes its commit; a long value is shortened for the header."""
+    assert deploy_hash({"AVIOR_DEPLOY_SHA": "0123456789abcdef"}) == "0123456789"
+
+
+def test_the_deploy_marker_falls_back_to_the_package_hash() -> None:
+    marker = deploy_hash({})
+
+    assert len(marker) == 10
+    assert all(character in "0123456789abcdef" for character in marker)
+
+
+def test_the_library_version_is_the_scan_time(tmp_path: Path) -> None:
+    index = tmp_path / "library-index.json"
+    index.write_text(
+        '{"scanned_at": "2026-11-30T13:44:05+01:00", "movies": []}', encoding="utf-8"
+    )
+
+    assert library_version(index) == "2026-11-30 13:44"
+    assert library_version(tmp_path / "missing.json") == ""
 
 
 def app_factory(*args, **kwargs):

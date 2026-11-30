@@ -715,7 +715,7 @@ def test_a_successful_sign_in_clears_the_failure_count(tmp_path: Path, monkeypat
 
 
 def test_the_served_build_is_reported(tmp_path: Path) -> None:
-    """The asset name of the built page: which frontend answers."""
+    """The deploy id and the library scan name what the page answers with."""
     app = make_app(tmp_path)
 
     async def scenario(web):
@@ -729,10 +729,10 @@ def test_the_served_build_is_reported(tmp_path: Path) -> None:
 
     config, anonymous, signed_in = run(app, scenario)
 
-    marker = config.json()["build"]
-    assert isinstance(marker, str)
-    assert anonymous.json()["build"] == marker
-    assert signed_in.json()["build"] == marker
-    if marker:
-        assert marker.startswith("index-")
-        assert marker.endswith(".js")
+    marker = config.json()["deploy"]
+    assert len(marker) == 10
+    assert anonymous.json()["deploy"] == marker
+    assert signed_in.json()["deploy"] == marker
+    # No scan yet in this state directory: the honest answer is no version.
+    assert config.json()["library"] == ""
+    assert signed_in.json()["library"] == ""

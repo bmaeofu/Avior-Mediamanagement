@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import logging
 import os
@@ -45,20 +46,60 @@ _LOGIN_DELAY_SECONDS = 1.5
 _LOGIN_MAX_FAILURES = 10
 _LOGIN_TRACKED_CLIENTS = 10_000
 
-# The asset name vite gives the built page. It changes with every frontend
-# change, so it tells "which build am I looking at" without a version file.
-_FRONTEND_ASSET = re.compile(r"assets/(index-[A-Za-z0-9_.-]+\.js)")
+# The header and the login card name the deployed build and the library scan
+# behind the rows. Both come with the session, so a cached page cannot show a
+# stale marker: the deploy id is the code the container runs.
+_DEPLOY_LENGTH = 10
+_LIBRARY_STAMP = re.compile(r'"scanned_at":\s*"([^"]+)"')
+_CONTENT_HASH: str | None = None
 MEDIA_TV_ROOT = Path("/media/tv")
 
 
-def frontend_build(index_file: Path) -> str:
-    """The built asset the page loads, e.g. `index-D5HWIkdn.js`; empty when unbuilt."""
+def _package_hash() -> str:
+    """SHA-256 over the deployed package, its sources and the built page.
+
+    The image passes its git commit as ``AVIOR_DEPLOY_SHA``. Without it this
+    hash is the honest answer: it changes whenever the code the container runs
+    changes, and it cannot go stale like an environment value.
+    """
+    global _CONTENT_HASH
+    if _CONTENT_HASH is None:
+        digest = hashlib.sha256()
+        root = Path(__file__).resolve().parent
+        for path in sorted(root.rglob("*")):
+            if not path.is_file() or "__pycache__" in path.parts:
+                continue
+            digest.update(path.relative_to(root).as_posix().encode())
+            digest.update(path.read_bytes())
+        _CONTENT_HASH = digest.hexdigest()[:_DEPLOY_LENGTH]
+    return _CONTENT_HASH
+
+
+def deploy_hash(environment: Mapping[str, str] | None = None) -> str:
+    """The deployed code's id: the image's commit, else the package hash."""
+    source = os.environ if environment is None else environment
+    stated = (source.get("AVIOR_DEPLOY_SHA") or "").strip()
+    return stated[:_DEPLOY_LENGTH] if stated else _package_hash()
+
+
+def library_version(index_file: Path) -> str:
+    """The scan the library views show, as "YYYY-MM-DD HH:MM".
+
+    The index is written with ``scanned_at`` first, so a short read answers
+    without parsing a multi-megabyte file.
+    """
     try:
-        content = index_file.read_text(encoding="utf-8", errors="replace")
+        with index_file.open("r", encoding="utf-8", errors="replace") as handle:
+            head = handle.read(4096)
     except OSError:
         return ""
-    match = _FRONTEND_ASSET.search(content)
-    return match.group(1) if match else ""
+    match = _LIBRARY_STAMP.search(head)
+    if match is None:
+        return ""
+    try:
+        return datetime.fromisoformat(match.group(1)).strftime("%Y-%m-%d %H:%M")
+    except ValueError:
+        return ""
 
 _LOG_FORMAT = "%(asctime)s %(levelname)-8s %(name)s: %(message)s"
 _LOG_DATEFORMAT = "%Y-%m-%d %H:%M:%S"
@@ -5496,7 +5537,12 @@ def create_app(
         login_failures.pop(client, None)
         token = users.open_session(user)
         answer = JSONResponse(
-            {"authenticated": True, "build": frontend_build(index_file), **user_payload(user)}
+            {
+                "authenticated": True,
+                "deploy": deploy_hash(environment),
+                "library": library_version(service.library_path),
+                **user_payload(user),
+            }
         )
         set_session_cookie(answer, token)
         return answer
@@ -5511,9 +5557,13 @@ def create_app(
     @app.get("/api/auth/me")
     async def get_me(request: Request):
         user = current_user(request)
+        marker = {
+            "deploy": deploy_hash(environment),
+            "library": library_version(service.library_path),
+        }
         if user is None:
-            return {"authenticated": False, "build": frontend_build(index_file)}
-        return {"authenticated": True, "build": frontend_build(index_file), **user_payload(user)}
+            return {"authenticated": False, **marker}
+        return {"authenticated": True, **marker, **user_payload(user)}
 
     @app.post("/api/auth/password")
     async def post_password(payload: PasswordChange, http_request: Request):
@@ -5540,7 +5590,8 @@ def create_app(
         answer = JSONResponse(
             {
                 "authenticated": True,
-                "build": frontend_build(index_file),
+                "deploy": deploy_hash(environment),
+                "library": library_version(service.library_path),
                 **user_payload(updated),
             }
         )
@@ -5556,7 +5607,8 @@ def create_app(
             "oidc_login_url": "/api/auth/oidc/start",
             # The form has to say what it wants before anything is typed.
             "password": password_policy(),
-            "build": frontend_build(index_file),
+            "deploy": deploy_hash(environment),
+            "library": library_version(service.library_path),
         }
 
     @app.get("/api/auth/oidc/start")

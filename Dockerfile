@@ -8,8 +8,12 @@ COPY docs/search.md ./docs/search.md
 RUN cd frontend && npm run build
 
 FROM python:3.12-slim AS runtime
+# The commit the image was built from; the header names it instead of the
+# asset file. Compose passes it; empty falls back to a hash of the package.
+ARG GIT_SHA=""
 ENV PYTHONUNBUFFERED=1 \
-    PYTHONDONTWRITEBYTECODE=1
+    PYTHONDONTWRITEBYTECODE=1 \
+    AVIOR_DEPLOY_SHA=${GIT_SHA}
 WORKDIR /app
 RUN apt-get update \
     && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ffmpeg git tzdata \

@@ -217,9 +217,11 @@ async function submitNewPassword(): Promise<void> {
             </v-btn>
           </form>
 
-          <!-- Which build of the page is answering: the asset name changes with
-               every frontend change, so a stale tab is recognisable. -->
-          <p v-if="config.build" class="build-note">{{ t("Build") }} {{ config.build }}</p>
+          <!-- Which code and library the page answers with: a stale tab is
+               recognisable against the running container. -->
+          <p v-if="config.deploy" class="build-note">
+            {{ t("Deploy") }} {{ config.deploy }}<template v-if="config.library"> · {{ t("Library version") }} {{ config.library }}</template>
+          </p>
         </v-card>
       </div>
     </v-main>

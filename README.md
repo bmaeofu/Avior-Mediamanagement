@@ -118,9 +118,13 @@ overrides that default:
 [auth] Erstes Konto 'admin' angelegt (Standard), Startpasswort: admin
 ```
 
-The asset name of the served build appears under the login card and in the header
-(`index-xxxxxxxx.js`): it changes with every frontend change, so a browser that
-still runs an older page is recognisable.
+The header and the login card name the deployed build and the library scan
+(`8bdf0baebc · 2026-11-30 13:44`). The deploy id is the image's git commit when
+the build received `GIT_SHA` (compose passes it to the image as
+`AVIOR_DEPLOY_SHA`); without it the service hashes the package it runs, so the
+marker still changes with every code change and never goes stale. The second
+value is the `scanned_at` of the library index the views read. A browser that
+still shows an older id runs an older page or an older container.
 
 A wrong password is answered with a growing delay (after three attempts) and the
 client address is refused for five minutes after ten failures, so the form cannot

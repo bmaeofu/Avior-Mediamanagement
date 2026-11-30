@@ -5,6 +5,9 @@ services:
       dockerfile: Dockerfile
       args:
         GIT_TOKEN: ${GIT_TOKEN:?GIT_TOKEN is required to install movie_nfo_lib}
+        # The deployed commit, shown in the header. Set it in the stack or the
+        # image falls back to a hash of the package it runs.
+        GIT_SHA: ${GIT_SHA:-}
     # Without this Docker derives "avior-mediamanagement-avior-mediamanagement-1" from the
     # project and service name. The explicit name keeps docker exec and the
     # stack tooling stable.
