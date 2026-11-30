@@ -1325,6 +1325,33 @@ def test_library_series_hides_a_work_with_one_recording() -> None:
     assert result["total"] == len(names)
 
 
+def test_a_part_marker_names_the_episode_not_the_series() -> None:
+    """A film split into "(1/2)"/"(2/2)" is one work called without the marker."""
+    import avior_mediamanagement.procedures as procedures_module
+    from avior_mediamanagement.config import load_config
+
+    patterns = load_config("config.example.yaml", {}).series.episode_patterns
+    library = [
+        recording("1864 - Liebe und Verrat in Zeiten des Krieges (1_8)"),
+        recording("1864 - Liebe und Verrat in Zeiten des Krieges (2_8)"),
+    ]
+    metadata = {
+        movie.path.as_posix(): {
+            "series_name": f"1864 - Liebe und Verrat in Zeiten des Krieges ({index}/8)"
+        }
+        for index, movie in enumerate(library, 1)
+    }
+
+    result = procedures_module.library_series(
+        library, episode_patterns=patterns, indexed_metadata=metadata
+    )
+
+    assert [row["name"] for row in result["series"]] == [
+        "1864 - Liebe und Verrat in Zeiten des Krieges"
+    ]
+    assert result["series"][0]["episodes"] == 2
+
+
 def test_library_series_prefers_txt_series_name_to_first_title_segment() -> None:
     import avior_mediamanagement.procedures as procedures_module
     from avior_mediamanagement.config import load_config

@@ -868,7 +868,10 @@ _GENRE_WORDS = frozenset(
 RECURRING_SERIES = 3
 
 _SERIES_YEAR_SUFFIX = re.compile(r"\s*\((?:19|20)\d{2}\)\s*$")
-
+# "(1/2)", "(3/5)", on disk "(1_2)": the part of a film split across discs. It
+# belongs to the episode, not to the work - the sidecar Title carries it, so
+# every part would otherwise look like its own series.
+_PART_MARKER = re.compile(r"\s*\(\s*\d{1,3}\s*[/_]\s*\d{1,3}\s*\)\s*$")
 
 def _indexed_series_name(
     movie: MovieFile, indexed_metadata: Mapping[str, Mapping[str, object]]
@@ -876,7 +879,9 @@ def _indexed_series_name(
     row = indexed_metadata.get(movie.path.as_posix())
     value = row.get("series_name") if row is not None else None
     name = value.strip() if isinstance(value, str) else ""
-    return name or None
+    if not name:
+        return None
+    return _PART_MARKER.sub("", name).strip() or name
 
 
 def _recognized_series_keys(
