@@ -473,10 +473,17 @@ def _existing_copy_status(
         return True, False, "existing movie has no recording log", None, None
 
     if facts.usable and facts.errors > 0:
-        return True, False, f"existing movie log reports {facts.errors} error(s)", None, None
+        return (
+            True,
+            False,
+            f"existing copy has {facts.errors} error(s) "
+            f"({_copy_text(facts, movie.audio_channels)})",
+            None,
+            None,
+        )
 
     verdict, detail, better_keys = _quality_verdict(
-        facts, events, channel_resolutions, quality
+        facts, events, channel_resolutions, quality, movie.audio_channels
     )
     if verdict == "worse":
         if policy is not None and policy.lower_quality_action == "keep":
@@ -508,16 +515,19 @@ def _quality_verdict(
     events: Sequence[EpgEvent],
     channel_resolutions: Mapping[str, int | None],
     quality: QualityConfig,
+    audio_channels: Sequence[int] = (),
 ) -> tuple[str, str, list[str]]:
     """Compare the recording with the airings: better, worse, equal or unknown.
 
     Avior-Go's AudioModule runs before its ResolutionModule, so a decisive audio
     difference wins and the resolution only decides when audio is inconclusive.
     """
-    verdict = _audio_verdict(facts, events)
+    verdict = _audio_verdict(facts, events, channel_resolutions, audio_channels)
     if verdict[0] in {"better", "worse"}:
         return verdict
-    resolution = _resolution_verdict(facts, events, channel_resolutions, quality)
+    resolution = _resolution_verdict(
+        facts, events, channel_resolutions, quality, audio_channels
+    )
     if resolution[0] in {"better", "worse"}:
         return resolution
     if verdict[0] == "unknown" and resolution[0] == "unknown":
@@ -525,43 +535,106 @@ def _quality_verdict(
     return resolution
 
 
+def _audio_text(channels: Sequence[int], multichannel: bool | None) -> str:
+    """The recorded layout: the log decides the class, metadata sharpens it.
+
+    The log states surround or stereo; the library index knows the channel
+    count, so a 5.1 recording is not mislabelled "multichannel".
+    """
+    known = max((value for value in channels if value), default=0)
+    if multichannel is None:
+        if known >= 6:
+            return "5.1"
+        if known == 5:
+            return "5.0"
+        if known == 2:
+            return "stereo"
+        return "audio layout unknown"
+    if not multichannel:
+        return "stereo"
+    if known >= 6:
+        return "5.1"
+    if known == 5:
+        return "5.0"
+    return "multichannel"
+
+
+def _copy_text(facts: LogFacts, audio_channels: Sequence[int] = ()) -> str:
+    """One line an operator can check: "stereo at 1280x720"."""
+    audio = _audio_text(audio_channels, facts.multichannel)
+    if facts.width and facts.height:
+        return f"{audio} at {facts.width}x{facts.height}"
+    return audio
+
+
+def _airing_text(event: EpgEvent, channel_resolutions: Mapping[str, int | None]) -> str:
+    """What the airing states: only the facts its tags and channel carry."""
+    parts: list[str] = []
+    channels = _expected_audio_channels(event.technical_tags)
+    if channels is not None:
+        if channels >= 6:
+            parts.append("5.1")
+        elif channels == 5:
+            parts.append("5.0")
+        elif channels <= 2:
+            parts.append("stereo")
+        else:
+            parts.append(f"{channels} channels")
+    height = channel_resolutions.get(event.channel_id)
+    if height:
+        parts.append(f"{int(height * 16 / 9) // 2 * 2}x{height}")
+    return " at ".join(parts)
+
+
+def _aired_pixels(event: EpgEvent, channel_resolutions: Mapping[str, int | None]) -> int:
+    return _resolution_pixels(channel_resolutions.get(event.channel_id)) or 0
+
+
 def _audio_verdict(
-    facts: LogFacts, events: Sequence[EpgEvent]
+    facts: LogFacts,
+    events: Sequence[EpgEvent],
+    channel_resolutions: Mapping[str, int | None],
+    audio_channels: Sequence[int] = (),
 ) -> tuple[str, str, list[str]]:
     """Compare the layout class only: multichannel (5.0 or 5.1) against stereo.
 
     Avior-Go's AudioModule asks whether one side is surround and the other is
     not; it does not count channels. So a 5.0 airing is neither better nor worse
-    than a 5.1 recording, and the reason names the class instead of a number.
+    than a 5.1 recording. The reason still names both sides exactly - which
+    layout the copy has and which the airing offers, with its resolution.
     """
     if facts.multichannel is None:
         return "unknown", "existing movie audio layout is unknown", []
-    existing = "multichannel" if facts.multichannel else "stereo"
+    copy = _copy_text(facts, audio_channels)
     better: list[str] = []
-    aired_surround = False
-    aired_known = False
+    aired_events: list[EpgEvent] = []
+    surround_events: list[EpgEvent] = []
     for event in events:
         channels = _expected_audio_channels(event.technical_tags)
         if channels is None:
             continue
-        aired_known = True
+        aired_events.append(event)
         if channels < 5:
             continue
-        aired_surround = True
+        surround_events.append(event)
         if not facts.multichannel:
             better.append(_event_key(event))
-    if not aired_known:
+    if not aired_events:
         return "unknown", "the airing does not state its audio layout", []
     if better:
+        shown = max(surround_events, key=lambda event: _aired_pixels(event, channel_resolutions))
         return (
             "better",
-            f"existing movie is {existing} while the airing offers multichannel",
+            f"existing copy is {copy}; the airing offers "
+            f"{_airing_text(shown, channel_resolutions)}",
             better,
         )
-    if facts.multichannel and not aired_surround:
+    if facts.multichannel and not surround_events:
+        shown = max(aired_events, key=lambda event: _aired_pixels(event, channel_resolutions))
         return (
             "worse",
-            f"existing movie is {existing} while the airing offers stereo",
+            f"existing copy is {copy}; the airing offers "
+            f"{_airing_text(shown, channel_resolutions)}",
             [],
         )
     return "equal", "audio layout matches", []
@@ -572,37 +645,35 @@ def _resolution_verdict(
     events: Sequence[EpgEvent],
     channel_resolutions: Mapping[str, int | None],
     quality: QualityConfig,
+    audio_channels: Sequence[int] = (),
 ) -> tuple[str, str, list[str]]:
     if not facts.width or not facts.height:
         return "unknown", "existing movie resolution is unknown", []
     existing_pixels = facts.width * facts.height
+    copy = _copy_text(facts, audio_channels)
     better: list[str] = []
-    ratios: list[int] = []
+    best: tuple[int, EpgEvent] | None = None
     for event in events:
         height = channel_resolutions.get(event.channel_id)
         aired = _resolution_pixels(height) if height else None
         if aired is None:
             continue
+        if best is None or aired > best[0]:
+            best = (aired, event)
         ratio = int(aired / existing_pixels * 100)
-        ratios.append(ratio)
         if ratio - 100 >= quality.resolution_min_improvement_percent:
             better.append(_event_key(event))
-    if not ratios:
+    if best is None:
         return "unknown", "the airing does not state its resolution", []
+    aired_pixels, aired_event = best
+    detail = (
+        f"existing copy is {copy}; the airing offers "
+        f"{_airing_text(aired_event, channel_resolutions)}"
+    )
     if better:
-        return (
-            "better",
-            f"existing movie is {facts.width}x{facts.height} while the channel offers "
-            f"{max(ratios)}% of those pixels",
-            better,
-        )
-    if max(ratios) < 100:
-        return (
-            "worse",
-            f"existing movie is {facts.width}x{facts.height} while the channel offers "
-            f"{max(ratios)}% of those pixels",
-            [],
-        )
+        return "better", detail, better
+    if aired_pixels < existing_pixels:
+        return "worse", detail, []
     return "equal", "resolution matches", []
 
 

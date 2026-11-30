@@ -387,7 +387,13 @@ must not be reproduced here. The service only decides whether Avior-Go receives 
 file for the encode queue at all.
 A better airing is scheduled individually, so a 720 airing is never recorded just
 because another channel is 1080; the reason names what Avior-Go does with the
-file — `replaces the existing copy` or `kept beside the existing copy`.
+file — `replaces the existing copy` or `kept beside the existing copy`. It also
+states both sides exactly, so the row can be checked without opening anything:
+`existing copy is stereo at 1280x720; the airing offers 5.1 at 1920x1080`. An
+erroring copy names its count and its quality: `existing copy has 2 error(s)
+(stereo at 1280x720)`. Only facts the log, the file metadata and the EPG
+actually carry appear — an airing without audio tags is described by its
+resolution alone.
 
 A worse airing follows `lower_quality_action`. With `discard` it is not
 scheduled: Avior-Go would throw the file away, so the timer is wasted. With

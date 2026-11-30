@@ -385,8 +385,10 @@ def test_a_1080_channel_refreshes_a_1280x720_recording() -> None:
     )
 
     assert [intent.action for intent in desired.intents] == ["add"]
-    assert "1280x720" in desired.intents[0].reason
-    assert "225% of those pixels" in desired.intents[0].reason
+    assert desired.intents[0].reason == (
+        "existing copy is stereo at 1280x720; the airing offers 1920x1080;"
+        " replaces the existing copy"
+    )
 
 
 def test_an_epg_51_airing_refreshes_a_stereo_recording() -> None:
@@ -403,7 +405,9 @@ def test_an_epg_51_airing_refreshes_a_stereo_recording() -> None:
     )
 
     assert [intent.action for intent in desired.intents] == ["add"]
-    assert "existing movie is stereo while the airing offers multichannel" in desired.intents[0].reason
+    assert desired.intents[0].reason == (
+        "existing copy is stereo at 1280x720; the airing offers 5.1; replaces the existing copy"
+    )
 
 def test_multiple_good_library_copies_are_one_movie_not_ambiguous() -> None:
     first = library_movie()
@@ -669,7 +673,7 @@ def test_a_50_airing_refreshes_a_stereo_recording() -> None:
 
     assert [intent.action for intent in desired.intents] == ["add"]
     assert desired.intents[0].reason == (
-        "existing movie is stereo while the airing offers multichannel;"
+        "existing copy is stereo at 1280x720; the airing offers 5.0;"
         " replaces the existing copy"
     )
 
@@ -908,7 +912,7 @@ def test_a_worse_airing_is_skipped_when_the_better_one_is_recorded() -> None:
     actions = sorted((intent.action, intent.reason) for intent in desired.intents)
     assert (
         "add",
-        "existing movie is 1280x720 while the channel offers 225% of those pixels;"
+        "existing copy is stereo at 1280x720; the airing offers 1920x1080;"
         " replaces the existing copy",
     ) in actions
     assert ("skip", "another airing of this movie is the better recording") in actions
@@ -990,7 +994,7 @@ def test_a_worse_airing_is_not_planned_when_avior_would_discard_it(action: str) 
     )
 
     assert [intent.action for intent in desired.intents] == ["skip"]
-    assert "while the channel offers" in desired.intents[0].reason
+    assert "the airing offers" in desired.intents[0].reason
     assert "discarded" in desired.intents[0].reason
 
 
@@ -1073,7 +1077,7 @@ def test_a_worse_airing_is_not_planned_even_when_its_log_asks_for_a_refresh() ->
     )
 
     assert [intent.action for intent in desired.intents] == ["skip"]
-    assert "while the channel offers" in desired.intents[0].reason
+    assert "the airing offers" in desired.intents[0].reason
 
 
 def test_existing_errors_force_a_rerecord_even_for_a_worse_airing() -> None:
@@ -1094,7 +1098,9 @@ def test_existing_errors_force_a_rerecord_even_for_a_worse_airing() -> None:
 
     adds = [intent for intent in desired.intents if intent.action == "add"]
     assert len(adds) == 1
-    assert "error" in adds[0].reason.casefold()
+    assert adds[0].reason == (
+        "existing copy has 2 error(s) (multichannel at 1920x1080)"
+    )
 
 def test_a_tier_copy_counts_as_the_existing_recording() -> None:
     """The library keeps one file per tier; an airing must find its own tier."""
