@@ -2626,7 +2626,13 @@ async function onLoadSeries() {
   seriesLoading.value = true;
   seriesError.value = "";
   try {
-    seriesResult.value = await getSeriesEpisodes(name, seriesLimit.value);
+    const result = await getSeriesEpisodes(name, seriesLimit.value);
+    seriesResult.value = result;
+    // The field is a query; the answer knows the series. Show that name instead
+    // of the typed episode title - "(1/2)" names the part, not the series.
+    if (typeof result.series === "string" && result.series.trim()) {
+      seriesName.value = result.series;
+    }
   } catch (error) {
     seriesResult.value = null;
     seriesError.value = error instanceof Error ? error.message : String(error);

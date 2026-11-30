@@ -206,6 +206,26 @@ def test_the_series_suggestion_ignores_every_episode_marker() -> None:
     assert len(result["titles"]) == 3
 
 
+def test_the_sidecar_series_name_beats_the_file_head() -> None:
+    """A two-part film is one series, and "(1/2)" names the part, not the name."""
+    from avior_mediamanagement.procedures import library_suggest
+
+    movies = [
+        movie("1937 - Das Ende der Unschuld (1_2)", "Spielfilm, 2017, 52 Min."),
+        movie("1937 - Das Ende der Unschuld (2_2)", "Spielfilm, 2017, 52 Min."),
+    ]
+    metadata = {
+        entry.path.as_posix(): {"series_name": "1937 - Das Ende der Unschuld"}
+        for entry in movies
+    }
+
+    result = library_suggest(
+        movies, "ende der unschuld", limit=5, indexed_metadata=metadata
+    )
+
+    assert result["series"] == ["1937 - Das Ende der Unschuld"]
+
+
 def test_series_filter_matches_episode_markers_or_three_same_heads() -> None:
     from avior_mediamanagement.config import EpisodePattern
 

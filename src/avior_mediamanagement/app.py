@@ -4302,7 +4302,11 @@ def create_app(
         """Completion for the title field: the names that contain what was typed."""
         library = service.last_library
         movies = library.movies if library is not None else ()
-        return procedures_module.library_suggest(movies, q, limit)
+        worker = service.library_metadata_worker
+        with worker.lock:
+            return procedures_module.library_suggest(
+                movies, q, limit, indexed_metadata=worker.rows
+            )
 
     @app.get("/api/play-helper.cmd", response_class=PlainTextResponse)
     async def get_play_helper():

@@ -1014,6 +1014,13 @@ establish the series; an unmarked main title is recognized after it appears in a
 least three indexed recordings. A dash alone does not promote a one-off title. A
 marker-bearing later segment remains the series identity for a spin-off.
 
+**Series Episodes** matches the name the way the planner does, and the name field
+then shows the series it resolved to: asking for “1937 - Das Ende der Unschuld
+(1/2)” answers “1937 - Das Ende der Unschuld — 2 episodes”. The `(1/2)` names the
+part, not the series. The suggestions in that field prefer the sidecar's series
+name over the file head, so a two-part film is offered under its real name and
+not under the “1937” before its first dash.
+
 After this change, cached metadata without a series-name source marker is
 re-read in the background when its video modification time still matches, so
 previously indexed `Series=` values are replaced by `Title=` where available.

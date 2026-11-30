@@ -2273,24 +2273,32 @@ def match_query(
 
 
 def library_suggest(
-    movies: Iterable[MovieFile], query: str, limit: int = 20
+    movies: Iterable[MovieFile],
+    query: str,
+    limit: int = 20,
+    indexed_metadata: Mapping[str, Mapping[str, object]] | None = None,
 ) -> dict[str, object]:
     """Series names and titles that contain the typed fragment.
 
     Two lists, because they answer two questions: "In aller Freundschaft" is what
     an operator means by a series, and the single episode is what he types after
-    it. Series come first, then the recordings.
+    it. Series come first, then the recordings. The sidecar's series name wins
+    over the file head: a two-part film is "1937 - Das Ende der Unschuld", not
+    the "1937" before its first dash.
     """
     needle = query.strip().casefold()
     bounded = max(1, min(limit, 50))
     if not needle:
         return {"query": query, "series": [], "titles": []}
+    metadata_rows = indexed_metadata or {}
 
     # A file can carry the marker twice ("Serie (923) (923) - Folge") and the old
     # form uses a season/episode pair ("Serie (S11_E14) - Folge"). Both are markers,
-    # not part of the name, so the stripping repeats until nothing is left.
+    # not part of the name, so the stripping repeats until nothing is left. The
+    # "(1/2)" of a two-part film is the same kind of marker; the "/" cannot appear
+    # in a file name, so the on-disk spelling uses "_".
     marker = re.compile(
-        r"\s*\(\s*(?:[Ss]\d{1,2}[\s_/]?[Ee]\d{1,2}|\d{1,6})\s*\)\s*$"
+        r"\s*\(\s*(?:[Ss]\d{1,2}[\s_/]?[Ee]\d{1,2}|\d{1,2}\s*[/_]\s*\d{1,2}|\d{1,6})\s*\)\s*$"
     )
 
     def series_part(title: str) -> str:
@@ -2306,8 +2314,9 @@ def library_suggest(
     contains: list[str] = []
     for movie in movies:
         name = movie.path.stem
-        head = series_part(name)
-        if head and head != name and needle in head.casefold():
+        metadata_name = _indexed_series_name(movie, metadata_rows)
+        head = metadata_name or series_part(name)
+        if head and head.casefold() != name.casefold() and needle in head.casefold():
             series.setdefault(head.casefold(), head)
         if needle not in name.casefold():
             continue
