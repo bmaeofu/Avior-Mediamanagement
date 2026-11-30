@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import os
 import shutil
 from dataclasses import dataclass
 from pathlib import Path
@@ -18,20 +17,27 @@ class MoveResult:
 
 
 def list_directories(root: Path) -> list[str]:
-    """List existing directories beneath root without traversing symlinks."""
+    """The first level beneath root: the genre folders a recording moves to.
+
+    Only direct children. A nested archive folder is reachable through its genre
+    folder, and walking the whole tree took long enough over the share that the
+    move dialog stayed empty.
+    """
     try:
         base = root.resolve(strict=True)
     except OSError:
         return []
     if not base.is_dir():
         return []
-    result: list[str] = []
-    for current, dirs, _files in os.walk(base, followlinks=False):
-        parent = Path(current)
-        dirs[:] = sorted(name for name in dirs if not (parent / name).is_symlink())
-        if parent != base:
-            result.append(parent.as_posix())
-    return result
+    try:
+        children = sorted(base.iterdir())
+    except OSError:
+        return []
+    return [
+        entry.as_posix()
+        for entry in children
+        if entry.is_dir() and not entry.is_symlink()
+    ]
 
 
 def _inside(path: Path, root: Path) -> Path | None:

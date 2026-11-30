@@ -84,12 +84,16 @@ def test_last_series_directory_move_can_be_undone(tmp_path: Path) -> None:
     assert not (target / "Series").exists()
     assert not undo_file.exists()
 
-def test_directory_picker_lists_nested_media_directories(tmp_path: Path) -> None:
+def test_directory_picker_lists_only_the_first_level(tmp_path: Path) -> None:
+    """A nested archive is reachable through its genre folder, not as its own target."""
     root = tmp_path / "tv"
-    nested = root / "DokHD" / "Archive"
-    nested.mkdir(parents=True)
+    (root / "DokHD" / "Archive").mkdir(parents=True)
+    (root / "KrimiHD").mkdir()
+    (root / "Loser Film.mkv").write_bytes(b"film")
 
-    assert list_directories(root) == sorted([(root / "DokHD").as_posix(), nested.as_posix()])
+    assert list_directories(root) == sorted(
+        [(root / "DokHD").as_posix(), (root / "KrimiHD").as_posix()]
+    )
 
 def test_genre_root_cannot_be_moved_as_a_unit(tmp_path: Path) -> None:
     root = tmp_path / "tv"
