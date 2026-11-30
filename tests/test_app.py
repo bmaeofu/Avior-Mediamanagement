@@ -665,9 +665,9 @@ def test_library_series_route_filters_sorts_and_pages(tmp_path: Path) -> None:
     ]
     assert filtered["metadata_index"]["complete"] is True
     assert filtered["total_exact"] is True
-    assert first["total"] == second["total"] == 2
-    assert first["series"][0]["name"] == "Beta"
-    assert second["series"][0]["name"] == "Alpha"
+    assert first["total"] == second["total"] == 1
+    assert first["series"][0]["name"] == "Alpha"
+    assert second["series"] == []
 
 
 def test_series_episodes_route_uses_txt_title_before_series_field(tmp_path: Path) -> None:

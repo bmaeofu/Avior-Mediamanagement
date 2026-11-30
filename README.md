@@ -996,7 +996,10 @@ The tab has three subviews: **All** is the recording index, **Series** is the
 catalog, and **Series Episodes** keeps the existing per-series view of library
 episodes, planned recordings and upcoming airings.
 
-The catalog shows one row per recognized recorded series. The `.txt Title=` field
+The catalog shows one row per recorded series **with at least two distinct
+episodes**; a work with a single recording is a film and stays out of this list
+(its copies in different quality tiers collapse into one episode, so they cannot
+count as two). The `.txt Title=` field
 is the primary series name, including full titles containing ` - `. If it is
 empty, `.txt Series=` is used as a fallback; a conflicting `Series=` value does
 not override `Title=`. Without either value, a configured episode marker can

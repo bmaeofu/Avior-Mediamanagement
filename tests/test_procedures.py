@@ -1304,6 +1304,27 @@ def test_library_series_deduplicates_year_variants_for_known_episode() -> None:
     episode = next(row for row in detail["library"] if row["episode"] == "Am Abgrund")
     assert episode["copies"] == 2
 
+def test_library_series_hides_a_work_with_one_recording() -> None:
+    """One recording is a film; only two distinct episodes make a series."""
+    import avior_mediamanagement.procedures as procedures_module
+    from avior_mediamanagement.config import load_config
+
+    patterns = load_config("config.example.yaml", {}).series.episode_patterns
+    library = [
+        recording("Einzeltitel - Der Film"),
+        recording("Einzeltitel - Der Film (2024)"),
+        recording("Morden im Norden - Am Abgrund"),
+        recording("Morden im Norden - Andere Folge"),
+    ]
+
+    result = procedures_module.library_series(library, episode_patterns=patterns)
+
+    names = [row["name"] for row in result["series"]]
+    assert "Einzeltitel" not in names
+    assert "Morden im Norden" in names
+    assert result["total"] == len(names)
+
+
 def test_library_series_prefers_txt_series_name_to_first_title_segment() -> None:
     import avior_mediamanagement.procedures as procedures_module
     from avior_mediamanagement.config import load_config
@@ -1373,13 +1394,16 @@ def test_library_series_preserves_marker_based_spinoffs() -> None:
 
     patterns = load_config("config.example.yaml", {}).series.episode_patterns
     result = procedures_module.library_series(
-        [recording("In aller Freundschaft - Die jungen Ärzte (120) - Versteckte Wunden")],
+        [
+            recording("In aller Freundschaft - Die jungen Ärzte (120) - Versteckte Wunden"),
+            recording("In aller Freundschaft - Die jungen Ärzte (121) - Neue Wege"),
+        ],
         episode_patterns=patterns,
     )
 
     assert result["total"] == 1
     assert result["series"][0]["name"] == "Die jungen Ärzte"
-    assert result["series"][0]["episodes"] == 1
+    assert result["series"][0]["episodes"] == 2
 
 
 def test_library_series_counts_known_seasons_and_leaves_unknown_missing() -> None:
@@ -1463,9 +1487,9 @@ def test_library_series_sorts_before_paging() -> None:
         library, episode_patterns=patterns, sort="episodes-desc", limit=1, offset=1
     )
 
-    assert first["total"] == 2
+    assert first["total"] == 1
     assert first["series"][0]["name"] == "Alpha"
-    assert second["series"][0]["name"] == "Beta"
+    assert second["series"] == []
 
 
     from avior_mediamanagement.config import load_config
@@ -1527,13 +1551,16 @@ def test_library_series_preserves_marker_based_spinoffs() -> None:
 
     patterns = load_config("config.example.yaml", {}).series.episode_patterns
     result = procedures_module.library_series(
-        [recording("In aller Freundschaft - Die jungen Ärzte (120) - Versteckte Wunden")],
+        [
+            recording("In aller Freundschaft - Die jungen Ärzte (120) - Versteckte Wunden"),
+            recording("In aller Freundschaft - Die jungen Ärzte (121) - Neue Wege"),
+        ],
         episode_patterns=patterns,
     )
 
     assert result["total"] == 1
     assert result["series"][0]["name"] == "Die jungen Ärzte"
-    assert result["series"][0]["episodes"] == 1
+    assert result["series"][0]["episodes"] == 2
 
 
 def test_library_series_counts_known_seasons_and_leaves_unknown_missing() -> None:
@@ -1617,9 +1644,9 @@ def test_library_series_sorts_before_paging() -> None:
         library, episode_patterns=patterns, sort="episodes-desc", limit=1, offset=1
     )
 
-    assert first["total"] == 2
+    assert first["total"] == 1
     assert first["series"][0]["name"] == "Alpha"
-    assert second["series"][0]["name"] == "Beta"
+    assert second["series"] == []
 
 
 

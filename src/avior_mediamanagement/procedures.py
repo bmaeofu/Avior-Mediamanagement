@@ -1978,7 +1978,19 @@ def library_series(
         library_movies, episode_patterns, metadata_rows
     )
     genre_needle = (genre_filter or "").strip().casefold()
-    heads = _series_heads(library_movies) if genre_needle else None
+    heads = _series_heads(library_movies)
+    # This list names a work from two episodes on; the recognition used by the
+    # filters and the planner waits for three airings. The extra keys widen only
+    # this catalog, and the episode count below still has to reach two.
+    catalog_keys = known_series_keys | frozenset(
+        key
+        for key in (
+            series_key(head, episode_patterns)
+            for head, count in heads.items()
+            if count >= 2
+        )
+        if key
+    )
     date_from = (from_date or "").strip()
     date_to = (to_date or "").strip()
 
@@ -1986,9 +1998,9 @@ def library_series(
     aggregates: dict[str, tuple[str, set[str], set[str], bool]] = {}
     for movie in library_movies:
         key, name, episode = _series_parts_for_movie(
-            movie, episode_patterns, known_series_keys, metadata_rows
+            movie, episode_patterns, catalog_keys, metadata_rows
         )
-        if key not in known_series_keys:
+        if key not in catalog_keys:
             continue
         aggregate = aggregates.get(key)
         if aggregate is None:
@@ -2035,7 +2047,10 @@ def library_series(
             "episodes": len(episodes),
         }
         for key, (name, episodes, seasons, matched) in aggregates.items()
-        if matched
+        # One recording is a film, not a series: the catalog lists a work only
+        # when at least two distinct episodes exist. Copies of one episode
+        # collapse into one key, so they cannot make a "series" out of a film.
+        if matched and len(episodes) >= 2
     ]
     valid_sorts = {
         "name",
