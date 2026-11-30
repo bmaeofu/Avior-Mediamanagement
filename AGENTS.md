@@ -12,6 +12,30 @@
 - Check the real data (files, logs, database rows) before claiming a cause. A
   measured number beats a plausible explanation.
 
+## Avior-Go log matches and the quality actions
+
+`log_include` and `log_exclude` from Avior-Go are searched **only** in the
+file's own recording log. The region from `Module Results:` up to
+`Encoder Info:` is never searched: it is Avior-Go's verdict about the file and
+repeats the term that decided the previous run, so a match there refreshes every
+processed file forever. `Encoder Info:` itself stays searchable - its
+`Parameters:` line names the encode that produced the file. Avior-Go runs
+`LogMatchModule` in `Mode: include` (its own `config.json`): an include match
+wins over an exclude match, and an exclude-only match keeps the file.
+ErrorReplace, Resolution and Audio decide independently of the exclude list.
+
+What happens to an airing that is worse than the library copy is decided by
+`lower_quality_action` / `higher_quality_action`, never by a fixed rule:
+
+- worse + `lower_quality_action = discard` -> no timer (Avior-Go would throw the
+  file away)
+- worse + `lower_quality_action = keep` -> timer, recorded once per quality level
+- better + `higher_quality_action = replace` or `keep` -> timer; the reason names
+  which
+
+A sentence that refuses a worse airing "in general" is wrong documentation: the
+setting decides.
+
 ## The film database lives here
 
 `vendor/movie-db` is a plain copy and the **only** source of the film database:
