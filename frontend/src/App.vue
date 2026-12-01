@@ -2324,7 +2324,7 @@ const seriesCatalogFilterActive = computed(() =>
     || seriesCatalogTo.value,
   ),
 );
-type SeriesCatalogSortField = "name" | "seasons" | "episodes";
+type SeriesCatalogSortField = "name" | "directory" | "seasons" | "episodes";
 const seriesCatalogSortField = ref<SeriesCatalogSortField>("name");
 const seriesCatalogSortDescending = ref(false);
 const seriesCatalogResult = ref<SeriesCatalogResponse | null>(null);
@@ -5077,6 +5077,9 @@ onBeforeUnmount(() => {
                                               <th class="sortable" scope="col" :aria-sort="seriesCatalogSortField === 'episodes' ? (seriesCatalogSortDescending ? 'descending' : 'ascending') : 'none'" tabindex="0" @click="sortSeriesCatalog('episodes')" @keydown.enter.prevent="sortSeriesCatalog('episodes')" @keydown.space.prevent="sortSeriesCatalog('episodes')">
                                                 {{ t("Episodes") }}<v-icon v-if="seriesCatalogSortIcon('episodes')" :icon="seriesCatalogSortIcon('episodes') ?? ''" size="14" />
                                               </th>
+                                              <th class="sortable" scope="col" :aria-sort="seriesCatalogSortField === 'directory' ? (seriesCatalogSortDescending ? 'descending' : 'ascending') : 'none'" tabindex="0" @click="sortSeriesCatalog('directory')" @keydown.enter.prevent="sortSeriesCatalog('directory')" @keydown.space.prevent="sortSeriesCatalog('directory')">
+                                                {{ t("Directory") }}<v-icon v-if="seriesCatalogSortIcon('directory')" :icon="seriesCatalogSortIcon('directory') ?? ''" size="14" />
+                                              </th>
                                               <th scope="col"></th>
                                             </tr>
                                           </thead>
@@ -5085,6 +5088,7 @@ onBeforeUnmount(() => {
                                               <td>{{ row.name }}</td>
                                               <td>{{ row.seasons ?? "—" }}</td>
                                               <td>{{ row.episodes }}</td>
+                                              <td class="path-cell">{{ row.directory ?? "—" }}</td>
                                               <td class="row-actions">
                                                 <v-btn size="x-small" variant="text" color="primary" prepend-icon="mdi-playlist-play" @click="openSeriesEpisodes(row.name)">{{ t("Show episodes") }}</v-btn>
                                                 <!-- Moves the series directory as a whole: the route expands
@@ -6993,6 +6997,7 @@ onBeforeUnmount(() => {
 .chat-help li { margin: 3px 0; }
 .chat-help-examples { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 10px; }
 .chat-example { text-transform: none; justify-content: flex-start; }
+.path-cell { max-width: 420px; white-space: normal; overflow-wrap: anywhere; font-size: 12px; color: #5b6b66; }
 .clickable-row { cursor: pointer; }
 .clickable-row:hover { background: rgba(0, 0, 0, 0.035); }
 .run-trace { max-height: 220px; overflow: auto; padding: 10px 12px; border-radius: 8px; background: rgba(0, 0, 0, 0.05); font-size: 12px; line-height: 1.45; white-space: pre-wrap; }

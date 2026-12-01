@@ -667,6 +667,7 @@ def test_library_series_route_filters_sorts_and_pages(tmp_path: Path) -> None:
             # The row names one indexed recording: the move route validates it
             # and expands to every episode of the series.
             "path": "/media/tv/Alpha - First episode.mkv",
+            "directory": "/media/tv",
             "seasons": None,
             "episodes": 3,
         }

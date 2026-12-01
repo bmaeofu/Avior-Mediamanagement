@@ -1066,10 +1066,12 @@ the subviews counts the catalog. With a filter applied it reads
 "12 of 623 series": the first number is what the filters leave, the second the
 catalog size, so the effect of a filter is visible without clearing it.
 
-The Series catalog sorts **Series**, **Seasons** and **Episodes** across all
-matching series before paging. Names sort case-insensitively, counts numerically,
-and missing season counts stay last in either direction. The action column is not
-sortable, and the catalog keeps its own sort state.
+The Series catalog sorts **Series**, **Seasons**, **Episodes** and **Directory**
+across all matching series before paging. Names and paths sort case-insensitively,
+counts numerically, and missing values stay last in ascending order. The
+**Directory** column names the folder the series lives in (the deepest parent its
+copies share when they sit apart) - the same folder the Move button moves. The
+action column is not sortable, and the catalog keeps its own sort state.
 
 In **All**, every data column can be ordered: click its header to sort ascending,
 click again for descending, or pick the field and the arrow in the toolbar. Title

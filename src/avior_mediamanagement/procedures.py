@@ -18,7 +18,7 @@ import unicodedata
 from collections import defaultdict
 from dataclasses import dataclass, field
 from datetime import date, datetime
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Callable, Iterable, Mapping, Sequence
 
 from .domain import EpgEvent
@@ -1997,6 +1997,22 @@ def library_search(
     return result
 
 
+def _common_directory(directories: set[str]) -> str | None:
+    """The folder a series lives in, or the deepest parent its copies share."""
+    if not directories:
+        return None
+    if len(directories) == 1:
+        return next(iter(directories))
+    parts = [PurePosixPath(value).parts for value in sorted(directories)]
+    shared = list(parts[0])
+    for other in parts[1:]:
+        size = 0
+        while size < len(shared) and size < len(other) and shared[size] == other[size]:
+            size += 1
+        shared = shared[:size]
+    return str(PurePosixPath(*shared)) if shared else None
+
+
 def library_series(
     movies: Iterable[MovieFile],
     *,
@@ -2045,6 +2061,8 @@ def library_series(
     # One indexed recording per series, so "move the whole series" has a source
     # the move route can validate before it expands to every episode.
     first_paths: dict[str, str] = {}
+    # Every folder the series' recordings live in; the row shows the common one.
+    directories: dict[str, set[str]] = {}
     for movie in library_movies:
         key, name, episode = _series_parts_for_movie(
             movie, episode_patterns, catalog_keys, metadata_rows
@@ -2088,6 +2106,7 @@ def library_series(
                 record_matches = False
         aggregates[key] = (name, episode_keys, season_keys, matched or record_matches)
         first_paths.setdefault(key, movie.path.as_posix())
+        directories.setdefault(key, set()).add(movie.path.parent.as_posix())
 
     # One recording is a film, not a series: the catalog lists a work only when
     # at least two distinct episodes exist. Copies of one episode collapse into
@@ -2097,6 +2116,7 @@ def library_series(
             "key": key,
             "name": name,
             "path": first_paths.get(key),
+            "directory": _common_directory(directories.get(key, set())),
             "seasons": len(seasons) if seasons else None,
             "episodes": len(episodes),
         }
@@ -2114,6 +2134,8 @@ def library_series(
     valid_sorts = {
         "name",
         "name-desc",
+        "directory",
+        "directory-desc",
         "seasons",
         "seasons-desc",
         "episodes",
@@ -2124,6 +2146,12 @@ def library_series(
     descending = sort_value.endswith("-desc")
     if field == "name":
         rows.sort(key=lambda row: name_sort_key(str(row["name"])), reverse=descending)
+    elif field == "directory":
+        present = [row for row in rows if row["directory"]]
+        missing = [row for row in rows if not row["directory"]]
+        present.sort(key=lambda row: str(row["directory"]).casefold(), reverse=descending)
+        missing.sort(key=lambda row: name_sort_key(str(row["name"])))
+        rows = present + missing
     else:
         present = [row for row in rows if row[field] is not None]
         missing = [row for row in rows if row[field] is None]

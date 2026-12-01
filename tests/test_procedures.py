@@ -1450,6 +1450,7 @@ def test_the_series_folder_names_the_series() -> None:
 
     assert [row["name"] for row in catalog["series"]] == ["Der Bozen-Krimi"]
     assert catalog["series"][0]["episodes"] == 2
+    assert catalog["series"][0]["directory"] == "/media/tv/KrimiHD/Der Bozen-Krimi"
     assert sorted(row["episode"] for row in detail["library"]) == ["Blutrache", "Zündstoff"]
 
 
@@ -1473,6 +1474,38 @@ def test_the_catalog_searches_series_by_name() -> None:
     assert [row["name"] for row in result["series"]] == ["Krimiserie"]
     assert result["total"] == 1
     assert result["total_all"] == 2
+
+
+def test_the_catalog_sorts_by_directory() -> None:
+    """Clicking the Directory header groups the folders in lexical order."""
+    import avior_mediamanagement.procedures as procedures_module
+    from avior_mediamanagement.config import load_config
+
+    patterns = load_config("config.example.yaml", {}).series.episode_patterns
+    library = [
+        replace(
+            recording("Serie B - Folge eins"),
+            path=Path("/media/tv/DokHD/Serie B/Serie B - Folge eins.mkv"),
+        ),
+        replace(
+            recording("Serie B - Folge zwei"),
+            path=Path("/media/tv/DokHD/Serie B/Serie B - Folge zwei.mkv"),
+        ),
+        replace(
+            recording("Serie A - Folge eins"),
+            path=Path("/media/tv/KrimiHD/Serie A/Serie A - Folge eins.mkv"),
+        ),
+        replace(
+            recording("Serie A - Folge zwei"),
+            path=Path("/media/tv/KrimiHD/Serie A/Serie A - Folge zwei.mkv"),
+        ),
+    ]
+
+    result = procedures_module.library_series(
+        library, episode_patterns=patterns, sort="directory"
+    )
+
+    assert [row["name"] for row in result["series"]] == ["Serie B", "Serie A"]
 
 
 def test_library_series_prefers_txt_series_name_to_first_title_segment() -> None:
