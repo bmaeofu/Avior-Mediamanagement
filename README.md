@@ -1060,7 +1060,9 @@ counted only when a configured marker supplies the season number, and an unknown
 count displays as `—`. Metadata-backed filtered totals remain approximate until
 the background index completes.
 
-The chip beside the subviews counts the catalog. With a filter applied it reads
+The **Series name** field searches the catalog by name (substring, case-insensitive,
+600 ms after the last keystroke) - "bozen" finds "Der Bozen-Krimi". The chip beside
+the subviews counts the catalog. With a filter applied it reads
 "12 of 623 series": the first number is what the filters leave, the second the
 catalog size, so the effect of a filter is visible without clearing it.
 

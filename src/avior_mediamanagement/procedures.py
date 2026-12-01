@@ -2005,6 +2005,7 @@ def library_series(
     mark_status_ids: frozenset[int] | None = None,
     tmdb_of: Callable[[str], int | None] | None = None,
     genre_filter: str | None = None,
+    name_filter: str | None = None,
     year_from: int | None = None,
     year_to: int | None = None,
     from_date: str | None = None,
@@ -2020,6 +2021,9 @@ def library_series(
         library_movies, episode_patterns, metadata_rows
     )
     genre_needle = (genre_filter or "").strip().casefold()
+    # "der bozen" finds "Der Bozen-Krimi"; runs of spaces collapse like everywhere
+    # else, so a pasted name with two spaces still matches.
+    name_needle = " ".join((name_filter or "").split()).casefold()
     heads = _series_heads(library_movies)
     # This list names a work from two episodes on; the recognition used by the
     # filters and the planner waits for three airings. The extra keys widen only
@@ -2105,6 +2109,7 @@ def library_series(
         row
         for row in all_rows
         if aggregates[row["key"]][3]
+        and (not name_needle or name_needle in str(row["name"]).casefold())
     ]
     valid_sorts = {
         "name",

@@ -1453,6 +1453,28 @@ def test_the_series_folder_names_the_series() -> None:
     assert sorted(row["episode"] for row in detail["library"]) == ["Blutrache", "Zündstoff"]
 
 
+def test_the_catalog_searches_series_by_name() -> None:
+    """A name fragment finds the series; counts stay the catalog's own."""
+    import avior_mediamanagement.procedures as procedures_module
+    from avior_mediamanagement.config import load_config
+
+    patterns = load_config("config.example.yaml", {}).series.episode_patterns
+    library = [
+        recording("Krimiserie - Folge eins"),
+        recording("Krimiserie - Folge zwei"),
+        recording("Dokureihe - Teil eins"),
+        recording("Dokureihe - Teil zwei"),
+    ]
+
+    result = procedures_module.library_series(
+        library, episode_patterns=patterns, name_filter="  krimi  "
+    )
+
+    assert [row["name"] for row in result["series"]] == ["Krimiserie"]
+    assert result["total"] == 1
+    assert result["total_all"] == 2
+
+
 def test_library_series_prefers_txt_series_name_to_first_title_segment() -> None:
     import avior_mediamanagement.procedures as procedures_module
     from avior_mediamanagement.config import load_config

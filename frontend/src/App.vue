@@ -2303,6 +2303,7 @@ function clearLibraryFilters(): void {
   void loadLibrary(true);
 }
 
+const seriesCatalogQuery = ref("");
 const seriesCatalogGenre = ref<string | null>(null);
 const seriesCatalogYearFrom = ref("");
 const seriesCatalogYearTo = ref("");
@@ -2314,7 +2315,8 @@ const seriesCatalogOffset = ref(0);
 // The row size is not a filter: only a selection changes "X of Y series".
 const seriesCatalogFilterActive = computed(() =>
   Boolean(
-    seriesCatalogGenre.value
+    seriesCatalogQuery.value.trim()
+    || seriesCatalogGenre.value
     || seriesCatalogYearFrom.value
     || seriesCatalogYearTo.value
     || seriesCatalogMarkStatus.value
@@ -2377,6 +2379,7 @@ async function loadSeriesCatalog(resetOffset = false): Promise<void> {
       ? Number.parseInt(seriesCatalogYearTo.value, 10)
       : null;
     const result = await getLibrarySeries({
+      q: seriesCatalogQuery.value.trim() || null,
       genre: seriesCatalogGenre.value,
       yearFrom: yearFrom !== null && Number.isFinite(yearFrom) ? yearFrom : null,
       yearTo: yearTo !== null && Number.isFinite(yearTo) ? yearTo : null,
@@ -2401,7 +2404,16 @@ function onSeriesCatalogFilterChange(): void {
   void loadSeriesCatalog(true);
 }
 
+let seriesCatalogQueryTimer: ReturnType<typeof setTimeout> | null = null;
+function onSeriesCatalogQuery(): void {
+  if (seriesCatalogQueryTimer) clearTimeout(seriesCatalogQueryTimer);
+  seriesCatalogQueryTimer = setTimeout(() => {
+    void loadSeriesCatalog(true);
+  }, TYPING_PAUSE_MS);
+}
+
 function clearSeriesCatalogFilters(): void {
+  seriesCatalogQuery.value = "";
   seriesCatalogGenre.value = null;
   seriesCatalogYearFrom.value = "";
   seriesCatalogYearTo.value = "";
@@ -4937,6 +4949,18 @@ onBeforeUnmount(() => {
 
                                     <v-card class="content-card decision-filters">
                                       <div class="filter-grid">
+                                        <!-- The name is typed, so it reloads after the
+                                             typing pause instead of per keystroke. -->
+                                        <v-text-field
+                                          v-model="seriesCatalogQuery"
+                                          class="filter-wide"
+                                          :label="t('Series name')"
+                                          density="compact"
+                                          hide-details
+                                          clearable
+                                          prepend-inner-icon="mdi-magnify"
+                                          @update:model-value="onSeriesCatalogQuery"
+                                        />
                                         <v-combobox
                                           v-model="seriesCatalogGenre"
                                           :items="libraryGenres"

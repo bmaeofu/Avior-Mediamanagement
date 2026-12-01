@@ -409,6 +409,7 @@ export interface LibraryQuery {
 }
 
 export interface LibrarySeriesQuery {
+  q?: string | null;
   genre?: string | null;
   yearFrom?: number | null;
   yearTo?: number | null;
@@ -446,6 +447,7 @@ export function getLibrarySeries(
   query: LibrarySeriesQuery = {},
 ): Promise<SeriesCatalogResponse> {
   const params = new URLSearchParams();
+  if (query.q) params.set("q", query.q);
   if (query.genre) params.set("genre", query.genre);
   if (query.yearFrom != null) params.set("year_from", String(query.yearFrom));
   if (query.yearTo != null) params.set("year_to", String(query.yearTo));
