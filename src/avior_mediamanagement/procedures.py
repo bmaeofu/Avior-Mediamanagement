@@ -2116,6 +2116,7 @@ def library_series(
             "key": key,
             "name": name,
             "path": first_paths.get(key),
+            "directories": sorted(directories.get(key, set())),
             "directory": _common_directory(directories.get(key, set())),
             "seasons": len(seasons) if seasons else None,
             "episodes": len(episodes),

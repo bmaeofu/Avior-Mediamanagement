@@ -345,6 +345,8 @@ export interface SeriesCatalogRow {
   name: string;
   /** One recording of the series, the source a whole-series move validates. */
   path?: string | null;
+  /** Every folder the series' recordings live in (sorted, absolute). */
+  directories?: string[];
   /** The folder the series lives in, or the deepest parent its copies share. */
   directory?: string | null;
   seasons: number | null;

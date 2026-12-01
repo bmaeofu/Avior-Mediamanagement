@@ -1451,6 +1451,7 @@ def test_the_series_folder_names_the_series() -> None:
     assert [row["name"] for row in catalog["series"]] == ["Der Bozen-Krimi"]
     assert catalog["series"][0]["episodes"] == 2
     assert catalog["series"][0]["directory"] == "/media/tv/KrimiHD/Der Bozen-Krimi"
+    assert catalog["series"][0]["directories"] == ["/media/tv/KrimiHD/Der Bozen-Krimi"]
     assert sorted(row["episode"] for row in detail["library"]) == ["Blutrache", "Zündstoff"]
 
 
@@ -1506,6 +1507,33 @@ def test_the_catalog_sorts_by_directory() -> None:
     )
 
     assert [row["name"] for row in result["series"]] == ["Serie B", "Serie A"]
+
+
+def test_a_series_in_two_genre_folders_lists_both() -> None:
+    """The same series can be recorded on channels filed under two genres."""
+    import avior_mediamanagement.procedures as procedures_module
+    from avior_mediamanagement.config import load_config
+
+    patterns = load_config("config.example.yaml", {}).series.episode_patterns
+    library = [
+        replace(
+            recording("GRIPS Englisch - Folge eins"),
+            path=Path("/media/tv/KrimiHD/GRIPS Englisch/GRIPS Englisch - Folge eins.mkv"),
+        ),
+        replace(
+            recording("GRIPS Englisch - Folge zwei"),
+            path=Path("/media/tv/DokHD/GRIPS Englisch/GRIPS Englisch - Folge zwei.mkv"),
+        ),
+    ]
+
+    result = procedures_module.library_series(library, episode_patterns=patterns)
+
+    row = result["series"][0]
+    assert row["name"] == "GRIPS Englisch"
+    assert row["directories"] == [
+        "/media/tv/DokHD/GRIPS Englisch",
+        "/media/tv/KrimiHD/GRIPS Englisch",
+    ]
 
 
 def test_library_series_prefers_txt_series_name_to_first_title_segment() -> None:

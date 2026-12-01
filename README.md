@@ -1073,8 +1073,10 @@ catalog size, so the effect of a filter is visible without clearing it.
 The Series catalog sorts **Series**, **Seasons**, **Episodes** and **Directory**
 across all matching series before paging. Names and paths sort case-insensitively,
 counts numerically, and missing values stay last in ascending order. The
-**Directory** column names the folder the series lives in (the deepest parent its
-copies share when they sit apart) - the same folder the Move button moves. The
+**Directory** column names the folder(s) the series lives in: one path normally,
+every folder joined with ` · ` when the same series was recorded on channels filed
+under different genres (a series spread over `KrimiHD` and `DokHD`). The sort uses
+the first folder. The
 action column is not sortable, and the catalog keeps its own sort state.
 
 In **All**, every data column can be ordered: click its header to sort ascending,

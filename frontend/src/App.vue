@@ -5088,7 +5088,7 @@ onBeforeUnmount(() => {
                                               <td>{{ row.name }}</td>
                                               <td>{{ row.seasons ?? "—" }}</td>
                                               <td>{{ row.episodes }}</td>
-                                              <td class="path-cell">{{ row.directory ?? "—" }}</td>
+                                              <td class="path-cell">{{ row.directories?.length ? row.directories.join(" · ") : "—" }}</td>
                                               <td class="row-actions">
                                                 <v-btn size="x-small" variant="text" color="primary" prepend-icon="mdi-playlist-play" @click="openSeriesEpisodes(row.name)">{{ t("Show episodes") }}</v-btn>
                                                 <!-- Moves the series directory as a whole: the route expands
