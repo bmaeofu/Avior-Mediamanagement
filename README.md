@@ -465,6 +465,31 @@ Operator decisions outrank the rules and are stored in the state database, so th
 
 The identity gate still runs first: an airing whose EPG Info line carries no release year, or whose `.txt` sidecar does not corroborate title, year and runtime, stays `unresolved` and produces no timer.
 
+### Consolidate a series that lives in two genre folders
+
+`tools/consolidate_series_dirs.py` gathers a series whose recordings sit in more
+than one genre folder into the folder that already holds **the most episodes**.
+It only renames within the share (`os.rename`): nothing is copied and nothing is
+deleted, so the operation cannot lose a file. Sidecars (`<Name>.nfo`, `.txt`,
+`.log`, `-poster.jpg`, `-fanart.jpg`, …) travel with their recording; anything not
+claimed by a recording stays where it is.
+
+```sh
+python tools/consolidate_series_dirs.py                 # dry run: writes the plan only
+python tools/consolidate_series_dirs.py --apply         # performs the renames
+python tools/consolidate_series_dirs.py --undo <*.undo.json>
+```
+
+Safeguards:
+
+- an existing target name is a **conflict**, never overwritten - the file stays where it is,
+- every planned rename is written to the undo file **before** it runs; `--undo`
+  moves the files back and verifies each one,
+- every rename is verified afterwards (target present, source gone, size equal),
+- the batch folders `1080`, `failed` and `Re` are never treated as series,
+- the protocol (`series-consolidate-*.md`), the full plan (`*.plan.json`) and the
+  undo file (`*.undo.json`) land in `state/consolidate/` (override with `--reports`).
+
 ### Replace saved-search timers with the rules
 
 `tools/external_timer_audit.py` captures the foreign timers, deletes them and
