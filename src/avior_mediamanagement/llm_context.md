@@ -75,6 +75,8 @@ nicht `reason`.
 | `state/library-index.json` | Media-Library: Pfad, Auflösung, Audiospur, Log-Status | `library_search`, `lookup`, `planned_recordings` (`in_library`) |
 | `state/decisions.json` | die letzte Entscheidung je Sendung (`action`, `timer_action`, `reason`) | `plan_summary`, `lookup` |
 | `state/timer-registry.sqlite` | Besitz der Timer, Ausschlüsse, Includes, Journal der Änderungen | `service_status`, `planned_recordings`, `/api/timers` |
+| `state/works.sqlite` | je Film: TMDB-ID, Titel und die IMDb-Bewertung aus der Filmdatenbank | `recommend_films` |
+| `state/media-marks.sqlite` | je Konto und Film: gesehen, vorgemerkt, kein Interesse, eigene Sterne, Notiz | `recommend_films`, Bibliothek, Filmdatenbank |
 | `state/runs.sqlite` | ein Datensatz je Zyklus mit Dauer und Zählern | `/api/runs` |
 | `state/chats.sqlite` | die archivierten Chat-Verläufe | `/api/chats` |
 | `state/last-run.json` | wann der letzte Zyklus lief und wie er endete | `service_status` |
@@ -100,6 +102,7 @@ Ein Genre wird in dieser Reihenfolge bestimmt:
 | `plan_summary` | wie viele Sendungen wurden aus welchem Grund nicht geplant | `decisions.json` |
 | `library_search` | welche Aufnahmen gibt es (Titel, Genre) | `library-index.json` |
 | `lookup` | gibt es das Werk, läuft es, ist es geplant | EPG-Snapshot + Library + Timer |
+| `recommend_films` | welche Filme ab einer IMDb-Bewertung lohnen - ohne was das Konto gesehen, vorgemerkt oder abgelehnt hat | `works.sqlite` + `media-marks.sqlite` |
 | `service_status` | wann lief der Zyklus, wie frisch sind EPG und Library | `last-run.json`, Registry |
 | `offer_reconcile` | schlägt einen Lauf vor, führt ihn nicht aus | – |
 | `series_episodes` | welche Episoden einer Serie es gibt - in der Library, geplant, noch zu senden | `library-index.json`, Timer, EPG-Snapshot |
@@ -107,6 +110,10 @@ Ein Genre wird in dieser Reihenfolge bestimmt:
 | `reconcile` | der volle Zyklus; nur mit Bestätigung des Bedieners (`POST /api/chat/reconcile?confirmed=true`) | DVBMS + Library |
 
 Ein Lauf (`reconcile`) ändert Timer. Alles andere ist Lesen.
+
+Eine IMDb-Bewertung nennt nur `recommend_films`, und nur wenn die Filmdatenbank
+eine hat: für eine Aufnahme ohne Bewertung wird keine Zahl geschätzt, sondern
+gesagt, dass sie fehlt.
 
 ## 6. Regeln für Antworten
 

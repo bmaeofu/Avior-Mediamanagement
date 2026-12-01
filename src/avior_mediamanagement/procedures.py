@@ -18,12 +18,12 @@ import unicodedata
 from collections import defaultdict
 from dataclasses import dataclass, field
 from datetime import date, datetime
-from pathlib import Path
-from typing import Iterable, Mapping, Sequence
+from pathlib import Path, PurePosixPath
+from typing import Callable, Iterable, Mapping, Sequence
 
 from .domain import EpgEvent
 from .genres import classify, directory_genre, library_genre, matches
-from .rules import series_key, series_label
+from .rules import episode_marker, season_number, series_key, series_label
 from .library import MovieFile, normalize_title
 
 # The three sources a question can draw on.
@@ -352,6 +352,10 @@ PROCEDURES: list[dict[str, object]] = [
             "kind": "the genre filter as given",
             "total": "every recording that matches - answer counting questions with this",
             "returned": "how many rows the list below holds, capped by limit",
+            "rendered": (
+                "with `days`: the finished 'what was added' answer as text - print it "
+                "unchanged instead of rebuilding the list"
+            ),
             "genres_known": "recordings whose genre is known from the Info line or the directory",
             "ignored_query": "the title fragment that was dropped because it only named the genre",
             "hint": "present when the request cannot be answered from the index",
@@ -446,6 +450,50 @@ PROCEDURES: list[dict[str, object]] = [
                     "subtitle": "Info line, usually genre and production year",
                     "runtime_minutes": "from the timer",
                     "reason": "why the service scheduled it",
+                }
+            ],
+        },
+    },
+    {
+        "name": "recommend_films",
+        "path": "/api/library",
+        "summary": "Library films worth watching, by IMDb rating, minus what the account settled.",
+        "description": (
+            "Answers 'which films should I watch' from the recordings the service "
+            "holds. The rating is the IMDb value the film database scraped, never "
+            "estimated. Works the signed-in account marked as seen, wanted or not "
+            "interesting are left out, and each copy of one film counts once. A "
+            "film without a rating in the film database is not recommended - say so "
+            "instead of guessing a number."
+        ),
+        "parameters": [
+            {
+                "name": "min_rating",
+                "type": "number",
+                "required": False,
+                "default": 7,
+                "description": "Lowest IMDb rating, 0 to 10. 'ab 7' means 7.",
+            },
+            {
+                "name": "limit",
+                "type": "integer",
+                "required": False,
+                "default": 5,
+                "description": "Maximum films returned, 1 to 50.",
+            },
+        ],
+        "returns": {
+            "min_rating": "the threshold used",
+            "total": "films above it that the account has not settled",
+            "excluded_seen": "how many were dropped because the account marked them seen",
+            "excluded_wanted": "how many because they are wanted or marked not interesting",
+            "without_rating": "recordings the film database has no rating for",
+            "films": [
+                {
+                    "title": "the film's title",
+                    "year": "release year, null when unknown",
+                    "imdb_rating": "IMDb value, one decimal",
+                    "path": "one recording the operator can play",
                 }
             ],
         },
@@ -819,6 +867,201 @@ _GENRE_WORDS = frozenset(
 
 RECURRING_SERIES = 3
 
+_SERIES_YEAR_SUFFIX = re.compile(r"\s*\((?:19|20)\d{2}\)\s*$")
+# "(1/2)", "(3/5)", on disk "(1_2)": the part of a film split across discs. It
+# belongs to the episode, not to the work - the sidecar Title carries it, so
+# every part would otherwise look like its own series.
+_PART_MARKER = re.compile(r"\s*\(\s*\d{1,3}\s*[/_]\s*\d{1,3}\s*\)\s*$")
+
+def _folder_series_name(movie: MovieFile) -> str | None:
+    """The folder that names the series: "KrimiHD/Der Bozen-Krimi/…".
+
+    A folder is the series only when its name really begins the recording's
+    name - "Der Bozen-Krimi" beside "Der Bozen-Krimi Zuendstoff", while
+    "FilmeHD3" beside "American Beauty" is a batch folder and says nothing.
+    """
+    folder = movie.path.parent.name.strip()
+    if not folder:
+        return None
+    key = normalize_title(folder)
+    stem = normalize_title(movie.path.stem)
+    if key and len(key) < len(stem) and stem.startswith(key):
+        return folder
+    return None
+
+
+def _indexed_series_name(
+    movie: MovieFile, indexed_metadata: Mapping[str, Mapping[str, object]]
+) -> str | None:
+    # The series folder wins over the sidecar: its Title names the episode
+    # ("Der Bozen-Krimi - Blutrache"), which would make every film its own series.
+    folder = _folder_series_name(movie)
+    if folder:
+        return _PART_MARKER.sub("", folder).strip() or folder
+    row = indexed_metadata.get(movie.path.as_posix())
+    value = row.get("series_name") if row is not None else None
+    name = value.strip() if isinstance(value, str) else ""
+    if not name:
+        return None
+    return _PART_MARKER.sub("", name).strip() or name
+
+
+def _recognized_series_keys(
+    movies: Sequence[MovieFile],
+    patterns: Sequence[object],
+    indexed_metadata: Mapping[str, Mapping[str, object]] | None = None,
+) -> frozenset[str]:
+    metadata_rows = indexed_metadata or {}
+    heads = _series_heads(movies)
+    keys = {
+        series_key(head, patterns)
+        for head, count in heads.items()
+        if count >= RECURRING_SERIES
+    }
+    for movie in movies:
+        metadata_name = _indexed_series_name(movie, metadata_rows)
+        if metadata_name:
+            key = series_key(metadata_name, patterns)
+            if key:
+                keys.add(key)
+        segments = [segment.strip() for segment in movie.path.stem.split(" - ") if segment.strip()]
+        # The final segment is episode text; patterns also match titles like "Folge 4".
+        for index, segment in enumerate(segments):
+            if index == len(segments) - 1 and (
+                len(segments) > 1 or _SERIES_YEAR_SUFFIX.search(segment)
+            ):
+                continue
+            if episode_marker(segment, patterns):
+                key = series_key(segment, patterns)
+                if key:
+                    keys.add(key)
+    keys.discard("")
+    return frozenset(keys)
+
+
+def _series_parts(
+    title: str,
+    patterns: Sequence[object],
+    known_series_keys: frozenset[str],
+) -> tuple[str, str, str]:
+    """Return (series_key, series_label, yearless_episode_title)."""
+    segments = [segment.strip() for segment in title.split(" - ") if segment.strip()]
+    if not segments:
+        key = series_key(title, patterns)
+        return key, series_label(title, patterns), ""
+    has_terminal_year = (
+        len(segments) > 1 and _SERIES_YEAR_SUFFIX.search(segments[-1]) is not None
+    )
+    marker_end = len(segments) - 1 if len(segments) > 1 else len(segments)
+    marker_positions = [
+        index
+        for index, segment in enumerate(segments[:marker_end])
+        if episode_marker(segment, patterns)
+        or re.search(r"\(\s*\d{1,6}\s*\)\s*$", segment)
+    ]
+    known_positions = [
+        index
+        for index in marker_positions
+        if series_key(segments[index], patterns) in known_series_keys
+    ]
+    position = (
+        known_positions[-1]
+        if known_positions
+        else (marker_positions[0] if marker_positions else 0)
+    )
+    head = segments[position]
+    key = series_key(head, patterns)
+    episode = " - ".join(segments[position + 1 :]).strip()
+    if has_terminal_year and key in known_series_keys:
+        episode = _SERIES_YEAR_SUFFIX.sub("", episode)
+    return key, series_label(head, patterns), episode.strip(" -:.,;")
+
+
+def _clean_series_label(name: str, patterns: Sequence[object]) -> str:
+    """The display name: the marker names the episode, not the series.
+
+    "Agatha Christies Hjerson (2)" and "1864 … (1/8)" are labels of parts; the
+    catalog, the suggestions and the episode header show the work's name.
+    """
+    cleaned = _PART_MARKER.sub("", series_label(name, patterns).strip()).strip()
+    return cleaned or name.strip()
+
+
+def _series_parts_for_name(
+    title: str, name: str, patterns: Sequence[object]
+) -> tuple[str, str, str] | None:
+    """Split a title around its exact sidecar Series name, if present."""
+    key = series_key(name, patterns)
+    if not key:
+        return None
+    segments = [segment.strip() for segment in title.split(" - ") if segment.strip()]
+    for start in range(len(segments)):
+        for end in range(start + 1, len(segments) + 1):
+            candidate = " - ".join(segments[start:end])
+            candidate_key = series_key(candidate, patterns)
+            if candidate_key != key:
+                without_number = re.sub(r"\s*\(\s*\d{1,6}\s*\)\s*$", "", candidate)
+                candidate_key = series_key(without_number, patterns)
+            if candidate_key != key:
+                continue
+            episode_parts = segments[:start] + segments[end:]
+            episode = " - ".join(episode_parts).strip(" -:.,;")
+            episode = _SERIES_YEAR_SUFFIX.sub("", episode)
+            return key, _clean_series_label(name, patterns), episode
+    return None
+
+
+def _series_parts_for_movie(
+    movie: MovieFile,
+    patterns: Sequence[object],
+    known_series_keys: frozenset[str],
+    indexed_metadata: Mapping[str, Mapping[str, object]],
+) -> tuple[str, str, str]:
+    metadata_name = _indexed_series_name(movie, indexed_metadata)
+    if metadata_name:
+        parsed = _series_parts_for_name(movie.path.stem, metadata_name, patterns)
+        if parsed is not None:
+            return parsed
+        key = series_key(metadata_name, patterns)
+        if key:
+            # The name may be the folder that begins the file name; then the
+            # rest is the episode ("Der Bozen-Krimi Zuendstoff" -> "Zuendstoff").
+            episode = movie.path.stem
+            if episode.casefold().startswith(metadata_name.casefold()):
+                episode = episode[len(metadata_name):].strip(" -:.,;")
+            return key, _clean_series_label(metadata_name, patterns), episode
+    return _series_parts(movie.path.stem, patterns, known_series_keys)
+
+
+def _series_production_number(
+    title: str,
+    patterns: Sequence[object],
+    wanted_key: str,
+    series_name: str | None = None,
+) -> int | None:
+    if series_name:
+        segments = [segment.strip() for segment in title.split(" - ") if segment.strip()]
+        for start in range(len(segments)):
+            for end in range(start + 1, len(segments) + 1):
+                candidate = " - ".join(segments[start:end])
+                candidate_key = series_key(candidate, patterns)
+                if candidate_key != wanted_key:
+                    without_number = re.sub(r"\s*\(\s*\d{1,6}\s*\)\s*$", "", candidate)
+                    candidate_key = series_key(without_number, patterns)
+                if candidate_key != wanted_key:
+                    continue
+                for segment in segments[start:end]:
+                    number = episode_number(segment)
+                    if number is not None:
+                        return number
+    for segment in title.split(" - "):
+        if series_key(segment, patterns) != wanted_key:
+            continue
+        number = episode_number(segment)
+        if number is not None:
+            return number
+    return None
+
 
 def movie_genre(movie: MovieFile, heads: Mapping[str, int] | None = None) -> str:
     """The recording's genre: its directory, its title, or its recurrence."""
@@ -848,6 +1091,7 @@ def series_episodes(
     timer_rows: Iterable[Mapping[str, object]],
     library: Iterable[MovieFile],
     patterns: Sequence[object] = (),
+    indexed_metadata: Mapping[str, Mapping[str, object]] | None = None,
     limit: int = 500,
     today: date | None = None,
 ) -> dict[str, object]:
@@ -862,7 +1106,9 @@ def series_episodes(
     wanted = series_key(name.strip(), patterns)
     if not wanted:
         return {"series": name, "reason": "kein Serienname angegeben"}
-
+    library_movies = tuple(library)
+    metadata_rows = indexed_metadata or {}
+    known_series_keys = _recognized_series_keys(library_movies, patterns, metadata_rows)
     def head_matches(head: str) -> bool:
         """The series key, or the same search syntax the library field uses.
 
@@ -873,6 +1119,7 @@ def series_episodes(
         if series_key(head, patterns) == wanted:
             return True
         return bool(name.strip()) and match_query(name, name=head)
+
     # "Bitte In aller Freundschaft episode 334 abspielen" is a request, not a
     # series name. Before giving up, look for a series the library knows inside
     # the phrase - the operator named it, only the surrounding words are noise.
@@ -881,43 +1128,30 @@ def series_episodes(
     # The sentence fallback below looks for a series name inside the phrase. It
     # must not run when the phrase uses the search syntax: "!wilsberg in aller"
     # would otherwise lose its exclusion to the first name it contains.
-    uses_syntax = any(character in requested for character in '!"|:')
+    uses_syntax = any(character in requested for character in '"!|:')
     if not uses_syntax and not any(
-        wanted == series_key(str(movie.path.stem).partition(" - ")[0].strip(), patterns)
-        for movie in library
+        wanted
+        == series_key(
+            _indexed_series_name(movie, metadata_rows)
+            or str(movie.path.stem).partition(" - ")[0].strip(),
+            patterns,
+        )
+        for movie in library_movies
     ):
-        for movie in library:
-            head = str(movie.path.stem).partition(" - ")[0].strip()
+        for movie in library_movies:
+            metadata_name = _indexed_series_name(movie, metadata_rows)
+            head = metadata_name or str(movie.path.stem).partition(" - ")[0].strip()
             key = series_key(head, patterns)
             if len(key) >= 6 and key in wanted:
                 wanted, matched_from = key, series_label(head, patterns)
                 break
 
     def parts_of(title: str) -> tuple[str, str]:
-        """Split a name into its series part and its episode part.
+        _key, label, episode = _series_parts(title, patterns, known_series_keys)
+        return label, episode
 
-        A plain recording is "Serie (1000) - Folge". Inside a series folder there
-        are files like "In aller Freundschaft - Die jungen Ärzte (120) -
-        Versteckte Wunden": the first segment is the folder's series, the second
-        is the one that carries the episode number. The segment with the marker
-        is therefore the series - not simply the first one, which made seven
-        episodes of one series count as episodes of another.
-        """
-        segments = [segment.strip() for segment in title.split(" - ") if segment.strip()]
-        if not segments:
-            return title, ""
-        position = next(
-            (
-                index
-                for index, segment in enumerate(segments)
-                if re.search(r"\(\s*\d{1,6}\s*\)\s*$", segment)
-            ),
-            0,
-        )
-        head = segments[position]
-        rest = " - ".join(segments[position + 1 :]).strip()
-        rest = re.sub(r"\s*\([^)]*\)\s*$", "", rest)
-        return head, rest.strip(" -:.,;")
+    def parts_of_movie(movie: MovieFile) -> tuple[str, str, str]:
+        return _series_parts_for_movie(movie, patterns, known_series_keys, metadata_rows)
 
     def head_of(title: str) -> str:
         return parts_of(title)[0]
@@ -931,16 +1165,21 @@ def series_episodes(
     heads: list[str] = []
 
     held: dict[str, dict[str, object]] = {}
-    for movie in library:
-        head = head_of(movie.path.stem)
-        heads.append(head)
-        if not head_matches(head):
+    for movie in library_movies:
+        series_id, label, episode = parts_of_movie(movie)
+        heads.append(label)
+        if not head_matches(label):
             continue
-        episode = episode_of(movie.path.stem) or movie.path.stem
+        episode = episode or movie.path.stem
         key = normalize_title(episode)
         entry = held.get(key)
         if entry is None:
-            number = episode_number(head)
+            number = _series_production_number(
+                movie.path.stem,
+                patterns,
+                series_id,
+                _indexed_series_name(movie, metadata_rows),
+            )
             held[key] = {
                 "episode": episode,
                 # The production number sits in the file name - "In aller
@@ -952,7 +1191,7 @@ def series_episodes(
                 # paired "334" with the title of the first row and reported
                 # "Episode 334 - Schadensbegrenzung", which is episode 3.
                 "title": (
-                    f"{series_label(head, patterns)} ({number}) - {episode}"
+                    f"{label} ({number}) - {episode}"
                     if number is not None and episode
                     else episode
                 ),
@@ -1237,6 +1476,67 @@ def resolve_include(
     }
 
 
+def recommend(
+    entries: Iterable[Mapping[str, object]],
+    marks: Mapping[int, Mapping[str, object]],
+    *,
+    minimum: float = 7.0,
+    limit: int = 5,
+) -> dict[str, object]:
+    """Films at or above an IMDb rating that the account has not settled.
+
+    `entries` are recordings with the film database's identity (`tmdb_id`,
+    `imdb_rating`, `title`); `marks` is the account's `MediaMarks.mine()` - the
+    status the dialog writes. Seen, wanted and not-interested all remove the
+    work: the question is what is left to watch.
+    """
+    excluded_seen = 0
+    excluded_wanted = 0
+    without_rating = 0
+    films: list[dict[str, object]] = []
+    handled: set[int] = set()
+    for entry in entries:
+        raw_id = entry.get("tmdb_id")
+        if raw_id is None:
+            without_rating += 1
+            continue
+        tmdb_id = int(raw_id)
+        if tmdb_id in handled:
+            continue
+        raw_rating = entry.get("imdb_rating")
+        if raw_rating is None:
+            without_rating += 1
+            continue
+        rating = float(raw_rating)
+        if rating < minimum:
+            continue
+        status = (marks.get(tmdb_id) or {}).get("status")
+        if status == "gesehen":
+            excluded_seen += 1
+            continue
+        if status in {"schauen", "kein_interesse"}:
+            excluded_wanted += 1
+            continue
+        handled.add(tmdb_id)
+        films.append(
+            {
+                "title": str(entry.get("title") or ""),
+                "year": entry.get("year"),
+                "imdb_rating": round(rating, 1),
+                "path": entry.get("path"),
+            }
+        )
+    films.sort(key=lambda film: (-float(film["imdb_rating"]), str(film["title"]).casefold()))
+    return {
+        "min_rating": minimum,
+        "total": len(films),
+        "excluded_seen": excluded_seen,
+        "excluded_wanted": excluded_wanted,
+        "without_rating": without_rating,
+        "films": films[: max(1, limit)],
+    }
+
+
 def plan_summary(decisions: Iterable[Mapping[str, object]]) -> dict[str, object]:
     """What the last plan did with every airing, grouped by its reason.
 
@@ -1301,6 +1601,59 @@ def name_sort_key(name: str) -> str:
     return "".join(character for character in folded if not unicodedata.combining(character))
 
 
+def _library_metadata_for(
+    movie: MovieFile, indexed_metadata: Mapping[str, Mapping[str, object]]
+) -> Mapping[str, object] | None:
+    row = indexed_metadata.get(movie.path.as_posix())
+    return row if row is not None and row.get("video_mtime") == movie.modified else None
+
+
+def _library_year_for(
+    movie: MovieFile, indexed_metadata: Mapping[str, Mapping[str, object]]
+) -> int | None:
+    row = _library_metadata_for(movie, indexed_metadata)
+    value = row.get("year") if row is not None else None
+    return int(value) if isinstance(value, int) else movie.year
+
+
+def _library_info_line_for(
+    movie: MovieFile, indexed_metadata: Mapping[str, Mapping[str, object]]
+) -> str:
+    row = _library_metadata_for(movie, indexed_metadata)
+    if row is not None:
+        value = row.get("info_line")
+        return value if isinstance(value, str) else ""
+    return movie.info_line or ""
+
+
+def _library_genre_for(
+    movie: MovieFile,
+    indexed_metadata: Mapping[str, Mapping[str, object]],
+    heads: Mapping[str, int] | None,
+) -> str:
+    row = _library_metadata_for(movie, indexed_metadata)
+    if row is None:
+        return movie_genre(movie, heads)
+    value = row.get("genre")
+    if isinstance(value, str) and value:
+        return value
+    genre = library_genre(
+        movie.path, movie.path.stem, info_line=_library_info_line_for(movie, indexed_metadata)
+    )
+    if genre:
+        return genre
+    head = movie.path.stem.partition(" - ")[0].strip().casefold()
+    return "serie" if heads and heads.get(head, 0) >= RECURRING_SERIES else ""
+
+
+def _library_recorded_at_for(
+    movie: MovieFile, indexed_metadata: Mapping[str, Mapping[str, object]]
+) -> str | None:
+    row = _library_metadata_for(movie, indexed_metadata)
+    value = row.get("recorded_at") if row is not None else None
+    return value if isinstance(value, str) and value else None
+
+
 def library_search(
     movies: Iterable[MovieFile],
     *,
@@ -1317,6 +1670,16 @@ def library_search(
     year_to: int | None = None,
     genres_known: int | None = None,
     episode_patterns: Sequence[object] = (),
+    series_context: Iterable[MovieFile] | None = None,
+    mark_status_ids: frozenset[int] | None = None,
+    tmdb_of: Callable[[str], int | None] | None = None,
+    new_days: int | None = None,
+    indexed_metadata: Mapping[str, Mapping[str, object]] | None = None,
+    genre_filter: str | None = None,
+    from_date: str | None = None,
+    to_date: str | None = None,
+    min_minutes: int | None = None,
+    max_minutes: int | None = None,
 ) -> dict[str, object]:
     """The recordings in the index that match a title fragment or a genre.
 
@@ -1329,7 +1692,7 @@ def library_search(
     # empty by then.
     movies = list(movies)
     needle = query.strip().casefold()
-    heads = _series_heads(movies) if kind else None
+    heads = _series_heads(movies) if kind or genre_filter else None
     ignored_query = ""
     effective_query = query
     if kind and needle in _GENRE_WORDS:
@@ -1346,9 +1709,39 @@ def library_search(
     cutoff = None
     if days is not None:
         cutoff = time.time() - max(1, days) * 86400
+    if new_days is not None:
+        # The computed "new" window tightens whatever the caller asked: a work
+        # that arrived earlier is not new, whatever else it is.
+        arrived = time.time() - max(1, new_days) * 86400
+        cutoff = arrived if cutoff is None else min(cutoff, arrived)
     # The query is parsed once, not once per recording: match_query re-splits its
     # argument, and with 8,000 recordings that was most of the search time.
     terms = _query_terms(effective_query)
+    series_filters: list[bool] = []
+    name_terms: list[str] = []
+    for term in terms:
+        normalized = term.casefold()
+        if normalized == "series:yes":
+            series_filters.append(True)
+        elif normalized == "!series:yes":
+            series_filters.append(False)
+        else:
+            name_terms.append(term)
+    terms = name_terms
+    series_heads = (
+        _series_heads(series_context if series_context is not None else movies)
+        if series_filters
+        else None
+    )
+
+    def matches_series(movie: MovieFile) -> bool:
+        if not series_filters:
+            return True
+        head = movie.path.stem.partition(" - ")[0].strip().casefold()
+        return episode_marker(movie.path.stem, episode_patterns) is not None or bool(
+            series_heads and series_heads.get(head, 0) >= RECURRING_SERIES
+        )
+
     moment = time.time()
 
     def matches_query(movie: MovieFile) -> bool:
@@ -1361,79 +1754,161 @@ def library_search(
             for term in terms
         )
 
+    metadata_rows = indexed_metadata or {}
+
+    def metadata_for(movie: MovieFile) -> Mapping[str, object] | None:
+        return _library_metadata_for(movie, metadata_rows)
+
+    def year_for(movie: MovieFile) -> int | None:
+        return _library_year_for(movie, metadata_rows)
+
+    def info_line_for(movie: MovieFile) -> str:
+        return _library_info_line_for(movie, metadata_rows)
+
+    def genre_for(movie: MovieFile) -> str:
+        return _library_genre_for(movie, metadata_rows, heads)
+
+    def matches_kind(movie: MovieFile) -> bool:
+        if not kind:
+            return True
+        needle = kind.strip().casefold()
+        if needle and needle in info_line_for(movie).casefold():
+            return True
+        row = metadata_for(movie)
+        if row is not None and isinstance(row.get("genre"), str) and row["genre"]:
+            return str(row["genre"]).casefold() == needle
+        return _matches_genre(movie, kind, heads)
+
+    def duration_minutes_for(movie: MovieFile) -> int | None:
+        row = metadata_for(movie)
+        value = row.get("duration_minutes") if row is not None else None
+        if isinstance(value, (int, float)):
+            return round(value)
+        return round(movie.duration_seconds / 60) if movie.duration_seconds else None
+
+    def duration_seconds_for(movie: MovieFile) -> float | None:
+        minutes = duration_minutes_for(movie)
+        return minutes * 60 if minutes is not None else movie.duration_seconds
+
+    def status_for(movie: MovieFile) -> str:
+        row = metadata_for(movie)
+        value = row.get("log_status") if row is not None else None
+        return value if isinstance(value, str) and value else movie.log_status
+
+    def recorded_at_for(movie: MovieFile) -> str | None:
+        return _library_recorded_at_for(movie, metadata_rows)
+
+    def resolution_for(movie: MovieFile) -> str | None:
+        row = metadata_for(movie)
+        value = row.get("resolution") if row is not None else None
+        if isinstance(value, str) and value:
+            return value
+        return f"{movie.width}x{movie.height}" if movie.width and movie.height else None
+
+    def dimensions_for(movie: MovieFile) -> tuple[int | None, int | None]:
+        resolution = resolution_for(movie)
+        match = re.fullmatch(r"(\d{3,4})x(\d{3,4})", resolution or "")
+        return (int(match.group(1)), int(match.group(2))) if match else (None, None)
+
+    def audio_for(movie: MovieFile) -> str | None:
+        row = metadata_for(movie)
+        value = row.get("audio") if row is not None else None
+        return value if isinstance(value, str) else None
+
+    def errors_for(movie: MovieFile) -> int | None:
+        row = metadata_for(movie)
+        if row is not None:
+            value = row.get("errors")
+            return int(value) if isinstance(value, int) else None
+        return movie.metadata.errors if movie.metadata is not None else None
+
+    def sort_by_value(value_for: Callable[[MovieFile], object | None], descending: bool) -> None:
+        present = [(value_for(movie), movie) for movie in found]
+        present_values = [(value, movie) for value, movie in present if value is not None]
+        missing = [movie for value, movie in present if value is None]
+        present_values.sort(key=lambda entry: name_sort_key(entry[1].path.stem))
+        present_values.sort(key=lambda entry: entry[0], reverse=descending)  # type: ignore[arg-type]
+        missing.sort(key=lambda movie: name_sort_key(movie.path.stem))
+        found[:] = [movie for _value, movie in present_values] + missing
+
+    genre_needle = (genre_filter or "").strip().casefold()
+    date_from = (from_date or "").strip()
+    date_to = (to_date or "").strip()
+
     found = [
         movie
         for movie in movies
         if (cutoff is None or (movie.modified or 0) >= cutoff)
         and matches_query(movie)
-        and _matches_genre(movie, kind, heads)
+        and all(matches_series(movie) == expected for expected in series_filters)
+        and matches_kind(movie)
+        and (not genre_needle or genre_needle in genre_for(movie).casefold())
         and (
             not root_prefix
             or movie.path.as_posix().startswith(root_prefix + "/")
             or movie.path.as_posix() == root_prefix
         )
-        and (not status_needle or movie.log_status.casefold() == status_needle)
-        # The release year comes from the file name or the sidecar. A row without
-        # one cannot satisfy a year question, so it drops out of the range.
+        and (not status_needle or status_for(movie).casefold() == status_needle)
         and (
-            year_from is None
-            or (movie.year is not None and movie.year >= year_from)
+            mark_status_ids is None
+            or (tmdb_of is not None and tmdb_of(movie.path.as_posix()) in mark_status_ids)
+        )
+        and (year_from is None or (year_for(movie) is not None and year_for(movie) >= year_from))
+        and (year_to is None or (year_for(movie) is not None and year_for(movie) <= year_to))
+        and (
+            not date_from
+            or (recorded_at_for(movie) is not None and recorded_at_for(movie)[:10] >= date_from)
         )
         and (
-            year_to is None
-            or (movie.year is not None and movie.year <= year_to)
+            not date_to
+            or (recorded_at_for(movie) is not None and recorded_at_for(movie)[:10] <= date_to)
         )
+        and (min_minutes is None or (duration_minutes_for(movie) is not None and duration_minutes_for(movie) >= min_minutes))
+        and (max_minutes is None or (duration_minutes_for(movie) is not None and duration_minutes_for(movie) <= max_minutes))
     ]
-    # The library is browsed, so the sort is part of the question. The index is
-    # name-only, so name is the one order it can guarantee; length is accepted for
-    # callers that hold durations, and resolution is never offered - it would
-    # group the 66,000 files the index knows nothing about.
     if sort == "duration":
-        found.sort(
-            key=lambda movie: (
-                movie.duration_seconds is None,
-                -(movie.duration_seconds or 0.0),
-                name_sort_key(movie.path.stem),
-            )
-        )
+        sort_by_value(duration_seconds_for, descending=True)
     elif sort == "duration-asc":
-        found.sort(
-            key=lambda movie: (
-                movie.duration_seconds is None,
-                movie.duration_seconds or 0.0,
-                name_sort_key(movie.path.stem),
-            )
+        sort_by_value(duration_seconds_for, descending=False)
+    elif sort in {"length", "length-desc"}:
+        sort_by_value(duration_minutes_for, descending=sort.endswith("-desc"))
+    elif sort in {"year", "year-desc"}:
+        sort_by_value(year_for, descending=sort.endswith("-desc"))
+    elif sort in {"genre", "genre-desc"}:
+        sort_by_value(
+            lambda movie: genre_for(movie).casefold() or None,
+            descending=sort.endswith("-desc"),
         )
-    elif sort == "year":
-        found.sort(
-            key=lambda movie: (
-                movie.year is None,
-                movie.year or 0,
-                name_sort_key(movie.path.stem),
-            )
+    elif sort in {"log", "log-desc"}:
+        def log_status_sort_value(movie: MovieFile) -> str | None:
+            value = status_for(movie).casefold()
+            return value if value and value != "unknown" else None
+
+        sort_by_value(log_status_sort_value, descending=sort.endswith("-desc"))
+    elif sort in {"resolution", "resolution-desc"}:
+        def resolution_value(movie: MovieFile) -> int | None:
+            resolution = resolution_for(movie)
+            match = re.fullmatch(r"(\d{3,4})x(\d{3,4})", resolution or "")
+            return int(match.group(1)) * int(match.group(2)) if match else None
+
+        sort_by_value(resolution_value, descending=sort.endswith("-desc"))
+    elif sort in {"audio", "audio-desc"}:
+        sort_by_value(
+            lambda movie: {"2.0": 1, "5.1": 2}.get(audio_for(movie) or ""),
+            descending=sort.endswith("-desc"),
         )
-    elif sort == "year-desc":
-        found.sort(
-            key=lambda movie: (
-                movie.year is None,
-                -(movie.year or 0),
-                name_sort_key(movie.path.stem),
-            )
-        )
+    elif sort in {"errors", "errors-desc"}:
+        sort_by_value(errors_for, descending=sort.endswith("-desc"))
+    elif sort in {"recorded", "recorded-desc"}:
+        sort_by_value(recorded_at_for, descending=sort.endswith("-desc"))
     elif sort in {"episode", "episode-desc"}:
-        # The counter inside the marker, not the text: "(999)" sorts behind
-        # "(1153)" as text, which put the oldest episodes on top of a list the
-        # operator opened to find the newest.
         descending = sort == "episode-desc"
 
         def episode_key(movie: MovieFile) -> tuple[bool, int, str]:
             name = movie.search_name or movie.path.stem
-            # The counter sits at the end of the series head: "Serie (1153) - Titel".
             head = name.partition(" - ")[0]
             number = episode_number(head)
             if number is None:
-                # "S11_E14" names a season, not a position in the series; it
-                # cannot be compared with a counter, so it sorts behind.
                 return (True, 0, name_sort_key(name))
             return (False, -number if descending else number, name_sort_key(name))
 
@@ -1444,37 +1919,42 @@ def library_search(
         found.sort(key=lambda movie: name_sort_key(movie.path.stem))
     bounded = max(1, min(limit, 500))
     start = max(0, offset)
-    # The scan records name, resolution and log state. The Info line with the
-    # genre lives in the .txt sidecar, which the scan does not open - so a genre
-    # question has no data behind it, and the answer must say that instead of
-    # counting the title matches and calling them crime films.
+    # The scan remains name-only. Sidecar metadata is added in the background;
+    # count known genre rows rather than treating every title as classified.
     if genres_known is None:
-        genres_known = count_known_genres(movies, heads)
-    rows = [
-        {
-            # A pool file carries DVBViewer's scheme; `search_name` holds the name
-            # the library will give it, which is what the operator searched for.
-            "name": movie.search_name or movie.path.stem,
-            "genre": movie_genre(movie, heads),
-            # The release year, from the file name or the sidecar. The view shows
-            # it next to the title: two films can share a name.
-            "year": movie.year,
-            # Forward slashes keep the path comparable with a configured path_map.
-            "path": movie.path.as_posix(),
-            "width": movie.width,
-            "height": movie.height,
-            "audio_channels": list(movie.audio_channels),
-            "log_status": movie.log_status,
-            "duration_minutes": (
-                round(movie.duration_seconds / 60) if movie.duration_seconds else None
-            ),
-        }
-        for movie in found[start : start + bounded]
-    ]
-    # The values the filters can offer, so the interface does not have to know
-    # the layout of the share by heart. The roots are the configured scan paths;
-    # the statuses are whatever the index recorded.
-    statuses = sorted({movie.log_status for movie in movies if movie.log_status})
+        if indexed_metadata is None:
+            genres_known = count_known_genres(movies, heads)
+        else:
+            genres_known = sum(
+                1 for movie in movies if info_line_for(movie) or genre_for(movie)
+            )
+    rows = []
+    for movie in found[start : start + bounded]:
+        width, height = dimensions_for(movie)
+        rows.append(
+            {
+                "name": movie.search_name or movie.path.stem,
+                "genre": genre_for(movie),
+                "year": year_for(movie),
+                "path": movie.path.as_posix(),
+                "width": width,
+                "height": height,
+                "resolution": resolution_for(movie),
+                "audio_channels": list(movie.audio_channels),
+                "audio": audio_for(movie),
+                "errors": errors_for(movie),
+                "recorded_at": recorded_at_for(movie),
+                "log_status": status_for(movie),
+                "duration_minutes": duration_minutes_for(movie),
+                "modified": movie.modified,
+            }
+        )
+    statuses = sorted({status_for(movie) for movie in movies if status_for(movie)})
+    rendered = (
+        _render_library(found, days=days, genre=(kind or genre_filter or ""))
+        if days is not None
+        else None
+    )
     result: dict[str, object] = {
         "query": query,
         "ignored_query": ignored_query,
@@ -1492,6 +1972,8 @@ def library_search(
         "roots": [path.rstrip("/") for path in roots],
         "log_statuses": statuses,
     }
+    if rendered is not None:
+        result["rendered"] = rendered
     problems = query_problems(effective_query)
     if problems:
         result["ignored_terms"] = problems
@@ -1513,6 +1995,184 @@ def library_search(
             result, query, (movie.path.stem for movie in movies), "der Library"
         )
     return result
+
+
+def _common_directory(directories: set[str]) -> str | None:
+    """The folder a series lives in, or the deepest parent its copies share."""
+    if not directories:
+        return None
+    if len(directories) == 1:
+        return next(iter(directories))
+    parts = [PurePosixPath(value).parts for value in sorted(directories)]
+    shared = list(parts[0])
+    for other in parts[1:]:
+        size = 0
+        while size < len(shared) and size < len(other) and shared[size] == other[size]:
+            size += 1
+        shared = shared[:size]
+    return str(PurePosixPath(*shared)) if shared else None
+
+
+def library_series(
+    movies: Iterable[MovieFile],
+    *,
+    episode_patterns: Sequence[object] = (),
+    indexed_metadata: Mapping[str, Mapping[str, object]] | None = None,
+    mark_status_ids: frozenset[int] | None = None,
+    tmdb_of: Callable[[str], int | None] | None = None,
+    genre_filter: str | None = None,
+    name_filter: str | None = None,
+    year_from: int | None = None,
+    year_to: int | None = None,
+    from_date: str | None = None,
+    to_date: str | None = None,
+    sort: str = "name",
+    limit: int = 100,
+    offset: int = 0,
+) -> dict[str, object]:
+    """Catalog recognized series with full counts and per-record filters."""
+    library_movies = tuple(movies)
+    metadata_rows = indexed_metadata or {}
+    known_series_keys = _recognized_series_keys(
+        library_movies, episode_patterns, metadata_rows
+    )
+    genre_needle = (genre_filter or "").strip().casefold()
+    # "der bozen" finds "Der Bozen-Krimi"; runs of spaces collapse like everywhere
+    # else, so a pasted name with two spaces still matches.
+    name_needle = " ".join((name_filter or "").split()).casefold()
+    heads = _series_heads(library_movies)
+    # This list names a work from two episodes on; the recognition used by the
+    # filters and the planner waits for three airings. The extra keys widen only
+    # this catalog, and the episode count below still has to reach two.
+    catalog_keys = known_series_keys | frozenset(
+        key
+        for key in (
+            series_key(head, episode_patterns)
+            for head, count in heads.items()
+            if count >= 2
+        )
+        if key
+    )
+    date_from = (from_date or "").strip()
+    date_to = (to_date or "").strip()
+
+    # Keep full-library counts separate from the per-record filter membership.
+    aggregates: dict[str, tuple[str, set[str], set[str], bool]] = {}
+    # One indexed recording per series, so "move the whole series" has a source
+    # the move route can validate before it expands to every episode.
+    first_paths: dict[str, str] = {}
+    # Every folder the series' recordings live in; the row shows the common one.
+    directories: dict[str, set[str]] = {}
+    for movie in library_movies:
+        key, name, episode = _series_parts_for_movie(
+            movie, episode_patterns, catalog_keys, metadata_rows
+        )
+        if key not in catalog_keys:
+            continue
+        aggregate = aggregates.get(key)
+        if aggregate is None:
+            name, episode_keys, season_keys, matched = name, set(), set(), False
+        else:
+            name, episode_keys, season_keys, matched = aggregate
+
+        episode_key = normalize_title(episode or movie.path.stem)
+        if episode_key:
+            episode_keys.add(episode_key)
+        season = season_number(movie.path.stem, episode_patterns)
+        if season is not None:
+            season_keys.add(season)
+
+        record_matches = True
+        if genre_needle and genre_needle not in _library_genre_for(
+            movie, metadata_rows, heads
+        ).casefold():
+            record_matches = False
+        if year_from is not None or year_to is not None:
+            year = _library_year_for(movie, metadata_rows)
+            if year is None or (year_from is not None and year < year_from):
+                record_matches = False
+            if year is None or (year_to is not None and year > year_to):
+                record_matches = False
+        if mark_status_ids is not None and (
+            tmdb_of is None or tmdb_of(movie.path.as_posix()) not in mark_status_ids
+        ):
+            record_matches = False
+        if date_from or date_to:
+            recorded_at = _library_recorded_at_for(movie, metadata_rows)
+            recorded_date = recorded_at[:10] if recorded_at is not None else None
+            if date_from and (recorded_date is None or recorded_date < date_from):
+                record_matches = False
+            if date_to and (recorded_date is None or recorded_date > date_to):
+                record_matches = False
+        aggregates[key] = (name, episode_keys, season_keys, matched or record_matches)
+        first_paths.setdefault(key, movie.path.as_posix())
+        directories.setdefault(key, set()).add(movie.path.parent.as_posix())
+
+    # One recording is a film, not a series: the catalog lists a work only when
+    # at least two distinct episodes exist. Copies of one episode collapse into
+    # one key, so they cannot make a "series" out of a film.
+    all_rows = [
+        {
+            "key": key,
+            "name": name,
+            "path": first_paths.get(key),
+            "directories": sorted(directories.get(key, set())),
+            "directory": _common_directory(directories.get(key, set())),
+            "seasons": len(seasons) if seasons else None,
+            "episodes": len(episodes),
+        }
+        for key, (name, episodes, seasons, matched) in aggregates.items()
+        if len(episodes) >= 2
+    ]
+    # The filter picks which of those rows match; the full number stays visible
+    # so "12 of 623 series" is answerable without clearing the filters.
+    rows = [
+        row
+        for row in all_rows
+        if aggregates[row["key"]][3]
+        and (not name_needle or name_needle in str(row["name"]).casefold())
+    ]
+    valid_sorts = {
+        "name",
+        "name-desc",
+        "directory",
+        "directory-desc",
+        "seasons",
+        "seasons-desc",
+        "episodes",
+        "episodes-desc",
+    }
+    sort_value = sort if sort in valid_sorts else "name"
+    field = sort_value.removesuffix("-desc")
+    descending = sort_value.endswith("-desc")
+    if field == "name":
+        rows.sort(key=lambda row: name_sort_key(str(row["name"])), reverse=descending)
+    elif field == "directory":
+        present = [row for row in rows if row["directory"]]
+        missing = [row for row in rows if not row["directory"]]
+        present.sort(key=lambda row: str(row["directory"]).casefold(), reverse=descending)
+        missing.sort(key=lambda row: name_sort_key(str(row["name"])))
+        rows = present + missing
+    else:
+        present = [row for row in rows if row[field] is not None]
+        missing = [row for row in rows if row[field] is None]
+        present.sort(key=lambda row: name_sort_key(str(row["name"])))
+        present.sort(key=lambda row: int(row[field]), reverse=descending)
+        missing.sort(key=lambda row: name_sort_key(str(row["name"])))
+        rows = present + missing
+
+    bounded = max(1, min(limit, 500))
+    start = max(0, offset)
+    page = rows[start : start + bounded]
+    return {
+        "series": page,
+        "total": len(rows),
+        "total_all": len(all_rows),
+        "returned": len(page),
+        "limit": bounded,
+        "offset": start,
+        "sort": sort_value,
+    }
 
 
 _DAY_WINDOW = re.compile(r"^(\d{1,4})\s*(?:d|days?|tage?n?)$", re.IGNORECASE)
@@ -1702,24 +2362,32 @@ def match_query(
 
 
 def library_suggest(
-    movies: Iterable[MovieFile], query: str, limit: int = 20
+    movies: Iterable[MovieFile],
+    query: str,
+    limit: int = 20,
+    indexed_metadata: Mapping[str, Mapping[str, object]] | None = None,
 ) -> dict[str, object]:
     """Series names and titles that contain the typed fragment.
 
     Two lists, because they answer two questions: "In aller Freundschaft" is what
     an operator means by a series, and the single episode is what he types after
-    it. Series come first, then the recordings.
+    it. Series come first, then the recordings. The sidecar's series name wins
+    over the file head: a two-part film is "1937 - Das Ende der Unschuld", not
+    the "1937" before its first dash.
     """
     needle = query.strip().casefold()
     bounded = max(1, min(limit, 50))
     if not needle:
         return {"query": query, "series": [], "titles": []}
+    metadata_rows = indexed_metadata or {}
 
     # A file can carry the marker twice ("Serie (923) (923) - Folge") and the old
     # form uses a season/episode pair ("Serie (S11_E14) - Folge"). Both are markers,
-    # not part of the name, so the stripping repeats until nothing is left.
+    # not part of the name, so the stripping repeats until nothing is left. The
+    # "(1/2)" of a two-part film is the same kind of marker; the "/" cannot appear
+    # in a file name, so the on-disk spelling uses "_".
     marker = re.compile(
-        r"\s*\(\s*(?:[Ss]\d{1,2}[\s_/]?[Ee]\d{1,2}|\d{1,6})\s*\)\s*$"
+        r"\s*\(\s*(?:[Ss]\d{1,2}[\s_/]?[Ee]\d{1,2}|\d{1,2}\s*[/_]\s*\d{1,2}|\d{1,6})\s*\)\s*$"
     )
 
     def series_part(title: str) -> str:
@@ -1735,8 +2403,18 @@ def library_suggest(
     contains: list[str] = []
     for movie in movies:
         name = movie.path.stem
+        metadata_name = _indexed_series_name(movie, metadata_rows)
         head = series_part(name)
-        if head and head != name and needle in head.casefold():
+        if metadata_name:
+            # The sidecar Title names the episode ("… (2)"), so the marker has
+            # to go before the name is offered as the series.
+            stripped = metadata_name
+            previous = None
+            while previous != stripped:
+                previous = stripped
+                stripped = marker.sub("", stripped).strip()
+            head = stripped or metadata_name
+        if head and head.casefold() != name.casefold() and needle in head.casefold():
             series.setdefault(head.casefold(), head)
         if needle not in name.casefold():
             continue
@@ -1877,6 +2555,50 @@ def _render_plan(
                 for row in existing_rows[:40]
             ],
         ]
+    return "\n".join(parts)
+
+
+_GENRE_NOUNS = {
+    "krimi": ("Krimi", "Krimis"),
+    "doku": ("Doku", "Dokus"),
+    "spielfilm": ("Spielfilm", "Spielfilme"),
+    "serie": ("Serie", "Serien"),
+    "musik": ("Musikaufnahme", "Musikaufnahmen"),
+    "unterhaltung": ("Unterhaltungssendung", "Unterhaltungssendungen"),
+}
+
+
+def _render_library(movies: Sequence[MovieFile], *, days: int, genre: str) -> str:
+    """The "what was added" answer as text, newest file first.
+
+    The model rebuilt this list from the rows and then added titles that were
+    not there, listed one twice and stated a count it had made up. The text is
+    written here from the same rows, so the answer only has to be copied.
+    """
+    noun = genre.strip().casefold()
+    singular, plural = _GENRE_NOUNS.get(noun, ("Aufnahme", "Aufnahmen"))
+    total = len(movies)
+    window = f"In den letzten {days} Tagen"
+    if total == 0:
+        head = f"{window} kam nichts Neues dazu."
+    elif total == 1:
+        head = f"{window} kam 1 {singular} dazu."
+    else:
+        head = f"{window} kamen {total} {plural} dazu."
+    ordered = sorted(movies, key=lambda movie: movie.modified or 0, reverse=True)
+    lines: list[str] = []
+    for movie in ordered[:40]:
+        name = movie.search_name or movie.path.stem
+        if movie.modified:
+            stamp = datetime.fromtimestamp(movie.modified).strftime("%d.%m. %H:%M")
+            lines.append(f"- {stamp} — {name}")
+        else:
+            lines.append(f"- {name}")
+    parts = [head]
+    if lines:
+        parts += ["", *lines]
+    if total > len(lines):
+        parts += ["", "Die vollständige Liste steht in der Oberfläche."]
     return "\n".join(parts)
 
 

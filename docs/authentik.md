@@ -78,6 +78,10 @@ OIDC_REDIRECT_URL=https://timer.example.com/api/auth/oidc/callback
 OIDC_SCOPE=openid profile email groups
 OIDC_ADMIN_GROUP=rc-timercontrol-admins
 OIDC_USER_GROUP=rc-timercontrol-users
+# Which claim carries the group list and which the account name. The defaults are
+# Authentik's; a name containing "@" is refused by the account rules.
+OIDC_ROLE_CLAIM=groups
+OIDC_USERNAME_CLAIM=preferred_username
 # true keeps the local password login as a way in when Authentik is down
 OIDC_LOCAL_LOGIN=true
 # optional; without it a random key is generated once in /state/session.key
@@ -101,9 +105,10 @@ sees internally.
    it.
 4. An account in no group is refused with a message naming both groups.
 
-An account that Authentik owns has no local password: "Reset password" and the
-own password change are refused for it, and the account line shows where it comes
-from.
+An account that Authentik owns has no local password: "Reset password", the own
+password change and the password login itself are refused for it, so the provider
+stays the only way in - its lockout, its policies and its second factor keep
+applying. The local login form stays for accounts this service owns.
 
 ## 6. Keeping the way in
 

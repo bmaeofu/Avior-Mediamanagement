@@ -468,7 +468,10 @@ def test_the_description_separators_become_clean_lines(tmp_path) -> None:
     )
 
 
-def _quality_app(tmp_path: Path, names: list[str]):
+def _quality_app(tmp_path: Path, names: list[str], ages_days: dict[str, int] | None = None):
+    """An app whose library index points at real files beside real logs."""
+    from dataclasses import replace
+
     """An app whose library index points at real files beside real logs."""
     from fastapi.testclient import TestClient
 
@@ -509,8 +512,22 @@ def _quality_app(tmp_path: Path, names: list[str]):
                 height=None,
                 audio_codecs=(),
                 audio_channels=(),
+                # The file's arrival time, so the computed state "new" has a
+                # real witness in these tests.
+                modified=video.stat().st_mtime,
             )
         )
+    if ages_days:
+        import os
+        import time as time_module
+
+        for name, days in ages_days.items():
+            moment = time_module.time() - days * 86400
+            os.utime(tmp_path / f"{name}.mkv", (moment, moment))
+            movies = [
+                replace(movie, modified=moment) if movie.path.stem == name else movie
+                for movie in movies
+            ]
     index = LibraryIndex(
         movies=tuple(movies),
         by_canonical_key={movie.canonical_key: (movie,) for movie in movies},
@@ -529,52 +546,66 @@ def _quality_app(tmp_path: Path, names: list[str]):
         library_scanner=lambda roots, **_kwargs: index,
     )
     app.state.timer_service.last_library = index
+    app.state.timer_service.library_metadata_worker.set_library(index)
     return TestClient(app)
 
 
-def test_a_quality_sort_orders_every_hit_while_the_set_is_small(tmp_path: Path) -> None:
-    """Length is not in the index; up to the cap the endpoint reads the logs."""
+
+
+def _wait_for_metadata(client) -> None:
+    import time
+
+    worker = client.app.state.timer_service.library_metadata_worker
+    for _ in range(500):
+        if worker.complete:
+            return
+        time.sleep(0.01)
+    raise AssertionError(f"metadata indexing stalled at {worker.progress}")
+
+
+def test_a_quality_sort_orders_the_full_index_after_backfill(tmp_path: Path) -> None:
+    """The background index supplies complete lengths before global sorting."""
     client = _quality_app(tmp_path, ["Alpha", "Beta", "Gamma"])
 
-    ascending = client.get("/api/library", params={"sort": "length"}).json()
-    descending = client.get("/api/library", params={"sort": "length-desc"}).json()
+    with client:
+        _wait_for_metadata(client)
+        ascending = client.get("/api/library", params={"sort": "length"}).json()
+        descending = client.get("/api/library", params={"sort": "length-desc"}).json()
 
     assert ascending["sort_applied"] is True
     assert ascending["sort_limited"] is False
     assert [row["name"] for row in ascending["recordings"]] == ["Alpha", "Beta", "Gamma"]
     assert [row["name"] for row in descending["recordings"]] == ["Gamma", "Beta", "Alpha"]
-    # The page carries what the order was built from, not a second read.
     assert ascending["recordings"][0]["duration_minutes"] == 20
-
-
-def test_a_quality_sort_reports_when_the_hit_set_exceeds_the_cap(tmp_path: Path) -> None:
-    """Above the cap the order cannot be global, and the answer says so."""
+def test_a_quality_sort_orders_more_hits_than_the_old_cap(tmp_path: Path) -> None:
     client = _quality_app(tmp_path, [f"Film {index:03d}" for index in range(205)])
 
-    answer = client.get("/api/library", params={"sort": "length"}).json()
+    with client:
+        _wait_for_metadata(client)
+        answer = client.get("/api/library", params={"sort": "length"}).json()
 
     assert answer["total"] == 205
-    assert answer["sort_applied"] is False
-    assert answer["sort_limited"] is True
-    assert answer["sort_cap"] == 200
-    # The page is the index order; the table sorts those rows itself.
+    assert answer["sort_applied"] is True
+    assert answer["sort_limited"] is False
+    assert answer["sort_cap"] == 0
     assert [row["name"] for row in answer["recordings"]][:2] == ["Film 000", "Film 001"]
 
 
-def test_a_page_larger_than_the_cap_orders_every_hit(tmp_path: Path) -> None:
-    """Asking for 500 rows makes all 333 matches orderable, not just 200."""
+def test_page_size_does_not_limit_global_quality_order(tmp_path: Path) -> None:
     client = _quality_app(tmp_path, [f"Film {index:03d}" for index in range(205)])
 
-    wide = client.get("/api/library", params={"sort": "length", "limit": 500}).json()
-    narrow = client.get("/api/library", params={"sort": "length", "limit": 100}).json()
+    with client:
+        _wait_for_metadata(client)
+        wide = client.get("/api/library", params={"sort": "length", "limit": 500}).json()
+        narrow = client.get("/api/library", params={"sort": "length", "limit": 100}).json()
 
     assert wide["sort_applied"] is True
     assert wide["sort_limited"] is False
-    assert wide["sort_cap"] == 500
+    assert wide["sort_cap"] == 0
     assert len(wide["recordings"]) == 205
-    # 205 hits against a 100-row page: the order cannot cover every hit.
-    assert narrow["sort_limited"] is True
-    assert narrow["sort_cap"] == 200
+    assert narrow["sort_applied"] is True
+    assert narrow["sort_limited"] is False
+    assert narrow["recordings"][0]["name"] == "Film 000"
 
 
 def test_one_mark_covers_every_copy_of_the_work(tmp_path: Path) -> None:
@@ -635,12 +666,164 @@ def test_a_scraped_nfo_identifies_the_work_and_joins_the_name(tmp_path: Path) ->
 
 
 def test_marks_belong_to_the_account_that_set_them(tmp_path: Path) -> None:
-    from avior_mediamanagement.marks import LibraryMarks
+    from avior_mediamanagement.media_marks import MediaMarks
 
-    store = LibraryMarks(tmp_path / "marks.sqlite")
+    store = MediaMarks(tmp_path / "marks.sqlite")
     store.set("alice", "filmx", watched=True)
     store.set("bob", "filmx", wanted=True)
 
     assert store.all("alice") == {"filmx": {"watched": True, "wanted": False}}
     assert store.all("bob") == {"filmx": {"watched": False, "wanted": True}}
     store.close()
+
+
+def test_an_unmarked_recent_recording_is_new_until_the_window_passes(tmp_path) -> None:
+    """\"New" is a fact of the collection: arrived within the window, no verdict."""
+    client = _quality_app(tmp_path, ["Frisch", "Alt"], ages_days={"Alt": 400})
+    client.post("/api/auth/login", json={"username": "admin", "password": "admin"})
+
+    rows = client.get("/api/library").json()["recordings"]
+    by_name = {row["name"]: row for row in rows}
+    assert by_name["Frisch"]["status"] == "neu"
+    assert by_name["Alt"]["status"] is None
+
+    # A stated verdict beats the computed state.
+    client.post(
+        "/api/library/marks/detail",
+        json={"path": by_name["Frisch"]["path"], "rating": None, "status": "gesehen", "note": None},
+    )
+    rows = client.get("/api/library").json()["recordings"]
+    assert {row["name"]: row for row in rows}["Frisch"]["status"] == "gesehen"
+
+
+def test_the_new_filter_lists_only_recent_unclassified_works(tmp_path) -> None:
+    """/api/library?mark_status=neu: recent, works-known, no verdict."""
+    client = _quality_app(tmp_path, ["Frisch", "Alt", "Sortiert"], ages_days={"Alt": 400})
+    client.post("/api/auth/login", json={"username": "admin", "password": "admin"})
+    service = client.app.state.timer_service
+    service.works.replace(
+        [
+            ((tmp_path / "Frisch.mkv").as_posix(), 101, "Frisch", 7.5),
+            ((tmp_path / "Alt.mkv").as_posix(), 102, "Alt", 6.1),
+            ((tmp_path / "Sortiert.mkv").as_posix(), 103, "Sortiert", 8.0),
+        ]
+    )
+    rows = client.get("/api/library").json()["recordings"]
+    client.post(
+        "/api/library/marks/detail",
+        json={
+            "path": [row for row in rows if row["name"] == "Sortiert"][0]["path"],
+            "rating": None,
+            "status": "kein_interesse",
+            "note": None,
+        },
+    )
+
+    answer = client.get("/api/library", params={"mark_status": "neu"}).json()
+
+    assert answer["total"] == 1
+    assert [row["name"] for row in answer["recordings"]] == ["Frisch"]
+
+
+def test_the_editor_rejects_the_computed_state(tmp_path) -> None:
+    """\"New" cannot be stated; the collection says it on its own."""
+    client = _quality_app(tmp_path, ["Beta"])
+    client.post("/api/auth/login", json={"username": "admin", "password": "admin"})
+    row = client.get("/api/library").json()["recordings"][0]
+
+    refused = client.post(
+        "/api/library/marks/detail",
+        json={"path": row["path"], "rating": None, "status": "neu", "note": None},
+    )
+    assert refused.status_code == 400
+
+    # The film database's "New" button clears a stated verdict instead of
+    # storing a value the collection computes anyway.
+    client.post(
+        "/api/library/marks/detail",
+        json={"path": row["path"], "rating": None, "status": "gesehen", "note": None},
+    )
+    put = client.put("/movie-db/api/me/movies/852148/watch-status", json={"status": "neu"})
+    assert put.status_code == 204
+    mine = client.get("/movie-db/api/me/user-data").json()["mine"]
+    assert "852148" not in mine or mine["852148"]["status"] is None
+
+
+def test_rating_status_and_note_are_editable_beside_the_two_checkboxes(
+    tmp_path: Path,
+) -> None:
+    """One row per work: the library writes what the film database reads."""
+    client = _quality_app(tmp_path, ["Beta (720p)"])
+    client.post("/api/auth/login", json={"username": "admin", "password": "admin"})
+    (tmp_path / "Beta (720p).nfo").write_text(
+        '<movie><uniqueid type="tmdb" default="true">852148</uniqueid></movie>',
+        encoding="utf-8",
+    )
+    row = client.get("/api/library").json()["recordings"][0]
+    assert row["mark_key"] == "tmdb:852148"
+
+    empty = client.get("/api/library/marks/detail", params={"path": row["path"]}).json()
+    assert empty == {
+        "key": "tmdb:852148",
+        "watched": False,
+        "wanted": False,
+        "rating": None,
+        "status": None,
+        "note": None,
+    }
+
+    saved = client.post(
+        "/api/library/marks/detail",
+        json={"path": row["path"], "rating": 4, "status": "schauen", "note": " Tipp "},
+    )
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["note"] == "Tipp"
+
+    # The film database answers from the same row.
+    mine = client.get("/movie-db/api/me/user-data").json()["mine"]
+    assert mine["852148"] == {"rating": 4, "status": "schauen", "note": "Tipp"}
+
+    # The list itself carries both fields, so its columns need no extra request.
+    row = client.get("/api/library").json()["recordings"][0]
+    assert (row["rating"], row["status"]) == (4, "schauen")
+
+    cleared = client.post(
+        "/api/library/marks/detail",
+        json={"path": row["path"], "rating": None, "status": None, "note": None},
+    )
+    assert cleared.json()["rating"] is None
+    assert client.get("/movie-db/api/me/user-data").json()["mine"] == {}
+
+    assert client.post(
+        "/api/library/marks/detail",
+        json={"path": row["path"], "rating": 6},
+    ).status_code == 400
+    assert client.post(
+        "/api/library/marks/detail",
+        json={"path": row["path"], "status": "egal"},
+    ).status_code == 400
+
+
+def test_the_watch_status_filter_runs_over_the_whole_index(tmp_path: Path) -> None:
+    """The film's status comes from the works copy, not from the page's rows."""
+    client = _quality_app(tmp_path, ["Alpha", "Beta"])
+    client.post("/api/auth/login", json={"username": "admin", "password": "admin"})
+    rows = client.get("/api/library").json()["recordings"]
+    alpha = next(row for row in rows if row["name"] == "Alpha")
+
+    # The standby database knows this file; the account marked the film.
+    client.app.state.timer_service.works.replace(  # type: ignore[attr-defined]
+        [(alpha["path"], 424242, "Alpha", 7.0)]
+    )
+    client.app.state.timer_service.media_marks.set_status(  # type: ignore[attr-defined]
+        "admin", 424242, "gesehen"
+    )
+
+    filtered = client.get("/api/library", params={"mark_status": "gesehen"}).json()
+    assert [row["name"] for row in filtered["recordings"]] == ["Alpha"]
+    assert filtered["total"] == 1
+
+    other = client.get("/api/library", params={"mark_status": "kein_interesse"}).json()
+    assert other["recordings"] == []
+    # An unknown value is a bad request, not an empty list.
+    assert client.get("/api/library", params={"mark_status": "egal"}).status_code == 400

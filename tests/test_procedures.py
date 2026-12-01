@@ -1,5 +1,4 @@
 """The prepared procedures: catalogue, library search, lookup, planned window."""
-
 from __future__ import annotations
 
 import asyncio
@@ -19,6 +18,7 @@ from avior_mediamanagement.procedures import (
     lookup,
     plan_summary,
     planned,
+    recommend,
     resolve_include,
     series_episodes,
 )
@@ -213,6 +213,7 @@ def test_the_catalogue_documents_parameters_and_results() -> None:
         "library_search",
         "planned_recordings",
         "plan_summary",
+        "recommend_films",
         "series_episodes",
         "include_broadcast",
         "service_status",
@@ -263,7 +264,7 @@ def test_the_api_serves_the_catalogue_and_the_library(tmp_path: Path) -> None:
     procedures_response, library_response, lookup_response, planned_response = asyncio.run(run())
 
     assert procedures_response.status_code == 200
-    assert len(procedures_response.json()["procedures"]) == 8
+    assert len(procedures_response.json()["procedures"]) == 9
     assert library_response.status_code == 200
     assert library_response.json()["total"] == 1
     assert library_response.json()["returned"] == 1
@@ -1256,3 +1257,692 @@ def test_a_library_copy_is_not_marked_pending() -> None:
     result = lookup("Beispiel", decisions=[], timer_rows=[], library=[movie], scope="library")
 
     assert result["matches"][0]["library"]["pending"] is False
+
+
+def test_series_episodes_keeps_year_suffix_on_known_episode() -> None:
+    from avior_mediamanagement.config import load_config
+    patterns = load_config("config.example.yaml", {}).series.episode_patterns
+    result = series_episodes(
+        "Morden im Norden",
+        decisions=[],
+        timer_rows=[],
+        library=[
+            recording("Morden im Norden - Am Abgrund (2024)"),
+            recording("Morden im Norden - Andere Folge"),
+            recording("Morden im Norden - Noch eine Folge"),
+        ],
+        patterns=patterns,
+        today=date(2026, 11, 1),
+    )
+
+    assert result["library_count"] == 3
+    assert "Am Abgrund" in {row["episode"] for row in result["library"]}
+
+def test_library_series_deduplicates_year_variants_for_known_episode() -> None:
+    import avior_mediamanagement.procedures as procedures_module
+    from avior_mediamanagement.config import load_config
+
+    patterns = load_config("config.example.yaml", {}).series.episode_patterns
+    library = [
+        recording("Morden im Norden - Am Abgrund"),
+        recording("Morden im Norden - Am Abgrund (2024)"),
+        recording("Morden im Norden - Andere Folge"),
+        recording("Morden im Norden - Noch eine Folge"),
+    ]
+    result = procedures_module.library_series(library, episode_patterns=patterns)
+
+    row = next(row for row in result["series"] if row["name"] == "Morden im Norden")
+    assert row["episodes"] == 3
+    detail = series_episodes(
+        "Morden im Norden",
+        decisions=[],
+        timer_rows=[],
+        library=library,
+        patterns=patterns,
+        today=date(2026, 11, 1),
+    )
+    episode = next(row for row in detail["library"] if row["episode"] == "Am Abgrund")
+    assert episode["copies"] == 2
+
+def test_library_series_hides_a_work_with_one_recording() -> None:
+    """One recording is a film; only two distinct episodes make a series."""
+    import avior_mediamanagement.procedures as procedures_module
+    from avior_mediamanagement.config import load_config
+
+    patterns = load_config("config.example.yaml", {}).series.episode_patterns
+    library = [
+        recording("Einzeltitel - Der Film"),
+        recording("Einzeltitel - Der Film (2024)"),
+        recording("Morden im Norden - Am Abgrund"),
+        recording("Morden im Norden - Andere Folge"),
+    ]
+
+    result = procedures_module.library_series(library, episode_patterns=patterns)
+
+    names = [row["name"] for row in result["series"]]
+    assert "Einzeltitel" not in names
+    assert "Morden im Norden" in names
+    assert result["total"] == len(names)
+
+
+def test_a_part_marker_names_the_episode_not_the_series() -> None:
+    """A film split into "(1/2)"/"(2/2)" is one work called without the marker."""
+    import avior_mediamanagement.procedures as procedures_module
+    from avior_mediamanagement.config import load_config
+
+    patterns = load_config("config.example.yaml", {}).series.episode_patterns
+    library = [
+        recording("1864 - Liebe und Verrat in Zeiten des Krieges (1_8)"),
+        recording("1864 - Liebe und Verrat in Zeiten des Krieges (2_8)"),
+    ]
+    metadata = {
+        movie.path.as_posix(): {
+            "series_name": f"1864 - Liebe und Verrat in Zeiten des Krieges ({index}/8)"
+        }
+        for index, movie in enumerate(library, 1)
+    }
+
+    result = procedures_module.library_series(
+        library, episode_patterns=patterns, indexed_metadata=metadata
+    )
+
+    assert [row["name"] for row in result["series"]] == [
+        "1864 - Liebe und Verrat in Zeiten des Krieges"
+    ]
+    assert result["series"][0]["episodes"] == 2
+
+
+def test_a_bare_number_in_the_sidecar_name_is_an_episode_marker() -> None:
+    """The Title of a part carries "(2)"; the catalog shows the work's name."""
+    import avior_mediamanagement.procedures as procedures_module
+    from avior_mediamanagement.config import load_config
+
+    patterns = load_config("config.example.yaml", {}).series.episode_patterns
+    library = [
+        recording(f"Agatha Christies Hjerson ({index})") for index in (1, 2, 3, 4)
+    ]
+    metadata = {
+        movie.path.as_posix(): {
+            "series_name": f"Agatha Christies Hjerson ({index})"
+        }
+        for index, movie in enumerate(library, 1)
+    }
+
+    result = procedures_module.library_series(
+        library, episode_patterns=patterns, indexed_metadata=metadata
+    )
+    suggestion = procedures_module.library_suggest(
+        library, "hjerson", 5, indexed_metadata=metadata
+    )
+
+    assert [row["name"] for row in result["series"]] == ["Agatha Christies Hjerson"]
+    assert result["series"][0]["episodes"] == 4
+    assert suggestion["series"] == ["Agatha Christies Hjerson"]
+
+
+def test_the_catalog_reports_the_filtered_and_the_full_count() -> None:
+    """With a filter the chip answers "12 of 623", not just one number."""
+    import avior_mediamanagement.procedures as procedures_module
+    from avior_mediamanagement.config import load_config
+
+    patterns = load_config("config.example.yaml", {}).series.episode_patterns
+    library = [
+        recording("Krimiserie - Folge eins"),
+        recording("Krimiserie - Folge zwei"),
+        recording("Dokureihe - Teil eins"),
+        recording("Dokureihe - Teil zwei"),
+    ]
+    metadata = {
+        library[0].path.as_posix(): {"genre": "krimi"},
+        library[1].path.as_posix(): {"genre": "krimi"},
+        library[2].path.as_posix(): {"genre": "doku"},
+        library[3].path.as_posix(): {"genre": "doku"},
+    }
+
+    result = procedures_module.library_series(
+        library,
+        episode_patterns=patterns,
+        indexed_metadata=metadata,
+        genre_filter="krimi",
+    )
+
+    assert result["total"] == 1
+    assert result["total_all"] == 2
+
+
+def test_the_series_folder_names_the_series() -> None:
+    """The Bozen films share a folder: one series "Der Bozen-Krimi", not one per film."""
+    import avior_mediamanagement.procedures as procedures_module
+    from avior_mediamanagement.config import load_config
+
+    patterns = load_config("config.example.yaml", {}).series.episode_patterns
+    folder = "Der Bozen-Krimi"
+    movies = [
+        replace(
+            recording("Der Bozen-Krimi Blutrache"),
+            path=Path(f"/media/tv/KrimiHD/{folder}/Der Bozen-Krimi Blutrache.mkv"),
+        ),
+        replace(
+            recording("Der Bozen-Krimi Zündstoff"),
+            path=Path(f"/media/tv/KrimiHD/{folder}/Der Bozen-Krimi Zündstoff.mkv"),
+        ),
+    ]
+    # The sidecars name the film ("Der Bozen-Krimi - Blutrache"); the folder wins.
+    metadata = {
+        movie.path.as_posix(): {
+            "series_name": f"{folder} - {movie.path.stem.split(' ', 2)[-1]}"
+        }
+        for movie in movies
+    }
+
+    catalog = procedures_module.library_series(
+        movies, episode_patterns=patterns, indexed_metadata=metadata
+    )
+    detail = series_episodes(
+        "Der Bozen-Krimi",
+        decisions=[],
+        timer_rows=[],
+        library=movies,
+        indexed_metadata=metadata,
+        patterns=patterns,
+        today=date(2026, 12, 1),
+    )
+
+    assert [row["name"] for row in catalog["series"]] == ["Der Bozen-Krimi"]
+    assert catalog["series"][0]["episodes"] == 2
+    assert catalog["series"][0]["directory"] == "/media/tv/KrimiHD/Der Bozen-Krimi"
+    assert catalog["series"][0]["directories"] == ["/media/tv/KrimiHD/Der Bozen-Krimi"]
+    assert sorted(row["episode"] for row in detail["library"]) == ["Blutrache", "Zündstoff"]
+
+
+def test_the_catalog_searches_series_by_name() -> None:
+    """A name fragment finds the series; counts stay the catalog's own."""
+    import avior_mediamanagement.procedures as procedures_module
+    from avior_mediamanagement.config import load_config
+
+    patterns = load_config("config.example.yaml", {}).series.episode_patterns
+    library = [
+        recording("Krimiserie - Folge eins"),
+        recording("Krimiserie - Folge zwei"),
+        recording("Dokureihe - Teil eins"),
+        recording("Dokureihe - Teil zwei"),
+    ]
+
+    result = procedures_module.library_series(
+        library, episode_patterns=patterns, name_filter="  krimi  "
+    )
+
+    assert [row["name"] for row in result["series"]] == ["Krimiserie"]
+    assert result["total"] == 1
+    assert result["total_all"] == 2
+
+
+def test_the_catalog_sorts_by_directory() -> None:
+    """Clicking the Directory header groups the folders in lexical order."""
+    import avior_mediamanagement.procedures as procedures_module
+    from avior_mediamanagement.config import load_config
+
+    patterns = load_config("config.example.yaml", {}).series.episode_patterns
+    library = [
+        replace(
+            recording("Serie B - Folge eins"),
+            path=Path("/media/tv/DokHD/Serie B/Serie B - Folge eins.mkv"),
+        ),
+        replace(
+            recording("Serie B - Folge zwei"),
+            path=Path("/media/tv/DokHD/Serie B/Serie B - Folge zwei.mkv"),
+        ),
+        replace(
+            recording("Serie A - Folge eins"),
+            path=Path("/media/tv/KrimiHD/Serie A/Serie A - Folge eins.mkv"),
+        ),
+        replace(
+            recording("Serie A - Folge zwei"),
+            path=Path("/media/tv/KrimiHD/Serie A/Serie A - Folge zwei.mkv"),
+        ),
+    ]
+
+    result = procedures_module.library_series(
+        library, episode_patterns=patterns, sort="directory"
+    )
+
+    assert [row["name"] for row in result["series"]] == ["Serie B", "Serie A"]
+
+
+def test_a_series_in_two_genre_folders_lists_both() -> None:
+    """The same series can be recorded on channels filed under two genres."""
+    import avior_mediamanagement.procedures as procedures_module
+    from avior_mediamanagement.config import load_config
+
+    patterns = load_config("config.example.yaml", {}).series.episode_patterns
+    library = [
+        replace(
+            recording("GRIPS Englisch - Folge eins"),
+            path=Path("/media/tv/KrimiHD/GRIPS Englisch/GRIPS Englisch - Folge eins.mkv"),
+        ),
+        replace(
+            recording("GRIPS Englisch - Folge zwei"),
+            path=Path("/media/tv/DokHD/GRIPS Englisch/GRIPS Englisch - Folge zwei.mkv"),
+        ),
+    ]
+
+    result = procedures_module.library_series(library, episode_patterns=patterns)
+
+    row = result["series"][0]
+    assert row["name"] == "GRIPS Englisch"
+    assert row["directories"] == [
+        "/media/tv/DokHD/GRIPS Englisch",
+        "/media/tv/KrimiHD/GRIPS Englisch",
+    ]
+
+
+def test_library_series_prefers_txt_series_name_to_first_title_segment() -> None:
+    import avior_mediamanagement.procedures as procedures_module
+    from avior_mediamanagement.config import load_config
+
+    series_name = "42 - Die Antwort auf fast alles"
+    library = [
+        recording("42 - Die Antwort auf fast alles - Mikrobiom"),
+        recording("42 - Die Antwort auf fast alles - Psychopathisch"),
+        recording("42 - Die Antwort auf fast alles - Mikroben"),
+    ]
+    indexed_metadata = {
+        movie.path.as_posix(): {"series_name": series_name} for movie in library
+    }
+
+    result = procedures_module.library_series(
+        library,
+        episode_patterns=load_config("config.example.yaml", {}).series.episode_patterns,
+        indexed_metadata=indexed_metadata,
+    )
+
+    assert result["total"] == 1
+    assert result["series"][0]["name"] == series_name
+    assert result["series"][0]["episodes"] == 3
+
+def test_series_episodes_uses_txt_series_name_for_hyphenated_titles() -> None:
+    from avior_mediamanagement.config import load_config
+
+    series_name = "42 - Die Antwort auf fast alles"
+    library = [
+        recording("Mikrobiom"),
+        recording("Psychopathisch"),
+        recording("Mikroben"),
+    ]
+    indexed_metadata = {
+        movie.path.as_posix(): {"series_name": series_name} for movie in library
+    }
+
+    result = series_episodes(
+        series_name,
+        decisions=[],
+        timer_rows=[],
+        library=library,
+        patterns=load_config("config.example.yaml", {}).series.episode_patterns,
+        indexed_metadata=indexed_metadata,
+        today=date(2026, 11, 1),
+    )
+
+    assert result["library_count"] == 3
+    assert {row["episode"] for row in result["library"]} == {
+        "Mikrobiom",
+        "Psychopathisch",
+        "Mikroben",
+    }
+
+def test_library_series_does_not_promote_unrecognized_dashed_title() -> None:
+    import avior_mediamanagement.procedures as procedures_module
+
+    result = procedures_module.library_series([recording("Film - Subtitle")])
+
+    assert result["total"] == 0
+    assert result["series"] == []
+
+
+def test_library_series_preserves_marker_based_spinoffs() -> None:
+    import avior_mediamanagement.procedures as procedures_module
+    from avior_mediamanagement.config import load_config
+
+    patterns = load_config("config.example.yaml", {}).series.episode_patterns
+    result = procedures_module.library_series(
+        [
+            recording("In aller Freundschaft - Die jungen Ärzte (120) - Versteckte Wunden"),
+            recording("In aller Freundschaft - Die jungen Ärzte (121) - Neue Wege"),
+        ],
+        episode_patterns=patterns,
+    )
+
+    assert result["total"] == 1
+    assert result["series"][0]["name"] == "Die jungen Ärzte"
+    assert result["series"][0]["episodes"] == 2
+
+
+def test_library_series_counts_known_seasons_and_leaves_unknown_missing() -> None:
+    import avior_mediamanagement.procedures as procedures_module
+    from avior_mediamanagement.config import load_config
+
+    patterns = load_config("config.example.yaml", {}).series.episode_patterns
+    library = [
+        recording("Morden im Norden S01E01 - Erste Folge"),
+        recording("Morden im Norden S01E02 - Zweite Folge"),
+        recording("Morden im Norden S02E01 - Dritte Folge"),
+        recording("SOKO Wismar - Folge eins"),
+        recording("SOKO Wismar - Folge zwei"),
+        recording("SOKO Wismar - Folge drei"),
+    ]
+
+    result = procedures_module.library_series(library, episode_patterns=patterns)
+    rows = {row["name"]: row for row in result["series"]}
+
+    assert rows["Morden im Norden"]["seasons"] == 2
+    assert rows["Morden im Norden"]["episodes"] == 3
+    assert rows["SOKO Wismar"]["seasons"] is None
+
+
+def test_library_series_filters_membership_but_keeps_full_counts() -> None:
+    import avior_mediamanagement.procedures as procedures_module
+    from avior_mediamanagement.config import load_config
+
+    patterns = load_config("config.example.yaml", {}).series.episode_patterns
+    library = [
+        recording("Morden im Norden - Am Abgrund"),
+        recording("Morden im Norden - Andere Folge"),
+        recording("Morden im Norden - Noch eine Folge"),
+    ]
+    ids_by_path = {movie.path.as_posix(): index for index, movie in enumerate(library, start=1)}
+    indexed_metadata = {
+        movie.path.as_posix(): {
+            "video_mtime": movie.modified,
+            "genre": "crime" if index == 1 else "drama",
+            "year": 2024 if index == 1 else 2020,
+            "recorded_at": "2026-11-20T20:00:00" if index == 1 else "2025-01-01T20:00:00",
+        }
+        for index, movie in enumerate(library, start=1)
+    }
+
+    result = procedures_module.library_series(
+        library,
+        episode_patterns=patterns,
+        indexed_metadata=indexed_metadata,
+        mark_status_ids=frozenset({1}),
+        tmdb_of=lambda path: ids_by_path[path],
+        genre_filter="crime",
+        year_from=2024,
+        year_to=2024,
+        from_date="2026-11-20",
+        to_date="2026-11-20",
+    )
+
+    assert result["total"] == 1
+    assert result["series"][0]["name"] == "Morden im Norden"
+    assert result["series"][0]["episodes"] == 3
+    assert result["series"][0]["seasons"] is None
+
+
+def test_library_series_sorts_before_paging() -> None:
+    import avior_mediamanagement.procedures as procedures_module
+    from avior_mediamanagement.config import load_config
+
+    patterns = load_config("config.example.yaml", {}).series.episode_patterns
+    library = [
+        recording("Alpha - Erste Folge"),
+        recording("Alpha - Zweite Folge"),
+        recording("Alpha - Dritte Folge"),
+        recording("Beta (120) - Eine Folge"),
+    ]
+
+    first = procedures_module.library_series(
+        library, episode_patterns=patterns, sort="episodes-desc", limit=1, offset=0
+    )
+    second = procedures_module.library_series(
+        library, episode_patterns=patterns, sort="episodes-desc", limit=1, offset=1
+    )
+
+    assert first["total"] == 1
+    assert first["series"][0]["name"] == "Alpha"
+    assert second["series"] == []
+
+
+    from avior_mediamanagement.config import load_config
+    patterns = load_config("config.example.yaml", {}).series.episode_patterns
+    result = series_episodes(
+        "Morden im Norden",
+        decisions=[],
+        timer_rows=[],
+        library=[
+            recording("Morden im Norden - Am Abgrund (2024)"),
+            recording("Morden im Norden - Andere Folge"),
+            recording("Morden im Norden - Noch eine Folge"),
+        ],
+        patterns=patterns,
+        today=date(2026, 11, 1),
+    )
+
+    assert result["library_count"] == 3
+    assert "Am Abgrund" in {row["episode"] for row in result["library"]}
+
+def test_library_series_deduplicates_year_variants_for_known_episode() -> None:
+    import avior_mediamanagement.procedures as procedures_module
+    from avior_mediamanagement.config import load_config
+
+    patterns = load_config("config.example.yaml", {}).series.episode_patterns
+    library = [
+        recording("Morden im Norden - Am Abgrund"),
+        recording("Morden im Norden - Am Abgrund (2024)"),
+        recording("Morden im Norden - Andere Folge"),
+        recording("Morden im Norden - Noch eine Folge"),
+    ]
+    result = procedures_module.library_series(library, episode_patterns=patterns)
+
+    row = next(row for row in result["series"] if row["name"] == "Morden im Norden")
+    assert row["episodes"] == 3
+    detail = series_episodes(
+        "Morden im Norden",
+        decisions=[],
+        timer_rows=[],
+        library=library,
+        patterns=patterns,
+        today=date(2026, 11, 1),
+    )
+    episode = next(row for row in detail["library"] if row["episode"] == "Am Abgrund")
+    assert episode["copies"] == 2
+
+def test_library_series_does_not_promote_unrecognized_dashed_title() -> None:
+    import avior_mediamanagement.procedures as procedures_module
+
+    result = procedures_module.library_series([recording("Film - Subtitle")])
+
+    assert result["total"] == 0
+    assert result["series"] == []
+
+
+def test_library_series_preserves_marker_based_spinoffs() -> None:
+    import avior_mediamanagement.procedures as procedures_module
+    from avior_mediamanagement.config import load_config
+
+    patterns = load_config("config.example.yaml", {}).series.episode_patterns
+    result = procedures_module.library_series(
+        [
+            recording("In aller Freundschaft - Die jungen Ärzte (120) - Versteckte Wunden"),
+            recording("In aller Freundschaft - Die jungen Ärzte (121) - Neue Wege"),
+        ],
+        episode_patterns=patterns,
+    )
+
+    assert result["total"] == 1
+    assert result["series"][0]["name"] == "Die jungen Ärzte"
+    assert result["series"][0]["episodes"] == 2
+
+
+def test_library_series_counts_known_seasons_and_leaves_unknown_missing() -> None:
+    import avior_mediamanagement.procedures as procedures_module
+    from avior_mediamanagement.config import load_config
+
+    patterns = load_config("config.example.yaml", {}).series.episode_patterns
+    library = [
+        recording("Morden im Norden S01E01 - Erste Folge"),
+        recording("Morden im Norden S01E02 - Zweite Folge"),
+        recording("Morden im Norden S02E01 - Dritte Folge"),
+        recording("SOKO Wismar - Folge eins"),
+        recording("SOKO Wismar - Folge zwei"),
+        recording("SOKO Wismar - Folge drei"),
+    ]
+
+    result = procedures_module.library_series(library, episode_patterns=patterns)
+    rows = {row["name"]: row for row in result["series"]}
+
+    assert rows["Morden im Norden"]["seasons"] == 2
+    assert rows["Morden im Norden"]["episodes"] == 3
+    assert rows["SOKO Wismar"]["seasons"] is None
+
+
+def test_library_series_filters_membership_but_keeps_full_counts() -> None:
+    import avior_mediamanagement.procedures as procedures_module
+    from avior_mediamanagement.config import load_config
+
+    patterns = load_config("config.example.yaml", {}).series.episode_patterns
+    library = [
+        recording("Morden im Norden - Am Abgrund"),
+        recording("Morden im Norden - Andere Folge"),
+        recording("Morden im Norden - Noch eine Folge"),
+    ]
+    ids_by_path = {movie.path.as_posix(): index for index, movie in enumerate(library, start=1)}
+    indexed_metadata = {
+        movie.path.as_posix(): {
+            "video_mtime": movie.modified,
+            "genre": "crime" if index == 1 else "drama",
+            "year": 2024 if index == 1 else 2020,
+            "recorded_at": "2026-11-20T20:00:00" if index == 1 else "2025-01-01T20:00:00",
+        }
+        for index, movie in enumerate(library, start=1)
+    }
+
+    result = procedures_module.library_series(
+        library,
+        episode_patterns=patterns,
+        indexed_metadata=indexed_metadata,
+        mark_status_ids=frozenset({1}),
+        tmdb_of=lambda path: ids_by_path[path],
+        genre_filter="crime",
+        year_from=2024,
+        year_to=2024,
+        from_date="2026-11-20",
+        to_date="2026-11-20",
+    )
+
+    assert result["total"] == 1
+    assert result["series"][0]["name"] == "Morden im Norden"
+    assert result["series"][0]["episodes"] == 3
+    assert result["series"][0]["seasons"] is None
+
+
+def test_library_series_sorts_before_paging() -> None:
+    import avior_mediamanagement.procedures as procedures_module
+    from avior_mediamanagement.config import load_config
+
+    patterns = load_config("config.example.yaml", {}).series.episode_patterns
+    library = [
+        recording("Alpha - Erste Folge"),
+        recording("Alpha - Zweite Folge"),
+        recording("Alpha - Dritte Folge"),
+        recording("Beta (120) - Eine Folge"),
+    ]
+
+    first = procedures_module.library_series(
+        library, episode_patterns=patterns, sort="episodes-desc", limit=1, offset=0
+    )
+    second = procedures_module.library_series(
+        library, episode_patterns=patterns, sort="episodes-desc", limit=1, offset=1
+    )
+
+    assert first["total"] == 1
+    assert first["series"][0]["name"] == "Alpha"
+    assert second["series"] == []
+
+
+
+
+
+def test_new_arrivals_are_rendered_with_count_and_rows() -> None:
+    """The service writes the answer; the model only copies it."""
+    import time
+
+    now = time.time()
+    movies = [
+        replace(recording("SOKO Potsdam - Kalte Fische"), modified=now - 3600),
+        replace(recording("Watzmann ermittelt (51) - Schnee von gestern"), modified=now - 7200),
+    ]
+
+    result = library_search(movies, days=7, kind="krimi", indexed_metadata={})
+
+    rendered = result["rendered"]
+    assert result["total"] == 2
+    assert rendered.startswith("In den letzten 7 Tagen kamen 2 Krimis dazu.")
+    assert rendered.index("SOKO Potsdam - Kalte Fische") < rendered.index("Watzmann ermittelt (51)")
+
+
+def test_the_rendered_arrivals_say_when_the_list_is_cut() -> None:
+    import time
+
+    now = time.time()
+    movies = [
+        replace(recording(f"Watzmann ermittelt ({index}) - Folge {index}"), modified=now - index)
+        for index in range(1, 46)
+    ]
+
+    rendered = library_search(movies, days=7, kind="krimi", indexed_metadata={})["rendered"]
+
+    assert "kamen 45 Krimis dazu." in rendered
+    assert rendered.count("\n- ") == 40
+    assert "Die vollständige Liste steht in der Oberfläche." in rendered
+
+
+def test_without_a_day_window_there_is_no_rendered_text() -> None:
+    result = library_search([recording("SOKO Potsdam - Kalte Fische")], kind="krimi", indexed_metadata={})
+
+    assert "rendered" not in result
+
+
+def test_an_empty_window_is_rendered_as_such() -> None:
+    rendered = library_search([], days=7, kind="krimi", indexed_metadata={})["rendered"]
+
+    assert rendered == "In den letzten 7 Tagen kam nichts Neues dazu."
+
+def test_recommend_keeps_high_ratings_and_drops_settled_works() -> None:
+    """Seen and wanted are the account's own statuses - the only exclusion."""
+    entries = [
+        {"title": "Gut", "year": 2001, "path": "/gut.mkv", "tmdb_id": 1, "imdb_rating": 8.1},
+        {"title": "Grenze", "year": 2002, "path": "/grenze.mkv", "tmdb_id": 2, "imdb_rating": 7.0},
+        {"title": "Zu schlecht", "year": 2003, "path": "/schlecht.mkv", "tmdb_id": 3, "imdb_rating": 6.9},
+        {"title": "Gesehen", "year": 2004, "path": "/gesehen.mkv", "tmdb_id": 4, "imdb_rating": 8.5},
+        {"title": "Geplant", "year": 2005, "path": "/geplant.mkv", "tmdb_id": 5, "imdb_rating": 9.0},
+        {"title": "Kein Interesse", "year": 2006, "path": "/kein.mkv", "tmdb_id": 6, "imdb_rating": 7.9},
+    ]
+    marks = {
+        4: {"status": "gesehen"},
+        5: {"status": "schauen"},
+        6: {"status": "kein_interesse"},
+    }
+
+    result = recommend(entries, marks, minimum=7.0, limit=5)
+
+    assert [film["title"] for film in result["films"]] == ["Gut", "Grenze"]
+    assert result["total"] == 2
+    assert result["excluded_seen"] == 1
+    assert result["excluded_wanted"] == 2
+
+
+def test_recommend_counts_one_row_per_film_and_names_unrated_copies() -> None:
+    """A film with two tiers is still one recommendation."""
+    entries = [
+        {"title": "Film", "path": "/a/720p.mkv", "tmdb_id": 7, "imdb_rating": 7.8},
+        {"title": "Film", "path": "/a/1080p.mkv", "tmdb_id": 7, "imdb_rating": 7.8},
+        {"title": "Ohne Wert", "path": "/ohne.mkv", "tmdb_id": 8, "imdb_rating": None},
+        {"title": "Ohne Film", "path": "/fremd.mkv", "tmdb_id": None, "imdb_rating": None},
+    ]
+
+    result = recommend(entries, {}, minimum=7.0, limit=5)
+
+    assert len(result["films"]) == 1
+    assert result["films"][0]["path"] == "/a/720p.mkv"
+    assert result["without_rating"] == 2

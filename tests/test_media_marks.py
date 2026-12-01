@@ -1,0 +1,199 @@
+"""Was ein Konto über eine Arbeit sagt: gesehen, ansehen, Bewertung, Status, Notiz."""
+
+from __future__ import annotations
+
+import sqlite3
+from pathlib import Path
+
+from avior_mediamanagement.media_marks import MediaMarks
+
+
+def store(tmp_path: Path) -> MediaMarks:
+    return MediaMarks(tmp_path / "media-marks.sqlite")
+
+
+def test_a_film_row_carries_all_fields_of_one_account(tmp_path: Path) -> None:
+    marks = store(tmp_path)
+    marks.set_rating("anna", 27205, 5)
+    marks.set_status("anna", 27205, "gesehen")
+    marks.set_note("anna", 27205, "Traum im Traum")
+
+    assert marks.mine("anna") == {
+        27205: {"rating": 5, "status": "gesehen", "note": "Traum im Traum"}
+    }
+
+    marks.set_status("anna", 27205, "schauen")
+    assert marks.mine("anna")[27205] == {
+        "rating": 5,
+        "status": "schauen",
+        "note": "Traum im Traum",
+    }
+    marks.close()
+
+
+def test_the_library_mark_and_the_film_share_one_row(tmp_path: Path) -> None:
+    """The same work, named by its file and by its TMDB id: one row."""
+    marks = store(tmp_path)
+    work = marks.resolve("anna", ["tmdb:27205", "name:inception"])
+    marks.set("anna", work, ["tmdb:27205", "name:inception"], watched=True)
+    marks.set_rating("anna", 27205, 4)
+
+    # The copy without an .nfo answers to the name key, which is bound to it.
+    assert marks.resolve("anna", ["name:inception"]) == "tmdb:27205"
+    assert marks.all("anna") == {"tmdb:27205": {"watched": True, "wanted": False}}
+    assert marks.mine("anna") == {27205: {"rating": 4, "status": None, "note": None}}
+    marks.close()
+
+
+def test_accounts_are_separate(tmp_path: Path) -> None:
+    marks = store(tmp_path)
+    marks.set_rating("anna", 27205, 5)
+    marks.set_status("ben", 27205, "kein_interesse")
+
+    assert marks.mine("anna") == {27205: {"rating": 5, "status": None, "note": None}}
+    assert marks.mine("ben") == {27205: {"rating": None, "status": "kein_interesse", "note": None}}
+    marks.close()
+
+
+def test_the_average_ignores_films_without_a_rating(tmp_path: Path) -> None:
+    marks = store(tmp_path)
+    marks.set_rating("anna", 1, 4)
+    marks.set_rating("ben", 1, 5)
+    marks.set_status("ben", 2, "gesehen")
+
+    assert marks.ratings() == {1: {"avg": 4.5, "count": 2}}
+    marks.close()
+
+
+def test_stored_new_rows_are_cleared_when_a_store_opens(tmp_path: Path) -> None:
+    """The old default state is absence now; ratings and notes survive."""
+    import sqlite3
+
+    raw = sqlite3.connect(tmp_path / "media-marks.sqlite")
+    raw.executescript(
+        """
+        CREATE TABLE media_marks (
+            username TEXT NOT NULL, work_key TEXT NOT NULL, tmdb_id INTEGER,
+            rating INTEGER, status TEXT, note TEXT,
+            watched INTEGER NOT NULL DEFAULT 0, wanted INTEGER NOT NULL DEFAULT 0,
+            updated_at TEXT NOT NULL,
+            PRIMARY KEY (username, work_key)
+        );
+        """
+    )
+    raw.executemany(
+        "INSERT INTO media_marks VALUES (?,?,?,?,?,?,?,?,?)",
+        [
+            ("anna", "tmdb:1", 1, None, "neu", None, 0, 0, "x"),
+            ("anna", "tmdb:2", 2, 4, "neu", "Tipp", 0, 0, "x"),
+            ("anna", "tmdb:3", 3, None, "gesehen", None, 0, 0, "x"),
+        ],
+    )
+    raw.commit()
+    raw.close()
+
+    marks = MediaMarks(tmp_path / "media-marks.sqlite")
+
+    assert marks.status_ids("anna", "neu") == []
+    assert marks.status_ids("anna", "gesehen") == [3]
+    detail = marks.detail("anna", "tmdb:2")
+    assert detail["rating"] == 4
+    assert detail["status"] is None
+    assert detail["note"] == "Tipp"
+    # The row that carried only "neu" is gone entirely.
+    assert marks.detail("anna", "tmdb:1")["rating"] is None
+
+
+def test_a_row_without_any_value_disappears(tmp_path: Path) -> None:
+    marks = store(tmp_path)
+    marks.set_note("anna", 9, "nur eine Notiz")
+    marks.delete_note("anna", 9)
+
+    assert marks.mine("anna") == {}
+    # A cleared checkbox pair deletes the row and its bindings.
+    marks.set("anna", "tmdb:7", ["tmdb:7", "name:seven"], watched=True)
+    marks.set("anna", "tmdb:7", watched=False)
+    assert marks.all("anna") == {}
+    assert marks.resolve("anna", ["name:seven"]) == "name:seven"
+    marks.close()
+
+
+def test_eine_geloeschte_notiz_laesst_die_anderen_werte_stehen(tmp_path: Path) -> None:
+    marks = store(tmp_path)
+    marks.set_rating("anna", 7, 3)
+    marks.set_note("anna", 7, "später")
+    marks.delete_note("anna", 7)
+
+    assert marks.mine("anna") == {7: {"rating": 3, "status": None, "note": None}}
+    marks.close()
+
+
+def test_die_id_lookups_der_filter(tmp_path: Path) -> None:
+    marks = store(tmp_path)
+    marks.set_status("anna", 1, "gesehen")
+    marks.set_status("anna", 2, "gesehen")
+    marks.set_status("anna", 3, "schauen")
+    marks.set_status("ben", 4, "gesehen")
+    marks.set_rating("anna", 1, 5)
+    marks.set_rating("anna", 2, 2)
+    marks.set_rating("ben", 5, 4)
+
+    assert marks.status_ids("anna", "gesehen") == [1, 2]
+    assert marks.ids_with_other_status("anna", "neu") == [1, 2, 3]
+    assert marks.rated_ids("anna", 3) == [1]
+    assert marks.ids_by_average() == [1, 5, 2]
+    marks.close()
+
+
+def test_the_two_old_files_are_read_once(tmp_path: Path) -> None:
+    """Seen/wanted and the film marks end up in one table, keyed by the work."""
+    library = sqlite3.connect(tmp_path / "library-marks.sqlite")
+    library.executescript(
+        """
+        CREATE TABLE marks (username TEXT, mark_key TEXT, watched INTEGER, wanted INTEGER,
+                            updated_at TEXT, PRIMARY KEY (username, mark_key));
+        CREATE TABLE mark_aliases (username TEXT, alias_key TEXT, work_key TEXT,
+                                   PRIMARY KEY (username, alias_key));
+        """
+    )
+    library.execute(
+        "INSERT INTO marks VALUES ('anna', 'tmdb:27205', 1, 0, '2026-11-01T10:00:00+00:00')"
+    )
+    library.execute(
+        "INSERT INTO marks VALUES ('anna', 'name:irgendwas', 0, 1, '2026-11-01T10:00:00+00:00')"
+    )
+    library.execute("INSERT INTO mark_aliases VALUES ('anna', 'name:inception', 'tmdb:27205')")
+    library.commit()
+    library.close()
+
+    films = sqlite3.connect(tmp_path / "movie-user-data.sqlite")
+    films.executescript(
+        """
+        CREATE TABLE movie_user_data (username TEXT, tmdb_id INTEGER, rating INTEGER,
+                                      status TEXT, note TEXT, updated_at TEXT,
+                                      PRIMARY KEY (username, tmdb_id));
+        """
+    )
+    films.execute("INSERT INTO movie_user_data VALUES ('anna', 27205, 4, 'gesehen', 'Tipp', 'x')")
+    films.execute("INSERT INTO movie_user_data VALUES ('ben', 7, 5, NULL, NULL, 'x')")
+    films.commit()
+    films.close()
+
+    marks = store(tmp_path)
+    imported = marks.import_legacy(
+        tmp_path / "library-marks.sqlite", tmp_path / "movie-user-data.sqlite"
+    )
+
+    assert imported == 4
+    assert marks.all("anna") == {
+        "tmdb:27205": {"watched": True, "wanted": False},
+        "name:irgendwas": {"watched": False, "wanted": True},
+    }
+    assert marks.mine("anna") == {27205: {"rating": 4, "status": "gesehen", "note": "Tipp"}}
+    assert marks.mine("ben") == {7: {"rating": 5, "status": None, "note": None}}
+    assert marks.resolve("anna", ["name:inception"]) == "tmdb:27205"
+    # A second start must not import again.
+    assert marks.import_legacy(
+        tmp_path / "library-marks.sqlite", tmp_path / "movie-user-data.sqlite"
+    ) == 0
+    marks.close()

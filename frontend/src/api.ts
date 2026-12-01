@@ -1,5 +1,5 @@
 import type { AppConfig } from "./config";
-import type { LibraryMark } from "./types";
+import type { LibraryMark, LibraryMarkDetail } from "./types";
 import type {
   ChannelAvailability,
   DecisionResult,
@@ -17,6 +17,7 @@ import type {
   PoolTask,
   PoolTasks,
   SeriesResponse,
+  SeriesCatalogResponse,
   StatusResponse,
   TimerResponse,
 } from "./types";
@@ -186,6 +187,22 @@ export function setLibraryMark(
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ path, ...patch }),
+  });
+}
+
+/// Rating, watch status and note of one recording, for the editor dialog.
+export function getLibraryMarkDetail(path: string): Promise<LibraryMarkDetail> {
+  return request(`/api/library/marks/detail?path=${encodeURIComponent(path)}`);
+}
+
+export function setLibraryMarkDetail(
+  path: string,
+  fields: { rating: number | null; status: string | null; note: string | null },
+): Promise<LibraryMarkDetail> {
+  return request("/api/library/marks/detail", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ path, ...fields }),
   });
 }
 
@@ -379,13 +396,29 @@ export interface LibraryQuery {
   pending?: boolean;
   yearFrom?: number | null;
   yearTo?: number | null;
-  // Answered from the log beside each recording, so the server filters them
-  // before it pages.
+  // Derived metadata is indexed in the background, so filters run over the full
+  // library before the server pages the matching rows.
   genre?: string | null;
   fromDate?: string | null;
   toDate?: string | null;
   minMinutes?: number | null;
   maxMinutes?: number | null;
+  // The account's watch status of the film a recording belongs to; the server
+  // knows the film through the works copy, so this filters every recording.
+  markStatus?: string | null;
+}
+
+export interface LibrarySeriesQuery {
+  q?: string | null;
+  genre?: string | null;
+  yearFrom?: number | null;
+  yearTo?: number | null;
+  markStatus?: string | null;
+  fromDate?: string | null;
+  toDate?: string | null;
+  sort?: string;
+  limit?: number;
+  offset?: number;
 }
 
 export function getLibrary(query: LibraryQuery = {}): Promise<LibraryResponse> {
@@ -404,9 +437,53 @@ export function getLibrary(query: LibraryQuery = {}): Promise<LibraryResponse> {
   if (query.toDate) params.set("to_date", query.toDate);
   if (query.minMinutes) params.set("min_minutes", String(query.minMinutes));
   if (query.maxMinutes) params.set("max_minutes", String(query.maxMinutes));
+  if (query.markStatus) params.set("mark_status", query.markStatus);
   params.set("limit", String(query.limit ?? 100));
   params.set("offset", String(query.offset ?? 0));
   return request(`/api/library?${params.toString()}`);
+}
+
+export function getLibrarySeries(
+  query: LibrarySeriesQuery = {},
+): Promise<SeriesCatalogResponse> {
+  const params = new URLSearchParams();
+  if (query.q) params.set("q", query.q);
+  if (query.genre) params.set("genre", query.genre);
+  if (query.yearFrom != null) params.set("year_from", String(query.yearFrom));
+  if (query.yearTo != null) params.set("year_to", String(query.yearTo));
+  if (query.markStatus) params.set("mark_status", query.markStatus);
+  if (query.fromDate) params.set("from_date", query.fromDate);
+  if (query.toDate) params.set("to_date", query.toDate);
+  if (query.sort) params.set("sort", query.sort);
+  params.set("limit", String(query.limit ?? 100));
+  params.set("offset", String(query.offset ?? 0));
+  return request(`/api/library/series?${params.toString()}`);
+}
+
+export async function getLibraryMoveTargets(): Promise<string[]> {
+  const result = await request<{ directories: string[] }>("/api/library/move-targets");
+  return result.directories;
+}
+
+export function moveLibrary(
+  sources: string[],
+  targetDirectory: string,
+  series = false,
+  seriesName?: string,
+): Promise<{ moved: Record<string, unknown>[]; skipped: Record<string, string>[]; errors: Record<string, string>[] }> {
+  return request("/api/library/move", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ sources, target_directory: targetDirectory, series, series_name: seriesName }),
+  });
+}
+
+export function getLibraryMoveUndo(): Promise<{ available: boolean; count: number }> {
+  return request("/api/library/move-undo");
+}
+
+export function undoLibraryMove(): Promise<{ undone: Record<string, unknown>[] }> {
+  return request("/api/library/move-undo", { method: "POST" });
 }
 
 export function getLibrarySuggestions(

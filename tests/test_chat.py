@@ -51,6 +51,45 @@ def test_the_prompt_defines_the_terms_the_model_has_to_interpret() -> None:
     assert "GET /api/llm-context" in prompt
 
 
+def test_the_prompt_requires_a_self_check_before_answering() -> None:
+    """A promise in the chat is not enough; the rule has to be in the prompt."""
+    prompt = system_prompt(datetime(2026, 10, 30, 21, 15, tzinfo=BERLIN))
+
+    assert "prüfst du deine Antwort Zeile für Zeile" in prompt
+    assert "Keine Zeile doppelt, keine angekündigte Zeile fehlt." in prompt
+    assert "Zählfeld (`total`, `count`, `library_count`" in prompt
+    assert "Gedankenstrich" in prompt
+    assert "`rendered`: gib ihn unverändert aus" in prompt
+
+
+def test_a_duplicated_line_is_removed_and_reported() -> None:
+    reply = "Die neuesten:\n\n- SOKO Potsdam - Kalte Fische\n- SOKO Potsdam - Kalte Fische"
+
+    checked, unknown = with_claim_check(reply, [{"total": 1}])
+
+    body = checked.split("⚠")[0]
+    assert body.count("- SOKO Potsdam - Kalte Fische") == 1
+    assert "Doppelte Zeile entfernt" in checked
+    assert unknown == []
+
+
+def test_a_wrong_stated_count_is_named() -> None:
+    reply = "In den letzten sieben Tagen wurden 15 Krimis hinzugefügt."
+
+    checked, _unknown = with_claim_check(reply, [{"total": 11}])
+
+    assert "total = 11" in checked
+    assert "in der Antwort steht 15" in checked
+
+
+def test_a_matching_count_is_left_alone() -> None:
+    reply = "In den letzten 7 Tagen wurden 11 Krimis hinzugefügt."
+
+    checked, _unknown = with_claim_check(reply, [{"total": 11}])
+
+    assert checked == reply
+
+
 def test_the_prompt_uses_the_weekday_of_the_given_moment() -> None:
     prompt = system_prompt(datetime(2026, 11, 2, 8, 0, tzinfo=BERLIN))
 

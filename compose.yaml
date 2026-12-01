@@ -5,6 +5,9 @@ services:
       dockerfile: Dockerfile
       args:
         GIT_TOKEN: ${GIT_TOKEN:?GIT_TOKEN is required to install movie_nfo_lib}
+        # The deployed commit, shown in the header. Set it in the stack or the
+        # image falls back to a hash of the package it runs.
+        GIT_SHA: ${GIT_SHA:-}
     # Without this Docker derives "avior-mediamanagement-avior-mediamanagement-1" from the
     # project and service name. The explicit name keeps docker exec and the
     # stack tooling stable.
@@ -21,6 +24,12 @@ services:
       OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:-}
       OIDC_REDIRECT_URL: ${OIDC_REDIRECT_URL:-}
       OIDC_SCOPE: ${OIDC_SCOPE:-openid profile email groups}
+      # auto enables single sign-on once issuer, client id and redirect url are set.
+      OIDC_ENABLED: ${OIDC_ENABLED:-auto}
+      # Which claims carry the group list and the account name; the defaults are
+      # Authentik's. A value with "@" cannot be an account name here.
+      OIDC_ROLE_CLAIM: ${OIDC_ROLE_CLAIM:-groups}
+      OIDC_USERNAME_CLAIM: ${OIDC_USERNAME_CLAIM:-preferred_username}
       OIDC_ADMIN_GROUP: ${OIDC_ADMIN_GROUP:-rc-timercontrol-admins}
       OIDC_USER_GROUP: ${OIDC_USER_GROUP:-rc-timercontrol-users}
       OIDC_LOCAL_LOGIN: ${OIDC_LOCAL_LOGIN:-true}
@@ -49,6 +58,10 @@ services:
       OLLAMA_CHAT_FALLBACK_REASONING_EFFORT: ${OLLAMA_CHAT_FALLBACK_REASONING_EFFORT:-none}
       # Characters of one tool result the chat sends to the model.
       OLLAMA_CHAT_RESULT_CHARS: ${OLLAMA_CHAT_RESULT_CHARS:-6000}
+      # The film database container; the proxy reaches it under this name.
+      MOVIE_DB_URL: http://movie-db:3000
+    depends_on:
+      - movie-db
     ports:
       - "${DVBVIEWER_TIMER_PORT:-10015}:8080"
     volumes:
@@ -74,3 +87,28 @@ services:
       timeout: 10s
       retries: 3
       start_period: 30s
+
+  # The film database (vendor/movie-db): its own films, its own look, no login of
+  # its own - the service above tells it who is signed in.
+  movie-db:
+    build:
+      context: ./vendor/movie-db
+    container_name: movie-db
+    restart: unless-stopped
+    user: "${PUID:-99}:${PGID:-100}"
+    environment:
+      DB_PATH: /data/filmdatenbank.db
+      PORT: "3000"
+      TMDB_API_KEY: ${TMDB_API_KEY:?TMDB_API_KEY is required for the film database}
+      OMDB_API_KEY: ${OMDB_API_KEY:-}
+      # A group of the identity provider; membership makes an administrator there.
+      ADMIN_GROUP: ${OIDC_ADMIN_GROUP:-rc-timercontrol-admins}
+      MEDIA_DIR: /media
+      # Kodi writes its paths from its own mount root (/media/…); the same files
+      # live under this prefix here, so posters and paths resolve.
+      MEDIA_PATH_PREFIX: ${MEDIA_PATH_PREFIX:-/media/tv}
+    volumes:
+      - /mnt/user/appdata/avior_mediamanagement/movie-db:/data:rw
+      - /mnt/user/media:/media:ro
+    expose:
+      - "3000"

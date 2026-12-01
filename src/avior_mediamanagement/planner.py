@@ -34,6 +34,9 @@ class TimerIntent:
     reason: str
     # What the deciding rule asked for; None keeps the global timer setting.
     all_audio_tracks: bool | None = None
+    # The recording the plan compared this airing against; the GUI opens its
+    # text files from the row, so the operator can read the copy it replaces.
+    copy_path: str | None = None
 
 
 @dataclass(frozen=True)
@@ -68,6 +71,7 @@ def plan_movie_timers(
     episode_patterns: Sequence[object] = (),
     log_quality: LogQualityConfig | None = None,
     log_include: Sequence[str] = (),
+    log_exclude: Sequence[str] = (),
     channel_resolutions: Mapping[str, int | None] | None = None,
     log_reader: Callable[[MovieFile], LogFacts | None] | None = None,
     duplicate_policy: DuplicatePolicy | None = None,
@@ -97,6 +101,7 @@ def plan_movie_timers(
         )
     if log_reader is None:
         include_terms = tuple(log_include)
+        exclude_terms = tuple(log_exclude)
 
         def log_reader(movie: MovieFile) -> LogFacts | None:
             return log_facts(
@@ -104,6 +109,7 @@ def plan_movie_timers(
                 resolution_pattern=quality_config.resolution_pattern,
                 audio_window_seconds=quality_config.audio_start_window_seconds,
                 include_terms=include_terms,
+                exclude_terms=exclude_terms,
             )
     # Grouped by (movie identity, recorded episode name). The movie identity
     # stays the title so the Include list, exclusions and the registry keep
@@ -249,6 +255,9 @@ def plan_movie_timers(
             quality,
             duplicate_policy,
         )
+        # POSIX form: the GUI and the sidecar API speak one separator, and a
+        # Windows development run must not change the payload.
+        copy_path = existing.path.as_posix() if existing is not None else None
         if triggering_keys is not None:
             # Only the airings that are actually better than the recording.
             better = [event for event in movie_events if _event_key(event) in triggering_keys]
@@ -263,6 +272,7 @@ def plan_movie_timers(
                         event,
                         None,
                         "another airing of this movie is the better recording",
+                        copy_path=copy_path,
                     )
                 )
             movie_events = better
@@ -288,7 +298,7 @@ def plan_movie_timers(
                     # the operator expected did not happen.
                     continue
                 reason = refresh_reason or "acceptable existing movie"
-                intents.append(TimerIntent(_event_key(event), movie_key, "skip", event, None, reason))
+                intents.append(TimerIntent(_event_key(event), movie_key, "skip", event, None, reason, copy_path=copy_path))
             continue
         if existing is not None and not force_refresh:
             for event in movie_events:
@@ -297,7 +307,7 @@ def plan_movie_timers(
                 # A copy that is not acceptable but also not worth replacing:
                 # Avior-Go would discard the new recording, so no timer.
                 reason = refresh_reason or "existing copy quality is unknown"
-                intents.append(TimerIntent(_event_key(event), movie_key, "unresolved", event, None, reason))
+                intents.append(TimerIntent(_event_key(event), movie_key, "unresolved", event, None, reason, copy_path=copy_path))
             continue
 
         open_timers = [
@@ -345,18 +355,22 @@ def plan_movie_timers(
                     None,
                     refresh_reason or "new matching movie",
                     _audio_setting(event, decisions),
+                    copy_path=copy_path,
                 )
             )
         for event in candidates:
             if _event_key(event) not in selected_keys and _event_key(event) not in relaxed_keys:
                 reason = "max_open_timers_per_movie reached"
-                intents.append(TimerIntent(_event_key(event), movie_key, "skip", event, None, reason))
+                intents.append(TimerIntent(_event_key(event), movie_key, "skip", event, None, reason, copy_path=copy_path))
 
         for event in movie_events:
             matched_timer = matched_timers.get(_event_key(event))
             if matched_timer is not None:
-                reason = "timer already scheduled; refresh by current EPG identity"
-                intents.append(TimerIntent(_event_key(event), movie_key, "keep", event, matched_timer.timer_id, reason))
+                # The timer already exists, but the row still has to say why the
+                # recording is worth it: the same comparison that plans a new
+                # timer names the copy it replaces.
+                reason = refresh_reason or "new matching movie"
+                intents.append(TimerIntent(_event_key(event), movie_key, "keep", event, matched_timer.timer_id, reason, copy_path=copy_path))
 
     intents = _drop_same_broadcast_copies(
         intents,
@@ -450,15 +464,16 @@ def _existing_copy_status(
     channel_resolutions: Mapping[str, int | None],
     read_log: Callable[[MovieFile], LogFacts | None],
     quality: QualityConfig,
+    policy: DuplicatePolicy | None = None,
 ) -> tuple[bool, bool, str, frozenset[str] | None, str | None]:
     """Decide whether one existing recording makes a refresh recording necessary.
 
-    An airing that is worse than the recording is never scheduled. Avior-Go will
-    not replace a better copy with a worse one - its resolution module refuses -
-    and what it then does with the new file (`lower_quality_action`) changes
-    nothing in the library: kept, it is a second, inferior file; discarded, the
-    timer was wasted. So inferiority is checked first and ends the question,
-    before a log problem can ask for a refresh that cannot happen.
+    A worse airing is not scheduled when Avior-Go would discard it - the timer
+    would only produce a file that is thrown away. With
+    ``lower_quality_action = keep`` Avior-Go keeps the new file beside the better
+    copy, which is what the operator asked for, so the airing is scheduled; the
+    caller stops once a healthy copy at that quality exists, because the kept
+    file then already covers every later airing of it.
 
     Otherwise a broken or outdated log, errors, or a log include hit justify a
     new recording, and a demonstrably better airing does too. Only those keys
@@ -468,19 +483,34 @@ def _existing_copy_status(
     if facts is None:
         return True, False, "existing movie has no recording log", None, None
 
+    if facts.usable and facts.errors > 0:
+        return (
+            True,
+            False,
+            f"existing copy has {facts.errors} error(s) "
+            f"({_copy_text(facts, movie.audio_channels)})",
+            None,
+            None,
+        )
+
     verdict, detail, better_keys = _quality_verdict(
-        facts, events, channel_resolutions, quality
+        facts, events, channel_resolutions, quality, movie.audio_channels
     )
     if verdict == "worse":
-        return False, True, detail, None, verdict
+        if policy is not None and policy.lower_quality_action == "keep":
+            return True, False, f"{detail}; kept beside the existing copy", None, verdict
+        return False, True, f"{detail}; discarded", None, verdict
     if not facts.usable:
         return True, False, "existing movie has an outdated log", None, verdict
-    if facts.errors > 0:
-        return True, False, f"existing movie log reports {facts.errors} error(s)", None, verdict
     if facts.include_hits:
         return True, False, f"existing movie log contains {facts.include_hits[0]!r}", None, verdict
     if verdict == "better":
-        return True, False, detail, frozenset(better_keys), verdict
+        aftermath = (
+            "kept beside the existing copy"
+            if policy is not None and policy.higher_quality_action == "keep"
+            else "replaces the existing copy"
+        )
+        return True, False, f"{detail}; {aftermath}", frozenset(better_keys), verdict
     if verdict == "unknown":
         # Neither side states its quality, so nothing proves a better recording
         # is possible. Avior-Go's modules answer "noch nicht" there and drop the
@@ -496,16 +526,19 @@ def _quality_verdict(
     events: Sequence[EpgEvent],
     channel_resolutions: Mapping[str, int | None],
     quality: QualityConfig,
+    audio_channels: Sequence[int] = (),
 ) -> tuple[str, str, list[str]]:
     """Compare the recording with the airings: better, worse, equal or unknown.
 
     Avior-Go's AudioModule runs before its ResolutionModule, so a decisive audio
     difference wins and the resolution only decides when audio is inconclusive.
     """
-    verdict = _audio_verdict(facts, events)
+    verdict = _audio_verdict(facts, events, channel_resolutions, audio_channels)
     if verdict[0] in {"better", "worse"}:
         return verdict
-    resolution = _resolution_verdict(facts, events, channel_resolutions, quality)
+    resolution = _resolution_verdict(
+        facts, events, channel_resolutions, quality, audio_channels
+    )
     if resolution[0] in {"better", "worse"}:
         return resolution
     if verdict[0] == "unknown" and resolution[0] == "unknown":
@@ -513,43 +546,106 @@ def _quality_verdict(
     return resolution
 
 
+def _audio_text(channels: Sequence[int], multichannel: bool | None) -> str:
+    """The recorded layout: the log decides the class, metadata sharpens it.
+
+    The log states surround or stereo; the library index knows the channel
+    count, so a 5.1 recording is not mislabelled "multichannel".
+    """
+    known = max((value for value in channels if value), default=0)
+    if multichannel is None:
+        if known >= 6:
+            return "5.1"
+        if known == 5:
+            return "5.0"
+        if known == 2:
+            return "stereo"
+        return "audio layout unknown"
+    if not multichannel:
+        return "stereo"
+    if known >= 6:
+        return "5.1"
+    if known == 5:
+        return "5.0"
+    return "multichannel"
+
+
+def _copy_text(facts: LogFacts, audio_channels: Sequence[int] = ()) -> str:
+    """One line an operator can check: "stereo at 1280x720"."""
+    audio = _audio_text(audio_channels, facts.multichannel)
+    if facts.width and facts.height:
+        return f"{audio} at {facts.width}x{facts.height}"
+    return audio
+
+
+def _airing_text(event: EpgEvent, channel_resolutions: Mapping[str, int | None]) -> str:
+    """What the airing states: only the facts its tags and channel carry."""
+    parts: list[str] = []
+    channels = _expected_audio_channels(event.technical_tags)
+    if channels is not None:
+        if channels >= 6:
+            parts.append("5.1")
+        elif channels == 5:
+            parts.append("5.0")
+        elif channels <= 2:
+            parts.append("stereo")
+        else:
+            parts.append(f"{channels} channels")
+    height = channel_resolutions.get(event.channel_id)
+    if height:
+        parts.append(f"{int(height * 16 / 9) // 2 * 2}x{height}")
+    return " at ".join(parts)
+
+
+def _aired_pixels(event: EpgEvent, channel_resolutions: Mapping[str, int | None]) -> int:
+    return _resolution_pixels(channel_resolutions.get(event.channel_id)) or 0
+
+
 def _audio_verdict(
-    facts: LogFacts, events: Sequence[EpgEvent]
+    facts: LogFacts,
+    events: Sequence[EpgEvent],
+    channel_resolutions: Mapping[str, int | None],
+    audio_channels: Sequence[int] = (),
 ) -> tuple[str, str, list[str]]:
     """Compare the layout class only: multichannel (5.0 or 5.1) against stereo.
 
     Avior-Go's AudioModule asks whether one side is surround and the other is
     not; it does not count channels. So a 5.0 airing is neither better nor worse
-    than a 5.1 recording, and the reason names the class instead of a number.
+    than a 5.1 recording. The reason still names both sides exactly - which
+    layout the copy has and which the airing offers, with its resolution.
     """
     if facts.multichannel is None:
         return "unknown", "existing movie audio layout is unknown", []
-    existing = "multichannel" if facts.multichannel else "stereo"
+    copy = _copy_text(facts, audio_channels)
     better: list[str] = []
-    aired_surround = False
-    aired_known = False
+    aired_events: list[EpgEvent] = []
+    surround_events: list[EpgEvent] = []
     for event in events:
         channels = _expected_audio_channels(event.technical_tags)
         if channels is None:
             continue
-        aired_known = True
+        aired_events.append(event)
         if channels < 5:
             continue
-        aired_surround = True
+        surround_events.append(event)
         if not facts.multichannel:
             better.append(_event_key(event))
-    if not aired_known:
+    if not aired_events:
         return "unknown", "the airing does not state its audio layout", []
     if better:
+        shown = max(surround_events, key=lambda event: _aired_pixels(event, channel_resolutions))
         return (
             "better",
-            f"existing movie is {existing} while the airing offers multichannel",
+            f"existing copy is {copy}; the airing offers "
+            f"{_airing_text(shown, channel_resolutions)}",
             better,
         )
-    if facts.multichannel and not aired_surround:
+    if facts.multichannel and not surround_events:
+        shown = max(aired_events, key=lambda event: _aired_pixels(event, channel_resolutions))
         return (
             "worse",
-            f"existing movie is {existing} while the airing offers stereo",
+            f"existing copy is {copy}; the airing offers "
+            f"{_airing_text(shown, channel_resolutions)}",
             [],
         )
     return "equal", "audio layout matches", []
@@ -560,37 +656,35 @@ def _resolution_verdict(
     events: Sequence[EpgEvent],
     channel_resolutions: Mapping[str, int | None],
     quality: QualityConfig,
+    audio_channels: Sequence[int] = (),
 ) -> tuple[str, str, list[str]]:
     if not facts.width or not facts.height:
         return "unknown", "existing movie resolution is unknown", []
     existing_pixels = facts.width * facts.height
+    copy = _copy_text(facts, audio_channels)
     better: list[str] = []
-    ratios: list[int] = []
+    best: tuple[int, EpgEvent] | None = None
     for event in events:
         height = channel_resolutions.get(event.channel_id)
         aired = _resolution_pixels(height) if height else None
         if aired is None:
             continue
+        if best is None or aired > best[0]:
+            best = (aired, event)
         ratio = int(aired / existing_pixels * 100)
-        ratios.append(ratio)
         if ratio - 100 >= quality.resolution_min_improvement_percent:
             better.append(_event_key(event))
-    if not ratios:
+    if best is None:
         return "unknown", "the airing does not state its resolution", []
+    aired_pixels, aired_event = best
+    detail = (
+        f"existing copy is {copy}; the airing offers "
+        f"{_airing_text(aired_event, channel_resolutions)}"
+    )
     if better:
-        return (
-            "better",
-            f"existing movie is {facts.width}x{facts.height} while the channel offers "
-            f"{max(ratios)}% of those pixels",
-            better,
-        )
-    if max(ratios) < 100:
-        return (
-            "worse",
-            f"existing movie is {facts.width}x{facts.height} while the channel offers "
-            f"{max(ratios)}% of those pixels",
-            [],
-        )
+        return "better", detail, better
+    if aired_pixels < existing_pixels:
+        return "worse", detail, []
     return "equal", "resolution matches", []
 
 
@@ -673,20 +767,29 @@ def _existing_copies_status(
     checks = [
         (
             movie,
-            *_existing_copy_status(movie, events, channel_resolutions, read_log, quality),
+            *_existing_copy_status(
+                movie, events, channel_resolutions, read_log, quality, policy
+            ),
         )
         for movie in movies
     ]
     best = _best_movie(movies)
-    if policy is not None and policy.lower_quality_action != "keep":
-        # Avior-Go discards a recording that is lower quality than the copy it
-        # compares against, so once the best copy is better than the airing the
-        # question is settled. Further versions cannot change it, and looking at
-        # them would only let a second-tier log problem schedule a recording
-        # that Avior-Go throws away.
-        entry = next(item for item in checks if item[0] is best)
-        if entry[5] == "worse":
-            return False, True, entry[3], best, None
+    best_entry = next(item for item in checks if item[0] is best)
+    keeping = policy is not None and policy.lower_quality_action == "keep"
+    if best_entry[5] == "worse":
+        if not keeping:
+            # Avior-Go discards a recording that is lower quality than the copy
+            # it compares against, so once the best copy is better than the
+            # airing the question is settled. Further versions cannot change it,
+            # and looking at them would only let a second-tier log problem
+            # schedule a recording that Avior-Go throws away.
+            return False, True, best_entry[3], best, None
+        # Avior-Go keeps the new file beside the better copy and names it after
+        # its quality tier. A healthy copy at the airing's quality therefore
+        # already covers it - another timer would only add the same file again,
+        # and every later airing of that quality would repeat it.
+        if any(entry[5] in {"equal", "unknown"} and not entry[1] for entry in checks):
+            return False, True, "a copy at this quality is already in the library", best, None
     error_match = next((entry for entry in checks if entry[3] and "error" in entry[3]), None)
     forced = error_match or next((entry for entry in checks if entry[1]), None)
     if forced is not None:
@@ -721,9 +824,29 @@ def _expected_resolution(channel_name: str, tags: Sequence[str]) -> tuple[int, i
     return None
 
 
+# The audio layout an EPG tag names: "[5.1]", "[5.0]", "[2.0]".
+_AUDIO_LAYOUT = re.compile(r"\[(\d+)\.(\d+)\]")
+
+
+def epg_audio_layout(tags: Sequence[str]) -> str | None:
+    """The soundtrack an airing's EPG tags name, as the interface shows it.
+
+    "5.1", "5.0" and "2.0" are the values DVBMS writes; "stereo" is the word
+    some channels use for 2.0. None means the EPG does not state it, and the
+    interface shows a dash instead of guessing.
+    """
+    combined = " ".join(tags).casefold()
+    match = _AUDIO_LAYOUT.search(combined)
+    if match is not None:
+        return f"{match.group(1)}.{match.group(2)}"
+    if "stereo" in combined:
+        return "2.0"
+    return None
+
+
 def _expected_audio_channels(tags: Sequence[str]) -> int | None:
     combined = " ".join(tags).casefold()
-    match = re.search(r"\[(\d+)\.(\d+)\]", combined)
+    match = _AUDIO_LAYOUT.search(combined)
     if match:
         return int(match.group(1)) + int(match.group(2))
     if "stereo" in combined:

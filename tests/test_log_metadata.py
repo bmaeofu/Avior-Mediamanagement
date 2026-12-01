@@ -96,11 +96,12 @@ def test_multichannel_falls_back_to_whole_log_without_markers() -> None:
 TVHEADEND_LOG = (Path(__file__).parent / "fixtures" / "tvheadend_current.log").read_text(encoding="utf-8")
 
 
-def facts(text: str, include_terms=()):
+def facts(text: str, include_terms=(), exclude_terms=()):
     return parse_log_facts(
         text,
         resolution_pattern=r"\b(\d{3,4}x\d{3,4})\b",
         include_terms=include_terms,
+        exclude_terms=exclude_terms,
     )
 
 
@@ -197,6 +198,18 @@ def test_the_dupe_module_report_is_not_searched_for_include_terms() -> None:
         AVIOR_PROCESSED_LOG,
         include_terms=("-af aformat=channel_layouts=5.1",),
     )
+
+    assert parsed.include_hits == ()
+
+
+def test_the_module_results_block_is_not_searched_for_include_terms() -> None:
+    """The whole report is a verdict, not evidence - only the source log counts."""
+    log = AVIOR_PROCESSED_LOG.replace(
+        "LengthModule: noch nicht - ok: r:87m / l:85m (d:-2% / t:20%)",
+        "LengthModule: noch nicht - ok: r:87m / l:85m (d:-2% / t:20%) -tune hq",
+    )
+
+    parsed = facts(log, include_terms=("-tune hq",))
 
     assert parsed.include_hits == ()
 
@@ -319,3 +332,26 @@ def test_the_current_format_still_reads_its_own_lines() -> None:
     assert (facts.width, facts.height) == (1920, 1080)
     # The elapsed stamp wins over any window the header might state.
     assert facts.duration_seconds == 1 * 3600 + 28 * 60 + 33
+
+
+def test_include_wins_when_both_lists_match() -> None:
+    """Avior-Go's LogMatchModule runs in "include" mode: include cannot be vetoed."""
+    parsed = facts(
+        TVHEADEND_LOG,
+        include_terms=("AC3 Audio Stereo",),
+        exclude_terms=("AC3 Audio Stereo",),
+    )
+
+    assert parsed.include_hits == ("AC3 Audio Stereo",)
+    assert parsed.exclude_hits == ("AC3 Audio Stereo",)
+
+
+def test_an_exclude_match_alone_keeps_the_file() -> None:
+    parsed = facts(
+        TVHEADEND_LOG,
+        include_terms=("nicht vorhanden",),
+        exclude_terms=("AC3 Audio Stereo",),
+    )
+
+    assert parsed.include_hits == ()
+    assert parsed.exclude_hits == ("AC3 Audio Stereo",)

@@ -37,6 +37,7 @@ describe("search syntax", () => {
     expect(matchesQuery("Wilsberg", "Wilsberg path:transcoded")).toBe(true);
     expect(matchesQuery("Wilsberg", "path:transcoded")).toBe(true);
     expect(matchesQuery("Wilsberg", "Wilsberg *.mp4")).toBe(true);
+    expect(matchesQuery("Wilsberg", "series:yes")).toBe(true);
   });
   it("ignores case and surrounding blanks", () => {
     expect(matchesQuery("Wilsberg", "  WILSBERG  ")).toBe(true);

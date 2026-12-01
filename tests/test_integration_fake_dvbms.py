@@ -133,14 +133,18 @@ def _epg_event(start: datetime, event_id: str, pdc: str) -> dict[str, str]:
 
 
 class FakeAviorDb:
-    def __init__(self, log_includes=()):
+    def __init__(self, log_includes=(), log_excludes=()):
         self.log_includes = tuple(log_includes)
+        self.log_excludes = tuple(log_excludes)
 
     def get_filename_exclusions(self):
         return (), ()
 
     def get_log_includes(self):
         return self.log_includes
+
+    def get_log_excludes(self):
+        return self.log_excludes
 
     def get_duplicate_policy(self):
         from avior_mediamanagement.avior import DuplicatePolicy

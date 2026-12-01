@@ -119,6 +119,21 @@ def session_secret(environment: Mapping[str, str], state_dir: Path) -> str:
     return generated
 
 
+def callback_error_text(exc: Exception) -> str:
+    """The text shown after a failed callback; a few exceptions say nothing useful.
+
+    A provider without a signing certificate publishes an empty JWKS, and authlib
+    then fails with `KeyError('keys')` - unreadable, and the operator needs to
+    know where to look.
+    """
+    if isinstance(exc, KeyError) and "keys" in exc.args:
+        return (
+            "Der Identitätsanbieter veröffentlicht keinen Schlüsselsatz (JWKS leer). "
+            "Im Provider eine Signatur-Certificate (Signing Key) auswählen."
+        )
+    return str(exc)
+
+
 def build_oauth(settings: OidcSettings) -> OAuth:
     oauth = OAuth()
     oauth.register(

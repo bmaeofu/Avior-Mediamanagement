@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+from dataclasses import replace
 from pathlib import Path
 
 from avior_mediamanagement.library import MovieFile
@@ -205,6 +206,54 @@ def test_the_series_suggestion_ignores_every_episode_marker() -> None:
     assert len(result["titles"]) == 3
 
 
+def test_the_sidecar_series_name_beats_the_file_head() -> None:
+    """A two-part film is one series, and "(1/2)" names the part, not the name."""
+    from avior_mediamanagement.procedures import library_suggest
+
+    movies = [
+        movie("1937 - Das Ende der Unschuld (1_2)", "Spielfilm, 2017, 52 Min."),
+        movie("1937 - Das Ende der Unschuld (2_2)", "Spielfilm, 2017, 52 Min."),
+    ]
+    metadata = {
+        entry.path.as_posix(): {"series_name": "1937 - Das Ende der Unschuld"}
+        for entry in movies
+    }
+
+    result = library_suggest(
+        movies, "ende der unschuld", limit=5, indexed_metadata=metadata
+    )
+
+    assert result["series"] == ["1937 - Das Ende der Unschuld"]
+
+
+def test_series_filter_matches_episode_markers_or_three_same_heads() -> None:
+    from avior_mediamanagement.config import EpisodePattern
+
+    movies = [
+        movie("Wilsberg - Folge eins", ""),
+        movie("Wilsberg - Folge zwei", ""),
+        movie("Wilsberg - Folge drei", ""),
+        movie("Einzelfilm (12) - Teil", ""),
+        movie("Einzelfilm ohne Marker", ""),
+    ]
+    patterns = (EpisodePattern(name="number", pattern=r"\(\d+\)"),)
+
+    result = library_search(movies, query="series:yes", episode_patterns=patterns)
+
+    assert [row["name"] for row in result["recordings"]] == [
+        "Einzelfilm (12) - Teil",
+        "Wilsberg - Folge drei",
+        "Wilsberg - Folge eins",
+        "Wilsberg - Folge zwei",
+    ]
+    non_series = library_search(
+        movies, query="!series:yes", episode_patterns=patterns
+    )
+    assert [row["name"] for row in non_series["recordings"]] == [
+        "Einzelfilm ohne Marker"
+    ]
+
+
 def test_only_recent_files_match_a_day_window() -> None:
     """"Added this week" is a question about the file, not about the genre."""
     import time
@@ -383,3 +432,63 @@ def test_names_sort_by_the_collation_the_table_displays() -> None:
         "Traum",
         "Ärger",
     ]
+
+
+def test_indexed_metadata_filters_and_global_sort_apply_before_paging() -> None:
+    old = replace(movie("Old", ""), modified=101.0)
+    long = replace(movie("Long", ""), modified=102.0)
+    short = replace(movie("Short", ""), modified=103.0)
+    wrong_genre = replace(movie("Wrong genre", ""), modified=104.0)
+    metadata = {
+        old.path.as_posix(): {
+            "video_mtime": 101.0,
+            "genre": "doku",
+            "info_line": "Dokumentation",
+            "recorded_at": "2026-10-31T20:00:00",
+            "duration_minutes": 45,
+            "year": 2020,
+        },
+        long.path.as_posix(): {
+            "video_mtime": 102.0,
+            "genre": "doku",
+            "info_line": "Dokumentation",
+            "recorded_at": "2026-11-10T20:00:00",
+            "duration_minutes": 90,
+            "year": 2021,
+            "log_status": "current",
+        },
+        short.path.as_posix(): {
+            "video_mtime": 103.0,
+            "genre": "doku",
+            "info_line": "Dokumentation",
+            "recorded_at": "2026-11-12T20:00:00",
+            "duration_minutes": 60,
+            "year": 2022,
+            "log_status": "current",
+        },
+        wrong_genre.path.as_posix(): {
+            "video_mtime": 104.0,
+            "genre": "krimi",
+            "info_line": "Krimireihe",
+            "recorded_at": "2026-11-11T20:00:00",
+            "duration_minutes": 20,
+            "year": 2023,
+            "log_status": "outdated",
+        },
+    }
+
+    result = library_search(
+        [old, long, short, wrong_genre],
+        indexed_metadata=metadata,
+        genre_filter="doku",
+        from_date="2026-11-01",
+        min_minutes=60,
+        sort="length",
+        limit=1,
+    )
+
+    assert result["total"] == 2
+    assert result["returned"] == 1
+    assert result["recordings"][0]["name"] == "Short"
+    assert result["recordings"][0]["recorded_at"] == "2026-11-12T20:00:00"
+    assert result["recordings"][0]["duration_minutes"] == 60

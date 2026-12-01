@@ -3,12 +3,22 @@
 from __future__ import annotations
 
 import asyncio
+import sqlite3
 from pathlib import Path
 
 import httpx
 
+from avior_mediamanagement import app as app_module
+from avior_mediamanagement.library import LibraryIndex, MovieFile
 from avior_mediamanagement.app import create_app
-from avior_mediamanagement.auth import ROLE_ADMIN, ROLE_RO, ROLE_TI, UserStore
+from avior_mediamanagement.auth import (
+    ROLE_ADMIN,
+    ROLE_RO,
+    ROLE_TI,
+    AuthError,
+    UserStore,
+    _hash_password,
+)
 
 from tests.test_app import FakeAviorDb, FakeDvbms, empty_library, write_config
 
@@ -135,7 +145,9 @@ def test_the_read_only_role_reaches_the_overview_and_nothing_else(tmp_path: Path
     status, library, timers, config, decisions = run(app, scenario)
 
     assert status.status_code == 200
-    assert library.status_code == 200
+    # The media library is not part of the read-only menu, so its data is
+    # refused as well.
+    assert library.status_code == 403
     assert timers.status_code == 200
     # Reading the configuration is allowed for every role; the passwords are not
     # in that answer.
@@ -143,6 +155,258 @@ def test_the_read_only_role_reaches_the_overview_and_nothing_else(tmp_path: Path
     assert "password" not in config.json()["server"]
     assert decisions.status_code == 403
 
+
+def test_the_read_only_role_cannot_open_the_film_database(tmp_path: Path) -> None:
+    """Neither the page nor the user data: the tab is hidden and the API refuses."""
+    app = make_app(tmp_path)
+    app.state.users.create("leser", "leser-passwort-1", ROLE_RO, must_change_password=False)
+    app.state.users.create("planer", "planer-passwort-1", ROLE_TI, must_change_password=False)
+
+    async def scenario(web):
+        await web.post("/api/auth/login", json={"username": "leser", "password": "leser-passwort-1"})
+        reader_page = await web.get("/movie-db/")
+        reader_data = await web.get("/movie-db/api/me/user-data")
+        await web.post("/api/auth/login", json={"username": "planer", "password": "planer-passwort-1"})
+        planner_data = await web.get("/movie-db/api/me/user-data")
+        return reader_page, reader_data, planner_data
+
+    reader_page, reader_data, planner_data = run(app, scenario)
+
+    assert reader_page.status_code == 403
+    assert reader_data.status_code == 403
+    assert planner_data.status_code == 200
+
+
+def test_media_move_targets_are_admin_only(tmp_path: Path) -> None:
+    app = make_app(tmp_path)
+    app.state.users.create("leser", "leser-passwort-1", ROLE_RO, must_change_password=False)
+
+    async def scenario(web):
+        anonymous = await web.get("/api/library/move-targets")
+        anonymous_undo = await web.get("/api/library/move-undo")
+        await web.post("/api/auth/login", json={"username": "leser", "password": "leser-passwort-1"})
+        reader = await web.get("/api/library/move-targets")
+        reader_undo = await web.post("/api/library/move-undo")
+        await web.post("/api/auth/login", json={"username": "admin", "password": ADMIN_PASSWORD})
+        admin = await web.get("/api/library/move-targets")
+        admin_undo = await web.get("/api/library/move-undo")
+        return anonymous, anonymous_undo, reader, reader_undo, admin, admin_undo
+
+    anonymous, anonymous_undo, reader, reader_undo, admin, admin_undo = run(app, scenario)
+
+    assert anonymous.status_code == 401
+    assert anonymous_undo.status_code == 401
+    assert reader.status_code == 403
+    assert reader_undo.status_code == 403
+    assert admin.status_code == 200
+    assert "directories" in admin.json()
+    assert admin_undo.status_code == 200
+    assert admin_undo.json() == {"available": False, "count": 0}
+
+def test_admin_can_move_and_undo_movie_with_sidecars(tmp_path: Path, monkeypatch) -> None:
+    app = make_app(tmp_path)
+    root = tmp_path / "media" / "tv"
+    source = root / "DokHD"
+    target = root / "KrimiHD"
+    source.mkdir(parents=True)
+    target.mkdir()
+    movie = source / "Film.mkv"
+    movie.write_bytes(b"film")
+    movie.with_suffix(".nfo").write_text("metadata", encoding="utf-8")
+    monkeypatch.setattr(app_module, "MEDIA_TV_ROOT", root)
+    app.state.timer_service.last_library = LibraryIndex(
+        movies=(MovieFile(movie, "film", (), 2020, "current", None, None, None, None, (), ()),),
+        by_canonical_key={},
+        scan_errors=(),
+        scanned_roots=(str(root),),
+    )
+
+    async def scenario(web):
+        await web.post("/api/auth/login", json={"username": "admin", "password": ADMIN_PASSWORD})
+        moved = await web.post("/api/library/move", json={"sources": [movie.as_posix()], "target_directory": target.as_posix()})
+        undo_status = await web.get("/api/library/move-undo")
+        undone = await web.post("/api/library/move-undo")
+        return moved, undo_status, undone
+
+    moved, undo_status, undone = run(app, scenario)
+
+    assert moved.status_code == 200
+    assert moved.json()["moved"]
+    assert undo_status.json() == {"available": True, "count": 1}
+    assert undone.status_code == 200
+    assert movie.read_bytes() == b"film"
+    assert movie.with_suffix(".nfo").read_text(encoding="utf-8") == "metadata"
+    assert not (target / movie.name).exists()
+
+def test_admin_moves_dedicated_series_directory_and_undoes_it(tmp_path: Path, monkeypatch) -> None:
+    app = make_app(tmp_path)
+    root = tmp_path / "media" / "tv"
+    series = root / "SerienHD" / "Wilsberg"
+    target = root / "DokHD"
+    series.mkdir(parents=True)
+    target.mkdir(parents=True)
+    episode_one = series / "Season 1" / "Wilsberg (1) - Episode 1.mkv"
+    episode_two = series / "Season 1" / "Wilsberg (2) - Episode 2.mkv"
+    episode_three = series / "Season 2" / "Wilsberg (3) - Episode 3.mkv"
+    episode_one.parent.mkdir(parents=True)
+    episode_three.parent.mkdir(parents=True)
+    episode_one.write_bytes(b"one")
+    episode_two.write_bytes(b"two")
+    episode_three.write_bytes(b"three")
+    monkeypatch.setattr(app_module, "MEDIA_TV_ROOT", root)
+    movies = tuple(
+        MovieFile(path, path.stem, (), None, "current", None, None, None, None, (), ())
+        for path in (episode_one, episode_two, episode_three)
+    )
+    app.state.timer_service.last_library = LibraryIndex(movies, {}, (), (str(root),))
+
+    async def scenario(web):
+        await web.post("/api/auth/login", json={"username": "admin", "password": ADMIN_PASSWORD})
+        moved = await web.post("/api/library/move", json={"sources": [episode_one.as_posix(), episode_two.as_posix()], "target_directory": target.as_posix(), "series": True, "series_name": "Wilsberg"})
+        moved_path = target / "Wilsberg" / "Season 1" / episode_one.name
+        content_after_move = moved_path.read_bytes() if moved_path.exists() else None
+        episode_three_moved = (target / "Wilsberg" / "Season 2" / episode_three.name).read_bytes() if (target / "Wilsberg" / "Season 2" / episode_three.name).exists() else None
+        undone = await web.post("/api/library/move-undo")
+        return moved, undone, content_after_move, episode_three_moved
+
+    moved, undone, content_after_move, episode_three_moved = run(app, scenario)
+
+    assert moved.status_code == 200
+    assert moved.json()["moved"][0]["kind"] == "directory"
+    assert content_after_move == b"one"
+    assert episode_three_moved == b"three"
+    assert undone.status_code == 200
+    assert episode_one.read_bytes() == b"one"
+    assert episode_two.read_bytes() == b"two"
+    assert episode_three.read_bytes() == b"three"
+
+def test_series_search_syntax_filters_overview_and_media_library(
+    tmp_path: Path, monkeypatch
+) -> None:
+    app = make_app(tmp_path)
+    root = tmp_path / "media" / "tv"
+    genre = root / "DokHD"
+    genre.mkdir(parents=True)
+    names = [
+        "Wilsberg - Folge eins.mkv",
+        "Wilsberg - Folge zwei.mkv",
+        "Wilsberg - Folge drei.mkv",
+        "Einzelfilm - Teil (12).mkv",
+        "Einzelfilm ohne Marker.mkv",
+    ]
+    movies = []
+    for name in names:
+        path = genre / name
+        path.write_bytes(b"video")
+        movies.append(
+            MovieFile(
+                path=path,
+                canonical_key=path.stem.casefold(),
+                aliases=(),
+                year=None,
+                log_status="current",
+                metadata=None,
+                duration_seconds=None,
+                width=None,
+                height=None,
+                audio_codecs=(),
+                audio_channels=(),
+            )
+        )
+    app.state.timer_service.last_library = LibraryIndex(
+        tuple(movies), {}, (), (str(root),)
+    )
+
+    pending_path = tmp_path / "pending" / "Wilsberg - Folge vier.mkv"
+    pending_path.parent.mkdir()
+    pending_path.write_bytes(b"pending")
+    pending_movie = MovieFile(
+        path=pending_path,
+        canonical_key=pending_path.stem.casefold(),
+        aliases=(),
+        year=None,
+        log_status="current",
+        metadata=None,
+        duration_seconds=None,
+        width=None,
+        height=None,
+        audio_codecs=(),
+        audio_channels=(),
+    )
+    monkeypatch.setattr(
+        app.state.timer_service, "pending_movies", lambda: [pending_movie]
+    )
+
+    async def scenario(web):
+        await web.post(
+            "/api/auth/login",
+            json={"username": "admin", "password": ADMIN_PASSWORD},
+        )
+        overview = await web.get(
+            "/api/library", params={"q": "series:yes", "pending": "true"}
+        )
+        library = await web.get("/api/library", params={"q": "series:yes"})
+        non_series = await web.get("/api/library", params={"q": "!series:yes"})
+        return overview, library, non_series
+
+    overview, library, non_series = run(app, scenario)
+
+    expected = {Path(name).stem for name in names if name != "Einzelfilm ohne Marker.mkv"}
+    assert {row["name"] for row in overview.json()["recordings"]} == expected
+    assert [row["name"] for row in overview.json()["pending"]] == ["Wilsberg - Folge vier"]
+    assert {row["name"] for row in library.json()["recordings"]} == expected
+    assert [row["name"] for row in non_series.json()["recordings"]] == ["Einzelfilm ohne Marker"]
+
+
+def test_short_report_includes_an_existing_copy_on_too_short_rows(tmp_path: Path) -> None:
+    from datetime import datetime
+
+    from avior_mediamanagement.maintenance import ShortRecording, ShortScan
+
+    app = make_app(tmp_path)
+    pool = tmp_path / "recording_pool" / "rec_too_short"
+    pool.mkdir(parents=True)
+    video = pool / "Rosemaries Baby_2025-11-02-01-38-00-Das Erste HD (AC3,deu).ts"
+    video.write_bytes(b"recording")
+    library_path = tmp_path / "media" / "tv" / "FilmeHD" / "FilmeHD1" / "Rosemaries Baby.mkv"
+    library_path.parent.mkdir(parents=True)
+    library_path.write_bytes(b"library copy")
+    entry = ShortRecording(
+        stem=video.stem,
+        title="Rosemaries Baby",
+        name="Rosemaries Baby",
+        year=1968,
+        channel="Das Erste HD",
+        recorded_at=datetime(2025, 11, 2, 1, 38),
+        files=(video,),
+        size=video.stat().st_size,
+        planned_seconds=9000,
+        recorded_seconds=7880,
+        tolerance_minutes=5,
+    )
+    copy = MovieFile(
+        path=library_path,
+        canonical_key="rosemariesbaby",
+        aliases=(),
+        year=1968,
+        log_status="current",
+        metadata=None,
+        duration_seconds=7800,
+        width=None,
+        height=None,
+        audio_codecs=(),
+        audio_channels=(),
+    )
+    scan = ShortScan(
+        source=pool,
+        archive=tmp_path / "archive",
+        recordings=(entry,),
+        library_hits={entry.name: copy},
+    )
+
+    report = app.state.timer_service.short_report(scan)
+
+    assert report["too_short"][0]["library_path"] == library_path.as_posix()
 
 def test_the_reader_sees_the_configuration_without_credentials(tmp_path: Path) -> None:
     app = make_app(tmp_path)
@@ -314,3 +578,161 @@ def test_admin_password_recovers_an_account_that_was_never_used(tmp_path: Path) 
     store.set_password("admin", "eigenes-passwort-1", must_change_password=False)
     assert store.ensure_admin("nochmal-1")[1] == ""
     assert store.verify("admin", "eigenes-passwort-1") is not None
+
+
+def test_an_account_of_the_provider_refuses_a_password_login(tmp_path: Path) -> None:
+    """The provider owns these accounts: a password would be a second way in."""
+    app = make_app(tmp_path)
+    users = app.state.users
+    user = users.apply_provider_role("rschiegg", "admin", "sub-rschiegg", email="r@example.org")
+    # A hash that already sits in the row (written before the guard) must not
+    # open a session either.
+    connection = sqlite3.connect(users.path)
+    connection.execute(
+        "UPDATE users SET password = ? WHERE username = ?",
+        (_hash_password("bekanntes-passwort"), "rschiegg"),
+    )
+    connection.commit()
+    connection.close()
+
+    async def scenario(web):
+        login = await web.post(
+            "/api/auth/login",
+            json={"username": "rschiegg", "password": "bekanntes-passwort"},
+        )
+        return login
+
+    login = run(app, scenario)
+
+    assert user.source == "oidc"
+    assert login.status_code == 403
+    assert "Identitätsanbieter" in login.json()["detail"]
+
+
+def test_a_provider_account_gets_no_local_password(tmp_path: Path) -> None:
+    app = make_app(tmp_path)
+    users = app.state.users
+    users.apply_provider_role("rschiegg", "admin", "sub-rschiegg")
+
+    try:
+        users.set_password("rschiegg", "fremdes-passwort-1", must_change_password=False)
+    except AuthError as exc:
+        assert "Identitätsanbieter" in str(exc)
+    else:  # pragma: no cover - the guard is the point of this test
+        raise AssertionError("set_password accepted a provider account")
+
+
+def run_from(app, client, scenario):
+    """Like `run`, but the app sees a fixed client address."""
+
+    async def wrapper():
+        async with app.router.lifespan_context(app):
+            transport = httpx.ASGITransport(app=app, client=client)
+            async with httpx.AsyncClient(transport=transport, base_url="http://test") as web:
+                return await scenario(web)
+
+    return asyncio.run(wrapper())
+
+
+def test_a_known_password_still_works_after_a_few_wrong_ones(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from avior_mediamanagement import app as app_module
+
+    monkeypatch.setattr(app_module, "_LOGIN_DELAY_SECONDS", 0.01)
+    app = make_app(tmp_path)
+
+    async def scenario(web):
+        wrong = [
+            await web.post("/api/auth/login", json={"username": "admin", "password": "falsch-falsch"})
+            for _ in range(3)
+        ]
+        right = await web.post(
+            "/api/auth/login", json={"username": "admin", "password": ADMIN_PASSWORD}
+        )
+        return wrong, right
+
+    wrong, right = run_from(app, ("10.1.2.3", 5000), scenario)
+
+    assert [answer.status_code for answer in wrong] == [401, 401, 401]
+    assert right.status_code == 200
+    assert right.json()["authenticated"] is True
+
+
+def test_too_many_failures_refuse_even_the_correct_password(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from avior_mediamanagement import app as app_module
+
+    monkeypatch.setattr(app_module, "_LOGIN_DELAY_SECONDS", 0.0)
+    monkeypatch.setattr(app_module, "_LOGIN_MAX_FAILURES", 3)
+    app = make_app(tmp_path)
+
+    async def block(web):
+        for _ in range(3):
+            await web.post(
+                "/api/auth/login", json={"username": "admin", "password": "falsch-falsch"}
+            )
+        return await web.post(
+            "/api/auth/login", json={"username": "admin", "password": ADMIN_PASSWORD}
+        )
+
+    async def elsewhere(web):
+        return await web.post(
+            "/api/auth/login", json={"username": "admin", "password": ADMIN_PASSWORD}
+        )
+
+    blocked = run_from(app, ("10.9.9.9", 5000), block)
+    assert blocked.status_code == 429
+    assert int(blocked.headers["retry-after"]) >= 1
+    assert "Fehlversuche" in blocked.json()["detail"]
+    # Another address is a separate bucket.
+    assert run_from(app, ("10.9.9.10", 5000), elsewhere).status_code == 200
+
+
+def test_a_successful_sign_in_clears_the_failure_count(tmp_path: Path, monkeypatch) -> None:
+    from avior_mediamanagement import app as app_module
+
+    monkeypatch.setattr(app_module, "_LOGIN_DELAY_SECONDS", 0.0)
+    monkeypatch.setattr(app_module, "_LOGIN_MAX_FAILURES", 2)
+    app = make_app(tmp_path)
+
+    async def scenario(web):
+        first = await web.post(
+            "/api/auth/login", json={"username": "admin", "password": "falsch-falsch"}
+        )
+        good = await web.post(
+            "/api/auth/login", json={"username": "admin", "password": ADMIN_PASSWORD}
+        )
+        again = await web.post(
+            "/api/auth/login", json={"username": "admin", "password": "falsch-falsch"}
+        )
+        return first, good, again
+
+    first, good, again = run_from(app, ("10.4.4.4", 5000), scenario)
+
+    assert (first.status_code, good.status_code, again.status_code) == (401, 200, 401)
+
+
+def test_the_served_build_is_reported(tmp_path: Path) -> None:
+    """The deploy id and the library scan name what the page answers with."""
+    app = make_app(tmp_path)
+
+    async def scenario(web):
+        config = await web.get("/api/auth/config")
+        anonymous = await web.get("/api/auth/me")
+        await web.post(
+            "/api/auth/login", json={"username": "admin", "password": ADMIN_PASSWORD}
+        )
+        signed_in = await web.get("/api/auth/me")
+        return config, anonymous, signed_in
+
+    config, anonymous, signed_in = run(app, scenario)
+
+    marker = config.json()["deploy"]
+    assert len(marker) == 10
+    assert anonymous.json()["deploy"] == marker
+    assert signed_in.json()["deploy"] == marker
+    # No scan yet in this state directory: the honest answer is no version.
+    assert config.json()["library"] == ""
+    assert signed_in.json()["library"] == ""

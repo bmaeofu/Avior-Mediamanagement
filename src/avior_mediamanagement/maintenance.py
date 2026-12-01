@@ -116,7 +116,7 @@ class PoolMatch:
     library_size: int
     name: str
     year: int | None
-    # Better, equal or worse than the library copy it matched by name.
+    # The library copy's verdict: better when the copy has the better file.
     verdict: str = "equal"
     # What the library copy actually is, so a name match can be judged.
     library_duration_seconds: float | None = None
@@ -135,25 +135,16 @@ class PoolScan:
 
     @property
     def duplicates(self) -> tuple[PoolMatch, ...]:
-        """Name matches whose copy the plan would not replace.
-
-        A pool recording with the better picture is no duplicate: discarding it
-        would throw away the copy the operator wants. The same holds when any
-        library copy would be replaced - a broken log, encoding errors or a
-        `log_include` hit. It is offered under "unique" instead, where a move
-        stays a manual decision.
-        """
-        replaceable = {
-            match.recording.stem for match in self.matches if match.verdict == "better"
-        }
-        return tuple(
-            match for match in self.matches if match.recording.stem not in replaceable
-        )
+        """Pool recordings with a library match, regardless of quality verdict."""
+        return self.matches
 
     @property
     def unique(self) -> tuple[PoolRecording, ...]:
-        matched = {match.recording.stem for match in self.duplicates}
-        return tuple(rec for rec in self.recordings if rec.stem not in matched)
+        """Pool recordings with no match in the current library index."""
+        matched = {match.recording.stem for match in self.matches}
+        return tuple(
+            recording for recording in self.recordings if recording.stem not in matched
+        )
 
     def match_for(self, stem: str) -> PoolMatch | None:
         return next((match for match in self.matches if match.recording.stem == stem), None)
@@ -173,9 +164,12 @@ def sidecar_fields(path: Path, *, as_written: bool = False) -> dict[str, str]:
     `as_written` keeps the bytes Avior-Go reads instead of the decoded text; the
     name built from those bytes is the one its file names answer to.
     """
-    if not path.is_file():
+    try:
+        if not path.is_file():
+            return {}
+        text = read_text_as_written(path) if as_written else read_text_file(path)
+    except OSError:
         return {}
-    text = read_text_as_written(path) if as_written else read_text_file(path)
     fields: dict[str, str] = {}
     for line in text.splitlines():
         if "=" not in line:
@@ -420,28 +414,19 @@ def scan_pool(
     index: LibraryIndex,
     policy: PoolPolicy | None = None,
     quality: QualityConfig | None = None,
-    log_reader: Callable[[MovieFile], LogFacts | None] | None = None,
-    lower_quality_action: str = "discard",
+    probe: Callable[[Path], MediaFacts | None] | None = None,
+    log_facts: Callable[[Path], LogFacts | None] | None = None,
 ) -> PoolScan:
-    """Match every recording in the pool against the library index.
+    """Match every recording in the pool against the current library index.
 
-    Read-only: the scan reports what *could* be moved, and leaves the decision
-    to the operator. A name that exists in the library makes the pool recording
-    redundant - the rule Avior-Go applies when it decides what to keep. With a
-    log reader the same criteria as the timer plan apply: a library copy the plan
-    would replace does not make the pool file redundant.
+    A name match places a recording in the library group regardless of quality.
+    The match carries a separate verdict comparing the pool and library copies.
+    The scan is read-only and leaves moves to the operator.
     """
     policy = policy or PoolPolicy()
     recordings: list[PoolRecording] = []
     matches: list[PoolMatch] = []
     errors: list[str] = []
-    facts: dict[Path, LogFacts | None] = {}
-
-    def read_log(movie: MovieFile) -> LogFacts | None:
-        """One log read per library file, however many pool rows hit it."""
-        if movie.path not in facts:
-            facts[movie.path] = log_reader(movie)
-        return facts[movie.path]
 
     if not source.is_dir():
         return PoolScan(source=source, archive=archive, errors=(f"pool folder not available: {source}",))
@@ -476,24 +461,14 @@ def scan_pool(
                     library_duration_seconds=movie.duration_seconds,
                     library_width=movie.width,
                     library_height=movie.height,
-                    verdict=(
-                        quality_verdict(
-                            recording,
-                            movie,
-                            resolution_min_improvement_percent=(
-                                quality.resolution_min_improvement_percent if quality else 20
-                            ),
-                        )
-                        if log_reader is None
-                        else pool_copy_verdict(
-                            recording,
-                            movie,
-                            read_log,
-                            resolution_min_improvement_percent=(
-                                quality.resolution_min_improvement_percent if quality else 20
-                            ),
-                            lower_quality_action=lower_quality_action,
-                        )
+                    verdict=library_copy_verdict(
+                        recording,
+                        movie,
+                        probe,
+                        log_facts=log_facts,
+                        resolution_min_improvement_percent=(
+                            quality.resolution_min_improvement_percent if quality else 20
+                        ),
                     ),
                 )
             )
@@ -522,93 +497,148 @@ def video_file(files: Iterable[Path]) -> Path | None:
     )
 
 
+def _audio_class(layout: str | None, channels: int = 0) -> str | None:
+    """`multichannel`, `stereo` or None - the layout class, never a count."""
+    value = (layout or "").strip().casefold()
+    if value in {"5.1", "5.0"}:
+        return "multichannel"
+    if value in {"2.0", "stereo"}:
+        return "stereo"
+    if channels >= 5:
+        return "multichannel"
+    if channels == 2:
+        return "stereo"
+    return None
+
+
 def quality_verdict(
     recording: PoolRecording,
     movie: MovieFile,
     *,
     resolution_min_improvement_percent: int = 20,
 ) -> str:
-    """Compare picture and audio quality with an existing library copy.
+    """Compare picture and audio with a library copy, seen from the pool recording.
+
+    Audio first, and only by layout class: multichannel (5.0 or 5.1) against
+    stereo, never a channel count - a re-encode can invent channels that the
+    broadcast never had. A difference in the soundtrack ends the comparison.
+
+    Picture: better only when the pixel count improves by
+    `resolution_min_improvement_percent`, any drop counts as worse, and the same
+    size is equal.
 
     Recording length is not a quality dimension. Short-pool completeness is
     evaluated separately against the planned slot using minute-based tolerances.
     """
-    pool_pixels = (recording.width or 0) * (recording.height or 0)
-    movie_pixels = (movie.width or 0) * (movie.height or 0)
-    pool_channels = {"5.1": 6, "2.0": 2}.get(recording.audio or "", 0)
-    movie_channels = max(movie.audio_channels or (0,))
+    pool_class = _audio_class(recording.audio)
+    copy_class = _audio_class(None, max(movie.audio_channels or (0,)))
+    if pool_class and copy_class and pool_class != copy_class:
+        return "better" if pool_class == "multichannel" else "worse"
 
-    if pool_pixels and movie_pixels:
-        pool_rank = pool_pixels + pool_channels * 100_000
-        movie_rank = movie_pixels + movie_channels * 100_000
+    pool_pixels = (recording.width or 0) * (recording.height or 0)
+    copy_pixels = (movie.width or 0) * (movie.height or 0)
+    if pool_pixels and copy_pixels:
         threshold = max(0, resolution_min_improvement_percent) / 100
-        if pool_rank >= movie_rank * (1 + threshold):
+        if pool_pixels >= copy_pixels * (1 + threshold):
             return "better"
-        if movie_rank >= pool_rank * (1 + threshold):
-            return "worse"
-    elif pool_channels and movie_channels:
-        # No picture size on one side: the audio still says something.
-        if pool_channels > movie_channels:
-            return "better"
-        if pool_channels < movie_channels:
+        if pool_pixels < copy_pixels:
             return "worse"
 
     return "equal"
 
 
-def pool_copy_verdict(
-    recording: PoolRecording,
+def _pool_copy_verdict(
+    recording: PoolRecording | ShortRecording,
     movie: MovieFile,
-    read_log: Callable[[MovieFile], LogFacts | None],
+    probe: Callable[[Path], MediaFacts | None] | None,
     *,
+    log_facts: Callable[[Path], LogFacts | None] | None = None,
     resolution_min_improvement_percent: int = 20,
-    lower_quality_action: str = "discard",
 ) -> str:
-    """The planner's question for a pool recording: would it be kept at all?
+    """Compare picture and audio of the pool recording with the library copy.
 
-    "better" means the pool file would survive Avior-Go's duplicate handling, so
-    it is not redundant: a better recording replaces the copy or is kept beside
-    it, and a worse one is kept beside it when `lower_quality_action` says
-    `keep` - both are encoded. A worse file with `discard` is thrown away, so it
-    stays a duplicate whatever the library log says.
-
-    Otherwise the library copy decides: a missing or unusable log, encoding
-    errors or a `log_include` hit make the pool file the replacement the plan
-    would record.
+    The sidecar supplies the copy's quality only - its log states the layout and
+    resolution an indexed entry may lack. Error counts stay out of this
+    comparison: they are the pool file's own defect count and a separate
+    question from which of the two files is the better one.
     """
-    facts = read_log(movie)
-    verdict = quality_verdict(
-        recording,
-        _movie_with_log_quality(movie, facts),
+    sidecar = log_facts(movie.path) if log_facts is not None else None
+    copy_width, copy_height = movie.width, movie.height
+    copy_channels = max(movie.audio_channels or (0,))
+    pool_width, pool_height, pool_layout = recording.width, recording.height, recording.audio
+
+    if (not (copy_width and copy_height) or not copy_channels) and sidecar is not None:
+        copy_width = copy_width or sidecar.width
+        copy_height = copy_height or sidecar.height
+        copy_channels = copy_channels or (6 if sidecar.multichannel else 2)
+    if probe is not None and (not (copy_width and copy_height) or not copy_channels):
+        facts = probe(movie.path)
+        if facts is not None:
+            copy_width = copy_width or facts.width
+            copy_height = copy_height or facts.height
+            copy_channels = copy_channels or facts.audio_channels
+    if probe is not None and not ((copy_width and copy_height) or copy_channels):
+        return "better"
+
+    if probe is not None and not ((pool_width and pool_height) or pool_layout):
+        video = video_file(recording.files)
+        facts = probe(video) if video is not None else None
+        if facts is not None:
+            pool_width = pool_width or facts.width
+            pool_height = pool_height or facts.height
+            pool_layout = pool_layout or audio_layout(facts.audio_channels)
+
+    return quality_verdict(
+        replace(recording, width=pool_width, height=pool_height, audio=pool_layout),
+        replace(
+            movie,
+            width=copy_width,
+            height=copy_height,
+            audio_channels=(copy_channels,) if copy_channels else (),
+        ),
         resolution_min_improvement_percent=resolution_min_improvement_percent,
     )
-    if verdict == "worse":
-        return verdict if lower_quality_action == "discard" else "better"
-    if facts is None or not facts.usable or facts.errors > 0 or facts.include_hits:
-        return "better"
-    return verdict
 
 
-def _movie_with_log_quality(
-    movie: MovieFile, facts: LogFacts | None
-) -> MovieFile:
-    """Fill the picture and audio a name-only library index does not carry.
+# The same comparison read from the library side: the pool's "better" is the
+# copy's "worse".
+_LIBRARY_VERDICT = {"better": "worse", "worse": "better", "equal": "equal"}
 
-    The walk reads names, so `width`, `height` and `audio_channels` stay empty for
-    most entries; the recording log beside the file states them. Without this the
-    comparison could only ever answer "equal".
+
+def library_copy_verdict(
+    recording: PoolRecording | ShortRecording,
+    movie: MovieFile,
+    probe: Callable[[Path], MediaFacts | None] | None,
+    *,
+    log_facts: Callable[[Path], LogFacts | None] | None = None,
+    resolution_min_improvement_percent: int = 20,
+) -> str:
+    """How the library copy compares with the pool recording - the "Existing verdict".
+
+    "better" means the copy is the better file: a multichannel soundtrack where
+    the recording has stereo, the higher resolution, or both together; "worse"
+    is the reverse case, "equal" when neither side wins. Strictly a property of
+    the two files - `lower_quality_action` and `higher_quality_action` say what
+    avior-go does with a file and never change which of the two is the better one.
     """
-    if facts is None:
-        return movie
-    channels = movie.audio_channels
-    if not channels and facts.multichannel is not None:
-        channels = (6,) if facts.multichannel else (2,)
-    return replace(
-        movie,
-        width=movie.width or facts.width,
-        height=movie.height or facts.height,
-        audio_channels=channels,
-    )
+    return _LIBRARY_VERDICT[
+        _pool_copy_verdict(
+            recording,
+            movie,
+            probe,
+            log_facts=log_facts,
+            resolution_min_improvement_percent=resolution_min_improvement_percent,
+        )
+    ]
+
+
+def audio_layout(channels: int) -> str | None:
+    """The two layouts Avior-Go names in a file name."""
+    if channels >= 6:
+        return "5.1"
+    if channels == 2:
+        return "2.0"
+    return None
 
 
 def _safe_size(path: Path) -> int:
@@ -698,38 +728,6 @@ ELAPSED = re.compile(r"^\s*\d{2}:\d{2}:\d{2} / (\d{2}:\d{2}:\d{2}) ", re.MULTILI
 # "[0] Duration=00:45:00" - the slot DVBMS planned.
 PLANNED = re.compile(r"^Duration=(\d{2}:\d{2}:\d{2})\r?$", re.MULTILINE)
 
-# "DuplicateLengthCheckModule: no encode - new recording incomplete: ..." - the
-# verdict that put the file where it is. The pool folder is filled by a script
-# that greps this line, so the card shows the same line. The module exists in
-# Avior-Go but is switched off on the current installation, so the line only
-# appears in reports written before that change.
-DUPE_VERDICT = re.compile(r"^DuplicateLengthCheckModule:\s*(.+?)\r?$", re.MULTILINE)
-
-
-def info_log_verdict(info_log: Path) -> str | None:
-    """The line Avior-Go wrote about this recording, verbatim.
-
-    The pool folder is filled by a script that greps this line, so the card shows
-    the same sentence. The wording differs between Avior-Go versions, so nothing
-    parses it.
-
-    The `DupPath` in the same block is deliberately not read: it names the copy of
-    a comparison that already happened, and that name is outdated as soon as the
-    library file is renamed or moved. Which copy exists now is answered by the
-    name search, which asks the current index.
-    """
-    if not info_log.is_file():
-        return None
-    content = read_text_file(info_log)
-    match = DUPE_VERDICT.search(content)
-    if match is None:
-        return None
-    value = match.group(1).strip()
-    if value.casefold().startswith("no encode - "):
-        value = value[len("no encode - ") :].strip()
-    return value or None
-
-
 def hms_seconds(value: str) -> int | None:
     parts = value.split(":")
     if len(parts) != 3 or not all(part.isdigit() for part in parts):
@@ -813,8 +811,12 @@ class ShortRecording:
     audio: str | None = None
     width: int | None = None
     height: int | None = None
-    # The duplicate-length verdict from the .INFO.log, verbatim.
-    verdict: str | None = None
+    # The `Errors:` sum from this recording's own log.
+    errors: int | None = None
+    # The library copy's verdict: "better" when the copy is the better file,
+    # "worse" when this recording is, "equal" when neither wins. Without a copy
+    # there is nothing to compare.
+    comparison: str | None = None
 
     @property
     def shortfall_seconds(self) -> int:
@@ -858,10 +860,10 @@ class ShortScan:
     # holds needs no re-encode - it belongs in the recycle bin.
     duplicates: tuple[ShortRecording, ...] = ()
     unique: tuple[ShortRecording, ...] = ()
-    # The library copy behind a duplicate, per recording name.
+    # One indexed library copy per recording name, regardless of which copy is better.
     library_hits: dict[str, MovieFile] = field(default_factory=dict)
-    # Recordings whose copy is better than what the library holds: keeping them
-    # is the point, so they are never offered for a move.
+    # Recordings whose picture or sound beats the library copy they match:
+    # keeping them is the point, so they are not offered for a move.
     better_copies: frozenset[str] = frozenset()
 
     @property
@@ -869,7 +871,7 @@ class ShortScan:
         return tuple(entry for entry in self.recordings if entry.too_short)
 
     def library_match_for(self, name: str) -> MovieFile | None:
-        """The library copy that makes this recording redundant, if any."""
+        """The indexed library copy, whether or not the pool copy is a duplicate."""
         return self.library_hits.get(name)
 
     def match_for(self, stem: str) -> ShortMatch | None:
@@ -881,18 +883,18 @@ class ShortScan:
         return ShortMatch(recording=entry, reason="the library already holds this recording")
 
     def move_candidate(self, stem: str) -> ShortRecording | None:
-        """A recording only moves while it is still too short.
+        """The selected pool recording, unless a better copy is protected.
 
-        Nothing is kept back here: the tolerance decides, so a file that grew
-        since the last scan stays.
+        An incomplete recording is still recyclable even when its picture is
+        better than the library copy; its shortfall is the operator's reason to
+        remove it.
         """
-        # Every recording in the pool is a possible move target: the operator
-        # picks the row, and the folder list shows what is there. What is not
-        # offered for a move is a copy that is better than the library's.
         entry = next((item for item in self.recordings if item.stem == stem), None)
         if entry is None:
             return None
-        return None if entry.stem in self.better_copies else entry
+        if entry.stem in self.better_copies and not entry.too_short:
+            return None
+        return entry
 
 
 def scan_short(
@@ -902,8 +904,8 @@ def scan_short(
     policy: PoolPolicy | None = None,
     library: LibraryIndex | None = None,
     quality: QualityConfig | None = None,
-    log_reader: Callable[[MovieFile], LogFacts | None] | None = None,
-    lower_quality_action: str = "discard",
+    probe: Callable[[Path], MediaFacts | None] | None = None,
+    log_facts: Callable[[Path], LogFacts | None] | None = None,
 ) -> ShortScan:
     """Compare what was recorded with what the sidecar planned.
 
@@ -913,13 +915,6 @@ def scan_short(
     library will read once the file is converted.
     """
     policy = policy or PoolPolicy()
-    facts: dict[Path, LogFacts | None] = {}
-
-    def read_log(movie: MovieFile) -> LogFacts | None:
-        """One log read per library file, however many pool rows hit it."""
-        if movie.path not in facts:
-            facts[movie.path] = log_reader(movie)
-        return facts[movie.path]
 
     if not source.is_dir():
         return ShortScan(source=source, archive=archive, errors=(f"pool folder not available: {source}",))
@@ -980,7 +975,6 @@ def scan_short(
             source / f"{stem}.log", policy.resolution_pattern
         )
         identities[stem] = identity
-        verdict = info_log_verdict(source / f"{stem}.ts.INFO.log")
         recordings.append(
             ShortRecording(
                 stem=stem,
@@ -990,14 +984,16 @@ def scan_short(
                 channel=channel,
                 recorded_at=recorded_at,
                 files=files,
-                size=sum(item.stat().st_size for item in files),
+                # The share can refuse a stat; a size of zero is no reason to
+                # lose the whole task.
+                size=sum(_safe_size(item) for item in files),
                 planned_seconds=planned,
                 recorded_seconds=actual,
                 tolerance_minutes=tolerance_for(planned, rules).minutes,
                 audio=pool_audio_layout(source / f"{stem}.log", policy.audio_window_seconds),
                 width=video_width,
                 height=video_height,
-                verdict=verdict,
+                errors=pool_log_errors(source / f"{stem}.log"),
             )
         )
 
@@ -1013,45 +1009,44 @@ def scan_short(
         # name or in the release year.
         by_avior = avior_index(library.movies, policy.strip_patterns) if policy.strip_patterns else {}
         tiers = quality_tier_index(library.movies, policy.quality_tier_pattern)
-        for recording in recordings:
+        for recording_index, recording in enumerate(recordings):
             # The copy is answered by the name search over the current index. The
             # `DupPath` in Avior-Go's own report names the file of a comparison
             # that already happened and goes stale as soon as that file is renamed.
             hits = library_candidates(library, identities[recording.stem], by_avior, tiers)
-            # One copy the recording does not beat is enough: the film is here.
-            # A copy the plan would replace keeps the recording unique.
+            # Group membership depends on the library match, not its verdict.
             threshold = quality.resolution_min_improvement_percent if quality else 20
             verdicts = [
                 (
                     movie,
-                    quality_verdict(
+                    library_copy_verdict(
                         recording,
                         movie,
+                        probe,
+                        log_facts=log_facts,
                         resolution_min_improvement_percent=threshold,
-                    )
-                    if log_reader is None
-                    else pool_copy_verdict(
-                        recording,
-                        movie,
-                        read_log,
-                        resolution_min_improvement_percent=threshold,
-                        lower_quality_action=lower_quality_action,
                     ),
                 )
                 for movie in hits
             ]
-            matches = [movie for movie, verdict in verdicts if verdict != "better"]
-            replaced = [movie for movie, verdict in verdicts if verdict == "better"]
-            if replaced or not matches:
-                if hits:
-                    # The recording would replace a copy (better picture, broken
-                    # log) or is longer than every copy: keeping it is the point,
-                    # so it is never offered for a move.
-                    better.add(recording.stem)
-                unique.append(recording)
+            if hits:
+                hits_by_name.setdefault(recording.name, hits[0])
+            # "worse" is the library copy's verdict, so this recording is the
+            # better file and must survive the recycle bin.
+            replaced = [movie for movie, verdict in verdicts if verdict == "worse"]
+            # Prefer a copy this recording does not beat; if it beats them all,
+            # the first one names the comparison.
+            decided = next(
+                (verdict for _movie, verdict in verdicts if verdict != "worse"), None
+            ) or next((verdict for _movie, verdict in verdicts), None)
+            if replaced:
+                better.add(recording.stem)
+            if hits:
+                compared = replace(recording, comparison=decided)
+                recordings[recording_index] = compared
+                duplicates.append(compared)
             else:
-                duplicates.append(recording)
-                hits_by_name[recording.name] = matches[0]
+                unique.append(recording)
 
     return ShortScan(
         source=source,

@@ -102,6 +102,14 @@ class MediaConfig(StrictModel):
     # in the Media Library search while the library has no hit - named as
     # Avior-Go will name them - but never enter the index the planner decides on.
     pending_paths: tuple[str, ...] = ()
+    # Where the film database's file paths live in this container. It stores them
+    # as Kodi sees them, rooted at "/media"; the same files sit under these roots
+    # here, so both spellings are kept and a library row finds its film either
+    # way. Kodi and Avior reach the same share, only through different mounts.
+    kodi_path_roots: tuple[str, ...] = ("/media/tv",)
+    # A work is "new" for this many days after it arrived - a state the
+    # collection computes, which expires on its own. 0 turns the state off.
+    new_window_days: int = Field(default=90, ge=0)
 
     # Series banners that broadcasters prepend and the EPG omits, e.g.
     # "Heiter bis toedlich - Morden im Norden (3)". The planner also tries the
@@ -412,6 +420,11 @@ class TimerConfig(StrictModel):
     # sequential behaviour. Adds and edits stay sequential: they carry PDC
     # monitoring, where a wrong order breaks the recording.
     parallel_deletes: int = Field(default=4, ge=1, le=16)
+    # No cycle - scheduled or manual - edits, repurposes or deletes a timer
+    # whose recording starts now or within this many minutes. A late EPG
+    # correction would otherwise wreck a recording that is about to run; the
+    # timer waits for the next cycle instead. 0 turns the window off.
+    freeze_window_minutes: int = Field(default=30, ge=0)
     # Daily start of the automatic cycle, in `timezone` ("22:30"). Empty keeps
     # the EPG-driven schedule: a cycle waits for the next EPG refresh.
     schedule_at: time | None = None

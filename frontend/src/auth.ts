@@ -16,6 +16,10 @@ export function roleLabel(role: string): string {
 
 export interface SessionUser {
   username: string;
+  /** The deployed code's id, e.g. "8bdf0baebc"; empty when unknown. */
+  deploy?: string;
+  /** The scan the library views show, e.g. "2026-11-30 13:44". */
+  library?: string;
   role: Role;
   must_change_password: boolean;
   created_at?: string;
@@ -56,6 +60,11 @@ export async function fetchSession(): Promise<SessionUser | null> {
     username: body.username,
     role: body.role,
     must_change_password: Boolean(body.must_change_password),
+    // The page uses these: the deploy and library marker in the header and the
+    // account's origin in the Accounts tab.
+    source: body.source,
+    deploy: body.deploy,
+    library: body.library,
   };
 }
 
@@ -115,6 +124,8 @@ export async function resetPassword(username: string, password: string): Promise
 
 
 export interface AuthConfig {
+  deploy?: string;
+  library?: string;
   local_login: boolean;
   oidc_enabled: boolean;
   oidc_login_url: string;

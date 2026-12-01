@@ -1,9 +1,10 @@
 from __future__ import annotations
 
+from functools import lru_cache
+
 import os
 import re
 from dataclasses import dataclass, field, replace
-from functools import lru_cache
 from datetime import datetime
 from pathlib import Path
 from typing import Sequence
@@ -14,8 +15,6 @@ from movie_metadata.metadata import extract_txt_metadata
 # existing acceptable copy when the planner decides whether an airing is recorded
 # again - the operator's rule, and Avior-Go re-encodes to .mkv.
 LIBRARY_SUFFIXES = (".mkv", ".mp4")
-
-# DVBMS writes its logs in the Windows code page, not in UTF-8: "erzählt" arrived
 # as "erzählt" and every reading with errors="replace" produced "erz�hlt".
 _TEXT_ENCODINGS = ("utf-8", "cp1252", "latin-1")
 
@@ -449,6 +448,54 @@ def _sidecar_year(base: str) -> int | None:
     return None
 
 
+
+
+def sidecar_fields(recording: Path) -> tuple[int | None, str | None, int | None]:
+    """The cached release year, Info line and duration from a recording sidecar."""
+    base = str(recording.with_suffix(""))
+    for suffix in (".txt", ".log"):
+        try:
+            modified = Path(base + suffix).stat().st_mtime
+        except OSError:
+            continue
+        return _sidecar_fields(base, modified)
+    return None, None, None
+
+
+@lru_cache(maxsize=8192)
+def _sidecar_series_fields(
+    path: str, modified: float
+) -> tuple[str | None, str | None]:
+    try:
+        text = read_text_file(Path(path))
+    except OSError:
+        return None, None
+    title = series = None
+    for line in text.splitlines():
+        key, separator, value = line.partition("=")
+        if not separator:
+            continue
+        field = key.strip().casefold()
+        value = value.strip() or None
+        if field == "title" and title is None:
+            title = value
+        elif field == "series" and series is None:
+            series = value
+    return title, series
+
+
+def sidecar_series_fields(recording: Path) -> tuple[str | None, str | None]:
+    """The `.txt` Title and Series fields, cached per sidecar version."""
+    path = sidecar_path(recording, "txt")
+    if path is None:
+        return None, None
+    try:
+        modified = path.stat().st_mtime
+    except OSError:
+        return None, None
+    return _sidecar_series_fields(str(path), modified)
+
+
 @lru_cache(maxsize=4096)
 def _log_facts_cached(
     path: str,
@@ -456,6 +503,7 @@ def _log_facts_cached(
     resolution_pattern: str,
     audio_window_seconds: int,
     include_terms: tuple[str, ...],
+    exclude_terms: tuple[str, ...],
 ) -> LogFacts | None:
     try:
         text = read_text_file(Path(path))
@@ -466,6 +514,7 @@ def _log_facts_cached(
         resolution_pattern=resolution_pattern,
         audio_window_seconds=audio_window_seconds,
         include_terms=include_terms,
+        exclude_terms=exclude_terms,
     )
 
 
@@ -475,6 +524,7 @@ def log_facts(
     resolution_pattern: str,
     audio_window_seconds: int,
     include_terms: Sequence[str] = (),
+    exclude_terms: Sequence[str] = (),
 ) -> LogFacts | None:
     """Read the recording log beside one movie, cached per file version.
 
@@ -487,6 +537,7 @@ def log_facts(
         resolution_pattern=resolution_pattern,
         audio_window_seconds=audio_window_seconds,
         include_terms=include_terms,
+        exclude_terms=exclude_terms,
     )
 
 
@@ -496,6 +547,7 @@ def log_facts_for(
     resolution_pattern: str,
     audio_window_seconds: int,
     include_terms: Sequence[str] = (),
+    exclude_terms: Sequence[str] = (),
 ) -> LogFacts | None:
     """The same read for a path that never became a MovieFile - a row of the
     library index, which is name-only and carries no quality facts."""
@@ -510,6 +562,7 @@ def log_facts_for(
         resolution_pattern,
         audio_window_seconds,
         tuple(include_terms),
+        tuple(exclude_terms),
     )
 
 

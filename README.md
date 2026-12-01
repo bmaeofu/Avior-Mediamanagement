@@ -40,8 +40,74 @@ GUI hides the tabs that go with it.
 | Role | May open |
 |---|---|
 | `admin` | everything, and is the only role that manages accounts |
-| `user_ti` | Overview, Chat, Timer planning, Timers |
+| `user_ti` | Overview, Chat, Timer planning, Timers, Filmdatenbank |
 | `user_ro` | Overview, Chat |
+
+### The film database tab
+
+**Filmdatenbank** embeds the film database (`vendor/movie-db`, the source tree of
+`bmaeofu/movie-db`; vendored because the stack deploy does not fetch submodules -
+changes there are copied back to that repository) as a second container of this
+stack: `movie-db` serves
+`http://movie-db:3000` inside the compose network, this service proxies it under
+`/movie-db/` and forwards the signed-in identity as `x-user-id`, `x-user-name`,
+`x-user-email` and `x-user-groups`. The film database therefore has no login of
+its own and needs no session; a request without those headers is refused.
+
+The proxied client is built on the first `/movie-db` request, not at start: it
+loads the TLS certificate store, which costs a quarter of a second on Windows.
+
+**Abspielen** in the film dialog hands the file to the client's player
+(`dvbplay://` on the desktop, an SMB intent on Android). Because the dialog runs
+inside this application's iframe, the click navigates the **top** window: browsers
+refuse to launch an external protocol from a sub-frame. The standalone film
+database keeps navigating its own window.
+
+The film database's own data names files as Kodi sees them (`/media/FilmeHD/…`),
+while the share is mounted here one level deeper (`/media/tv/FilmeHD/…`); the
+container resolves a stored path at the direct place first and then under
+`MEDIA_PATH_PREFIX` (default `/media/tv`), which is what makes the posters and
+file links of the Kodi entries appear. A movie whose database row has no
+`poster_url` gets the Kodi poster beside the recording (`<Name>-poster.jpg`) -
+the files are there even when the scrape never stored the URL. The path is written
+back on that first view, so the disk is searched once per film. The Kodi root
+(`/media`) is removed
+before joining: `…/media/tv/media/FilmeHD/…` never existed, and the player
+received a path that does not resolve. **Abspielen** hands the *resolved* path to
+the client (`dvbplay://192.168.178.75/media/tv/FilmeHD/…`), so the dialog opens
+the file that is really on the share.
+
+The stack needs `TMDB_API_KEY` (and optionally `OMDB_API_KEY`) for that container,
+and the data directory exists once:
+
+```sh
+mkdir -p /mnt/user/appdata/avior_mediamanagement/movie-db
+cp -a /mnt/user/appdata/movie-db/filmdatenbank.db* /mnt/user/appdata/avior_mediamanagement/movie-db/
+chown -R 99:100 /mnt/user/appdata/avior_mediamanagement/movie-db
+```
+
+Everything a person says about a work - seen, wanted, own rating, watch status
+and note - lives in **one** store, `state/media-marks.sqlite`: one row per account
+and work, keyed by `tmdb:<id>` when the metadata names it and by the Avior name
+key otherwise, with an alias table joining the two spellings. The media library
+and the film database therefore read and write the same row. Every library row
+offers **Seen** and **Wanted** as checkboxes plus **MARKS** for the own rating,
+watch status and note; the lists show rating and status as sortable columns. The two files that
+held this separately (`library-marks.sqlite` and `movie-user-data.sqlite`) are
+read into that table once at the first start and can stay as backups.
+
+`tools/import_movie_db_userdata.py` moves the old rows over: it maps each old user
+name to an account by name or by the local part of the provider address, prints
+`NICHT ZUGEORDNET` for names it cannot place, and only drops the old tables when
+every name was placed:
+
+```sh
+python tools/import_movie_db_userdata.py   --films /mnt/user/appdata/avior_mediamanagement/movie-db/filmdatenbank.db   --users /mnt/user/appdata/avior_mediamanagement/state/users.sqlite   --target /mnt/user/appdata/avior_mediamanagement/state/media-marks.sqlite   --apply
+```
+
+`--map ALT=KONTO` assigns a name by hand; `--drop` removes the old tables once
+nothing is left unassigned, and refuses to run without a
+`filmdatenbank.db.pre-import` copy beside the database.
 
 ### Single sign-on
 
@@ -65,6 +131,18 @@ overrides that default:
 ```
 [auth] Erstes Konto 'admin' angelegt (Standard), Startpasswort: admin
 ```
+
+The header and the login card name the deployed build and the library scan
+(`8bdf0baebc · 2026-11-30 13:44`). The deploy id is the image's git commit when
+the build received `GIT_SHA` (compose passes it to the image as
+`AVIOR_DEPLOY_SHA`); without it the service hashes the package it runs, so the
+marker still changes with every code change and never goes stale. The second
+value is the `scanned_at` of the library index the views read. A browser that
+still shows an older id runs an older page or an older container.
+
+A wrong password is answered with a growing delay (after three attempts) and the
+client address is refused for five minutes after ten failures, so the form cannot
+be used to guess passwords. The counter is in memory: a restart forgets it.
 
 Every account - the first one included - must replace its initial password at
 the first sign-in; until then the account can do nothing else. The default
@@ -99,7 +177,7 @@ what the database holds. The cookie is `HttpOnly` and `SameSite=Lax`; it is not
 
 - `server.base_url`: HTTP(S) base URL for DVBViewer Media Server.
 - `epg.refresh_interval_seconds`: how often the full EPG is fetched from DVBMS. Default 43200 (12 h), matching DVBMS's own EPG update cycle. Between refreshes the stored snapshot in `/state/epg.sqlite` is used, so a container restart needs no fetch. Events that have already ended are never returned from the store.
-- `avior_go.mongo_url`: MongoDB connection URL, e.g. `mongodb://192.168.178.75:27017`. The app reads `Avior.name_exclude`, `Avior.sub_exclude`, `Avior.log_include`, `Avior.duplicate_strip_patterns`, `Avior.lower_quality_action` and `Avior.higher_quality_action` directly each reconciliation; it does not use the Avior HTTP API or a copied UI list. A read failure is reported as `error` and blocks timer mutations, because a guessed exclusion or quality rule could record the wrong thing.
+- `avior_go.mongo_url`: MongoDB connection URL, e.g. `mongodb://192.168.178.75:27017`. The app reads `Avior.name_exclude`, `Avior.sub_exclude`, `Avior.log_include`, `Avior.log_exclude`, `Avior.duplicate_strip_patterns`, `Avior.lower_quality_action` and `Avior.higher_quality_action` directly each reconciliation; it does not use the Avior HTTP API or a copied UI list. A read failure is reported as `error` and blocks timer mutations, because a guessed exclusion or quality rule could record the wrong thing.
 - `avior_go.database`: Avior database name, default `Avior`.
 - `avior_go.timeout_seconds`: MongoDB server-selection/connect timeout, default `10`.
 - `channels`: explicit whitelist records with `channel_id`, `epg_id`, display `name`, and the optional `resolution` the channel broadcasts in (576, 720, 1080, 1088, 2160). A record also carries the timer settings that belong to the channel: `pre_minutes`/`post_minutes`, `epg_timing` (start and stop by the EPG running status, needs a PDC), `recording_format` (`ts`, `mpeg` or `audio`), and `radio: true` for an audio-only channel, which records format 0 and runs no after-recording task. Unset fields inherit the `timer` block. DVBMS reissues `channel_id` when it re-reads a transponder; a channel that is configured but missing is reported in `unavailable_channels` and skipped instead of stopping the cycle. The API refreshes names but does not add channels to this list automatically.
@@ -111,16 +189,20 @@ what the database holds. The cookie is `HttpOnly` and `SameSite=Lax`; it is not
 - `media.series_prefixes`: series banners a broadcaster prepends to a recording name while the EPG omits it, for example `Heiter bis tödlich` in `Heiter bis tödlich - Morden im Norden (3)`. Each entry is a case-insensitive regular expression matched at the start of the name, so spacing variants need one pattern each and metacharacters in a literal banner must be escaped. A recording whose name matches a configured banner is also indexed without it, so the plain EPG name finds it. Only the configured list is stripped, and only when the remainder still carries an episode marker; empty disables the second key.
 - `media.series_banners`: series titles that a recording name carries in front of or behind the episode name, for example `42 - Die Antwort auf fast alles - Bist Du psychopathisch` and the same episode stored as `Bist Du psychopathisch - 42 - Die Antwort auf fast alles`. Each entry is a regular expression matched at either end; both recordings then answer to the bare episode name, so the second one counts as the existing copy. Two files that reduce to the same banner-free name confirm that name as an episode identity; a single one is still dropped unless it carries an episode marker.
 - `media.quality_tier_pattern`: the suffix Avior-Go appends when it keeps a second, inferior copy - `(720p)`, `(720p, STEREO)`, `(1080p, 5.1)`. The planner strips it from a library file name to find the copy its own tier would have produced, so an airing whose recording already exists at that quality is not recorded again. The default matches `sd`, `hd`, `uhd`, `4k` and `720p`/`1080i` style markers with an optional audio layout; a year or an episode counter in parentheses is never stripped, because those separate different works. The value is compiled case-insensitively; an invalid or empty pattern fails the configuration.
-- `media.refresh_known_recordings`: lets the quality policy decide about airings the library already holds, whatever the rules say. A rule names what is wanted; this switch covers what is already there. An airing whose recording fails the policy is recorded again - no usable log, a `log_include` hit from Avior's database, an airing in multichannel where the recording is stereo, or at least `quality.resolution_min_improvement_percent` more pixels - and only when the airing is not worse than the copy: Avior-Go never replaces a better recording with a worse one, so an inferior airing is refused before a log problem can ask for it - while an acceptable copy stays and produces no plan row at all. An airing without a matching recording is never recorded this way, and neither is a title that airs on three distinct days: a magazine is not a film you refresh. Everything else needs a rule or the Include button. Always on: without it a broken copy of a title no rule mentions would never be recorded again, because no airing of it would reach the comparison.
+- `media.refresh_known_recordings`: lets the quality policy decide about airings the library already holds, whatever the rules say. A rule names what is wanted; this switch covers what is already there. An airing whose recording fails the policy is recorded again - no usable log, a `log_include` hit from Avior's database, an airing in multichannel where the recording is stereo, or at least `quality.resolution_min_improvement_percent` more pixels - and only while the airing is not worse than the copy: Avior-Go never replaces a better recording with a worse one, so with `lower_quality_action = discard` an inferior airing is refused before a log problem can ask for it, with `keep` it is recorded once per quality level (the table below lists both) - while an acceptable copy stays and produces no plan row at all. An airing without a matching recording is never recorded this way, and neither is a title that airs on three distinct days: a magazine is not a film you refresh. Everything else needs a rule or the Include button. Always on: without it a broken copy of a title no rule mentions would never be recorded again, because no airing of it would reach the comparison.
+- `media.new_window_days`: a work is "new" for this many days after it arrived on the share (default 90, 0 disables the state). "New" is computed from the file's arrival time, not stored per account: an unmarked work shows and lists as new until the window passes, and it stops on its own - no inbox anyone has to empty. The three states an account states remain stored facts (`To watch`, `Seen`, `No interest`); the mark editor offers exactly those, and the film database's "New" button clears a verdict instead of writing one. Rows imported with a stored "new" are migrated to absence once, keeping rating and note.
 - `media.log_quality`: reads the recording `.log` beside a matched `.mkv`. The format is identified by the `Timer Name:` header line; the log supplies the encoding-error count (every `Errors: <n>` is summed, as avior-dedup does), the video resolution from the `PID ... Video` lines, and the audio layout from the recording start window. The last audio line in that window wins. A named layout decides (`5.1`/`5.0` surround, `stereo`/`2.0` stereo); otherwise the format does: MP2 and MP3 are DVB's two-channel formats and count as stereo, while AC3 without a layout and AAC stay unknown, because either layout is possible. A log with no recognisable audio line is unknown, never stereo. `resolution_pattern` and `audio_start_window_seconds` remain accepted for existing configurations.
   - `resolution_pattern`: regex with one capture group, applied to the `PID ... Video` lines.
   - `audio_start_window_seconds`: only the first N seconds after `Start` decide multichannel vs stereo, and the **last** AC3 audio-state line in that window wins (`AC3 Audio 5.1` → multichannel, `AC3 Audio Stereo` → stereo, `AC3 3/2` → multichannel). This mirrors avior-dedup's `is_multichannel_from_log()` so both tools reach the same verdict for the same file; 629 library recordings were verified identical.
   - The log is the only audio evidence: the service never probes the stream itself.
-  - `log_include` is searched in the whole log **except** avior-go's `Dupe Module Results:` block - from that heading to the next blank line, including its `Keeping both: …` line. That block repeats the term that decided the previous comparison, so searching it would find every term on every processed file and refresh it forever. The `Encoder Info:` block *is* searched: its `Parameters:` line names the encode that produced the file (`-af aformat=channel_layouts=stereo`, `-c:v av1_qsv -global_quality:v`, `hevc_nvenc`).
+  - `log_include` and `log_exclude` are searched in the same region: the file's own log, **never** avior-go's report - from the `Module Results:` heading up to `Encoder Info:`, the dupe report and the `LogMatchModule:` line included. That block is a verdict about the file: it repeats the term that decided the previous run, so searching it would find every term on every processed file and refresh it forever. The `Encoder Info:` block *is* searched: its `Parameters:` line names the encode that produced the file (`-af aformat=channel_layouts=stereo`, `-c:v av1_qsv -global_quality:v`, `hevc_nvenc`). Avior-Go runs `LogMatchModule` in `Mode: include` (its own `config.json`): an include match wins over an exclude match and an exclude-only match keeps the file, so the service mirrors that - both lists are read, `include` decides.
 - Existing configs must remove the obsolete `quality.duration_tolerance_percent` key; strict validation rejects unknown fields. Short-pool completeness uses the minute-based `maintenance.short_pools[].tolerance` bands instead.
 - `timer.max_open_timers_per_movie`: maximum simultaneous active/future timers for a canonical movie. Candidates are spread across service dates before a second airing on one date is selected.
 - `timer.all_audio_tracks`: DVBMS records the audio track DVBViewer defined as the first one for that channel — the `(AC3,deu)` in the channel name. Set this to `true` to record every track instead. A film rule can override it per rule with `all_audio_tracks: true`; the value reaches the timer as the `audio` parameter.
 - `timer.reconciliation_interval_seconds`: automatic cycles follow the EPG refresh, because the plan cannot change while the snapshot is unchanged. The value is the minimum delay between two cycles and the retry delay after a failed one. Only a manual cycle (the Overview button or `POST /api/reconcile`) runs immediately. A config save, an exclusion and an inclusion are stored and apply with the next scheduled cycle, so no click starts a run of its own.
+- `timer.freeze_window_minutes`: no cycle - scheduled or the manual button - edits, repurposes or deletes a timer whose recording starts now or within this many minutes (default 30, 0 turns it off). A late EPG correction arriving that close to the start would wreck the coming recording, so such a timer waits for the next cycle and counts as "frozen" in the report, the log and the status card. Slots that already ended stay deletable; adding a new timer for a slot that has not started stays allowed, because planning it cannot break one.
+  A timer that has already started is only deleted once the airing stored with it ended plus this window: the Media Server was seen to report `Recording=0` and a slot that no longer covers the file while it was capturing, and the cleanup then removed the running timer.
+  A third witness decides as well: the end of the airing in the plan's own EPG snapshot (`decisions.json`). Even when the stored slot and the media server's timer both say "over", a recording whose broadcast still runs is never deleted - on 30 November a running 3sat recording was cut at 14:15 because its reported slot had ended and the journal entry carried no stop; the snapshot knew 15:31. Every delete path (cycle, finished-timer cleanup, purge) consults this map.
 - `timer.schedule_at`: daily start of the automatic cycle in `timer.timezone`, `"22:30"` for example. The cycle reads the EPG first and reconciles the timers afterwards; with the value set the EPG is refreshed in every scheduled cycle, because it is the only one of the day. Nothing runs outside that time except the retry after a failed cycle. Empty keeps the EPG-driven schedule the interval describes.
 - Ownership of a timer is proven by its identity, not by its title: the timer's GUID, its id, an event identity this service retired itself (an edit moves the row to the new EPG event and keeps the old one as an alias), or the row's own event key. A signature match is the last resort, and only when it is unique. Without the alias step the leftovers of our own edits - DVBMS can keep a timer under the old event id - were shown and counted as foreign timers: 26 of them on one installation, all created by the service itself.
 - `timer.parallel_deletes`: how many obsolete timers are deleted at once. DVBMS rewrites its timer database for every delete, which costs about 0.8 s; four concurrent deletes shorten the cleanup phase to roughly a third. Every delete is still verified against one refreshed timer list afterwards, so an unanswered call stays pending instead of counting as done. `1` restores sequential deletes. Adds and edits always run one at a time: they carry PDC monitoring, where order matters.
@@ -146,6 +228,13 @@ the service passes the newest `llm.history_messages` (default 30) of it to every
 endpoint the turn reaches, so a switch mid-turn keeps what was said. The load
 request carries no conversation at all - it is `/api/generate` with an empty
 prompt, and the model is stateless, so it cannot displace the running chat.
+
+**How to ask** beside the heading opens the help: what the assistant answers
+(recordings, timer plan, EPG, recommendations by IMDb rating without the works
+the account marked seen, wanted or not interesting), what it does not do (general
+knowledge, guessing a missing rating, changing timers silently), and example
+questions. A click on an example puts it into the question field, so the wording
+can be adjusted instead of copied by hand.
 
 Before a turn the service asks `/api/ps` on every host: the one that holds the
 model answers "ready?" and the fastest wins; a host with a *different* model steps
@@ -174,6 +263,24 @@ The model gets the current date and time in its system prompt. Without it a smal
 model invented a date range - asked what airs tonight, it searched October 2023 and
 answered "nothing". Channel questions are answered by `planned_recordings` with its
 `channel` parameter: the service filters, the model only phrases the rows.
+
+The prompt also demands a self-check before the answer leaves: every title, date
+and count has to come from the tool result of that turn, the stated count is the
+tool's counting field (`total`, `count`, `library_count`), no row may appear
+twice, and titles and paths are copied character for character. The last point is
+not cosmetic - the search field splits on whitespace, so a typographic dash
+pasted from an answer becomes a term of its own and finds nothing (`SOKO Potsdam
+– Kalte` returns 0, `SOKO Potsdam - Kalte` returns the recording).
+
+"Which recordings arrived" questions do not depend on the model at all:
+`library_search` with `days` returns the finished answer as text in `rendered` -
+the count from `total`, one line per recording with its file time, newest first,
+titles verbatim. The prompt tells the model to print that block unchanged instead
+of rebuilding the list; the same pattern `planned_recordings` already uses. On
+top of the prompt the service checks the answer it receives: a line that appears
+twice is removed and named, a stated count that differs from the result's only
+counting field is appended as a correction, and every path that no tool of the
+turn returned is marked as unverified.
 
 Primary and fallback are configured separately, because they are usually different
 hosts with different models:
@@ -259,6 +366,13 @@ result, so a client can be configured from the running service instead of a copy
 goes stale. `docs/procedures.md` explains the same for a human reader, including the
 verdict rules (`planned`, `have_it`, `airing_not_planned`, `not_found`).
 
+`recommend_films` answers "which films should I watch": it ranks the library by the
+IMDb value the film database scraped and leaves out what the signed-in account
+marked seen, to watch or not interesting. The rating arrives with the works list
+(`/api/collection/works`, stored in `state/works.sqlite`), so no `.nfo` is read at
+question time; a film the film database has no rating for is not guessed - the
+answer counts it as unrated.
+
 ### Duplicate handling mirrors Avior-Go
 
 The service must not record what Avior-Go would then throw away, so the
@@ -283,7 +397,8 @@ existing `.log` missing or without the `Timer Name:` header | refresh | **create
 `Errors:` sum in that log greater than zero | replace | **create** |
 log contains an `Avior.log_include` term | replace | **create** |
 new airing is better (resolution or audio, or both) | `higher_quality_action` | **create** for `replace` and for `keep` |
-new airing is worse (resolution or audio, or both) | Avior-Go refuses the replacement | **none**, whatever `lower_quality_action` says |
+new airing is worse, `lower_quality_action = discard` | discards the new file | **none** |
+new airing is worse, `lower_quality_action = keep` | keeps it beside the copy | **create**, once per quality level |
 quality neither better nor worse, or not comparable | drop the new file | **none** |
 
 `lower_quality_action` accepts `discard` and `keep`;
@@ -304,15 +419,30 @@ on the finished file — its audio, its length, its errors — so they cannot an
 must not be reproduced here. The service only decides whether Avior-Go receives a
 file for the encode queue at all.
 A better airing is scheduled individually, so a 720 airing is never recorded just
-because another channel is 1080. A worse airing is never scheduled: Avior-Go
-refuses to replace a better copy, and `lower_quality_action` only decides what
-happens to the new file afterwards — kept as an inferior second copy or
-discarded. Neither improves the library.
+because another channel is 1080; the reason names what Avior-Go does with the
+file — `replaces the existing copy` or `kept beside the existing copy`. It also
+states both sides exactly, so the row can be checked without opening anything:
+`existing copy is stereo at 1280x720; the airing offers 5.1 at 1920x1080`. An
+erroring copy names its count and its quality: `existing copy has 2 error(s)
+(stereo at 1280x720)`. Only facts the log, the file metadata and the EPG
+actually carry appear — an airing without audio tags is described by its
+resolution alone. An airing that already has a timer carries the same reason:
+the timer plan and the timer overview name what the recording replaces or keeps
+beside, not the fact that a timer exists; without any copy the row says
+`new matching movie`.
+
+A worse airing follows `lower_quality_action`. With `discard` it is not
+scheduled: Avior-Go would throw the file away, so the timer is wasted. With
+`keep` it is scheduled once per quality: Avior-Go keeps the new file beside the
+better copy under a tier name that also states the audio layout
+(`Alles gelogen (720p, STEREO).mkv`), and that copy then covers every later
+airing at 720p stereo, so no further timer is planned for it. A new quality
+level is recorded once, and `max_open_timers_per_movie` still caps the plan.
 
 With `lower_quality_action = discard` the best copy settles the question: a
-recording that is lower quality than it would be thrown away, so a second-tier
-log problem cannot justify one. With `keep` the other copies are compared too,
-because Avior-Go keeps the new file and it may replace a worse one.
+second-tier log problem cannot justify a recording that would be discarded. With
+`keep` the other copies are compared too, so a broken tier copy still justifies
+one.
 
 The comparison covers every copy of the film, including the ones whose name
 carries a quality tier (`FilmeHD1/Little Big Man (720p).mkv` beside
@@ -334,6 +464,31 @@ Operator decisions outrank the rules and are stored in the state database, so th
 - **Included broadcasts** — picked in the timer plan view, filtered by channel, title and date range. An included broadcast is recorded whatever the rules decide, except when its series is excluded. Picking an episode includes the whole series, because one episode stands for every episode; a broadcast without an episode marker is included under its own film identity and does not cover anything else.
 
 The identity gate still runs first: an airing whose EPG Info line carries no release year, or whose `.txt` sidecar does not corroborate title, year and runtime, stays `unresolved` and produces no timer.
+
+### Consolidate a series that lives in two genre folders
+
+`tools/consolidate_series_dirs.py` gathers a series whose recordings sit in more
+than one genre folder into the folder that already holds **the most episodes**.
+It only renames within the share (`os.rename`): nothing is copied and nothing is
+deleted, so the operation cannot lose a file. Sidecars (`<Name>.nfo`, `.txt`,
+`.log`, `-poster.jpg`, `-fanart.jpg`, …) travel with their recording; anything not
+claimed by a recording stays where it is.
+
+```sh
+python tools/consolidate_series_dirs.py                 # dry run: writes the plan only
+python tools/consolidate_series_dirs.py --apply         # performs the renames
+python tools/consolidate_series_dirs.py --undo <*.undo.json>
+```
+
+Safeguards:
+
+- an existing target name is a **conflict**, never overwritten - the file stays where it is,
+- every planned rename is written to the undo file **before** it runs; `--undo`
+  moves the files back and verifies each one,
+- every rename is verified afterwards (target present, source gone, size equal),
+- the batch folders `1080`, `failed` and `Re` are never treated as series,
+- the protocol (`series-consolidate-*.md`), the full plan (`*.plan.json`) and the
+  undo file (`*.undo.json`) land in `state/consolidate/` (override with `--reports`).
 
 ### Replace saved-search timers with the rules
 
@@ -546,6 +701,8 @@ mistaken for a value:
 | **Play** | filled (tonal), primary, with a play icon | starts the recording |
 | **DESC** | outlined, with a text icon | the plot — from the `.txt`, the `.log` header or the EPG |
 | **RECINFO** | outlined, with a document icon | the text files beside the recording; the dialog names the file and its full path on top |
+| **Files** | outlined, with a document icon | the text files of the existing copy the plan compared against (Timer plan only) |
+| **Move** | outlined, with a folder icon | moves the recording, or the whole series folder, to a genre folder; the picker offers the **first level under `/media/tv`** only (`FilmeHD`, `KrimiHD`, …). The series catalog carries the same button on every row: one click moves the series **directory** with all its episodes |
 | **Exclude** | outlined, red | removes the timer (Timers only) |
 | **Clear filters** | icon only, with a tooltip | resets every field of the bar it sits in |
 | `Scheduled` · `Recording` · `Completed` | **chip**, pill-shaped | a state, not an action |
@@ -568,8 +725,21 @@ that recording, prints its full path beneath it — the file is visible in the l
 instead of only behind DESC. Nothing else in the row is hidden: the plot stays one
 click away because it is long, not because the time or the path are.
 
-The timer overview shows the stored timer start in its own **Timer start** column.
-Click **Timer start** or **State** to sort ascending; click again to reverse.
+The timer overview shows the stored timer start in its own **Timer start** column
+and a soundtrack for every row in **Audio**: `5.1`, `5.0` or `2.0`. Each value has
+a stated origin, named by the cell's tooltip: the airing's EPG when it states one
+(few channels do - 3.8 % of the snapshot; Das Erste 15 %, arte 0 %), otherwise the
+recording of the same work in the library, otherwise the other episodes of the
+series, otherwise stereo is assumed and labelled as such. A dash was the honest
+answer before, but it left 96 % of the rows without a statement. **State** is
+shown only in the search results, which also list completed timers; the timer
+list holds open timers only, so it drops the column and marks the row that is
+being recorded with an "Aufnahme" chip next to its title. The reason column shows
+the **current plan's** verdict for that airing; only when the airing has left the
+EPG snapshot does it fall back to the journal text written when the timer was
+created. Every column sorts:
+click a header to sort ascending, again to reverse; a row without a value sorts
+last in ascending order.
 
 ## Cleaning the recording drive
 
@@ -610,18 +780,18 @@ the planned EPG slot and marks a file too short only when the shortfall exceeds
 its configured tolerance. Defaults: 2 minutes for slots up to 10 minutes, 3 up to
 60, 4 up to 90, 5 up to 120, and 6 for longer slots.
 
-A name match alone does not make a pool recording redundant: the timer plan's
-criteria decide, read from the library copy's own recording log. The recording
-counts as a duplicate only when the plan would not record it again. It stays
-unique when the library copy has a missing or unusable log, an `Errors:` sum above
-zero, or a `log_include` hit — the new recording would replace that copy — and when
-it offers a better audio layout (multichannel against stereo) or at least
-`quality.resolution_min_improvement_percent` more pixels, which Avior-Go replaces
-or keeps beside the existing file. An inferior pool file follows
-`lower_quality_action`: with `discard` it is a duplicate, with `keep` Avior-Go
-keeps it beside the better copy, so it stays unique. A missing or unusable log,
-`Errors:` above zero or a `log_include` hit in the library copy always keeps the
-recording unique: the plan would record that replacement.
+Current name matches place pool recordings under "Film in the library" regardless
+of quality; "Not in the library" contains only recordings without a current
+match. "Existing verdict" judges the matched library copy and never changes
+group membership.
+
+The verdict is strictly a property of the two files: "better" means the copy is
+the better one, "worse" the reverse, "equal" when neither wins. Audio layout
+class decides first (multichannel against stereo, never a channel count), then
+the picture (20 % more pixels is better, any drop worse). Log error counts are
+not part of it - they describe the pool file, not which of the two is the better
+one. `lower_quality_action` and `higher_quality_action` decide what Avior-Go
+does with a file and never change the verdict.
 
 A move carries every file of the recording — `.ts`, `.log`, `.ts.INFO.log`,
 `.txt` — so the archive never holds half a recording. Nothing is deleted and
@@ -633,6 +803,14 @@ Both actions are read from the index of the last cycle; run one cycle after a
 scan if the library changed. `GET /api/maintenance/pools` reports the scan of
 every configured pool, `POST /api/maintenance/pools/move` takes `source` and
 `stems` and moves them into that pool's archive.
+
+The verdict compares the library copy with the pool recording of the same work
+and names the copy: "better" when it is the better file. Audio layout class
+comes first, then the picture. The copy is judged by its own `.log`, exactly
+like an airing is; only a copy without a readable log is probed. A library file
+is a re-encode - an AV1/Opus conversion of an `AC3 Audio Stereo` recording
+reports 5.1 channels in the stream, and that encoder-made layout must not decide
+a comparison.
 
 The rows offer a play button where a playback target covers the path. The pool
 is not under `/media`, so its prefix belongs in the map:
@@ -678,6 +856,13 @@ The bands are inclusive. A recording is moved when `shortfall > tolerance`; one
 inside the tolerance stays, and so does one whose `.txt` or `.log` cannot be
 read — the task reports those under "could not be measured" instead of guessing.
 
+Shortfall and library presence are independent. A too-short recording with a
+library match remains under "Film in the library", with its comparison verdict.
+
+A recording inside the tolerance that beats at least one matching library copy is
+not offered for a move: its file is the one the plan keeps. The protection
+follows the verdict above and nothing else.
+
 Live first run on `/recording_pool/NewFileTooShort`: 52 recordings, 13 flagged,
 39 kept.
 
@@ -713,6 +898,9 @@ Avior name in library** and shows the existing path. This is a name match only,
 not a decision to keep, replace or discard either version; quality policy is a
 separate check.
 
+Personal ratings, watch status and notes belong to the persistent Media Library
+entries, not temporary recording-drive files.
+
 Recording Drive rows include the audio layout from the recording log: `5.1` or
 `2.0`; an unavailable or undecidable layout displays as `—`.
 
@@ -729,6 +917,9 @@ Recorded date/time uses `.txt` `Date=` plus `Time=` when both are present. If
 `Date=` is absent, `.txt` `Created=` (including its time) is used; older `.log`
 headers provide only a date. If neither sidecar provides a date, the field stays
 unset.
+
+The Overview's **Added from/to** filters also apply to these recording-drive
+rows, using their recorded date from the same sidecar metadata.
 
 Every visible **Year** column sorts ascending on the first click and descending on
 the second. Search results sort by year before paging, so the order covers all
@@ -749,11 +940,18 @@ support terms, `|`, `!`, quotes, and whole-name `*`/`?` wildcards. `path:`,
 `ext:` and `dm:` require file metadata, so those terms are ignored in these
 lists.
 
-The cross-search in the overview asks the server and shows one page of 100 at a
-time. Title, genre, release year and the arrival window are answered by the index;
-the airing date and the length live in the log beside a recording, so the endpoint
-reads them for the matches of the search window (at most 500) and pages what
-survives. The group header counts the matches, the pager names the page.
+The Overview cross-search and Media Library filter, count and order matches from
+the complete scanned library before pagination. Names and file times come from
+the scan snapshot; recorded date/time, genre, sidecar release year and Info
+line, duration, resolution, audio layout, log state and errors come from a
+metadata index. A background worker enriches it in bounded batches only after a
+full reconciliation with a library scan (`scan_library=true`) or an explicit
+Media Library rescan. On service startup, matching SQLite rows are restored
+without opening sidecars; missing rows remain pending until an allowed scan.
+Both views show active progress or pending status. Metadata-filtered totals are
+approximate and metadata-based ordering provisional until enrichment finishes.
+Metadata rows are keyed by path and video-file mtime, so a change to only a
+`.txt` or `.log` sidecar does not refresh indexed metadata.
 
 | Input | Meaning |
 |---|---|
@@ -792,6 +990,12 @@ The size is indexed but not present in the rows a search returns.
 The three lists that filter in the browser search the text they show; `path:`,
 `ext:` and `dm:` have no relevant data there, so they only work in the Media
 Library and chat tools.
+
+The **Timer plan · Title or subtitle** field suggests titles and subtitles while
+you type: the menu narrows to the matching values (up to 50) and stays closed
+when the field is clicked without a keystroke, so an existing filter can be
+edited instead of the whole snapshot popping up. An empty field suggests
+nothing.
 
 ### Examples
 
@@ -836,9 +1040,74 @@ The recording index the last scan built, browsable with the filters the other
 lists have: title fragment, genre, root, log status, length, arrival window, release
 year (`Jahr von` / `Jahr bis`), page size and paging.
 
-Every column can be ordered: click its header to sort ascending, click again for
-descending, or pick the field and the arrow in the toolbar. Title and release year
-are the fields the *server* can order, so they also decide which rows a page holds;
+The tab has three subviews: **All** is the recording index, **Series** is the
+catalog, and **Series Episodes** keeps the existing per-series view of library
+episodes, planned recordings and upcoming airings.
+
+The series **folder** wins over the sidecar when its name begins the file name:
+`KrimiHD/Der Bozen-Krimi/Der Bozen-Krimi Zuendstoff.mkv` is one series
+"Der Bozen-Krimi" with every film as an episode, although each sidecar Title
+names only its own film. A folder that does not begin the file name (`FilmeHD3`
+beside `American Beauty.mkv`) stays a batch folder and names nothing.
+
+The catalog shows one row per recorded series **with at least two distinct
+episodes**; a work with a single recording is a film and stays out of this list
+(its copies in different quality tiers collapse into one episode, so they cannot
+count as two). The `.txt Title=` field
+is the primary series name, including full titles containing ` - `. If it is
+empty, `.txt Series=` is used as a fallback; a conflicting `Series=` value does
+not override `Title=`. Without either value, a configured episode marker can
+establish the series; an unmarked main title is recognized after it appears in at
+least three indexed recordings. A dash alone does not promote a one-off title. A
+marker-bearing later segment remains the series identity for a spin-off.
+
+**Series Episodes** matches the name the way the planner does, and the name field
+then shows the series it resolved to: asking for “1937 - Das Ende der Unschuld
+(1/2)” answers “1937 - Das Ende der Unschuld — 2 episodes”. The `(1/2)` names the
+part, not the series. The suggestions in that field prefer the sidecar's series
+name over the file head, so a two-part film is offered under its real name and
+not under the “1937” before its first dash.
+
+After this change, cached metadata without a series-name source marker is
+re-read in the background when its video modification time still matches, so
+previously indexed `Series=` values are replaced by `Title=` where available.
+New or changed files remain pending until a library scan.
+Episode totals count distinct normalized episode titles, not file copies. For an
+already recognized series, a terminal four-digit year after the episode title is
+excluded from episode identity: `Morden im Norden - Am Abgrund` and `Morden im
+Norden - Am Abgrund (2024)` are one episode. A `.txt` description may corroborate
+a match, but it is not an exact- or semantic-similarity key; runtime identity is
+the recognized series key plus the yearless normalized episode title. Sidecars
+are metadata, never separate episodes.
+
+Genre, inclusive release-year, account-specific Mark Status and inclusive
+Recorded-date filters combine with AND for one recording. A series appears when
+at least one recording matches every active filter. Missing year or recorded
+date values do not match an active corresponding range. Displayed season and
+episode counts still cover every indexed episode of that series; seasons are
+counted only when a configured marker supplies the season number, and an unknown
+count displays as `—`. Metadata-backed filtered totals remain approximate until
+the background index completes.
+
+The **Series name** field searches the catalog by name (substring, case-insensitive,
+600 ms after the last keystroke) - "bozen" finds "Der Bozen-Krimi". The chip beside
+the subviews counts the catalog. With a filter applied it reads
+"12 of 623 series": the first number is what the filters leave, the second the
+catalog size, so the effect of a filter is visible without clearing it.
+
+The Series catalog sorts **Series**, **Seasons**, **Episodes** and **Directory**
+across all matching series before paging. Names and paths sort case-insensitively,
+counts numerically, and missing values stay last in ascending order. The
+**Directory** column names the folder(s) the series lives in: one path normally,
+every folder joined with ` · ` when the same series was recorded on channels filed
+under different genres (a series spread over `KrimiHD` and `DokHD`). The sort uses
+the first folder. The
+action column is not sortable, and the catalog keeps its own sort state.
+
+In **All**, every data column can be ordered: click its header to sort ascending,
+click again for descending, or pick the field and the arrow in the toolbar. Title
+and release year are the fields the *server* can order, so they also decide which
+rows a page holds;
 genre, recorded, resolution, length, log and errors are read from the file per row
 and therefore order what is loaded. The line under the filters says which of the two
 is in effect. `total` is always the number of matching recordings, never the page —
@@ -962,6 +1231,10 @@ npm ci
 npm test
 npm run build
 ```
+
+The suite sets `AVIOR_PASSWORD_ITERATIONS=1000` in `tests/conftest.py`: a
+password hash costs its iteration count, and the tests create an account in most
+of them. A deployment leaves the variable unset and keeps the 200 000 rounds.
 
 `npm run build` writes the production UI into `src/avior_mediamanagement/static/`; that generated directory is ignored by Git. The Docker build compiles the UI and installs it in the Python package automatically.
 

@@ -26,7 +26,9 @@ const pending = ref<SessionUser | null>(null);
 const busy = ref(false);
 const error = ref("");
 
-const changing = computed(() => pending.value !== null);
+// Without the password login there is no password to replace: the change form
+// would be a dead end, because the value could never open a session.
+const changing = computed(() => pending.value !== null && config.value.local_login);
 const config = ref<AuthConfig>({
   local_login: true,
   oidc_enabled: false,
@@ -136,7 +138,7 @@ async function submitNewPassword(): Promise<void> {
           <div class="auth-head">
             <v-icon icon="mdi-television-play" size="26" />
             <div>
-              <h1>{{ t("Timer Control") }}</h1>
+              <h1>{{ t("Avior Mediamanagement") }}</h1>
               <p class="muted small-note">{{ pending?.username ?? t("Sign in to continue.") }}</p>
             </div>
           </div>
@@ -172,7 +174,14 @@ async function submitNewPassword(): Promise<void> {
             </v-btn>
           </form>
 
-          <form v-else class="auth-form" @submit.prevent="submitNewPassword">
+          <!-- Only the forced change of a local password belongs here. Without the
+               local login there is nothing to change, and a bare `v-else` would show
+               this form on a page that never asked for a password. -->
+          <form
+            v-else-if="changing"
+            class="auth-form"
+            @submit.prevent="submitNewPassword"
+          >
             <p class="muted small-note">
               {{ t("This is the initial password. Choose your own before the account is usable.") }}
             </p>
@@ -207,6 +216,12 @@ async function submitNewPassword(): Promise<void> {
               {{ t("Save the password") }}
             </v-btn>
           </form>
+
+          <!-- Which code and library the page answers with: a stale tab is
+               recognisable against the running container. -->
+          <p v-if="config.deploy" class="build-note">
+            {{ t("Deploy") }} {{ config.deploy }}<template v-if="config.library"> · {{ t("Library version") }} {{ config.library }}</template>
+          </p>
         </v-card>
       </div>
     </v-main>
@@ -237,6 +252,13 @@ async function submitNewPassword(): Promise<void> {
 .auth-form {
   display: grid;
   gap: 12px;
+}
+.build-note {
+  margin: 14px 0 0;
+  font-size: 11px;
+  color: #8a9a94;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
 }
 .auth-provider {
   display: grid;

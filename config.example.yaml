@@ -52,6 +52,14 @@ media:
   # compared as soon as the library holds the film, but never creates a
   # recording when nothing is there yet.
   refresh_known_recordings: true
+  # Where the files of the film database's paths live here. Kodi names its files
+  # from its own mount root (/media/FilmeHD2/…), this service sees the same
+  # share under these roots (/media/tv/FilmeHD2/…). The film database is the
+  # source of the path-to-film mapping, so both spellings go into the works copy.
+  kodi_path_roots: ["/media/tv"]
+  # A work is "new" for this many days after it arrived on the share - a state
+  # the collection computes, which expires on its own. 0 turns it off.
+  new_window_days: 90
   series_banners: []
   # The suffix Avior-Go appends to a kept second copy: "(720p)",
   # "(720p, STEREO)", "(1080p, 5.1)". The planner strips it to find the copy
@@ -337,6 +345,11 @@ timer:
   # Automatic cycles follow the EPG refresh; this is the floor between two
   # cycles and the retry delay after a failed one.
   reconciliation_interval_seconds: 300
+  # No cycle - scheduled or manual - changes a timer whose recording starts
+  # now or within this many minutes. A late EPG correction would wreck a
+  # recording that is about to run; the timer waits for the next cycle.
+  # Such a timer counts as "frozen" in the cycle report. 0 turns it off.
+  freeze_window_minutes: 30
   # Daily start of the automatic cycle in `timezone` ("22:30"). Empty keeps
   # the EPG-driven schedule: a cycle waits for the next EPG refresh.
   schedule_at: "22:30"

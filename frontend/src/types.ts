@@ -24,6 +24,7 @@ export interface StatusResponse {
   timers_edited: number;
   timers_deleted: number;
   timers_skipped: number;
+  timers_frozen: number;
   reconciliation_conflicts: string[];
   server_url?: string;
   timezone?: string;
@@ -59,6 +60,8 @@ export interface DecisionResult {
   origin: string;
   timer_action: string;
   timer_reason: string;
+  /** The library copy the plan compared against, if one exists. */
+  copy_path?: string | null;
   is_series: boolean;
   included: boolean;
   /** The title sits on the exclude list: no action is offered for it. */
@@ -89,6 +92,10 @@ export interface TimerRecord {
   play?: SeriesPlayLink[];
   open: boolean;
   channel_name: string;
+  /** The soundtrack the EPG names ("5.1", "5.0", "2.0"); never null, see `audio_source`. */
+  audio?: string | null;
+  /** Where the layout came from: the EPG, a library copy, the series, or the stereo default. */
+  audio_source?: "epg" | "library" | "series" | "assumed" | null;
   subtitle: string;
   /** The airing's plot, from the snapshot or the journal. */
   description?: string;
@@ -260,6 +267,10 @@ export interface SeriesLibraryRow {
   resolution: string | null;
   /** Avior's name key of the work, shared by every copy of it. */
   mark_key?: string;
+  /** The account's own rating of this work, 1-5, or null. */
+  rating?: number | null;
+  /** The account's watch status of this work; null when it has none. */
+  status?: string | null;
   play?: SeriesPlayLink[];
 }
 
@@ -292,6 +303,10 @@ export interface SeriesResponse {
 
 export interface LibraryRow {
   name: string;
+  /** The account's own rating of this work, 1-5, or null. */
+  rating?: number | null;
+  /** The account's watch status of this work; null when it has none. */
+  status?: string | null;
   /** Release year from the file name or the sidecar. */
   year?: number | null;
   /** True when the file is still in the pool, not in the library. */
@@ -317,6 +332,40 @@ export interface LibraryRow {
   play?: SeriesPlayLink[];
 }
 
+export interface MetadataIndexProgress {
+  processed: number;
+  total: number;
+  complete: boolean;
+  running: boolean;
+  pending: boolean;
+}
+
+export interface SeriesCatalogRow {
+  key: string;
+  name: string;
+  /** One recording of the series, the source a whole-series move validates. */
+  path?: string | null;
+  /** Every folder the series' recordings live in (sorted, absolute). */
+  directories?: string[];
+  /** The folder the series lives in, or the deepest parent its copies share. */
+  directory?: string | null;
+  seasons: number | null;
+  episodes: number;
+}
+
+export interface SeriesCatalogResponse {
+  series: SeriesCatalogRow[];
+  total: number;
+  /** The catalog size without the per-recording filters. */
+  total_all?: number;
+  returned: number;
+  limit: number;
+  offset: number;
+  sort: string;
+  metadata_index?: MetadataIndexProgress;
+  total_exact?: boolean;
+}
+
 export interface LibraryResponse {
   /** Configured roots the last scan did not cover. */
   missing_roots?: string[];
@@ -336,6 +385,10 @@ export interface LibraryResponse {
   /** True when the hit set exceeded `sort_cap` and only the page could be ordered. */
   sort_limited?: boolean;
   sort_cap?: number;
+  /** Background extraction progress for the complete library snapshot. */
+  metadata_index?: MetadataIndexProgress;
+  /** False while metadata-dependent filters still have unindexed candidates. */
+  total_exact?: boolean;
   genres_known: number;
   // Pool files offered only when the library has no hit.
   pending?: LibraryRow[];
@@ -351,6 +404,14 @@ export interface LibraryResponse {
 export interface LibraryMark {
   watched: boolean;
   wanted: boolean;
+}
+
+/// Everything one account said about one work, as the editor shows it.
+export interface LibraryMarkDetail extends LibraryMark {
+  key: string;
+  rating: number | null;
+  status: string | null;
+  note: string | null;
 }
 
 export interface PoolEntry {
@@ -371,6 +432,11 @@ export interface PoolEntry {
   planned_seconds?: number | null;
   recorded_seconds?: number | null;
   shortfall_seconds?: number | null;
+  /**
+   * The matched library copy's verdict: "better" when the copy is the better
+   * file, "worse" when the pool recording is, "equal" when neither wins.
+   */
+  verdict?: string | null;
   /** Accepted shortfall for that slot length, in minutes. */
   tolerance_minutes?: number | null;
   library_path?: string;
@@ -391,8 +457,6 @@ export interface ShortEntry extends PoolEntry {
   recorded_seconds: number;
   shortfall_seconds: number;
   tolerance_minutes: number;
-  /** The duplicate-length line from the .INFO.log, verbatim. */
-  verdict?: string | null;
 }
 
 export interface PoolTask {

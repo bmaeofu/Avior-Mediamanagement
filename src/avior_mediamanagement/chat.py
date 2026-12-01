@@ -147,6 +147,7 @@ READ_PROCEDURES = (
     "library_search",
     "planned_recordings",
     "plan_summary",
+    "recommend_films",
     "service_status",
     "series_episodes",
     "include_broadcast",
@@ -360,26 +361,89 @@ def misplaced_episodes(
     return wrong
 
 
+_COUNT_FIELDS = ("total", "count", "library_count")
+_STATED_COUNT = re.compile(
+    r"(?<![\d.])(\d{1,3}(?:\.\d{3})+|\d{1,4})\s+"
+    r"(?:[A-Za-zÄÖÜäöüß]+\s+)?"
+    r"(?:Aufnahmen|Krimis?|Dokus?|Spielfilme?n?|Serien|Titel[n]?|Einträge[n]?|"
+    r"Sendungen|Treffer|Ergebnisse?)\b",
+    re.IGNORECASE,
+)
+
+
+def _collapse_duplicate_lines(reply: str) -> tuple[str, list[str]]:
+    """Remove a line the model wrote twice, keeping the first occurrence.
+
+    The result held one row and the answer listed it twice; a repeated line is
+    the one error a text answer shows on its face.
+    """
+    seen: set[str] = set()
+    kept: list[str] = []
+    removed: list[str] = []
+    for line in reply.splitlines():
+        key = " ".join(line.split())
+        if len(key) >= 12:
+            if key in seen:
+                removed.append(key)
+                continue
+            seen.add(key)
+        kept.append(line)
+    return "\n".join(kept), removed
+
+
+def _stated_count_mismatch(
+    reply: str, results: Sequence[Mapping[str, object]]
+) -> str | None:
+    """The tool's counting field against the number the answer states.
+
+    Only an unambiguous result is checked: with several counting fields the
+    sentence could mean any of them, and the answers that carry that shape are
+    rendered by the service anyway.
+    """
+    fields: dict[str, int] = {}
+    for result in results:
+        for name in _COUNT_FIELDS:
+            value = result.get(name)
+            if isinstance(value, int) and not isinstance(value, bool):
+                fields[name] = value
+    if len(fields) != 1:
+        return None
+    name, value = next(iter(fields.items()))
+    for match in _STATED_COUNT.finditer(reply):
+        stated = int(match.group(1).replace(".", ""))
+        if stated != value:
+            return f"Das Ergebnis nennt {name} = {value}; in der Antwort steht {stated}."
+    return None
+
+
 def with_claim_check(
     reply: str,
     results: Sequence[Mapping[str, object]],
     path_exists: Callable[[str], bool] | None = None,
 ) -> tuple[str, list[str]]:
-    """Append a machine-written warning when the answer cites unknown files.
+    """Correct what the service can prove wrong and flag what it cannot.
 
     The text is added to the answer itself, not to a side channel: it belongs to
     the message and outlives the tab.
     """
+    reply, duplicated = _collapse_duplicate_lines(reply)
+    mismatch = _stated_count_mismatch(reply, results)
     unknown = unverified_paths(reply, results, path_exists)
-    if not unknown:
-        return reply, []
-    listed = "\n".join(f"  {path}" for path in unknown[:5])
-    more = "" if len(unknown) <= 5 else f"\n  … und {len(unknown) - 5} weitere"
-    note = (
-        "\n\n⚠ Geprüft vom Dienst: Diese Pfade stehen in keinem Werkzeugergebnis "
-        f"dieses Zuges - sie sind unbelegt:\n{listed}{more}"
-    )
-    return reply + note, unknown
+    notes: list[str] = []
+    if duplicated:
+        notes.append("Doppelte Zeile entfernt: " + "; ".join(duplicated[:3]))
+    if mismatch:
+        notes.append(mismatch)
+    if unknown:
+        listed = "\n".join(f"  {path}" for path in unknown[:5])
+        more = "" if len(unknown) <= 5 else f"\n  … und {len(unknown) - 5} weitere"
+        notes.append(
+            "Diese Pfade stehen in keinem Werkzeugergebnis dieses Zuges - sie "
+            f"sind unbelegt:\n{listed}{more}"
+        )
+    if not notes:
+        return reply, unknown
+    return reply + "\n\n⚠ Geprüft vom Dienst: " + "\n".join(notes), unknown
 
 
 _LIST_KEYS = ("recordings", "timers", "matches", "library", "planned", "airing")
@@ -591,6 +655,19 @@ Die vollständige Begriffssammlung liegt unter GET /api/llm-context; sie ist fü
 Menschen und Clients geschrieben, du brauchst sie nicht abzurufen.
 
 Regeln:
+Bevor du antwortest, prüfst du deine Antwort Zeile für Zeile gegen das
+Werkzeugergebnis dieses Zuges:
+- Jeder Titel, jedes Datum, jeder Sender und jede Zahl stammt wörtlich aus dem
+  Ergebnis. Was dort nicht steht, steht nicht in der Antwort.
+- Die genannte Anzahl ist das Zählfeld (`total`, `count`, `library_count`,
+  `new_count`), nie die Zahl der Zeilen, die du selbst geschrieben hast.
+- Keine Zeile doppelt, keine angekündigte Zeile fehlt. Zähle die Zeilen deiner
+  Liste nach, bevor du sie absendest.
+- Titel und Pfade übernimmst du zeichengenau: Bindestrich "-" bleibt "-", kein
+  Gedankenstrich "–" oder "—". Der Operator kopiert sie in die Suche, und ein
+  anderer Strich findet dort nichts.
+Widersprechen sich dein Entwurf und das Ergebnis, gilt das Ergebnis - streiche
+die unbelegte Zeile oder korrigiere die Zahl, statt die Antwort zu senden.
 1. Nutze für jede inhaltliche Aussage ein Werkzeug. Erfinde niemals Titel,
    Datum, Sender oder Anzahl. Wenn ein Werkzeug nichts findet, sage das.
 2. Erfinde kein Datum. Lass `from` und `to` weg, wenn der Operator keinen
@@ -670,7 +747,9 @@ Regeln:
     mit `library_search` und `days: 7` (bzw. der genannten Zahl). Ohne `days`
     zählst du den ganzen Bestand - und "11.411 Spielfilme" ist dann die Antwort
     auf eine andere Frage. Nenne die Zahl aus `total` und sage, dass sie sich auf
-    die letzten N Tage bezieht.
+    die letzten N Tage bezieht. Das Ergebnis liefert diesen Text fertig in
+    `rendered`: gib ihn unverändert aus - mit der Anzahl aus dem Ergebnis und je
+    einer Zeile pro Eintrag - und stelle nichts voran.
 13c. Sagt der Operator "spiele X ab", "abspielen" oder "zeig mir X", rufst du
     zuerst das passende Werkzeug auf (`series_episodes` für eine Serienfolge,
     `lookup` oder `library_search` für einen Film). Erst dessen Zeile trägt den

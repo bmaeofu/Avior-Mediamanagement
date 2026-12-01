@@ -1,0 +1,349 @@
+from __future__ import annotations
+
+import asyncio
+import threading
+from pathlib import Path
+
+from avior_mediamanagement.library import build_index, index_entry
+from avior_mediamanagement.library_metadata import LibraryMetadataIndex
+from avior_mediamanagement.library_metadata_worker import (
+    LibraryMetadataWorker,
+    read_movie_metadata,
+)
+
+
+def movie(path: Path):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"video")
+    return index_entry(path, modified=path.stat().st_mtime)
+
+
+def test_metadata_extraction_reuses_sidecar_year_genre_and_log_parsers(tmp_path) -> None:
+    recording = movie(tmp_path / "neutral" / "Film.mkv")
+    recording.path.with_suffix(".txt").write_text(
+        "[0]\nDate=20.11.2026\nTime=19:38:00\n"
+        "Created=19.11.2026 10:11:12\nInfo=Dokumentation\n"
+        "Description=Deutschland 2019|Sendungstext\n",
+        encoding="utf-8",
+    )
+    recording.path.with_suffix(".log").write_text(
+        "Device: DVB\nEventID: 42\nTimer Name: Film\n"
+        "Timer Start: 20.11.2026 19:38:00\nTimer Duration: 00:45:00\n"
+        "PID 1: H.264 Video, 1920x1080\nPID 2: AC3 Audio 5.1\n"
+        "20:00:00 / 00:45:00\nErrors: 2\nTotal Size: 1 MB (1,000 Bytes)\n",
+        encoding="utf-8",
+    )
+
+    saved = read_movie_metadata(
+        recording,
+        resolution_pattern=r"\b(\d{3,4}x\d{3,4})\b",
+        audio_window_seconds=25,
+    )
+
+    assert saved["recorded_at"] == "2026-11-20T19:38:00"
+    assert saved["year"] == 2019
+    assert saved["info_line"] == "Dokumentation"
+    assert saved["genre"] == "doku"
+    assert saved["duration_minutes"] == 45
+    assert saved["resolution"] == "1920x1080"
+    assert saved["audio"] == "5.1"
+    assert saved["errors"] == 2
+    assert saved["log_status"] == "current"
+
+def test_metadata_extraction_keeps_series_name_from_txt(tmp_path) -> None:
+    series_name = "42 - Die Antwort auf fast alles"
+    recording = movie(tmp_path / "42 - Die Antwort auf fast alles - Mikrobiom.mkv")
+    recording.path.with_suffix(".txt").write_text(
+        "[0]\nTitle=42 - Die Antwort auf fast alles\n"
+        "Info=Beherrscht uns das Mikrobiom?\n"
+        f"Series={series_name}\n",
+        encoding="utf-8",
+    )
+
+    saved = read_movie_metadata(
+        recording,
+        resolution_pattern=r"\b(\d{3,4}x\d{3,4})\b",
+        audio_window_seconds=25,
+    )
+
+    assert saved.get("series_name") == series_name
+
+
+def test_metadata_extraction_prefers_title_to_series_field(tmp_path) -> None:
+    series_title = "42 - Die Antwort auf fast alles"
+    recording = movie(tmp_path / "42 - Folge.mkv")
+    recording.path.with_suffix(".txt").write_text(
+        f"[0]\nTitle={series_title}\nSeries=42\n",
+        encoding="utf-8",
+    )
+
+    saved = read_movie_metadata(
+        recording,
+        resolution_pattern=r"\b(\d{3,4}x\d{3,4})\b",
+        audio_window_seconds=25,
+    )
+
+    assert saved["series_name"] == series_title
+    assert saved["series_name_source"] == "title"
+
+
+def test_metadata_extraction_falls_back_to_series_when_title_is_missing(tmp_path) -> None:
+    recording = movie(tmp_path / "Morden im Norden - Folge.mkv")
+    recording.path.with_suffix(".txt").write_text(
+        "[0]\nSeries=Morden im Norden\n",
+        encoding="utf-8",
+    )
+
+    saved = read_movie_metadata(
+        recording,
+        resolution_pattern=r"\b(\d{3,4}x\d{3,4})\b",
+        audio_window_seconds=25,
+    )
+
+    assert saved["series_name"] == "Morden im Norden"
+    assert saved["series_name_source"] == "series"
+
+
+
+def test_recorded_date_uses_created_then_log_fallbacks(tmp_path) -> None:
+    created = movie(tmp_path / "Created.mkv")
+    created.path.with_suffix(".txt").write_text(
+        "[Media]\nCreated=09.11.2026 20:15:04\n", encoding="utf-8"
+    )
+    created.path.with_suffix(".log").write_text(
+        "Channel HD 01.01.2020\n", encoding="utf-8"
+    )
+    old = movie(tmp_path / "Old.mkv")
+    old.path.with_suffix(".log").write_text(
+        "ZDFinfo HD 06.12.2023\n\nDokumentation Deutschland 2018\n",
+        encoding="utf-8",
+    )
+
+    created_data = read_movie_metadata(
+        created, resolution_pattern=r"\b(\d{3,4}x\d{3,4})\b", audio_window_seconds=25
+    )
+    old_data = read_movie_metadata(
+        old, resolution_pattern=r"\b(\d{3,4}x\d{3,4})\b", audio_window_seconds=25
+    )
+
+    assert created_data["recorded_at"] == "2026-11-09T20:15:04"
+    assert old_data["recorded_at"] == "2023-12-06"
+    assert old_data["year"] == 2018
+
+
+def test_missing_sidecars_are_completed_as_null_metadata(tmp_path) -> None:
+    recording = movie(tmp_path / "neutral" / "No facts.mkv")
+
+    saved = read_movie_metadata(
+        recording,
+        resolution_pattern=r"\b(\d{3,4}x\d{3,4})\b",
+        audio_window_seconds=25,
+    )
+
+    assert saved["recorded_at"] is None
+    assert saved["year"] is None
+    assert saved["info_line"] is None
+    assert saved["genre"] is None
+    assert saved["duration_minutes"] is None
+    assert saved["resolution"] is None
+    assert saved["audio"] is None
+    assert saved["errors"] is None
+    assert saved["log_status"] == "missing"
+
+
+def test_worker_commits_batches_without_blocking_and_resumes_after_shutdown(tmp_path) -> None:
+    first = movie(tmp_path / "First.mkv")
+    second = movie(tmp_path / "Second.mkv")
+    third = movie(tmp_path / "Third.mkv")
+    library = build_index((first, second, third))
+    store = LibraryMetadataIndex(tmp_path / "metadata.sqlite")
+    second_started = threading.Event()
+    release_second = threading.Event()
+
+    def extract(recording):
+        if recording.path.stem == "Second":
+            second_started.set()
+            assert release_second.wait(2)
+        return {"path": recording.path.as_posix(), "genre": "doku"}
+
+    worker = LibraryMetadataWorker(store, batch_size=1, extractor=extract)
+    worker.set_library(library)
+
+    async def run() -> None:
+        worker.start()
+        try:
+            assert await asyncio.to_thread(second_started.wait, 1)
+            saved_first = store.get(first.path.as_posix(), first.modified)
+            assert saved_first is not None
+            assert saved_first["genre"] == "doku"
+
+            heartbeat = asyncio.Event()
+
+            async def pulse() -> None:
+                await asyncio.sleep(0)
+                heartbeat.set()
+
+            await asyncio.wait_for(pulse(), timeout=0.5)
+            assert heartbeat.is_set()
+
+            stopping = asyncio.create_task(worker.stop())
+            await asyncio.sleep(0)
+            release_second.set()
+            await stopping
+        finally:
+            release_second.set()
+            await worker.stop()
+
+    asyncio.run(run())
+    assert store.get(first.path.as_posix(), first.modified) is not None
+    assert store.get(second.path.as_posix(), second.modified) is not None
+    assert store.get(third.path.as_posix(), third.modified) is None
+
+    resumed_calls: list[str] = []
+
+    def extract_resumed(recording):
+        resumed_calls.append(recording.path.stem)
+        return {"path": recording.path.as_posix(), "genre": "doku"}
+
+    resumed = LibraryMetadataWorker(store, batch_size=1, extractor=extract_resumed)
+    resumed.set_library(library)
+
+    async def finish_resume() -> None:
+        resumed.start()
+        try:
+            for _ in range(500):
+                if resumed.complete:
+                    return
+                await asyncio.sleep(0.01)
+            raise AssertionError(f"metadata indexing stalled at {resumed.progress}")
+        finally:
+            await resumed.stop()
+
+    asyncio.run(finish_resume())
+    assert resumed_calls == ["Third"]
+
+
+def test_worker_resumes_matching_mtimes_and_reprocesses_changed_video(tmp_path) -> None:
+    path = tmp_path / "Film.mkv"
+    recording = movie(path)
+    library = build_index((recording,))
+    store = LibraryMetadataIndex(tmp_path / "metadata.sqlite")
+    calls: list[float | None] = []
+
+    def extract(item):
+        calls.append(item.modified)
+        return {"path": item.path.as_posix(), "video_mtime": item.modified, "year": 2020}
+
+    async def process(current_library) -> None:
+        worker = LibraryMetadataWorker(store, extractor=extract)
+        worker.set_library(current_library)
+        worker.start()
+        try:
+            for _ in range(500):
+                if worker.progress[0] == worker.progress[1]:
+                    return
+                await asyncio.sleep(0.01)
+            raise AssertionError(f"metadata indexing stalled at {worker.progress}")
+        finally:
+            await worker.stop()
+
+    asyncio.run(process(library))
+    assert calls == [recording.modified]
+
+    path.write_bytes(b"new video version")
+    new_mtime = recording.modified + 10
+    import os
+
+    os.utime(path, (new_mtime, new_mtime))
+    changed = index_entry(path, modified=path.stat().st_mtime)
+    asyncio.run(process(build_index((changed,))))
+
+    assert calls == [recording.modified, changed.modified]
+    assert store.get(path.as_posix(), recording.modified) is None
+    assert store.get(path.as_posix(), changed.modified)["year"] == 2020
+
+
+def test_restored_library_reprocesses_legacy_series_metadata(tmp_path) -> None:
+    recording = movie(tmp_path / "42 - Die Antwort auf fast alles - Mikrobiom.mkv")
+    library = build_index((recording,))
+    store = LibraryMetadataIndex(tmp_path / "metadata.sqlite")
+    store.upsert_batch(
+        [
+            {
+                "path": recording.path.as_posix(),
+                "video_mtime": recording.modified,
+                "series_name": "42",
+            }
+        ]
+    )
+    extracted: list[str] = []
+    extracted_event = threading.Event()
+
+    def extract(item):
+        extracted.append(item.path.stem)
+        extracted_event.set()
+        return {
+            "path": item.path.as_posix(),
+            "series_name": "42 - Die Antwort auf fast alles",
+            "series_name_source": "title",
+        }
+
+    worker = LibraryMetadataWorker(store, extractor=extract)
+    worker.restore_library(library)
+
+    async def run() -> None:
+        worker.start()
+        try:
+            assert await asyncio.to_thread(extracted_event.wait, 1)
+            for _ in range(500):
+                if worker.complete:
+                    return
+                await asyncio.sleep(0.01)
+            raise AssertionError(f"metadata indexing stalled at {worker.progress}")
+        finally:
+            await worker.stop()
+
+    asyncio.run(run())
+
+    assert extracted == [recording.path.stem]
+    saved = store.get(recording.path.as_posix(), recording.modified)
+    assert saved is not None
+    assert saved["series_name"] == "42 - Die Antwort auf fast alles"
+    assert saved["series_name_source"] == "title"
+
+
+def test_restoring_library_waits_for_scan_before_extracting(tmp_path) -> None:
+    recording = movie(tmp_path / "Film.mkv")
+    library = build_index((recording,))
+    store = LibraryMetadataIndex(tmp_path / "metadata.sqlite")
+    extracted: list[str] = []
+
+    def extract(item):
+        extracted.append(item.path.stem)
+        return {"path": item.path.as_posix(), "genre": "doku"}
+
+    worker = LibraryMetadataWorker(store, extractor=extract)
+    worker.restore_library(library)
+
+    async def run() -> None:
+        worker.start()
+        try:
+            for _ in range(500):
+                if worker.pending:
+                    break
+                await asyncio.sleep(0.01)
+            assert worker.pending
+            assert worker.progress == (0, 1)
+            assert extracted == []
+
+            worker.set_library(library)
+            for _ in range(500):
+                if worker.complete:
+                    break
+                await asyncio.sleep(0.01)
+            assert worker.complete
+        finally:
+            await worker.stop()
+
+    asyncio.run(run())
+    assert extracted == ["Film"]

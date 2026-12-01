@@ -5,6 +5,8 @@ __pycache__/
 .venv/
 frontend/node_modules/
 frontend/dist/
+# The film database builds from its own context (./vendor/movie-db).
+vendor/
 *.sqlite
 *.sqlite3
 *.db

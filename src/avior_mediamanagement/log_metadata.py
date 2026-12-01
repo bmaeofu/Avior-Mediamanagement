@@ -37,9 +37,13 @@ LOG_FORMAT_MARKER = "Timer Name:"
 LOG_COMPLETE_MARKER = "Total Size:"
 # Counted the way avior-dedup does: every "Errors: <n>" anywhere in the log.
 _ERRORS_ANY_RE = re.compile(r"Errors:\s*(\d+)")
-# avior-go's duplicate report, from its heading to the next blank line. It echoes
-# the term that decided the previous comparison, so it must not be searched.
-_DUPE_REPORT = re.compile(r"(?ms)^Dupe Module Results:.*?(?=\r?\n\r?\n|\Z)")
+# Avior-Go appends its verdict to the log: "Module Results:" (the dupe report is
+# one section of it) up to "Encoder Info:". That block repeats the term that
+# decided the earlier comparison - "LogMatchModule: … include match (mode
+# include): <term>" - so searching it finds every term on every processed file
+# and refreshes it forever. The Encoder Info block stays searchable: its
+# Parameters line names the encode that produced the file.
+_MODULE_REPORT = re.compile(r"(?ms)^Module Results:.*?(?=^Encoder Info:|\Z)")
 _ELAPSED_RE = re.compile(r"/\s*(\d+):(\d+):(\d+)")
 # The old format states the broadcast window in its header: "20:15..21:45".
 _BROADCAST_WINDOW = re.compile(r"\b(\d{1,2}):(\d{2})\s*\.\.\s*(\d{1,2}):(\d{2})\b")
@@ -156,6 +160,9 @@ class LogFacts:
     duration_seconds: int | None
     multichannel: bool | None
     include_hits: tuple[str, ...]
+    # Matches from Avior-Go's log_exclude list. Reported for the record; in the
+    # module's "include" mode they cannot veto an include hit.
+    exclude_hits: tuple[str, ...] = ()
 
     @property
     def usable(self) -> bool:
@@ -174,6 +181,7 @@ def parse_log_facts(
     resolution_pattern: str,
     audio_window_seconds: int = 25,
     include_terms: Sequence[str] = (),
+    exclude_terms: Sequence[str] = (),
 ) -> LogFacts:
     """Read the facts a refresh decision needs from one log."""
     current = is_current_log_format(text)
@@ -185,12 +193,17 @@ def parse_log_facts(
         resolution_pattern,
     )
     multichannel = multichannel_state(lines, max_seconds=audio_window_seconds)
-    # The dupe report repeats the term that decided the previous comparison
-    # ("LogMatchModule: … include match (mode include): <term>"), so searching it
-    # would find every term on every processed file and refresh it forever.
-    folded = _DUPE_REPORT.sub("", text).casefold()
-    hits = tuple(
+    # The module report is Avior-Go's verdict about the file, not the file's own
+    # log: it repeats the matching term and must never decide the next refresh.
+    folded = _MODULE_REPORT.sub("", text).casefold()
+    # Both lists are searched in that region. The module runs in "include" mode,
+    # so an include term wins over an exclude term; an exclude-only match keeps
+    # the file and therefore produces no hit. The exclude list cannot veto here.
+    include_hits = tuple(
         term for term in include_terms if term and term.casefold() in folded
+    )
+    exclude_hits = tuple(
+        term for term in exclude_terms if term and term.casefold() in folded
     )
     return LogFacts(
         current_format=current,
@@ -200,7 +213,8 @@ def parse_log_facts(
         height=resolution[1] if resolution else None,
         duration_seconds=_elapsed_seconds_max(text) or _broadcast_seconds(text),
         multichannel=multichannel,
-        include_hits=hits,
+        include_hits=include_hits,
+        exclude_hits=exclude_hits,
     )
 
 

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import logging
 import os
@@ -35,8 +36,95 @@ from pydantic import BaseModel
 # one-off films that simply air twice, three separate the magazines cleanly.
 # The planner uses the same threshold to keep magazines out of the refresh pass.
 
+# Guessing a password costs time and then the door closes for a while. The key is
+# the direct peer of the request: a forwarded header would be client-controlled,
+# and behind the reverse proxy one bucket for all outside clients is acceptable -
+# they are not supposed to use the password login anyway.
+_LOGIN_WINDOW_SECONDS = 300
+_LOGIN_FREE_FAILURES = 3
+_LOGIN_DELAY_SECONDS = 1.5
+_LOGIN_MAX_FAILURES = 10
+_LOGIN_TRACKED_CLIENTS = 10_000
+
+# The header and the login card name the deployed build and the library scan
+# behind the rows. Both come with the session, so a cached page cannot show a
+# stale marker: the deploy id is the code the container runs.
+_DEPLOY_LENGTH = 10
+_LIBRARY_STAMP = re.compile(r'"scanned_at":\s*"([^"]+)"')
+_CONTENT_HASH: str | None = None
+MEDIA_TV_ROOT = Path("/media/tv")
+
+
+def _package_hash() -> str:
+    """SHA-256 over the deployed package, its sources and the built page.
+
+    The image passes its git commit as ``AVIOR_DEPLOY_SHA``. Without it this
+    hash is the honest answer: it changes whenever the code the container runs
+    changes, and it cannot go stale like an environment value.
+    """
+    global _CONTENT_HASH
+    if _CONTENT_HASH is None:
+        digest = hashlib.sha256()
+        root = Path(__file__).resolve().parent
+        for path in sorted(root.rglob("*")):
+            if not path.is_file() or "__pycache__" in path.parts:
+                continue
+            digest.update(path.relative_to(root).as_posix().encode())
+            digest.update(path.read_bytes())
+        _CONTENT_HASH = digest.hexdigest()[:_DEPLOY_LENGTH]
+    return _CONTENT_HASH
+
+
+def deploy_hash(environment: Mapping[str, str] | None = None) -> str:
+    """The deployed code's id: the image's commit, else the package hash."""
+    source = os.environ if environment is None else environment
+    stated = (source.get("AVIOR_DEPLOY_SHA") or "").strip()
+    return stated[:_DEPLOY_LENGTH] if stated else _package_hash()
+
+
+def library_version(index_file: Path) -> str:
+    """The scan the library views show, as "YYYY-MM-DD HH:MM".
+
+    The index is written with ``scanned_at`` first, so a short read answers
+    without parsing a multi-megabyte file.
+    """
+    try:
+        with index_file.open("r", encoding="utf-8", errors="replace") as handle:
+            head = handle.read(4096)
+    except OSError:
+        return ""
+    match = _LIBRARY_STAMP.search(head)
+    if match is None:
+        return ""
+    try:
+        return datetime.fromisoformat(match.group(1)).strftime("%Y-%m-%d %H:%M")
+    except ValueError:
+        return ""
+
 _LOG_FORMAT = "%(asctime)s %(levelname)-8s %(name)s: %(message)s"
 _LOG_DATEFORMAT = "%Y-%m-%d %H:%M:%S"
+
+# Hop-by-hop headers and the ones this proxy answers itself. `content-encoding`
+# belongs here: httpx hands back the decoded body, so forwarding the header would
+# make the browser decompress plain bytes. `x-user-*` is rebuilt from the session,
+# never taken from the client.
+_MOVIE_DB_DROP_HEADERS = frozenset(
+    {
+        "host",
+        "cookie",
+        "connection",
+        "keep-alive",
+        "proxy-authenticate",
+        "proxy-authorization",
+        "te",
+        "trailer",
+        "transfer-encoding",
+        "upgrade",
+        "content-length",
+        "content-encoding",
+        "set-cookie",
+    }
+)
 
 # The pattern assistant is used in bursts while a rule is edited, so the model
 # stays resident for that session instead of reloading on every click. Ollama
@@ -91,6 +179,8 @@ from .library import (
     normalize_title,
     scan_library,
 )
+from .library_metadata import LibraryMetadataIndex
+from .library_metadata_worker import LibraryMetadataWorker
 from . import chat as chat_module
 from .maintenance import (
     MoveOutcome,
@@ -107,9 +197,11 @@ from . import procedures as procedures_module
 from .pending import PendingCache, pending_movies
 from .planner import (
     RECURRENCE_DAYS,
+    epg_audio_layout,
     name_without_tier,
     quality_tier_index,
     DesiredTimerSet,
+    _event_key,
     _existing_copies_status,
     plan_movie_timers,
 )
@@ -122,7 +214,15 @@ from .reconcile import (
     reconcile_timers,
 )
 from .applog import ApplicationLog
-from .oidc import OidcError, OidcSettings, build_oauth, provider_role, session_secret
+from .oidc import (
+    OidcError,
+    OidcSettings,
+    build_oauth,
+    callback_error_text,
+    groups_of,
+    provider_role,
+    session_secret,
+)
 from .auth import (
     ROLE_ADMIN,
     password_expired,
@@ -135,7 +235,15 @@ from .auth import (
     User,
     UserStore,
 )
-from .marks import LibraryMarks, mark_candidates
+from .marks import mark_candidates
+from .media_moves import list_directories, move_recordings, save_last_move, undo_last_move
+from .media_marks import (
+    SETTABLE_STATUSES,
+    STATUSES as MOVIE_STATUSES,
+    MediaMarks,
+)
+from .works import Works, work_entries
+from .probe import MediaFacts, ProbeCache, probe_media
 from .registry import ManagedTimer, TimerRegistry, timer_signature
 from .runs import RunHistory
 from .rules import (
@@ -223,6 +331,11 @@ class ChatRequest(BaseModel):
 class LibraryRescanRequest(BaseModel):
     roots: list[str] | None = None
 
+class LibraryMoveRequest(BaseModel):
+    sources: list[str]
+    target_directory: str
+    series: bool = False
+    series_name: str | None = None
 
 class PoolMoveRequest(BaseModel):
     kind: str = "duplicate"
@@ -254,6 +367,27 @@ class UserCreate(BaseModel):
 
 class PasswordReset(BaseModel):
     password: str
+
+
+class LibraryMarkEditRequest(BaseModel):
+    """Rating, watch status and note of one recording, keyed by its file."""
+
+    path: str
+    rating: int | None = None
+    status: str | None = None
+    note: str | None = None
+
+
+class MovieRatingRequest(BaseModel):
+    sterne: int
+
+
+class MovieStatusRequest(BaseModel):
+    status: str
+
+
+class MovieNoteRequest(BaseModel):
+    text: str
 
 
 class MarkRequest(BaseModel):
@@ -311,9 +445,6 @@ ACCESS: dict[str, dict[str, frozenset[str]]] = {
         # administrator. One rule instead of a list of cards that must not ask.
         "/api/config": frozenset({"GET"}),
         "/api/channels": frozenset({"GET"}),
-        "/api/library": frozenset({"GET"}),
-        # A mark belongs to the account that set it, so every role may write its own.
-        "/api/library/marks": frozenset({"GET", "POST"}),
         "/api/timers": frozenset({"GET"}),
         "/api/log": frozenset({"GET"}),
         "/api/chat": frozenset({"POST"}),
@@ -637,6 +768,7 @@ class TimerApplication:
         avior_db: AviorMongoRepository | None = None,
         library_scanner: LibraryScanner = scan_library,
         log_reader: LogFactsReader | None = None,
+        media_probe: Callable[[Path], MediaFacts | None] | None = None,
         environment: Mapping[str, str] | None = None,
     ) -> None:
         self.config_path = Path(config_path)
@@ -658,7 +790,20 @@ class TimerApplication:
         self.library_scanner = library_scanner
         self.log_reader = log_reader
         self.registry = TimerRegistry(self.state_dir / "timer-registry.sqlite")
-        self.library_marks = LibraryMarks(self.state_dir / "library-marks.sqlite")
+        # One row per account and work carries every field a person can set:
+        # seen, wanted, own rating, watch status and note. The two stores that
+        # held them separately are read into this table once.
+        self.media_marks = MediaMarks(self.state_dir / "media-marks.sqlite")
+        self.media_marks.import_legacy(
+            self.state_dir / "library-marks.sqlite",
+            self.state_dir / "movie-user-data.sqlite",
+        )
+        # Which file belongs to which film: a copy of the film database's list,
+        # pulled from it so the library rows can carry a film's identity.
+        self.works = Works(self.state_dir / "works.sqlite")
+        # Quality is a property of the file: the comparison probes the recording
+        # and the library copy instead of reading a sidecar.
+        self.media_probe = ProbeCache(media_probe or probe_media)
         self._mark_keys: dict[str, list[str]] = {}
         self.run_history = RunHistory(self.state_dir / "runs.sqlite")
         self.log = ApplicationLog(self.state_dir)
@@ -723,6 +868,16 @@ class TimerApplication:
         self._log_facts: dict[str, object | None] = {}
         self._library_scan_lock = asyncio.Lock()
         self.last_library: LibraryIndex | None = self._load_library()
+        self.library_metadata = LibraryMetadataIndex(
+            self.state_dir / "library-metadata.sqlite"
+        )
+        self.library_metadata_worker = LibraryMetadataWorker(
+            self.library_metadata,
+            resolution_pattern=self.config.media.log_quality.resolution_pattern,
+            audio_window_seconds=self.config.media.log_quality.audio_start_window_seconds,
+        )
+        if self.last_library is not None:
+            self.library_metadata_worker.restore_library(self.last_library)
         # The genre count walks every recording once; it is kept beside the index
         # it describes instead of being recounted for every search.
         self._genres_known: tuple[LibraryIndex, int] | None = None
@@ -736,6 +891,7 @@ class TimerApplication:
         # The exclusion lists that shape a name, filled by the next cycle.
         self._filename_exclusions: tuple[tuple[str, ...], tuple[str, ...]] = ((), ())
         self._log_includes: tuple[str, ...] = ()
+        self._log_excludes: tuple[str, ...] = ()
         self.last_library_count: int = len(self.last_library.movies) if self.last_library else 0
         self.last_library_scanned_at: datetime | None = (
             self.last_library.scanned_at if self.last_library else None
@@ -790,12 +946,49 @@ class TimerApplication:
         if self._closed:
             return
         self._closed = True
+        await self.library_metadata_worker.stop()
         if self.llm is not None and hasattr(self.llm, "close"):
             await self.llm.close()
         if hasattr(self.client, "close"):
             await self.client.close()
         if self.avior_db is not None:
             self.avior_db.close()
+        self.media_marks.close()
+        self.works.close()
+
+    async def sync_works(self) -> int:
+        """Pull the film database's file list; the table is a copy of it.
+
+        The film database owns which file belongs to which film - this service
+        only keeps a copy of that list, so a library row can carry the film's
+        identity without reading its `.nfo`.
+        """
+        # No host, no sync: the film database is a second container, and an
+        # unset variable means this deployment has none. Defaulting to a
+        # container name turned every start into a slow DNS timeout.
+        base = self.environment.get("MOVIE_DB_URL")
+        if not base:
+            return 0
+        try:
+            async with httpx.AsyncClient(base_url=base, timeout=30.0, trust_env=False) as client:
+                answer = await client.get(
+                    "/api/collection/works",
+                    # This service is the one caller that is allowed to ask.
+                    headers={"x-user-id": "service"},
+                )
+                answer.raise_for_status()
+                works = answer.json()["works"]
+        except (httpx.HTTPError, KeyError, ValueError) as exc:
+            self.log.record(
+                "warning",
+                "service",
+                "Filmdatenbank nicht erreichbar",
+                key="works-sync",
+                detail=str(exc),
+            )
+            return -1
+        rows = work_entries(works, kodi_roots=self.config.media.kodi_path_roots)
+        return self.works.replace(rows)
 
     async def update_config(self, content: str) -> AppConfig:
         self.config_path.parent.mkdir(parents=True, exist_ok=True)
@@ -918,20 +1111,15 @@ class TimerApplication:
                 self.last_status = "configuration-required"
                 self.last_error = "Configure the Avior MongoDB URL to load name_exclude/sub_exclude collections."
                 return self.status()
-            if self.avior_db is None:
-                raise AviorMongoError("Avior MongoDB repository is unavailable")
             try:
-                name_excludes, subtitle_excludes = self.avior_db.get_filename_exclusions()
-                self._filename_exclusions = (tuple(name_excludes), tuple(subtitle_excludes))
-                log_includes = self.avior_db.get_log_includes()
-                self._log_includes = tuple(log_includes)
-                # Avior-Go's own duplicate rules: which names count as the same
-                # work, and what it does with a new recording that duplicates one.
-                self.duplicate_policy = self.avior_db.get_duplicate_policy()
+                self.refresh_avior_rules()
             except AviorMongoError:
                 self.avior_go_status = "error"
                 raise
             self.avior_go_status = "connected"
+            name_excludes, subtitle_excludes = self._filename_exclusions
+            log_includes = self._log_includes
+            log_excludes = self._log_excludes
 
             timings: dict[str, float] = {}
 
@@ -1046,6 +1234,7 @@ class TimerApplication:
                 await asyncio.to_thread(
                     self._write_json, self.directories_path, self.directory_cache
                 )
+                self.library_metadata_worker.set_library(library)
             if library.scan_errors:
                 raise RuntimeError("library scan incomplete: " + "; ".join(library.scan_errors))
 
@@ -1155,6 +1344,7 @@ class TimerApplication:
                 episode_patterns=config.series.episode_patterns,
                 log_quality=config.media.log_quality,
                 log_include=log_includes,
+                log_exclude=log_excludes,
                 channel_resolutions={
                     channel.channel_id: channel.resolution
                     for channel in config.channels
@@ -1203,6 +1393,13 @@ class TimerApplication:
                             else "the plan did not reach this airing"
                         )
                     ),
+                    # The copy the plan compared against; the row opens its text
+                    # files so the operator can check what will be replaced.
+                    "copy_path": (
+                        intent_by_event[id(decision.event)].copy_path
+                        if id(decision.event) in intent_by_event
+                        else None
+                    ),
                 }
                 for decision in decisions
             ]
@@ -1233,6 +1430,8 @@ class TimerApplication:
                     timer_options,
                     channel_options,
                     dry_run=True,
+                    freeze_window_minutes=config.timer.freeze_window_minutes,
+                    protected_until=self.airing_stops(),
                 )
             elif intent_count or has_managed:
                 self._phase("commit", f"{intent_count} intents")
@@ -1244,6 +1443,8 @@ class TimerApplication:
                     timer_options,
                     channel_options,
                     parallel_deletes=config.timer.parallel_deletes,
+                    freeze_window_minutes=config.timer.freeze_window_minutes,
+                    protected_until=self.airing_stops(),
                 )
             else:
                 # No action to take, so the timer list is not read at all.
@@ -1255,6 +1456,16 @@ class TimerApplication:
             timings["commit"] = time.perf_counter() - started
             self.last_phase_timings = timings
             self.last_status = "ok"
+            if self.last_report.frozen:
+                # The window explains a plan that changed less than its rules
+                # asked for; the operator sees the count here, not a suspicion.
+                self.log.record(
+                    "info",
+                    "timers",
+                    f"{self.last_report.frozen} Timer stehen kurz vor dem Start und wurden nicht angefasst",
+                    key="frozen-timers",
+                    detail="Das Zeitfenster schützt laufende und unmittelbar bevorstehende Aufnahmen.",
+                )
         except Exception as exc:
             self.last_status = "error"
             self.last_error = f"{type(exc).__name__}: {exc}"
@@ -1339,7 +1550,14 @@ class TimerApplication:
                 if live.recording:
                     continue
                 candidates += 1
-                if await _delete_owned_timer(self.client, self.registry, owner):
+                if await _delete_owned_timer(
+                    self.client,
+                    self.registry,
+                    owner,
+                    payloads,
+                    self.config.timer.freeze_window_minutes,
+                    self.airing_stops(),
+                ):
                     deleted += 1
                 else:
                     failed += 1
@@ -1386,6 +1604,8 @@ class TimerApplication:
                         self.registry,
                         now,
                         self.config.timer.parallel_deletes,
+                        freeze_window_minutes=self.config.timer.freeze_window_minutes,
+                        protected_until=self.airing_stops(),
                     )
                 if removed:
                     self.log.record(
@@ -1541,6 +1761,9 @@ class TimerApplication:
             "timers_added": self.last_report.added,
             "timers_edited": self.last_report.edited,
             "timers_deleted": self.last_report.deleted,
+            # Timers the freeze window left alone, so the overview explains
+            # a plan that changed less than its rules asked for.
+            "timers_frozen": self.last_report.frozen,
             "timers_skipped": self.last_report.skipped,
             "reconciliation_conflicts": self.last_report.conflicts,
             "reconciliation_sections": self.last_report.sections,
@@ -1550,6 +1773,23 @@ class TimerApplication:
             "server_url": self.config.server.base_url,
             "timezone": self.config.timer.timezone,
         }
+
+    def refresh_avior_rules(self) -> None:
+        """Read Avior-Go's name lists and duplicate rules from its database.
+
+        Every cycle calls this before it plans, and the start-time check calls
+        it too: the pool lists an operator opens before the first cycle judge
+        with the same rules as the cycle, not with the code defaults.
+        """
+        if self.avior_db is None:
+            raise AviorMongoError("Avior MongoDB repository is unavailable")
+        name_excludes, subtitle_excludes = self.avior_db.get_filename_exclusions()
+        self._filename_exclusions = (tuple(name_excludes), tuple(subtitle_excludes))
+        self._log_includes = tuple(self.avior_db.get_log_includes())
+        self._log_excludes = tuple(self.avior_db.get_log_excludes())
+        # Which names count as the same work, and what Avior-Go does with a new
+        # recording that duplicates an existing copy.
+        self.duplicate_policy = self.avior_db.get_duplicate_policy()
 
     async def check_avior_connection(self) -> str:
         """One look at the Avior database, without running a cycle.
@@ -1565,7 +1805,7 @@ class TimerApplication:
             self.avior_go_status = "error"
             return self.avior_go_status
         try:
-            await asyncio.to_thread(self.avior_db.get_duplicate_policy)
+            await asyncio.to_thread(self.refresh_avior_rules)
         except AviorMongoError:
             self.avior_go_status = "error"
         else:
@@ -1596,6 +1836,7 @@ class TimerApplication:
         """The reader the planner builds when none was injected."""
         quality = self.config.media.log_quality
         terms = tuple(self._log_includes)
+        excludes = tuple(self._log_excludes)
 
         def read(movie: MovieFile) -> LogFacts | None:
             return log_facts(
@@ -1603,6 +1844,7 @@ class TimerApplication:
                 resolution_pattern=quality.resolution_pattern,
                 audio_window_seconds=quality.audio_start_window_seconds,
                 include_terms=terms,
+                exclude_terms=excludes,
             )
 
         return read
@@ -2034,6 +2276,7 @@ class TimerApplication:
                     link="/?goto=library",
                 )
             await self._save_library(index)
+            self.library_metadata_worker.set_library(index)
             self.pending_cache.invalidate()
             await asyncio.to_thread(
                 self.run_history.finish,
@@ -2120,11 +2363,21 @@ class TimerApplication:
         return any(str(movie.path) == path for movie in library.movies)
 
     def mark_keys(self, path: str) -> list[str]:
-        """Every key one recording answers to, best first, cached per path."""
+        """Every key one recording answers to, best first, cached per path.
+
+        The film database's copy of the file list answers before any sidecar is
+        read: a recording whose `.nfo` is missing still carries the id of the
+        film it belongs to.
+        """
         if path not in self._mark_keys:
-            self._mark_keys[path] = mark_candidates(
+            candidates = mark_candidates(
                 Path(path), self.duplicate_policy.strip_patterns
             )
+            works_tmdb = self.works.tmdb_for(path)
+            if works_tmdb is not None:
+                key = f"tmdb:{works_tmdb}"
+                candidates = [key, *(entry for entry in candidates if entry != key)]
+            self._mark_keys[path] = candidates
         return self._mark_keys[path]
 
     def log_facts(self, recording: Path):
@@ -2142,7 +2395,11 @@ class TimerApplication:
         return facts
 
     def with_quality(
-        self, result: dict[str, object], marks_user: str | None = None
+        self,
+        result: dict[str, object],
+        marks_user: str | None = None,
+        *,
+        read_metadata: bool = True,
     ) -> dict[str, object]:
         """Fill resolution, length and log state of the rows a client asked for.
 
@@ -2156,6 +2413,8 @@ class TimerApplication:
         library of thousands of recordings look like an index of names.
         """
         quality = self.config.media.log_quality
+        # The rows on screen, so their rating and status can be read at once.
+        marked: list[dict[str, object]] = []
         for key in ("library", "recordings", "pending"):
 
             rows = result.get(key)
@@ -2172,8 +2431,11 @@ class TimerApplication:
                 # same film or episode answers to the same key.
                 candidates = self.mark_keys(path_value)
                 row["mark_key"] = (
-                    self.library_marks.resolve(marks_user, candidates) if marks_user else candidates[0] if candidates else ""
+                    self.media_marks.resolve(marks_user, candidates) if marks_user else candidates[0] if candidates else ""
                 )
+                marked.append(row)
+                if not read_metadata:
+                    continue
                 # Upgrade old indexed date-only values when the .txt now supplies a clock time.
                 indexed_recorded_at = row.get("recorded_at")
                 if isinstance(indexed_recorded_at, str) and len(indexed_recorded_at) == 10:
@@ -2249,6 +2511,27 @@ class TimerApplication:
                     )
                     if recorded_at:
                         row["recorded_at"] = recorded_at
+        if marks_user and marked:
+            # Rating and status belong to the work: read them for exactly these
+            # rows, not for the thousands of works the account has marked.
+            summary = self.media_marks.summaries(
+                marks_user,
+                [str(row.get("mark_key")) for row in marked if row.get("mark_key")],
+            )
+            for row in marked:
+                entry = summary.get(str(row.get("mark_key") or "")) or {}
+                row["rating"] = entry.get("rating")
+                row["status"] = entry.get("status")
+                # "New" is a fact of the collection, not of the account: a work
+                # that arrived within the window and has no stated status is
+                # new, and it stops being new on its own.
+                if (
+                    row.get("status") is None
+                    and self.config.media.new_window_days > 0
+                    and isinstance(row.get("modified"), (int, float))
+                    and row["modified"] >= time.time() - self.config.media.new_window_days * 86400
+                ):
+                    row["status"] = "neu"
         return result
 
     def _pool_scan(self, pool: RecordingPoolConfig) -> PoolScan:
@@ -2271,8 +2554,22 @@ class TimerApplication:
                 resolution_pattern=self.config.media.log_quality.resolution_pattern,
             ),
             self.config.quality,
-            log_reader=self._default_log_reader(),
-            lower_quality_action=self.duplicate_policy.lower_quality_action,
+            probe=self.media_probe,
+            log_facts=self.library_log_facts,
+        )
+
+    def library_log_facts(self, path: Path) -> LogFacts | None:
+        """The sidecar facts of a library copy - the log, never the stream.
+
+        A library file is a re-encode: its own audio can name a layout the
+        broadcast never had (2026-11: an AV1/Opus 5.1 conversion of an
+        "AC3 Audio Stereo" recording). The log is the audio evidence.
+        """
+        quality = self.config.media.log_quality
+        return log_facts_for(
+            path,
+            resolution_pattern=quality.resolution_pattern,
+            audio_window_seconds=quality.audio_start_window_seconds,
         )
 
     def pool_scan(self, source: str) -> PoolScan | None:
@@ -2314,9 +2611,9 @@ class TimerApplication:
                 "tolerance_minutes": match.recording.tolerance_minutes,
                 # The recording as it lies in the pool, for the play link.
                 "path": video.as_posix() if video is not None else None,
-                # Only a short pool reads the log's verdict; the duplicate pool
-                # has no such line and leaves the field out.
-                "verdict": getattr(recording, "verdict", None),
+                # The library copy's verdict. The group follows the name match,
+                # never the verdict.
+                "verdict": match.verdict,
                 "library_path": match.library_path.as_posix(),
                 "library_size": match.library_size,
                 # A name match is only as good as what it points at: the operator
@@ -2333,39 +2630,42 @@ class TimerApplication:
                 ),
             }
 
+        def unmatched_row(recording: object) -> dict[str, object]:
+            """A pool recording with no match in the current library index."""
+            video = video_file(recording.files)
+            return {
+                "stem": recording.stem,
+                "title": recording.title,
+                "name": recording.title,
+                "year": recording.year,
+                "audio": recording.audio,
+                "errors": recording.errors,
+                "planned_seconds": recording.planned_seconds,
+                "recorded_seconds": recording.recorded_seconds,
+                "shortfall_seconds": (
+                    recording.planned_seconds - recording.recorded_seconds
+                    if recording.planned_seconds
+                    and recording.recorded_seconds is not None
+                    else None
+                ),
+                "tolerance_minutes": recording.tolerance_minutes,
+                "channel": recording.channel,
+                "recorded_at": recording.recorded_at.isoformat(),
+                "size": recording.size,
+                "duration": recording.duration,
+                "files": [entry.name for entry in recording.files],
+                "path": video.as_posix() if video is not None else None,
+                "library_path": None,
+                "library_size": None,
+                "library_duration_minutes": None,
+                "library_resolution": None,
+                "verdict": None,
+            }
+
         return self.with_play_links(
             {
                 "duplicates": [row(match) for match in scan.duplicates],
-                "unique": [
-                    {
-                        "stem": recording.stem,
-                        "title": recording.title,
-                        "name": recording.title,
-                        "year": recording.year,
-                        "audio": recording.audio,
-                        "errors": recording.errors,
-                        "planned_seconds": recording.planned_seconds,
-                        "recorded_seconds": recording.recorded_seconds,
-                        "shortfall_seconds": (
-                            recording.planned_seconds - recording.recorded_seconds
-                            if recording.planned_seconds
-                            and recording.recorded_seconds is not None
-                            else None
-                        ),
-                        "tolerance_minutes": recording.tolerance_minutes,
-                        "channel": recording.channel,
-                        "recorded_at": recording.recorded_at.isoformat(),
-                        "size": recording.size,
-                        "duration": recording.duration,
-                        "files": [entry.name for entry in recording.files],
-                        "path": (
-                            video_file(recording.files).as_posix()
-                            if video_file(recording.files) is not None
-                            else None
-                        ),
-                    }
-                    for recording in scan.unique
-                ],
+                "unique": [unmatched_row(recording) for recording in scan.unique],
                 "errors": list(scan.errors),
             }
         )
@@ -2383,8 +2683,8 @@ class TimerApplication:
             self._pool_policy(),
             self.last_library,
             self.config.quality,
-            log_reader=self._default_log_reader(),
-            lower_quality_action=self.duplicate_policy.lower_quality_action,
+            probe=self.media_probe,
+            log_facts=self.library_log_facts,
         )
 
     def short_report(self, scan: ShortScan) -> dict[str, object]:
@@ -2408,8 +2708,9 @@ class TimerApplication:
                 "recorded_seconds": entry.recorded_seconds,
                 "shortfall_seconds": entry.shortfall_seconds,
                 "tolerance_minutes": entry.tolerance_minutes,
-                # Why the file sits here: the module's own line from the log.
-                "verdict": getattr(entry, "verdict", None),
+                # The library copy's verdict, from the files alone. No copy, no
+                # comparison.
+                "verdict": getattr(entry, "comparison", None),
             }
 
         def library_facts(entry: object) -> dict[str, object]:
@@ -2429,14 +2730,18 @@ class TimerApplication:
 
         return self.with_play_links(
             {
-                "too_short": [row(entry) for entry in scan.too_short],
+                "too_short": [
+                    {**row(entry), **library_facts(entry)} for entry in scan.too_short
+                ],
                 # A short pool is still a pool: what the library already holds is
                 # offered for the recycle bin, exactly like in the duplicate task.
                 "duplicates": [
                     {**row(entry), **library_facts(entry)}
                     for entry in scan.duplicates
                 ],
-                "unique": [row(entry) for entry in scan.unique],
+                "unique": [
+                    {**row(entry), **library_facts(entry)} for entry in scan.unique
+                ],
                 "skipped": [{"stem": stem, "reason": reason} for stem, reason in scan.skipped],
                 "errors": list(scan.errors),
             }
@@ -2544,6 +2849,22 @@ class TimerApplication:
                     if links:
                         row["library_play"] = links
         return result
+
+    def airing_stops(self) -> dict[str, datetime]:
+        """End of every airing the last plan saw, by event key.
+
+        The third witness for the delete guard: a recording is never removed
+        while the broadcast the plan knows is still running, even when the media
+        server reports a shorter slot or no recording flag.
+        """
+        stops: dict[str, datetime] = {}
+        for entry in self.last_decisions:
+            if not isinstance(entry, dict):
+                continue
+            event = entry.get("event")
+            if isinstance(event, EpgEvent):
+                stops[_event_key(event)] = event.stop
+        return stops
 
     def series_genres(self) -> dict[str, str]:
         """Genre per recorded series, rebuilt when the library changes."""
@@ -2847,54 +3168,6 @@ def _decision_view(entry: object) -> dict[str, object]:
     }
 
 
-# A quality column is not in the index, so a global order would mean reading a
-# log per recording. Up to this many hits the endpoint reads them and pages the
-# real order; above it the page keeps the name order the index can guarantee and
-# the table sorts only what it received - the response says which of the two
-# happened.
-_LIBRARY_QUALITY_SORTS = {
-    "length": "length",
-    "length-desc": "length",
-    "resolution": "resolution",
-    "resolution-desc": "resolution",
-    "audio": "audio",
-    "audio-desc": "audio",
-    "errors": "errors",
-    "errors-desc": "errors",
-    "recorded": "recorded",
-    "recorded-desc": "recorded",
-}
-_LIBRARY_QUALITY_SORT_CAP = 200
-# The operator's page size is the budget they accept: asking for 500 rows means
-# 500 logs may be read to order them. Without this a search with 333 hits could
-# never be ordered as a whole while the page shows all of them.
-_LIBRARY_QUALITY_SORT_MAX = 1000
-
-
-def _library_sort_value(row: Mapping[str, object], field: str) -> object:
-    """The value one quality column orders by, read from the row's log facts."""
-    if field == "length":
-        return row.get("duration_minutes")
-    if field == "resolution":
-        match = re.match(r"(\d{3,4})x(\d{3,4})", str(row.get("resolution") or ""))
-        return int(match.group(1)) * int(match.group(2)) if match else None
-    if field == "audio":
-        return {"5.1": 2, "2.0": 1}.get(str(row.get("audio") or ""))
-    if field == "errors":
-        return row.get("errors")
-    return row.get("recorded_at")
-
-
-def _sort_library_rows(
-    rows: Sequence[Mapping[str, object]], field: str, descending: bool
-) -> list[Mapping[str, object]]:
-    """Order rows by a log-backed column; rows without the value stay last."""
-    present = [row for row in rows if _library_sort_value(row, field) is not None]
-    missing = [row for row in rows if _library_sort_value(row, field) is None]
-    present.sort(key=lambda row: _library_sort_value(row, field), reverse=descending)  # type: ignore[arg-type,return-value]
-    return [*present, *missing]
-
-
 def create_app(
     config_path: str | Path = "/config/config.yaml",
     state_dir: str | Path = "/state",
@@ -2903,6 +3176,7 @@ def create_app(
     avior_db: AviorMongoRepository | None = None,
     library_scanner: LibraryScanner = scan_library,
     log_reader: LogFactsReader | None = None,
+    media_probe: Callable[[Path], MediaFacts | None] | None = None,
     environment: Mapping[str, str] | None = None,
     start_scheduler: bool = True,
     require_auth: bool = True,
@@ -2914,6 +3188,7 @@ def create_app(
         avior_db=avior_db,
         library_scanner=library_scanner,
         log_reader=log_reader,
+        media_probe=media_probe,
         environment=environment,
     )
 
@@ -2927,7 +3202,11 @@ def create_app(
             key="service-boot",
             detail=f"{len(service.config.media.search_paths)} Wurzeln · {len(service.config.channels)} Sender",
         )
+        service.library_metadata_worker.start()
         asyncio.create_task(service.check_avior_connection())
+        # The film identity list is a copy: pulling it may fail while the film
+        # database container starts, and the next cycle retries it.
+        asyncio.create_task(service.sync_works())
         scheduler = asyncio.create_task(service.run_scheduler()) if start_scheduler else None
         cleanup = asyncio.create_task(service.run_finished_timer_cleanup()) if start_scheduler else None
         try:
@@ -2942,6 +3221,9 @@ def create_app(
                 except asyncio.CancelledError:
                     pass
             await service.close()
+            movie_db = getattr(_app.state, "movie_db", None)
+            if movie_db is not None:
+                await movie_db.aclose()
 
     users = UserStore(Path(state_dir) / "users.sqlite")
     environment_values = dict(os.environ if environment is None else environment)
@@ -2983,6 +3265,8 @@ def create_app(
             max_age=7 * 24 * 3600,
         )
 
+    static_dir = Path(__file__).parent / "static"
+    index_file = static_dir / "index.html"
     app = FastAPI(title="Avior Mediamanagement", lifespan=lifespan)
     # The decision list is megabytes of JSON; the browser gets it compressed and
     # the tab opens in the time of a small request.
@@ -3010,6 +3294,18 @@ def create_app(
         )
     app.state.timer_service = service
     app.state.users = users
+    # The film database runs as its own container behind this one. No proxy
+    # negotiation: inside the compose network there is no environment to trust.
+    # The client is built on the first proxied request: building it loads the
+    # certificate store (263 ms on Windows), and most starts never proxy.
+    movie_db_url = environment_values.get("MOVIE_DB_URL", "http://movie-db:3000")
+
+    def movie_db_client() -> httpx.AsyncClient:
+        client = getattr(app.state, "movie_db", None)
+        if client is None:
+            client = httpx.AsyncClient(base_url=movie_db_url, timeout=30.0, trust_env=False)
+            app.state.movie_db = client
+        return client
 
     def allowed(role: str, method: str, path: str) -> bool:
         """Which endpoint a role may reach. Admin is not listed: it may all."""
@@ -3202,6 +3498,17 @@ def create_app(
         payloads = service.registry.load_operation_payloads()
         now = datetime.now(ZoneInfo(service.config.timer.timezone)).replace(tzinfo=None)
         lookup = service.build_timer_lookup(owners)
+        # The reason a row shows is the current plan's verdict for that airing,
+        # not the journal text from the cycle that created the timer. A reason
+        # that outlives its verdict reads like a live evaluation and is wrong.
+        decision_reasons: dict[tuple[str, str, str], str] = {}
+        for entry in service.last_decisions:
+            if not isinstance(entry, dict):
+                continue
+            event = entry.get("event")
+            reason = entry.get("timer_reason")
+            if isinstance(event, EpgEvent) and isinstance(reason, str) and reason:
+                decision_reasons[(event.channel_id, event.event_id or "", event.pdc or "")] = reason
         channel_names = {
             channel.channel_id: channel.name for channel in service.config.channels
         }
@@ -3236,10 +3543,10 @@ def create_app(
             value["movie_key"] = service.movie_key_for_timer(timer, owners, lookup)
             # The release year: from the airing while it is in the snapshot,
             # otherwise from the journal entry written when the timer was made.
-            matched_for_year = service.event_for_timer(timer, lookup)
+            matched_event = service.event_for_timer(timer, lookup)
             year = None
-            if matched_for_year is not None:
-                _info, year = event_info_line_and_year(matched_for_year)
+            if matched_event is not None:
+                _info, year = event_info_line_and_year(matched_event)
             if year is None:
                 payload_year = payloads.get(event_key_by_timer.get(timer.timer_id, ""), {}).get(
                     "year"
@@ -3249,7 +3556,6 @@ def create_app(
             # The cap counts the recording, not the series: the name Avior-Go
             # writes carries the episode ("Abenteuer Wildnis - ..."), the movie
             # key carries only the title.
-            matched_event = service.event_for_timer(timer, lookup)
             if matched_event is not None:
                 value["file_name"] = _generated_file_name(
                     matched_event, name_excludes, subtitle_excludes
@@ -3280,6 +3586,27 @@ def create_app(
             value["existing"] = existing
             value["open"] = timer.recording or timer.start > now
             value["channel_name"] = channel_names.get(timer.channel_id, timer.channel_id)
+            # A layout for every row: the EPG names one for a few channels only.
+            # The library carries it for the same work, or for other episodes of
+            # the series; only when neither knows it is stereo assumed, and the
+            # interface says where the value came from.
+            audio = (
+                epg_audio_layout(matched_event.technical_tags)
+                if matched_event is not None
+                else None
+            )
+            source = "epg" if audio else None
+            generated_name = str(value.get("file_name") or timer.title)
+            by_name, by_series = service.library_metadata.audio_layouts()
+            if audio is None:
+                audio = by_name.get(normalize_title(generated_name))
+                source = "library" if audio else None
+            if audio is None and value.get("is_series"):
+                head = generated_name.partition(" - ")[0]
+                audio = by_series.get(normalize_title(head))
+                source = "series" if audio else None
+            value["audio"] = audio or "2.0"
+            value["audio_source"] = source or "assumed"
             payload = payloads.get(event_key_by_timer.get(timer.timer_id, ""), {})
             value["subtitle"] = payload.get("subtitle") or ""
             # The plot: from the snapshot while the airing is in it, otherwise
@@ -3334,6 +3661,15 @@ def create_app(
                 value["epg_stop"] = timer.stop.isoformat()
                 value["epg_source"] = "timer"
             reason = payload.get("reason")
+            if matched_event is not None and timer.timer_id in managed_ids:
+                reason = decision_reasons.get(
+                    (
+                        matched_event.channel_id,
+                        matched_event.event_id or "",
+                        matched_event.pdc or "",
+                    ),
+                    reason,
+                )
             if not reason:
                 reason = (
                     "external timer, not created by this service"
@@ -3398,82 +3734,108 @@ def create_app(
         to_date: str | None = None,
         min_minutes: int | None = None,
         max_minutes: int | None = None,
+        mark_status: str | None = None,
     ):
         """Search and page the recording index the last cycle built.
 
-        The title, the genre, the release year and the arrival window are answered
-        by the index. Airing date and length live in the log beside a recording,
-        so a question about them is answered for the matches of this page window
-        only - the same fields the table prints.
+        The scanned snapshot supplies names and file times. A persistent
+        background index supplies sidecar and log metadata for full-library
+        filtering and ordering. Until enrichment completes, metadata-filtered
+        counts are partial and derived-field sorts are provisional; marks stay
+        account-specific through the works copy.
         """
         mark_user = (current_user(request).username if current_user(request) else None)
-        view_filtered = any(
-            value is not None
-            for value in (genre, from_date, to_date, min_minutes, max_minutes)
-        )
-        # A view filter needs the log data of every candidate before it can page,
-        # so the search window is the cap instead of the page.
-        search_limit = 500 if view_filtered else limit
-        search_offset = 0 if view_filtered else offset
+        if mark_status is not None and mark_status not in MOVIE_STATUSES:
+            raise HTTPException(status_code=400, detail="Unbekannter Status")
+        new_days: int | None = None
+        if mark_user is None or mark_status is None:
+            mark_status_ids = None
+        elif mark_status == "neu":
+            # "New" is the complement: every work of the film database the
+            # account has not classified, restricted to the arrival window.
+            classified = frozenset(service.media_marks.ids_with_any_status(mark_user))
+            mark_status_ids = frozenset(service.works.all_ids()) - classified
+            new_days = service.config.media.new_window_days
+        else:
+            mark_status_ids = frozenset(service.media_marks.status_ids(mark_user, mark_status))
         library = service.last_library
         movies = library.movies if library is not None else ()
-        # Counting the genres walks every recording's parent directories: a second
-        # per search until the answer is kept with the index it describes.
-        genres_known = await service.known_genres(library)
-        # The match runs over every recording, so it runs off the event loop -
-        # otherwise one search stalls the status polling of every open tab.
-        def search(scoped_limit: int, scoped_offset: int, order: str) -> dict[str, object]:
-            return procedures_module.library_search(
-                movies,
-                query=q,
-                kind=kind,
-                limit=scoped_limit,
-                offset=scoped_offset,
-                root=root,
-                log_status=log_status,
-                sort=order,
-                roots=service.config.media.search_paths,
-                days=days,
-                year_from=year_from,
-                year_to=year_to,
-                genres_known=genres_known,
-                episode_patterns=service.config.series.episode_patterns,
-            )
+        metadata_worker = service.library_metadata_worker
+        indexed_count, indexed_total = metadata_worker.progress
+        metadata_complete = metadata_worker.complete
+        metadata_filter = bool(kind or genre or log_status or from_date or to_date) or any(
+            value is not None for value in (year_from, year_to, min_minutes, max_minutes)
+        )
+        metadata_sort = sort in {
+            "genre",
+            "genre-desc",
+            "log",
+            "log-desc",
+            "duration",
+            "duration-asc",
+            "length",
+            "length-desc",
+            "resolution",
+            "resolution-desc",
+            "audio",
+            "audio-desc",
+            "errors",
+            "errors-desc",
+            "recorded",
+            "recorded-desc",
+            "year",
+            "year-desc",
+        }
+        sort_limited = metadata_sort and not metadata_complete
+        sort_applied = not sort_limited
+        sort_cap = indexed_count if sort_limited else 0
 
-        # A name, year or episode order is the index's own business. A quality
-        # column needs the logs, so it is only exact while the hit set is small.
-        quality_field = _LIBRARY_QUALITY_SORTS.get(sort)
-        sort_applied = True
-        sort_limited = False
-        quality_cap = min(max(_LIBRARY_QUALITY_SORT_CAP, limit), _LIBRARY_QUALITY_SORT_MAX)
-        if quality_field:
-            probe = await asyncio.to_thread(search, 1, 0, "name")
-            if probe["total"] > quality_cap:
-                sort_applied = False
-                sort_limited = True
-                result = await asyncio.to_thread(search, search_limit, search_offset, "name")
-            else:
-                full = await asyncio.to_thread(search, quality_cap, 0, "name")
-                filled = await asyncio.to_thread(
-                    service.with_quality,
-                    {"recordings": full["recordings"]},
-                    mark_user,
+        # All matching, sorting and paging use the same persistent metadata view.
+        # The lock keeps a batch from changing the map while this worker thread
+        # reads it; sidecar parsing itself never runs in this request.
+        def search(scoped_limit: int, scoped_offset: int, order: str) -> dict[str, object]:
+            with metadata_worker.lock:
+                return procedures_module.library_search(
+                    movies,
+                    query=q,
+                    kind=kind,
+                    limit=scoped_limit,
+                    offset=scoped_offset,
+                    root=root,
+                    log_status=log_status,
+                    sort=order,
+                    roots=service.config.media.search_paths,
+                    days=days,
+                    year_from=year_from,
+                    year_to=year_to,
+                    episode_patterns=service.config.series.episode_patterns,
+                    mark_status_ids=mark_status_ids,
+                    tmdb_of=service.works.tmdb_for if mark_status_ids is not None else None,
+                    new_days=new_days,
+                    indexed_metadata=metadata_worker.rows,
+                    genre_filter=genre,
+                    from_date=from_date,
+                    to_date=to_date,
+                    min_minutes=min_minutes,
+                    max_minutes=max_minutes,
                 )
-                ordered = _sort_library_rows(
-                    filled["recordings"], quality_field, sort.endswith("-desc")
-                )
-                start = max(0, offset)
-                full["recordings"] = ordered[start : start + limit]
-                full["limit"] = limit
-                full["offset"] = start
-                full["returned"] = len(full["recordings"])
-                result = full
-        else:
-            result = await asyncio.to_thread(search, search_limit, search_offset, sort)
+
+        result = await asyncio.to_thread(search, limit, offset, sort)
         result["sort"] = sort
         result["sort_applied"] = sort_applied
         result["sort_limited"] = sort_limited
-        result["sort_cap"] = quality_cap
+        result["sort_cap"] = sort_cap
+        result["metadata_index"] = {
+            "processed": indexed_count,
+            "total": indexed_total,
+            "complete": metadata_complete,
+            "running": metadata_worker.running,
+            "pending": metadata_worker.pending,
+        }
+        result["total_exact"] = not (metadata_filter and not metadata_complete)
+        result = service.with_quality(
+            service.with_play_links(result), mark_user, read_metadata=False
+        )
         result["freshness"] = service.freshness()
         # A search can only find what the last scan covered. The response names the
         # roots that were not part of it, so an empty result does not read as
@@ -3489,31 +3851,21 @@ def create_app(
             if service.last_library_scanned_at
             else None
         )
-        # The page is what the operator reads, so its resolution comes from the
-        # log beside each file - the index itself is name-only.
-        result = service.with_quality(service.with_play_links(result), mark_user)
-        if view_filtered:
-            result = _apply_library_view_filters(
-                result,
-                genre=genre,
-                from_date=from_date,
-                to_date=to_date,
-                min_minutes=min_minutes,
-                max_minutes=max_minutes,
-                limit=limit,
-                offset=offset,
-            )
         if pending or (not result.get("recordings") and not result.get("total")):
             # 400 files over the share: the pool list is built in a thread, the
             # request waits once per cache window.
             pending_movies = await asyncio.to_thread(service.pending_movies)
+            series_context = (
+                (*movies, *pending_movies) if "series:" in q.casefold() else None
+            )
+            pending_date_filter = bool(from_date or to_date)
             pending_result = await asyncio.to_thread(
                 procedures_module.library_search,
                 pending_movies,
                 query=q,
                 kind=kind,
-                limit=limit,
-                offset=offset,
+                limit=500 if pending_date_filter else limit,
+                offset=0 if pending_date_filter else offset,
                 root=root,
                 log_status=log_status,
                 sort=sort,
@@ -3521,6 +3873,8 @@ def create_app(
                 days=days,
                 year_from=year_from,
                 year_to=year_to,
+                episode_patterns=service.config.series.episode_patterns,
+                series_context=series_context,
             )
             if pending_result.get("recordings"):
                 pending_rows = service.with_play_links(
@@ -3588,8 +3942,210 @@ def create_app(
                             if movie.path.suffix.casefold() == ".mkv":
                                 matches[path] = movie
                     row["library_matches"] = sorted(matches)
+                if pending_date_filter:
+                    filtered_pending = _apply_library_view_filters(
+                        {"recordings": pending_rows},
+                        genre=None,
+                        from_date=from_date,
+                        to_date=to_date,
+                        min_minutes=None,
+                        max_minutes=None,
+                        limit=limit,
+                        offset=offset,
+                    )
+                    pending_rows = [
+                        row
+                        for row in filtered_pending["recordings"]
+                        if isinstance(row, dict)
+                    ]
                 result["pending"] = pending_rows
         return result
+
+    @app.get("/api/library/series")
+    async def get_library_series(
+        request: Request,
+        genre: str | None = None,
+        year_from: int | None = None,
+        year_to: int | None = None,
+        mark_status: str | None = None,
+        from_date: str | None = None,
+        to_date: str | None = None,
+        q: str | None = None,
+        sort: str = "name",
+        limit: int = 100,
+        offset: int = 0,
+    ):
+        """Catalog recorded series from the last indexed library snapshot."""
+        user = current_user(request)
+        mark_user = user.username if user is not None else None
+        if mark_status is not None and mark_status not in MOVIE_STATUSES:
+            raise HTTPException(status_code=400, detail="Unbekannter Status")
+        if mark_user is None or mark_status is None:
+            mark_status_ids = None
+        elif mark_status == "neu":
+            classified = frozenset(service.media_marks.ids_with_any_status(mark_user))
+            mark_status_ids = frozenset(service.works.all_ids()) - classified
+        else:
+            mark_status_ids = frozenset(
+                service.media_marks.status_ids(mark_user, mark_status)
+            )
+
+        library = service.last_library
+        movies = library.movies if library is not None else ()
+        metadata_worker = service.library_metadata_worker
+        indexed_count, indexed_total = metadata_worker.progress
+        metadata_complete = metadata_worker.complete
+        metadata_filter = bool(genre or from_date or to_date) or any(
+            value is not None for value in (year_from, year_to)
+        )
+
+        def catalog() -> dict[str, object]:
+            with metadata_worker.lock:
+                return procedures_module.library_series(
+                    movies,
+                    episode_patterns=service.config.series.episode_patterns,
+                    indexed_metadata=metadata_worker.rows,
+                    mark_status_ids=mark_status_ids,
+                    tmdb_of=service.works.tmdb_for if mark_status_ids is not None else None,
+                    genre_filter=genre,
+                    name_filter=q,
+                    year_from=year_from,
+                    year_to=year_to,
+                    from_date=from_date,
+                    to_date=to_date,
+                    sort=sort,
+                    limit=limit,
+                    offset=offset,
+                )
+
+        result = await asyncio.to_thread(catalog)
+        result["metadata_index"] = {
+            "processed": indexed_count,
+            "total": indexed_total,
+            "complete": metadata_complete,
+            "running": metadata_worker.running,
+            "pending": metadata_worker.pending,
+        }
+        result["total_exact"] = not (metadata_filter and not metadata_complete)
+        return result
+
+    def require_library_admin(request: Request) -> User:
+        user = current_user(request)
+        if user is None:
+            raise HTTPException(status_code=401, detail="Anmeldung erforderlich")
+        if user.role != ROLE_ADMIN:
+            raise HTTPException(status_code=403, detail="Admin-Berechtigung erforderlich")
+        return user
+
+    def media_tv_root() -> Path:
+        configured = {Path(value).as_posix().rstrip("/") for value in service.config.media.search_paths}
+        if "/media/tv" not in configured:
+            raise HTTPException(status_code=409, detail="/media/tv ist nicht als Medienwurzel konfiguriert")
+        return MEDIA_TV_ROOT
+
+    @app.get("/api/library/move-targets")
+    async def get_library_move_targets(request: Request):
+        require_library_admin(request)
+        root = media_tv_root()
+        return {"directories": await asyncio.to_thread(list_directories, root)}
+
+    @app.post("/api/library/move")
+    async def post_library_move(payload: LibraryMoveRequest, request: Request):
+        require_library_admin(request)
+        if not payload.sources:
+            raise HTTPException(status_code=422, detail="Mindestens eine Quelle ist erforderlich")
+        root = media_tv_root()
+        library = service.last_library
+        if library is None:
+            raise HTTPException(status_code=409, detail="Die Medienbibliothek wurde noch nicht eingelesen")
+        known = {movie.path.resolve(): movie.path for movie in library.movies}
+        sources: list[Path] = []
+        source_keys: set[Path] = set()
+        for value in payload.sources:
+            try:
+                key = Path(value).resolve(strict=True)
+            except OSError:
+                key = None
+            path = known.get(key) if key is not None else None
+            if path is None:
+                raise HTTPException(status_code=404, detail=f"Aufnahme ist nicht im Index: {value}")
+            sources.append(path)
+            source_keys.add(key)
+        if payload.series:
+            if payload.series_name:
+                patterns = service.config.series.episode_patterns
+                wanted = series_key(payload.series_name.strip(), patterns)
+                # The same split the catalog uses: the sidecar's series name
+                # wins over the file head, so a two-part film and a cleaned
+                # label resolve to the same set of recordings.
+                worker = service.library_metadata_worker
+                with worker.lock:
+                    metadata_rows = dict(worker.rows)
+                known_keys = procedures_module._recognized_series_keys(
+                    tuple(library.movies), patterns, metadata_rows
+                )
+                complete_series = [
+                    movie.path
+                    for movie in library.movies
+                    if procedures_module._series_parts_for_movie(
+                        movie, patterns, known_keys, metadata_rows
+                    )[0]
+                    == wanted
+                ]
+                if not complete_series:
+                    raise HTTPException(status_code=404, detail=f"Keine indizierten Episoden für Serie: {payload.series_name}")
+                sources = complete_series
+                source_keys = {path.resolve() for path in complete_series}
+            try:
+                common = Path(os.path.commonpath([str(path.parent) for path in sources]))
+                common.resolve().relative_to(root.resolve())
+            except (OSError, ValueError):
+                common = root
+            genre_root = common
+            while genre_root != root and genre_root.parent != root:
+                genre_root = genre_root.parent
+            if genre_root.parent == root:
+                candidate = common
+                while candidate.parent != genre_root and candidate.parent != root:
+                    candidate = candidate.parent
+                if candidate.parent == genre_root:
+                    indexed = {
+                        movie.path.resolve()
+                        for movie in library.movies
+                        if candidate.resolve() in movie.path.resolve().parents
+                    }
+                    if indexed and indexed.issubset(source_keys):
+                        sources = [candidate]
+        result = await asyncio.to_thread(
+            move_recordings, sources, Path(payload.target_directory), root=root
+        )
+        if result.moved:
+            save_last_move(service.state_dir / "last-media-move.json", result)
+            await service.rescan_library([str(root)])
+        return {"moved": list(result.moved), "skipped": list(result.skipped), "errors": list(result.errors)}
+
+    @app.get("/api/library/move-undo")
+    async def get_library_move_undo(request: Request):
+        require_library_admin(request)
+        path = service.state_dir / "last-media-move.json"
+        try:
+            manifest = json.loads(path.read_text(encoding="utf-8"))
+            moves = manifest.get("moves", []) if isinstance(manifest, dict) else []
+        except (OSError, ValueError, TypeError):
+            moves = []
+        return {"available": bool(moves), "count": len(moves)}
+
+    @app.post("/api/library/move-undo")
+    async def post_library_move_undo(request: Request):
+        require_library_admin(request)
+        root = media_tv_root()
+        result = await asyncio.to_thread(
+            undo_last_move, service.state_dir / "last-media-move.json", root=root
+        )
+        if result.errors:
+            raise HTTPException(status_code=409, detail=result.errors[0]["error"])
+        await service.rescan_library([str(root)])
+        return {"undone": list(result.moved)}
 
     @app.post("/api/library/rescan")
     async def post_library_rescan(payload: LibraryRescanRequest | None = None):
@@ -3603,7 +4159,7 @@ def create_app(
         user = current_user(request)
         if user is None:
             raise HTTPException(status_code=401, detail="Anmeldung erforderlich")
-        return {"marks": service.library_marks.all(user.username)}
+        return {"marks": service.media_marks.all(user.username)}
 
     @app.post("/api/library/marks")
     async def post_library_mark(payload: MarkRequest, request: Request):
@@ -3615,8 +4171,8 @@ def create_app(
         candidates = service.mark_keys(payload.path)
         if not candidates:
             raise HTTPException(status_code=422, detail="path has no usable identity")
-        work_key = service.library_marks.resolve(user.username, candidates)
-        marks = service.library_marks.set(
+        work_key = service.media_marks.resolve(user.username, candidates)
+        marks = service.media_marks.set(
             user.username,
             work_key,
             candidates,
@@ -3624,6 +4180,49 @@ def create_app(
             wanted=payload.wanted,
         )
         return {"key": work_key, **marks}
+
+    @app.get("/api/library/marks/detail")
+    async def get_library_mark_detail(path: str, request: Request):
+        """Rating, watch status and note of one recording, for the editor."""
+        user = current_user(request)
+        if user is None:
+            raise HTTPException(status_code=401, detail="Anmeldung erforderlich")
+        candidates = service.mark_keys(path)
+        if not candidates:
+            raise HTTPException(status_code=422, detail="path has no usable identity")
+        work_key = service.media_marks.resolve(user.username, candidates)
+        return {"key": work_key, **service.media_marks.detail(user.username, work_key)}
+
+    @app.post("/api/library/marks/detail")
+    async def post_library_mark_detail(payload: LibraryMarkEditRequest, request: Request):
+        """Write all three fields; an empty value clears it."""
+        user = current_user(request)
+        if user is None:
+            raise HTTPException(status_code=401, detail="Anmeldung erforderlich")
+        if not payload.path.strip():
+            raise HTTPException(status_code=422, detail="path is required")
+        if payload.rating is not None and not 1 <= payload.rating <= 5:
+            raise HTTPException(
+                status_code=400, detail="Die Bewertung liegt zwischen 1 und 5 Sternen"
+            )
+        # "neu" is a state the collection computes from a work's arrival; an
+        # account states one of the three decisions instead.
+        if payload.status is not None and payload.status not in SETTABLE_STATUSES:
+            raise HTTPException(status_code=400, detail="Unbekannter Status")
+        candidates = service.mark_keys(payload.path)
+        if not candidates:
+            raise HTTPException(status_code=422, detail="path has no usable identity")
+        work_key = service.media_marks.resolve(user.username, candidates)
+        service.media_marks.edit(
+            user.username,
+            work_key,
+            {
+                "rating": payload.rating,
+                "status": payload.status,
+                "note": (payload.note or "").strip() or None,
+            },
+        )
+        return {"key": work_key, **service.media_marks.detail(user.username, work_key)}
 
     @app.get("/api/library/sidecars")
     async def get_library_sidecars(path: str):
@@ -3730,7 +4329,11 @@ def create_app(
         """Completion for the title field: the names that contain what was typed."""
         library = service.last_library
         movies = library.movies if library is not None else ()
-        return procedures_module.library_suggest(movies, q, limit)
+        worker = service.library_metadata_worker
+        with worker.lock:
+            return procedures_module.library_suggest(
+                movies, q, limit, indexed_metadata=worker.rows
+            )
 
     @app.get("/api/play-helper.cmd", response_class=PlainTextResponse)
     async def get_play_helper():
@@ -3817,21 +4420,31 @@ def create_app(
         """Every episode of one series: in the library, planned, upcoming."""
         mark_user = (current_user(request).username if current_user(request) else None)
         library = service.last_library
-        result = procedures_module.series_episodes(
-            name,
-            decisions=service.last_decisions,
-            timer_rows=await all_timer_rows(),
-            library=library.movies if library is not None else (),
-            patterns=service.config.series.episode_patterns,
-            limit=limit,
-            # The container runs in UTC; "ahead" has to mean ahead of the
-            # operator's day, not ahead of Greenwich.
-            today=datetime.now(ZoneInfo(service.config.timer.timezone)).date(),
-        )
+        metadata_worker = service.library_metadata_worker
+        timer_rows = await all_timer_rows()
+
+        def series_detail():
+            with metadata_worker.lock:
+                return procedures_module.series_episodes(
+                    name,
+                    decisions=service.last_decisions,
+                    timer_rows=timer_rows,
+                    library=library.movies if library is not None else (),
+                    patterns=service.config.series.episode_patterns,
+                    indexed_metadata=metadata_worker.rows,
+                    limit=limit,
+                    # The container runs in UTC; "ahead" has to mean ahead of the
+                    # operator's day, not ahead of Greenwich.
+                    today=datetime.now(ZoneInfo(service.config.timer.timezone)).date(),
+                )
+
+        result = await asyncio.to_thread(series_detail)
         result["freshness"] = service.freshness()
         return service.with_quality(service.with_play_links(result), mark_user)
 
-    async def run_chat_tool(name: str, arguments: dict[str, object]) -> dict[str, object]:
+    async def run_chat_tool(
+        name: str, arguments: dict[str, object], username: str | None = None
+    ) -> dict[str, object]:
         """Run one procedure for the chat, with the service's own data."""
         today = datetime.now(ZoneInfo(service.config.timer.timezone)).date()
         library = service.last_library
@@ -3856,6 +4469,13 @@ def create_app(
             """A number the model sent, or the default - "abc" must not raise."""
             try:
                 return int(str(value).strip())
+            except (TypeError, ValueError):
+                return default
+
+        def decimal(value: object, default: float) -> float:
+            """A decimal the model sent; "7" and "7,5" both arrive as text."""
+            try:
+                return float(str(value).strip().replace(",", "."))
             except (TypeError, ValueError):
                 return default
         if name == "service_status":
@@ -3904,17 +4524,25 @@ def create_app(
                 "note": "Nothing was started. The interface shows a button for the operator.",
             }
         if name == "series_episodes":
-            result = procedures_module.series_episodes(
-                str(arguments.get("name") or ""),
-                decisions=service.last_decisions,
-                timer_rows=await all_timer_rows(),
-                library=movies,
-                patterns=service.config.series.episode_patterns,
-                # 500 is the procedure's own cap: a chat answer about "the newest"
-                # needs the end of the list, and a default of 100 hid it.
-                limit=number(arguments.get("limit"), 500),
-                today=today,
-            )
+            metadata_worker = service.library_metadata_worker
+            timer_rows = await all_timer_rows()
+
+            def series_detail():
+                with metadata_worker.lock:
+                    return procedures_module.series_episodes(
+                        str(arguments.get("name") or ""),
+                        decisions=service.last_decisions,
+                        timer_rows=timer_rows,
+                        library=movies,
+                        patterns=service.config.series.episode_patterns,
+                        indexed_metadata=metadata_worker.rows,
+                        # 500 is the procedure's own cap: a chat answer about "the newest"
+                        # needs the end of the list, and a default of 100 hid it.
+                        limit=number(arguments.get("limit"), 500),
+                        today=today,
+                    )
+
+            result = await asyncio.to_thread(series_detail)
             result["freshness"] = service.freshness()
             return service.with_play_links(result)
         if name == "include_broadcast":
@@ -3960,6 +4588,7 @@ def create_app(
                 kind=(str(arguments["kind"]) if arguments.get("kind") else None),
                 limit=number(arguments.get("limit"), 50),
                 days=(number(arguments.get("days"), 0) or None) if arguments.get("days") else None,
+                episode_patterns=service.config.series.episode_patterns,
             )
             result["freshness"] = service.freshness()
             result["scanned_at"] = (
@@ -3997,6 +4626,34 @@ def create_app(
             if ignored:
                 result["ignored_arguments"] = ignored
             return result
+        if name == "recommend_films":
+            # The rating and the film's identity come from the film database's
+            # copy of the works list; the status is the account's own row. Both
+            # are already stored - the chat just never read them before.
+            entries = [
+                {
+                    "title": movie.aliases[0] if movie.aliases else movie.path.stem,
+                    "year": movie.year,
+                    "path": movie.path.as_posix(),
+                    "tmdb_id": service.works.tmdb_for(movie.path.as_posix()),
+                    "imdb_rating": service.works.imdb_for(movie.path.as_posix()),
+                }
+                for movie in movies
+            ]
+            result = procedures_module.recommend(
+                entries,
+                service.media_marks.mine(username) if username else {},
+                minimum=decimal(arguments.get("min_rating"), 7.0),
+                limit=max(1, min(50, number(arguments.get("limit"), 5))),
+            )
+            result["freshness"] = service.freshness()
+            if not username:
+                result["hint"] = (
+                    "No signed-in account: seen and wanted marks cannot be applied."
+                )
+            if ignored:
+                result["ignored_arguments"] = ignored
+            return result
         if name == "lookup":
             result = procedures_module.lookup(
                 str(arguments.get("q") or ""),
@@ -4018,8 +4675,10 @@ def create_app(
         return {"error": f"unknown procedure: {name}"}
 
     @app.post("/api/chat")
-    async def post_chat(request: ChatRequest):
+    async def post_chat(request: ChatRequest, http_request: Request):
         """Answer one turn of the chat, running the prepared procedures."""
+        viewer = current_user(http_request)
+        viewer_name = viewer.username if viewer is not None else None
         config = service.config
         chat_config = config.llm.chat
         endpoints: list[dict[str, object]] = []
@@ -4080,7 +4739,9 @@ def create_app(
             result = await chat_module.chat(
                 endpoints=endpoints,
                 messages=messages,
-                run_tool=run_chat_tool,
+                run_tool=lambda name, arguments: run_chat_tool(
+                    name, arguments, viewer_name
+                ),
                 result_chars=config.llm.result_chars,
                 history=config.llm.history_messages,
                 now=datetime.now(ZoneInfo(config.timer.timezone)),
@@ -4896,18 +5557,72 @@ def create_app(
             ),
         }
 
+    # One bucket per client address: (monotonic expiry of the count, failures).
+    login_failures: dict[str, tuple[float, int]] = {}
+
+    def login_client(request: Request) -> str:
+        return request.client.host if request.client is not None else "unknown"
+
+    def forget_stale_failures(now: float) -> None:
+        for key, (expires_at, _failures) in list(login_failures.items()):
+            if now >= expires_at:
+                del login_failures[key]
+        if len(login_failures) > _LOGIN_TRACKED_CLIENTS:
+            # A stream of addresses must not grow the map without bound: the
+            # oldest entries are the ones worth dropping.
+            for key, _entry in list(login_failures.items())[
+                : len(login_failures) - _LOGIN_TRACKED_CLIENTS
+            ]:
+                del login_failures[key]
+
     @app.post("/api/auth/login")
-    async def post_login(payload: LoginRequest):
+    async def post_login(payload: LoginRequest, http_request: Request):
         if not oidc_settings.local_login:
             raise HTTPException(
                 status_code=403,
                 detail="Die Anmeldung mit Passwort ist abgeschaltet; bitte über den Identitätsanbieter anmelden",
             )
+        client = login_client(http_request)
+        now = time.monotonic()
+        forget_stale_failures(now)
+        expires_at, failures = login_failures.get(client, (now, 0))
+        if failures >= _LOGIN_MAX_FAILURES:
+            wait = max(1, int(expires_at - now))
+            return JSONResponse(
+                {
+                    "detail": "Zu viele Fehlversuche; bitte später erneut versuchen",
+                    "retry_after": wait,
+                },
+                status_code=429,
+                headers={"Retry-After": str(wait)},
+            )
         user = users.verify(payload.username, payload.password)
-        if user is None:
-            raise HTTPException(status_code=401, detail="Benutzername oder Passwort ist falsch")
+        refused = user is None or user.source == "oidc"
+        if refused:
+            login_failures[client] = (now + _LOGIN_WINDOW_SECONDS, failures + 1)
+            if failures + 1 > _LOGIN_FREE_FAILURES:
+                # Every further guess costs the caller time before the answer.
+                await asyncio.sleep(_LOGIN_DELAY_SECONDS)
+            if user is None:
+                raise HTTPException(
+                    status_code=401, detail="Benutzername oder Passwort ist falsch"
+                )
+            # The provider owns this account: a password here would be a second
+            # way in that ignores its lockout, its policies and its MFA.
+            raise HTTPException(
+                status_code=403,
+                detail="Dieses Konto wird über den Identitätsanbieter verwaltet",
+            )
+        login_failures.pop(client, None)
         token = users.open_session(user)
-        answer = JSONResponse({"authenticated": True, **user_payload(user)})
+        answer = JSONResponse(
+            {
+                "authenticated": True,
+                "deploy": deploy_hash(environment),
+                "library": library_version(service.library_path),
+                **user_payload(user),
+            }
+        )
         set_session_cookie(answer, token)
         return answer
 
@@ -4921,9 +5636,13 @@ def create_app(
     @app.get("/api/auth/me")
     async def get_me(request: Request):
         user = current_user(request)
+        marker = {
+            "deploy": deploy_hash(environment),
+            "library": library_version(service.library_path),
+        }
         if user is None:
-            return {"authenticated": False}
-        return {"authenticated": True, **user_payload(user)}
+            return {"authenticated": False, **marker}
+        return {"authenticated": True, **marker, **user_payload(user)}
 
     @app.post("/api/auth/password")
     async def post_password(payload: PasswordChange, http_request: Request):
@@ -4947,7 +5666,14 @@ def create_app(
         # Changing a password ends every session of the account - including the one
         # that asked for it. The browser gets a fresh cookie, so the page that made
         # the change stays usable instead of falling back to the login.
-        answer = JSONResponse({"authenticated": True, **user_payload(updated)})
+        answer = JSONResponse(
+            {
+                "authenticated": True,
+                "deploy": deploy_hash(environment),
+                "library": library_version(service.library_path),
+                **user_payload(updated),
+            }
+        )
         set_session_cookie(answer, users.open_session(updated))
         return answer
 
@@ -4960,6 +5686,8 @@ def create_app(
             "oidc_login_url": "/api/auth/oidc/start",
             # The form has to say what it wants before anything is typed.
             "password": password_policy(),
+            "deploy": deploy_hash(environment),
+            "library": library_version(service.library_path),
         }
 
     @app.get("/api/auth/oidc/start")
@@ -4982,13 +5710,17 @@ def create_app(
         try:
             token = await oauth.oidc.authorize_access_token(request)
         except Exception as exc:  # noqa: BLE001 - authlib raises its own family
-            return RedirectResponse(f"/?oidc_error={quote(str(exc))}", status_code=302)
+            return RedirectResponse(
+                f"/?oidc_error={quote(callback_error_text(exc))}", status_code=302
+            )
         claims = dict(token.get("userinfo") or {})
         if not claims:
             try:
                 claims = dict(await oauth.oidc.userinfo(token=token))
             except Exception as exc:  # noqa: BLE001
-                return RedirectResponse(f"/?oidc_error={quote(str(exc))}", status_code=302)
+                return RedirectResponse(
+                    f"/?oidc_error={quote(callback_error_text(exc))}", status_code=302
+                )
         subject = str(claims.get("sub") or "")
         if not subject:
             return RedirectResponse("/?oidc_error=no_subject", status_code=302)
@@ -4999,7 +5731,13 @@ def create_app(
             claims.get(oidc_settings.username_claim) or claims.get("email") or subject
         )
         try:
-            user = users.apply_provider_role(username, granted, subject)
+            user = users.apply_provider_role(
+                username,
+                granted,
+                subject,
+                email=str(claims.get("email") or ""),
+                groups=sorted(groups_of(claims, oidc_settings)),
+            )
         except AuthError as exc:
             return RedirectResponse(f"/?oidc_error={quote(str(exc))}", status_code=302)
         answer = RedirectResponse("/", status_code=302)
@@ -5113,8 +5851,184 @@ def create_app(
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         return {"user": user_payload(updated) | {"created_at": updated.created_at}}
 
-    static_dir = Path(__file__).parent / "static"
-    index_file = static_dir / "index.html"
+    # --- the film database ------------------------------------------------
+    # Its marks belong to an account of this service, so they live here and the
+    # client asks this origin. The rest of /movie-db/* is the container, which is
+    # told who is signed in through headers it cannot get from a browser.
+
+    def movie_mark_user(request: Request) -> User:
+        user = current_user(request)
+        if user is None:
+            raise HTTPException(status_code=401, detail="Anmeldung erforderlich")
+        if user.role == ROLE_RO:
+            # The film database is not part of the read-only menu; the tab is
+            # hidden for that role and its data is refused here as well.
+            raise HTTPException(
+                status_code=403, detail="Kein Zugriff auf die Filmdatenbank"
+            )
+        return user
+
+    def movie_tmdb_id(tmdb_id: int) -> int:
+        if tmdb_id <= 0:
+            raise HTTPException(status_code=400, detail="Ungültige Film-ID")
+        return tmdb_id
+
+    @app.get("/movie-db/api/me/user-data")
+    async def get_movie_user_data(request: Request):
+        user = movie_mark_user(request)
+        return {
+            "mine": {
+                str(key): value
+                for key, value in service.media_marks.mine(user.username).items()
+            },
+            "ratings": {
+                str(key): value for key, value in service.media_marks.ratings().items()
+            },
+        }
+
+    @app.put("/movie-db/api/me/movies/{tmdb_id}/rating", status_code=204)
+    async def put_movie_rating(
+        tmdb_id: int, payload: MovieRatingRequest, request: Request
+    ) -> None:
+        user = movie_mark_user(request)
+        if not 1 <= payload.sterne <= 5:
+            raise HTTPException(
+                status_code=400, detail="Die Bewertung liegt zwischen 1 und 5 Sternen"
+            )
+        service.media_marks.set_rating(
+            user.username, movie_tmdb_id(tmdb_id), payload.sterne
+        )
+
+    @app.put("/movie-db/api/me/movies/{tmdb_id}/watch-status", status_code=204)
+    async def put_movie_watch_status(
+        tmdb_id: int, payload: MovieStatusRequest, request: Request
+    ) -> None:
+        user = movie_mark_user(request)
+        if payload.status not in MOVIE_STATUSES:
+            raise HTTPException(status_code=400, detail="Unbekannter Status")
+        # The film database's "New" button asks for the state the collection
+        # computes anyway; writing it back means clearing the verdict.
+        status = None if payload.status == "neu" else payload.status
+        service.media_marks.set_status(user.username, movie_tmdb_id(tmdb_id), status)
+
+    @app.put("/movie-db/api/me/movies/{tmdb_id}/note", status_code=204)
+    async def put_movie_note(
+        tmdb_id: int, payload: MovieNoteRequest, request: Request
+    ) -> None:
+        user = movie_mark_user(request)
+        text = payload.text.strip()
+        if not text:
+            raise HTTPException(status_code=400, detail="Die Notiz ist leer")
+        service.media_marks.set_note(user.username, movie_tmdb_id(tmdb_id), text)
+
+    @app.delete("/movie-db/api/me/movies/{tmdb_id}/note", status_code=204)
+    async def delete_movie_note(tmdb_id: int, request: Request) -> None:
+        user = movie_mark_user(request)
+        service.media_marks.delete_note(user.username, movie_tmdb_id(tmdb_id))
+
+    def movie_db_marks_filter(user: User, query: list[tuple[str, str]]) -> list[tuple[str, str]]:
+        """Übersetzt die Marken-Filter in ID-Listen, die die Filmdatenbank versteht.
+
+        Status und eigene Bewertung gehören dem Konto und liegen hier, die Filme
+        drüben: der Proxy rechnet die eine Hälfte in die andere um. Alles andere
+        geht unverändert weiter.
+        """
+        sentinel = "-1"  # keine positive TMDB-Kennung, also ein leeres Ergebnis
+        status = next((value for key, value in query if key == "status" and value), "")
+        rating_min = next(
+            (value for key, value in query if key == "rating_min" and value), ""
+        )
+        sort = next((value for key, value in query if key == "sort" and value), "")
+        rest = [
+            (key, value)
+            for key, value in query
+            if key not in {"status", "rating_min", "order_ids"}
+        ]
+        include: list[int] | None = None
+        if status in MOVIE_STATUSES and status == "neu":
+            others = service.media_marks.ids_with_other_status(user.username, status)
+            if others:
+                rest.append(("exclude_ids", ",".join(str(entry) for entry in others)))
+        elif status in MOVIE_STATUSES:
+            include = service.media_marks.status_ids(user.username, status)
+        try:
+            minimum = int(rating_min)
+        except ValueError:
+            minimum = 0
+        if 1 <= minimum <= 5:
+            rated = set(service.media_marks.rated_ids(user.username, minimum))
+            # Zwei Filter zugleich schneiden sich; die Filmdatenbank bekommt das
+            # Ergebnis als eine Liste.
+            include = sorted(rated if include is None else rated.intersection(include))
+        if include is not None:
+            # "neu" ist die Abwesenheit einer Marke: dort zählt die Ausschlussliste.
+            rest.append(
+                ("ids", ",".join(str(entry) for entry in include) or sentinel)
+            )
+        if sort == "bewertung":
+            ranked = service.media_marks.ids_by_average()
+            rest.append(("order_ids", ",".join(str(entry) for entry in ranked) or sentinel))
+        return rest
+
+    @app.api_route(
+        "/movie-db/{path:path}",
+        methods=["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"],
+        include_in_schema=False,
+    )
+    async def proxy_movie_db(path: str, request: Request):
+        user = current_user(request)
+        if user is not None and user.role == ROLE_RO:
+            # Neither the page nor its API: the read-only role has no film
+            # database in its menu.
+            return JSONResponse(
+                {"detail": "Kein Zugriff auf die Filmdatenbank"}, status_code=403
+            )
+        if path.startswith("api/") and user is None:
+            return JSONResponse({"detail": "Anmeldung erforderlich"}, status_code=401)
+        headers = {
+            key: value
+            for key, value in request.headers.items()
+            if key.lower() not in _MOVIE_DB_DROP_HEADERS
+            and not key.lower().startswith("x-user-")
+        }
+        if user is not None:
+            # This service decides who administers the stack; the provider only
+            # supplies the group when single sign-on runs. A local administrator
+            # therefore gets the configured admin group here.
+            groups = list(user.groups)
+            if user.role == ROLE_ADMIN and oidc_settings.admin_group.casefold() not in {
+                entry.casefold() for entry in groups
+            }:
+                groups.append(oidc_settings.admin_group)
+            headers["x-user-id"] = user.identity()
+            headers["x-user-name"] = user.username
+            headers["x-user-email"] = user.email
+            headers["x-user-groups"] = ",".join(groups)
+        query = request.query_params.multi_items()
+        if user is not None and path in {"api/collection", "api/collection/count"}:
+            query = movie_db_marks_filter(user, query)
+        try:
+            answer = await movie_db_client().request(
+                request.method,
+                "/" + path,
+                params=query,
+                content=await request.body(),
+                headers=headers,
+            )
+        except httpx.HTTPError as exc:
+            return JSONResponse(
+                {"detail": f"Filmdatenbank nicht erreichbar: {exc}"}, status_code=502
+            )
+        return Response(
+            content=answer.content,
+            status_code=answer.status_code,
+            headers={
+                key: value
+                for key, value in answer.headers.items()
+                if key.lower() not in _MOVIE_DB_DROP_HEADERS
+            },
+        )
+
     if static_dir.is_dir():
         app.mount("/assets", StaticFiles(directory=static_dir / "assets"), name="assets")
 
