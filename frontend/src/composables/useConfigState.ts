@@ -105,6 +105,7 @@ export function useConfigState(deps: UseConfigStateDeps) {
   const configYaml = ref("");
   const configRevision = ref("");
   const configEditing = ref(false);
+  const configToggling = ref(false);
   const configBaseline = ref("");
   const configError = ref("");
   const saving = ref(false);
@@ -331,7 +332,7 @@ export function useConfigState(deps: UseConfigStateDeps) {
     }
   }
 
-  async function reloadConfigFromDisk(): Promise<void> {
+  async function reloadConfigFromDisk(): Promise<boolean> {
     try {
       const loaded = await loadConfig();
       const sanitized = sanitizePublicConfig(loaded.config);
@@ -341,27 +342,39 @@ export function useConfigState(deps: UseConfigStateDeps) {
       configBaseline.value = dumped;
       configYaml.value = dumped;
       configError.value = "";
+      return true;
     } catch (error) {
       configEditing.value = false;
       configError.value = errorMessage(error);
+      return false;
     }
   }
 
   async function onToggleConfigEditing(enabled: boolean | null): Promise<void> {
+    if (configToggling.value) return;
     if (enabled) {
-      await reloadConfigFromDisk();
+      configToggling.value = true;
+      try {
+        const ok = await reloadConfigFromDisk();
+        if (ok) configEditing.value = true;
+      } finally {
+        configToggling.value = false;
+      }
       return;
     }
     if (hasUnsavedConfigDiff()) {
-      configEditing.value = false;
-      await nextTick();
-      configEditing.value = true;
       leaveTarget.value = "edit";
       pendingTab.value = null;
       leaveDialog.value = true;
       return;
     }
-    await reloadConfigFromDisk();
+    configToggling.value = true;
+    try {
+      configEditing.value = false;
+      await reloadConfigFromDisk();
+    } finally {
+      configToggling.value = false;
+    }
   }
 
   async function saveConfiguration(): Promise<boolean> {
@@ -457,6 +470,7 @@ export function useConfigState(deps: UseConfigStateDeps) {
     configYaml,
     configRevision,
     configEditing,
+    configToggling,
     configBaseline,
     configChanged,
     configDirty,

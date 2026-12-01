@@ -20,6 +20,45 @@ const CHANNEL_RENDER_CAP = 100;
 const channelFilterMode = ref<"selected" | "all" | null>(null);
 const channelSearch = ref("");
 const showAllChannels = ref(false);
+const expandedRuleIndices = ref<Set<number>>(new Set());
+
+watch(
+  () => config.configEditing.value,
+  (editing) => {
+    if (!editing) expandedRuleIndices.value = new Set();
+  },
+);
+
+function isRuleExpanded(index: number): boolean {
+  return expandedRuleIndices.value.has(index);
+}
+
+function toggleRuleExpanded(index: number): void {
+  const next = new Set(expandedRuleIndices.value);
+  if (next.has(index)) {
+    next.delete(index);
+  } else {
+    next.add(index);
+  }
+  expandedRuleIndices.value = next;
+}
+
+function onAddRule(): void {
+  config.addRule();
+  const count = config.config.value?.film_rules.length ?? 0;
+  if (count > 0) {
+    const next = new Set(expandedRuleIndices.value);
+    next.add(count - 1);
+    expandedRuleIndices.value = next;
+  }
+}
+
+function onDuplicateRule(index: number): void {
+  config.duplicateRule(index);
+  const next = new Set(expandedRuleIndices.value);
+  next.add(index + 1);
+  expandedRuleIndices.value = next;
+}
 
 watch(channelSearch, () => {
   showAllChannels.value = false;
@@ -245,7 +284,9 @@ const hasOrphanChannels = computed(() => {
 
     <div class="config-toolbar">
       <v-switch
-        v-model="config.configEditing.value"
+        :model-value="config.configEditing.value"
+        :loading="config.configToggling.value"
+        :disabled="config.configToggling.value"
         :label="t('Edit configuration')"
         color="primary"
         hide-details
@@ -504,7 +545,7 @@ const hasOrphanChannels = computed(() => {
                 variant="tonal"
                 size="small"
                 prepend-icon="mdi-plus"
-                @click="config.addRule"
+                @click="onAddRule"
               >
                 {{ t("Add rule") }}
               </v-btn>
@@ -533,212 +574,244 @@ const hasOrphanChannels = computed(() => {
             compact
           />
 
-          <div v-else-if="!config.configEditing.value" class="rule-list">
-            <div
-              v-for="entry in config.visibleRules.value"
-              :key="entry.index"
-              :data-rule-id="entry.rule.id"
-              class="rule-card rule-card--readonly"
-            >
-              <div class="rule-read-header">
-                <span class="rule-read-id">{{ entry.rule.id }}</span>
-                <StatusPill :tone="entry.rule.decision === 'include' ? 'success' : 'error'">
-                  {{ entry.rule.decision }}
-                </StatusPill>
-                <StatusPill tone="neutral">{{ entry.rule.mode }}</StatusPill>
-                <StatusPill :tone="entry.rule.enabled ? 'primary' : 'neutral'">
-                  {{ entry.rule.enabled ? t("Enabled") : t("Disabled") }}
-                </StatusPill>
-                <StatusPill
-                  v-if="config.ruleMatches.value[entry.index]"
-                  :tone="config.ruleMatches.value[entry.index].matches ? 'success' : 'warning'"
-                  :title="config.ruleMatches.value[entry.index].examples.join('\n')"
-                >
-                  {{ t("{count} match(es)", { count: config.ruleMatches.value[entry.index].matches }) }}
-                </StatusPill>
-                <StatusPill
-                  v-if="config.ruleMatchErrors.value[entry.index]"
-                  tone="error"
-                  :title="config.ruleMatchErrors.value[entry.index]"
-                >
-                  {{ t("invalid") }}
-                </StatusPill>
+          <div v-else class="rule-list">
+            <template v-for="entry in config.visibleRules.value" :key="entry.index">
+              <div
+                v-if="!config.configEditing.value || !isRuleExpanded(entry.index)"
+                :data-rule-id="entry.rule.id"
+                class="rule-card rule-card--readonly"
+              >
+                <div class="rule-read-header">
+                  <span class="rule-read-id">{{ entry.rule.id }}</span>
+                  <StatusPill :tone="entry.rule.decision === 'include' ? 'success' : 'error'">
+                    {{ entry.rule.decision }}
+                  </StatusPill>
+                  <StatusPill tone="neutral">{{ entry.rule.mode }}</StatusPill>
+                  <StatusPill :tone="entry.rule.enabled ? 'primary' : 'neutral'">
+                    {{ entry.rule.enabled ? t("Enabled") : t("Disabled") }}
+                  </StatusPill>
+                  <StatusPill
+                    v-if="config.ruleMatches.value[entry.index]"
+                    :tone="config.ruleMatches.value[entry.index].matches ? 'success' : 'warning'"
+                    :title="config.ruleMatches.value[entry.index].examples.join('\n')"
+                  >
+                    {{ t("{count} match(es)", { count: config.ruleMatches.value[entry.index].matches }) }}
+                  </StatusPill>
+                  <StatusPill
+                    v-if="config.ruleMatchErrors.value[entry.index]"
+                    tone="error"
+                    :title="config.ruleMatchErrors.value[entry.index]"
+                  >
+                    {{ t("invalid") }}
+                  </StatusPill>
+                  <div v-if="config.configEditing.value" class="rule-read-actions">
+                    <button
+                      type="button"
+                      class="btn btn-sm"
+                      @click="toggleRuleExpanded(entry.index)"
+                    >
+                      <i class="mdi mdi-pencil-outline" aria-hidden="true" />
+                      <span>{{ t("Edit") }}</span>
+                    </button>
+                    <button
+                      type="button"
+                      class="btn btn-sm btn-ghost"
+                      :aria-label="t('Duplicate rule')"
+                      :title="t('Duplicate rule')"
+                      @click="onDuplicateRule(entry.index)"
+                    >
+                      <i class="mdi mdi-content-copy" aria-hidden="true" />
+                    </button>
+                    <button
+                      type="button"
+                      class="btn btn-sm btn-danger-ghost"
+                      :aria-label="t('Remove rule')"
+                      :title="t('Remove rule')"
+                      @click="config.askRemoveRule(entry.index)"
+                    >
+                      <i class="mdi mdi-delete-outline" aria-hidden="true" />
+                    </button>
+                  </div>
+                </div>
+                <div v-if="entry.rule.conditions.length" class="rule-read-conditions">
+                  <div
+                    v-for="(condition, conditionIndex) in entry.rule.conditions"
+                    :key="conditionIndex"
+                    class="rule-cond-chip"
+                  >
+                    <span class="rule-cond-chip__field">{{ condition.field }}</span>
+                    <span class="rule-cond-chip__op">{{ condition.operator }}</span>
+                    <code class="rule-cond-chip__val">{{ condition.value }}</code>
+                    <span
+                      v-if="condition.field === 'content_code'"
+                      class="rule-cond-chip__hint"
+                    >
+                      {{ config.contentCodeHint(condition.value) }}
+                    </span>
+                    <button
+                      v-if="condition.field === 'content_code'"
+                      type="button"
+                      class="rule-cond-help-btn"
+                      :aria-label="t('Content code reference')"
+                      @click="openContentCodes(condition.value)"
+                    >
+                      <i class="mdi mdi-help-circle-outline" aria-hidden="true" />
+                    </button>
+                  </div>
+                </div>
               </div>
-              <div v-if="entry.rule.conditions.length" class="rule-read-conditions">
+
+              <v-card
+                v-else
+                :data-rule-id="entry.rule.id"
+                class="rule-card"
+                elevation="0"
+              >
+                <div class="rule-heading">
+                  <v-text-field
+                    v-model="entry.rule.id"
+                    :label="t('Rule ID')"
+                    density="compact"
+                    hide-details
+                  />
+                  <v-select
+                    v-model="entry.rule.decision"
+                    :items="[...config.ruleDecisions]"
+                    :label="t('Decision')"
+                    density="compact"
+                    hide-details
+                  />
+                  <v-select
+                    v-model="entry.rule.mode"
+                    :items="[...config.ruleModes]"
+                    :label="t('Match mode')"
+                    density="compact"
+                    hide-details
+                  />
+                  <v-switch
+                    v-model="entry.rule.enabled"
+                    :label="t('Enabled')"
+                    color="primary"
+                    hide-details
+                    inset
+                  />
+                  <StatusPill
+                    v-if="config.ruleMatches.value[entry.index]"
+                    :tone="config.ruleMatches.value[entry.index].matches ? 'success' : 'warning'"
+                    :title="config.ruleMatches.value[entry.index].examples.join('\n')"
+                  >
+                    {{ t("{count} match(es)", { count: config.ruleMatches.value[entry.index].matches }) }}
+                  </StatusPill>
+                  <StatusPill
+                    v-if="config.ruleMatchErrors.value[entry.index]"
+                    tone="error"
+                    :title="config.ruleMatchErrors.value[entry.index]"
+                  >
+                    {{ t("invalid") }}
+                  </StatusPill>
+                  <v-btn
+                    variant="outlined"
+                    size="small"
+                    @click="toggleRuleExpanded(entry.index)"
+                  >
+                    {{ t("Done") }}
+                  </v-btn>
+                  <v-btn
+                    icon="mdi-content-copy"
+                    variant="text"
+                    size="small"
+                    :aria-label="t('Duplicate rule')"
+                    @click="onDuplicateRule(entry.index)"
+                  />
+                  <v-btn
+                    icon="mdi-delete-outline"
+                    variant="text"
+                    size="small"
+                    color="error"
+                    :aria-label="t('Remove rule')"
+                    @click="config.askRemoveRule(entry.index)"
+                  />
+                </div>
+
                 <div
                   v-for="(condition, conditionIndex) in entry.rule.conditions"
                   :key="conditionIndex"
-                  class="rule-cond-chip"
+                  class="condition-row"
                 >
-                  <span class="rule-cond-chip__field">{{ condition.field }}</span>
-                  <span class="rule-cond-chip__op">{{ condition.operator }}</span>
-                  <code class="rule-cond-chip__val">{{ condition.value }}</code>
-                  <span
-                    v-if="condition.field === 'content_code'"
-                    class="rule-cond-chip__hint"
+                  <v-select
+                    v-model="condition.field"
+                    :items="[...config.conditionFields]"
+                    :hint="config.fieldHints[condition.field] ? t(config.fieldHints[condition.field]) : ''"
+                    :persistent-hint="Boolean(config.fieldHints[condition.field])"
+                    :hide-details="!config.fieldHints[condition.field]"
+                    :label="t('EPG field')"
+                    density="compact"
+                  />
+                  <v-select
+                    v-model="condition.operator"
+                    :items="[...config.conditionOperators]"
+                    :label="t('Operator')"
+                    density="compact"
+                    hide-details
+                  />
+                  <v-textarea
+                    v-model="condition.value"
+                    :label="t('Value')"
+                    :class="{ 'mono-textarea': condition.operator === 'regex' }"
+                    density="compact"
+                    rows="2"
+                    :hint="
+                      condition.field === 'content_code'
+                        ? config.contentCodeHint(condition.value)
+                        : config.isTermList(condition.operator)
+                          ? t('separate terms with |; a match on any term counts')
+                          : ''
+                    "
+                    :persistent-hint="
+                      condition.field === 'content_code' || config.isTermList(condition.operator)
+                    "
+                    :hide-details="
+                      condition.field !== 'content_code' && !config.isTermList(condition.operator)
+                    "
+                  />
+                  <v-btn
+                    v-if="condition.operator === 'regex' && regexAlternatives(String(condition.value ?? ''))"
+                    size="small"
+                    variant="outlined"
+                    prepend-icon="mdi-format-list-bulleted"
+                    @click="dialogs.openValueDialog(entry.rule, condition)"
                   >
-                    {{ config.contentCodeHint(condition.value) }}
-                  </span>
-                  <button
+                    {{ t("Values") }}
+                  </v-btn>
+                  <v-btn
                     v-if="condition.field === 'content_code'"
-                    type="button"
-                    class="rule-cond-help-btn"
+                    icon="mdi-help-circle-outline"
+                    variant="text"
+                    size="small"
                     :aria-label="t('Content code reference')"
                     @click="openContentCodes(condition.value)"
-                  >
-                    <i class="mdi mdi-help-circle-outline" aria-hidden="true" />
-                  </button>
+                  />
+                  <v-btn
+                    icon="mdi-close"
+                    variant="text"
+                    size="small"
+                    :aria-label="t('Remove condition')"
+                    @click="config.removeCondition(entry.rule, conditionIndex)"
+                  />
                 </div>
-              </div>
-            </div>
-          </div>
 
-          <div v-else class="rule-list">
-            <v-card
-              v-for="entry in config.visibleRules.value"
-              :key="entry.index"
-              :data-rule-id="entry.rule.id"
-              class="rule-card"
-              elevation="0"
-            >
-              <div class="rule-heading">
-                <v-text-field
-                  v-model="entry.rule.id"
-                  :label="t('Rule ID')"
-                  density="compact"
-                  hide-details
-                />
-                <v-select
-                  v-model="entry.rule.decision"
-                  :items="[...config.ruleDecisions]"
-                  :label="t('Decision')"
-                  density="compact"
-                  hide-details
-                />
-                <v-select
-                  v-model="entry.rule.mode"
-                  :items="[...config.ruleModes]"
-                  :label="t('Match mode')"
-                  density="compact"
-                  hide-details
-                />
-                <v-switch
-                  v-model="entry.rule.enabled"
-                  :label="t('Enabled')"
-                  color="primary"
-                  hide-details
-                  inset
-                />
-                <StatusPill
-                  v-if="config.ruleMatches.value[entry.index]"
-                  :tone="config.ruleMatches.value[entry.index].matches ? 'success' : 'warning'"
-                  :title="config.ruleMatches.value[entry.index].examples.join('\n')"
-                >
-                  {{ t("{count} match(es)", { count: config.ruleMatches.value[entry.index].matches }) }}
-                </StatusPill>
-                <StatusPill
-                  v-if="config.ruleMatchErrors.value[entry.index]"
-                  tone="error"
-                  :title="config.ruleMatchErrors.value[entry.index]"
-                >
-                  {{ t("invalid") }}
-                </StatusPill>
-                <v-btn
-                  icon="mdi-content-copy"
-                  variant="text"
-                  size="small"
-                  :aria-label="t('Duplicate rule')"
-                  @click="config.duplicateRule(entry.index)"
-                />
-                <v-btn
-                  icon="mdi-delete-outline"
-                  variant="text"
-                  size="small"
-                  color="error"
-                  :aria-label="t('Remove rule')"
-                  @click="config.askRemoveRule(entry.index)"
-                />
-              </div>
-
-              <div
-                v-for="(condition, conditionIndex) in entry.rule.conditions"
-                :key="conditionIndex"
-                class="condition-row"
-              >
-                <v-select
-                  v-model="condition.field"
-                  :items="[...config.conditionFields]"
-                  :hint="config.fieldHints[condition.field] ? t(config.fieldHints[condition.field]) : ''"
-                  :persistent-hint="Boolean(config.fieldHints[condition.field])"
-                  :hide-details="!config.fieldHints[condition.field]"
-                  :label="t('EPG field')"
-                  density="compact"
-                />
-                <v-select
-                  v-model="condition.operator"
-                  :items="[...config.conditionOperators]"
-                  :label="t('Operator')"
-                  density="compact"
-                  hide-details
-                />
-                <v-textarea
-                  v-model="condition.value"
-                  :label="t('Value')"
-                  :class="{ 'mono-textarea': condition.operator === 'regex' }"
-                  density="compact"
-                  rows="1"
-                  auto-grow
-                  :hint="
-                    condition.field === 'content_code'
-                      ? config.contentCodeHint(condition.value)
-                      : config.isTermList(condition.operator)
-                        ? t('separate terms with |; a match on any term counts')
-                        : ''
-                  "
-                  :persistent-hint="
-                    condition.field === 'content_code' || config.isTermList(condition.operator)
-                  "
-                  :hide-details="
-                    condition.field !== 'content_code' && !config.isTermList(condition.operator)
-                  "
-                />
-                <v-btn
-                  v-if="condition.operator === 'regex' && regexAlternatives(String(condition.value ?? ''))"
-                  size="small"
-                  variant="outlined"
-                  prepend-icon="mdi-format-list-bulleted"
-                  @click="dialogs.openValueDialog(entry.rule, condition)"
-                >
-                  {{ t("Values") }}
-                </v-btn>
-                <v-btn
-                  v-if="condition.field === 'content_code'"
-                  icon="mdi-help-circle-outline"
-                  variant="text"
-                  size="small"
-                  :aria-label="t('Content code reference')"
-                  @click="openContentCodes(condition.value)"
-                />
-                <v-btn
-                  icon="mdi-close"
-                  variant="text"
-                  size="small"
-                  :aria-label="t('Remove condition')"
-                  @click="config.removeCondition(entry.rule, conditionIndex)"
-                />
-              </div>
-
-              <div class="rule-footer">
-                <v-btn
-                  variant="text"
-                  size="small"
-                  prepend-icon="mdi-plus"
-                  @click="config.addCondition(entry.rule)"
-                >
-                  {{ t("Add condition") }}
-                </v-btn>
-              </div>
-            </v-card>
+                <div class="rule-footer">
+                  <v-btn
+                    variant="text"
+                    size="small"
+                    prepend-icon="mdi-plus"
+                    @click="config.addCondition(entry.rule)"
+                  >
+                    {{ t("Add condition") }}
+                  </v-btn>
+                </div>
+              </v-card>
+            </template>
           </div>
         </v-card>
 
@@ -1212,6 +1285,13 @@ const hasOrphanChannels = computed(() => {
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
+}
+
+.rule-read-actions {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
 }
 
 .rule-read-id {

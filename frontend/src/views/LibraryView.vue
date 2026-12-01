@@ -9,10 +9,12 @@ import {
   FilterBar,
   PathBadge,
   RowActionBtn,
+  RowOptionsMenu,
   SectionHeader,
   StatusPill,
   TablePager,
   type DataTableColumn,
+  type RowOptionItem,
   type StatusTone,
 } from "../components/ui";
 import { actionColor, resolutionScore } from "../composables/formatters";
@@ -32,6 +34,66 @@ const { core, config, library, marks, dialogs } = useAppState();
 
 const LIBRARY_PAGE_SIZES = [50, 100, 200, 500];
 const isAdmin = computed(() => core.session.value?.role === "admin");
+
+function pendingRowOptions(row: LibraryRow): RowOptionItem[] {
+  return [
+    {
+      label: t("Desc"),
+      icon: "mdi-text-box-outline",
+      title: t("Description of {name}", { name: row.name }),
+      onClick: () => dialogs.openSidecars(row.path, "description"),
+    },
+    {
+      label: t("Marks"),
+      icon: "mdi-star-outline",
+      title: t("Rating, status and note"),
+      onClick: () => marks.openMarkEditor(row),
+    },
+  ];
+}
+
+function libraryRowOptions(row: LibraryRow): RowOptionItem[] {
+  const items: RowOptionItem[] = [
+    {
+      label: t("Desc"),
+      icon: "mdi-text-box-outline",
+      title: t("Description of {name}", { name: row.name }),
+      onClick: () => dialogs.openSidecars(row.path, "description"),
+    },
+    {
+      label: t("Marks"),
+      icon: "mdi-star-outline",
+      title: t("Rating, status and note"),
+      onClick: () => marks.openMarkEditor(row),
+    },
+  ];
+  if (isAdmin.value) {
+    items.push({
+      label: t("Move"),
+      icon: "mdi-folder-move-outline",
+      title: t("Move movie and sidecars"),
+      onClick: () => library.openLibraryMove([row.path], false, row.name),
+    });
+  }
+  return items;
+}
+
+function seriesEpisodeOptions(row: SeriesLibraryRow): RowOptionItem[] {
+  return [
+    {
+      label: t("Desc"),
+      icon: "mdi-text-box-outline",
+      title: t("Description of {name}", { name: row.path }),
+      onClick: () => dialogs.openSidecars(row.path, "description"),
+    },
+    {
+      label: t("Marks"),
+      icon: "mdi-star-outline",
+      title: t("Rating, status and note"),
+      onClick: () => marks.openMarkEditor({ path: row.path, name: row.episode }),
+    },
+  ];
+}
 
 const librarySections = computed(() => [
   { value: "all" as const, label: t("All") },
@@ -767,22 +829,7 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
                 >
                   {{ t("Play") }}
                 </RowActionBtn>
-                <RowActionBtn
-                  tone="neutral"
-                  icon="mdi-file-document-multiple-outline"
-                  :title="t('Text files beside {name}', { name: row.name })"
-                  @click="dialogs.openSidecars(row.path)"
-                >
-                  {{ t("RECINFO") }}
-                </RowActionBtn>
-                <RowActionBtn
-                  tone="neutral"
-                  icon="mdi-star-outline"
-                  :title="t('Rating, status and note')"
-                  @click="marks.openMarkEditor(row)"
-                >
-                  {{ t("MARKS") }}
-                </RowActionBtn>
+                <RowOptionsMenu :items="pendingRowOptions(row)" />
               </div>
             </template>
           </DataTable>
@@ -890,39 +937,7 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
                 >
                   {{ t("Play") }}
                 </RowActionBtn>
-                <RowActionBtn
-                  tone="neutral"
-                  icon="mdi-text-box-outline"
-                  :title="t('Description of {name}', { name: row.name })"
-                  @click="dialogs.openSidecars(row.path, 'description')"
-                >
-                  {{ t("DESC") }}
-                </RowActionBtn>
-                <RowActionBtn
-                  tone="neutral"
-                  icon="mdi-file-document-multiple-outline"
-                  :title="t('Text files beside {name}', { name: row.name })"
-                  @click="dialogs.openSidecars(row.path)"
-                >
-                  {{ t("RECINFO") }}
-                </RowActionBtn>
-                <RowActionBtn
-                  tone="neutral"
-                  icon="mdi-star-outline"
-                  :title="t('Rating, status and note')"
-                  @click="marks.openMarkEditor(row)"
-                >
-                  {{ t("MARKS") }}
-                </RowActionBtn>
-                <RowActionBtn
-                  v-if="isAdmin"
-                  tone="neutral"
-                  icon="mdi-folder-move-outline"
-                  :title="t('Move movie and sidecars')"
-                  @click="library.openLibraryMove([row.path], false, row.name)"
-                >
-                  {{ t("Move") }}
-                </RowActionBtn>
+                <RowOptionsMenu :items="libraryRowOptions(row)" />
               </div>
             </template>
           </DataTable>
@@ -1525,30 +1540,7 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
                 >
                   {{ t("Play") }}
                 </RowActionBtn>
-                <RowActionBtn
-                  tone="neutral"
-                  icon="mdi-text-box-outline"
-                  :title="t('Description of {name}', { name: row.path })"
-                  @click="dialogs.openSidecars(row.path, 'description')"
-                >
-                  {{ t("DESC") }}
-                </RowActionBtn>
-                <RowActionBtn
-                  tone="neutral"
-                  icon="mdi-file-document-multiple-outline"
-                  :title="t('Text files beside {name}', { name: row.path })"
-                  @click="dialogs.openSidecars(row.path)"
-                >
-                  {{ t("RECINFO") }}
-                </RowActionBtn>
-                <RowActionBtn
-                  tone="neutral"
-                  icon="mdi-star-outline"
-                  :title="t('Rating, status and note')"
-                  @click="marks.openMarkEditor({ path: row.path, name: row.episode })"
-                >
-                  {{ t("MARKS") }}
-                </RowActionBtn>
+                <RowOptionsMenu :items="seriesEpisodeOptions(row)" />
               </div>
             </template>
           </DataTable>

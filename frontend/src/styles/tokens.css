@@ -5,66 +5,66 @@
 [data-theme='light'] {
   color-scheme: light;
 
-  /* Core tg-viewer Light palette */
-  --bg-canvas: #ffffff;
-  --bg-sidebar: #fafafa;
-  --bg-toolbar: rgba(255, 255, 255, 0.92);
+  /* Crisp high-contrast Light palette */
+  --bg-canvas: #f1f4f8;
+  --bg-sidebar: #eef2f6;
+  --bg-toolbar: rgba(255, 255, 255, 0.94);
   --bg-surface: #ffffff;
-  --bg-surface-translucent: rgba(255, 255, 255, 0.92);
-  --bg-elevated: #f4f4f6;
+  --bg-surface-translucent: rgba(255, 255, 255, 0.94);
+  --bg-elevated: #e6ebf2;
   --bg-control: #ffffff;
-  --bg-hover: #f5f5f7;
-  --bg-active: rgba(0, 122, 255, 0.1);
-  --bg-active-unfocused: #f0f1f4;
-  --bg-code: #fafafa;
-  --bg-overlay: rgba(17, 24, 39, 0.24);
+  --bg-hover: #edf2f7;
+  --bg-active: rgba(0, 95, 204, 0.12);
+  --bg-active-unfocused: #e5eaf1;
+  --bg-code: #edf1f6;
+  --bg-overlay: rgba(15, 23, 42, 0.32);
 
-  --border-subtle: #eaecef;
-  --border-default: #e2e5e9;
-  --border-strong: #cdd2d9;
+  --border-subtle: #d3dbe5;
+  --border-default: #b8c4d2;
+  --border-strong: #8fa0b5;
 
-  --text-primary: #111827;
-  --text-secondary: #4b5563;
-  --text-muted: #6b7280;
+  --text-primary: #0f172a;
+  --text-secondary: #334155;
+  --text-muted: #4b5563;
   --text-inverse: #ffffff;
 
-  /* Restrained macOS system colors */
-  --accent: #007aff;
-  --accent-hover: #0066d6;
-  --accent-soft: rgba(0, 122, 255, 0.09);
-  --accent-border: rgba(0, 122, 255, 0.28);
+  /* Crisp semantic colors with strong contrast on light surfaces */
+  --accent: #005fcc;
+  --accent-hover: #004ca3;
+  --accent-soft: rgba(0, 95, 204, 0.11);
+  --accent-border: rgba(0, 95, 204, 0.34);
 
-  --add: #1e8e3e;
-  --add-dot: #34c759;
-  --add-bg: rgba(52, 199, 89, 0.08);
-  --add-border: rgba(52, 199, 89, 0.22);
+  --add: #137333;
+  --add-dot: #1e8e3e;
+  --add-bg: rgba(22, 163, 74, 0.12);
+  --add-border: rgba(22, 163, 74, 0.34);
 
-  --change: #b25c00;
-  --change-dot: #ff9500;
-  --change-bg: rgba(255, 149, 0, 0.08);
-  --change-border: rgba(255, 149, 0, 0.22);
+  --change: #9a4d00;
+  --change-dot: #d97706;
+  --change-bg: rgba(217, 119, 6, 0.12);
+  --change-border: rgba(217, 119, 6, 0.36);
 
-  --destroy: #d70015;
-  --destroy-dot: #ff3b30;
-  --destroy-bg: rgba(255, 59, 48, 0.07);
-  --destroy-border: rgba(255, 59, 48, 0.22);
+  --destroy: #b91c1c;
+  --destroy-dot: #dc2626;
+  --destroy-bg: rgba(220, 38, 38, 0.11);
+  --destroy-border: rgba(220, 38, 38, 0.34);
 
-  --skipped: #7c3aed;
-  --skipped-dot: #af52de;
-  --skipped-bg: rgba(175, 82, 222, 0.07);
-  --skipped-border: rgba(175, 82, 222, 0.2);
+  --skipped: #6d28d9;
+  --skipped-dot: #7c3aed;
+  --skipped-bg: rgba(124, 58, 237, 0.11);
+  --skipped-border: rgba(124, 58, 237, 0.34);
 
-  --unchanged: #6b7280;
-  --unchanged-dot: #9ca3af;
-  --unchanged-bg: #f4f4f6;
-  --unchanged-border: #eaecef;
+  --unchanged: #475569;
+  --unchanged-dot: #64748b;
+  --unchanged-bg: #e9eef5;
+  --unchanged-border: #cbd5e1;
 
-  /* Ultra-light editorial shadows; hairline borders carry the structure */
-  --shadow-thumb: 0 1px 2px rgba(0, 0, 0, 0.07);
-  --shadow-card: 0 1px 3px rgba(0, 0, 0, 0.03);
-  --shadow-sidebar: 0 2px 10px rgba(0, 0, 0, 0.03);
-  --shadow-popover: 0 10px 28px rgba(0, 0, 0, 0.09), 0 1px 3px rgba(0, 0, 0, 0.04);
-  --shadow-sheet: 0 22px 54px rgba(0, 0, 0, 0.14), 0 2px 8px rgba(0, 0, 0, 0.05);
+  /* Editorial shadows with clear card lift */
+  --shadow-thumb: 0 1px 2px rgba(15, 23, 42, 0.1);
+  --shadow-card: 0 1px 3px rgba(15, 23, 42, 0.06), 0 1px 2px rgba(15, 23, 42, 0.04);
+  --shadow-sidebar: 0 2px 10px rgba(15, 23, 42, 0.05);
+  --shadow-popover: 0 10px 28px rgba(15, 23, 42, 0.12), 0 1px 3px rgba(15, 23, 42, 0.06);
+  --shadow-sheet: 0 22px 54px rgba(15, 23, 42, 0.18), 0 2px 8px rgba(15, 23, 42, 0.07);
 
   /* Typography */
   --font-sans: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'SF Pro Display', 'Helvetica Neue',
@@ -97,8 +97,8 @@
   --bg: var(--bg-sidebar);
   --surface: var(--bg-surface);
   --surface-subtle: var(--bg-elevated);
-  --surface-header: #fafafa;
-  --surface-zebra: #fbfbfc;
+  --surface-header: #eef2f7;
+  --surface-zebra: #f7f9fc;
   --surface-hover: var(--bg-hover);
   --surface-active: var(--bg-active);
 
@@ -154,70 +154,70 @@
 [data-theme='dark'] {
   color-scheme: dark;
 
-  /* Calm Material You (M3) Dark tonal palette */
-  --bg-canvas: #121417;
-  --bg-sidebar: #16191d;
-  --bg-toolbar: rgba(18, 20, 23, 0.92);
-  --bg-surface: #1d2127;
-  --bg-surface-translucent: rgba(29, 33, 39, 0.92);
-  --bg-elevated: #252a32;
-  --bg-control: #252a32;
-  --bg-hover: #2c323c;
-  --bg-active: rgba(138, 180, 248, 0.16);
-  --bg-active-unfocused: rgba(226, 232, 240, 0.08);
-  --bg-code: #181c21;
-  --bg-overlay: rgba(0, 0, 0, 0.56);
+  /* Balanced mid-chroma Dark palette with crisp slate separation */
+  --bg-canvas: #0f1216;
+  --bg-sidebar: #13171d;
+  --bg-toolbar: rgba(15, 18, 22, 0.94);
+  --bg-surface: #1a1f27;
+  --bg-surface-translucent: rgba(26, 31, 39, 0.94);
+  --bg-elevated: #232a35;
+  --bg-control: #232a35;
+  --bg-hover: #2a3340;
+  --bg-active: rgba(96, 165, 250, 0.18);
+  --bg-active-unfocused: rgba(226, 232, 240, 0.1);
+  --bg-code: #151a21;
+  --bg-overlay: rgba(0, 0, 0, 0.6);
 
-  --border-subtle: rgba(226, 232, 240, 0.09);
-  --border-default: rgba(226, 232, 240, 0.14);
-  --border-strong: rgba(226, 232, 240, 0.24);
+  --border-subtle: rgba(226, 232, 240, 0.11);
+  --border-default: rgba(226, 232, 240, 0.18);
+  --border-strong: rgba(226, 232, 240, 0.30);
 
-  --text-primary: #f1f5f9;
-  --text-secondary: #d4dce6;
-  --text-muted: #b0bccb;
+  --text-primary: #f8fafc;
+  --text-secondary: #dce4ee;
+  --text-muted: #b4c0d0;
   --text-inverse: #0f172a;
 
-  /* Soft Material You pastel tonal accents */
-  --accent: #8ab4f8;
-  --accent-hover: #a8c7fa;
-  --accent-soft: rgba(138, 180, 248, 0.14);
-  --accent-border: rgba(138, 180, 248, 0.30);
+  /* Lively mid-chroma Dark accents (crisp without neon glare) */
+  --accent: #60a5fa;
+  --accent-hover: #93c5fd;
+  --accent-soft: rgba(96, 165, 250, 0.18);
+  --accent-border: rgba(96, 165, 250, 0.40);
 
-  --add: #81c995;
-  --add-dot: #81c995;
-  --add-bg: rgba(129, 201, 149, 0.13);
-  --add-border: rgba(129, 201, 149, 0.28);
+  --add: #4ade80;
+  --add-dot: #4ade80;
+  --add-bg: rgba(74, 222, 128, 0.16);
+  --add-border: rgba(74, 222, 128, 0.36);
 
-  --change: #f5c27b;
-  --change-dot: #f5c27b;
-  --change-bg: rgba(245, 194, 123, 0.13);
-  --change-border: rgba(245, 194, 123, 0.28);
+  --change: #fbbf24;
+  --change-dot: #fbbf24;
+  --change-bg: rgba(251, 191, 36, 0.16);
+  --change-border: rgba(251, 191, 36, 0.38);
 
-  --destroy: #f28b82;
-  --destroy-dot: #f28b82;
-  --destroy-bg: rgba(242, 139, 130, 0.13);
-  --destroy-border: rgba(242, 139, 130, 0.28);
+  --destroy: #f87171;
+  --destroy-dot: #f87171;
+  --destroy-bg: rgba(248, 113, 113, 0.16);
+  --destroy-border: rgba(248, 113, 113, 0.38);
 
-  --skipped: #c5a3f5;
-  --skipped-dot: #c5a3f5;
-  --skipped-bg: rgba(197, 163, 245, 0.13);
-  --skipped-border: rgba(197, 163, 245, 0.28);
+  --skipped: #a78bfa;
+  --skipped-dot: #a78bfa;
+  --skipped-bg: rgba(167, 139, 250, 0.17);
+  --skipped-border: rgba(167, 139, 250, 0.38);
 
-  --unchanged: #b0bccb;
+  --unchanged: #cbd5e1;
   --unchanged-dot: #94a3b8;
-  --unchanged-bg: rgba(226, 232, 240, 0.08);
-  --unchanged-border: rgba(226, 232, 240, 0.14);
+  --unchanged-bg: rgba(226, 232, 240, 0.10);
+  --unchanged-border: rgba(226, 232, 240, 0.20);
 
-  --shadow-thumb: 0 1px 2px rgba(0, 0, 0, 0.3);
-  --shadow-card: 0 1px 4px rgba(0, 0, 0, 0.22);
-  --shadow-sidebar: 0 4px 16px rgba(0, 0, 0, 0.24);
-  --shadow-popover: 0 14px 36px rgba(0, 0, 0, 0.45);
-  --shadow-sheet: 0 26px 64px rgba(0, 0, 0, 0.56);
+  --shadow-thumb: 0 1px 2px rgba(0, 0, 0, 0.35);
+  --shadow-card: 0 1px 4px rgba(0, 0, 0, 0.28);
+  --shadow-sidebar: 0 4px 16px rgba(0, 0, 0, 0.28);
+  --shadow-popover: 0 14px 36px rgba(0, 0, 0, 0.5);
+  --shadow-sheet: 0 26px 64px rgba(0, 0, 0, 0.62);
 
   /* Dark-specific Avior surface alias overrides */
   --bg: var(--bg-canvas);
-  --surface-header: #22272f;
-  --surface-zebra: rgba(226, 232, 240, 0.025);
+  --surface-header: #1f252f;
+  --surface-zebra: rgba(226, 232, 240, 0.03);
 
   color: var(--text-primary);
   background: var(--bg);

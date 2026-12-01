@@ -12,7 +12,7 @@ import {
   type DataTableColumn,
   type StatusTone,
 } from "../components/ui";
-import { actionColor, decisionKey, decisionRuntime } from "../composables/formatters";
+import { actionColor, dateLocaleTag, decisionKey, decisionRuntime } from "../composables/formatters";
 import { useAppState } from "../composables/useAppState";
 import type { DecisionSortField } from "../composables/usePlanningState";
 import { t, tServer } from "../i18n";
@@ -48,26 +48,23 @@ function originLabel(item: DecisionResult): string {
   return t("Unresolved");
 }
 
-function isRedundantDetail(
-  pillText: string | null | undefined,
-  detailText: string | null | undefined,
-): boolean {
-  const a = (pillText ?? "").trim().toLowerCase();
-  const b = (detailText ?? "").trim().toLowerCase();
-  return !b || (a !== "" && a === b);
+function ruleOriginText(item: DecisionResult): string {
+  const base = originLabel(item);
+  if (item.origin === "llm" && item.confidence !== null) {
+    return `${base} · ${t("Confidence {percent}%", { percent: Math.round(item.confidence * 100) })}`;
+  }
+  return base;
 }
 
-function showRuleDetail(item: DecisionResult): boolean {
-  if (item.origin === "llm" && item.confidence !== null) return true;
-  return !isRedundantDetail(tServer(item.action), originLabel(item));
-}
-
-function timerPlanDetail(item: DecisionResult): string {
+function timerPlanTooltip(item: DecisionResult): string {
   return item.file_name || item.movie_key || t("No canonical identity");
 }
 
-function showTimerDetail(item: DecisionResult): boolean {
-  return !isRedundantDetail(tServer(item.timer_action), timerPlanDetail(item));
+function showOriginMeta(item: DecisionResult): boolean {
+  const origin = originLabel(item).trim().toLowerCase();
+  const action = tServer(item.action).trim().toLowerCase();
+  if (item.origin === "llm" && item.confidence !== null) return true;
+  return Boolean(origin) && origin !== action;
 }
 
 // Map selected movie_keys back to row keys for DataTable checkbox state
@@ -360,12 +357,16 @@ const exclusionColumns = computed<DataTableColumn<ExcludedSeries>[]>(() => [
 
         <p class="filter-note muted small-note">
           {{
-            t("{shown} of {total} events match.", {
-              shown: planning.filteredDecisions.value.length,
-              total: planning.decisions.value.length,
+            t("Showing {shown} of {total} EPG broadcasts.", {
+              shown: planning.filteredDecisions.value.length.toLocaleString(dateLocaleTag()),
+              total: planning.decisions.value.length.toLocaleString(dateLocaleTag()),
             })
           }}
-          {{ t("Included broadcasts are recorded on their own, whatever the rules decide.") }}
+          {{
+            t(
+              "Click Include on any row to add it to the include list and schedule it even when no rule matches.",
+            )
+          }}
         </p>
       </v-card>
 
@@ -442,33 +443,27 @@ const exclusionColumns = computed<DataTableColumn<ExcludedSeries>[]>(() => [
           </template>
 
           <template #cell-rule="{ row }">
-            <div class="decision-stack">
-              <StatusPill :tone="toTone(actionColor(row.action))" :wrap="true">
-                {{ tServer(row.action) }}
-              </StatusPill>
-              <span v-if="showRuleDetail(row)" class="decision-detail">
-                {{ originLabel(row) }}
-                <span v-if="row.origin === 'llm' && row.confidence !== null">
-                  · {{ t("Confidence {percent}%", { percent: Math.round(row.confidence * 100) }) }}
-                </span>
-              </span>
-            </div>
+            <StatusPill
+              :tone="toTone(actionColor(row.action))"
+              :title="ruleOriginText(row)"
+            >
+              {{ tServer(row.action) }}
+            </StatusPill>
           </template>
 
           <template #cell-timer="{ row }">
-            <div class="decision-stack">
-              <StatusPill :tone="toTone(actionColor(row.timer_action))" :wrap="true">
-                {{ tServer(row.timer_action) }}
-              </StatusPill>
-              <span v-if="showTimerDetail(row)" class="decision-detail">
-                {{ timerPlanDetail(row) }}
-              </span>
-            </div>
+            <StatusPill
+              :tone="toTone(actionColor(row.timer_action))"
+              :title="timerPlanTooltip(row)"
+            >
+              {{ tServer(row.timer_action) }}
+            </StatusPill>
           </template>
 
           <template #cell-reason="{ row }">
             <div class="dt-title">{{ tServer(row.reason) }}</div>
             <span v-if="row.timer_reason" class="dt-subtitle">{{ tServer(row.timer_reason) }}</span>
+            <span v-if="showOriginMeta(row)" class="dt-subtitle">{{ ruleOriginText(row) }}</span>
           </template>
 
           <template #actions="{ row }">

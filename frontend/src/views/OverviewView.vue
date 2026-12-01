@@ -7,12 +7,13 @@ import {
   EmptyState,
   FilterBar,
   MetricCard,
-  PathBadge,
   RowActionBtn,
+  RowOptionsMenu,
   SectionHeader,
   StatusPill,
   TablePager,
   type DataTableColumn,
+  type RowOptionItem,
   type StatusTone,
 } from "../components/ui";
 import { dateLocaleTag, formatBytes } from "../composables/formatters";
@@ -31,6 +32,32 @@ const timezone = computed(
   () => core.status.value?.timezone ?? config.config.value?.timer.timezone ?? "Europe/Berlin",
 );
 const isAdmin = computed(() => core.session.value?.role === "admin");
+
+function overviewMediaOptions(row: LibraryRow, allowMove: boolean): RowOptionItem[] {
+  const items: RowOptionItem[] = [
+    {
+      label: t("Desc"),
+      icon: "mdi-text-box-outline",
+      title: t("Description of {name}", { name: row.name }),
+      onClick: () => dialogs.openSidecars(row.path, "description"),
+    },
+    {
+      label: t("Marks"),
+      icon: "mdi-star-outline",
+      title: t("Rating, status and note"),
+      onClick: () => marks.openMarkEditor(row),
+    },
+  ];
+  if (allowMove && isAdmin.value) {
+    items.push({
+      label: t("Move"),
+      icon: "mdi-folder-move-outline",
+      title: t("Move movie and sidecars"),
+      onClick: () => library.openLibraryMove([row.path], false, row.name),
+    });
+  }
+  return items;
+}
 
 function toTone(color: string): StatusTone {
   switch (color) {
@@ -541,39 +568,7 @@ function onGlobalLimitChange(value: number): void {
                 >
                   {{ t("Play") }}
                 </RowActionBtn>
-                <RowActionBtn
-                  tone="neutral"
-                  icon="mdi-text-box-outline"
-                  :title="t('Description of {name}', { name: row.name })"
-                  @click="dialogs.openSidecars(row.path, 'description')"
-                >
-                  {{ t("DESC") }}
-                </RowActionBtn>
-                <RowActionBtn
-                  tone="neutral"
-                  icon="mdi-file-document-multiple-outline"
-                  :title="t('Text files beside {name}', { name: row.name })"
-                  @click="dialogs.openSidecars(row.path)"
-                >
-                  {{ t("RECINFO") }}
-                </RowActionBtn>
-                <RowActionBtn
-                  tone="neutral"
-                  icon="mdi-star-outline"
-                  :title="t('Rating, status and note')"
-                  @click="marks.openMarkEditor(row)"
-                >
-                  {{ t("MARKS") }}
-                </RowActionBtn>
-                <RowActionBtn
-                  v-if="isAdmin"
-                  tone="neutral"
-                  icon="mdi-folder-move-outline"
-                  :title="t('Move movie and sidecars')"
-                  @click="library.openLibraryMove([row.path], false, row.name)"
-                >
-                  {{ t("Move") }}
-                </RowActionBtn>
+                <RowOptionsMenu :items="overviewMediaOptions(row, true)" />
               </div>
             </template>
           </DataTable>
@@ -673,30 +668,7 @@ function onGlobalLimitChange(value: number): void {
                 >
                   {{ t("Play") }}
                 </RowActionBtn>
-                <RowActionBtn
-                  tone="neutral"
-                  icon="mdi-text-box-outline"
-                  :title="t('Description of {name}', { name: row.name })"
-                  @click="dialogs.openSidecars(row.path, 'description')"
-                >
-                  {{ t("DESC") }}
-                </RowActionBtn>
-                <RowActionBtn
-                  tone="neutral"
-                  icon="mdi-file-document-multiple-outline"
-                  :title="t('Text files beside {name}', { name: row.name })"
-                  @click="dialogs.openSidecars(row.path)"
-                >
-                  {{ t("RECINFO") }}
-                </RowActionBtn>
-                <RowActionBtn
-                  tone="neutral"
-                  icon="mdi-star-outline"
-                  :title="t('Rating, status and note')"
-                  @click="marks.openMarkEditor(row)"
-                >
-                  {{ t("MARKS") }}
-                </RowActionBtn>
+                <RowOptionsMenu :items="overviewMediaOptions(row, false)" />
               </div>
             </template>
           </DataTable>
@@ -884,24 +856,26 @@ function onGlobalLimitChange(value: number): void {
               class="root-indicator"
               :class="core.scannedRootSet.value.has(root) ? 'root-ok' : 'root-pending'"
             />
-            <PathBadge :path="root" max-width="100%" class="overview-root-badge" />
+            <code class="root-path" :title="root">{{ root }}</code>
             <StatusPill
               :tone="core.scannedRootSet.value.has(root) ? 'success' : 'neutral'"
               class="root-state-pill"
             >
               <template v-if="core.scannedRootSet.value.has(root)">
-                {{
-                  t("{count} files", {
-                    count: (core.status.value?.root_counts?.[root] ?? 0).toLocaleString(dateLocale),
-                  })
-                }}
-                <template v-if="core.status.value?.root_bytes?.[root]">
-                  · {{ formatBytes(core.status.value.root_bytes[root]) }}
-                </template>
+                <span class="root-state-pill__files">
+                  {{
+                    t("{count} files", {
+                      count: (core.status.value?.root_counts?.[root] ?? 0).toLocaleString(dateLocale),
+                    })
+                  }}
+                </span>
+                <span v-if="core.status.value?.root_bytes?.[root]" class="root-state-pill__size">
+                  {{ formatBytes(core.status.value.root_bytes[root]) }}
+                </span>
               </template>
-              <template v-else>
+              <span v-else class="root-state-pill__single">
                 {{ t(core.status.value?.last_run_at ? "Not scanned yet" : "Not scanned") }}
-              </template>
+              </span>
             </StatusPill>
           </div>
         </div>
@@ -1038,24 +1012,86 @@ function onGlobalLimitChange(value: number): void {
 
 .root-list {
   display: grid;
-  gap: 10px;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  column-gap: 12px;
+  row-gap: 8px;
+  margin-top: 4px;
   min-width: 0;
 }
 
 .root-row {
-  display: flex;
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: subgrid;
   align-items: center;
+  min-width: 0;
+  padding: 9px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+}
+
+.root-path {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--text-primary);
+}
+
+.root-state-pill {
+  justify-self: stretch;
+  justify-content: space-between;
   gap: 10px;
   min-width: 0;
 }
 
-.overview-root-badge {
-  flex: 1 1 auto;
-  min-width: 0;
+.root-state-pill__files,
+.root-state-pill__size {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
-.root-state-pill {
-  flex-shrink: 0;
+.root-state-pill__files {
+  flex: 1 1 auto;
+  text-align: right;
+}
+
+.root-state-pill__files:only-child,
+.root-state-pill__single {
+  width: 100%;
+  text-align: center;
+}
+
+.root-state-pill__size {
+  min-width: calc(8.5ch + 10px);
+  padding-left: 10px;
+  text-align: right;
+  opacity: 0.9;
+  border-left: 1px solid color-mix(in srgb, currentColor 28%, transparent);
+}
+
+@media (max-width: 640px) {
+  .root-list {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .root-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px 10px;
+  }
+
+  .root-path {
+    flex: 1 1 160px;
+  }
+
+  .root-state-pill {
+    margin-left: auto;
+  }
 }
 
 .run-counts {

@@ -513,7 +513,6 @@ button:focus-visible,
 .card-heading,
 .section-heading,
 .section-header,
-.root-row,
 .path-row,
 .path-add,
 .rule-heading,
@@ -1014,21 +1013,6 @@ h3 {
 }
 
 /* Roots, run band, & status displays */
-.root-list {
-  display: grid;
-  gap: 10px;
-  margin-top: 4px;
-}
-
-.root-row {
-  gap: 12px;
-  min-width: 0;
-  padding: 8px 12px;
-  border-radius: var(--radius-sm);
-  background: var(--bg-elevated);
-  border: 1px solid var(--border-subtle);
-}
-
 .root-indicator {
   width: 9px;
   height: 9px;
@@ -1043,14 +1027,6 @@ h3 {
 
 .root-pending {
   background: var(--border-strong);
-}
-
-.root-path {
-  flex: 1;
-  font-size: var(--text-sm);
-  font-family: var(--font-mono);
-  color: var(--text-secondary);
-  overflow-wrap: anywhere;
 }
 
 .root-state {
