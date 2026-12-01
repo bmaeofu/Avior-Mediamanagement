@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from "vue";
-import { t } from "../../i18n";
+import { t, tServer } from "../../i18n";
 import { formatServiceTime } from "../../time";
 import type { RunDetail, RunOperation } from "../../types";
 import DataTable from "../ui/DataTable.vue";
@@ -101,8 +101,8 @@ const operationColumns = computed<DataTableColumn<RunOperation>[]>(() => [
           <div class="run-detail-meta">
             <span>{{ formatServiceTime(run.started_at, timezone) }}</span>
             <span>·</span>
-            <span>{{ run.trigger }}</span>
-            <StatusPill :tone="statusTone(run.status)">{{ run.status }}</StatusPill>
+            <span>{{ tServer(run.trigger) }}</span>
+            <StatusPill :tone="statusTone(run.status)">{{ tServer(run.status) }}</StatusPill>
           </div>
 
           <dl class="summary-dl">
@@ -162,7 +162,7 @@ const operationColumns = computed<DataTableColumn<RunOperation>[]>(() => [
 
           <section v-if="run.error" class="run-detail-section">
             <p class="eyebrow">{{ t("ERROR") }}</p>
-            <p class="error-text">{{ run.error }}</p>
+            <p class="error-text">{{ tServer(run.error) }}</p>
             <pre v-if="run.error_detail" class="run-trace">{{ run.error_detail }}</pre>
           </section>
 
@@ -186,11 +186,11 @@ const operationColumns = computed<DataTableColumn<RunOperation>[]>(() => [
               :empty-text="t('This cycle changed no timer.')"
             >
               <template #cell-action="{ row }">
-                <StatusPill tone="neutral">{{ row.action }}</StatusPill>
+                <StatusPill tone="neutral">{{ tServer(row.action) }}</StatusPill>
               </template>
               <template #cell-status="{ row }">
-                <StatusPill :tone="statusTone(row.status)">{{ row.status }}</StatusPill>
-                <span v-if="row.error" class="table-subtitle error-text">{{ row.error }}</span>
+                <StatusPill :tone="statusTone(row.status)">{{ tServer(row.status) }}</StatusPill>
+                <span v-if="row.error" class="table-subtitle error-text">{{ tServer(row.error) }}</span>
               </template>
             </DataTable>
           </section>

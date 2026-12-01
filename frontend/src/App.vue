@@ -14,8 +14,9 @@ import AppTopbar from "./components/layout/AppTopbar.vue";
 import RunBand from "./components/layout/RunBand.vue";
 import { ConfirmDialog } from "./components/ui";
 import { provideAppState } from "./composables/useAppState";
+import { AREA_LABELS } from "./composables/useCoreData";
 import { useTheme } from "./composables/useTheme";
-import { t } from "./i18n";
+import { t, tServer } from "./i18n";
 import ChatView from "./views/ChatView.vue";
 import ConfigView from "./views/ConfigView.vue";
 import HistoryView from "./views/HistoryView.vue";
@@ -129,7 +130,7 @@ function onSuggestValues(payload: {
               :key="problem.area"
               class="alert-line"
             >
-              <strong>{{ problem.area }}:</strong> {{ problem.message }}
+              <strong>{{ t(AREA_LABELS[problem.area] ?? problem.area) }}:</strong> {{ tServer(problem.message) }}
               <span v-if="core.lastUpdated.value[problem.area]">
                 {{ t("Last successful refresh: {when}.", { when: core.formatDate(core.lastUpdated.value[problem.area]) }) }}
               </span>
@@ -164,7 +165,7 @@ function onSuggestValues(payload: {
             class="run-error"
             density="compact"
           >
-            <div class="run-error-title">{{ core.status.value.last_error }}</div>
+            <div class="run-error-title">{{ tServer(core.status.value.last_error) }}</div>
             <v-expansion-panels
               v-if="core.status.value.last_error_detail"
               variant="accordion"
@@ -207,7 +208,7 @@ function onSuggestValues(payload: {
                   />
                   <span class="boot-area">{{ area.label }}</span>
                   <span class="boot-meta">{{ area.state === "loading" ? "…" : `${area.ms} ms` }}</span>
-                  <span v-if="area.error" class="boot-error">{{ area.error }}</span>
+                  <span v-if="area.error" class="boot-error">{{ tServer(area.error) }}</span>
                 </li>
               </ul>
             </div>
@@ -336,11 +337,14 @@ function onSuggestValues(payload: {
   display: flex;
   flex-direction: column;
   background: var(--bg-sidebar, var(--bg));
+  overflow-x: clip;
 }
 
 .nav-strip {
   background: var(--bg-canvas, var(--surface));
   border-bottom: 1px solid var(--border-subtle, var(--border));
+  max-width: 100%;
+  overflow: hidden;
 }
 
 .nav-strip__inner {
@@ -396,7 +400,18 @@ function onSuggestValues(payload: {
   }
 
   .page-main {
-    padding: 16px 14px 24px;
+    padding: 12px 14px 24px;
+  }
+}
+
+@media (max-width: 480px) {
+  .nav-strip__inner {
+    padding: 0 8px;
+  }
+
+  .nav-strip :deep(.v-tab.v-btn) {
+    padding-inline: 10px;
+    font-size: 13px;
   }
 }
 </style>

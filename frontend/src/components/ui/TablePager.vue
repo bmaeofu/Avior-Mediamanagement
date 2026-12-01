@@ -176,4 +176,23 @@ function onSizeChange(event: Event): void {
   opacity: 0.45;
   cursor: not-allowed;
 }
+
+@media (max-width: 640px) {
+  .table-pager {
+    padding: 10px 14px;
+    gap: 8px;
+  }
+
+  .pager-controls {
+    width: 100%;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .pager-btn,
+  .pager-select {
+    height: 34px;
+    min-height: 34px;
+  }
+}
 </style>

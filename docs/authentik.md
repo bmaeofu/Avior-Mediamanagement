@@ -82,6 +82,8 @@ OIDC_ROLE_CLAIM=groups
 OIDC_USERNAME_CLAIM=preferred_username
 # true keeps local password login available when Authentik is down
 OIDC_LOCAL_LOGIN=true
+# optional static administrator token for scripts and direct browser sign-in
+ADMIN_TOKEN=
 # optional; without it, the service generates a random key once in /state/session.key
 SESSION_SECRET=<random string>
 ```
@@ -112,6 +114,12 @@ remains active for accounts created locally in this service.
 When Authentik is unreachable or misconfigured, a local administrator can still sign in through
 this break-glass path. Set `OIDC_LOCAL_LOGIN=false` once single sign-on works, and keep one
 unused local admin account for recovery.
+
+Setting `ADMIN_TOKEN` enables a second direct sign-in option for administrators and scripts,
+even when `OIDC_LOCAL_LOGIN=false`. The login card offers an admin-token form that posts to
+`/api/auth/token-login` and opens a normal session cookie; API scripts can also pass
+`Authorization: Bearer <token>`. Rotating or removing `ADMIN_TOKEN` invalidates existing
+token sessions when the container restarts.
 
 The service matches Authentik users by username only: renaming a user in Authentik creates a
 second account on the next sign-in.

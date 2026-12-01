@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, watch } from "vue";
 import type { RegexSuggestResult } from "../../api";
-import { t } from "../../i18n";
+import { t, tServer } from "../../i18n";
 import { joinRegexAlternatives, literalAlternative, regexAlternatives } from "../../regexValues";
 
 const props = withDefaults(
@@ -243,7 +243,7 @@ function onApply(): void {
             variant="tonal"
             density="compact"
           >
-            {{ assistError }}
+            {{ tServer(assistError) }}
           </v-alert>
 
           <template v-if="assistResult">
@@ -254,7 +254,7 @@ function onApply(): void {
             >
               <code>{{ assistResult.pattern }}</code>
               <div v-if="assistResult.error" class="muted small-note">
-                {{ assistResult.error }}
+                {{ tServer(assistResult.error) }}
               </div>
             </v-alert>
             <div

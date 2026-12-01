@@ -12,7 +12,7 @@ import {
   recordClientLog,
   replan,
 } from "../api";
-import { fetchSession, logout, type Role, type SessionUser } from "../auth";
+import { type Role, type SessionUser } from "../auth";
 import { loadBootCache, saveBootCache } from "../bootCache";
 import { sanitizePublicConfig, type AppConfig } from "../config";
 import { t } from "../i18n";
@@ -33,6 +33,7 @@ import {
   playUrlForTarget,
 } from "./formatters";
 import type { AppNotifications } from "./useAppNotifications";
+import { useAuth } from "./useAuth";
 import type { MarksState } from "./useMarks";
 
 export const TAB_ROLES: Record<string, Role[]> = {
@@ -59,7 +60,7 @@ export const NAV_TABS: readonly NavTab[] = [
   { value: "overview", title: "Overview", icon: "mdi-view-dashboard-outline" },
   { value: "configuration", title: "Configuration", icon: "mdi-tune-variant" },
   { value: "library", title: "Media Library", icon: "mdi-filmstrip-box-multiple" },
-  { value: "movie-db", title: "Filmdatenbank", icon: "mdi-movie-open-star-outline" },
+  { value: "movie-db", title: "Film database", icon: "mdi-movie-open-star-outline" },
   { value: "decisions", title: "Timer planning", icon: "mdi-format-list-checks" },
   { value: "clean", title: "Clean Recording drive", icon: "mdi-broom" },
   { value: "timers", title: "Timers", icon: "mdi-timer-outline" },
@@ -120,8 +121,8 @@ export function useCoreData(deps: UseCoreDataDeps) {
 
   // --- Navigation & auth ---
   const activeTab = ref("overview");
-  const session = ref<SessionUser | null>(null);
-  const authReady = ref(false);
+  const auth = useAuth();
+  const { session, authReady } = auth;
 
   const deployHash = computed(() => session.value?.deploy ?? "");
   const libraryVersion = computed(() => session.value?.library ?? "");
@@ -532,14 +533,13 @@ export function useCoreData(deps: UseCoreDataDeps) {
   }
 
   async function signOut(): Promise<void> {
-    await logout();
+    await auth.signOut();
     stopPolling();
-    session.value = null;
     activeTab.value = "overview";
   }
 
   async function onSignedIn(user: SessionUser): Promise<void> {
-    session.value = user;
+    auth.setSession(user);
     if (!visibleTabs.value.some((tab) => tab.value === activeTab.value)) {
       activeTab.value = "overview";
     }
@@ -549,15 +549,12 @@ export function useCoreData(deps: UseCoreDataDeps) {
   }
 
   async function initSession(): Promise<SessionUser | null> {
-    const user = await fetchSession();
-    session.value = user;
-    authReady.value = true;
-    return user;
+    return auth.initSession();
   }
 
   function handleUnauthorized(): void {
     stopPolling();
-    session.value = null;
+    auth.clearSession();
   }
 
   return {

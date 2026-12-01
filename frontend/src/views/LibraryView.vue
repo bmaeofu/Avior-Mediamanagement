@@ -323,7 +323,7 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
         </v-btn>
       </div>
       <div v-if="library.libraryUndoError.value" class="undo-banner__error">
-        {{ library.libraryUndoError.value }}
+        {{ tServer(library.libraryUndoError.value) }}
       </div>
     </v-alert>
 
@@ -411,7 +411,7 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
             hide-no-data
             no-filter
             class="filter-wide"
-            :placeholder="t('Freundschaft')"
+            placeholder="Freundschaft"
             @update:search="(value) => library.refreshLibrarySuggestions(value ?? '')"
             @keyup.enter="library.loadLibrary(true)"
           />
@@ -601,7 +601,7 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
           class="filter-alert"
         >
           <div class="alert-row">
-            <span>{{ library.libraryError.value }}</span>
+            <span>{{ tServer(library.libraryError.value) }}</span>
             <v-btn size="small" variant="outlined" rounded="pill" @click="library.loadLibrary()">
               {{ t("Retry") }}
             </v-btn>
@@ -651,7 +651,7 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
         variant="tonal"
         density="compact"
       >
-        {{ library.libraryResult.value.hint }}
+        {{ tServer(library.libraryResult.value.hint) }}
       </v-alert>
 
       <v-card class="content-card table-card" elevation="0">
@@ -761,7 +761,7 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
                 <RowActionBtn
                   tone="info"
                   icon="mdi-file-document-multiple-outline"
-                  :title="`Text files beside ${row.name}`"
+                  :title="t('Text files beside {name}', { name: row.name })"
                   @click="dialogs.openSidecars(row.path)"
                 >
                   {{ t("RECINFO") }}
@@ -873,14 +873,14 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
                 <RowActionBtn
                   tone="info"
                   icon="mdi-text-box-outline"
-                  :title="`Description of ${row.name}`"
+                  :title="t('Description of {name}', { name: row.name })"
                   @click="dialogs.openSidecars(row.path, 'description')"
                 >
                   {{ t("DESC") }}
                 </RowActionBtn>
                 <RowActionBtn
                   icon="mdi-file-document-multiple-outline"
-                  :title="`Text files beside ${row.name}`"
+                  :title="t('Text files beside {name}', { name: row.name })"
                   @click="dialogs.openSidecars(row.path)"
                 >
                   {{ t("RECINFO") }}
@@ -1119,7 +1119,7 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
           class="filter-alert"
         >
           <div class="alert-row">
-            <span>{{ library.seriesCatalogError.value }}</span>
+            <span>{{ tServer(library.seriesCatalogError.value) }}</span>
             <v-btn
               size="small"
               variant="outlined"
@@ -1302,7 +1302,7 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
             hide-no-data
             no-filter
             class="filter-wide"
-            :placeholder="t('In aller Freundschaft')"
+            placeholder="In aller Freundschaft"
             @update:search="(value) => library.refreshSeriesSuggestions(value ?? '')"
             @keyup.enter="library.onLoadSeries"
           />
@@ -1335,7 +1335,7 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
           density="compact"
           class="filter-alert"
         >
-          {{ library.seriesResult.value.hint }}
+          {{ tServer(library.seriesResult.value.hint) }}
         </v-alert>
 
         <p class="filter-note">
@@ -1366,7 +1366,7 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
         variant="tonal"
         density="compact"
       >
-        {{ library.seriesError.value }}
+        {{ tServer(library.seriesError.value) }}
       </v-alert>
 
       <v-alert
@@ -1375,7 +1375,7 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
         variant="tonal"
         density="compact"
       >
-        {{ library.seriesResult.value.reason }}
+        {{ tServer(library.seriesResult.value.reason) }}
       </v-alert>
 
       <v-alert
@@ -1498,14 +1498,14 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
                 <RowActionBtn
                   tone="info"
                   icon="mdi-text-box-outline"
-                  :title="`Description of ${row.path}`"
+                  :title="t('Description of {name}', { name: row.path })"
                   @click="dialogs.openSidecars(row.path, 'description')"
                 >
                   {{ t("DESC") }}
                 </RowActionBtn>
                 <RowActionBtn
                   icon="mdi-file-document-multiple-outline"
-                  :title="`Text files beside ${row.path}`"
+                  :title="t('Text files beside {name}', { name: row.path })"
                   @click="dialogs.openSidecars(row.path)"
                 >
                   {{ t("RECINFO") }}
@@ -1588,13 +1588,13 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
             </template>
             <template #cell-rule="{ row }">
               <StatusPill v-if="row.rule" :tone="toTone(actionColor(row.rule))">
-                {{ row.rule }}
+                {{ tServer(row.rule) }}
               </StatusPill>
               <span v-else class="muted">—</span>
             </template>
             <template #cell-plan="{ row }">
               <StatusPill v-if="row.plan" :tone="toTone(actionColor(row.plan))">
-                {{ row.plan }}
+                {{ tServer(row.plan) }}
               </StatusPill>
               <span v-else class="muted">—</span>
             </template>
@@ -1677,7 +1677,7 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
   display: inline-flex;
   flex-wrap: wrap;
   justify-content: flex-end;
-  gap: 4px;
+  gap: 8px;
   max-width: 260px;
 }
 

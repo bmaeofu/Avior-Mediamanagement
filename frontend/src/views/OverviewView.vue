@@ -258,7 +258,7 @@ function onGlobalLimitChange(value: number): void {
         </v-btn>
       </div>
       <div v-if="library.libraryUndoError.value" class="undo-banner__error">
-        {{ library.libraryUndoError.value }}
+        {{ tServer(library.libraryUndoError.value) }}
       </div>
     </v-alert>
 
@@ -396,7 +396,7 @@ function onGlobalLimitChange(value: number): void {
         density="compact"
         class="filter-alert"
       >
-        {{ overview.globalError.value }}
+        {{ tServer(overview.globalError.value) }}
       </v-alert>
 
       <div
@@ -534,14 +534,14 @@ function onGlobalLimitChange(value: number): void {
                 <RowActionBtn
                   tone="info"
                   icon="mdi-text-box-outline"
-                  :title="`Description of ${row.name}`"
+                  :title="t('Description of {name}', { name: row.name })"
                   @click="dialogs.openSidecars(row.path, 'description')"
                 >
                   {{ t("DESC") }}
                 </RowActionBtn>
                 <RowActionBtn
                   icon="mdi-file-document-multiple-outline"
-                  :title="`Text files beside ${row.name}`"
+                  :title="t('Text files beside {name}', { name: row.name })"
                   @click="dialogs.openSidecars(row.path)"
                 >
                   {{ t("RECINFO") }}
@@ -658,14 +658,14 @@ function onGlobalLimitChange(value: number): void {
                 <RowActionBtn
                   tone="info"
                   icon="mdi-text-box-outline"
-                  :title="`Description of ${row.name}`"
+                  :title="t('Description of {name}', { name: row.name })"
                   @click="dialogs.openSidecars(row.path, 'description')"
                 >
                   {{ t("DESC") }}
                 </RowActionBtn>
                 <RowActionBtn
                   icon="mdi-file-document-multiple-outline"
-                  :title="`Text files beside ${row.name}`"
+                  :title="t('Text files beside {name}', { name: row.name })"
                   @click="dialogs.openSidecars(row.path)"
                 >
                   {{ t("RECINFO") }}
@@ -830,7 +830,11 @@ function onGlobalLimitChange(value: number): void {
         :tone="toTone(core.statusColor.value)"
         compact-value
         :value="core.formatDate(core.status.value?.last_run_at)"
-        :footnote="core.status.value?.last_error ?? 'Latest service result'"
+        :footnote="
+          core.status.value?.last_error
+            ? tServer(core.status.value.last_error)
+            : t('Latest service result')
+        "
       />
     </div>
 
@@ -889,7 +893,7 @@ function onGlobalLimitChange(value: number): void {
           variant="tonal"
           density="compact"
         >
-          {{ error }}
+          {{ tServer(error) }}
         </v-alert>
       </v-card>
 
@@ -905,7 +909,7 @@ function onGlobalLimitChange(value: number): void {
         <div v-if="core.status.value?.status === 'running'" class="phase-live">
           <strong>{{ t(core.status.value?.phase || "working") }}</strong>
           <span v-if="core.status.value?.phase_detail">
-            · {{ core.status.value.phase_detail }}</span
+            · {{ tServer(core.status.value.phase_detail) }}</span
           >
         </div>
 
@@ -943,7 +947,7 @@ function onGlobalLimitChange(value: number): void {
           variant="tonal"
           density="compact"
         >
-          {{ conflict }}
+          {{ tServer(conflict) }}
         </v-alert>
 
         <p
@@ -1130,7 +1134,7 @@ function onGlobalLimitChange(value: number): void {
   display: inline-flex;
   flex-wrap: wrap;
   justify-content: flex-end;
-  gap: 4px;
+  gap: 8px;
   max-width: 260px;
 }
 

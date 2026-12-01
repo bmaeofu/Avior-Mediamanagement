@@ -347,7 +347,7 @@ const exclusionColumns = computed<DataTableColumn<ExcludedSeries>[]>(() => [
 
       <div v-if="planning.includeError.value || planning.includeNotice.value" class="alert-row">
         <v-alert v-if="planning.includeError.value" type="error" variant="tonal" density="compact">
-          {{ planning.includeError.value }}
+          {{ tServer(planning.includeError.value) }}
         </v-alert>
         <v-alert v-if="planning.includeNotice.value" type="info" variant="tonal" density="compact">
           {{ planning.includeNotice.value }}
@@ -416,7 +416,7 @@ const exclusionColumns = computed<DataTableColumn<ExcludedSeries>[]>(() => [
 
           <template #cell-rule="{ row }">
             <StatusPill :tone="toTone(actionColor(row.action))" :wrap="true">
-              {{ row.action }}
+              {{ tServer(row.action) }}
             </StatusPill>
             <span class="dt-subtitle">
               {{ originLabel(row) }}
@@ -528,7 +528,7 @@ const exclusionColumns = computed<DataTableColumn<ExcludedSeries>[]>(() => [
 
       <div v-if="planning.includeError.value || planning.includeNotice.value" class="alert-row">
         <v-alert v-if="planning.includeError.value" type="error" variant="tonal" density="compact">
-          {{ planning.includeError.value }}
+          {{ tServer(planning.includeError.value) }}
         </v-alert>
         <v-alert v-if="planning.includeNotice.value" type="info" variant="tonal" density="compact">
           {{ planning.includeNotice.value }}
@@ -560,7 +560,7 @@ const exclusionColumns = computed<DataTableColumn<ExcludedSeries>[]>(() => [
           </template>
 
           <template #cell-kind="{ row }">
-            <StatusPill tone="neutral">{{ row.kind }}</StatusPill>
+            <StatusPill tone="neutral">{{ tServer(row.kind) }}</StatusPill>
           </template>
 
           <template #cell-next="{ row }">
@@ -573,7 +573,7 @@ const exclusionColumns = computed<DataTableColumn<ExcludedSeries>[]>(() => [
 
           <template #cell-plan="{ row }">
             <StatusPill v-if="row.next_plan" :tone="toTone(actionColor(row.next_plan))">
-              {{ row.next_plan }}
+              {{ tServer(row.next_plan) }}
             </StatusPill>
             <span v-else class="muted">—</span>
           </template>
@@ -606,7 +606,7 @@ const exclusionColumns = computed<DataTableColumn<ExcludedSeries>[]>(() => [
 
       <div v-if="planning.exclusionError.value || planning.exclusionNotice.value" class="alert-row">
         <v-alert v-if="planning.exclusionError.value" type="error" variant="tonal" density="compact">
-          {{ planning.exclusionError.value }}
+          {{ tServer(planning.exclusionError.value) }}
         </v-alert>
         <v-alert v-if="planning.exclusionNotice.value" type="info" variant="tonal" density="compact">
           {{ planning.exclusionNotice.value }}
@@ -620,7 +620,7 @@ const exclusionColumns = computed<DataTableColumn<ExcludedSeries>[]>(() => [
             :label="t('Name to exclude')"
             density="compact"
             hide-details
-            :placeholder="t('NaturNah')"
+            placeholder="NaturNah"
             class="filter-wide"
             @keyup.enter="planning.onAddExclusionByName()"
           />
@@ -638,9 +638,9 @@ const exclusionColumns = computed<DataTableColumn<ExcludedSeries>[]>(() => [
         </FilterBar>
         <p class="filter-note muted small-note">
           {{ t("A name covers its issues as well: excluding") }}
-          <em>{{ t("NaturNah") }}</em>
+          <em>NaturNah</em>
           {{ t("also covers") }}
-          <em>{{ t("NaturNah: Die Robbenwächter") }}</em>{{
+          <em>NaturNah: Die Robbenwächter</em>{{
             t(". The separator after the name is what keeps a different programme starting with the same words untouched.")
           }}
         </p>

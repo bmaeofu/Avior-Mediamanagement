@@ -70,7 +70,7 @@ function clear(): void {
 </script>
 
 <template>
-  <v-menu :model-value="open" :close-on-content-click="false" location="bottom start" offset="4" @update:model-value="onOpen">
+  <v-menu :model-value="open" :close-on-content-click="false" location="bottom start" offset="6" @update:model-value="onOpen">
     <template #activator="{ props: activator }">
       <v-text-field
         v-bind="{ ...activator, ...$attrs }"
@@ -115,10 +115,16 @@ function clear(): void {
 
 .date-card {
   padding: 8px;
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-md);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-sm);
   background: var(--bg-surface);
+  color: var(--text-primary);
   box-shadow: var(--shadow-popover);
+}
+
+.date-card :deep(.v-date-picker) {
+  background: transparent;
+  color: var(--text-primary);
 }
 
 .date-actions {

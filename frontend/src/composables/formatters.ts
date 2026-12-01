@@ -60,10 +60,13 @@ export function formatLength(minutes: number | null | undefined): string {
   return `${minutes} min`;
 }
 
-/** "12,4 s": one decimal up to a minute, then minutes and seconds. */
+/** One decimal up to a minute, then minutes and seconds. */
 export function formatSeconds(value?: number): string {
   if (!value || value < 0) return "";
-  if (value < 60) return `${value.toFixed(1).replace(".", ",")} s`;
+  if (value < 60) {
+    const formatted = locale.value === "de" ? value.toFixed(1).replace(".", ",") : value.toFixed(1);
+    return `${formatted} s`;
+  }
   const minutes = Math.floor(value / 60);
   const seconds = Math.round(value - minutes * 60);
   return `${minutes} min ${seconds} s`;
@@ -144,7 +147,7 @@ export function sidecarLabel(kind: string): string {
     plot: "Scraper",
     description: "Description",
   };
-  return labels[kind] ?? kind;
+  return t(labels[kind] ?? kind);
 }
 
 export function moveTargetName(task: PoolTask): string {

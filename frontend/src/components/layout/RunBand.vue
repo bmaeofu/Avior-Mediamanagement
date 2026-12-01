@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { useAppState } from "../../composables/useAppState";
-import { t } from "../../i18n";
+import { t, tServer } from "../../i18n";
 
 const { core } = useAppState();
 
@@ -55,7 +55,7 @@ const elapsedLabel = computed(() => {
     <div class="run-band-body">
       <span class="run-band-stage">{{ t(core.status.value?.phase || "starting") }}</span>
       <span v-if="core.status.value?.phase_detail" class="run-band-detail">
-        {{ core.status.value.phase_detail }}
+        {{ tServer(core.status.value.phase_detail) }}
       </span>
       <span v-if="elapsedLabel" class="run-band-since">{{ elapsedLabel }}</span>
     </div>

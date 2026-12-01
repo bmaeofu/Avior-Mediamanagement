@@ -1,4 +1,5 @@
 import { computed, ref } from "vue";
+import { t } from "../i18n";
 
 export interface AppNotice {
   open: boolean;
@@ -112,8 +113,8 @@ export function useAppNotifications() {
       open: true,
       title: options.title,
       message: options.message,
-      confirmLabel: options.confirmLabel ?? "Confirm",
-      cancelLabel: options.cancelLabel ?? "Cancel",
+      confirmLabel: options.confirmLabel ?? t("Confirm"),
+      cancelLabel: options.cancelLabel ?? t("Cancel"),
       color: options.color ?? "primary",
       persistent: options.persistent ?? false,
       loading: false,

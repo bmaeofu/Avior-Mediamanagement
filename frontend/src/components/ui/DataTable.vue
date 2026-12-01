@@ -117,7 +117,7 @@ function isSortable(col: DataTableColumn<T>): boolean {
 
 function sortIconClass(col: DataTableColumn<T>): string {
   if (!sorter.isColumnActive(col)) return "mdi-unfold-more-horizontal";
-  return sorter.sortDesc.value ? "mdi-arrow-down" : "mdi-arrow-up";
+  return sorter.sortDesc.value ? "mdi-chevron-down" : "mdi-chevron-up";
 }
 
 function columnStyle(col: DataTableColumn<T>): Record<string, string> | undefined {

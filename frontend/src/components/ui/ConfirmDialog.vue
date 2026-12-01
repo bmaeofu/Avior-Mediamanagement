@@ -50,7 +50,7 @@ function close(): void {
         <p v-if="message" class="confirm-message">{{ message }}</p>
         <slot />
       </v-card-text>
-      <v-card-actions>
+      <v-card-actions class="dialog-footer">
         <slot name="leading-actions" />
         <v-spacer />
         <v-btn variant="text" :disabled="loading" @click="close">

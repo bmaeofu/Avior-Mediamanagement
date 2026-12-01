@@ -10,7 +10,7 @@ import { t } from "../i18n";
     <iframe
       class="movie-db-frame"
       src="/movie-db/"
-      :title="t('Filmdatenbank')"
+      :title="t('Film database')"
     />
   </div>
 </template>

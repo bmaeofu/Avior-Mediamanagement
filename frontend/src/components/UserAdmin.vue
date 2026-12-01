@@ -19,7 +19,7 @@ import {
   type SessionUser,
 } from "../auth";
 import { APP_STATE_KEY } from "../composables/useAppState";
-import { t } from "../i18n";
+import { t, tServer } from "../i18n";
 import {
   ConfirmDialog,
   DataTable,
@@ -259,7 +259,7 @@ onMounted(load);
 <template>
   <div class="view-stack user-admin">
     <div v-if="error || notice" class="alert-row">
-      <v-alert v-if="error" type="error" variant="tonal" density="compact">{{ error }}</v-alert>
+      <v-alert v-if="error" type="error" variant="tonal" density="compact">{{ tServer(error) }}</v-alert>
       <v-alert v-if="notice" type="success" variant="tonal" density="compact">{{ notice }}</v-alert>
     </div>
 

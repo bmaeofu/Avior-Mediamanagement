@@ -223,7 +223,7 @@ function startPoolMove(task: PoolTask, mode: "move" | "archive"): void {
         variant="tonal"
         density="compact"
       >
-        {{ housekeeping.poolError.value }}
+        {{ tServer(housekeeping.poolError.value) }}
       </v-alert>
 
       <v-alert
@@ -485,8 +485,8 @@ function startPoolMove(task: PoolTask, mode: "move" | "archive"): void {
               icon="mdi-file-document-multiple-outline"
               :title="
                 task.kind === 'short' && row.library_path
-                  ? `Text files and the library copy of ${row.title}`
-                  : `Text files beside ${row.title}`
+                  ? t('Text files and the library copy of {name}', { name: row.title })
+                  : t('Text files beside {name}', { name: row.title })
               "
               @click="openPoolSidecars(task, row)"
             >
@@ -496,7 +496,7 @@ function startPoolMove(task: PoolTask, mode: "move" | "archive"): void {
               v-if="row.library_path"
               tone="neutral"
               icon="mdi-file-document-multiple-outline"
-              :title="`Text files beside the library copy: ${row.library_path}`"
+              :title="t('Text files beside the library copy: {path}', { path: row.library_path })"
               @click="dialogs.openSidecars(row.library_path ?? '')"
             >
               {{ t("RECINFO EX.") }}

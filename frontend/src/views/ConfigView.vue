@@ -10,7 +10,7 @@ import {
   type DataTableColumn,
 } from "../components/ui";
 import { useAppState } from "../composables/useAppState";
-import { t } from "../i18n";
+import { t, tServer } from "../i18n";
 import { regexAlternatives } from "../regexValues";
 
 const { core, config, dialogs } = useAppState();
@@ -159,7 +159,7 @@ const hasOrphanChannels = computed(() => {
     </v-alert>
 
     <v-alert v-if="config.configError.value" type="error" variant="tonal" density="compact">
-      {{ config.configError.value }}
+      {{ tServer(config.configError.value) }}
     </v-alert>
     <v-alert type="info" variant="tonal" density="compact">
       {{
@@ -224,14 +224,14 @@ const hasOrphanChannels = computed(() => {
             <v-text-field
               v-model="config.config.value.server.base_url"
               :label="t('Base URL')"
-              :placeholder="t('http://dvbms:8089')"
+              placeholder="http://dvbms:8089"
               density="compact"
               hide-details="auto"
             />
             <v-text-field
               v-model="config.config.value.avior_go.mongo_url"
               :label="t('Avior MongoDB URL')"
-              :placeholder="t('mongodb://192.168.178.75:27017')"
+              placeholder="mongodb://192.168.178.75:27017"
               density="compact"
               hide-details="auto"
             />
@@ -278,7 +278,7 @@ const hasOrphanChannels = computed(() => {
           >
             <template #actions>
               <StatusPill tone="primary">
-                {{ config.config.value.channels.length }} selected
+                {{ t("{count} selected", { count: config.config.value.channels.length }) }}
               </StatusPill>
             </template>
           </SectionHeader>
@@ -338,7 +338,7 @@ const hasOrphanChannels = computed(() => {
                   icon="mdi-delete-outline"
                   variant="text"
                   color="error"
-                  aria-label="Remove search path"
+                  :aria-label="t('Remove search path')"
                   @click="config.removeSearchPath(index)"
                 />
               </template>
@@ -465,7 +465,7 @@ const hasOrphanChannels = computed(() => {
                   icon="mdi-content-copy"
                   variant="text"
                   size="small"
-                  aria-label="Duplicate rule"
+                  :aria-label="t('Duplicate rule')"
                   @click="config.duplicateRule(entry.index)"
                 />
                 <v-btn
@@ -473,7 +473,7 @@ const hasOrphanChannels = computed(() => {
                   variant="text"
                   size="small"
                   color="error"
-                  aria-label="Remove rule"
+                  :aria-label="t('Remove rule')"
                   @click="config.askRemoveRule(entry.index)"
                 />
               </div>
@@ -486,7 +486,7 @@ const hasOrphanChannels = computed(() => {
                 <v-select
                   v-model="condition.field"
                   :items="[...config.conditionFields]"
-                  :hint="config.fieldHints[condition.field] ?? ''"
+                  :hint="config.fieldHints[condition.field] ? t(config.fieldHints[condition.field]) : ''"
                   :persistent-hint="Boolean(config.fieldHints[condition.field])"
                   :hide-details="!config.fieldHints[condition.field]"
                   :label="t('EPG field')"
@@ -502,6 +502,7 @@ const hasOrphanChannels = computed(() => {
                 <v-textarea
                   v-model="condition.value"
                   :label="t('Value')"
+                  :class="{ 'mono-textarea': condition.operator === 'regex' }"
                   density="compact"
                   rows="1"
                   auto-grow
@@ -509,7 +510,7 @@ const hasOrphanChannels = computed(() => {
                     condition.field === 'content_code'
                       ? config.contentCodeHint(condition.value)
                       : config.isTermList(condition.operator)
-                        ? 'separate terms with |; a match on any term counts'
+                        ? t('separate terms with |; a match on any term counts')
                         : ''
                   "
                   :persistent-hint="
@@ -531,6 +532,7 @@ const hasOrphanChannels = computed(() => {
                 <v-menu
                   v-if="condition.field === 'content_code'"
                   location="bottom start"
+                  offset="6"
                   :close-on-content-click="false"
                 >
                   <template #activator="{ props: menuProps }">
@@ -539,10 +541,10 @@ const hasOrphanChannels = computed(() => {
                       icon="mdi-help-circle-outline"
                       variant="text"
                       size="small"
-                      aria-label="Content code reference"
+                      :aria-label="t('Content code reference')"
                     />
                   </template>
-                  <v-card class="content-code-help" min-width="360" max-width="480" elevation="3">
+                  <v-card class="content-code-help" min-width="320" max-width="480" elevation="0">
                     <v-card-text class="content-code-help__body">
                       <p class="eyebrow content-code-help__title">{{ t("DVB CONTENT CODES") }}</p>
                       <DataTable
@@ -560,6 +562,9 @@ const hasOrphanChannels = computed(() => {
                         <template #cell-hex="{ row }">
                           <code>0x{{ row.hex }}</code>
                         </template>
+                        <template #cell-label="{ row }">
+                          {{ t(row.label) }}
+                        </template>
                       </DataTable>
                       <p class="muted small-note content-code-help__note">
                         {{
@@ -575,7 +580,7 @@ const hasOrphanChannels = computed(() => {
                   icon="mdi-close"
                   variant="text"
                   size="small"
-                  aria-label="Remove condition"
+                  :aria-label="t('Remove condition')"
                   @click="config.removeCondition(entry.rule, conditionIndex)"
                 />
               </div>
@@ -668,7 +673,7 @@ const hasOrphanChannels = computed(() => {
             <v-text-field
               v-model="config.config.value.timer.timezone"
               :label="t('IANA timezone')"
-              :placeholder="t('Europe/Berlin')"
+              placeholder="Europe/Berlin"
               density="compact"
               hide-details="auto"
             />
@@ -754,7 +759,7 @@ const hasOrphanChannels = computed(() => {
           rows="32"
           spellcheck="false"
           hide-details
-          aria-label="Configuration YAML"
+          :aria-label="t('Configuration YAML')"
         />
         <v-btn
           block
@@ -897,10 +902,12 @@ const hasOrphanChannels = computed(() => {
 
 .content-code-help {
   max-height: 70vh;
+  max-width: min(480px, calc(100vw - 24px));
   overflow-y: auto;
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-md);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-sm);
   background: var(--bg-surface);
+  color: var(--text-primary);
 }
 
 .content-code-help__body {
@@ -918,6 +925,14 @@ const hasOrphanChannels = computed(() => {
 @media (max-width: 720px) {
   .config-field-grid {
     grid-template-columns: 1fr;
+  }
+
+  .yaml-card {
+    padding: 14px 16px !important;
+  }
+
+  .rule-card {
+    padding: 14px !important;
   }
 }
 </style>

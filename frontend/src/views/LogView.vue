@@ -13,7 +13,7 @@ import {
   type StatusTone,
 } from "../components/ui";
 import { useAppState } from "../composables/useAppState";
-import { t } from "../i18n";
+import { t, tServer } from "../i18n";
 
 const { core, log } = useAppState();
 
@@ -181,7 +181,7 @@ function onPageChange(nextPage: number): void {
 
     <div v-if="log.logError.value" class="alert-row">
       <v-alert type="error" variant="tonal" density="compact">
-        {{ log.logError.value }}
+        {{ tServer(log.logError.value) }}
       </v-alert>
     </div>
 
@@ -213,8 +213,8 @@ function onPageChange(nextPage: number): void {
           {{ row.area }}
         </template>
         <template #cell-message="{ row }">
-          <div>{{ row.message }}</div>
-          <span v-if="row.detail" class="table-subtitle">{{ row.detail }}</span>
+          <div>{{ tServer(row.message) }}</div>
+          <span v-if="row.detail" class="table-subtitle">{{ tServer(row.detail) }}</span>
         </template>
         <template #cell-count="{ row }">
           {{ row.occurrences }}

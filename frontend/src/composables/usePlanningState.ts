@@ -6,7 +6,7 @@ import {
   removeExclusion,
   removeInclude,
 } from "../api";
-import { t, tServer } from "../i18n";
+import { t, tn, tServer } from "../i18n";
 import { pageWindow } from "../pagination";
 import { matchingSuggestions } from "../suggestions";
 import { programmeMinutes } from "../timerPolicy";
@@ -381,12 +381,17 @@ export function usePlanningState(deps: UsePlanningStateDeps) {
     try {
       await includeBroadcasts([{ key: item.movie_key, label: item.event.title }]);
       notifications.confirmAction(
-        `"${item.event.title}" is on the include list; the next scheduled cycle records it.`,
+        t('"{title}" is on the include list; the next scheduled cycle records it.', {
+          title: item.event.title,
+        }),
       );
       void deps.refreshAll();
       if (decisionsLoaded.value) void loadDecisions();
     } catch (error) {
-      notifications.confirmAction(`Include failed: ${errorMessage(error)}`, true);
+      notifications.confirmAction(
+        t("Include failed: {error}", { error: tServer(errorMessage(error)) }),
+        true,
+      );
     }
   }
 
@@ -396,12 +401,17 @@ export function usePlanningState(deps: UsePlanningStateDeps) {
     try {
       const result = await excludeByName(title);
       notifications.confirmAction(
-        `"${result.label}" is excluded; the next scheduled cycle applies it.`,
+        t('"{label}" is excluded; the next scheduled cycle applies it.', {
+          label: result.label,
+        }),
       );
       void deps.refreshAll();
       if (decisionsLoaded.value) void loadDecisions();
     } catch (error) {
-      notifications.confirmAction(`Exclude failed: ${errorMessage(error)}`, true);
+      notifications.confirmAction(
+        t("Exclude failed: {error}", { error: tServer(errorMessage(error)) }),
+        true,
+      );
     }
   }
 
@@ -421,12 +431,19 @@ export function usePlanningState(deps: UsePlanningStateDeps) {
       const result = await includeBroadcasts(items);
       clearDecisionSelection();
       notifications.confirmAction(
-        `${result.added} broadcast${result.added === 1 ? "" : "s"} added to the include list; the next scheduled cycle records them.`,
+        tn(
+          result.added,
+          "{count} broadcast added to the include list; the next scheduled cycle records it.",
+          "{count} broadcasts added to the include list; the next scheduled cycle records them.",
+        ),
       );
       void deps.refreshAll();
       if (decisionsLoaded.value) void loadDecisions();
     } catch (error) {
-      notifications.confirmAction(`Include failed: ${errorMessage(error)}`, true);
+      notifications.confirmAction(
+        t("Include failed: {error}", { error: tServer(errorMessage(error)) }),
+        true,
+      );
     }
   }
 
@@ -437,7 +454,7 @@ export function usePlanningState(deps: UsePlanningStateDeps) {
       await removeInclude(key);
       await deps.refreshAll();
       if (decisionsLoaded.value) void loadDecisions();
-      includeNotice.value = `Include "${key}" removed.`;
+      includeNotice.value = t('Include "{key}" removed.', { key });
     } catch (error) {
       includeError.value = errorMessage(error);
     }
@@ -453,13 +470,15 @@ export function usePlanningState(deps: UsePlanningStateDeps) {
       const result = await excludeByName(name);
       newExclusionName.value = "";
       notifications.confirmAction(
-        `"${result.label}" is excluded; the next scheduled cycle applies it.`,
+        t('"{label}" is excluded; the next scheduled cycle applies it.', {
+          label: result.label,
+        }),
       );
       void deps.refreshAll();
       if (decisionsLoaded.value) void loadDecisions();
     } catch (error) {
       const msg = errorMessage(error);
-      notifications.confirmAction(`Exclude failed: ${msg}`, true);
+      notifications.confirmAction(t("Exclude failed: {error}", { error: tServer(msg) }), true);
       exclusionError.value = msg;
     } finally {
       addingExclusion.value = false;
@@ -473,7 +492,9 @@ export function usePlanningState(deps: UsePlanningStateDeps) {
       await removeExclusion(key);
       await deps.refreshAll();
       if (decisionsLoaded.value) void loadDecisions();
-      exclusionNotice.value = `Exclusion "${key}" removed. The series may be scheduled again.`;
+      exclusionNotice.value = t('Exclusion "{key}" removed. The series may be scheduled again.', {
+        key,
+      });
     } catch (error) {
       exclusionError.value = errorMessage(error);
     }

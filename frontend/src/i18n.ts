@@ -1,5 +1,6 @@
 import { ref } from "vue";
-import { de } from "./i18n.de";
+import { de } from "./i18n/locales/de";
+import { translateServerMessage } from "./i18n/locales/server";
 
 export type Locale = "en" | "de";
 
@@ -51,18 +52,27 @@ export function t(text: string, params?: Record<string, string | number>): strin
 }
 
 /**
- * Server text: the reason, action and outcome strings the service writes are
- * English sentences. They are translated here, because the backend cannot know
- * the locale of a client. Unknown text passes through unchanged.
+ * Locale-aware plural helper: picks `singular` when `count === 1`, `plural`
+ * otherwise, and interpolates `{count}` along with any extra params.
+ */
+export function tn(
+  count: number,
+  singular: string,
+  plural: string,
+  params?: Record<string, string | number>,
+): string {
+  return t(count === 1 ? singular : plural, { count, ...params });
+}
+
+/**
+ * Translates backend-originated messages bidirectionally into the active locale:
+ * German auth/API errors translate to English in `en` mode, and English planner
+ * reasons or API errors translate to German in `de` mode. Unknown text passes
+ * through unchanged.
  */
 export function tServer(text: string | null | undefined): string {
-  if (!text) return "";
-  if (locale.value !== "de") return text;
-  const exact = de[text];
-  if (exact) return exact;
-  return text
-    .replace(/^rule (.+?) matched fields: (.+)$/, "Regel $1 traf Felder: $2")
-    .replace(/^LLM uncertain \((.+?)\): (.+)$/, "LLM unsicher ($1): $2")
-    .replace(/^LLM(.*?) \((.+?)\) using (.+?): (.+)$/, "LLM$1 ($2) über $3: $4")
-    .replace(/^same multi-part broadcast as (.+?), which a rule included$/, "gleiche Mehrteiler-Sendung wie $1, die eine Regel aufgenommen hat");
+  return translateServerMessage(text, locale.value, de);
 }
+
+export { de };
+export { serverDeFromEn, serverEnFromDe } from "./i18n/locales/server";

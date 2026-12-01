@@ -408,7 +408,7 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
     if (!field) return "";
     const result = libraryResult.value;
     const order = librarySortDescending.value ? "descending" : "ascending";
-    const label = SERVER_SORTED_LIBRARY_FIELDS.includes(field) ? t(field) : field;
+    const label = t(field);
     if (!SERVER_SORTED_LIBRARY_FIELDS.includes(field)) {
       return t("Sorted by {field} ({order}) within the loaded rows.", {
         field: label,

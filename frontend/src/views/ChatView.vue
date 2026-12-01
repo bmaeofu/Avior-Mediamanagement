@@ -15,7 +15,7 @@ import {
   playLinks,
   prettyResult,
 } from "../composables/useChatState";
-import { t } from "../i18n";
+import { t, tn, tServer } from "../i18n";
 
 const { core, chat } = useAppState();
 </script>
@@ -98,12 +98,12 @@ const { core, chat } = useAppState();
               v-for="entry in chat.chatArchive.value"
               :key="entry.chat_id"
               :title="entry.title"
-              :subtitle="`${core.formatDate(entry.updated_at)} · ${entry.messages} messages`"
+              :subtitle="`${core.formatDate(entry.updated_at)} · ${tn(entry.messages, '{count} message', '{count} messages')}`"
               :active="entry.chat_id === chat.chatId.value"
               @click="chat.continueArchivedChat(entry.chat_id)"
             >
               <template #append>
-                <v-icon icon="mdi-arrow-right" size="small" />
+                <v-icon icon="mdi-chevron-right" size="small" />
               </template>
             </v-list-item>
           </v-list>
@@ -299,7 +299,7 @@ const { core, chat } = useAppState();
           <v-expansion-panel
             v-for="call in chat.chatToolCalls.value.filter((entry) => entry.result)"
             :key="'result-' + call.name + JSON.stringify(call.arguments)"
-            :title="`Ergebnis von ${call.name} — ${callResultSummary(call)}`"
+            :title="t('Result from {name} — {summary}', { name: call.name, summary: callResultSummary(call) })"
             elevation="0"
           >
             <v-expansion-panel-text>
@@ -322,7 +322,7 @@ const { core, chat } = useAppState();
       </div>
 
       <v-alert v-if="chat.chatError.value" type="error" variant="tonal" density="compact">
-        {{ chat.chatError.value }}
+        {{ tServer(chat.chatError.value) }}
       </v-alert>
 
       <v-card v-if="chat.chatOffer.value" variant="tonal" class="chat-offer">
@@ -333,7 +333,7 @@ const { core, chat } = useAppState();
           </span>
           {{ t("A reconciliation takes {duration}.", { duration: chat.chatOffer.value.estimate?.label || t("unknown") }) }}
         </v-card-text>
-        <v-card-actions>
+        <v-card-actions class="dialog-footer">
           <v-btn color="primary" rounded="pill" :loading="chat.chatReconciling.value" @click="chat.startChatReconcile()">
             {{ t("Run full cycle") }}
           </v-btn>

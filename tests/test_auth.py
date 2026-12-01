@@ -26,11 +26,20 @@ from tests.test_app import FakeAviorDb, FakeDvbms, empty_library, write_config
 ADMIN_PASSWORD = "startpasswort-1"
 
 
-def make_app(tmp_path: Path, *, admin_password: str = ADMIN_PASSWORD, ready: bool = True):
+def make_app(
+    tmp_path: Path,
+    *,
+    admin_password: str = ADMIN_PASSWORD,
+    ready: bool = True,
+    extra_env: dict[str, str] | None = None,
+):
     """The app under test; `ready` clears the initial-password flag so the role
     tests can reach an API that refuses everything before the first change."""
     config_path = tmp_path / "config.yaml"
     write_config(config_path)
+    environment = {"ADMIN_PASSWORD": admin_password}
+    if extra_env:
+        environment.update(extra_env)
     app = create_app(
         config_path,
         tmp_path / "state",
@@ -38,7 +47,7 @@ def make_app(tmp_path: Path, *, admin_password: str = ADMIN_PASSWORD, ready: boo
         avior_db=FakeAviorDb(),
         library_scanner=empty_library,
         start_scheduler=False,
-        environment={"ADMIN_PASSWORD": admin_password},
+        environment=environment,
     )
     if ready:
         app.state.users.set_password(
@@ -753,6 +762,193 @@ def test_the_served_build_is_reported(tmp_path: Path) -> None:
     assert len(marker) == 10
     assert anonymous.json()["deploy"] == marker
     assert signed_in.json()["deploy"] == marker
-    # No scan yet in this state directory: the honest answer is no version.
+    # No scan yet in this state directory: the answer is an empty library marker.
     assert config.json()["library"] == ""
     assert signed_in.json()["library"] == ""
+
+
+def test_admin_token_login_is_disabled_when_unset(tmp_path: Path) -> None:
+    app = make_app(tmp_path)
+
+    async def scenario(web):
+        config = await web.get("/api/auth/config")
+        token_login = await web.post("/api/auth/token-login", json={"token": "anything"})
+        bearer = await web.get("/api/users", headers={"Authorization": "Bearer anything"})
+        return config, token_login, bearer
+
+    config, token_login, bearer = run(app, scenario)
+
+    assert config.json()["token_login"] is False
+    assert token_login.status_code == 403
+    assert bearer.status_code == 401
+
+
+def test_admin_token_signs_in_and_invalidates_on_rotation(
+    tmp_path: Path, monkeypatch
+) -> None:
+    monkeypatch.setattr(app_module, "_LOGIN_DELAY_SECONDS", 0.0)
+    app = make_app(
+        tmp_path,
+        extra_env={
+            "OIDC_LOCAL_LOGIN": "false",
+            "ADMIN_TOKEN": "super-secret-admin-token",
+        },
+    )
+
+    async def scenario(web):
+        config = await web.get("/api/auth/config")
+        wrong = await web.post("/api/auth/token-login", json={"token": "wrong-token"})
+        good = await web.post(
+            "/api/auth/token-login", json={"token": "super-secret-admin-token"}
+        )
+        me = await web.get("/api/auth/me")
+        users_resp = await web.get("/api/users")
+        pw_change = await web.post(
+            "/api/auth/password",
+            json={"current_password": "x", "new_password": "NewPassword!123"},
+        )
+        cookie = web.cookies.get("dvb_session")
+        return config, wrong, good, me, users_resp, pw_change, cookie
+
+    config, wrong, good, me, users_resp, pw_change, cookie = run(app, scenario)
+
+    assert config.json()["token_login"] is True
+    assert config.json()["local_login"] is False
+    assert wrong.status_code == 401
+    assert good.status_code == 200
+    assert good.json()["role"] == ROLE_ADMIN
+    assert good.json()["source"] == "token"
+    assert me.json()["authenticated"] is True
+    assert me.json()["role"] == ROLE_ADMIN
+    assert users_resp.status_code == 200
+    assert pw_change.status_code == 403
+    assert cookie
+
+    # Rotating ADMIN_TOKEN invalidates sessions opened under the old token.
+    rotated_app = make_app(
+        tmp_path,
+        extra_env={"OIDC_LOCAL_LOGIN": "false", "ADMIN_TOKEN": "rotated-admin-token"},
+    )
+
+    async def after_rotation(web):
+        web.cookies.set("dvb_session", cookie)
+        return await web.get("/api/users")
+
+    assert run(rotated_app, after_rotation).status_code == 401
+
+
+def test_admin_token_bearer_header_authenticates_api_requests(tmp_path: Path) -> None:
+    app = make_app(
+        tmp_path,
+        extra_env={
+            "OIDC_LOCAL_LOGIN": "false",
+            "ADMIN_TOKEN": "bearer-secret-token",
+        },
+    )
+
+    async def scenario(web):
+        bad = await web.get("/api/users", headers={"Authorization": "Bearer wrong"})
+        ok_users = await web.get(
+            "/api/users", headers={"Authorization": "Bearer bearer-secret-token"}
+        )
+        ok_me = await web.get(
+            "/api/auth/me", headers={"Authorization": "Bearer bearer-secret-token"}
+        )
+        return bad, ok_users, ok_me
+
+    bad, ok_users, ok_me = run(app, scenario)
+
+    assert bad.status_code == 401
+    assert ok_users.status_code == 200
+    assert ok_me.json()["authenticated"] is True
+    assert ok_me.json()["role"] == ROLE_ADMIN
+    assert ok_me.json()["source"] == "token"
+
+
+def test_login_throttle_delays_blocks_clears_and_isolates_clients() -> None:
+    from avior_mediamanagement.auth_service import LoginThrottle
+
+    now = [100.0]
+    throttle = LoginThrottle(
+        window_seconds=60.0,
+        free_failures=2,
+        delay_seconds=1.25,
+        max_failures=3,
+        tracked_clients=10,
+        clock=lambda: now[0],
+    )
+
+    assert throttle.check("10.0.0.1") is None
+    assert throttle.record_failure("10.0.0.1") == 0.0
+    assert throttle.record_failure("10.0.0.1") == 0.0
+    assert throttle.check("10.0.0.1") is None
+    assert throttle.record_failure("10.0.0.1") == 1.25
+
+    wait = throttle.check("10.0.0.1")
+    assert wait == 60
+    assert throttle.check("10.0.0.2") is None
+
+    throttle.clear("10.0.0.1")
+    assert throttle.check("10.0.0.1") is None
+
+
+def test_login_throttle_prunes_expired_and_caps_tracked_clients() -> None:
+    from avior_mediamanagement.auth_service import LoginThrottle
+
+    now = [10.0]
+    throttle = LoginThrottle(
+        window_seconds=30.0,
+        free_failures=1,
+        delay_seconds=0.5,
+        max_failures=1,
+        tracked_clients=2,
+        clock=lambda: now[0],
+    )
+
+    throttle.record_failure("10.0.0.1")
+    assert throttle.check("10.0.0.1") == 30
+
+    # Advancing past the window expires the block.
+    now[0] = 45.0
+    assert throttle.check("10.0.0.1") is None
+
+    # Exceeding tracked_clients drops the oldest tracked address.
+    throttle.record_failure("10.0.0.1")
+    throttle.record_failure("10.0.0.2")
+    throttle.record_failure("10.0.0.3")
+    assert throttle.check("10.0.0.1") is None
+    assert throttle.check("10.0.0.2") is not None
+    assert throttle.check("10.0.0.3") is not None
+
+
+def test_auth_service_movie_db_user_headers_applies_admin_group(tmp_path: Path) -> None:
+    from avior_mediamanagement.auth import User
+    from avior_mediamanagement.auth_service import AuthService
+    from avior_mediamanagement.oidc import OidcSettings
+
+    service = AuthService(
+        users=UserStore(tmp_path / "users.sqlite"),
+        oidc_settings=OidcSettings.from_environment({"OIDC_ADMIN_GROUP": "stack-admins"}),
+    )
+
+    local_admin = User(username="admin", role=ROLE_ADMIN, must_change_password=False)
+    assert service.movie_db_user_headers(local_admin) == {
+        "x-user-id": "local:admin",
+        "x-user-name": "admin",
+        "x-user-email": "",
+        "x-user-groups": "stack-admins",
+    }
+
+    oidc_admin = User(
+        username="chef",
+        role=ROLE_ADMIN,
+        must_change_password=False,
+        source="oidc",
+        subject="sub-1",
+        email="chef@example.org",
+        groups=("Stack-Admins", "other"),
+    )
+    assert service.movie_db_user_headers(oidc_admin)["x-user-groups"] == "Stack-Admins,other"
+
+    planner = User(username="planer", role=ROLE_TI, must_change_password=False, groups=("users",))
+    assert service.movie_db_user_headers(planner)["x-user-groups"] == "users"

@@ -6,20 +6,22 @@ import { computed, onMounted, ref } from "vue";
 
 import {
   changePassword,
-  DEFAULT_PASSWORD_POLICY,
-  fetchAuthConfig,
   login,
+  loginWithToken,
   passwordProblems,
-  type AuthConfig,
   type PasswordPolicy,
   type SessionUser,
 } from "../auth";
-import { t } from "../i18n";
+import { useAuth } from "../composables/useAuth";
+import { t, tServer } from "../i18n";
 
 const emit = defineEmits<{ signedIn: [user: SessionUser] }>();
+const { authConfig: config, loadAuthConfig } = useAuth();
 
 const username = ref("");
 const password = ref("");
+const adminToken = ref("");
+const showTokenForm = ref(false);
 const newPassword = ref("");
 const repeat = ref("");
 const pending = ref<SessionUser | null>(null);
@@ -29,12 +31,11 @@ const error = ref("");
 // Without the password login there is no password to replace: the change form
 // would be a dead end, because the value could never open a session.
 const changing = computed(() => pending.value !== null && config.value.local_login);
-const config = ref<AuthConfig>({
-  local_login: true,
-  oidc_enabled: false,
-  oidc_login_url: "/api/auth/oidc/start",
-  password: DEFAULT_PASSWORD_POLICY,
-});
+const tokenFormVisible = computed(
+  () =>
+    Boolean(config.value.token_login) &&
+    (showTokenForm.value || (!config.value.oidc_enabled && !config.value.local_login)),
+);
 
 // The provider reports a refusal by redirecting back with `?oidc_error=`; the
 // text has to survive one reload and disappear from the address bar after that.
@@ -56,7 +57,7 @@ function readReturnedError(): string {
 
 onMounted(async () => {
   error.value = readReturnedError();
-  config.value = await fetchAuthConfig();
+  await loadAuthConfig();
 });
 
 /// The rules as one line each, so the operator sees what is wanted before
@@ -108,6 +109,20 @@ async function submit(): Promise<void> {
   }
 }
 
+async function submitToken(): Promise<void> {
+  error.value = "";
+  busy.value = true;
+  try {
+    const user = await loginWithToken(adminToken.value.trim());
+    adminToken.value = "";
+    emit("signedIn", user);
+  } catch (caught) {
+    error.value = caught instanceof Error ? caught.message : String(caught);
+  } finally {
+    busy.value = false;
+  }
+}
+
 async function submitNewPassword(): Promise<void> {
   error.value = "";
   if (newPassword.value !== repeat.value) {
@@ -143,7 +158,7 @@ async function submitNewPassword(): Promise<void> {
             </div>
           </div>
 
-          <v-alert v-if="error" type="error" variant="tonal" density="compact" class="auth-error">{{ error }}</v-alert>
+          <v-alert v-if="error" type="error" variant="tonal" density="compact" class="auth-error">{{ tServer(error) }}</v-alert>
 
           <div v-if="!changing && config.oidc_enabled" class="auth-provider">
             <v-btn color="primary" variant="tonal" prepend-icon="mdi-shield-account-outline" @click="signInWithProvider">
@@ -173,6 +188,31 @@ async function submitNewPassword(): Promise<void> {
               {{ t("Sign in") }}
             </v-btn>
           </form>
+
+          <div v-if="!changing && config.token_login" class="auth-token">
+            <v-btn
+              v-if="!tokenFormVisible"
+              variant="text"
+              size="small"
+              prepend-icon="mdi-key-variant"
+              @click="showTokenForm = true"
+            >
+              {{ t("Sign in with admin token") }}
+            </v-btn>
+            <form v-else class="auth-form" @submit.prevent="submitToken">
+              <v-text-field
+                v-model="adminToken"
+                type="password"
+                :label="t('Admin token')"
+                autocomplete="off"
+                density="compact"
+                hide-details
+              />
+              <v-btn color="primary" type="submit" :loading="busy" :disabled="!adminToken.trim()">
+                {{ t("Sign in with admin token") }}
+              </v-btn>
+            </form>
+          </div>
 
           <!-- Only the forced change of a local password belongs here. Without the
                local login there is nothing to change, and a bare `v-else` would show
@@ -269,6 +309,13 @@ async function submitNewPassword(): Promise<void> {
   display: grid;
   gap: 8px;
   margin-bottom: 14px;
+}
+.auth-token {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border-subtle, var(--border));
+  display: grid;
+  gap: 8px;
 }
 .auth-error {
   margin-bottom: 12px;

@@ -12,7 +12,7 @@ import {
   type DataTableColumn,
 } from "../components/ui";
 import { useAppState } from "../composables/useAppState";
-import { t } from "../i18n";
+import { t, tServer } from "../i18n";
 import type { TimerMovieGroup } from "../timerPolicy";
 
 const { core, config, timers, planning, dialogs, notifications } = useAppState();
@@ -41,7 +41,7 @@ const redundantColumns = computed<DataTableColumn<RedundantExample>[]>(() => [
   {
     key: "reason",
     label: t("Why it is redundant"),
-    sortBy: (row) => row.reason || null,
+    sortBy: (row) => tServer(row.reason) || null,
   },
 ]);
 
@@ -217,7 +217,7 @@ const capColumns = computed<DataTableColumn<TimerMovieGroup>[]>(() => [
         density="compact"
       >
         <div class="run-error-title">{{ t("The timer list could not be read") }}</div>
-        <div class="muted small-note">{{ notifications.apiErrors.value.timers }}</div>
+        <div class="muted small-note">{{ tServer(notifications.apiErrors.value.timers) }}</div>
         <div class="muted small-note">
           {{ t('The counts above show "?" until a refresh succeeds. Reload once the running cycle has finished.') }}
         </div>
@@ -248,7 +248,7 @@ const capColumns = computed<DataTableColumn<TimerMovieGroup>[]>(() => [
         variant="tonal"
         density="compact"
       >
-        {{ planning.exclusionError.value }}
+        {{ tServer(planning.exclusionError.value) }}
       </v-alert>
       <v-alert
         v-if="planning.exclusionNotice.value"
@@ -337,7 +337,7 @@ const capColumns = computed<DataTableColumn<TimerMovieGroup>[]>(() => [
           <span class="dt-date">{{ core.formatDate(row.start) }}</span>
         </template>
         <template #cell-reason="{ row }">
-          <span class="muted small-note">{{ row.reason }}</span>
+          <span class="muted small-note">{{ tServer(row.reason) }}</span>
         </template>
       </DataTable>
     </v-card>
@@ -480,7 +480,7 @@ const capColumns = computed<DataTableColumn<TimerMovieGroup>[]>(() => [
 
           <template #cell-openCount="{ row }">
             <StatusPill :tone="capTone(row)">
-              {{ row.openCount }} / {{ row.identityKnown ? row.cap ?? "unknown" : "unknown" }}
+              {{ row.openCount }} / {{ row.identityKnown ? row.cap ?? t("unknown") : t("unknown") }}
             </StatusPill>
           </template>
 

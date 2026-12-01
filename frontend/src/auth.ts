@@ -77,6 +77,24 @@ export async function login(username: string, password: string): Promise<Session
     username: body.username,
     role: body.role,
     must_change_password: body.must_change_password,
+    source: body.source,
+    deploy: body.deploy,
+    library: body.library,
+  };
+}
+
+export async function loginWithToken(token: string): Promise<SessionUser> {
+  const body = await request<SessionUser & { authenticated: boolean }>("/api/auth/token-login", {
+    method: "POST",
+    body: JSON.stringify({ token }),
+  });
+  return {
+    username: body.username,
+    role: body.role,
+    must_change_password: Boolean(body.must_change_password),
+    source: body.source,
+    deploy: body.deploy,
+    library: body.library,
   };
 }
 
@@ -127,6 +145,7 @@ export interface AuthConfig {
   deploy?: string;
   library?: string;
   local_login: boolean;
+  token_login?: boolean;
   oidc_enabled: boolean;
   oidc_login_url: string;
   password: PasswordPolicy;
@@ -138,6 +157,7 @@ export async function fetchAuthConfig(): Promise<AuthConfig> {
   if (!answer.ok) {
     return {
       local_login: true,
+      token_login: false,
       oidc_enabled: false,
       oidc_login_url: "/api/auth/oidc/start",
       password: DEFAULT_PASSWORD_POLICY,

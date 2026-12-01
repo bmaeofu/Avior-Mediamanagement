@@ -33,6 +33,9 @@ services:
       OIDC_ADMIN_GROUP: ${OIDC_ADMIN_GROUP:-rc-timercontrol-admins}
       OIDC_USER_GROUP: ${OIDC_USER_GROUP:-rc-timercontrol-users}
       OIDC_LOCAL_LOGIN: ${OIDC_LOCAL_LOGIN:-true}
+      # Optional static administrator token for scripts and break-glass sign-in.
+      # Leave empty to disable token authentication.
+      ADMIN_TOKEN: ${ADMIN_TOKEN:-}
       SESSION_SECRET: ${SESSION_SECRET:-}
       # The loader reads these from the process environment; any stack variable
       # omitted here is not passed into the container.

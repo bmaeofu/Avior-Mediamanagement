@@ -27,7 +27,7 @@ withDefaults(
           <span v-if="eyebrow" class="eyebrow">{{ eyebrow }}</span>
         </component>
 
-        <v-menu v-if="helpText" location="bottom start" :close-on-content-click="false">
+        <v-menu v-if="helpText" location="bottom start" offset="6" :close-on-content-click="false">
           <template #activator="{ props: menuProps }">
             <v-btn
               v-bind="menuProps"
@@ -150,11 +150,12 @@ withDefaults(
 }
 
 .info-card {
-  max-width: 460px;
-  padding: 12px 14px;
-  border-radius: var(--radius-md);
-  border: 1px solid var(--border-subtle, var(--border));
+  max-width: min(460px, calc(100vw - 24px));
+  padding: 14px 16px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-default, var(--border));
   background: var(--bg-surface, var(--surface));
+  color: var(--text-primary, var(--ink));
   box-shadow: var(--shadow-popover, var(--shadow-md));
 }
 

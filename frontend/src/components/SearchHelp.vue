@@ -1,9 +1,11 @@
 <script setup lang="ts">
-import { ref } from "vue";
-import searchGuide from "../../../docs/search.md?raw";
-import { t } from "../i18n";
+import { computed, ref } from "vue";
+import searchGuideEn from "../../../docs/search.md?raw";
+import { locale, t } from "../i18n";
+import { searchGuideDe } from "../i18n/searchGuide.de";
 
 const open = ref(false);
+const searchGuide = computed(() => (locale.value === "de" ? searchGuideDe : searchGuideEn));
 </script>
 <template>
   <span class="search-help-wrap">

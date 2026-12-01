@@ -164,8 +164,8 @@ const historyColumns = computed<DataTableColumn<HistoryEntry>[]>(() => [
             {{ runDuration(row) }}
           </template>
           <template #cell-status="{ row }">
-            <StatusPill :tone="statusTone(row.status)">{{ row.status }}</StatusPill>
-            <span v-if="row.error" class="table-subtitle error-text">{{ row.error }}</span>
+            <StatusPill :tone="statusTone(row.status)">{{ tServer(row.status) }}</StatusPill>
+            <span v-if="row.error" class="table-subtitle error-text">{{ tServer(row.error) }}</span>
           </template>
           <template #cell-trigger="{ row }">
             {{ tServer(row.trigger) }}
@@ -213,11 +213,11 @@ const historyColumns = computed<DataTableColumn<HistoryEntry>[]>(() => [
             {{ core.formatDate(row.updated_at) }}
           </template>
           <template #cell-action="{ row }">
-            <StatusPill tone="neutral">{{ row.action }}</StatusPill>
+            <StatusPill tone="neutral">{{ tServer(row.action) }}</StatusPill>
           </template>
           <template #cell-status="{ row }">
-            <StatusPill :tone="statusTone(row.status)">{{ row.status }}</StatusPill>
-            <span v-if="row.error" class="table-subtitle error-text">{{ row.error }}</span>
+            <StatusPill :tone="statusTone(row.status)">{{ tServer(row.status) }}</StatusPill>
+            <span v-if="row.error" class="table-subtitle error-text">{{ tServer(row.error) }}</span>
           </template>
           <template #cell-movie="{ row }">
             {{ row.movie_key }}

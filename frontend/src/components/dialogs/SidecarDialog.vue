@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from "vue";
-import { t } from "../../i18n";
+import { t, tServer } from "../../i18n";
 import EmptyState from "../ui/EmptyState.vue";
 
 export interface SidecarLibraryInfo {
@@ -98,7 +98,7 @@ function formatBytes(bytes: number): string {
           variant="tonal"
           density="compact"
         >
-          {{ error }}
+          {{ tServer(error) }}
         </v-alert>
 
         <EmptyState
@@ -129,7 +129,7 @@ function formatBytes(bytes: number): string {
           </div>
 
           <v-alert v-if="error" type="error" variant="tonal" density="compact">
-            {{ error }}
+            {{ tServer(error) }}
           </v-alert>
           <div v-else-if="loading && !text" class="empty-state">{{ t("Loading…") }}</div>
           <pre v-else class="sidecar-text">{{ text }}</pre>

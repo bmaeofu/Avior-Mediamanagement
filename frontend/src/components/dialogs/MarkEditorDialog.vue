@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { useAppState } from "../../composables/useAppState";
-import { t } from "../../i18n";
+import { t, tServer } from "../../i18n";
 
 const { marks } = useAppState();
 </script>
@@ -94,7 +94,7 @@ const { marks } = useAppState();
             variant="tonal"
             density="compact"
           >
-            {{ marks.markEditor.value.error }}
+            {{ tServer(marks.markEditor.value.error) }}
           </v-alert>
         </div>
       </v-card-text>
@@ -169,7 +169,7 @@ const { marks } = useAppState();
 .mark-controls {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   flex-wrap: wrap;
 }
 

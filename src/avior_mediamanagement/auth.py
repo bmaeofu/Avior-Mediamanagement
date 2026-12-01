@@ -471,16 +471,24 @@ class UserStore:
     # --- sessions -----------------------------------------------------------
 
     def open_session(self, user: User) -> str:
+        return self.open_session_for(user.username)
+
+    def open_session_for(self, username: str) -> str:
         token = secrets.token_urlsafe(32)
         expires = datetime.now(timezone.utc) + timedelta(days=SESSION_DAYS)
         with self._connect() as connection:
             connection.execute(
                 "INSERT INTO sessions (token, username, expires_at) VALUES (?, ?, ?)",
-                (_token_digest(token), user.username, expires.isoformat()),
+                (_token_digest(token), username, expires.isoformat()),
             )
         return token
 
-    def session_user(self, token: str | None) -> User | None:
+    def session_user(
+        self,
+        token: str | None,
+        *,
+        extra_users: dict[str, User] | None = None,
+    ) -> User | None:
         if not token:
             return None
         digest = _token_digest(token)
@@ -493,7 +501,10 @@ class UserStore:
             if datetime.fromisoformat(row["expires_at"]) <= datetime.now(timezone.utc):
                 connection.execute("DELETE FROM sessions WHERE token = ?", (digest,))
                 return None
-        return self.get(row["username"])
+        name = row["username"]
+        if extra_users and name in extra_users:
+            return extra_users[name]
+        return self.get(name)
 
     def drop_session(self, token: str | None) -> None:
         if not token:

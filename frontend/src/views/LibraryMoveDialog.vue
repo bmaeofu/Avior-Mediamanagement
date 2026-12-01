@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { useAppState } from "../composables/useAppState";
-import { t } from "../i18n";
+import { t, tServer } from "../i18n";
 
 const { library } = useAppState();
 </script>
@@ -54,7 +54,7 @@ const { library } = useAppState();
           variant="tonal"
           density="compact"
         >
-          {{ library.libraryMoveError.value }}
+          {{ tServer(library.libraryMoveError.value) }}
         </v-alert>
       </v-card-text>
       <v-card-actions class="move-dialog-actions">

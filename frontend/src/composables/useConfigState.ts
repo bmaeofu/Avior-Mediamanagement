@@ -7,6 +7,7 @@ import {
   type AppConfig,
   type FilmRule,
 } from "../config";
+import { t, tServer } from "../i18n";
 import type { ChannelAvailability, StatusResponse } from "../types";
 import { errorMessage } from "./formatters";
 import type { AppNotifications } from "./useAppNotifications";
@@ -52,12 +53,14 @@ export const CONTENT_CODE_TABLE = Object.entries(CONTENT_CATEGORIES).map(([nibbl
 export function contentCodeHint(value: unknown): string {
   const text = String(value ?? "").trim();
   if (!/^\d{1,3}$/.test(text)) {
-    return "decimal DVB content code, e.g. 16 = 0x10 movie / drama";
+    return t("decimal DVB content code, e.g. 16 = 0x10 movie / drama");
   }
   const code = Number(text);
   const category = CONTENT_CATEGORIES[code >> 4];
   const hex = `0x${code.toString(16).toUpperCase().padStart(2, "0")}`;
-  return category ? `${text} = ${hex} · ${category}` : `${text} = ${hex} · reserved category`;
+  return category
+    ? `${text} = ${hex} · ${t(category)}`
+    : `${text} = ${hex} · ${t("reserved category")}`;
 }
 
 export const CONDITION_OPERATORS = [
@@ -254,7 +257,7 @@ export function useConfigState(deps: UseConfigStateDeps) {
     if (!config.value || !pathToAdd.value.trim()) return;
     const path = pathToAdd.value.trim();
     if (config.value.media.search_paths.includes(path)) {
-      configError.value = `Search path is already configured: ${path}`;
+      configError.value = t("Search path is already configured: {path}", { path });
       return;
     }
     config.value.media.search_paths.push(path);
@@ -375,14 +378,17 @@ export function useConfigState(deps: UseConfigStateDeps) {
       configYaml.value = dumped;
       configMutated.value = false;
       await deps.refreshAll();
-      successMessage.value =
-        "Configuration saved. The next scheduled cycle applies it to the timers.";
+      successMessage.value = t(
+        "Configuration saved. The next scheduled cycle applies it to the timers.",
+      );
       return true;
     } catch (error) {
       const message = errorMessage(error);
       configError.value = message.includes("changed since")
-        ? "The configuration file changed since this editor loaded it. Turn edit mode off and on again to reload it; your unsaved changes are then gone."
-        : message;
+        ? t(
+            "The configuration file changed since this editor loaded it. Turn edit mode off and on again to reload it; your unsaved changes are then gone.",
+          )
+        : tServer(message);
       notifications.setError("config", configError.value);
       return false;
     } finally {

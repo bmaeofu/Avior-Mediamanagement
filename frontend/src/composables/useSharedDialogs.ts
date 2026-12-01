@@ -1,6 +1,7 @@
 import { ref, shallowRef } from "vue";
 import { getLibrarySidecar, getLibrarySidecars, getRun, suggestRegex, type RegexSuggestResult } from "../api";
 import type { FilmRule, RuleCondition } from "../config";
+import { t, tServer } from "../i18n";
 import { joinRegexAlternatives, literalAlternative, regexAlternatives } from "../regexValues";
 import type { DecisionResult, RunDetail, TimerRecord } from "../types";
 import { errorMessage, sidecarLabel } from "./formatters";
@@ -143,7 +144,7 @@ export function useSharedDialogs(options: UseSharedDialogsOptions = {}) {
     if (!condition) return;
     const joined = joinRegexAlternatives(valueDraft.value);
     if (!joined) {
-      assistError.value = "At least one value is required; an empty pattern matches every title.";
+      assistError.value = t("At least one value is required; an empty pattern matches every title.");
       return;
     }
     condition.value = joined;
@@ -189,8 +190,9 @@ export function useSharedDialogs(options: UseSharedDialogsOptions = {}) {
     if (alternatives) {
       valueDraft.value = alternatives;
     } else {
-      assistError.value =
-        "The proposal is not a plain list of values; apply it as raw text in the condition instead.";
+      assistError.value = t(
+        "The proposal is not a plain list of values; apply it as raw text in the condition instead.",
+      );
     }
   }
 
@@ -206,7 +208,7 @@ export function useSharedDialogs(options: UseSharedDialogsOptions = {}) {
     try {
       runDetail.value = await getRun(runId);
     } catch (error) {
-      options.onError?.(`Could not load the run: ${errorMessage(error)}`);
+      options.onError?.(t("Could not load the run: {error}", { error: tServer(errorMessage(error)) }));
       runDialog.value = false;
     } finally {
       runLoading.value = false;

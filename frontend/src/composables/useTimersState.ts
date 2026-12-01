@@ -326,10 +326,10 @@ export function useTimersState(deps: UseTimersStateDeps) {
   });
 
   const timerPageLabel = computed(() => {
-    if (!selectedTimers.value.length) return "No entries";
+    if (!selectedTimers.value.length) return t("No entries");
     const first = Math.min(timerPage.value, timerPageCount.value - 1) * TIMER_PAGE_SIZE + 1;
     const last = first + timerPageRows.value.length - 1;
-    return `${first}–${last} of ${selectedTimers.value.length}`;
+    return t("{first}–{last} of {total}", { first, last, total: selectedTimers.value.length });
   });
 
   // Per-movie cap groups
@@ -373,7 +373,10 @@ export function useTimersState(deps: UseTimersStateDeps) {
     try {
       redundantExternal.value = await getRedundantExternal();
     } catch (error) {
-      notifications.confirmAction(`Check failed: ${errorMessage(error)}`, true);
+      notifications.confirmAction(
+        t("Check failed: {error}", { error: tServer(errorMessage(error)) }),
+        true,
+      );
     } finally {
       checkingRedundant.value = false;
     }
@@ -382,11 +385,18 @@ export function useTimersState(deps: UseTimersStateDeps) {
   async function onDeleteDuplicates(): Promise<void> {
     try {
       const result = await deleteDuplicateTimers();
-      const failed = result.failed.length ? `, ${result.failed.length} failed` : "";
-      notifications.confirmAction(`${result.deleted} duplicate timer(s) removed${failed}.`);
+      const failed = result.failed.length
+        ? t(", {count} failed", { count: result.failed.length })
+        : "";
+      notifications.confirmAction(
+        t("{count} duplicate timer(s) removed{failed}.", { count: result.deleted, failed }),
+      );
       void deps.refreshAll();
     } catch (error) {
-      notifications.confirmAction(`Cleanup failed: ${errorMessage(error)}`, true);
+      notifications.confirmAction(
+        t("Cleanup failed: {error}", { error: tServer(errorMessage(error)) }),
+        true,
+      );
     }
   }
 
@@ -397,14 +407,26 @@ export function useTimersState(deps: UseTimersStateDeps) {
       const result = await deleteExternalTimers(
         openExternalAll.value.map((timer) => timer.timer_id),
       );
-      const failed = result.failed.length ? `, ${result.failed.length} refused` : "";
-      const missing = result.missing ? `, ${result.missing} already gone` : "";
+      const failed = result.failed.length
+        ? t(", {count} refused", { count: result.failed.length })
+        : "";
+      const missing = result.missing
+        ? t(", {count} already gone", { count: result.missing })
+        : "";
       notifications.confirmAction(
-        `${result.deleted} of ${result.requested} external timer(s) deleted${missing}${failed}.`,
+        t("{deleted} of {requested} external timer(s) deleted{missing}{failed}.", {
+          deleted: result.deleted,
+          requested: result.requested,
+          missing,
+          failed,
+        }),
       );
       void deps.refreshAll();
     } catch (error) {
-      notifications.confirmAction(`Delete failed: ${errorMessage(error)}`, true);
+      notifications.confirmAction(
+        t("Delete failed: {error}", { error: tServer(errorMessage(error)) }),
+        true,
+      );
     } finally {
       deletingExternal.value = false;
     }
@@ -415,14 +437,22 @@ export function useTimersState(deps: UseTimersStateDeps) {
     deletingRedundant.value = true;
     try {
       const result = await deleteRedundantExternal();
-      const failed = result.failed.length ? `, ${result.failed.length} failed` : "";
+      const failed = result.failed.length
+        ? t(", {count} failed", { count: result.failed.length })
+        : "";
       notifications.confirmAction(
-        `${result.deleted} redundant external timer(s) deleted${failed}.`,
+        t("{count} redundant external timer(s) deleted{failed}.", {
+          count: result.deleted,
+          failed,
+        }),
       );
       redundantExternal.value = null;
       void deps.refreshAll();
     } catch (error) {
-      notifications.confirmAction(`Delete failed: ${errorMessage(error)}`, true);
+      notifications.confirmAction(
+        t("Delete failed: {error}", { error: tServer(errorMessage(error)) }),
+        true,
+      );
     } finally {
       deletingRedundant.value = false;
     }
@@ -435,13 +465,18 @@ export function useTimersState(deps: UseTimersStateDeps) {
       const result = await excludeTimer(timer.timer_id);
       notifications.confirmAction(
         result.timer_was_managed
-          ? `"${result.label}" is excluded; the next scheduled cycle removes its timer.`
-          : `"${result.label}" is excluded. The manual timer stays, because this service never deletes timers it does not own.`,
+          ? t('"{label}" is excluded; the next scheduled cycle removes its timer.', {
+              label: result.label,
+            })
+          : t(
+              '"{label}" is excluded. The manual timer stays, because this service never deletes timers it does not own.',
+              { label: result.label },
+            ),
       );
       void deps.refreshAll();
     } catch (error) {
       const msg = errorMessage(error);
-      notifications.confirmAction(`Exclude failed: ${msg}`, true);
+      notifications.confirmAction(t("Exclude failed: {error}", { error: tServer(msg) }), true);
       if (deps.exclusionError) deps.exclusionError.value = msg;
     }
   }
@@ -453,15 +488,20 @@ export function useTimersState(deps: UseTimersStateDeps) {
     try {
       const result = await purgeUnreportedTimers();
       confirmPurge.value = false;
-      const failed = result.failed ? `, ${result.failed} could not be removed` : "";
+      const failed = result.failed
+        ? t(", {count} could not be removed", { count: result.failed })
+        : "";
       notifications.confirmAction(
-        `${result.deleted} of ${result.candidates} timer(s) deleted${failed}. The next scheduled cycle recreates the airings that are still wanted.`,
+        t(
+          "{deleted} of {candidates} timer(s) deleted{failed}. The next scheduled cycle recreates the airings that are still wanted.",
+          { deleted: result.deleted, candidates: result.candidates, failed },
+        ),
         result.failed > 0 || result.deleted < result.candidates,
       );
       void deps.refreshAll();
     } catch (error) {
       const msg = errorMessage(error);
-      notifications.confirmAction(`Cleanup failed: ${msg}`, true);
+      notifications.confirmAction(t("Cleanup failed: {error}", { error: tServer(msg) }), true);
       if (deps.exclusionError) deps.exclusionError.value = msg;
     } finally {
       purging.value = false;

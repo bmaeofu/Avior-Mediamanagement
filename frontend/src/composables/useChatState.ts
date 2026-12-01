@@ -1,6 +1,6 @@
 import { computed, ref, shallowRef } from "vue";
 import { deleteChat, getChat, getChats, runChatReconcile, sendChat } from "../api";
-import { t } from "../i18n";
+import { t, tn } from "../i18n";
 import type { ChatMessage, ChatOffer, ChatSummary, ChatToolCall } from "../types";
 import { errorMessage } from "./formatters";
 
@@ -20,19 +20,20 @@ export function parsedResult(call: ChatToolCall): Record<string, unknown> | null
 
 export function callResultSummary(call: ChatToolCall): string {
   const data = parsedResult(call);
-  if (!data) return "nicht lesbar";
+  if (!data) return t("unreadable");
   const rows = Array.isArray(data.rows) ? data.rows.length : 0;
   const rowsOf = typeof data.rows_of === "number" ? data.rows_of : 0;
-  const suffix = rows && rowsOf > rows ? `, erste ${rows} davon` : "";
+  const suffix = rows && rowsOf > rows ? t(", first {rows} of them", { rows }) : "";
   if (typeof data.total === "number") {
     const returned = typeof data.returned === "number" ? data.returned : null;
-    return returned !== null && returned < Number(data.total)
-      ? `${returned} von ${data.total} Treffern${suffix}`
-      : `${data.total} Treffer${suffix}`;
+    if (returned !== null && returned < Number(data.total)) {
+      return `${t("{returned} of {total} hits", { returned, total: data.total })}${suffix}`;
+    }
+    return `${tn(data.total, "{count} hit", "{count} hits")}${suffix}`;
   }
-  if (typeof data.count === "number") return `${data.count} Treffer${suffix}`;
-  if (typeof data.matches === "number") return `${data.matches} Treffer${suffix}`;
-  return "Ergebnis";
+  if (typeof data.count === "number") return `${tn(data.count, "{count} hit", "{count} hits")}${suffix}`;
+  if (typeof data.matches === "number") return `${tn(data.matches, "{count} hit", "{count} hits")}${suffix}`;
+  return t("Result");
 }
 
 export function answerRecordings(message: ChatMessage): {
@@ -57,7 +58,7 @@ export function answerRecordings(message: ChatMessage): {
       if (entries.has(key)) continue;
       entries.set(key, {
         key,
-        label: String(entry.episode || entry.title || entry.name || "Recording"),
+        label: String(entry.episode || entry.title || entry.name || t("Recording")),
         number: typeof entry.number === "number" ? entry.number : null,
         play: links,
       });
@@ -75,7 +76,7 @@ export function playLinks(
   for (const row of rows) {
     if (!row) continue;
     const entry = row as Record<string, unknown>;
-    const label = String(entry.episode || entry.title || entry.name || "Abspielen");
+    const label = String(entry.episode || entry.title || entry.name || t("Play"));
     const targets = Array.isArray(entry.play) ? entry.play : [];
     for (const target of targets) {
       const item = target as Record<string, unknown>;
@@ -146,7 +147,7 @@ export function useChatState(deps: UseChatStateDeps) {
         ...chatMessages.value,
         {
           role: "assistant",
-          content: result.reply || "(leere Antwort)",
+          content: result.reply || t("(empty reply)"),
           served_by: result.served_by,
           took_seconds: result.took_seconds,
           tool_calls: result.tool_calls,
@@ -172,7 +173,9 @@ export function useChatState(deps: UseChatStateDeps) {
         ...chatMessages.value,
         {
           role: "assistant",
-          content: `Lauf abgeschlossen in ${result?.took_seconds ?? "?"} Sekunden.`,
+          content: t("Run completed in {seconds} seconds.", {
+            seconds: result?.took_seconds ?? "?",
+          }),
         },
       ];
       void deps.refreshAll();

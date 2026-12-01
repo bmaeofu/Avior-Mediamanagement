@@ -27,7 +27,7 @@ import yaml
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.encoders import jsonable_encoder
-from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, PlainTextResponse
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -215,27 +215,14 @@ from .reconcile import (
     reconcile_timers,
 )
 from .applog import ApplicationLog
-from .oidc import (
-    OidcError,
-    OidcSettings,
-    build_oauth,
-    callback_error_text,
-    groups_of,
-    provider_role,
-    session_secret,
+from .auth import ROLE_ADMIN, ROLE_RO, User, UserStore
+from .auth_service import (
+    ACCESS as ACCESS,
+    AuthService,
+    LoginThrottle,
+    create_auth_router,
 )
-from .auth import (
-    ROLE_ADMIN,
-    password_expired,
-    password_problems,
-    ROLE_RO,
-    ROLE_TI,
-    ROLES,
-    SESSION_COOKIE,
-    AuthError,
-    User,
-    UserStore,
-)
+from .oidc import OidcSettings
 from .marks import mark_candidates
 from .media_moves import list_directories, move_recordings, save_last_move, undo_last_move
 from .media_marks import (
@@ -346,30 +333,6 @@ class PoolMoveRequest(BaseModel):
     target: str = "archive"
 
 
-class LoginRequest(BaseModel):
-    username: str
-    password: str
-
-
-class PasswordChange(BaseModel):
-    current_password: str
-    new_password: str
-
-
-class RoleUpdate(BaseModel):
-    role: str
-
-
-class UserCreate(BaseModel):
-    username: str
-    role: str
-    password: str
-
-
-class PasswordReset(BaseModel):
-    password: str
-
-
 class LibraryMarkEditRequest(BaseModel):
     """Rating, watch status and note of one recording, keyed by its file."""
 
@@ -434,46 +397,6 @@ def _pattern_candidates(text: str) -> list[str]:
         if candidate:
             candidates.append(candidate)
     return candidates
-
-
-# Which endpoint a role may call, by path prefix and method. Admin is absent on
-# purpose: it may call everything. Anything not listed is refused, so a new
-# endpoint is admin-only until somebody decides otherwise.
-ACCESS: dict[str, dict[str, frozenset[str]]] = {
-    ROLE_RO: {
-        "/api/status": frozenset({"GET"}),
-        # The configuration is readable for every role - only editing it needs an
-        # administrator. One rule replaces a per-card allowlist.
-        "/api/config": frozenset({"GET"}),
-        "/api/channels": frozenset({"GET"}),
-        "/api/timers": frozenset({"GET"}),
-        "/api/log": frozenset({"GET"}),
-        "/api/chat": frozenset({"POST"}),
-        "/api/chats": frozenset({"GET", "DELETE"}),
-        "/api/play-helper.cmd": frozenset({"GET"}),
-    },
-    ROLE_TI: {
-        "/api/status": frozenset({"GET"}),
-        "/api/config": frozenset({"GET"}),
-        "/api/channels": frozenset({"GET"}),
-        "/api/library": frozenset({"GET"}),
-        # A mark belongs to the account that set it, so every role may write its own.
-        "/api/library/marks": frozenset({"GET", "POST"}),
-        "/api/timers": frozenset({"GET", "POST", "DELETE"}),
-        "/api/log": frozenset({"GET"}),
-        "/api/chat": frozenset({"POST"}),
-        "/api/chats": frozenset({"GET", "DELETE"}),
-        "/api/play-helper.cmd": frozenset({"GET"}),
-        "/api/decisions": frozenset({"GET"}),
-        "/api/includes": frozenset({"GET", "POST", "DELETE"}),
-        "/api/exclusions": frozenset({"GET", "POST", "DELETE"}),
-        "/api/plan-summary": frozenset({"GET"}),
-        "/api/planned": frozenset({"GET"}),
-        "/api/series-episodes": frozenset({"GET"}),
-        "/api/lookup": frozenset({"GET"}),
-        "/api/replan": frozenset({"POST"}),
-    },
-}
 
 
 def _file_size(path: Path) -> int | None:
@@ -3269,45 +3192,24 @@ def create_app(
             if movie_db is not None:
                 await movie_db.aclose()
 
-    users = UserStore(Path(state_dir) / "users.sqlite")
     environment_values = dict(os.environ if environment is None else environment)
-    override = environment_values.get("ADMIN_PASSWORD")
-    first_admin, action = users.ensure_admin(override)
-    if action == "created" and first_admin is not None:
-        # Named plainly: the operator must be able to sign in without hunting for
-        # a secret. The first sign-in replaces it, and ADMIN_PASSWORD overrides it.
-        source = "ADMIN_PASSWORD" if override else "Standard"
-        print(
-            f"[auth] Erstes Konto {first_admin.username!r} angelegt "
-            f"({source}), Startpasswort: {override or 'admin'}",
-            flush=True,
-        )
-    elif action == "reset" and first_admin is not None:
-        # A never-used account: the operator set ADMIN_PASSWORD to get back in.
-        print(
-            f"[auth] Startpasswort von {first_admin.username!r} aus ADMIN_PASSWORD gesetzt "
-            "(das Konto wurde nie benutzt)",
-            flush=True,
-        )
-
-    oidc_settings = OidcSettings.from_environment(environment_values)
-    oauth = build_oauth(oidc_settings) if oidc_settings.enabled else None
-
-    def current_user(request: Request) -> User | None:
-        cookie = request.cookies.get(SESSION_COOKIE)
-        return users.session_user(cookie)
-
-    def set_session_cookie(answer: Response, token: str) -> None:
-        # No `secure` flag: the service runs on plain HTTP inside the LAN, and a
-        # secure cookie would never be sent back there.
-        answer.set_cookie(
-            SESSION_COOKIE,
-            token,
-            httponly=True,
-            samesite="lax",
-            path="/",
-            max_age=7 * 24 * 3600,
-        )
+    auth = AuthService(
+        users=UserStore(Path(state_dir) / "users.sqlite"),
+        oidc_settings=OidcSettings.from_environment(environment_values),
+        admin_token=environment_values.get("ADMIN_TOKEN") or "",
+        require_auth=require_auth,
+        throttle=LoginThrottle(
+            window_seconds=lambda: _LOGIN_WINDOW_SECONDS,
+            free_failures=lambda: _LOGIN_FREE_FAILURES,
+            delay_seconds=lambda: _LOGIN_DELAY_SECONDS,
+            max_failures=lambda: _LOGIN_MAX_FAILURES,
+            tracked_clients=lambda: _LOGIN_TRACKED_CLIENTS,
+        ),
+        password_policy_getter=lambda: service.config.auth.password,
+        deploy_marker=lambda: deploy_hash(environment),
+        library_marker=lambda: library_version(service.library_path),
+    )
+    auth.bootstrap_admin(environment_values)
 
     static_dir = Path(__file__).parent / "static"
     index_file = static_dir / "index.html"
@@ -3315,29 +3217,10 @@ def create_app(
     # The decision list is megabytes of JSON; the browser gets it compressed and
     # the tab opens in the time of a small request.
     app.add_middleware(GZipMiddleware, minimum_size=1024)
-    if oidc_settings.enabled:
-        # Imported here, not at module level: a service without single sign-on
-        # must start even when the dependency is missing, and the error belongs
-        # where it is caused.
-        try:
-            from starlette.middleware.sessions import SessionMiddleware
-        except ModuleNotFoundError as exc:  # pragma: no cover - deployment guard
-            raise RuntimeError(
-                "Single Sign-on braucht das Paket 'itsdangerous' "
-                "(pip install itsdangerous)"
-            ) from exc
-        # Authlib keeps state and nonce in this session while the browser is at
-        # the provider. It is short-lived and separate from the login cookie.
-        app.add_middleware(
-            SessionMiddleware,
-            secret_key=session_secret(environment_values, Path(state_dir)),
-            session_cookie="dvb_oidc",
-            max_age=600,
-            same_site="lax",
-            https_only=False,
-        )
+    auth.install_oidc_session_middleware(app, environment_values, Path(state_dir))
     app.state.timer_service = service
-    app.state.users = users
+    app.state.users = auth.users
+    app.state.auth = auth
     # The film database runs as its own container behind this one. No proxy
     # negotiation: inside the compose network there is no environment to trust.
     # The client is built on the first proxied request: building it loads the
@@ -3351,58 +3234,15 @@ def create_app(
             app.state.movie_db = client
         return client
 
-    def allowed(role: str, method: str, path: str) -> bool:
-        """Which endpoint a role may call. Admin is not listed: it may call all."""
-        if role == ROLE_ADMIN:
-            return True
-        if path in {"/api/auth/me", "/api/auth/logout", "/api/auth/password", "/api/auth/config"}:
-            return True
-        for prefix, methods in ACCESS.get(role, {}).items():
-            if path.startswith(prefix) and method in methods:
-                return True
-        return False
-
-    @app.middleware("http")
-    async def enforce_access(request: Request, call_next):
-        if not require_auth:
-            # Every test builds its app this way; the auth tests switch the gate on.
-            return await call_next(request)
-        path = request.url.path.rstrip("/") or "/"
-        if path.startswith("/api/auth/login") or path.startswith("/api/auth/oidc/") or path in {
-            "/api/auth/me",
-            "/api/auth/config",
-            "/api/auth/password",
-            "/api/auth/logout",
-            "/api/health",
-        }:
-            return await call_next(request)
-        if not path.startswith("/api/") :
-            # The page itself, its assets and the play helper stay open: the login
-            # form has to load before anybody is known.
-            return await call_next(request)
-        user = current_user(request)
-        if user is None:
-            return JSONResponse({"detail": "Anmeldung erforderlich"}, status_code=401)
-        if not allowed(user.role, request.method, path):
-            return JSONResponse({"detail": "Kein Zugriff für diese Rolle"}, status_code=403)
-        # An expired or initial password blocks everything but the change itself:
-        # otherwise "must change" would only be a hint the browser could ignore.
-        policy = service.config.auth.password
-        if (
-            user.source == "local"
-            and (user.must_change_password
-                 or password_expired(user.password_changed_at, policy.max_age_days))
-        ):
-            return JSONResponse(
-                {
-                    "detail": (
-                        "Das Passwort ist abgelaufen oder noch das Startpasswort; "
-                        "bitte zuerst ändern"
-                    )
-                },
-                status_code=403,
-            )
-        return await call_next(request)
+    app.middleware("http")(auth.enforce_access)
+    app.include_router(
+        create_auth_router(
+            auth,
+            config_path=service.config_path,
+            config_revision=_config_revision,
+            update_config=service.update_config,
+        )
+    )
 
     @app.get("/api/health")
     async def get_health():
@@ -3822,7 +3662,8 @@ def create_app(
         counts are partial and derived-field sorts are provisional; marks stay
         account-specific through the works copy.
         """
-        mark_user = (current_user(request).username if current_user(request) else None)
+        user = auth.current_user(request)
+        mark_user = user.username if user is not None else None
         if mark_status is not None and mark_status not in MOVIE_STATUSES:
             raise HTTPException(status_code=400, detail="Unbekannter Status")
         new_days: int | None = None
@@ -4058,7 +3899,7 @@ def create_app(
         offset: int = 0,
     ):
         """Catalog recorded series from the last indexed library snapshot."""
-        user = current_user(request)
+        user = auth.current_user(request)
         mark_user = user.username if user is not None else None
         if mark_status is not None and mark_status not in MOVIE_STATUSES:
             raise HTTPException(status_code=400, detail="Unbekannter Status")
@@ -4112,7 +3953,7 @@ def create_app(
         return result
 
     def require_library_admin(request: Request) -> User:
-        user = current_user(request)
+        user = auth.current_user(request)
         if user is None:
             raise HTTPException(status_code=401, detail="Anmeldung erforderlich")
         if user.role != ROLE_ADMIN:
@@ -4238,14 +4079,14 @@ def create_app(
     @app.get("/api/library/marks")
     async def get_library_marks(request: Request):
         """The marks of the signed-in account: seen and still to watch."""
-        user = current_user(request)
+        user = auth.current_user(request)
         if user is None:
             raise HTTPException(status_code=401, detail="Anmeldung erforderlich")
         return {"marks": service.media_marks.all(user.username)}
 
     @app.post("/api/library/marks")
     async def post_library_mark(payload: MarkRequest, request: Request):
-        user = current_user(request)
+        user = auth.current_user(request)
         if user is None:
             raise HTTPException(status_code=401, detail="Anmeldung erforderlich")
         if not payload.path.strip():
@@ -4266,7 +4107,7 @@ def create_app(
     @app.get("/api/library/marks/detail")
     async def get_library_mark_detail(path: str, request: Request):
         """Rating, watch status and note of one recording, for the editor."""
-        user = current_user(request)
+        user = auth.current_user(request)
         if user is None:
             raise HTTPException(status_code=401, detail="Anmeldung erforderlich")
         candidates = service.mark_keys(path)
@@ -4278,7 +4119,7 @@ def create_app(
     @app.post("/api/library/marks/detail")
     async def post_library_mark_detail(payload: LibraryMarkEditRequest, request: Request):
         """Write all three fields; an empty value clears it."""
-        user = current_user(request)
+        user = auth.current_user(request)
         if user is None:
             raise HTTPException(status_code=401, detail="Anmeldung erforderlich")
         if not payload.path.strip():
@@ -4507,7 +4348,8 @@ def create_app(
     @app.get("/api/series-episodes")
     async def get_series_episodes(request: Request, name: str, limit: int = 500):
         """Every episode of one series: in the library, planned, upcoming."""
-        mark_user = (current_user(request).username if current_user(request) else None)
+        user = auth.current_user(request)
+        mark_user = user.username if user is not None else None
         library = service.last_library
         movies = library.movies if library is not None else ()
         metadata_worker = service.library_metadata_worker
@@ -4770,7 +4612,7 @@ def create_app(
     @app.post("/api/chat")
     async def post_chat(request: ChatRequest, http_request: Request):
         """Answer one turn of the chat, running the prepared procedures."""
-        viewer = current_user(http_request)
+        viewer = auth.current_user(http_request)
         viewer_name = viewer.username if viewer is not None else None
         config = service.config
         chat_config = config.llm.chat
@@ -5598,365 +5440,13 @@ def create_app(
         result["took_seconds"] = round(time.perf_counter() - started, 1)
         return result
 
-    def password_policy() -> dict[str, object]:
-        policy = service.config.auth.password
-        return {
-            "min_length": policy.min_length,
-            "require_letter": policy.require_letter,
-            "require_digit": policy.require_digit,
-            "require_symbol": policy.require_symbol,
-            "allowed_symbols": policy.allowed_symbols,
-            "max_age_days": policy.max_age_days,
-        }
-
-    def expired(user: User) -> bool:
-        policy = service.config.auth.password
-        if user.source != "local":
-            return False
-        return password_expired(user.password_changed_at, policy.max_age_days)
-
-    def check_password(password: str) -> None:
-        policy = service.config.auth.password
-        problems = password_problems(
-            password,
-            min_length=policy.min_length,
-            require_letter=policy.require_letter,
-            require_digit=policy.require_digit,
-            require_symbol=policy.require_symbol,
-            allowed_symbols=policy.allowed_symbols,
-        )
-        if problems:
-            raise HTTPException(
-                status_code=422,
-                detail="Das Passwort braucht " + ", ".join(problems) + ".",
-            )
-
-    def user_payload(user: User) -> dict[str, object]:
-        policy = service.config.auth.password
-        return {
-            "username": user.username,
-            "role": user.role,
-            "source": user.source,
-            "must_change_password": user.must_change_password or expired(user),
-            "password_changed_at": user.password_changed_at or None,
-            "password_expires_in_days": (
-                None
-                if policy.max_age_days <= 0 or not user.password_changed_at
-                else max(
-                    0,
-                    policy.max_age_days
-                    - int(
-                        (
-                            datetime.now(timezone.utc)
-                            - datetime.fromisoformat(user.password_changed_at)
-                        ).total_seconds()
-                        // 86400
-                    ),
-                )
-            ),
-        }
-
-    # One bucket per client address: (monotonic expiry of the count, failures).
-    login_failures: dict[str, tuple[float, int]] = {}
-
-    def login_client(request: Request) -> str:
-        return request.client.host if request.client is not None else "unknown"
-
-    def forget_stale_failures(now: float) -> None:
-        for key, (expires_at, _failures) in list(login_failures.items()):
-            if now >= expires_at:
-                del login_failures[key]
-        if len(login_failures) > _LOGIN_TRACKED_CLIENTS:
-            # A stream of addresses must not grow the map without bound: the
-            # oldest entries are the ones worth dropping.
-            for key, _entry in list(login_failures.items())[
-                : len(login_failures) - _LOGIN_TRACKED_CLIENTS
-            ]:
-                del login_failures[key]
-
-    @app.post("/api/auth/login")
-    async def post_login(payload: LoginRequest, http_request: Request):
-        if not oidc_settings.local_login:
-            raise HTTPException(
-                status_code=403,
-                detail="Die Anmeldung mit Passwort ist abgeschaltet; bitte über den Identitätsanbieter anmelden",
-            )
-        client = login_client(http_request)
-        now = time.monotonic()
-        forget_stale_failures(now)
-        expires_at, failures = login_failures.get(client, (now, 0))
-        if failures >= _LOGIN_MAX_FAILURES:
-            wait = max(1, int(expires_at - now))
-            return JSONResponse(
-                {
-                    "detail": "Zu viele Fehlversuche; bitte später erneut versuchen",
-                    "retry_after": wait,
-                },
-                status_code=429,
-                headers={"Retry-After": str(wait)},
-            )
-        user = users.verify(payload.username, payload.password)
-        refused = user is None or user.source == "oidc"
-        if refused:
-            login_failures[client] = (now + _LOGIN_WINDOW_SECONDS, failures + 1)
-            if failures + 1 > _LOGIN_FREE_FAILURES:
-                # Every further guess costs the caller time before the answer.
-                await asyncio.sleep(_LOGIN_DELAY_SECONDS)
-            if user is None:
-                raise HTTPException(
-                    status_code=401, detail="Benutzername oder Passwort ist falsch"
-                )
-            # The identity provider provisions this account: a password here would be a second
-            # way in that ignores its lockout, its policies and its MFA.
-            raise HTTPException(
-                status_code=403,
-                detail="Dieses Konto wird über den Identitätsanbieter verwaltet",
-            )
-        login_failures.pop(client, None)
-        token = users.open_session(user)
-        answer = JSONResponse(
-            {
-                "authenticated": True,
-                "deploy": deploy_hash(environment),
-                "library": library_version(service.library_path),
-                **user_payload(user),
-            }
-        )
-        set_session_cookie(answer, token)
-        return answer
-
-    @app.post("/api/auth/logout")
-    async def post_logout(request: Request):
-        users.drop_session(request.cookies.get(SESSION_COOKIE))
-        answer = JSONResponse({"authenticated": False})
-        answer.delete_cookie(SESSION_COOKIE, path="/")
-        return answer
-
-    @app.get("/api/auth/me")
-    async def get_me(request: Request):
-        user = current_user(request)
-        marker = {
-            "deploy": deploy_hash(environment),
-            "library": library_version(service.library_path),
-        }
-        if user is None:
-            return {"authenticated": False, **marker}
-        return {"authenticated": True, **marker, **user_payload(user)}
-
-    @app.post("/api/auth/password")
-    async def post_password(payload: PasswordChange, http_request: Request):
-        user = current_user(http_request)
-        if user is None:
-            raise HTTPException(status_code=401, detail="Anmeldung erforderlich")
-        # The current password proves the person beyond the session: a borrowed
-        # browser must not become an account takeover.
-        if user.source == "oidc":
-            raise HTTPException(
-                status_code=403,
-                detail="Dieses Konto wird über den Identitätsanbieter verwaltet",
-            )
-        if users.verify(user.username, payload.current_password) is None:
-            raise HTTPException(status_code=403, detail="Das aktuelle Passwort ist falsch")
-        check_password(payload.new_password)
-        try:
-            updated = users.set_password(user.username, payload.new_password, must_change_password=False)
-        except AuthError as exc:
-            raise HTTPException(status_code=422, detail=str(exc)) from exc
-        # Changing a password ends every session of the account - including the one
-        # that asked for it. The browser gets a fresh cookie, so the page that made
-        # the change stays usable without falling back to the login.
-        answer = JSONResponse(
-            {
-                "authenticated": True,
-                "deploy": deploy_hash(environment),
-                "library": library_version(service.library_path),
-                **user_payload(updated),
-            }
-        )
-        set_session_cookie(answer, users.open_session(updated))
-        return answer
-
-    @app.get("/api/auth/config")
-    async def get_auth_config():
-        """What the login screen may offer. Public on purpose."""
-        return {
-            "local_login": oidc_settings.local_login,
-            "oidc_enabled": oidc_settings.enabled,
-            "oidc_login_url": "/api/auth/oidc/start",
-            # The form has to say what it wants before anything is typed.
-            "password": password_policy(),
-            "deploy": deploy_hash(environment),
-            "library": library_version(service.library_path),
-        }
-
-    @app.get("/api/auth/oidc/start")
-    async def get_oidc_start(request: Request):
-        if oauth is None:
-            raise HTTPException(status_code=404, detail="Single Sign-on ist nicht aktiviert")
-        try:
-            return await oauth.oidc.authorize_redirect(request, oidc_settings.redirect_url)
-        except Exception as exc:  # noqa: BLE001 - the provider decides the shape
-            raise HTTPException(
-                status_code=502,
-                detail=f"Der Identitätsanbieter ist nicht erreichbar: {exc}",
-            ) from exc
-
-    @app.get("/api/auth/oidc/callback")
-    async def get_oidc_callback(request: Request):
-        """Back from the provider: the account is known, the session starts here."""
-        if oauth is None:
-            return RedirectResponse("/?oidc_error=disabled", status_code=302)
-        try:
-            token = await oauth.oidc.authorize_access_token(request)
-        except Exception as exc:  # noqa: BLE001 - authlib raises its own family
-            return RedirectResponse(
-                f"/?oidc_error={quote(callback_error_text(exc))}", status_code=302
-            )
-        claims = dict(token.get("userinfo") or {})
-        if not claims:
-            try:
-                claims = dict(await oauth.oidc.userinfo(token=token))
-            except Exception as exc:  # noqa: BLE001
-                return RedirectResponse(
-                    f"/?oidc_error={quote(callback_error_text(exc))}", status_code=302
-                )
-        subject = str(claims.get("sub") or "")
-        if not subject:
-            return RedirectResponse("/?oidc_error=no_subject", status_code=302)
-        granted = provider_role(claims, oidc_settings)
-        if granted is None:
-            return RedirectResponse("/?oidc_error=no_group", status_code=302)
-        username = str(
-            claims.get(oidc_settings.username_claim) or claims.get("email") or subject
-        )
-        try:
-            user = users.apply_provider_role(
-                username,
-                granted,
-                subject,
-                email=str(claims.get("email") or ""),
-                groups=sorted(groups_of(claims, oidc_settings)),
-            )
-        except AuthError as exc:
-            return RedirectResponse(f"/?oidc_error={quote(str(exc))}", status_code=302)
-        answer = RedirectResponse("/", status_code=302)
-        set_session_cookie(answer, users.open_session(user))
-        return answer
-
-    class PasswordPolicyUpdate(BaseModel):
-        min_length: int
-        require_letter: bool
-        require_digit: bool
-        require_symbol: bool
-        allowed_symbols: str
-        max_age_days: int
-
-    def auth_block(policy: PasswordPolicyUpdate) -> str:
-        """The `auth:` block as YAML, so the rest of the file keeps its comments."""
-        lines = [
-            "auth:",
-            "  # Edited in the Accounts tab; the only place that writes these values.",
-            "  password:",
-            f"    min_length: {policy.min_length}",
-            f"    require_letter: {str(policy.require_letter).lower()}",
-            f"    require_digit: {str(policy.require_digit).lower()}",
-            f"    require_symbol: {str(policy.require_symbol).lower()}",
-            f"    allowed_symbols: {json.dumps(policy.allowed_symbols)}",
-            f"    max_age_days: {policy.max_age_days}",
-            "",
-        ]
-        return "\n".join(lines)
-
-    def replace_auth_section(content: str, block: str) -> str:
-        lines = content.splitlines()
-        start = next(
-            (index for index, line in enumerate(lines) if line.strip() == "auth:" and not line.startswith(" ")),
-            None,
-        )
-        if start is None:
-            return content.rstrip("\n") + "\n\n" + block
-        end = len(lines)
-        for index in range(start + 1, len(lines)):
-            line = lines[index]
-            if line and not line.startswith((" ", "\t", "#")):
-                end = index
-                break
-        before = lines[:start]
-        after = lines[end:]
-        return "\n".join(before + block.rstrip("\n").splitlines() + [""] + after) + ("\n" if content.endswith("\n") else "")
-
-    @app.get("/api/password-policy")
-    async def get_password_policy(response: Response):
-        response.headers["X-Config-Revision"] = _config_revision(service.config_path)
-        return password_policy()
-
-    @app.put("/api/password-policy")
-    async def put_password_policy(policy: PasswordPolicyUpdate):
-        if policy.min_length < 8 or policy.min_length > 128:
-            raise HTTPException(status_code=422, detail="Die Mindestlänge liegt zwischen 8 und 128")
-        if policy.max_age_days < 0 or policy.max_age_days > 3650:
-            raise HTTPException(status_code=422, detail="Der Zeitraum liegt zwischen 0 und 3650 Tagen")
-        if policy.require_symbol and not policy.allowed_symbols.strip():
-            raise HTTPException(
-                status_code=422,
-                detail="Ohne erlaubte Zeichen kann kein Sonderzeichen verlangt werden",
-            )
-        try:
-            content = service.config_path.read_text(encoding="utf-8")
-        except OSError as exc:
-            raise HTTPException(status_code=500, detail=f"Konfiguration nicht lesbar: {exc}") from exc
-        updated = replace_auth_section(content, auth_block(policy))
-        try:
-            await service.update_config(updated)
-        except ConfigError as exc:
-            raise HTTPException(status_code=422, detail=str(exc)) from exc
-        return password_policy() | {"revision": _config_revision(service.config_path)}
-
-    @app.get("/api/users")
-    async def get_users():
-        return {"users": [user_payload(user) | {"created_at": user.created_at} for user in users.list()]}
-
-    @app.post("/api/users")
-    async def post_user(payload: UserCreate):
-        check_password(payload.password)
-        try:
-            created = users.create(payload.username, payload.password, payload.role)
-        except AuthError as exc:
-            raise HTTPException(status_code=422, detail=str(exc)) from exc
-        return {"user": user_payload(created) | {"created_at": created.created_at}}
-
-    @app.delete("/api/users/{username}")
-    async def delete_user(username: str):
-        try:
-            users.delete(username)
-        except AuthError as exc:
-            raise HTTPException(status_code=422, detail=str(exc)) from exc
-        return {"removed": username}
-
-    @app.post("/api/users/{username}/role")
-    async def post_user_role(username: str, payload: RoleUpdate):
-        try:
-            updated = users.set_role(username, payload.role)
-        except AuthError as exc:
-            raise HTTPException(status_code=422, detail=str(exc)) from exc
-        return {"user": user_payload(updated) | {"created_at": updated.created_at}}
-
-    @app.post("/api/users/{username}/password")
-    async def post_user_password(username: str, payload: PasswordReset):
-        check_password(payload.password)
-        try:
-            updated = users.set_password(username, payload.password, must_change_password=True)
-        except AuthError as exc:
-            raise HTTPException(status_code=422, detail=str(exc)) from exc
-        return {"user": user_payload(updated) | {"created_at": updated.created_at}}
-
     # --- the film database ------------------------------------------------
     # Its marks belong to an account of this service, so they live here and the
     # client asks this origin. The rest of /movie-db/* is the container, which is
     # told who is signed in through headers it cannot get from a browser.
 
     def movie_mark_user(request: Request) -> User:
-        user = current_user(request)
+        user = auth.current_user(request)
         if user is None:
             raise HTTPException(status_code=401, detail="Anmeldung erforderlich")
         if user.role == ROLE_RO:
@@ -6075,7 +5565,7 @@ def create_app(
         include_in_schema=False,
     )
     async def proxy_movie_db(path: str, request: Request):
-        user = current_user(request)
+        user = auth.current_user(request)
         if user is not None and user.role == ROLE_RO:
             # Neither the page nor its API: the read-only role does not have the film
             # database in its menu.
@@ -6091,18 +5581,7 @@ def create_app(
             and not key.lower().startswith("x-user-")
         }
         if user is not None:
-            # This service decides who administers the stack; the provider only
-            # supplies the group when single sign-on runs. A local administrator
-            # therefore gets the configured admin group here.
-            groups = list(user.groups)
-            if user.role == ROLE_ADMIN and oidc_settings.admin_group.casefold() not in {
-                entry.casefold() for entry in groups
-            }:
-                groups.append(oidc_settings.admin_group)
-            headers["x-user-id"] = user.identity()
-            headers["x-user-name"] = user.username
-            headers["x-user-email"] = user.email
-            headers["x-user-groups"] = ",".join(groups)
+            headers.update(auth.movie_db_user_headers(user))
         query = request.query_params.multi_items()
         if user is not None and path in {"api/collection", "api/collection/count"}:
             query = movie_db_marks_filter(user, query)

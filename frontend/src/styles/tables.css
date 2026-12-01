@@ -5,6 +5,7 @@
   width: 100%;
   overflow-x: auto;
   overflow-y: visible;
+  -webkit-overflow-scrolling: touch;
   scrollbar-width: thin;
   scrollbar-color: var(--border-default) transparent;
 }
@@ -105,7 +106,7 @@
 .dt-sort-btn {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
   width: 100%;
   padding: 0;
   margin: 0;
@@ -138,9 +139,11 @@
 .dt-sort-icon {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   flex: none;
-  font-size: 14px;
-  opacity: 0.42;
+  font-size: 16px;
+  line-height: 1;
+  opacity: 0.45;
   transition: opacity 0.12s ease, color 0.12s ease;
 }
 
@@ -250,7 +253,7 @@
   display: inline-flex;
   align-items: center;
   justify-content: flex-end;
-  gap: 6px;
+  gap: 8px;
   flex-wrap: nowrap;
 }
 
@@ -337,4 +340,27 @@
   font-weight: 600;
   color: var(--text-primary);
   font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 640px) {
+  .dt-table thead th,
+  .data-table thead th,
+  .dt-table tbody td,
+  .data-table tbody td {
+    padding: 8px 10px;
+  }
+
+  .table-card .dt-table thead th:first-child,
+  .table-card .data-table thead th:first-child,
+  .table-card .dt-table tbody td:first-child,
+  .table-card .data-table tbody td:first-child {
+    padding-left: 14px;
+  }
+
+  .table-card .dt-table thead th:last-child,
+  .table-card .data-table thead th:last-child,
+  .table-card .dt-table tbody td:last-child,
+  .table-card .data-table tbody td:last-child {
+    padding-right: 14px;
+  }
 }

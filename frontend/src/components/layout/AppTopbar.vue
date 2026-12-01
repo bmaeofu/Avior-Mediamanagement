@@ -136,7 +136,7 @@ function onLocaleChange(value: Locale): void {
 
         <template v-if="core.session.value">
           <span class="divider desktop-only" aria-hidden="true" />
-          <v-menu location="bottom end">
+          <v-menu location="bottom end" offset="6">
             <template #activator="{ props: menuProps }">
               <button
                 type="button"
@@ -155,6 +155,7 @@ function onLocaleChange(value: Locale): void {
                 :title="core.session.value.username"
                 :subtitle="t(roleLabel(core.session.value.role))"
                 prepend-icon="mdi-account-circle-outline"
+                :ripple="false"
               />
               <v-divider />
               <v-list-item
@@ -400,8 +401,14 @@ function onLocaleChange(value: Locale): void {
 }
 
 .account-trigger__caret {
-  font-size: 15px;
+  font-size: 16px;
+  line-height: 1;
   color: var(--text-muted, var(--muted));
+  transition: color 0.12s ease;
+}
+
+.account-trigger:hover .account-trigger__caret {
+  color: var(--text-primary, var(--ink));
 }
 
 @media (max-width: 1120px) {
@@ -420,6 +427,13 @@ function onLocaleChange(value: Locale): void {
     gap: 8px;
   }
 
+  .header-tools {
+    flex-shrink: 1;
+    max-width: 100%;
+    justify-content: flex-start;
+    gap: 6px;
+  }
+
   .build-pill,
   .account-trigger__role {
     display: none;
@@ -427,6 +441,35 @@ function onLocaleChange(value: Locale): void {
 
   .theme-segmented .segmented-btn {
     padding: 3px 8px;
+  }
+}
+
+@media (max-width: 480px) {
+  .app-topbar__inner {
+    padding: 8px 12px;
+    gap: 6px;
+  }
+
+  .brand-name {
+    font-size: 14px;
+  }
+
+  .segmented-btn {
+    padding: 3px 8px;
+    font-size: 12px;
+  }
+
+  .capsule-btn {
+    min-height: 34px;
+    padding: 4px 10px;
+  }
+
+  .capsule-btn--icon {
+    width: 34px;
+  }
+
+  .account-trigger__name {
+    max-width: 96px;
   }
 }
 </style>

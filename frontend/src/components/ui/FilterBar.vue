@@ -74,4 +74,31 @@ withDefaults(
   flex: 0 0 auto;
   min-width: auto;
 }
+
+@media (max-width: 640px) {
+  .filter-bar > :deep(.v-input),
+  .filter-bar > :deep(.date-field),
+  .filter-bar > :deep(.filter-wide),
+  .filter-bar > :deep(.filter-genre),
+  .filter-bar > :deep(.filter-status),
+  .filter-bar > :deep(.filter-field),
+  .filter-bar > :deep(.filter-select),
+  .filter-bar > :deep(.filter-date),
+  .filter-bar > :deep(.filter-year),
+  .filter-bar > :deep(.filter-narrow) {
+    flex: 1 1 100%;
+    min-width: 0;
+  }
+
+  .filter-bar > :deep(.filter-actions) {
+    flex: 1 1 100%;
+    width: 100%;
+    justify-content: flex-end;
+  }
+
+  .filter-bar :deep(.v-btn),
+  .filter-bar :deep(.filter-action) {
+    min-height: 36px;
+  }
+}
 </style>

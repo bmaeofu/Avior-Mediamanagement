@@ -74,6 +74,8 @@ Pass `--map ALT=KONTO` to assign a name manually. Pass `--drop` to remove the ol
 
 OpenID Connect sign-in is configured through environment variables: `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`, `OIDC_REDIRECT_URL`, `OIDC_SCOPE`, `OIDC_ADMIN_GROUP`, `OIDC_USER_GROUP`, and `OIDC_LOCAL_LOGIN`. The identity provider assigns `admin` or `user`; the finer split between `user_ti` and `user_ro` stays in this service and is edited under Accounts. Setting `OIDC_LOCAL_LOGIN=true` keeps local password sign-in available when the provider is unreachable.
 
+Setting `ADMIN_TOKEN` enables an optional administrator token that signs in without OIDC or local password login. The browser login card shows an admin-token field (`POST /api/auth/token-login`) that sets a normal `HttpOnly` session cookie, and API callers can send `Authorization: Bearer <token>`. Leave `ADMIN_TOKEN` empty to disable token authentication. Rotating or clearing `ADMIN_TOKEN` invalidates every session issued under the old token on restart.
+
 See `docs/authentik.md` for the Authentik setup: the `rc-timercontrol-admins` and `rc-timercontrol-users` groups, the `groups` scope mapping, the provider, and the redirect URI.
 
 On first start with an empty state directory, the service creates an `admin` account with password `admin` so you can sign in immediately. Set `ADMIN_PASSWORD` in the Komodo stack environment to override that initial password:
