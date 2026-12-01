@@ -65,7 +65,11 @@ def pick_report_dir(explicit: Path | None) -> Path:
 
 
 def series_groups(root: Path) -> dict[str, dict[str, Path]]:
-    """Serienname -> {Genre: Pfad des Serienordners} fuer Ordner mit >= 2 Genres."""
+    """Serienname -> {Genre: Pfad des Serienordners} fuer Ordner mit >= 2 Genres.
+
+    Aufnahmen zaehlen auch in Unterordnern ("Staffel 1"): eine Serie ist erst
+    dann nur in einem Genre-Ordner, wenn dort auch die Staffelordner liegen.
+    """
     groups: dict[str, dict[str, Path]] = defaultdict(dict)
     for genre_dir in sorted(root.iterdir()):
         if not genre_dir.is_dir():
@@ -73,10 +77,7 @@ def series_groups(root: Path) -> dict[str, dict[str, Path]]:
         for series_dir in sorted(genre_dir.iterdir()):
             if not series_dir.is_dir():
                 continue
-            if not any(
-                child.is_file() and child.suffix.casefold() in RECORDING_SUFFIXES
-                for child in series_dir.iterdir()
-            ):
+            if episode_count(series_dir) == 0:
                 continue
             groups[series_dir.name][genre_dir.name] = series_dir
     return {name: dirs for name, dirs in groups.items() if len(dirs) >= 2}
@@ -85,7 +86,7 @@ def series_groups(root: Path) -> dict[str, dict[str, Path]]:
 def episode_count(directory: Path) -> int:
     return sum(
         1
-        for child in directory.iterdir()
+        for child in directory.rglob("*")
         if child.is_file() and child.suffix.casefold() in RECORDING_SUFFIXES
     )
 
@@ -118,36 +119,42 @@ def plan_moves(root: Path, groups: dict[str, dict[str, Path]]) -> tuple[list[dic
         for genre, source_dir in sorted(dirs.items()):
             if genre == target_genre:
                 continue
-            # Ein Verzeichnis-Listing je Quelle: ueber SMB ist das der teuerste Teil.
-            children = [child for child in source_dir.iterdir() if child.is_file()]
-            for source in sorted(children):
-                if source.suffix.casefold() not in RECORDING_SUFFIXES:
-                    continue
-                group = [source]
-                for sibling in children:
-                    if sibling != source and belongs_to(source, sibling):
-                        group.append(sibling)
-                for item in group:
-                    destination = target_dir / item.name
-                    if destination.exists():
-                        skipped.append(
+            # Je Ordner ein Listing (auch Staffelordner), damit Sidecars mit ihrer
+            # Aufnahme wandern und die Unterordnerstruktur im Ziel erhalten bleibt.
+            folders: dict[Path, list[Path]] = {}
+            for child in source_dir.rglob("*"):
+                if child.is_file():
+                    folders.setdefault(child.parent, []).append(child)
+            for folder, children in sorted(folders.items()):
+                relative = folder.relative_to(source_dir)
+                for source in sorted(children):
+                    if source.suffix.casefold() not in RECORDING_SUFFIXES:
+                        continue
+                    group = [source]
+                    for sibling in children:
+                        if sibling != source and belongs_to(source, sibling):
+                            group.append(sibling)
+                    for item in group:
+                        destination = target_dir / relative / item.name
+                        if destination.exists():
+                            skipped.append(
+                                {
+                                    "series": name,
+                                    "file": str(item),
+                                    "reason": "Ziel existiert bereits",
+                                }
+                            )
+                            continue
+                        moves.append(
                             {
                                 "series": name,
-                                "file": str(item),
-                                "reason": "Ziel existiert bereits",
+                                "source": str(item),
+                                "target": str(destination),
+                                "size": item.stat().st_size,
+                                "target_genre": target_genre,
+                                "counts": counts,
                             }
                         )
-                        continue
-                    moves.append(
-                        {
-                            "series": name,
-                            "source": str(item),
-                            "target": str(destination),
-                            "size": item.stat().st_size,
-                            "target_genre": target_genre,
-                            "counts": counts,
-                        }
-                    )
     # Doppelte Eintraege ausschliessen (ein Sidecar kann an zwei Aufnahmen haengen).
     seen: set[str] = set()
     unique: list[dict[str, object]] = []
