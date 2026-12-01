@@ -1,5 +1,5 @@
 import type { TimerRecord } from "./types";
-import { matchesQuery } from "./searchQuery";
+import { matchesParsedQuery, parseQuery, type SearchTerm } from "./searchQuery";
 
 export interface TimerMovieGroup {
   id: string;
@@ -16,9 +16,9 @@ export function groupOpenTimersByMovie(timers: TimerRecord[], cap: number | null
   const unresolved: TimerRecord[] = [];
   for (const timer of timers) {
     if (!timer.open) continue;
-    // The cap counts one recording, not one series: use the name Avior-Go
-    // writes, which carries the episode, and fall back to the movie key for a
-    // timer whose airing left the snapshot.
+    // The cap counts one recording per episode: use the file name Avior-Go
+    // writes (which includes the episode) and fall back to the movie key when
+    // the airing has left the snapshot.
     const key = timer.file_name || timer.movie_key;
     if (!key) {
       unresolved.push(timer);
@@ -90,9 +90,8 @@ export function hasTimerFilters(filters: TimerFilters): boolean {
   );
 }
 
-// The programmed window comes from the EPG slot when the journal knows it and
-// from the padded timer window otherwise, so the duration is what the overview
-// already shows rather than a second measurement of the timer record.
+// Use the EPG slot when the journal knows it and the padded timer window
+// otherwise, matching the duration shown in the overview.
 export function timerDurationMinutes(timer: TimerRecord): number | null {
   return programmeMinutes(timer.epg_start, timer.epg_stop);
 }
@@ -111,16 +110,22 @@ function numberOrNull(value: string): number | null {
   return Number.isFinite(parsed) ? parsed : null;
 }
 
-export function matchesTimerFilters(timer: TimerRecord, filters: TimerFilters): boolean {
-  // The channel field also accepts typed text, so a partial name narrows the
-  // list instead of matching nothing when the entry was never picked.
+export function matchesTimerFilters(
+  timer: TimerRecord,
+  filters: TimerFilters,
+  parsedTextTerms?: SearchTerm[],
+): boolean {
+  // The channel field accepts typed text, so substring matching lets a partial
+  // name narrow the list without selecting a dropdown item.
   const channel = filters.channel?.trim().toLowerCase();
   if (channel && !timer.channel_name.toLowerCase().includes(channel)) return false;
 
-  const text = filters.text.trim();
-  // EPG titles carry runs of spaces; collapse them so a single space finds them.
-  const haystack = `${timer.title} ${timer.subtitle}`.replace(/\s+/g, " ");
-  if (text && !matchesQuery(haystack, text)) return false;
+  const terms = parsedTextTerms ?? (filters.text.trim() ? parseQuery(filters.text.trim()) : null);
+  if (terms && terms.length > 0) {
+    // EPG titles carry runs of spaces; collapse them so a single space finds them.
+    const haystack = `${timer.title} ${timer.subtitle}`.replace(/\s+/g, " ");
+    if (!matchesParsedQuery(haystack, terms)) return false;
+  }
 
   // DVBMS dates are naive local service time, which is what the overview shows.
   const day = (timer.epg_start || "").slice(0, 10);

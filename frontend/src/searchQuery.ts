@@ -2,9 +2,8 @@
 ///
 /// Everything's field is the model: whitespace separates terms that must all
 /// match, `|` is an alternation, `!` excludes, quotes keep a phrase. The lists
-/// filtered here (timers, timer plan) carry no path, no file time and no file
-/// name, so `path:`, `dm:` and `ext:` have nothing to match against - they are
-/// ignored rather than silently matching everything.
+/// filtered here (timers, timer plan) have no path, file time, or file name,
+/// so `path:`, `dm:`, and `ext:` terms are ignored.
 export interface SearchTerm {
   negate: boolean;
   alternatives: string[];
@@ -103,8 +102,7 @@ function wildcardRegex(term: string): RegExp {
   return regex;
 }
 
-export function matchesQuery(text: string, query: string): boolean {
-  const terms = parseQuery(query);
+export function matchesParsedQuery(text: string, terms: SearchTerm[]): boolean {
   if (!terms.length) return true;
   const haystack = text.toLowerCase();
   return terms.every((term) => {
@@ -115,4 +113,8 @@ export function matchesQuery(text: string, query: string): boolean {
     );
     return hit !== term.negate;
   });
+}
+
+export function matchesQuery(text: string, query: string): boolean {
+  return matchesParsedQuery(text, parseQuery(query));
 }

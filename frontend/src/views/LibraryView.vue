@@ -1,0 +1,1694 @@
+<script setup lang="ts">
+import { computed } from "vue";
+import DateField from "../components/DateField.vue";
+import PlaybackTarget from "../components/PlaybackTarget.vue";
+import SearchHelp from "../components/SearchHelp.vue";
+import {
+  DataTable,
+  EmptyState,
+  FilterBar,
+  PathBadge,
+  RowActionBtn,
+  SectionHeader,
+  StatusPill,
+  TablePager,
+  type DataTableColumn,
+  type StatusTone,
+} from "../components/ui";
+import { actionColor, resolutionScore } from "../composables/formatters";
+import { useAppState } from "../composables/useAppState";
+import type { LibrarySortField, SeriesCatalogSortField } from "../composables/useLibraryState";
+import { t, tServer } from "../i18n";
+import type {
+  LibraryRow,
+  SeriesAiringRow,
+  SeriesCatalogRow,
+  SeriesLibraryRow,
+  SeriesPlannedRow,
+} from "../types";
+import LibraryMoveDialog from "./LibraryMoveDialog.vue";
+
+const { core, config, library, marks, dialogs } = useAppState();
+
+const LIBRARY_PAGE_SIZES = [50, 100, 200, 500];
+const isAdmin = computed(() => core.session.value?.role === "admin");
+
+const librarySections = computed(() => [
+  { value: "all" as const, label: t("All") },
+  { value: "series" as const, label: t("Series") },
+  { value: "series-episodes" as const, label: t("Series Episodes") },
+]);
+
+function isLibrarySection(section: "all" | "series" | "series-episodes"): boolean {
+  return library.librarySection.value === section;
+}
+
+function toTone(color: string): StatusTone {
+  switch (color) {
+    case "primary":
+    case "success":
+    case "warning":
+    case "error":
+    case "info":
+    case "secondary":
+      return color;
+    default:
+      return "neutral";
+  }
+}
+
+function logStatusTone(status: string | null | undefined): StatusTone {
+  if (status === "current") return "success";
+  if (status === "outdated") return "warning";
+  if (status === "missing") return "error";
+  return "neutral";
+}
+
+function markStatusTone(status: string | null | undefined): StatusTone {
+  switch (status) {
+    case "gesehen":
+      return "success";
+    case "schauen":
+      return "info";
+    case "neu":
+      return "primary";
+    case "kein_interesse":
+      return "neutral";
+    default:
+      return "neutral";
+  }
+}
+
+// Pending recordings table (client-side independent sort)
+const pendingColumns = computed<DataTableColumn<LibraryRow>[]>(() => [
+  {
+    key: "title",
+    label: t("Title"),
+    minWidth: "240px",
+    sortBy: (row) => row.name || null,
+  },
+  {
+    key: "recorded",
+    label: t("Recorded"),
+    nowrap: true,
+    sortBy: (row) => row.recorded_at || null,
+  },
+  {
+    key: "rating",
+    label: t("Rating"),
+    numeric: true,
+    width: "86px",
+    sortBy: (row) => row.rating ?? null,
+  },
+  {
+    key: "status",
+    label: t("Mark status"),
+    nowrap: true,
+    minWidth: "120px",
+    sortBy: (row) => (row.status ? marks.statusLabel(row.status) : null),
+  },
+]);
+
+// Main Media Library table (server-backed sort via library.sortLibraryBy, all 11 columns show sort indicators)
+const libraryColumns = computed<DataTableColumn<LibraryRow>[]>(() => [
+  {
+    key: "title",
+    label: t("Title"),
+    cycleKeys: ["title", "episode"],
+    minWidth: "240px",
+  },
+  { key: "genre", label: t("Genre") },
+  { key: "year", label: t("Year"), numeric: true },
+  { key: "recorded", label: t("Recorded"), nowrap: true },
+  { key: "resolution", label: t("Resolution"), nowrap: true },
+  { key: "audio", label: t("Audio") },
+  { key: "length", label: t("Length"), numeric: true, nowrap: true },
+  { key: "log", label: t("Log") },
+  { key: "errors", label: t("Errors"), numeric: true },
+  { key: "rating", label: t("Rating"), numeric: true, width: "86px" },
+  { key: "status", label: t("Mark status"), nowrap: true, minWidth: "120px" },
+]);
+
+function onLibrarySort(key: string): void {
+  const mapped: LibrarySortField = key === "episode" ? "title" : (key as LibrarySortField);
+  library.sortLibraryBy(mapped);
+}
+
+function onLibraryPageChange(page: number): void {
+  const targetOffset = Math.max(0, (page - 1) * library.libraryLimit.value);
+  library.libraryOffset.value = targetOffset;
+  void library.loadLibrary();
+}
+
+function onLibraryPageSizeChange(size: number): void {
+  library.libraryLimit.value = size;
+  void library.loadLibrary(true);
+}
+
+// Series Catalog table (server-backed sort via library.sortSeriesCatalog, all 4 columns sortable)
+const seriesCatalogColumns = computed<DataTableColumn<SeriesCatalogRow>[]>(() => [
+  {
+    key: "name",
+    label: t("Series"),
+    minWidth: "220px",
+  },
+  {
+    key: "seasons",
+    label: t("Seasons"),
+    numeric: true,
+    width: "100px",
+  },
+  {
+    key: "episodes",
+    label: t("Episodes"),
+    numeric: true,
+    width: "110px",
+  },
+  {
+    key: "directory",
+    label: t("Directory"),
+    minWidth: "240px",
+  },
+]);
+
+function onSeriesCatalogSort(key: string): void {
+  library.sortSeriesCatalog(key as SeriesCatalogSortField);
+}
+
+function onSeriesCatalogPageChange(page: number): void {
+  const targetOffset = Math.max(0, (page - 1) * library.seriesCatalogLimit.value);
+  library.seriesCatalogOffset.value = targetOffset;
+  void library.loadSeriesCatalog();
+}
+
+function onSeriesCatalogPageSizeChange(size: number): void {
+  library.seriesCatalogLimit.value = size;
+  void library.loadSeriesCatalog(true);
+}
+
+// Series episodes sub-tab tables (each has independent client-side sort state)
+const seriesLibraryColumns = computed<DataTableColumn<SeriesLibraryRow>[]>(() => [
+  {
+    key: "number",
+    label: t("Nr."),
+    numeric: true,
+    width: "72px",
+    nowrap: true,
+    sortBy: (row) => row.number ?? null,
+  },
+  {
+    key: "episode",
+    label: t("Episode"),
+    minWidth: "220px",
+    sortBy: (row) => row.episode || null,
+  },
+  {
+    key: "year",
+    label: t("Year"),
+    numeric: true,
+    sortBy: (row) => row.year ?? null,
+  },
+  {
+    key: "recorded",
+    label: t("Recorded"),
+    nowrap: true,
+    sortBy: (row) => row.recorded_at || null,
+  },
+  {
+    key: "resolution",
+    label: t("Resolution"),
+    nowrap: true,
+    sortBy: (row) => resolutionScore(row.resolution) || null,
+  },
+  {
+    key: "length",
+    label: t("Length"),
+    numeric: true,
+    nowrap: true,
+    sortBy: (row) => row.duration_minutes ?? null,
+  },
+  {
+    key: "rating",
+    label: t("Rating"),
+    numeric: true,
+    width: "86px",
+    sortBy: (row) => row.rating ?? null,
+  },
+  {
+    key: "status",
+    label: t("Mark status"),
+    nowrap: true,
+    minWidth: "120px",
+    sortBy: (row) => (row.status ? marks.statusLabel(row.status) : null),
+  },
+]);
+
+const seriesPlannedColumns = computed<DataTableColumn<SeriesPlannedRow>[]>(() => [
+  {
+    key: "start",
+    label: t("Start"),
+    nowrap: true,
+    sortBy: (row) => row.start || null,
+  },
+  {
+    key: "channel",
+    label: t("Channel"),
+    sortBy: (row) => row.channel || null,
+  },
+  {
+    key: "title",
+    label: t("Title"),
+    minWidth: "240px",
+    sortBy: (row) => row.title || null,
+  },
+]);
+
+const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
+  {
+    key: "start",
+    label: t("Start"),
+    nowrap: true,
+    sortBy: (row) => row.start || null,
+  },
+  {
+    key: "channel",
+    label: t("Channel"),
+    sortBy: (row) => row.channel || null,
+  },
+  {
+    key: "title",
+    label: t("Title"),
+    minWidth: "240px",
+    sortBy: (row) => row.title || null,
+  },
+  {
+    key: "rule",
+    label: t("Rule decision"),
+    sortBy: (row) => row.rule || null,
+  },
+  {
+    key: "plan",
+    label: t("Timer plan"),
+    sortBy: (row) => row.plan || null,
+  },
+]);
+</script>
+
+<template>
+  <div class="library-view view-stack">
+    <v-alert
+      v-if="isAdmin && library.libraryUndoAvailable.value"
+      type="info"
+      variant="tonal"
+      density="compact"
+    >
+      <div class="alert-row">
+        <span>
+          {{
+            t("The last media move can be undone ({count} items).", {
+              count: library.libraryUndoCount.value,
+            })
+          }}
+        </span>
+        <v-btn
+          size="small"
+          variant="outlined"
+          color="primary"
+          rounded="pill"
+          prepend-icon="mdi-undo"
+          :loading="library.libraryUndoBusy.value"
+          @click="library.undoLastLibraryMove"
+        >
+          {{ t("Undo last move") }}
+        </v-btn>
+      </div>
+      <div v-if="library.libraryUndoError.value" class="undo-banner__error">
+        {{ library.libraryUndoError.value }}
+      </div>
+    </v-alert>
+
+    <div v-if="library.librarySection.value === 'all'" class="view-stack">
+      <SectionHeader
+        :title="t('Media Library')"
+        :eyebrow="t('The recording index')"
+        :help-text="
+          t(
+            'Every recording the last scan found under the configured roots. A background metadata index fills in sidecar and log fields for filters, ordering and recorded dates.',
+          )
+        "
+      >
+        <template #actions>
+          <div class="segmented" role="tablist" :aria-label="t('Library view')">
+            <button
+              v-for="tab in librarySections"
+              :key="tab.value"
+              type="button"
+              role="tab"
+              class="segmented-btn"
+              :class="{ active: isLibrarySection(tab.value) }"
+              :aria-selected="isLibrarySection(tab.value)"
+              @click="library.librarySection.value = tab.value"
+            >
+              {{ tab.label }}
+            </button>
+          </div>
+          <StatusPill tone="neutral">
+            {{
+              t("{count} recordings", {
+                count: `${library.libraryMetadataPresentation.value.countsPartial ? "~" : ""}${library.libraryResult.value?.total ?? 0}`,
+              })
+            }}
+            <template v-if="library.libraryResult.value?.scanned_at">
+              ·
+              {{
+                t("scanned {when}", { when: core.formatDate(library.libraryResult.value.scanned_at) })
+              }}
+            </template>
+          </StatusPill>
+          <v-btn
+            variant="outlined"
+            color="primary"
+            prepend-icon="mdi-folder-refresh-outline"
+            :loading="library.libraryRescanning.value"
+            @click="library.rescanLibraryManually"
+          >
+            {{ t("Rescan library") }}
+          </v-btn>
+        </template>
+      </SectionHeader>
+
+      <v-alert
+        v-if="library.libraryRescanNote.value"
+        type="info"
+        variant="tonal"
+        density="compact"
+      >
+        <div class="alert-row">
+          <span>{{ library.libraryRescanNote.value }}</span>
+          <v-btn
+            v-if="!(library.libraryResult.value?.total ?? 0)"
+            size="small"
+            variant="outlined"
+            color="primary"
+            rounded="pill"
+            :loading="library.libraryRescanning.value"
+            @click="library.rescanWholeLibrary"
+          >
+            {{ t("Scan the whole library") }}
+          </v-btn>
+        </div>
+      </v-alert>
+
+      <v-card class="content-card" elevation="0">
+        <FilterBar>
+          <v-combobox
+            v-model="library.libraryQuery.value"
+            :items="library.librarySuggestionItems.value"
+            :label="t('Title or series')"
+            density="compact"
+            hide-details
+            clearable
+            hide-no-data
+            no-filter
+            class="filter-wide"
+            :placeholder="t('Freundschaft')"
+            @update:search="(value) => library.refreshLibrarySuggestions(value ?? '')"
+            @keyup.enter="library.loadLibrary(true)"
+          />
+          <v-combobox
+            v-model="library.libraryGenre.value"
+            :items="library.libraryGenres.value"
+            :label="t('Genre')"
+            class="filter-genre"
+            density="compact"
+            hide-details
+            clearable
+            @update:model-value="library.loadLibrary(true)"
+          />
+          <v-select
+            v-model="library.libraryRoot.value"
+            :items="library.libraryResult.value?.roots ?? []"
+            :label="t('Root')"
+            class="filter-select"
+            density="compact"
+            hide-details
+            clearable
+            @update:model-value="library.loadLibrary(true)"
+          />
+          <v-select
+            v-model="library.libraryStatus.value"
+            :items="library.libraryLogStatuses.value"
+            :label="t('Log status')"
+            class="filter-select"
+            density="compact"
+            hide-details
+            clearable
+            @update:model-value="library.loadLibrary(true)"
+          />
+          <v-select
+            v-model="library.libraryMarkStatus.value"
+            class="filter-status"
+            :items="marks.markStatusFilters.value"
+            item-title="title"
+            item-value="value"
+            :label="t('Mark status')"
+            density="compact"
+            hide-details
+            clearable
+            @update:model-value="library.loadLibrary(true)"
+          />
+          <DateField
+            :model-value="library.libraryFrom.value"
+            :label="t('Recorded from')"
+            class="filter-date"
+            @update:model-value="
+              (value) => {
+                library.libraryFrom.value = value;
+                library.loadLibrary(true);
+              }
+            "
+          />
+          <DateField
+            :model-value="library.libraryTo.value"
+            :label="t('Recorded to')"
+            class="filter-date"
+            @update:model-value="
+              (value) => {
+                library.libraryTo.value = value;
+                library.loadLibrary(true);
+              }
+            "
+          />
+          <v-text-field
+            v-model="library.libraryYearFrom.value"
+            class="filter-year"
+            type="number"
+            min="1888"
+            :label="t('Year from')"
+            density="compact"
+            hide-details
+            clearable
+            @update:model-value="library.loadLibrary(true)"
+          />
+          <v-text-field
+            v-model="library.libraryYearTo.value"
+            class="filter-year"
+            type="number"
+            min="1888"
+            :label="t('Year to')"
+            density="compact"
+            hide-details
+            clearable
+            @update:model-value="library.loadLibrary(true)"
+          />
+          <v-select
+            v-model="library.libraryLengthRange.value"
+            :items="library.libraryLengthRanges.value"
+            :label="t('Length')"
+            class="filter-select"
+            density="compact"
+            hide-details
+            @update:model-value="library.loadLibrary(true)"
+          />
+          <v-select
+            :model-value="library.libraryLimit.value"
+            class="filter-narrow"
+            :items="LIBRARY_PAGE_SIZES"
+            :label="t('Rows')"
+            density="compact"
+            hide-details
+            @update:model-value="(value) => onLibraryPageSizeChange(Number(value))"
+          />
+          <PlaybackTarget
+            v-if="core.playTargetNames.value.length"
+            v-model="core.playbackTarget.value"
+            :targets="core.playTargetNames.value"
+          />
+          <div class="filter-actions">
+            <v-btn
+              color="primary"
+              :loading="library.libraryLoading.value"
+              @click="library.loadLibrary(true)"
+            >
+              {{ t("Search") }}
+            </v-btn>
+            <SearchHelp />
+            <v-btn
+              icon="mdi-filter-remove-outline"
+              variant="text"
+              size="small"
+              :title="t('Clear filters')"
+              :aria-label="t('Clear filters')"
+              @click="library.clearLibraryFilters"
+            />
+          </div>
+        </FilterBar>
+
+        <p class="filter-note">
+          <template v-if="library.librarySortLabel.value">{{ library.librarySortLabel.value }} </template>
+          {{
+            t(
+              "{shown} matching rows on this page. Genre, root, log status, mark status, date, year and length filters apply before pagination.",
+              { shown: library.visibleLibraryRows.value.length },
+            )
+          }}
+        </p>
+
+        <v-alert
+          v-if="
+            library.libraryMetadataPresentation.value.indexing ||
+            library.libraryMetadataPresentation.value.pending ||
+            library.libraryMetadataPresentation.value.countsPartial
+          "
+          type="info"
+          variant="tonal"
+          density="compact"
+          class="filter-alert"
+          role="status"
+          aria-live="polite"
+        >
+          <v-progress-linear
+            v-if="library.libraryMetadataPresentation.value.indexing"
+            :model-value="library.libraryMetadataPresentation.value.percent"
+            height="3"
+            color="primary"
+            class="mb-1"
+            :aria-label="t('Metadata index progress')"
+          />
+          <div v-if="library.libraryMetadataPresentation.value.indexing">
+            {{
+              t("Metadata index: {processed} of {total} recordings processed.", {
+                processed: library.libraryMetadataPresentation.value.processed,
+                total: library.libraryMetadataPresentation.value.total,
+              })
+            }}
+          </div>
+          <div v-if="library.libraryMetadataPresentation.value.pending">
+            {{
+              t("Sidecar metadata will be updated on the next full run or Media Library rescan.")
+            }}
+          </div>
+          <div v-if="library.libraryMetadataPresentation.value.countsPartial">
+            {{ t("Filtered counts are approximate until metadata indexing completes.") }}
+          </div>
+        </v-alert>
+
+        <v-alert
+          v-if="library.libraryError.value"
+          type="warning"
+          variant="tonal"
+          density="compact"
+          class="filter-alert"
+        >
+          <div class="alert-row">
+            <span>{{ library.libraryError.value }}</span>
+            <v-btn size="small" variant="outlined" rounded="pill" @click="library.loadLibrary()">
+              {{ t("Retry") }}
+            </v-btn>
+          </div>
+        </v-alert>
+      </v-card>
+
+      <v-alert
+        v-if="(library.libraryResult.value?.missing_roots ?? []).length"
+        type="warning"
+        variant="tonal"
+        density="compact"
+      >
+        <div class="alert-row">
+          <div class="alert-row__text">
+            <div>
+              {{
+                t("The index was built from {covered} of {all} roots; these were not scanned:", {
+                  covered: Math.max(
+                    0,
+                    (library.libraryResult.value?.roots_configured ?? 0) -
+                      (library.libraryResult.value?.missing_roots?.length ?? 0),
+                  ),
+                  all: library.libraryResult.value?.roots_configured ?? 0,
+                })
+              }}
+            </div>
+            <div class="missing-roots-list">
+              {{ (library.libraryResult.value?.missing_roots ?? []).join(" · ") }}
+            </div>
+          </div>
+          <v-btn
+            size="small"
+            variant="outlined"
+            color="primary"
+            rounded="pill"
+            :loading="library.libraryRescanning.value"
+            @click="library.rescanWholeLibrary"
+          >
+            {{ t("Scan the whole library") }}
+          </v-btn>
+        </div>
+      </v-alert>
+      <v-alert
+        v-else-if="library.libraryResult.value?.hint"
+        type="info"
+        variant="tonal"
+        density="compact"
+      >
+        {{ library.libraryResult.value.hint }}
+      </v-alert>
+
+      <v-card class="content-card table-card" elevation="0">
+        <div class="table-card-header">
+          <SectionHeader :level="3" :title="t('Recordings')">
+            <template #actions>
+              <StatusPill tone="neutral">
+                {{
+                  t("Page {page} of {pages}", {
+                    page: library.libraryPageNumber.value,
+                    pages: library.libraryPageCount.value,
+                  })
+                }}
+              </StatusPill>
+            </template>
+          </SectionHeader>
+        </div>
+
+        <EmptyState
+          v-if="library.libraryLoading.value && !library.libraryResult.value"
+          :message="t('Loading the index…')"
+          icon="mdi-loading"
+        />
+        <EmptyState
+          v-else-if="library.libraryError.value"
+          :message="t('The list could not be loaded — see the message above.')"
+          icon="mdi-alert-circle-outline"
+        />
+        <EmptyState
+          v-else-if="
+            !(library.libraryResult.value?.recordings ?? []).length &&
+            !(library.libraryResult.value?.pending ?? []).length
+          "
+          :message="t('No recording matches these filters.')"
+        />
+
+        <div
+          v-else-if="!(library.libraryResult.value?.recordings ?? []).length"
+          class="pool-hits"
+        >
+          <div class="table-card-header">
+            <SectionHeader
+              :level="3"
+              :title="t('Recorded, not in the library yet')"
+              :subtitle="
+                t(
+                  'These files are still in the recording pool. Avior-Go has not converted them, so the index does not know them — the names shown are the names it will write.',
+                )
+              "
+            >
+              <template #actions>
+                <StatusPill tone="neutral">
+                  {{ (library.libraryResult.value?.pending ?? []).length }}
+                </StatusPill>
+              </template>
+            </SectionHeader>
+          </div>
+          <DataTable
+            :rows="library.libraryResult.value?.pending ?? []"
+            :columns="pendingColumns"
+            row-key="path"
+            initial-sort-key="title"
+            has-actions
+            :empty-text="t('No recording matches these filters.')"
+          >
+            <template #cell-title="{ row }">
+              <div class="dt-title">{{ row.name }}</div>
+              <span class="dt-subtitle">{{ row.path }}</span>
+            </template>
+            <template #cell-recorded="{ row }">
+              {{ row.recorded_at ? core.formatDate(row.recorded_at) : "—" }}
+            </template>
+            <template #cell-rating="{ row }">
+              <button
+                type="button"
+                class="mark-cell-btn"
+                :title="t('Rating, status and note')"
+                @click="marks.openMarkEditor(row)"
+              >
+                {{ row.rating ?? "—" }}
+              </button>
+            </template>
+            <template #cell-status="{ row }">
+              <button
+                type="button"
+                class="mark-cell-btn"
+                :title="t('Rating, status and note')"
+                @click="marks.openMarkEditor(row)"
+              >
+                <StatusPill v-if="row.status" :tone="markStatusTone(row.status)">
+                  {{ marks.statusLabel(row.status) }}
+                </StatusPill>
+                <span v-else class="muted">—</span>
+              </button>
+            </template>
+            <template #actions="{ row }">
+              <div class="row-actions-wrap">
+                <RowActionBtn
+                  v-if="core.playUrl(row)"
+                  tone="primary"
+                  icon="mdi-play"
+                  :title="row.path"
+                  @click="core.play(row)"
+                >
+                  {{ t("Play") }}
+                </RowActionBtn>
+                <RowActionBtn
+                  tone="info"
+                  icon="mdi-file-document-multiple-outline"
+                  :title="`Text files beside ${row.name}`"
+                  @click="dialogs.openSidecars(row.path)"
+                >
+                  {{ t("RECINFO") }}
+                </RowActionBtn>
+                <RowActionBtn
+                  tone="secondary"
+                  icon="mdi-star-outline"
+                  :title="t('Rating, status and note')"
+                  @click="marks.openMarkEditor(row)"
+                >
+                  {{ t("MARKS") }}
+                </RowActionBtn>
+              </div>
+            </template>
+          </DataTable>
+        </div>
+
+        <template v-else>
+          <DataTable
+            :rows="library.visibleLibraryRows.value"
+            :columns="libraryColumns"
+            row-key="path"
+            server-sort
+            :sort-key="library.librarySortField.value ?? ''"
+            :sort-desc="library.librarySortDescending.value"
+            :loading="library.libraryLoading.value"
+            has-actions
+            :empty-text="t('No recording matches these filters.')"
+            @update:sort="onLibrarySort"
+          >
+            <template #header-title>
+              <span
+                :title="
+                  t('Click to sort by name, again for descending, again for the episode order')
+                "
+              >
+                {{ t("Title") }}
+                <span v-if="library.librarySortField.value === 'episode'" class="sort-badge">#</span>
+              </span>
+            </template>
+            <template #cell-title="{ row }">
+              <div class="dt-title">{{ row.name }}</div>
+            </template>
+            <template #cell-genre="{ row }">
+              {{ row.genre || "—" }}
+            </template>
+            <template #cell-year="{ row }">
+              {{ row.year ?? "—" }}
+            </template>
+            <template #cell-recorded="{ row }">
+              {{ row.recorded_at ? core.formatDate(row.recorded_at) : "—" }}
+            </template>
+            <template #cell-resolution="{ row }">
+              {{
+                row.resolution || (row.width && row.height ? `${row.width}x${row.height}` : "—")
+              }}
+            </template>
+            <template #cell-audio="{ row }">
+              {{ row.audio || "—" }}
+            </template>
+            <template #cell-length="{ row }">
+              {{ row.duration_minutes ? `${row.duration_minutes} min` : "—" }}
+            </template>
+            <template #cell-log="{ row }">
+              <StatusPill v-if="row.log_status" :tone="logStatusTone(row.log_status)">
+                {{ tServer(row.log_status) }}
+              </StatusPill>
+              <span v-else class="muted">—</span>
+            </template>
+            <template #cell-errors="{ row }">
+              <span :class="{ 'error-count': (row.errors ?? 0) > 0 }">
+                {{ row.errors === null || row.errors === undefined ? "—" : row.errors }}
+              </span>
+            </template>
+            <template #cell-rating="{ row }">
+              <button
+                type="button"
+                class="mark-cell-btn"
+                :title="t('Rating, status and note')"
+                @click="marks.openMarkEditor(row)"
+              >
+                {{ row.rating ?? "—" }}
+              </button>
+            </template>
+            <template #cell-status="{ row }">
+              <button
+                type="button"
+                class="mark-cell-btn"
+                :title="t('Rating, status and note')"
+                @click="marks.openMarkEditor(row)"
+              >
+                <StatusPill v-if="row.status" :tone="markStatusTone(row.status)">
+                  {{ marks.statusLabel(row.status) }}
+                </StatusPill>
+                <span v-else class="muted">—</span>
+              </button>
+            </template>
+            <template #actions="{ row }">
+              <div class="row-actions-wrap">
+                <RowActionBtn
+                  v-if="core.playUrl(row)"
+                  tone="primary"
+                  icon="mdi-play"
+                  :title="row.path"
+                  @click="core.play(row)"
+                >
+                  {{ t("Play") }}
+                </RowActionBtn>
+                <RowActionBtn
+                  tone="info"
+                  icon="mdi-text-box-outline"
+                  :title="`Description of ${row.name}`"
+                  @click="dialogs.openSidecars(row.path, 'description')"
+                >
+                  {{ t("DESC") }}
+                </RowActionBtn>
+                <RowActionBtn
+                  icon="mdi-file-document-multiple-outline"
+                  :title="`Text files beside ${row.name}`"
+                  @click="dialogs.openSidecars(row.path)"
+                >
+                  {{ t("RECINFO") }}
+                </RowActionBtn>
+                <RowActionBtn
+                  tone="secondary"
+                  icon="mdi-star-outline"
+                  :title="t('Rating, status and note')"
+                  @click="marks.openMarkEditor(row)"
+                >
+                  {{ t("MARKS") }}
+                </RowActionBtn>
+                <RowActionBtn
+                  v-if="isAdmin"
+                  icon="mdi-folder-move-outline"
+                  :title="t('Move movie and sidecars')"
+                  @click="library.openLibraryMove([row.path], false, row.name)"
+                >
+                  {{ t("Move") }}
+                </RowActionBtn>
+              </div>
+            </template>
+          </DataTable>
+
+          <TablePager
+            v-if="(library.libraryResult.value?.total ?? 0) > 0"
+            :page="library.libraryPageNumber.value"
+            :page-size="library.libraryLimit.value"
+            :total="library.libraryResult.value?.total ?? 0"
+            :page-size-options="LIBRARY_PAGE_SIZES"
+            @update:page="onLibraryPageChange"
+            @update:page-size="onLibraryPageSizeChange"
+          />
+        </template>
+      </v-card>
+    </div>
+
+    <div v-else-if="library.librarySection.value === 'series'" class="view-stack">
+      <SectionHeader
+        :title="t('Series')"
+        :eyebrow="t('Recorded series')"
+        :help-text="
+          t(
+            'Each recognized series appears once. Episode counts deduplicate year variants; seasons appear only when the recording marker identifies them.',
+          )
+        "
+      >
+        <template #actions>
+          <div class="segmented" role="tablist" :aria-label="t('Library view')">
+            <button
+              v-for="tab in librarySections"
+              :key="tab.value"
+              type="button"
+              role="tab"
+              class="segmented-btn"
+              :class="{ active: isLibrarySection(tab.value) }"
+              :aria-selected="isLibrarySection(tab.value)"
+              @click="library.librarySection.value = tab.value"
+            >
+              {{ tab.label }}
+            </button>
+          </div>
+          <StatusPill v-if="library.seriesCatalogResult.value" tone="neutral">
+            <template v-if="library.seriesCatalogFilterActive.value">
+              {{
+                t("{filtered} of {total} series", {
+                  filtered: `${library.seriesCatalogMetadataPresentation.value.countsPartial ? "~" : ""}${library.seriesCatalogResult.value.total}`,
+                  total:
+                    library.seriesCatalogResult.value.total_all ??
+                    library.seriesCatalogResult.value.total,
+                })
+              }}
+            </template>
+            <template v-else>
+              {{
+                t("{count} series", {
+                  count: `${library.seriesCatalogMetadataPresentation.value.countsPartial ? "~" : ""}${library.seriesCatalogResult.value.total}`,
+                })
+              }}
+            </template>
+          </StatusPill>
+        </template>
+      </SectionHeader>
+
+      <v-card class="content-card" elevation="0">
+        <FilterBar>
+          <v-text-field
+            v-model="library.seriesCatalogQuery.value"
+            class="filter-wide"
+            :label="t('Series name')"
+            density="compact"
+            hide-details
+            clearable
+            prepend-inner-icon="mdi-magnify"
+            @update:model-value="library.onSeriesCatalogQuery"
+          />
+          <v-combobox
+            v-model="library.seriesCatalogGenre.value"
+            :items="library.libraryGenres.value"
+            :label="t('Genre')"
+            density="compact"
+            hide-details
+            clearable
+            class="filter-genre"
+            @update:model-value="library.onSeriesCatalogFilterChange"
+          />
+          <v-text-field
+            v-model="library.seriesCatalogYearFrom.value"
+            class="filter-year"
+            type="number"
+            min="1888"
+            :label="t('Year from')"
+            density="compact"
+            hide-details
+            clearable
+            @update:model-value="library.onSeriesCatalogFilterChange"
+          />
+          <v-text-field
+            v-model="library.seriesCatalogYearTo.value"
+            class="filter-year"
+            type="number"
+            min="1888"
+            :label="t('Year to')"
+            density="compact"
+            hide-details
+            clearable
+            @update:model-value="library.onSeriesCatalogFilterChange"
+          />
+          <v-select
+            v-model="library.seriesCatalogMarkStatus.value"
+            class="filter-status"
+            :items="marks.markStatusFilters.value"
+            item-title="title"
+            item-value="value"
+            :label="t('Mark status')"
+            density="compact"
+            hide-details
+            clearable
+            @update:model-value="library.onSeriesCatalogFilterChange"
+          />
+          <DateField
+            :model-value="library.seriesCatalogFrom.value"
+            :label="t('Recorded from')"
+            class="filter-date"
+            @update:model-value="
+              (value) => {
+                library.seriesCatalogFrom.value = value;
+                library.onSeriesCatalogFilterChange();
+              }
+            "
+          />
+          <DateField
+            :model-value="library.seriesCatalogTo.value"
+            :label="t('Recorded to')"
+            class="filter-date"
+            @update:model-value="
+              (value) => {
+                library.seriesCatalogTo.value = value;
+                library.onSeriesCatalogFilterChange();
+              }
+            "
+          />
+          <v-select
+            :model-value="library.seriesCatalogLimit.value"
+            class="filter-narrow"
+            :items="LIBRARY_PAGE_SIZES"
+            :label="t('Rows')"
+            density="compact"
+            hide-details
+            @update:model-value="(value) => onSeriesCatalogPageSizeChange(Number(value))"
+          />
+          <div class="filter-actions">
+            <v-btn
+              icon="mdi-filter-remove-outline"
+              variant="text"
+              size="small"
+              :title="t('Clear filters')"
+              :aria-label="t('Clear filters')"
+              @click="library.clearSeriesCatalogFilters"
+            />
+          </div>
+        </FilterBar>
+
+        <p class="filter-note">
+          {{
+            t(
+              "Filters select series through matching recordings; season and episode counts cover all recognized recordings.",
+            )
+          }}
+        </p>
+
+        <v-alert
+          v-if="
+            library.seriesCatalogMetadataPresentation.value.indexing ||
+            library.seriesCatalogMetadataPresentation.value.pending ||
+            library.seriesCatalogMetadataPresentation.value.countsPartial
+          "
+          type="info"
+          variant="tonal"
+          density="compact"
+          class="filter-alert"
+          role="status"
+          aria-live="polite"
+        >
+          <v-progress-linear
+            v-if="library.seriesCatalogMetadataPresentation.value.indexing"
+            :model-value="library.seriesCatalogMetadataPresentation.value.percent"
+            height="3"
+            color="primary"
+            class="mb-1"
+            :aria-label="t('Metadata index progress')"
+          />
+          <div v-if="library.seriesCatalogMetadataPresentation.value.indexing">
+            {{
+              t("Metadata index: {processed} of {total} recordings processed.", {
+                processed: library.seriesCatalogMetadataPresentation.value.processed,
+                total: library.seriesCatalogMetadataPresentation.value.total,
+              })
+            }}
+          </div>
+          <div v-if="library.seriesCatalogMetadataPresentation.value.pending">
+            {{
+              t("Sidecar metadata will be updated on the next full run or Media Library rescan.")
+            }}
+          </div>
+          <div v-if="library.seriesCatalogMetadataPresentation.value.countsPartial">
+            {{ t("Filtered counts are approximate until metadata indexing completes.") }}
+          </div>
+        </v-alert>
+
+        <v-alert
+          v-if="library.seriesCatalogError.value"
+          type="warning"
+          variant="tonal"
+          density="compact"
+          class="filter-alert"
+        >
+          <div class="alert-row">
+            <span>{{ library.seriesCatalogError.value }}</span>
+            <v-btn
+              size="small"
+              variant="outlined"
+              rounded="pill"
+              @click="library.loadSeriesCatalog()"
+            >
+              {{ t("Retry") }}
+            </v-btn>
+          </div>
+        </v-alert>
+      </v-card>
+
+      <v-card class="content-card table-card" elevation="0">
+        <div class="table-card-header">
+          <SectionHeader :level="3" :title="t('Series')">
+            <template #actions>
+              <StatusPill tone="neutral">
+                {{
+                  t("Page {page} of {pages}", {
+                    page: library.seriesCatalogPageNumber.value,
+                    pages: library.seriesCatalogPageCount.value,
+                  })
+                }}
+              </StatusPill>
+            </template>
+          </SectionHeader>
+        </div>
+
+        <EmptyState
+          v-if="library.seriesCatalogLoading.value && !library.seriesCatalogResult.value"
+          :message="t('Loading the series catalog…')"
+          icon="mdi-loading"
+        />
+        <EmptyState
+          v-else-if="library.seriesCatalogError.value"
+          :message="t('The list could not be loaded — see the message above.')"
+          icon="mdi-alert-circle-outline"
+        />
+        <EmptyState
+          v-else-if="!(library.seriesCatalogResult.value?.series ?? []).length"
+          :message="t('No series matches these filters.')"
+        />
+
+        <template v-else>
+          <DataTable
+            :rows="library.seriesCatalogResult.value?.series ?? []"
+            :columns="seriesCatalogColumns"
+            row-key="key"
+            server-sort
+            :sort-key="library.seriesCatalogSortField.value"
+            :sort-desc="library.seriesCatalogSortDescending.value"
+            :loading="library.seriesCatalogLoading.value"
+            row-clickable
+            has-actions
+            :empty-text="t('No series matches these filters.')"
+            @update:sort="onSeriesCatalogSort"
+            @row-click="(row) => library.openSeriesEpisodes(row.name)"
+          >
+            <template #cell-name="{ row }">
+              <div class="dt-title">{{ row.name }}</div>
+            </template>
+            <template #cell-seasons="{ row }">
+              {{ row.seasons ?? "—" }}
+            </template>
+            <template #cell-episodes="{ row }">
+              {{ row.episodes }}
+            </template>
+            <template #cell-directory="{ row }">
+              <div v-if="row.directories?.length" class="directory-badges">
+                <PathBadge
+                  v-for="dir in row.directories"
+                  :key="dir"
+                  :path="dir"
+                  max-width="100%"
+                />
+              </div>
+              <PathBadge v-else-if="row.directory" :path="row.directory" max-width="100%" />
+              <span v-else class="muted">—</span>
+            </template>
+            <template #actions="{ row }">
+              <div class="row-actions-wrap">
+                <RowActionBtn
+                  tone="primary"
+                  icon="mdi-playlist-play"
+                  @click.stop="library.openSeriesEpisodes(row.name)"
+                >
+                  {{ t("Show episodes") }}
+                </RowActionBtn>
+                <RowActionBtn
+                  v-if="isAdmin && row.path"
+                  icon="mdi-folder-move-outline"
+                  :title="t('Move series directory')"
+                  @click.stop="library.openLibraryMove([row.path], true, row.name)"
+                >
+                  {{ t("Move") }}
+                </RowActionBtn>
+              </div>
+            </template>
+          </DataTable>
+
+          <TablePager
+            v-if="(library.seriesCatalogResult.value?.total ?? 0) > 0"
+            :page="library.seriesCatalogPageNumber.value"
+            :page-size="library.seriesCatalogLimit.value"
+            :total="library.seriesCatalogResult.value?.total ?? 0"
+            :page-size-options="LIBRARY_PAGE_SIZES"
+            @update:page="onSeriesCatalogPageChange"
+            @update:page-size="onSeriesCatalogPageSizeChange"
+          />
+        </template>
+      </v-card>
+    </div>
+
+    <div v-else class="view-stack">
+      <SectionHeader
+        :title="t('Series Episodes')"
+        :eyebrow="t('One series, every episode')"
+        :help-text="
+          t(
+            'What the library holds, what a timer records, what airs next — grouped by the same series key the planner uses, so a file called &quot;Serie - Folge&quot; and an airing called &quot;Serie (716)&quot; land in the same list.',
+          )
+        "
+      >
+        <template #actions>
+          <div class="segmented" role="tablist" :aria-label="t('Library view')">
+            <button
+              v-for="tab in librarySections"
+              :key="tab.value"
+              type="button"
+              role="tab"
+              class="segmented-btn"
+              :class="{ active: isLibrarySection(tab.value) }"
+              :aria-selected="isLibrarySection(tab.value)"
+              @click="library.librarySection.value = tab.value"
+            >
+              {{ tab.label }}
+            </button>
+          </div>
+          <StatusPill
+            v-if="library.seriesResult.value && !library.seriesResult.value.reason"
+            tone="neutral"
+          >
+            {{
+              t("{library} in library · {planned} planned · {airing} airings ahead", {
+                library: library.seriesResult.value.library_count || 0,
+                planned: library.seriesResult.value.planned_count || 0,
+                airing: library.seriesResult.value.airing_count || 0,
+              })
+            }}
+          </StatusPill>
+          <v-btn
+            v-if="isAdmin && (library.seriesResult.value?.library?.length ?? 0) > 0"
+            size="small"
+            variant="outlined"
+            color="primary"
+            prepend-icon="mdi-folder-move-outline"
+            :loading="library.libraryMoveLoading.value"
+            @click="
+              library.openLibraryMove(
+                (library.seriesResult.value?.library ?? []).map((row) => row.path),
+                true,
+                library.seriesResult.value?.series ?? library.seriesName.value,
+              )
+            "
+          >
+            {{ t("Move series") }}
+          </v-btn>
+        </template>
+      </SectionHeader>
+
+      <v-card class="content-card" elevation="0">
+        <FilterBar>
+          <v-combobox
+            v-model="library.seriesName.value"
+            :items="library.seriesNameSuggestions.value"
+            :label="t('Series name')"
+            density="compact"
+            hide-details
+            clearable
+            hide-no-data
+            no-filter
+            class="filter-wide"
+            :placeholder="t('In aller Freundschaft')"
+            @update:search="(value) => library.refreshSeriesSuggestions(value ?? '')"
+            @keyup.enter="library.onLoadSeries"
+          />
+          <v-text-field
+            v-model.number="library.seriesLimit.value"
+            type="number"
+            min="1"
+            max="500"
+            :label="t('Rows per list')"
+            class="filter-narrow"
+            density="compact"
+            hide-details
+          />
+          <div class="filter-actions">
+            <v-btn
+              color="primary"
+              :loading="library.seriesLoading.value"
+              :disabled="!library.seriesName.value?.trim()"
+              @click="library.onLoadSeries"
+            >
+              {{ t("Show episodes") }}
+            </v-btn>
+          </div>
+        </FilterBar>
+
+        <v-alert
+          v-if="library.seriesResult.value?.truncated"
+          type="warning"
+          variant="tonal"
+          density="compact"
+          class="filter-alert"
+        >
+          {{ library.seriesResult.value.hint }}
+        </v-alert>
+
+        <p class="filter-note">
+          {{
+            t(
+              'The name is matched the way the planner matches it, ignoring case: the series is the segment that carries the episode number, so a file called "Serie - Ableger (120) - Folge" counts for the spin-off, not for "Serie". Ask for "In aller Freundschaft", not for an episode title. The three lists come from the last cycle\'s snapshot — a timer created after it shows up once the cycle ran.',
+            )
+          }}
+        </p>
+      </v-card>
+
+      <v-alert
+        v-if="!(config.config.value?.playback?.targets ?? []).length"
+        type="info"
+        variant="tonal"
+        density="compact"
+      >
+        {{
+          t(
+            'No playback target is configured, so no "▶" button appears next to a recording. Add a `playback.targets` block in the Configuration tab — the first target decides what a click hands to the operating system.',
+          )
+        }}
+      </v-alert>
+
+      <v-alert
+        v-if="library.seriesError.value"
+        type="error"
+        variant="tonal"
+        density="compact"
+      >
+        {{ library.seriesError.value }}
+      </v-alert>
+
+      <v-alert
+        v-if="library.seriesResult.value?.reason"
+        type="info"
+        variant="tonal"
+        density="compact"
+      >
+        {{ library.seriesResult.value.reason }}
+      </v-alert>
+
+      <v-alert
+        v-else-if="(library.seriesResult.value?.suggestions || []).length"
+        type="warning"
+        variant="tonal"
+        density="compact"
+      >
+        <div>
+          {{
+            t("No series “{name}” found. Did you mean:", {
+              name: library.seriesResult.value?.series ?? "",
+            })
+          }}
+        </div>
+        <div class="suggestion-row">
+          <v-chip
+            v-for="name in library.seriesResult.value?.suggestions || []"
+            :key="name"
+            size="small"
+            variant="tonal"
+            color="primary"
+            @click="library.useSuggestion(name)"
+          >
+            {{ name }}
+          </v-chip>
+        </div>
+      </v-alert>
+
+      <template v-if="library.seriesResult.value && !library.seriesResult.value.reason">
+        <v-card class="content-card table-card" elevation="0">
+          <div class="table-card-header">
+            <SectionHeader
+              :level="3"
+              :title="library.seriesResult.value.series"
+              :eyebrow="t('In the library')"
+              :subtitle="
+                t(
+                  'Nr. = the number from the file name. &quot;—&quot; means the file carries none; those rows sort last.',
+                )
+              "
+            >
+              <template #actions>
+                <StatusPill tone="neutral">
+                  {{
+                    t("{count} episodes", {
+                      count: library.seriesResult.value.library_count || 0,
+                    })
+                  }}
+                </StatusPill>
+                <PlaybackTarget
+                  v-if="core.playTargetNames.value.length"
+                  v-model="core.playbackTarget.value"
+                  :targets="core.playTargetNames.value"
+                />
+              </template>
+            </SectionHeader>
+          </div>
+
+          <DataTable
+            :rows="library.seriesResult.value.library || []"
+            :columns="seriesLibraryColumns"
+            row-key="path"
+            initial-sort-key="number"
+            has-actions
+            :empty-text="t('No recording of this series in the index.')"
+          >
+            <template #cell-number="{ row }">
+              {{ row.number ?? "—" }}
+            </template>
+            <template #cell-episode="{ row }">
+              <div class="dt-title">{{ row.episode }}</div>
+            </template>
+            <template #cell-year="{ row }">
+              {{ row.year || "—" }}
+            </template>
+            <template #cell-recorded="{ row }">
+              {{ row.recorded_at ? core.formatDate(row.recorded_at) : "—" }}
+            </template>
+            <template #cell-resolution="{ row }">
+              {{ row.resolution || "—" }}
+            </template>
+            <template #cell-length="{ row }">
+              {{ row.duration_minutes ? `${row.duration_minutes} min` : "—" }}
+            </template>
+            <template #cell-rating="{ row }">
+              <button
+                type="button"
+                class="mark-cell-btn"
+                :title="t('Rating, status and note')"
+                @click="marks.openMarkEditor({ path: row.path, name: row.episode })"
+              >
+                {{ row.rating ?? "—" }}
+              </button>
+            </template>
+            <template #cell-status="{ row }">
+              <button
+                type="button"
+                class="mark-cell-btn"
+                :title="t('Rating, status and note')"
+                @click="marks.openMarkEditor({ path: row.path, name: row.episode })"
+              >
+                <StatusPill v-if="row.status" :tone="markStatusTone(row.status)">
+                  {{ marks.statusLabel(row.status) }}
+                </StatusPill>
+                <span v-else class="muted">—</span>
+              </button>
+            </template>
+            <template #actions="{ row }">
+              <div class="row-actions-wrap">
+                <RowActionBtn
+                  v-if="core.playUrl(row)"
+                  tone="primary"
+                  icon="mdi-play"
+                  :title="row.path"
+                  @click="core.play(row)"
+                >
+                  {{ t("Play") }}
+                </RowActionBtn>
+                <RowActionBtn
+                  tone="info"
+                  icon="mdi-text-box-outline"
+                  :title="`Description of ${row.path}`"
+                  @click="dialogs.openSidecars(row.path, 'description')"
+                >
+                  {{ t("DESC") }}
+                </RowActionBtn>
+                <RowActionBtn
+                  icon="mdi-file-document-multiple-outline"
+                  :title="`Text files beside ${row.path}`"
+                  @click="dialogs.openSidecars(row.path)"
+                >
+                  {{ t("RECINFO") }}
+                </RowActionBtn>
+                <RowActionBtn
+                  tone="secondary"
+                  icon="mdi-star-outline"
+                  :title="t('Rating, status and note')"
+                  @click="marks.openMarkEditor({ path: row.path, name: row.episode })"
+                >
+                  {{ t("MARKS") }}
+                </RowActionBtn>
+              </div>
+            </template>
+          </DataTable>
+        </v-card>
+
+        <v-card class="content-card table-card" elevation="0">
+          <div class="table-card-header">
+            <SectionHeader
+              :level="3"
+              :title="t('Planned or running')"
+              :eyebrow="t('Recorded by a timer')"
+            >
+              <template #actions>
+                <StatusPill tone="neutral">
+                  {{ library.seriesResult.value.planned_count || 0 }}
+                </StatusPill>
+              </template>
+            </SectionHeader>
+          </div>
+          <DataTable
+            :rows="library.seriesResult.value.planned || []"
+            :columns="seriesPlannedColumns"
+            :row-key="(row) => `${row.start}-${row.channel}-${row.title}`"
+            initial-sort-key="start"
+            :empty-text="t('No timer for this series.')"
+          >
+            <template #cell-start="{ row }">
+              {{ row.start ? core.formatDate(row.start) : "—" }}
+            </template>
+            <template #cell-channel="{ row }">
+              {{ row.channel || "—" }}
+            </template>
+            <template #cell-title="{ row }">
+              <div class="dt-title">{{ row.title }}</div>
+            </template>
+          </DataTable>
+        </v-card>
+
+        <v-card class="content-card table-card" elevation="0">
+          <div class="table-card-header">
+            <SectionHeader
+              :level="3"
+              :title="t('Airing ahead')"
+              :eyebrow="t('In the guide')"
+            >
+              <template #actions>
+                <StatusPill tone="neutral">
+                  {{ library.seriesResult.value.airing_count || 0 }}
+                </StatusPill>
+              </template>
+            </SectionHeader>
+          </div>
+          <DataTable
+            :rows="library.seriesResult.value.airing || []"
+            :columns="seriesAiringColumns"
+            :row-key="(row) => `${row.start}-${row.channel}-${row.title}`"
+            initial-sort-key="start"
+            :empty-text="t('No upcoming airing in the snapshot.')"
+          >
+            <template #cell-start="{ row }">
+              {{ row.start ? core.formatDate(row.start) : "—" }}
+            </template>
+            <template #cell-channel="{ row }">
+              {{ row.channel || "—" }}
+            </template>
+            <template #cell-title="{ row }">
+              <div class="dt-title">{{ row.title }}</div>
+            </template>
+            <template #cell-rule="{ row }">
+              <StatusPill v-if="row.rule" :tone="toTone(actionColor(row.rule))">
+                {{ row.rule }}
+              </StatusPill>
+              <span v-else class="muted">—</span>
+            </template>
+            <template #cell-plan="{ row }">
+              <StatusPill v-if="row.plan" :tone="toTone(actionColor(row.plan))">
+                {{ row.plan }}
+              </StatusPill>
+              <span v-else class="muted">—</span>
+            </template>
+          </DataTable>
+        </v-card>
+      </template>
+    </div>
+
+    <LibraryMoveDialog />
+  </div>
+</template>
+
+<style scoped>
+.filter-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex: 0 0 auto;
+}
+
+.filter-alert {
+  margin-top: 12px;
+}
+
+.alert-row__text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.missing-roots-list {
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.undo-banner__error {
+  margin-top: 4px;
+  color: var(--tone-error-fg);
+  font-weight: 600;
+}
+
+.suggestion-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.directory-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.mark-cell-btn {
+  display: inline-flex;
+  align-items: center;
+  border: 0;
+  padding: 2px 4px;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.mark-cell-btn:hover {
+  background: var(--surface-hover);
+}
+
+.mark-cell-btn:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.row-actions-wrap {
+  display: inline-flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 4px;
+  max-width: 260px;
+}
+
+.sort-badge {
+  display: inline-block;
+  margin-left: 3px;
+  padding: 0 4px;
+  border-radius: 4px;
+  background: var(--tone-primary-bg);
+  color: var(--tone-primary-fg);
+  font-size: 11px;
+  font-weight: 700;
+}
+</style>

@@ -13,7 +13,7 @@ Two copies of the same fact, on purpose:
   to filter by class and time.
 
 A repeated problem is one row: the same key (level, area, subject) updates its
-counter and its last-seen time instead of flooding the list. The text file keeps
+counter and its last-seen time so repeated problems do not flood the list. The text file keeps
 every occurrence, because that is what a log file is for.
 """
 

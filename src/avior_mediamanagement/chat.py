@@ -48,7 +48,7 @@ async def _turn(
 ) -> dict[str, object]:
     """One model turn, spoken in the dialect the endpoint understands.
 
-    `openai` posts to /chat/completions and takes the tool arguments as a JSON
+    `openai` posts to /chat/completions and expects tool arguments as a JSON
     string. `ollama` posts to the native /api/chat, where `num_ctx` can be set
     per request - the OpenAI-compatible path silently ignores that field, which
     is why a fallback instance with a small context needs the native one.
@@ -61,7 +61,7 @@ async def _turn(
         if base.endswith("/v1"):
             base = base[: -len("/v1")]
     elif base.count("/") <= 2:
-        # "http://host:11434" has no path; the OpenAI-compatible endpoint is /v1.
+        # "http://host:11434" does not include a path; the OpenAI-compatible endpoint is /v1.
         base += "/v1"
     if endpoint.get("api") == "ollama":
         options: dict[str, object] = {"temperature": 0.2}
@@ -215,7 +215,7 @@ def result_view(
     """The rows an operator should see, in a shape that fits a panel.
 
     `tail` adds the last rows as well. "Die neuesten" is a common question, and a
-    list that only carries its beginning made the model invent the end: asked for
+    list that only includes its beginning made the model invent the end: asked for
     the newest episodes it produced "Die letzte Chance (Nachspiel 7)" - numbers
     and titles that exist nowhere.
     """
@@ -244,8 +244,8 @@ def result_view(
 
 # A recording path as the tools print it. Deliberately greedy: a wrong path has
 # to be caught too, so the pattern must not depend on the path being real.
-# File names carry spaces ("In aller Freundschaft (1152) - Titel.mkv"), so the
-# match must run to the first ".mkv" of the line instead of stopping at a space.
+# File names contain spaces ("In aller Freundschaft (1152) - Titel.mkv"), so the
+# match must run to the first ".mkv" of the line and not stop at a space.
 _PATH_IN_REPLY = re.compile(r"/media/[^\n]*?\.mkv")
 
 
@@ -324,7 +324,7 @@ def misplaced_episodes(
     Asked for episode 334, the model wrote "In aller Freundschaft (334) -
     Schadensbegrenzung" and linked episode 3: it had number and title in separate
     fields and paired the number from the question with the first row. A number in
-    the answer must come with the episode title its own row carries.
+    the answer must come with the episode title from its own row.
     """
     rows: dict[int, dict[str, object]] = {}
     for result in results:
@@ -374,7 +374,7 @@ _STATED_COUNT = re.compile(
 def _collapse_duplicate_lines(reply: str) -> tuple[str, list[str]]:
     """Remove a line the model wrote twice, keeping the first occurrence.
 
-    The result held one row and the answer listed it twice; a repeated line is
+    The result contained one row and the answer listed it twice; a repeated line is
     the one error a text answer shows on its face.
     """
     seen: set[str] = set()
@@ -464,8 +464,8 @@ def _extremes(
 
     "Die neuesten Episoden" was answered with the oldest ones, because the last
     rows of a number-sorted library are the files without a number - they sort
-    last and carry no episode number to cite. The extremes are named explicitly
-    instead of leaving the interpretation to the model.
+    last and include no episode number to cite. The extremes are named explicitly
+    so the model does not have to infer them.
     """
     if not rows:
         return [], []
@@ -547,7 +547,7 @@ def tool_budget(
 
     Ollama truncates silently when the prompt exceeds `num_ctx`, and a truncated
     payload is what made the model pair episode 334 with the title of row 3. The
-    window is known, so the budget is computed instead of configured: what the
+    window is known, so the budget is computed automatically from the window: what the
     system prompt, the tool schemas and the history already need comes off the
     top, and the result gets the rest.
     """
@@ -565,7 +565,7 @@ def tool_budget(
 def tool_content(result: Mapping[str, object], limit_chars: int) -> str:
     """The tool message for the model, always valid JSON.
 
-    A hard cut at a fixed number of characters used to slice the result in the
+    A hard cut at a fixed number of characters would slice the result in the
     middle of an object: asked for 327 episodes, the model received 6000
     characters of broken JSON - the counts and the first rows - and answered
     from whatever it could still parse. Now the full result goes out when it
@@ -600,8 +600,8 @@ def tool_content(result: Mapping[str, object], limit_chars: int) -> str:
         text_out = json.dumps(view, ensure_ascii=False, default=str)
         if len(text_out) <= limit_chars:
             return text_out
-    # Nothing smaller fits: the smallest view still carries the counts, the note
-    # and the extremes, because those are the answer - the rows are the evidence.
+    # Nothing smaller fits: the smallest view still includes the counts, the note
+    # and the extremes, because those are the answer and the rows are the evidence.
     fallback = result_view(result, rows=2, tail=2)
     newest, oldest = _extremes(_source_rows(result), count=3)
     fallback["rows_shown"] = len(fallback.get("rows") or []) + len(
@@ -618,7 +618,7 @@ def tool_content(result: Mapping[str, object], limit_chars: int) -> str:
     )
     return json.dumps({"note": fallback.pop("note"), **fallback}, ensure_ascii=False, default=str)
 
-# The date is part of the prompt because a small model has no clock: asked what
+# The date is part of the prompt because a small model does not have a clock: asked what
 # airs tonight, it posted a window for October 2023 and reported "nothing on
 # ARTE" - the tool worked, the invented dates did not.
 SYSTEM_PROMPT = """Du bist der Assistent eines DVBViewer-Timer-Dienstes.
@@ -885,7 +885,7 @@ async def _load(
 ) -> bool:
     """Tell the host to load our model, and wait for that.
 
-    A load request carries no conversation. The model is stateless: every turn
+    A load request sends no conversation. The model is stateless: every turn
     brings its own history, so an empty prompt here cannot displace the chat the
     operator is in the middle of.
     """
@@ -962,11 +962,11 @@ async def _preferred(
 ) -> list[Mapping[str, object]]:
     """The endpoints in the order to try them.
 
-    1. A host that holds our model answers "ready?" - the fastest one wins, a
+    1. A host with our model loaded answers "ready?": the fastest one wins, a
        loaded but silent host comes next.
     2. A host with a *different* model would have to swap it, so the other
        instance is preferred over it.
-    3. When no host holds our model, the first one is told to load it and gets
+    3. When no host has our model loaded, the first one is told to load it and gets
        `load_timeout` seconds to do so; measured 13 s for a 3.9 GB quantisation.
     """
     states = await asyncio.gather(
@@ -1020,8 +1020,8 @@ async def chat(
 ) -> dict[str, object]:
     """Run the conversation until the model answers without a tool call.
 
-    The whole conversation the client sent is passed on - every endpoint the turn
-    reaches gets the same list, so a switch mid-turn keeps the context. Only a
+    The whole conversation the client sent is passed on: every endpoint the turn
+    queries gets the same list, so a switch mid-turn keeps the context. Only a
     very long thread is trimmed to `history` messages, because the context window
     is finite; the newest ones are the ones a follow-up refers to.
 
@@ -1066,14 +1066,14 @@ async def chat(
             # Re-ordered every round: an endpoint that just timed out is tried
             # last in the next one, so its budget is not spent twice.
             ordered = await _preferred(http, endpoints, ready_timeout, load_timeout)
-            # The window is known per endpoint, so the request is made to fit it
-            # instead of hoping the configured limits do. Trimming keeps the
+            # The window is known per endpoint, so the request is trimmed to fit it
+            # automatically. Trimming keeps the
             # newest turns, which is what a follow-up refers to.
             fit_conversation(conversation, tools, ordered[active].get("num_ctx") if ordered else None)
             choice: dict[str, object] | None = None
             last_error: Exception | None = None
-            # First the short budget against every endpoint: an average answer
-            # arrives in under ten seconds, so a host that is silent after that
+            # First try the short budget against every endpoint: an average answer
+            # finishes in under ten seconds, so a host that is silent after that
             # is busy or cold and the next one is tried. Only when nobody
             # answered in time is the long budget spent - a list of a hundred
             # films legitimately needs a minute.
@@ -1115,8 +1115,8 @@ async def chat(
                 wrong = misplaced_episodes(answer, results)
                 asked = unanswered_numbers(question, answer)
                 if (wrong or asked) and results and not retried:
-                    # One correction, not a loop: the row carries the truth, so the
-                    # model is told what it is instead of being asked to try harder.
+                    # One correction, never a loop: the row has the real value, so the
+                    # model receives the correction directly.
                     retried = True
                     by_number = {
                         row.get("number"): row

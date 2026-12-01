@@ -44,7 +44,7 @@ POOL_NAME = re.compile(
 )
 
 # Which files belong to one recording. Everything sharing the stem is moved
-# together, so an archive never holds half a recording.
+# together, so an archive never contains half a recording.
 SIDECAR_SUFFIXES = (".log", ".ts.INFO.log", ".txt")
 
 
@@ -152,7 +152,7 @@ class PoolScan:
     def move_candidate(self, stem: str) -> PoolRecording | None:
         """The recording a move request names, matched or not.
 
-        The task lists the recordings the library does not hold as "unique" as
+        The task lists the recordings missing from the library as "unique" as
         well - the operator may move those by hand into the working folder.
         """
         return next((recording for recording in self.recordings if recording.stem == stem), None)
@@ -161,7 +161,7 @@ class PoolScan:
 def sidecar_fields(path: Path, *, as_written: bool = False) -> dict[str, str]:
     """The `key=value` lines of a DVBViewer `.txt`, first occurrence wins.
 
-    `as_written` keeps the bytes Avior-Go reads instead of the decoded text; the
+    `as_written` keeps the raw bytes Avior-Go reads (ignoring Unicode decoding); the
     name built from those bytes is the one its file names answer to.
     """
     try:
@@ -200,7 +200,7 @@ def siblings_of(source: Path, stem: str) -> tuple[Path, ...]:
             if entry.is_file():
                 found.append(entry)
         except OSError:
-            # A file the media server still holds open is not a reader's problem.
+            # A file the media server still keeps open cannot be read yet.
             continue
     return tuple(sorted(found))
 
@@ -315,8 +315,8 @@ def pool_identity(recording: PoolRecording, policy: PoolPolicy) -> PoolIdentity:
         ) or title
 
     name = build(recording.title, recording.info_line or "")
-    # A sidecar written in an ANSI code page decodes for display but reaches
-    # Avior-Go as bytes, and its file names carry those bytes. The second name is
+    # A sidecar written in an ANSI code page decodes for display but passes to
+    # Avior-Go as raw bytes, and its file names use those bytes. The second name is
     # byte-faithful, so its key is the one the library entry answers to.
     written = (
         build(recording.title, recording.raw_info_line or "")
@@ -400,7 +400,7 @@ def library_candidates(
         return same_year
 
     # The bare name belongs to a film from another year, so Avior-Go would have
-    # written "Name (YYYY)". The same second step the planner takes.
+    # written "Name (YYYY)". Mirrors the same second step used by the planner.
     for key in identity.keys:
         for movie in index.by_name_key.get(f"{key}{identity.year}", ()):
             if movie_year(movie) in (None, identity.year):
@@ -420,7 +420,7 @@ def scan_pool(
     """Match every recording in the pool against the current library index.
 
     A name match places a recording in the library group regardless of quality.
-    The match carries a separate verdict comparing the pool and library copies.
+    The match includes a separate verdict comparing the pool and library copies.
     The scan is read-only and leaves moves to the operator.
     """
     policy = policy or PoolPolicy()
@@ -483,7 +483,7 @@ def scan_pool(
     )
 
 
-# What counts as the recording itself. The pool holds whatever the media server
+# What counts as the recording itself. The pool contains whatever the media server
 # wrote; a name-based search for ".ts" missed the .mkv and .mp4 recordings, and
 # without a path the row had no play link.
 VIDEO_SUFFIXES = frozenset({".ts", ".mkv", ".mp4", ".m2ts", ".mpg", ".mpeg", ".avi", ".mov", ".webm"})
@@ -674,9 +674,9 @@ def move_to_archive(
 ) -> MoveOutcome:
     """Move the given recordings - all their files - into the archive folder.
 
-    Used by both tasks: a duplicate the library already holds, and a recording
+    Used by both tasks: a duplicate the library already has, and a recording
     that ran shorter than its slot. ``target`` replaces the archive when the
-    operator wants the recording worked through elsewhere instead of discarded.
+    operator wants the recording processed elsewhere without discarding it.
     Only stems the scan returned for a move are accepted, so a stale request can
     never move a file that has since become fine. Nothing is overwritten and
     nothing is deleted.
@@ -857,7 +857,7 @@ class ShortScan:
     scanned_at: datetime | None = None
     # A short pool is a pool like any other: its recordings are also checked
     # against the library, because a broken file whose film the library already
-    # holds needs no re-encode - it belongs in the recycle bin.
+    # has needs no re-encode and belongs in the recycle bin.
     duplicates: tuple[ShortRecording, ...] = ()
     unique: tuple[ShortRecording, ...] = ()
     # One indexed library copy per recording name, regardless of which copy is better.
@@ -911,7 +911,7 @@ def scan_short(
 
     Read-only. The accepted shortfall grows with the slot length, so a five
     minute gap matters for a 45 minute episode and not for a 150 minute film.
-    Each entry carries the name Avior-Go would write, so the list reads like the
+    Each entry includes the name Avior-Go would write, so the list reads like the
     library will read once the file is converted.
     """
     policy = policy or PoolPolicy()

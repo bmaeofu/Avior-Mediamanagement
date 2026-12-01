@@ -1,13 +1,13 @@
-"""Accounts, sessions and the role a request carries.
+"""Accounts, sessions and the role a request has.
 
-Three roles: `admin` changes everything and is the only one that manages
+Three roles: `admin` changes everything and is the only one that creates and edits
 accounts, `user_ti` may also plan timers, `user_ro` watches. A password is stored
 as PBKDF2-SHA256 with a per-user salt; a session token is random and only its
 SHA-256 goes into the database, so a copied state directory does not hand out
 logins.
 
 A new account starts with a password the administrator set, and the first login
-must replace it. Nothing else in the service knows what a password is.
+must replace it. Only this module reads or verifies passwords.
 """
 
 from __future__ import annotations
@@ -53,7 +53,7 @@ class User:
     role: str
     must_change_password: bool
     created_at: str = ""
-    # "local" for a password account, "oidc" for one the identity provider owns.
+    # "local" for a password account, "oidc" for one provisioned by the identity provider.
     source: str = "local"
     password_changed_at: str = ""
     # Filled by the provider on every sign-in; empty for a local account.

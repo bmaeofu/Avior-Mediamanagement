@@ -33,8 +33,8 @@ class ReconcileReport:
 class _TimerCache:
     """One timer-list snapshot per mutation, not per intent.
 
-    Every intent used to re-fetch the list: with ~600 intents and a 3 MB
-    response that took minutes. The list is re-read after a write, because that
+    Re-fetching the full ~3 MB list for every intent across ~600 intents would
+    take minutes, so this cache reads the list once and re-reads after a write, because that
     is when it can have changed, and reused while nothing is written.
     """
 
@@ -419,7 +419,7 @@ async def _submit_timer_add(
     try:
         await client.add_timer(event, options)
     except Exception as exc:
-        # The request may have reached DVBMS before the connection failed, so
+        # The request may have been applied by DVBMS before the connection failed, so
         # the entry is left for the confirmation pass to resolve. The caller
         # counts consecutive failures to stop a cycle against a dead endpoint.
         registry.fail_operation(operation.operation_id, str(exc))
@@ -719,7 +719,7 @@ def _timer_for_intent(
 
 
 class _TimerIndex:
-    """Lookup by identity instead of scanning the whole timer list.
+    """Lookup by identity in O(1) without scanning the whole timer list.
 
     _same_event normalises two titles per comparison, so searching a 3103-timer
     list once per intent cost more than every DVBMS request together. The
@@ -887,7 +887,7 @@ def _same_event(event: EpgEvent, timer: TimerRecord) -> bool:
 def _still_present(
     owner: ManagedTimer, timer_id: str, timers: Sequence[TimerRecord]
 ) -> bool:
-    """Whether the timer that was just deleted still appears in the list.
+    """Whether the timer that was just deleted is still in the list.
 
     Only the identity counts. A timer with the same signature records the same
     airing but is a different timer: deleting ours leaves the twin, and
@@ -910,7 +910,7 @@ def _slot_is_running(timer: TimerRecord, now: datetime | None = None) -> bool:
     """True while the timer's slot covers this moment.
 
     DVBMS marks a capturing timer with `<Recording>1</Recording>`, but that flag
-    arrives from the media server and was seen to be 0 while a recording was
+    comes from the media server and was seen to be 0 while a recording was
     running. The slot is the second witness: between start and stop a delete
     would cut a recording short, so such a timer waits for the next cycle.
     """
@@ -926,8 +926,8 @@ def _slot_is_running(timer: TimerRecord, now: datetime | None = None) -> bool:
 def _slot_is_frozen(timer: TimerRecord, window_minutes: int) -> bool:
     """True when the timer's recording starts now or within the freeze window.
 
-    The planner hands every cycle a fresh picture, and a correction that arrives
-    minutes before the start can no longer be undone - the recording would miss
+    The planner hands every cycle a fresh picture, and a late correction
+    minutes before the start can no longer be undone: the recording would miss
     its beginning. Such a timer waits for the next cycle instead; new timers for
     a slot that has not started are unaffected, because adding cannot break one.
     """
@@ -1043,6 +1043,52 @@ def _timer_for_owner(owner: ManagedTimer, timers: Sequence[TimerRecord]) -> Time
     return by_signature[0] if len(by_signature) == 1 else None
 
 
+class TimerOwnerIndex:
+    """Pre-indexed O(1) lookup with exact parity to `_timer_for_owner`."""
+
+    def __init__(self, timers: Sequence[TimerRecord]) -> None:
+        self._by_guid: dict[str, list[TimerRecord]] = {}
+        self._by_id: dict[str, list[TimerRecord]] = {}
+        self._by_slot: dict[str, list[TimerRecord]] = {}
+        self._by_signature: dict[str, list[TimerRecord]] = {}
+        for timer in timers:
+            if timer.guid:
+                self._by_guid.setdefault(timer.guid, []).append(timer)
+            if timer.timer_id:
+                self._by_id.setdefault(timer.timer_id, []).append(timer)
+            self._by_slot.setdefault(_slot_key_for(timer), []).append(timer)
+            self._by_signature.setdefault(_timer_signature(timer), []).append(timer)
+
+    def find(self, owner: ManagedTimer) -> TimerRecord | None:
+        if owner.timer_guid:
+            by_guid = self._by_guid.get(owner.timer_guid)
+            if by_guid and len(by_guid) == 1:
+                return by_guid[0]
+        if owner.timer_id:
+            by_id = self._by_id.get(owner.timer_id)
+            if by_id and len(by_id) == 1:
+                return by_id[0]
+        if owner.event_key:
+            by_key = self._by_slot.get(owner.event_key)
+            if by_key and len(by_key) == 1:
+                return by_key[0]
+        if owner.event_aliases:
+            matched_alias: TimerRecord | None = None
+            count = 0
+            for alias in set(owner.event_aliases):
+                hits = self._by_slot.get(alias)
+                if not hits:
+                    continue
+                count += len(hits)
+                if count > 1:
+                    break
+                matched_alias = hits[0]
+            if count == 1:
+                return matched_alias
+        by_signature = self._by_signature.get(owner.timer_signature)
+        return by_signature[0] if by_signature and len(by_signature) == 1 else None
+
+
 def _managed_record_for_timer(timer: TimerRecord, owners: Sequence[ManagedTimer]) -> ManagedTimer | None:
     matches = [
         owner for owner in owners
@@ -1134,7 +1180,7 @@ def _timer_identity(timer: TimerRecord) -> tuple[str, ...]:
 def _duplicate_api_timers(
     live: Sequence[TimerRecord], registry: TimerRegistry
 ) -> list[TimerRecord]:
-    """Timers that record a broadcast the registry already holds a timer for.
+    """Timers that record a broadcast the registry already tracks with a timer.
 
     A timer the service added but never recorded - because DVBMS answered late
     while it had executed the add - stays in the list beside the one the next

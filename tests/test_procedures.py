@@ -236,6 +236,7 @@ def test_the_catalogue_documents_parameters_and_results() -> None:
     }
 
 
+@pytest.mark.slow
 def test_the_api_serves_the_catalogue_and_the_library(tmp_path: Path) -> None:
     config_path = tmp_path / "config.yaml"
     write_config(config_path)
@@ -275,6 +276,7 @@ def test_the_api_serves_the_catalogue_and_the_library(tmp_path: Path) -> None:
     assert planned_response.json()["from"] <= planned_response.json()["to"]
 
 
+@pytest.mark.slow
 def test_an_unknown_scope_is_rejected(tmp_path: Path) -> None:
     config_path = tmp_path / "config.yaml"
     write_config(config_path)
@@ -429,6 +431,7 @@ def test_the_reasoning_setting_maps_to_both_dialects() -> None:
     assert "think" not in compatible
 
 
+@pytest.mark.slow
 def test_the_library_index_survives_a_restart(tmp_path: Path) -> None:
     """A restart must not answer "we have nothing" until the next cycle."""
     from avior_mediamanagement.library import build_index, library_from_payload, library_payload
@@ -475,6 +478,7 @@ def test_the_library_index_survives_a_restart(tmp_path: Path) -> None:
     assert library_from_payload(library_payload(library)) is not None
 
 
+@pytest.mark.slow
 def test_an_unreadable_library_file_is_not_fatal(tmp_path: Path) -> None:
     from avior_mediamanagement.library import library_from_payload
 
@@ -497,6 +501,7 @@ def test_an_unreadable_library_file_is_not_fatal(tmp_path: Path) -> None:
     assert app.state.timer_service.last_library is None
 
 
+@pytest.mark.slow
 def test_a_replan_reuses_the_snapshot_and_the_library(tmp_path: Path) -> None:
     """A rule change needs classify, plan and commit - not a fetch and a scan."""
 
@@ -537,6 +542,7 @@ def test_a_replan_reuses_the_snapshot_and_the_library(tmp_path: Path) -> None:
     assert dvbms.epg_reads == before, "the replan must not read the EPG again"
 
 
+@pytest.mark.slow
 def test_a_dry_run_plans_without_writing(tmp_path: Path) -> None:
     """After a rule change: the dry run reports, the replan applies."""
     import yaml
@@ -585,6 +591,7 @@ def test_a_dry_run_plans_without_writing(tmp_path: Path) -> None:
     assert after_real < scheduled, "the replan applies the new rule"
 
 
+@pytest.mark.slow
 def test_a_run_records_how_many_timers_it_left_managed(tmp_path: Path) -> None:
     """Run history answers "how many timers did this cycle leave behind"."""
 
@@ -708,6 +715,7 @@ def test_the_plan_summary_counts_the_skip_reasons() -> None:
     assert "add" in summary["by_action"]
 
 
+@pytest.mark.slow
 def test_the_llm_context_defines_every_tool_it_ships_with(tmp_path: Path) -> None:
     """The glossary must not drift away from the catalogue."""
     config_path = tmp_path / "config.yaml"
@@ -1701,166 +1709,6 @@ def test_library_series_sorts_before_paging() -> None:
     assert first["total"] == 1
     assert first["series"][0]["name"] == "Alpha"
     assert second["series"] == []
-
-
-    from avior_mediamanagement.config import load_config
-    patterns = load_config("config.example.yaml", {}).series.episode_patterns
-    result = series_episodes(
-        "Morden im Norden",
-        decisions=[],
-        timer_rows=[],
-        library=[
-            recording("Morden im Norden - Am Abgrund (2024)"),
-            recording("Morden im Norden - Andere Folge"),
-            recording("Morden im Norden - Noch eine Folge"),
-        ],
-        patterns=patterns,
-        today=date(2026, 11, 1),
-    )
-
-    assert result["library_count"] == 3
-    assert "Am Abgrund" in {row["episode"] for row in result["library"]}
-
-def test_library_series_deduplicates_year_variants_for_known_episode() -> None:
-    import avior_mediamanagement.procedures as procedures_module
-    from avior_mediamanagement.config import load_config
-
-    patterns = load_config("config.example.yaml", {}).series.episode_patterns
-    library = [
-        recording("Morden im Norden - Am Abgrund"),
-        recording("Morden im Norden - Am Abgrund (2024)"),
-        recording("Morden im Norden - Andere Folge"),
-        recording("Morden im Norden - Noch eine Folge"),
-    ]
-    result = procedures_module.library_series(library, episode_patterns=patterns)
-
-    row = next(row for row in result["series"] if row["name"] == "Morden im Norden")
-    assert row["episodes"] == 3
-    detail = series_episodes(
-        "Morden im Norden",
-        decisions=[],
-        timer_rows=[],
-        library=library,
-        patterns=patterns,
-        today=date(2026, 11, 1),
-    )
-    episode = next(row for row in detail["library"] if row["episode"] == "Am Abgrund")
-    assert episode["copies"] == 2
-
-def test_library_series_does_not_promote_unrecognized_dashed_title() -> None:
-    import avior_mediamanagement.procedures as procedures_module
-
-    result = procedures_module.library_series([recording("Film - Subtitle")])
-
-    assert result["total"] == 0
-    assert result["series"] == []
-
-
-def test_library_series_preserves_marker_based_spinoffs() -> None:
-    import avior_mediamanagement.procedures as procedures_module
-    from avior_mediamanagement.config import load_config
-
-    patterns = load_config("config.example.yaml", {}).series.episode_patterns
-    result = procedures_module.library_series(
-        [
-            recording("In aller Freundschaft - Die jungen Ärzte (120) - Versteckte Wunden"),
-            recording("In aller Freundschaft - Die jungen Ärzte (121) - Neue Wege"),
-        ],
-        episode_patterns=patterns,
-    )
-
-    assert result["total"] == 1
-    assert result["series"][0]["name"] == "Die jungen Ärzte"
-    assert result["series"][0]["episodes"] == 2
-
-
-def test_library_series_counts_known_seasons_and_leaves_unknown_missing() -> None:
-    import avior_mediamanagement.procedures as procedures_module
-    from avior_mediamanagement.config import load_config
-
-    patterns = load_config("config.example.yaml", {}).series.episode_patterns
-    library = [
-        recording("Morden im Norden S01E01 - Erste Folge"),
-        recording("Morden im Norden S01E02 - Zweite Folge"),
-        recording("Morden im Norden S02E01 - Dritte Folge"),
-        recording("SOKO Wismar - Folge eins"),
-        recording("SOKO Wismar - Folge zwei"),
-        recording("SOKO Wismar - Folge drei"),
-    ]
-
-    result = procedures_module.library_series(library, episode_patterns=patterns)
-    rows = {row["name"]: row for row in result["series"]}
-
-    assert rows["Morden im Norden"]["seasons"] == 2
-    assert rows["Morden im Norden"]["episodes"] == 3
-    assert rows["SOKO Wismar"]["seasons"] is None
-
-
-def test_library_series_filters_membership_but_keeps_full_counts() -> None:
-    import avior_mediamanagement.procedures as procedures_module
-    from avior_mediamanagement.config import load_config
-
-    patterns = load_config("config.example.yaml", {}).series.episode_patterns
-    library = [
-        recording("Morden im Norden - Am Abgrund"),
-        recording("Morden im Norden - Andere Folge"),
-        recording("Morden im Norden - Noch eine Folge"),
-    ]
-    ids_by_path = {movie.path.as_posix(): index for index, movie in enumerate(library, start=1)}
-    indexed_metadata = {
-        movie.path.as_posix(): {
-            "video_mtime": movie.modified,
-            "genre": "crime" if index == 1 else "drama",
-            "year": 2024 if index == 1 else 2020,
-            "recorded_at": "2026-11-20T20:00:00" if index == 1 else "2025-01-01T20:00:00",
-        }
-        for index, movie in enumerate(library, start=1)
-    }
-
-    result = procedures_module.library_series(
-        library,
-        episode_patterns=patterns,
-        indexed_metadata=indexed_metadata,
-        mark_status_ids=frozenset({1}),
-        tmdb_of=lambda path: ids_by_path[path],
-        genre_filter="crime",
-        year_from=2024,
-        year_to=2024,
-        from_date="2026-11-20",
-        to_date="2026-11-20",
-    )
-
-    assert result["total"] == 1
-    assert result["series"][0]["name"] == "Morden im Norden"
-    assert result["series"][0]["episodes"] == 3
-    assert result["series"][0]["seasons"] is None
-
-
-def test_library_series_sorts_before_paging() -> None:
-    import avior_mediamanagement.procedures as procedures_module
-    from avior_mediamanagement.config import load_config
-
-    patterns = load_config("config.example.yaml", {}).series.episode_patterns
-    library = [
-        recording("Alpha - Erste Folge"),
-        recording("Alpha - Zweite Folge"),
-        recording("Alpha - Dritte Folge"),
-        recording("Beta (120) - Eine Folge"),
-    ]
-
-    first = procedures_module.library_series(
-        library, episode_patterns=patterns, sort="episodes-desc", limit=1, offset=0
-    )
-    second = procedures_module.library_series(
-        library, episode_patterns=patterns, sort="episodes-desc", limit=1, offset=1
-    )
-
-    assert first["total"] == 1
-    assert first["series"][0]["name"] == "Alpha"
-    assert second["series"] == []
-
-
-
 
 
 def test_new_arrivals_are_rendered_with_count_and_rows() -> None:

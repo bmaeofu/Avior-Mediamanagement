@@ -25,7 +25,7 @@ class DuplicatePolicy:
 
     ``strip_patterns`` decide which names count as the same work: they are
     removed before the comparison key is built. The two actions decide what
-    Avior-Go does with a new recording that duplicates an existing file — the
+    Avior-Go does with a new recording that duplicates an existing file: the
     timer service mirrors that decision, because a recording that Avior-Go
     discards is a wasted timer.
     """

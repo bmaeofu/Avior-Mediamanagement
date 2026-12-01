@@ -6,33 +6,53 @@ const ZONE_SUFFIX = /(?:Z|[+-]\d{2}:\d{2})$/i;
 // "27 Dec 2014" in English.
 const LOCALE_TAGS: Record<string, string> = { de: "de-DE", en: "en-GB" };
 
+type FormatMode = "datetime" | "time";
+
+const formatterCache = new Map<string, Intl.DateTimeFormat>();
+
 function localeTag(): string {
   return LOCALE_TAGS[locale.value] ?? "en-GB";
+}
+
+function getFormatter(tag: string, timeZone: string, mode: FormatMode): Intl.DateTimeFormat {
+  const key = `${tag}|${timeZone}|${mode}`;
+  let formatter = formatterCache.get(key);
+  if (!formatter) {
+    const options: Intl.DateTimeFormatOptions =
+      mode === "datetime"
+        ? {
+            day: "2-digit",
+            month: "short",
+            year: "numeric",
+            hour: "2-digit",
+            minute: "2-digit",
+            hourCycle: "h23",
+            timeZone,
+          }
+        : {
+            hour: "2-digit",
+            minute: "2-digit",
+            hourCycle: "h23",
+            timeZone,
+          };
+    formatter = new Intl.DateTimeFormat(tag, options);
+    formatterCache.set(key, formatter);
+  }
+  return formatter;
 }
 
 export function formatServiceTime(value: string, timezone: string): string {
   const hasTimezone = ZONE_SUFFIX.test(value);
   const date = new Date(hasTimezone ? value : `${value}Z`);
   if (Number.isNaN(date.getTime())) return value;
-  return new Intl.DateTimeFormat(localeTag(), {
-    day: "2-digit",
-    month: "short",
-    year: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-    hourCycle: "h23",
-    timeZone: hasTimezone ? timezone : "UTC",
-  }).format(date);
+  const zone = hasTimezone ? timezone : "UTC";
+  return getFormatter(localeTag(), zone, "datetime").format(date);
 }
 
 export function formatServiceTimeOnly(value: string, timezone: string): string {
   const hasTimezone = ZONE_SUFFIX.test(value);
   const date = new Date(hasTimezone ? value : `${value}Z`);
   if (Number.isNaN(date.getTime())) return value;
-  return new Intl.DateTimeFormat(localeTag(), {
-    hour: "2-digit",
-    minute: "2-digit",
-    hourCycle: "h23",
-    timeZone: hasTimezone ? timezone : "UTC",
-  }).format(date);
+  const zone = hasTimezone ? timezone : "UTC";
+  return getFormatter(localeTag(), zone, "time").format(date);
 }

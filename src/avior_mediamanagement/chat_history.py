@@ -127,9 +127,9 @@ class ChatHistory:
         served_by: dict[str, object] | None = None,
         took_seconds: float = 0.0,
     ) -> str:
-        """Store the thread the client holds, plus the answer just written.
+        """Store the thread the client sent, plus the answer just written.
 
-        The client sends back the messages it holds, so their attribution has to
+        The client sends back its messages, so their attribution has to
         survive the round trip; the answer written now gets the attribution of
         this turn.
         """
@@ -139,7 +139,7 @@ class ChatHistory:
                 "content": message.get("content") or "",
                 "served_by": message.get("served_by") or {},
                 "took_seconds": message.get("took_seconds") or 0.0,
-                # The answer's own tool calls carry its playback links. Keeping
+                # Each answer's tool calls include its playback links. Keeping
                 # them only for the newest answer left every earlier answer
                 # without its links after a reload.
                 "tool_calls": list(message.get("tool_calls") or []),

@@ -1,0 +1,1147 @@
+<script setup lang="ts">
+import { computed } from "vue";
+import DateField from "../components/DateField.vue";
+import SearchHelp from "../components/SearchHelp.vue";
+import {
+  DataTable,
+  EmptyState,
+  FilterBar,
+  MetricCard,
+  PathBadge,
+  RowActionBtn,
+  SectionHeader,
+  StatusPill,
+  TablePager,
+  type DataTableColumn,
+  type StatusTone,
+} from "../components/ui";
+import { dateLocaleTag, formatBytes } from "../composables/formatters";
+import { useAppState } from "../composables/useAppState";
+import type { GlobalSortField } from "../composables/useOverviewState";
+import { t, tServer } from "../i18n";
+import { formatServiceTimeOnly } from "../time";
+import { timerDurationMinutes } from "../timerPolicy";
+import type { LibraryRow, TimerRecord } from "../types";
+import LibraryMoveDialog from "./LibraryMoveDialog.vue";
+
+const { core, overview, library, marks, dialogs, timers, config } = useAppState();
+
+const dateLocale = computed(() => dateLocaleTag());
+const timezone = computed(
+  () => core.status.value?.timezone ?? config.config.value?.timer.timezone ?? "Europe/Berlin",
+);
+const isAdmin = computed(() => core.session.value?.role === "admin");
+
+function toTone(color: string): StatusTone {
+  switch (color) {
+    case "primary":
+    case "success":
+    case "warning":
+    case "error":
+    case "info":
+    case "secondary":
+      return color;
+    default:
+      return "neutral";
+  }
+}
+
+function markStatusTone(status: string | null | undefined): StatusTone {
+  switch (status) {
+    case "gesehen":
+      return "success";
+    case "schauen":
+      return "info";
+    case "neu":
+      return "primary";
+    case "kein_interesse":
+      return "neutral";
+    default:
+      return "neutral";
+  }
+}
+
+// Media Library table (server-backed sort via overview.toggleGlobalSort)
+const libraryColumns = computed<DataTableColumn<LibraryRow>[]>(() => [
+  {
+    key: "name",
+    label: t("Name"),
+    cycleKeys: ["name", "episode"],
+    minWidth: "240px",
+  },
+  { key: "genre", label: t("Genre") },
+  { key: "year", label: t("Year"), numeric: true },
+  { key: "recorded", label: t("Recorded"), nowrap: true },
+  { key: "length", label: t("Length"), numeric: true, nowrap: true },
+  { key: "audio", label: t("Audio") },
+  { key: "rating", label: t("Rating"), numeric: true, width: "86px" },
+  { key: "status", label: t("Mark status"), nowrap: true, minWidth: "120px" },
+]);
+
+function onLibrarySort(key: string): void {
+  const mapped: GlobalSortField = key === "episode" ? "name" : (key as GlobalSortField);
+  overview.toggleGlobalSort(mapped);
+}
+
+// Recording Drive table (fully independent client-side sort state per AGENTS.md)
+const recordingColumns = computed<DataTableColumn<LibraryRow>[]>(() => [
+  {
+    key: "name",
+    label: t("Name"),
+    minWidth: "240px",
+    sortBy: (row) => row.name || null,
+  },
+  {
+    key: "genre",
+    label: t("Genre"),
+    sortBy: (row) => row.genre || null,
+  },
+  {
+    key: "year",
+    label: t("Year"),
+    numeric: true,
+    sortBy: (row) => row.year ?? null,
+  },
+  {
+    key: "recorded",
+    label: t("Recorded"),
+    nowrap: true,
+    sortBy: (row) => row.recorded_at || null,
+  },
+  {
+    key: "length",
+    label: t("Length"),
+    numeric: true,
+    nowrap: true,
+    sortBy: (row) => row.duration_minutes ?? null,
+  },
+  {
+    key: "audio",
+    label: t("Audio"),
+    sortBy: (row) => row.audio || null,
+  },
+  {
+    key: "rating",
+    label: t("Rating"),
+    numeric: true,
+    width: "86px",
+    sortBy: (row) => row.rating ?? null,
+  },
+  {
+    key: "status",
+    label: t("Mark status"),
+    nowrap: true,
+    minWidth: "120px",
+    sortBy: (row) => (row.status ? marks.statusLabel(row.status) : null),
+  },
+]);
+
+// Overview Timers table (independent client-side sort state)
+const timerColumns = computed<DataTableColumn<TimerRecord>[]>(() => [
+  {
+    key: "programme",
+    label: t("Programme"),
+    minWidth: "240px",
+    sortBy: (row) => row.title || null,
+  },
+  {
+    key: "year",
+    label: t("Year"),
+    numeric: true,
+    sortBy: (row) => row.year ?? null,
+  },
+  {
+    key: "start",
+    label: t("Timer start"),
+    nowrap: true,
+    sortBy: (row) => row.start || null,
+  },
+  {
+    key: "channel",
+    label: t("Channel and slot"),
+    sortBy: (row) => row.channel_name || null,
+  },
+  {
+    key: "reason",
+    label: t("Programmed because"),
+    sortBy: (row) => tServer(row.reason) || null,
+  },
+  {
+    key: "state",
+    label: t("State"),
+    sortBy: (row) => (row.recording ? 0 : row.open ? 1 : 2),
+  },
+]);
+
+function formatSlot(timer: TimerRecord): string {
+  const start = formatServiceTimeOnly(timer.epg_start, timezone.value);
+  const stop = formatServiceTimeOnly(timer.epg_stop, timezone.value);
+  return `${start}–${stop}`;
+}
+
+function slotNote(timer: TimerRecord): string {
+  return timer.epg_source === "journal" ? "" : t("timer window");
+}
+
+function timerRuntime(timer: TimerRecord): string {
+  const minutes = timerDurationMinutes(timer);
+  return minutes === null ? "" : `${minutes} min`;
+}
+
+const globalPageSizes: number[] = [...overview.GLOBAL_PAGE_SIZES];
+const globalGenres: string[] = [...overview.globalGenres];
+
+function onGlobalLimitChange(value: number): void {
+  overview.globalLimit.value = value;
+  void overview.runGlobalSearch(true);
+}
+</script>
+
+<template>
+  <div class="overview-view view-stack">
+    <SectionHeader
+      :title="t('System overview')"
+      :eyebrow="t('Automatic selection')"
+      :help-text="
+        t(
+          'Monitoring and policy status. Matching events proceed automatically; no per-event approval is required.',
+        )
+      "
+    >
+      <template #actions>
+        <div
+          v-if="overview.globalLoading.value || core.pendingAreas.value.length"
+          class="search-status"
+        >
+          <v-progress-circular indeterminate size="12" width="2" color="primary" />
+          <span v-if="overview.globalLoading.value">{{
+            t("Searching the library and the recording drive …")
+          }}</span>
+          <span v-else>{{ t("Updating {areas} …", { areas: core.pendingLabel.value }) }}</span>
+        </div>
+        <v-btn
+          color="primary"
+          prepend-icon="mdi-sync"
+          :loading="core.reconciling.value"
+          :title="t('Fetches the EPG, scans the library, applies the rules and writes the timers.')"
+          @click="core.runReconciliation"
+        >
+          {{ t("Run full cycle") }}
+        </v-btn>
+      </template>
+    </SectionHeader>
+
+    <v-alert
+      v-if="isAdmin && library.libraryUndoAvailable.value"
+      type="info"
+      variant="tonal"
+      density="compact"
+    >
+      <div class="alert-row">
+        <span>
+          {{
+            t("The last media move can be undone ({count} items).", {
+              count: library.libraryUndoCount.value,
+            })
+          }}
+        </span>
+        <v-btn
+          size="small"
+          variant="outlined"
+          color="primary"
+          rounded="pill"
+          prepend-icon="mdi-undo"
+          :loading="library.libraryUndoBusy.value"
+          @click="library.undoLastLibraryMove"
+        >
+          {{ t("Undo last move") }}
+        </v-btn>
+      </div>
+      <div v-if="library.libraryUndoError.value" class="undo-banner__error">
+        {{ library.libraryUndoError.value }}
+      </div>
+    </v-alert>
+
+    <v-card class="content-card" elevation="0">
+      <SectionHeader
+        :level="3"
+        :title="t('Library, recording drive and timers')"
+        :eyebrow="t('Search everywhere')"
+      />
+
+      <FilterBar class="global-filters">
+        <v-text-field
+          :model-value="overview.globalQuery.value"
+          :label="t('Title, series or file name')"
+          class="filter-wide"
+          density="compact"
+          hide-details
+          clearable
+          prepend-inner-icon="mdi-magnify"
+          :loading="overview.globalLoading.value"
+          @update:model-value="overview.onGlobalQuery"
+        />
+        <DateField
+          :model-value="overview.globalFrom.value"
+          :label="t('Recorded from')"
+          class="filter-date"
+          @update:model-value="
+            (value) => {
+              overview.globalFrom.value = value;
+              overview.onGlobalFilter();
+            }
+          "
+        />
+        <DateField
+          :model-value="overview.globalTo.value"
+          :label="t('Recorded to')"
+          class="filter-date"
+          @update:model-value="
+            (value) => {
+              overview.globalTo.value = value;
+              overview.onGlobalFilter();
+            }
+          "
+        />
+        <v-select
+          v-model="overview.globalGenre.value"
+          :items="globalGenres"
+          :label="t('Genre')"
+          class="filter-genre"
+          density="compact"
+          hide-details
+          clearable
+          @update:model-value="overview.onGlobalFilter"
+        />
+        <v-text-field
+          v-model="overview.globalMinMinutes.value"
+          type="number"
+          min="0"
+          suffix="min"
+          :label="t('Duration from')"
+          class="filter-narrow"
+          density="compact"
+          hide-details
+          @update:model-value="overview.onGlobalFilter"
+        />
+        <v-text-field
+          v-model="overview.globalMaxMinutes.value"
+          type="number"
+          min="0"
+          suffix="min"
+          :label="t('Duration to')"
+          class="filter-narrow"
+          density="compact"
+          hide-details
+          @update:model-value="overview.onGlobalFilter"
+        />
+        <v-text-field
+          v-model="overview.globalYearFrom.value"
+          type="number"
+          min="1888"
+          :label="t('Year from')"
+          class="filter-year"
+          density="compact"
+          hide-details
+          @update:model-value="overview.onGlobalFilter"
+        />
+        <v-text-field
+          v-model="overview.globalYearTo.value"
+          type="number"
+          min="1888"
+          :label="t('Year to')"
+          class="filter-year"
+          density="compact"
+          hide-details
+          @update:model-value="overview.onGlobalFilter"
+        />
+        <v-select
+          v-model="overview.globalMarkStatus.value"
+          class="filter-status"
+          :items="marks.markStatusFilters.value"
+          item-title="title"
+          item-value="value"
+          :label="t('Mark status')"
+          density="compact"
+          hide-details
+          clearable
+          @update:model-value="overview.onGlobalFilter"
+        />
+        <v-select
+          :model-value="overview.globalLimit.value"
+          class="filter-narrow"
+          :items="globalPageSizes"
+          :label="t('Rows')"
+          density="compact"
+          hide-details
+          @update:model-value="(value) => onGlobalLimitChange(Number(value))"
+        />
+        <div class="filter-actions">
+          <SearchHelp />
+          <v-btn
+            icon="mdi-filter-remove-outline"
+            variant="text"
+            size="small"
+            :title="t('Clear filters')"
+            :aria-label="t('Clear filters')"
+            @click="overview.clearGlobalFilters"
+          />
+        </div>
+      </FilterBar>
+
+      <v-alert
+        v-if="overview.globalError.value"
+        type="error"
+        variant="tonal"
+        density="compact"
+        class="filter-alert"
+      >
+        {{ overview.globalError.value }}
+      </v-alert>
+
+      <div
+        v-if="overview.globalQuery.value.trim() || overview.globalHasFilters.value"
+        class="global-results view-stack"
+      >
+        <p class="filter-note">{{ overview.globalSortLabel.value }}</p>
+
+        <v-alert
+          v-if="
+            overview.globalMetadataPresentation.value.indexing ||
+            overview.globalMetadataPresentation.value.pending ||
+            overview.globalMetadataPresentation.value.countsPartial
+          "
+          type="info"
+          variant="tonal"
+          density="compact"
+          role="status"
+          aria-live="polite"
+        >
+          <v-progress-linear
+            v-if="overview.globalMetadataPresentation.value.indexing"
+            :model-value="overview.globalMetadataPresentation.value.percent"
+            height="3"
+            color="primary"
+            class="mb-1"
+            :aria-label="t('Metadata index progress')"
+          />
+          <div v-if="overview.globalMetadataPresentation.value.indexing">
+            {{
+              t("Metadata index: {processed} of {total} recordings processed.", {
+                processed: overview.globalMetadataPresentation.value.processed,
+                total: overview.globalMetadataPresentation.value.total,
+              })
+            }}
+          </div>
+          <div v-if="overview.globalMetadataPresentation.value.pending">
+            {{
+              t("Sidecar metadata will be updated on the next full run or Media Library rescan.")
+            }}
+          </div>
+          <div v-if="overview.globalMetadataPresentation.value.countsPartial">
+            {{ t("Filtered counts are approximate until metadata indexing completes.") }}
+          </div>
+        </v-alert>
+
+        <v-card class="table-card" elevation="0">
+          <div class="table-card-header">
+            <SectionHeader :level="3" :title="t('Media Library')">
+              <template #actions>
+                <StatusPill tone="neutral">
+                  {{ overview.globalMetadataPresentation.value.countsPartial ? "~" : ""
+                  }}{{ overview.globalTotal.value }}
+                </StatusPill>
+              </template>
+            </SectionHeader>
+          </div>
+          <DataTable
+            :rows="overview.globalLibraryRows.value"
+            :columns="libraryColumns"
+            row-key="path"
+            server-sort
+            :sort-key="overview.globalSortField.value"
+            :sort-desc="overview.globalSortDescending.value"
+            :loading="overview.globalLoading.value"
+            has-actions
+            :empty-text="t('Nothing there.')"
+            @update:sort="onLibrarySort"
+          >
+            <template #header-name>
+              <span
+                :title="
+                  t('Click to sort by name, again for descending, again for the episode order')
+                "
+              >
+                {{ t("Name") }}
+                <span v-if="overview.globalSortField.value === 'episode'" class="sort-badge"
+                  >#</span
+                >
+              </span>
+            </template>
+            <template #cell-name="{ row }">
+              <div class="dt-title">{{ row.name }}</div>
+              <span class="dt-subtitle">{{ row.path }}</span>
+            </template>
+            <template #cell-genre="{ row }">
+              {{ row.genre || "—" }}
+            </template>
+            <template #cell-year="{ row }">
+              {{ row.year ?? "—" }}
+            </template>
+            <template #cell-recorded="{ row }">
+              {{ row.recorded_at ? core.formatDate(row.recorded_at) : "—" }}
+            </template>
+            <template #cell-length="{ row }">
+              {{ row.duration_minutes ? `${row.duration_minutes} min` : "—" }}
+            </template>
+            <template #cell-audio="{ row }">
+              {{ row.audio || "—" }}
+            </template>
+            <template #cell-rating="{ row }">
+              <button
+                type="button"
+                class="mark-cell-btn"
+                :title="t('Rating, status and note')"
+                @click="marks.openMarkEditor(row)"
+              >
+                {{ row.rating ?? "—" }}
+              </button>
+            </template>
+            <template #cell-status="{ row }">
+              <button
+                type="button"
+                class="mark-cell-btn"
+                :title="t('Rating, status and note')"
+                @click="marks.openMarkEditor(row)"
+              >
+                <StatusPill v-if="row.status" :tone="markStatusTone(row.status)">
+                  {{ marks.statusLabel(row.status) }}
+                </StatusPill>
+                <span v-else class="muted">—</span>
+              </button>
+            </template>
+            <template #actions="{ row }">
+              <div class="row-actions-wrap">
+                <RowActionBtn
+                  v-if="core.playUrl(row)"
+                  tone="primary"
+                  icon="mdi-play"
+                  :title="row.path"
+                  @click="core.play(row)"
+                >
+                  {{ t("Play") }}
+                </RowActionBtn>
+                <RowActionBtn
+                  tone="info"
+                  icon="mdi-text-box-outline"
+                  :title="`Description of ${row.name}`"
+                  @click="dialogs.openSidecars(row.path, 'description')"
+                >
+                  {{ t("DESC") }}
+                </RowActionBtn>
+                <RowActionBtn
+                  icon="mdi-file-document-multiple-outline"
+                  :title="`Text files beside ${row.name}`"
+                  @click="dialogs.openSidecars(row.path)"
+                >
+                  {{ t("RECINFO") }}
+                </RowActionBtn>
+                <RowActionBtn
+                  tone="secondary"
+                  icon="mdi-star-outline"
+                  :title="t('Rating, status and note')"
+                  @click="marks.openMarkEditor(row)"
+                >
+                  {{ t("MARKS") }}
+                </RowActionBtn>
+                <RowActionBtn
+                  v-if="isAdmin"
+                  icon="mdi-folder-move-outline"
+                  :title="t('Move movie and sidecars')"
+                  @click="library.openLibraryMove([row.path], false, row.name)"
+                >
+                  {{ t("Move") }}
+                </RowActionBtn>
+              </div>
+            </template>
+          </DataTable>
+
+          <TablePager
+            v-if="overview.globalPageCount.value > 1"
+            :page="overview.globalPage.value + 1"
+            :page-size="overview.globalLimit.value"
+            :total="overview.globalTotal.value"
+            :page-size-options="[...overview.GLOBAL_PAGE_SIZES]"
+            @update:page="(page) => overview.globalGoToPage(page - 1)"
+            @update:page-size="onGlobalLimitChange"
+          />
+        </v-card>
+
+        <v-card class="table-card" elevation="0">
+          <div class="table-card-header">
+            <SectionHeader :level="3" :title="t('Recording Drive')">
+              <template #actions>
+                <StatusPill tone="neutral">
+                  {{ overview.globalRecordings.value.length }}
+                </StatusPill>
+              </template>
+            </SectionHeader>
+          </div>
+          <DataTable
+            :rows="overview.globalRecordings.value"
+            :columns="recordingColumns"
+            row-key="path"
+            initial-sort-key="name"
+            has-actions
+            :empty-text="t('Nothing there.')"
+          >
+            <template #cell-name="{ row }">
+              <div class="dt-title">{{ row.name }}</div>
+              <span class="dt-subtitle">{{ row.path }}</span>
+              <span
+                v-for="matchPath in row.library_matches ?? []"
+                :key="matchPath"
+                class="dt-subtitle"
+              >
+                {{ t("Same Avior name in library: {path}", { path: matchPath }) }}
+              </span>
+            </template>
+            <template #cell-genre="{ row }">
+              {{ row.genre || "—" }}
+            </template>
+            <template #cell-year="{ row }">
+              {{ row.year ?? "—" }}
+            </template>
+            <template #cell-recorded="{ row }">
+              {{ row.recorded_at ? core.formatDate(row.recorded_at) : "—" }}
+            </template>
+            <template #cell-length="{ row }">
+              {{ row.duration_minutes ? `${row.duration_minutes} min` : "—" }}
+            </template>
+            <template #cell-audio="{ row }">
+              {{ row.audio || "—" }}
+            </template>
+            <template #cell-rating="{ row }">
+              <button
+                type="button"
+                class="mark-cell-btn"
+                :title="t('Rating, status and note')"
+                @click="marks.openMarkEditor(row)"
+              >
+                {{ row.rating ?? "—" }}
+              </button>
+            </template>
+            <template #cell-status="{ row }">
+              <button
+                type="button"
+                class="mark-cell-btn"
+                :title="t('Rating, status and note')"
+                @click="marks.openMarkEditor(row)"
+              >
+                <StatusPill v-if="row.status" :tone="markStatusTone(row.status)">
+                  {{ marks.statusLabel(row.status) }}
+                </StatusPill>
+                <span v-else class="muted">—</span>
+              </button>
+            </template>
+            <template #actions="{ row }">
+              <div class="row-actions-wrap">
+                <RowActionBtn
+                  v-if="core.playUrl(row)"
+                  tone="primary"
+                  icon="mdi-play"
+                  :title="row.path"
+                  @click="core.play(row)"
+                >
+                  {{ t("Play") }}
+                </RowActionBtn>
+                <RowActionBtn
+                  tone="info"
+                  icon="mdi-text-box-outline"
+                  :title="`Description of ${row.name}`"
+                  @click="dialogs.openSidecars(row.path, 'description')"
+                >
+                  {{ t("DESC") }}
+                </RowActionBtn>
+                <RowActionBtn
+                  icon="mdi-file-document-multiple-outline"
+                  :title="`Text files beside ${row.name}`"
+                  @click="dialogs.openSidecars(row.path)"
+                >
+                  {{ t("RECINFO") }}
+                </RowActionBtn>
+                <RowActionBtn
+                  tone="secondary"
+                  icon="mdi-star-outline"
+                  :title="t('Rating, status and note')"
+                  @click="marks.openMarkEditor(row)"
+                >
+                  {{ t("MARKS") }}
+                </RowActionBtn>
+              </div>
+            </template>
+          </DataTable>
+        </v-card>
+
+        <v-card class="table-card" elevation="0">
+          <div class="table-card-header">
+            <SectionHeader :level="3" :title="t('Timers')">
+              <template #actions>
+                <StatusPill tone="neutral">
+                  {{ overview.globalTimerRows.value.length }}
+                </StatusPill>
+              </template>
+            </SectionHeader>
+          </div>
+          <DataTable
+            :rows="overview.globalTimerRows.value"
+            :columns="timerColumns"
+            :row-key="(row) => row.guid || row.timer_id"
+            initial-sort-key="start"
+            has-actions
+            :empty-text="t('Nothing there.')"
+          >
+            <template #cell-programme="{ row }">
+              <div class="dt-title">{{ row.title }}</div>
+              <span v-if="row.file_name" class="dt-subtitle">{{ row.file_name }}</span>
+              <span v-else-if="row.subtitle" class="dt-subtitle">{{ row.subtitle }}</span>
+              <span v-if="row.existing" class="dt-subtitle timer-path">{{ row.existing }}</span>
+              <span class="dt-subtitle">{{ row.movie_key ?? t("Movie identity unresolved") }}</span>
+            </template>
+            <template #cell-year="{ row }">
+              {{ row.year ?? "—" }}
+            </template>
+            <template #cell-start="{ row }">
+              {{ core.formatDate(row.start) }}
+            </template>
+            <template #cell-channel="{ row }">
+              {{ row.channel_name }}
+              <span class="dt-subtitle">
+                {{ formatSlot(row) }}
+                <template v-if="timerRuntime(row)"> · {{ timerRuntime(row) }}</template>
+                <template v-if="slotNote(row)"> · {{ slotNote(row) }}</template>
+              </span>
+            </template>
+            <template #cell-reason="{ row }">
+              <span class="reason-cell">{{ tServer(row.reason) || "—" }}</span>
+            </template>
+            <template #cell-state="{ row }">
+              <StatusPill :tone="row.recording ? 'warning' : row.open ? 'success' : 'secondary'">
+                {{ t(row.recording ? "Recording" : row.open ? "Scheduled" : "Completed") }}
+              </StatusPill>
+            </template>
+            <template #actions="{ row }">
+              <div class="row-actions-wrap">
+                <RowActionBtn
+                  v-if="(row.play ?? []).length"
+                  tone="primary"
+                  icon="mdi-play"
+                  :title="row.existing || ''"
+                  @click="core.play(row)"
+                >
+                  {{ t("Play") }}
+                </RowActionBtn>
+                <RowActionBtn
+                  v-if="row.description"
+                  tone="info"
+                  icon="mdi-text-box-outline"
+                  :title="t('Description of this airing')"
+                  @click="dialogs.showTimerDescription(row)"
+                >
+                  {{ t("DESC") }}
+                </RowActionBtn>
+                <RowActionBtn
+                  v-if="row.existing"
+                  icon="mdi-file-document-multiple-outline"
+                  :title="row.existing"
+                  @click="dialogs.openSidecars(row.existing)"
+                >
+                  {{ t("RECINFO") }}
+                </RowActionBtn>
+                <RowActionBtn
+                  tone="error"
+                  icon="mdi-minus-circle-outline"
+                  @click="timers.onExcludeTimer(row)"
+                >
+                  {{ t("Exclude") }}
+                </RowActionBtn>
+              </div>
+            </template>
+          </DataTable>
+        </v-card>
+      </div>
+    </v-card>
+
+    <v-alert
+      v-if="core.status.value?.unavailable_channels?.length"
+      type="warning"
+      variant="tonal"
+      density="compact"
+    >
+      <div class="run-error-title">{{ t("Configured channels are not in the Media Server") }}</div>
+      <ul class="channel-list">
+        <li v-for="name in core.status.value.unavailable_channels" :key="name">{{ name }}</li>
+      </ul>
+    </v-alert>
+
+    <div class="metric-grid">
+      <MetricCard
+        :label="t('Media Server')"
+        icon="mdi-server-network"
+        :tone="toTone(core.connectionColor.value)"
+        :footnote="core.status.value?.server_url ?? t('URL not configured')"
+      >
+        <template #value>
+          <span :class="`text-${core.connectionColor.value}`">{{
+            core.connectionLabel.value
+          }}</span>
+        </template>
+      </MetricCard>
+
+      <MetricCard
+        :label="t('EPG events reviewed')"
+        icon="mdi-calendar-search"
+        tone="info"
+        :value="core.status.value?.epg_events_seen ?? 0"
+        :footnote="
+          core.status.value?.epg_refreshed_at
+            ? t('EPG fetched {when}', {
+                when: new Date(core.status.value.epg_refreshed_at).toLocaleString(dateLocale),
+              })
+            : t('EPG not fetched yet')
+        "
+      />
+
+      <MetricCard
+        :label="t('Managed timers')"
+        icon="mdi-timer-check-outline"
+        tone="primary"
+        :value="timers.timers.value.managed.length"
+        :footnote="
+          t('{count} external timers left untouched', {
+            count: timers.timers.value.external.length,
+          })
+        "
+      />
+
+      <MetricCard
+        :label="t('Last reconciliation')"
+        icon="mdi-clock-outline"
+        :tone="toTone(core.statusColor.value)"
+        compact-value
+        :value="core.formatDate(core.status.value?.last_run_at)"
+        :footnote="core.status.value?.last_error ?? 'Latest service result'"
+      />
+    </div>
+
+    <div class="overview-grid">
+      <v-card class="content-card overview-card" elevation="0">
+        <SectionHeader :level="3" :title="t('Configured movie roots')" :eyebrow="t('Library')">
+          <template #actions>
+            <StatusPill :tone="core.status.value?.scan_errors.length ? 'warning' : 'success'">
+              {{
+                core.status.value?.scan_errors.length
+                  ? t("Needs attention")
+                  : core.status.value?.library_scanned_at
+                    ? t("{count} recordings", {
+                        count: (core.status.value?.library_movies ?? 0).toLocaleString(dateLocale),
+                      })
+                    : t("Waiting for scan")
+              }}
+            </StatusPill>
+          </template>
+        </SectionHeader>
+
+        <div v-if="core.rootList.value.length" class="root-list">
+          <div v-for="root in core.rootList.value" :key="root" class="root-row">
+            <span
+              class="root-indicator"
+              :class="core.scannedRootSet.value.has(root) ? 'root-ok' : 'root-pending'"
+            />
+            <PathBadge :path="root" max-width="100%" class="overview-root-badge" />
+            <StatusPill
+              :tone="core.scannedRootSet.value.has(root) ? 'success' : 'neutral'"
+              class="root-state-pill"
+            >
+              <template v-if="core.scannedRootSet.value.has(root)">
+                {{
+                  t("{count} files", {
+                    count: (core.status.value?.root_counts?.[root] ?? 0).toLocaleString(dateLocale),
+                  })
+                }}
+                <template v-if="core.status.value?.root_bytes?.[root]">
+                  · {{ formatBytes(core.status.value.root_bytes[root]) }}
+                </template>
+              </template>
+              <template v-else>
+                {{ t(core.status.value?.last_run_at ? "Not scanned yet" : "Not scanned") }}
+              </template>
+            </StatusPill>
+          </div>
+        </div>
+        <EmptyState v-else :message="t('Configure at least one movie root.')" compact />
+
+        <v-alert
+          v-for="error in core.status.value?.scan_errors ?? []"
+          :key="error"
+          class="root-error"
+          type="error"
+          variant="tonal"
+          density="compact"
+        >
+          {{ error }}
+        </v-alert>
+      </v-card>
+
+      <v-card class="content-card overview-card" elevation="0">
+        <SectionHeader :level="3" :title="t('Reconciliation result')" :eyebrow="t('Latest run')">
+          <template #actions>
+            <StatusPill :tone="toTone(core.statusColor.value)">
+              {{ t(core.status.value?.status ?? "not-run") }}
+            </StatusPill>
+          </template>
+        </SectionHeader>
+
+        <div v-if="core.status.value?.status === 'running'" class="phase-live">
+          <strong>{{ t(core.status.value?.phase || "working") }}</strong>
+          <span v-if="core.status.value?.phase_detail">
+            · {{ core.status.value.phase_detail }}</span
+          >
+        </div>
+
+        <div class="run-counts">
+          <div class="run-count-tile run-count-tile--add">
+            <strong>{{ core.status.value?.timers_added ?? 0 }}</strong>
+            <span>{{ t("added") }}</span>
+          </div>
+          <div class="run-count-tile run-count-tile--change">
+            <strong>{{ core.status.value?.timers_edited ?? 0 }}</strong>
+            <span>{{ t("edited") }}</span>
+          </div>
+          <div class="run-count-tile run-count-tile--destroy">
+            <strong>{{ core.status.value?.timers_deleted ?? 0 }}</strong>
+            <span>{{ t("removed") }}</span>
+          </div>
+          <div class="run-count-tile run-count-tile--skipped">
+            <strong>{{ core.status.value?.timers_skipped ?? 0 }}</strong>
+            <span>{{ t("skipped") }}</span>
+          </div>
+          <div
+            v-if="(core.status.value?.timers_frozen ?? 0) > 0"
+            class="run-count-tile run-count-tile--info"
+          >
+            <strong>{{ core.status.value?.timers_frozen }}</strong>
+            <span>{{ t("frozen") }}</span>
+          </div>
+        </div>
+
+        <v-alert
+          v-for="conflict in core.status.value?.reconciliation_conflicts ?? []"
+          :key="conflict"
+          class="root-error"
+          type="warning"
+          variant="tonal"
+          density="compact"
+        >
+          {{ conflict }}
+        </v-alert>
+
+        <p
+          v-if="!core.status.value?.reconciliation_conflicts.length && !core.status.value?.last_error"
+          class="muted small-note reconciliation-note"
+        >
+          {{ t("Managed timers are reconciled against current EPG and library data.") }}
+        </p>
+
+        <div
+          v-if="
+            core.status.value?.phase_timings && Object.keys(core.status.value.phase_timings).length
+          "
+          class="phase-timings"
+        >
+          <span
+            v-for="(seconds, phase) in core.status.value.phase_timings"
+            :key="phase"
+            class="phase-item"
+          >
+            {{ phase }} {{ seconds.toFixed(1) }}s
+          </span>
+        </div>
+      </v-card>
+    </div>
+
+    <LibraryMoveDialog />
+  </div>
+</template>
+
+<style scoped>
+.filter-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex: 0 0 auto;
+}
+
+.filter-alert {
+  margin-top: 12px;
+}
+
+.global-results {
+  margin-top: 12px;
+}
+
+.undo-banner__error {
+  margin-top: 4px;
+  color: var(--tone-error-fg);
+  font-weight: 600;
+}
+
+.overview-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  margin-top: 0;
+  align-items: stretch;
+}
+
+.overview-card {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.root-list {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+
+.root-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.overview-root-badge {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.root-state-pill {
+  flex-shrink: 0;
+}
+
+.run-counts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
+  gap: 10px;
+  margin: 4px 0 12px;
+}
+
+.run-count-tile {
+  display: grid;
+  gap: 3px;
+  padding: 12px 14px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-sidebar, var(--surface-subtle));
+  border: 1px solid var(--border-subtle, var(--border));
+  min-width: 0;
+}
+
+.run-count-tile strong {
+  font-size: 20px;
+  font-weight: 650;
+  line-height: 1.2;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-primary, var(--ink));
+}
+
+.run-count-tile span {
+  font-size: 12px;
+  color: var(--text-muted, var(--muted));
+}
+
+.run-count-tile--add strong {
+  color: var(--add, var(--tone-success-fg));
+}
+
+.run-count-tile--change strong {
+  color: var(--change, var(--tone-warning-fg));
+}
+
+.run-count-tile--destroy strong {
+  color: var(--destroy, var(--tone-error-fg));
+}
+
+.run-count-tile--skipped strong {
+  color: var(--skipped, var(--text-secondary));
+}
+
+.run-count-tile--info strong {
+  color: var(--tone-info-fg);
+}
+
+.reconciliation-note {
+  margin-top: 4px;
+  color: var(--text-muted, var(--muted));
+}
+
+.root-error {
+  margin-top: 12px;
+}
+
+@media (max-width: 960px) {
+  .overview-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.reason-cell {
+  display: inline-block;
+  max-width: 340px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  font-size: var(--text-sm);
+}
+
+.mark-cell-btn {
+  display: inline-flex;
+  align-items: center;
+  border: 0;
+  padding: 2px 4px;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.mark-cell-btn:hover {
+  background: var(--surface-hover);
+}
+
+.mark-cell-btn:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.row-actions-wrap {
+  display: inline-flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 4px;
+  max-width: 260px;
+}
+
+.sort-badge {
+  display: inline-block;
+  margin-left: 3px;
+  padding: 0 4px;
+  border-radius: 4px;
+  background: var(--tone-primary-bg);
+  color: var(--tone-primary-fg);
+  font-size: 11px;
+  font-weight: 700;
+}
+</style>

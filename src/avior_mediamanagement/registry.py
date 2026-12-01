@@ -108,18 +108,16 @@ class TimerRegistry:
             )
             # The journal is history only: the GUI shows the newest 50 entries.
             # Without a bound the table grows by one row per managed timer per
-            # cycle and reached 20,000 rows (100 MB) within a day.
+            # cycle and grows to 20,000 rows (100 MB) within a day.
             connection.execute(
                 "DELETE FROM timer_operations WHERE status != 'pending' AND operation_id NOT IN ("
                 "SELECT operation_id FROM timer_operations ORDER BY updated_at DESC, rowid DESC LIMIT ?"
                 ")",
                 (self.OPERATION_RETENTION,),
             )
-            # The newest payload per timer used to live only in the journal, so
-            # the retention above deleted the reason of every timer older than
-            # the last 2000 operations: the overview reported more unexplained
-            # timers after every cycle. Carry them in their own table, and fill
-            # it once from the journal that is still there.
+            # Store the newest payload per timer in its own table so journal
+            # retention (2000 operations) does not erase timer reasons from the
+            # overview, backfilling once from any existing journal rows.
             rewritten = self._shrink_payloads(connection)
             connection.execute(
                 "INSERT OR IGNORE INTO timer_payloads(event_key, payload_json, updated_at) "
@@ -143,7 +141,7 @@ class TimerRegistry:
         """Drop the stored baseline from payloads written by older versions.
 
         Every add stored the whole timer list (about 260 KB) as
-        preexisting_timer_refs, so the registry reached 507 MB and reading the
+        preexisting_timer_refs, growing the registry to 507 MB so reading the
         payloads for the overview parsed hundreds of megabytes per request.
         """
         if connection.execute("PRAGMA user_version").fetchone()[0] >= self.PAYLOAD_VERSION:
@@ -200,10 +198,9 @@ class TimerRegistry:
     def managed_timer_ids_for(self, timers: Sequence[TimerRecord]) -> set[str]:
         """Map persisted app ownership to the live DVBMS IDs for this process.
 
-        The comparison used to compute timer_signature(timer) inside the owner
-        loop, so a 3103-timer list against 351 owners meant 1.09 million
-        signature builds -- each formatting a title and two datetimes. The live
-        install spent most of the "reading timer list" phase on that. Both sides
+        Precompute timer_signature(timer) once per timer outside the owner loop
+        to avoid rebuilding ~1.09 million signatures across a 3103-timer list
+        and 351 owners (each formatting a title and two datetimes). Both sides
         are now prepared once and compared through sets.
         """
         owners = self.load_managed_timers()
@@ -242,12 +239,12 @@ class TimerRegistry:
         one for the same broadcast.
 
         A row is reclaimed only when exactly one live timer answers to its event
-        key, one of its aliases or its signature, and no other row holds that
-        timer. Anything ambiguous stays as it is - a wrong adoption would let the
-        planner edit a timer it does not own.
+        key, one of its aliases or its signature, and no other row claims that
+        timer. Anything ambiguous stays as it is: a wrong adoption would let the
+        planner edit a foreign timer.
 
         The second pass adopts a timer no row claims at all when the registry
-        still holds a payload for its event key: that payload is the record of
+        still has a payload for its event key: that payload is the record of
         the add or edit this service sent, so the timer is ours even though its
         row is gone. Without that pass the planner treats the broadcast as
         unplanned and schedules a second timer for it.
@@ -351,7 +348,7 @@ class TimerRegistry:
         return reclaimed
 
     def prune_duplicate_owners(self, timers: Sequence[TimerRecord]) -> int:
-        """Drop rows that describe a timer another row already owns.
+        """Drop rows that describe a timer another row already tracks.
 
         An earlier confirmation could match a neighbouring airing and register a
         timer under a second event key, so one DVBMS timer ended up claimed by
@@ -387,7 +384,7 @@ class TimerRegistry:
     def load_operation_payloads(self) -> dict[str, dict[str, object]]:
         """Newest committed add/edit payload per event key.
 
-        The payload carries the EPG fields and the reason the timer was
+        The payload stores the EPG fields and the reason the timer was
         programmed, which is what the timer overview shows for timers that the
         current cycle did not touch.
         """

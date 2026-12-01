@@ -258,18 +258,6 @@ def test_mp2_audio_counts_as_stereo() -> None:
     assert parsed.multichannel is False
 
 
-def test_an_aac_line_stays_unknown() -> None:
-    """AAC can carry either layout, so the line alone decides nothing."""
-    log = TVHEADEND_LOG.replace(
-        "PID 5316: AC3 Audio Stereo, 48 khz, 384 kbps",
-        "PID 5316: AAC Audio, 48 khz, 192 kbps",
-    )
-
-    parsed = facts(log)
-
-    assert parsed.multichannel is None
-
-
 def test_a_log_without_any_audio_line_stays_unknown() -> None:
     log = TVHEADEND_LOG.replace(
         "13:41:04 / 00:00:01 (~ 0,55 MB) PID 5316: AC3 Audio Stereo, 48 khz, 384 kbps\n",

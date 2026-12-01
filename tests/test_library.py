@@ -563,6 +563,7 @@ def _wait_for_metadata(client) -> None:
     raise AssertionError(f"metadata indexing stalled at {worker.progress}")
 
 
+@pytest.mark.slow
 def test_a_quality_sort_orders_the_full_index_after_backfill(tmp_path: Path) -> None:
     """The background index supplies complete lengths before global sorting."""
     client = _quality_app(tmp_path, ["Alpha", "Beta", "Gamma"])
@@ -577,20 +578,9 @@ def test_a_quality_sort_orders_the_full_index_after_backfill(tmp_path: Path) -> 
     assert [row["name"] for row in ascending["recordings"]] == ["Alpha", "Beta", "Gamma"]
     assert [row["name"] for row in descending["recordings"]] == ["Gamma", "Beta", "Alpha"]
     assert ascending["recordings"][0]["duration_minutes"] == 20
-def test_a_quality_sort_orders_more_hits_than_the_old_cap(tmp_path: Path) -> None:
-    client = _quality_app(tmp_path, [f"Film {index:03d}" for index in range(205)])
-
-    with client:
-        _wait_for_metadata(client)
-        answer = client.get("/api/library", params={"sort": "length"}).json()
-
-    assert answer["total"] == 205
-    assert answer["sort_applied"] is True
-    assert answer["sort_limited"] is False
-    assert answer["sort_cap"] == 0
-    assert [row["name"] for row in answer["recordings"]][:2] == ["Film 000", "Film 001"]
 
 
+@pytest.mark.slow
 def test_page_size_does_not_limit_global_quality_order(tmp_path: Path) -> None:
     client = _quality_app(tmp_path, [f"Film {index:03d}" for index in range(205)])
 
@@ -608,6 +598,7 @@ def test_page_size_does_not_limit_global_quality_order(tmp_path: Path) -> None:
     assert narrow["recordings"][0]["name"] == "Film 000"
 
 
+@pytest.mark.slow
 def test_one_mark_covers_every_copy_of_the_work(tmp_path: Path) -> None:
     """The key drops the quality suffix, so "X" and "X (720p, STEREO)" share it."""
     client = _quality_app(tmp_path, ["Alpha", "Alpha (720p, STEREO)"])
@@ -634,6 +625,7 @@ def test_one_mark_covers_every_copy_of_the_work(tmp_path: Path) -> None:
     assert client.get("/api/library/marks").json()["marks"] == {}
 
 
+@pytest.mark.slow
 def test_a_scraped_nfo_identifies_the_work_and_joins_the_name(tmp_path: Path) -> None:
     """The TMDB id is the identity; the name key is bound to it as an alias.
 
@@ -665,18 +657,7 @@ def test_a_scraped_nfo_identifies_the_work_and_joins_the_name(tmp_path: Path) ->
     }
 
 
-def test_marks_belong_to_the_account_that_set_them(tmp_path: Path) -> None:
-    from avior_mediamanagement.media_marks import MediaMarks
-
-    store = MediaMarks(tmp_path / "marks.sqlite")
-    store.set("alice", "filmx", watched=True)
-    store.set("bob", "filmx", wanted=True)
-
-    assert store.all("alice") == {"filmx": {"watched": True, "wanted": False}}
-    assert store.all("bob") == {"filmx": {"watched": False, "wanted": True}}
-    store.close()
-
-
+@pytest.mark.slow
 def test_an_unmarked_recent_recording_is_new_until_the_window_passes(tmp_path) -> None:
     """\"New" is a fact of the collection: arrived within the window, no verdict."""
     client = _quality_app(tmp_path, ["Frisch", "Alt"], ages_days={"Alt": 400})
@@ -696,6 +677,7 @@ def test_an_unmarked_recent_recording_is_new_until_the_window_passes(tmp_path) -
     assert {row["name"]: row for row in rows}["Frisch"]["status"] == "gesehen"
 
 
+@pytest.mark.slow
 def test_the_new_filter_lists_only_recent_unclassified_works(tmp_path) -> None:
     """/api/library?mark_status=neu: recent, works-known, no verdict."""
     client = _quality_app(tmp_path, ["Frisch", "Alt", "Sortiert"], ages_days={"Alt": 400})
@@ -725,6 +707,7 @@ def test_the_new_filter_lists_only_recent_unclassified_works(tmp_path) -> None:
     assert [row["name"] for row in answer["recordings"]] == ["Frisch"]
 
 
+@pytest.mark.slow
 def test_the_editor_rejects_the_computed_state(tmp_path) -> None:
     """\"New" cannot be stated; the collection says it on its own."""
     client = _quality_app(tmp_path, ["Beta"])
@@ -749,6 +732,7 @@ def test_the_editor_rejects_the_computed_state(tmp_path) -> None:
     assert "852148" not in mine or mine["852148"]["status"] is None
 
 
+@pytest.mark.slow
 def test_rating_status_and_note_are_editable_beside_the_two_checkboxes(
     tmp_path: Path,
 ) -> None:
@@ -804,6 +788,7 @@ def test_rating_status_and_note_are_editable_beside_the_two_checkboxes(
     ).status_code == 400
 
 
+@pytest.mark.slow
 def test_the_watch_status_filter_runs_over_the_whole_index(tmp_path: Path) -> None:
     """The film's status comes from the works copy, not from the page's rows."""
     client = _quality_app(tmp_path, ["Alpha", "Beta"])

@@ -13,6 +13,8 @@ from urllib.parse import unquote
 import httpx
 import pytest
 import uvicorn
+
+pytestmark = pytest.mark.slow
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, RedirectResponse
 from joserfc import jwt

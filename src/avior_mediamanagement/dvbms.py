@@ -97,10 +97,10 @@ class DvbmsClient:
     async def get_channels(self, *groups: str) -> list[Channel]:
         """The channels of the named groups, or of every group when none is given.
 
-        The Media Server keeps SD and HD in separate groups - the AC3 group holds
+        The Media Server keeps SD and HD in separate groups: the AC3 group contains
         the SD feeds of the private stations. Reading only "HD" made a whitelist
         entry for such a channel unmatchable: the cycle reported it as unavailable
-        instead of using it.
+        and skipped it.
         """
         by_id: dict[str, Channel] = {}
         for group in groups or (None,):

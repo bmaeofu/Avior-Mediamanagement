@@ -8,6 +8,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 import httpx
+import pytest
 
 from avior_mediamanagement.app import create_app as _app_factory
 
@@ -110,6 +111,7 @@ def test_a_restart_marks_a_leftover_run_as_interrupted(tmp_path: Path) -> None:
     assert history.get("run-1").status == "interrupted"
 
 
+@pytest.mark.slow
 def test_only_the_newest_runs_are_kept(tmp_path: Path) -> None:
     history = RunHistory(tmp_path / "runs.sqlite")
     for index in range(MAX_RUNS + 5):
@@ -137,6 +139,7 @@ def test_only_the_newest_runs_are_kept(tmp_path: Path) -> None:
     assert "run-0" not in {run.run_id for run in kept}
 
 
+@pytest.mark.slow
 def test_the_api_lists_and_opens_a_run(tmp_path: Path) -> None:
     from tests.test_app import FakeDvbms, empty_library, write_config
 
@@ -174,6 +177,7 @@ def test_the_api_lists_and_opens_a_run(tmp_path: Path) -> None:
     assert missing.status_code == 404
 
 
+@pytest.mark.slow
 def test_a_failed_cycle_keeps_its_traceback(tmp_path: Path) -> None:
     from tests.test_app import FakeDvbms, empty_library, write_config
 

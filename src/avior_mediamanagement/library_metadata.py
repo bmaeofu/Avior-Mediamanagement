@@ -115,8 +115,8 @@ class LibraryMetadataIndex:
 
         The timer overview has to state a layout for every planned recording,
         but the EPG names one for only a few channels. The recordings already in
-        the library carry it in their own log: the same work, or other episodes
-        of the same series, are evidence - not a guess. Built once; every write
+        the library record it in their log: the same work, or other episodes
+        of the same series, provide direct evidence. Built once; every write
         invalidates it.
         """
         if self._audio_cache is not None:

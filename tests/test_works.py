@@ -6,6 +6,7 @@ import asyncio
 from pathlib import Path
 
 import httpx
+import pytest
 
 from avior_mediamanagement.works import Works, work_entries
 
@@ -85,6 +86,7 @@ def test_replace_drops_the_old_list(tmp_path: Path) -> None:
     works.close()
 
 
+@pytest.mark.slow
 def test_without_a_film_database_the_sync_does_not_start(tmp_path) -> None:
     """An unset MOVIE_DB_URL means this deployment has no second container.
 
@@ -108,6 +110,7 @@ def test_without_a_film_database_the_sync_does_not_start(tmp_path) -> None:
     assert service.works.count() == 0
 
 
+@pytest.mark.slow
 def test_the_service_pulls_the_list_from_the_film_database(tmp_path: Path) -> None:
     """Der Dienst fragt /api/collection/works und tauscht die Tabelle komplett."""
     from avior_mediamanagement.app import TimerApplication

@@ -1,4 +1,4 @@
-/// Accounts and the session cookie the browser carries.
+/// Accounts and the browser session cookie.
 
 export type Role = "admin" | "user_ti" | "user_ro";
 

@@ -19,7 +19,7 @@ belongs in a YAML file next to the channel whitelist:
 
 The provider answers one question only: is this person an administrator, a user,
 or nobody here. Which of the two user roles (`user_ti`, `user_ro`) an account
-carries stays a decision of this service.
+has stays a decision of this service.
 """
 
 from __future__ import annotations
@@ -161,7 +161,7 @@ def provider_role(claims: Mapping[str, object], settings: OidcSettings) -> str |
     """`admin`, `user`, or None when the provider grants no access.
 
     The two user roles are not the provider's business: it says "user", and this
-    service keeps whatever fine-grained role the account already carries.
+    service keeps whatever fine-grained role the account already has.
     """
     groups = groups_of(claims, settings)
     if settings.admin_group.casefold() in groups:

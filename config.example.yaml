@@ -1,5 +1,5 @@
 # Copy this file to /mnt/user/appdata/avior_mediamanagement/config/config.yaml and edit it before use.
-# Leave credentials in the Komodo environment settings, not in this file.
+# Store credentials in the Komodo environment settings.
 server:
   # Reachable from inside the container. A bare hostname only works if that name
   # resolves in the container's network; DVBMS usually runs outside Docker, so
@@ -8,8 +8,8 @@ server:
   username: null
 
 # Read-only Avior MongoDB used to load name_exclude/sub_exclude at reconciliation time.
-# DVBMS refreshes its own EPG every twelve hours, so a full fetch per
-# reconciliation only costs time. Events are stored in /state/epg.sqlite and
+# DVBMS refreshes its own EPG every twelve hours, so a full fetch on every
+# reconciliation wastes time. Events are stored in /state/epg.sqlite and
 # reused until this interval has elapsed; a restart reads the stored copy.
 epg:
   refresh_interval_seconds: 43200
@@ -19,10 +19,10 @@ avior_go:
   database: "Avior"
   timeout_seconds: 10
 
-# A browser cannot start a program. A click on a link with a registered scheme
-# can: the service builds such a link from the recording's path, and the client
-# hands the file to the program Windows associates with .mkv. The container path
-# is translated first - the client sees the share, not /media.
+# A browser cannot start a local program directly, so the service builds a link
+# with a registered URL scheme from the recording's path. Windows then hands the
+# file to the program associated with .mkv. The container path is translated
+# first so the client opens the network share path.
 # Install once per Windows client: GET /api/play-helper.cmd
 playback:
   targets:
@@ -40,39 +40,39 @@ playback:
 
 media:
   # Only finished transcode roots. Do not add /media/transcoded itself: it also
-  # holds working directories (tobescraped, failed, check, Highrated, Lowrated)
+  # contains working directories (tobescraped, failed, check, Highrated, Lowrated)
   # whose files are not finished library copies.
-  # A series title that a recording name carries in front of or behind the
-  # episode name; both orders name the same episode. Regular expressions,
-  # matched at either end.
-  # Let the quality policy decide about airings the library already holds,
-  # whatever the rules say: a copy without a usable log, with a log_include
-  # hit, or with fewer pixels - or recorded in stereo while the airing is
-  # multichannel - is recorded again. Always on; an airing no rule mentions is
-  # compared as soon as the library holds the film, but never creates a
-  # recording when nothing is there yet.
+  # A series title placed before or after the episode name in a recording
+  # filename; both orders name the same episode. Regular expressions, matched at
+  # either end.
+  # Let the quality policy evaluate airings that already have a copy in the
+  # library, regardless of the film rules: a copy without a usable log, with a
+  # log_include hit, with fewer pixels, or recorded in stereo when the airing is
+  # multichannel is recorded again. Keep this enabled; an airing not matched by
+  # any rule is compared once the library contains the film, and never creates a
+  # recording when no copy exists yet.
   refresh_known_recordings: true
-  # Where the files of the film database's paths live here. Kodi names its files
-  # from its own mount root (/media/FilmeHD2/…), this service sees the same
-  # share under these roots (/media/tv/FilmeHD2/…). The film database is the
-  # source of the path-to-film mapping, so both spellings go into the works copy.
+  # Where the files of the film database's paths live inside this container. Kodi
+  # names its files from its own mount root (/media/FilmeHD2/...); this service
+  # reads the same share under these roots (/media/tv/FilmeHD2/...). The film
+  # database provides the path-to-film mapping, so both spellings go into the works copy.
   kodi_path_roots: ["/media/tv"]
-  # A work is "new" for this many days after it arrived on the share - a state
-  # the collection computes, which expires on its own. 0 turns it off.
+  # Number of days a work is marked "new" after it is added to the share; this
+  # state expires automatically. Set 0 to disable.
   new_window_days: 90
   series_banners: []
   # The suffix Avior-Go appends to a kept second copy: "(720p)",
   # "(720p, STEREO)", "(1080p, 5.1)". The planner strips it to find the copy
   # its own tier would have produced. A year or an episode counter in
-  # parentheses must stay part of the name - hence the narrow marker list.
+  # parentheses must stay part of the name, so the marker list stays narrow.
   quality_tier_pattern: '\s*\((?:sd|hd|uhd|4k|\d{3,4}[pi])(?:\s*,\s*[a-z0-9. ]+)?\)\s*$'
   search_paths:
     - "/media/tv"
     - "/media/transcoded/SD"
     - "/media/transcoded/HD720"
     - "/media/transcoded/HD1080"
-  # New recordings still in the pool: searched in the Media Library while the
-  # library has no hit, never used for planning.
+  # New recordings still in the pool: searched in the Media Library when the
+  # library does not contain a match; never used for planning.
   pending_paths:
   - /recording_pool/debug
   - /recording_pool/GNTM
@@ -90,10 +90,10 @@ media:
   # do not. Curating the lists stays there; this service only reads them.
   genre_rules: null          # e.g. "/move_transcoded/config.yaml"
   # Words this service adds to its own lists, mapped to the genre they decide.
-  # Nothing arrives from the rules file unless it is named here - one line per
-  # word, so a word that someone adds there for their own filing stays out.
+  # Entries from the rules file are only loaded when listed here (one line per
+  # word), keeping custom filing keywords from move_transcoded out.
   # A word belongs here when at least 95 % of its hits in this library sit in the
-  # folder of that genre; the percentages are measured, not guessed.
+  # folder of that genre; the percentages below are measured.
   genre_keywords: {}
   # genre_keywords:
   #   doku:
@@ -131,7 +131,7 @@ media:
   # Only the configured list is stripped; empty disables the second key.
   series_prefixes: []
   #  - "Heiter bis tödlich"
-  # Resolution and audio layout are read from the current-format .log instead of
+  # Resolution and audio layout are read from the current-format .log to avoid
   # running ffprobe on every file. Audio classification follows avior-dedup:
   # only the first audio_start_window_seconds after "Start" decide multichannel
   # vs stereo, and the last AC3 audio state line in that window wins.
@@ -139,10 +139,10 @@ media:
     resolution_pattern: '\b(\d{3,4}x\d{3,4})\b'
     audio_start_window_seconds: 25
 
-# Episode markers as they appear in EPG titles. Order matters; first match wins.
+# Episode markers found in EPG titles. Order matters; first match wins.
 # These differ from movie_nfo_lib filename patterns on purpose: file names cannot
 # contain "/", so Avior-Go encodes "episode 2 of 4" as "(2_4)", while the EPG uses
-# "(2/4)" and also carries long-running daily-soap counters such as "(4402)".
+# "(2/4)" and also includes long-running daily-soap counters such as "(4402)".
 # The service uses these patterns for the series/film split in the overview and
 # for the episode identity of a recording; film rules do not reference them.
 series:
@@ -150,9 +150,9 @@ series:
   # Listed here they survive a lost state directory; entries added through the
   # GUI live in the registry and are not affected.
   exclude: []
-  # Record the missing episodes of a series the library already holds, even
-  # when no film rule mentions it. Measured on a 4100-series library: 246
-  # airings over three weeks, so set this to false to keep rules in charge.
+  # Record missing episodes of a series already present in the library, even
+  # when no film rule mentions it. Measured on a 4,100-series library: 246
+  # airings over three weeks, so set this to false to let film rules decide alone.
   record_missing_episodes: true
   episode_patterns:
     - name: "sxxexx"          # S01E02 / S01_E01 / S01/E02
@@ -170,8 +170,8 @@ series:
 
 # Replace with explicit DVBMS channel IDs. Empty means automatic scheduling is disabled.
 channels: []
-# Each channel record may carry the resolution it broadcasts in, which the
-# refresh rule needs because the EPG has no resolution tag:
+# Each channel record can specify its broadcast resolution, which the
+# refresh rule needs because the EPG does not include a resolution tag:
 #  - channel_id: "2359890763125237872"
 #    epg_id: "562954317932656"
 #    name: "MDR Sachsen HD (AC3,deu)"
@@ -181,8 +181,8 @@ channels: []
 # Excludes always win, regardless of order.
 #
 # Example: all feature films, plus keyword-driven series and documentaries.
-# Keyword lists follow move_transcoded title_genre_rules, so a series only needs
-# a new keyword instead of a new rule.
+# Keyword lists follow move_transcoded title_genre_rules, so adding a series
+# only requires adding a keyword to an existing rule.
 film_rules:
   # All feature and TV films (Media Server content code 16).
   - id: "spielfilm-genre"
@@ -192,7 +192,7 @@ film_rules:
     conditions:
       - {field: "content_code", operator: "equals", value: "16"}
 
-  # Generic crime detection: the first description line carries a genre header
+  # Generic crime detection: the first description line contains a genre header
   # ("Krimiserie, Deutschland 2023"). This catches series nobody listed by name.
   - id: "krimi-generic"
     decision: "include"
@@ -233,7 +233,7 @@ film_rules:
 
   # Excludes beat every include above.
   # Documentaries, culture and factual programming by DVB content code. A
-  # documentary series carries an episode marker and its title varies, so the
+  # documentary series includes an episode marker and its title varies, so the
   # code is more reliable than any keyword list. 96 music/dance, 112
   # arts/culture, 128 social/political, 144 education/science.
   - id: "doku-und-kultur-generic"
@@ -345,7 +345,7 @@ timer:
   # Automatic cycles follow the EPG refresh; this is the floor between two
   # cycles and the retry delay after a failed one.
   reconciliation_interval_seconds: 300
-  # No cycle - scheduled or manual - changes a timer whose recording starts
+  # Neither scheduled nor manual cycles modify a timer whose recording starts
   # now or within this many minutes. A late EPG correction would wreck a
   # recording that is about to run; the timer waits for the next cycle.
   # Such a timer counts as "frozen" in the cycle report. 0 turns it off.
@@ -361,17 +361,17 @@ timer:
 
 llm:
   enabled: false
-  # What one tool result may carry and how much of a thread travels with the next
-  # turn. Both are bounded because the context window is: measured against the
-  # running instance, the system prompt is ~3,000 tokens and the tool schemas
-  # another ~1,500, so an 8k window has ~3,700 left. Thirty messages plus 6,000
-  # characters needed 9,211 tokens - Ollama truncated silently and the model
-  # answered from half a payload. 12 and 4,000 need 6,957 (85 % of 8k).
+  # Character cap per tool result and message limit for conversation history.
+  # Both are bounded by the context window: measured against the running
+  # instance, the system prompt uses ~3,000 tokens and the tool schemas use
+  # ~1,500, leaving ~3,700 tokens in an 8k window. Thirty messages plus 6,000
+  # characters needed 9,211 tokens, causing Ollama to truncate silently so the
+  # model answered from half a payload. 12 and 4,000 use 6,957 (85 % of 8k).
   result_chars: 4000
   history_messages: 12
   # The chat tab with its own primary and fallback. api: ollama is needed for
-  # num_ctx - the OpenAI-compatible path ignores it. Leave the block out to
-  # fall back to OLLAMA_BASE_URL/OLLAMA_MODEL.
+  # num_ctx, because the OpenAI-compatible path ignores it. Leave the block out
+  # to fall back to OLLAMA_BASE_URL/OLLAMA_MODEL.
   chat:
     base_url: "http://192.168.178.65:11434"
     model: "qwen3:8b"
@@ -390,21 +390,21 @@ llm:
     # A reasoning model thinks 12-105 s before it answers; a tool call gains
     # nothing from it. none is 3-30x faster with the same result.
     reasoning: none
-    # How long a host we know nothing about may take for its first answer. An
-    # average answer arrives in under ten seconds, so thirty means "busy or
-    # cold"; the next host is tried and the reply names the one that answered.
-    # Once a host has answered, its own duration decides - 2.5 times that, at
-    # least 5 s (a four-second host gets ten) - so a slow list question is not
-    # cut off either. Only when every host missed its budget does the long one
-    # apply. Reasoning is off (`reasoning: none`), so the heaviest question - a
-    # hundred films over seven days - needs about 68 s; ninety leaves margin and
-    # still ends a hung host.
-    # The readiness question ("ready?") is asked before every turn: an idle host
-    # answers in well under a second, five seconds separate it from one that is
-    # loading a model or busy with another generation.
+    # Timeout for a host with no recorded latency yet. An average answer finishes
+    # in under ten seconds, so thirty seconds flags a busy or unloaded host; the
+    # service then tries the next host and names the responder in the reply.
+    # Once a host has answered, its own latency sets the budget (2.5x that value,
+    # at least 5 s, so a four-second host gets ten seconds) to keep slow list
+    # queries from timing out. Only when every host misses its budget does
+    # slow_timeout_seconds apply. With reasoning off (`reasoning: none`), the
+    # heaviest query (a hundred films over seven days) needs about 68 s; ninety
+    # leaves margin while still stopping a hung host.
+    # The readiness check ("ready?") runs before every turn: an idle host
+    # responds in well under a second, while five seconds separates it from a
+    # host loading a model or busy with another generation.
     ready_timeout_seconds: 5
-    # When no host holds the model, the first one is told to load it and gets this
-    # long - a 3.9 GB quantisation took 13 s.
+    # When no host has the model loaded, the first host is asked to load it and
+    # gets this timeout (a 3.9 GB quantisation took 13 s).
     load_timeout_seconds: 15
     timeout_seconds: 30
     slow_timeout_seconds: 90
@@ -412,14 +412,14 @@ llm:
       base_url: "http://fallback-host:11434"
       model: "qwen3:8b-iq3_m"
       api: ollama
-      # The smaller host runs out of VRAM above 8192 - see the table above.
+      # The smaller host runs out of VRAM above 8192 (see the table above).
       num_ctx: 8192
       reasoning: none
   # Characters of one tool result the chat may send.
-  # A tool result is cut here before it reaches the model. German needs about
-  # 3.5 characters per token, so 6000 characters are ~1700 tokens - safe for the
-  # 8192 context of the fallback. The primary at 16384 could take twice as much;
-  # one value has to serve the smallest host.
+  # Tool results are truncated at this length before being sent to the model.
+  # German averages 3.5 characters per token, so 6000 characters are ~1700 tokens,
+  # fitting safely in the 8192 context of the fallback. The primary at 16384 could
+  # accept twice as much, but one value must serve the smallest host.
   result_chars: 6000
   # How many messages of a continued conversation travel with the next turn. The
   # client sends the whole thread; the bound exists because the context window is
@@ -433,8 +433,8 @@ llm:
 # Both paths live in the container; the compose file mounts the share as
 # /recording_pool. Nothing here is ever deleted.
 maintenance:
-  # One entry per pool folder. Each task scans its own folder and moves what the
-  # library already holds into its own archive (default: <source>/_archive).
+  # One entry per pool folder. Each task scans its own folder and moves files
+  # that the library already contains into its archive (default: <source>/_archive).
   # Broken recordings: shorter than the slot in the .txt by more than the
   # tolerance that belongs to the planned length.
   short_pools:
@@ -454,7 +454,7 @@ maintenance:
         - { below_minutes: 90, minutes: 4 }
         - { below_minutes: 120, minutes: 5 }
         - { minutes: 6 }
-  # Duplicates: the library already holds the name Avior-Go would write.
+  # Duplicates: the library already contains the name Avior-Go would write.
   recording_pools:
     - source: "/recording_pool/TooManyErrors"
       archive: "/recording_pool/.Recycle.Bin/TooManyErrors"
@@ -462,7 +462,7 @@ maintenance:
       move_target: "/recording_pool/Manual"
     - source: "/recording_pool/rec_too_short"
       archive: "/recording_pool/.Recycle.Bin/rec_too_short"
-      # Short recordings are re-encoded rather than discarded.
+      # Short recordings are moved to re_encode for transcoding.
       move_target: "/recording_pool/re_encode"
 
 # Password rules for local accounts. Edited only in the Accounts tab: the

@@ -1,23 +1,29 @@
 <script setup lang="ts">
+import { computed } from "vue";
 import { t, tServer } from "../i18n";
-import type { TimerRecord } from "../types";
 import { formatServiceTime, formatServiceTimeOnly } from "../time";
 import { timerDurationMinutes } from "../timerPolicy";
+import type { TimerRecord } from "../types";
+import { DataTable, RowActionBtn, StatusPill, type DataTableColumn } from "./ui";
 
 const props = withDefaults(
   defineProps<{
-    items: TimerRecord[];
+    items: readonly TimerRecord[];
+    title?: string;
     timezone?: string;
-    sortField?: "programme" | "year" | "audio" | "start" | "channel" | "reason" | "state" | null;
-    sortDescending?: boolean;
-    // The timer list only holds open timers, so "Geplant" repeats in every row.
-    // The search table also shows completed ones and keeps the column.
+    paginated?: boolean;
+    defaultPageSize?: number;
+    emptyText?: string;
+    // The timer list contains only open timers, so "Scheduled" would repeat in every row.
+    // Callers that also show completed timers keep the column.
     showStatus?: boolean;
   }>(),
   {
+    title: undefined,
     timezone: "Europe/Berlin",
-    sortField: null,
-    sortDescending: false,
+    paginated: false,
+    defaultPageSize: 50,
+    emptyText: undefined,
     showStatus: true,
   },
 );
@@ -27,12 +33,7 @@ const emit = defineEmits<{
   text: [timer: TimerRecord];
   desc: [timer: TimerRecord];
   play: [timer: TimerRecord];
-  sort: [field: "programme" | "year" | "audio" | "start" | "channel" | "reason" | "state"];
 }>();
-
-function formatDate(value: string): string {
-  return formatServiceTime(value, props.timezone);
-}
 
 const AUDIO_HINTS: Record<string, string> = {
   epg: "Audio stated by the airing's EPG",
@@ -46,156 +47,218 @@ function audioHint(timer: TimerRecord): string {
   return key ? t(key) : "";
 }
 
+function formatDate(value: string): string {
+  return formatServiceTime(value, props.timezone);
+}
+
 function formatSlot(timer: TimerRecord): string {
   const start = formatServiceTimeOnly(timer.epg_start, props.timezone);
   const stop = formatServiceTimeOnly(timer.epg_stop, props.timezone);
   return `${start}–${stop}`;
 }
 
-// Only the journal holds the exact EPG slot. Anything else is the stored timer
-// window, which includes the padding and may be wider than the programme.
 function slotNote(timer: TimerRecord): string {
   return timer.epg_source === "journal" ? "" : t("timer window");
 }
 
-// The runtime the EPG announced, in the same window the overview shows.
 function runtime(timer: TimerRecord): string {
   const minutes = timerDurationMinutes(timer);
   return minutes === null ? "" : `${minutes} min`;
 }
 
+function stateLabel(timer: TimerRecord): string {
+  return t(timer.recording ? "Recording" : timer.open ? "Scheduled" : "Completed");
+}
+
+function stateTone(timer: TimerRecord): "warning" | "success" | "secondary" {
+  if (timer.recording) return "warning";
+  if (timer.open) return "success";
+  return "secondary";
+}
+
+function rowKey(timer: TimerRecord): string {
+  return timer.guid || timer.timer_id;
+}
+
+const columns = computed<DataTableColumn<TimerRecord>[]>(() => {
+  const cols: DataTableColumn<TimerRecord>[] = [
+    {
+      key: "programme",
+      label: t("Programme"),
+      sortBy: (row) => row.title || null,
+    },
+    {
+      key: "year",
+      label: t("Year"),
+      numeric: true,
+      nowrap: true,
+      width: "76px",
+      sortBy: (row) => row.year ?? null,
+    },
+    {
+      key: "audio",
+      label: t("Audio"),
+      nowrap: true,
+      width: "76px",
+      sortBy: (row) => row.audio || null,
+    },
+    {
+      key: "start",
+      label: t("Timer start"),
+      nowrap: true,
+      sortBy: (row) => {
+        const ms = Date.parse(row.start);
+        return Number.isFinite(ms) ? ms : null;
+      },
+    },
+    {
+      key: "channel",
+      label: t("Channel and slot"),
+      sortBy: (row) => row.channel_name || null,
+    },
+    {
+      key: "reason",
+      label: t("Programmed because"),
+      cellClass: "timer-reason-cell",
+      sortBy: (row) => tServer(row.reason) || null,
+    },
+  ];
+  if (props.showStatus) {
+    cols.push({
+      key: "state",
+      label: t("State"),
+      nowrap: true,
+      sortBy: (row) => stateLabel(row),
+    });
+  }
+  return cols;
+});
 </script>
 
 <template>
-  <div v-if="!items.length" class="empty-state">{{ t("No timers in this group.") }}</div>
-  <div v-else class="table-scroll">
-    <table class="data-table timer-overview">
-      <thead>
-        <tr>
-          <th class="sortable" @click="emit('sort', 'programme')">
-            {{ t("Programme") }}
-            <v-icon v-if="sortField === 'programme'" :icon="sortDescending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" />
-          </th>
-          <th class="sortable" @click="emit('sort', 'year')">
-            {{ t("Year") }}
-            <v-icon v-if="sortField === 'year'" :icon="sortDescending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" />
-          </th>
-          <th class="sortable" @click="emit('sort', 'audio')">
-            {{ t("Audio") }}
-            <v-icon v-if="sortField === 'audio'" :icon="sortDescending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" />
-          </th>
-          <th class="sortable" @click="emit('sort', 'start')">
-            {{ t("Timer start") }}
-            <v-icon v-if="sortField === 'start'" :icon="sortDescending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" />
-          </th>
-          <th class="sortable" @click="emit('sort', 'channel')">
-            {{ t("Channel and slot") }}
-            <v-icon v-if="sortField === 'channel'" :icon="sortDescending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" />
-          </th>
-          <th class="sortable" @click="emit('sort', 'reason')">
-            {{ t("Programmed because") }}
-            <v-icon v-if="sortField === 'reason'" :icon="sortDescending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" />
-          </th>
-          <th v-if="showStatus" class="sortable" @click="emit('sort', 'state')">
-            {{ t("State") }}
-            <v-icon v-if="sortField === 'state'" :icon="sortDescending ? 'mdi-arrow-down' : 'mdi-arrow-up'" size="14" />
-          </th>
-          <th></th>
-        </tr>
-      </thead>
-      <tbody>
-        <tr v-for="timer in items" :key="timer.guid || timer.timer_id">
-          <td>
-            <strong>{{ timer.title }}</strong>
-            <!-- The list without the state column still has to show the one row
-                 that is being captured right now. -->
-            <v-chip v-if="!showStatus && timer.recording" size="x-small" color="warning" variant="tonal" class="recording-chip">
-              {{ t("Recording") }}
-            </v-chip>
-            <!-- The name Avior-Go will write: it carries the episode title for a
-                 series and the Info line for a film, and it is computed for a
-                 foreign timer as well. -->
-            <span v-if="timer.file_name" class="table-subtitle">{{ timer.file_name }}</span>
-            <span v-else-if="timer.subtitle" class="table-subtitle">{{ timer.subtitle }}</span>
-            <!-- The full path of the recording that already exists: the reason
-                 the row is suppressed, and where the description lives. -->
-            <span v-if="timer.existing" class="table-subtitle timer-path">{{ timer.existing }}</span>
-            <span class="table-subtitle">{{ timer.movie_key ?? t("Movie identity unresolved") }}</span>
-          </td>
-          <td>{{ timer.year ?? "—" }}</td>
-          <td :title="audioHint(timer)">{{ timer.audio || "—" }}</td>
-          <td class="date-cell">{{ formatDate(timer.start) }}</td>
-          <td>
-            {{ timer.channel_name }}
-            <span class="table-subtitle">
-              {{ formatSlot(timer) }}
-              <template v-if="runtime(timer)"> · {{ runtime(timer) }}</template>
-              <template v-if="slotNote(timer)"> · {{ slotNote(timer) }}</template>
-            </span>
-          </td>
-
-          <td class="reason-cell">{{ tServer(timer.reason) || "—" }}</td>
-          <td v-if="showStatus">
-            <v-chip size="small" :color="timer.recording ? 'warning' : timer.open ? 'success' : 'secondary'" variant="tonal">
-              {{ t(timer.recording ? "Recording" : timer.open ? "Scheduled" : "Completed") }}
-            </v-chip>
-          </td>
-          <td class="row-actions">
-            <!-- Same actions and the same look as the library lists: tonal for
-                 the one that starts something, outlined for the rest. Only shown
-                 when they can do something - the files belong to the recording,
-                 the plot to the airing. -->
-            <v-btn
-              v-if="(timer.play ?? []).length"
-              size="x-small"
-              variant="tonal"
-              color="primary"
-              prepend-icon="mdi-play"
-              :title="timer.existing || ''"
-              @click="emit('play', timer)"
-            >
-              {{ t("Play") }}</v-btn>
-            <v-btn
-              v-if="timer.description"
-              size="x-small"
-              variant="outlined"
-              color="primary"
-              prepend-icon="mdi-text-box-outline"
-              :title="t('Description of this airing')"
-              @click="emit('desc', timer)"
-            >
-              {{ t("DESC") }}</v-btn>
-            <v-btn
-              v-if="timer.existing"
-              size="x-small"
-              variant="outlined"
-              prepend-icon="mdi-file-document-multiple-outline"
-              :title="timer.existing"
-              @click="emit('text', timer)"
-            >
-              {{ t("RECINFO") }}</v-btn>
-            <v-btn
-              size="x-small"
-              variant="outlined"
-              color="error"
-              prepend-icon="mdi-minus-circle-outline"
-              @click="emit('exclude', timer)"
-            >
-              {{ t("Exclude") }}</v-btn>
-          </td>
-        </tr>
-      </tbody>
-    </table>
+  <div v-if="title" class="table-card-header">
+    <div class="timer-table-title">
+      <h3>{{ title }}</h3>
+      <StatusPill tone="neutral">{{ items.length }}</StatusPill>
+    </div>
   </div>
+  <DataTable
+    :rows="items"
+    :columns="columns"
+    :row-key="rowKey"
+    :paginated="paginated"
+    :default-page-size="defaultPageSize"
+    has-actions
+    :empty-text="emptyText ?? t('No timers in this group.')"
+  >
+    <template #cell-programme="{ row }">
+      <div class="dt-title timer-title-row">
+        <span>{{ row.title }}</span>
+        <StatusPill v-if="!showStatus && row.recording" tone="warning">
+          {{ t("Recording") }}
+        </StatusPill>
+      </div>
+      <span v-if="row.file_name" class="dt-subtitle">{{ row.file_name }}</span>
+      <span v-else-if="row.subtitle" class="dt-subtitle">{{ row.subtitle }}</span>
+      <span v-if="row.existing" class="dt-subtitle timer-path">{{ row.existing }}</span>
+      <span class="dt-subtitle">{{ row.movie_key ?? t("Movie identity unresolved") }}</span>
+    </template>
+
+    <template #cell-year="{ row }">
+      {{ row.year ?? "—" }}
+    </template>
+
+    <template #cell-audio="{ row }">
+      <span :title="audioHint(row)">{{ row.audio || "—" }}</span>
+    </template>
+
+    <template #cell-start="{ row }">
+      <span class="dt-date">{{ formatDate(row.start) }}</span>
+    </template>
+
+    <template #cell-channel="{ row }">
+      <div>{{ row.channel_name }}</div>
+      <span class="dt-subtitle dt-nowrap">
+        {{ formatSlot(row) }}
+        <template v-if="runtime(row)"> · {{ runtime(row) }}</template>
+        <template v-if="slotNote(row)"> · {{ slotNote(row) }}</template>
+      </span>
+    </template>
+
+    <template #cell-reason="{ row }">
+      {{ tServer(row.reason) || "—" }}
+    </template>
+
+    <template #cell-state="{ row }">
+      <StatusPill :tone="stateTone(row)">
+        {{ stateLabel(row) }}
+      </StatusPill>
+    </template>
+
+    <template #actions="{ row }">
+      <RowActionBtn
+        v-if="(row.play ?? []).length"
+        tone="primary"
+        icon="mdi-play"
+        :title="row.existing || ''"
+        @click="emit('play', row)"
+      >
+        {{ t("Play") }}
+      </RowActionBtn>
+      <RowActionBtn
+        v-if="row.description"
+        tone="info"
+        icon="mdi-text-box-outline"
+        :title="t('Description of this airing')"
+        @click="emit('desc', row)"
+      >
+        {{ t("DESC") }}
+      </RowActionBtn>
+      <RowActionBtn
+        v-if="row.existing"
+        tone="neutral"
+        icon="mdi-file-document-multiple-outline"
+        :title="row.existing"
+        @click="emit('text', row)"
+      >
+        {{ t("RECINFO") }}
+      </RowActionBtn>
+      <RowActionBtn
+        tone="error"
+        icon="mdi-minus-circle-outline"
+        @click="emit('exclude', row)"
+      >
+        {{ t("Exclude") }}
+      </RowActionBtn>
+    </template>
+  </DataTable>
 </template>
 
 <style scoped>
-.row-actions { white-space: nowrap; }
-.recording-chip { margin-left: 8px; }
-.reason-cell {
+.timer-table-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.timer-title-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.timer-path {
+  font-family: var(--font-mono);
+  color: var(--text-secondary);
+  font-size: var(--text-xs);
+}
+
+:deep(.timer-reason-cell) {
   max-width: 340px;
   white-space: normal;
   overflow-wrap: anywhere;
-  font-size: 13px;
+  font-size: var(--text-sm);
 }
 </style>

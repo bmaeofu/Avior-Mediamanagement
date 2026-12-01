@@ -4,6 +4,8 @@ from dataclasses import replace
 import json
 from datetime import datetime
 
+import pytest
+
 from avior_mediamanagement.domain import TimerRecord
 from avior_mediamanagement.registry import TimerOperation, TimerRegistry
 
@@ -194,6 +196,7 @@ def test_recent_operations_expose_failure_state_without_payload(tmp_path) -> Non
     assert not hasattr(history[0], "payload_json")
 
 
+@pytest.mark.slow
 def test_operation_journal_is_pruned_on_startup(tmp_path: Path) -> None:
     """The journal is history; unbounded growth reached 100 MB in a day."""
     import sqlite3
@@ -223,6 +226,7 @@ def test_operation_journal_is_pruned_on_startup(tmp_path: Path) -> None:
     assert remaining == TimerRegistry.OPERATION_RETENTION
 
 
+@pytest.mark.slow
 def test_pruning_never_drops_a_pending_operation(tmp_path: Path) -> None:
     """A pending write-ahead entry must survive, or the recovery is lost."""
     import sqlite3

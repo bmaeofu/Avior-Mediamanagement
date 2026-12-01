@@ -7,6 +7,7 @@ import sqlite3
 from pathlib import Path
 
 import httpx
+import pytest
 
 from avior_mediamanagement import app as app_module
 from avior_mediamanagement.library import LibraryIndex, MovieFile
@@ -77,6 +78,7 @@ def test_the_bootstrap_admin_must_change_the_initial_password(tmp_path: Path) ->
     assert me.json()["role"] == ROLE_ADMIN
 
 
+@pytest.mark.slow
 def test_the_health_endpoint_answers_without_a_session(tmp_path: Path) -> None:
     """The container healthcheck sends no cookie; every other API path is gated."""
     app = make_app(tmp_path)
@@ -91,6 +93,7 @@ def test_the_health_endpoint_answers_without_a_session(tmp_path: Path) -> None:
     assert status.status_code == 401
 
 
+@pytest.mark.slow
 def test_a_wrong_password_is_refused(tmp_path: Path) -> None:
     app = make_app(tmp_path)
 
@@ -102,6 +105,7 @@ def test_a_wrong_password_is_refused(tmp_path: Path) -> None:
     assert run(app, scenario).status_code == 401
 
 
+@pytest.mark.slow
 def test_changing_the_own_password_clears_the_flag(tmp_path: Path) -> None:
     app = make_app(tmp_path)
 
@@ -156,6 +160,7 @@ def test_the_read_only_role_reaches_the_overview_and_nothing_else(tmp_path: Path
     assert decisions.status_code == 403
 
 
+@pytest.mark.slow
 def test_the_read_only_role_cannot_open_the_film_database(tmp_path: Path) -> None:
     """Neither the page nor the user data: the tab is hidden and the API refuses."""
     app = make_app(tmp_path)
@@ -177,6 +182,7 @@ def test_the_read_only_role_cannot_open_the_film_database(tmp_path: Path) -> Non
     assert planner_data.status_code == 200
 
 
+@pytest.mark.slow
 def test_media_move_targets_are_admin_only(tmp_path: Path) -> None:
     app = make_app(tmp_path)
     app.state.users.create("leser", "leser-passwort-1", ROLE_RO, must_change_password=False)
@@ -203,6 +209,7 @@ def test_media_move_targets_are_admin_only(tmp_path: Path) -> None:
     assert admin_undo.status_code == 200
     assert admin_undo.json() == {"available": False, "count": 0}
 
+@pytest.mark.slow
 def test_admin_can_move_and_undo_movie_with_sidecars(tmp_path: Path, monkeypatch) -> None:
     app = make_app(tmp_path)
     root = tmp_path / "media" / "tv"
@@ -238,6 +245,7 @@ def test_admin_can_move_and_undo_movie_with_sidecars(tmp_path: Path, monkeypatch
     assert movie.with_suffix(".nfo").read_text(encoding="utf-8") == "metadata"
     assert not (target / movie.name).exists()
 
+@pytest.mark.slow
 def test_admin_moves_dedicated_series_directory_and_undoes_it(tmp_path: Path, monkeypatch) -> None:
     app = make_app(tmp_path)
     root = tmp_path / "media" / "tv"
@@ -280,6 +288,7 @@ def test_admin_moves_dedicated_series_directory_and_undoes_it(tmp_path: Path, mo
     assert episode_two.read_bytes() == b"two"
     assert episode_three.read_bytes() == b"three"
 
+@pytest.mark.slow
 def test_series_search_syntax_filters_overview_and_media_library(
     tmp_path: Path, monkeypatch
 ) -> None:
@@ -358,6 +367,7 @@ def test_series_search_syntax_filters_overview_and_media_library(
     assert [row["name"] for row in non_series.json()["recordings"]] == ["Einzelfilm ohne Marker"]
 
 
+@pytest.mark.slow
 def test_short_report_includes_an_existing_copy_on_too_short_rows(tmp_path: Path) -> None:
     from datetime import datetime
 
@@ -408,6 +418,7 @@ def test_short_report_includes_an_existing_copy_on_too_short_rows(tmp_path: Path
 
     assert report["too_short"][0]["library_path"] == library_path.as_posix()
 
+@pytest.mark.slow
 def test_the_reader_sees_the_configuration_without_credentials(tmp_path: Path) -> None:
     app = make_app(tmp_path)
     app.state.users.create("leser", "leser-passwort-1", ROLE_RO, must_change_password=False)
@@ -427,6 +438,7 @@ def test_the_reader_sees_the_configuration_without_credentials(tmp_path: Path) -
     assert write.status_code == 403
 
 
+@pytest.mark.slow
 def test_the_technician_may_plan_but_not_configure(tmp_path: Path) -> None:
     app = make_app(tmp_path)
     app.state.users.create("technik", "technik-passwort-1", ROLE_TI, must_change_password=False)
@@ -449,6 +461,7 @@ def test_the_technician_may_plan_but_not_configure(tmp_path: Path) -> None:
     assert users.status_code == 403
 
 
+@pytest.mark.slow
 def test_only_an_admin_manages_accounts(tmp_path: Path) -> None:
     app = make_app(tmp_path)
     app.state.users.create("technik", "technik-passwort-1", ROLE_TI, must_change_password=False)
@@ -480,6 +493,7 @@ def test_only_an_admin_manages_accounts(tmp_path: Path) -> None:
     assert removed.status_code == 200
 
 
+@pytest.mark.slow
 def test_the_last_admin_cannot_be_deleted(tmp_path: Path) -> None:
     app = make_app(tmp_path)
 
@@ -490,6 +504,7 @@ def test_the_last_admin_cannot_be_deleted(tmp_path: Path) -> None:
     assert run(app, scenario).status_code == 422
 
 
+@pytest.mark.slow
 def test_a_reset_password_must_be_changed_and_ends_the_sessions(tmp_path: Path) -> None:
     app = make_app(tmp_path)
     app.state.users.create("leser", "leser-passwort-1", ROLE_RO)
@@ -524,6 +539,7 @@ def test_a_reset_password_must_be_changed_and_ends_the_sessions(tmp_path: Path) 
     assert app.state.users.verify("leser", "zurueckgesetzt-1") is not None
 
 
+@pytest.mark.slow
 def test_the_session_cookie_ends_at_logout(tmp_path: Path) -> None:
     app = make_app(tmp_path)
 
@@ -539,6 +555,7 @@ def test_the_session_cookie_ends_at_logout(tmp_path: Path) -> None:
     assert before.status_code == 200
     assert after.status_code == 401
 
+@pytest.mark.slow
 def test_a_fresh_state_starts_with_admin_admin(tmp_path: Path) -> None:
     """Without ADMIN_PASSWORD the first account is admin/admin and must be changed."""
     config_path = tmp_path / "config.yaml"
@@ -580,6 +597,7 @@ def test_admin_password_recovers_an_account_that_was_never_used(tmp_path: Path) 
     assert store.verify("admin", "eigenes-passwort-1") is not None
 
 
+@pytest.mark.slow
 def test_an_account_of_the_provider_refuses_a_password_login(tmp_path: Path) -> None:
     """The provider owns these accounts: a password would be a second way in."""
     app = make_app(tmp_path)
@@ -610,8 +628,7 @@ def test_an_account_of_the_provider_refuses_a_password_login(tmp_path: Path) -> 
 
 
 def test_a_provider_account_gets_no_local_password(tmp_path: Path) -> None:
-    app = make_app(tmp_path)
-    users = app.state.users
+    users = UserStore(tmp_path / "users.sqlite")
     users.apply_provider_role("rschiegg", "admin", "sub-rschiegg")
 
     try:
@@ -634,6 +651,7 @@ def run_from(app, client, scenario):
     return asyncio.run(wrapper())
 
 
+@pytest.mark.slow
 def test_a_known_password_still_works_after_a_few_wrong_ones(
     tmp_path: Path, monkeypatch
 ) -> None:
@@ -690,6 +708,7 @@ def test_too_many_failures_refuse_even_the_correct_password(
     assert run_from(app, ("10.9.9.10", 5000), elsewhere).status_code == 200
 
 
+@pytest.mark.slow
 def test_a_successful_sign_in_clears_the_failure_count(tmp_path: Path, monkeypatch) -> None:
     from avior_mediamanagement import app as app_module
 
@@ -714,6 +733,7 @@ def test_a_successful_sign_in_clears_the_failure_count(tmp_path: Path, monkeypat
     assert (first.status_code, good.status_code, again.status_code) == (401, 200, 401)
 
 
+@pytest.mark.slow
 def test_the_served_build_is_reported(tmp_path: Path) -> None:
     """The deploy id and the library scan name what the page answers with."""
     app = make_app(tmp_path)

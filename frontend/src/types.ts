@@ -104,8 +104,8 @@ export interface TimerRecord {
   epg_source: "journal" | "derived" | "timer";
   reason: string;
   reason_recorded: boolean;
-  // "unmatched" when no registry entry can claim the timer, so its journal
-  // entry - and with it the reason - is out of reach.
+  // "unmatched" when no registry entry claims the timer, so its journal entry
+  // and reason are unavailable.
   ownership: "matched" | "unmatched";
   is_series: boolean;
 }
@@ -254,7 +254,7 @@ export interface SeriesPlayLink {
 }
 
 export interface SeriesLibraryRow {
-  /** Episode number from the file name; null when the name carries none. */
+  /** Episode number from the file name; null when the name has none. */
   number: number | null;
   /** Recording date/time from the sidecar, as an ISO date or datetime. */
   recorded_at?: string | null;
@@ -380,7 +380,7 @@ export interface LibraryResponse {
   returned: number;
   limit: number;
   offset: number;
-  /** True when the server ordered every hit, not just the returned page. */
+  /** True when the server ordered every hit across all pages. */
   sort_applied?: boolean;
   /** True when the hit set exceeded `sort_cap` and only the page could be ordered. */
   sort_limited?: boolean;
@@ -465,7 +465,7 @@ export interface PoolTask {
   ready: boolean;
   source: string;
   archive: string;
-  /** Where the task's second action moves a selection instead of the bin. */
+  /** Destination folder for the task's second move action (an alternative to the recycle bin). */
   move_target?: string;
   reason?: string | null;
   scanned_at?: string | null;

@@ -29,3 +29,8 @@ where = ["src"]
 
 [tool.setuptools.package-data]
 avior_mediamanagement = ["static/*", "static/assets/*", "llm_context.md"]
+
+[tool.pytest.ini_options]
+markers = [
+  "slow: larger integration, end-to-end, HTTP app lifecycle, or multi-cycle tests",
+]

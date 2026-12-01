@@ -99,13 +99,13 @@ class MediaConfig(StrictModel):
     genre_keywords: dict[str, tuple[str, ...]] = {}
     log_quality: LogQualityConfig = LogQualityConfig()
     # Folders DVBViewer writes new recordings into. Their .ts files are offered
-    # in the Media Library search while the library has no hit - named as
+    # in the Media Library search while the library does not have a hit, named as
     # Avior-Go will name them - but never enter the index the planner decides on.
     pending_paths: tuple[str, ...] = ()
     # Where the film database's file paths live in this container. It stores them
     # as Kodi sees them, rooted at "/media"; the same files sit under these roots
     # here, so both spellings are kept and a library row finds its film either
-    # way. Kodi and Avior reach the same share, only through different mounts.
+    # way. Kodi and Avior mount the same share at different paths.
     kodi_path_roots: tuple[str, ...] = ("/media/tv",)
     # A work is "new" for this many days after it arrived - a state the
     # collection computes, which expires on its own. 0 turns the state off.
@@ -116,7 +116,7 @@ class MediaConfig(StrictModel):
     # name with the matching banner removed, so the recording is not booked
     # again. Empty disables the second key entirely.
     series_prefixes: tuple[str, ...] = ()
-    # A series title that a recording name carries either in front of or behind
+    # A series title that a recording name includes either in front of or behind
     # the episode name ("42 - Die Antwort auf fast alles - Bist Du
     # psychopathisch" and the same text reversed name one episode). Each entry
     # is a regular expression matched at either end.
@@ -129,12 +129,12 @@ class MediaConfig(StrictModel):
     quality_tier_pattern: str = (
         r"\s*\((?:sd|hd|uhd|4k|\d{3,4}[pi])(?:\s*,\s*[a-z0-9. ]+)?\)\s*$"
     )
-    # Let the quality policy decide about airings the library already holds,
+    # Let the quality policy decide about airings the library already has,
     # whatever the rules say. A rule names what is wanted; this switch covers
     # what is already there: an airing whose recording fails the policy (no
     # usable log, a log_include hit, a better picture or audio) is recorded
     # again, an acceptable copy stays. Always on: without it a broken copy of a
-    # title no rule mentions stays broken, because no airing reaches the
+    # title no rule mentions stays broken, because no airing enters the
     # comparison. Relaxed airings never become recordings of their own and are
     # never counted as series.
     refresh_known_recordings: bool = True
@@ -250,7 +250,7 @@ class ChannelConfig(StrictModel):
     channel_id: str
     epg_id: str
     name: str
-    # Vertical resolution the channel broadcasts in. The EPG carries no
+    # Vertical resolution the channel broadcasts in. The EPG does not include a
     # resolution tag, so this is the only way to know that a 1080 channel
     # exists. Unset means the resolution rule never fires for this channel.
     resolution: int | None = None
@@ -298,7 +298,7 @@ class EpisodePattern(StrictModel):
 
 class SeriesConfig(StrictModel):
     episode_patterns: tuple[EpisodePattern, ...]
-    # Record the episodes of a series the library already holds, even when no
+    # Record the episodes of a series the library already has, even when no
     # rule mentions it. On this installation that adds 246 airings over three
     # weeks of EPG, dominated by daily series, so it stays switchable.
     record_missing_episodes: bool = True
@@ -408,7 +408,7 @@ class TimerConfig(StrictModel):
     # first one, so one track is the default. A rule can ask for all tracks.
     all_audio_tracks: bool = False
     # Start and stop the recording by the EPG running status when the airing
-    # carries a PDC. A channel can switch it off.
+    # includes a PDC. A channel can switch it off.
     epg_timing: bool = True
     # Automatic cycles follow the EPG refresh, because the plan cannot change
     # while the EPG snapshot is unchanged. This value is the floor between two
@@ -513,7 +513,7 @@ class ChatConfig(StrictModel):
     reasoning: Literal["none", "minimal", "low", "medium", "high"] | None = None
     fallback: ChatEndpoint | None = None
     # The first attempt against each endpoint may take this long. An average
-    # answer arrives in under ten seconds; a host that has not answered after
+    # answer finishes in under ten seconds; a host that has not answered after
     # thirty is either busy or cold, and the next endpoint is tried. Only when
     # every endpoint missed the short budget does the long one apply - a list of
     # a hundred films legitimately needs a minute.
@@ -524,7 +524,7 @@ class ChatConfig(StrictModel):
     # idle host answers in well under a second; five seconds separates that from
     # a host that is loading a model or busy with another generation.
     ready_timeout_seconds: float = Field(default=5.0, gt=0, le=120)
-    # When no host holds the model, the first one is told to load it. A 3.9 GB
+    # When no host has the model loaded, the first one is told to load it. A 3.9 GB
     # quantisation took 13 s; fifteen leaves room and is still bounded.
     load_timeout_seconds: float = Field(default=15.0, gt=0, le=300)
     timeout_seconds: float = Field(default=30.0, gt=0, le=600)
@@ -585,7 +585,7 @@ class PlaybackConfig(StrictModel):
     """How a recording on the share becomes a link the browser can hand to the OS.
 
     Browsers cannot start a program by themselves, but a click on a link with a
-    registered scheme reaches one. Every target names its own template and its own
+    registered scheme opens one. Every target names its own template and its own
     view of the share - the desktop opens a UNC path, Android hands an intent to
     VLC - and the interface offers all of them, because only the click knows which
     device the operator is on.
@@ -633,7 +633,7 @@ class RecordingPoolConfig(PoolFolder):
     """The pool whose recordings are matched against the library by name."""
 
     # Where "move these" puts a recording besides the recycle bin: the folder the
-    # operator works through by hand (Avior-Go takes what it finds there).
+    # operator works through by hand (Avior-Go picks up what it finds there).
     move_target: str = "/recording_pool/Manual"
 
     @field_validator("move_target")
@@ -693,7 +693,7 @@ class ShortPoolConfig(PoolFolder):
 class MaintenanceConfig(StrictModel):
     """Housekeeping tasks. Every pool folder is one task with its own archive."""
 
-    # Duplicates: the library already holds the name Avior-Go would write.
+    # Duplicates: the library already has the name Avior-Go would write.
     recording_pools: tuple[RecordingPoolConfig, ...] = ()
     # Broken recordings: recorded shorter than the slot in the .txt by more than
     # the accepted tolerance.
@@ -837,7 +837,7 @@ def load_config(path: str | Path, environ: Mapping[str, str] | None = None) -> A
     if env.get("OLLAMA_CHAT_SLOW_TIMEOUT_SECONDS"):
         chat["slow_timeout_seconds"] = env["OLLAMA_CHAT_SLOW_TIMEOUT_SECONDS"]
     # "think: false" is what Ollama calls it; the environment of an existing
-    # stack carries that name, so both spellings set the same field.
+    # stack uses that name, so both spellings set the same field.
     think = (env.get("OLLAMA_CHAT_THINK") or "").strip().lower()
     if think in {"false", "0", "no", "off"}:
         chat["reasoning"] = "none"

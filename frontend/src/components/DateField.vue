@@ -42,9 +42,8 @@ function onOpen(value: boolean): void {
   if (value) draft.value = props.modelValue || today();
 }
 
-/// Vuetify hands back the picked day as an ISO string in some versions and as a
-/// `Date` in others (and as an array when a range was selected). The field stores
-/// `YYYY-MM-DD` whatever arrives, so a click cannot end in an empty field.
+/// Vuetify returns the picked day as an ISO string, a `Date`, or an array for
+/// range selections. Normalize every shape to `YYYY-MM-DD`.
 function toIsoDate(value: unknown): string {
   if (typeof value === "string") return value.slice(0, 10);
   if (value instanceof Date) {
@@ -75,10 +74,12 @@ function clear(): void {
     <template #activator="{ props: activator }">
       <v-text-field
         v-bind="{ ...activator, ...$attrs }"
+        class="date-field"
         :model-value="display"
         :label="label"
-        :placeholder="'TT.MM.JJJJ'"
+        :placeholder="t('DD.MM.YYYY')"
         readonly
+        variant="outlined"
         density="compact"
         hide-details
         append-inner-icon="mdi-calendar"
@@ -104,13 +105,27 @@ function clear(): void {
 </template>
 
 <style scoped>
-.date-card {
-  padding: 6px;
+.date-field {
+  min-width: 155px;
 }
+
+.date-field :deep(.v-field) {
+  min-height: 40px;
+}
+
+.date-card {
+  padding: 8px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+  box-shadow: var(--shadow-popover);
+}
+
 .date-actions {
   display: flex;
   justify-content: space-between;
   gap: 8px;
-  padding: 4px 6px 8px;
+  padding: 6px 6px 4px;
+  border-top: 1px solid var(--border-subtle);
 }
 </style>

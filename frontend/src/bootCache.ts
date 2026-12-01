@@ -1,10 +1,9 @@
 /**
- * The last boot state, kept in the browser.
+ * Cached boot state in IndexedDB.
  *
- * Pressing F5 used to throw the whole state away and pull 14 MB of decisions
- * again, with a blocking overlay on top. The state the service answered last is
- * therefore kept in IndexedDB: the page renders from it immediately and refreshes
- * in the background. The store holds one record; a new boot replaces it.
+ * The browser saves the last boot payload so a page reload renders immediately
+ * while the app refreshes from the server in the background. The store keeps
+ * one record; each new boot overwrites it.
  */
 export interface BootCache {
   savedAt: string;
@@ -54,13 +53,40 @@ export async function loadBootCache(): Promise<BootCache | null> {
   }
 }
 
+import { isProxy, toRaw } from "vue";
+
+function unwrapPlain<T>(value: T): T {
+  const raw = isProxy(value) ? toRaw(value) : value;
+  if (raw === null || typeof raw !== "object") return raw;
+  if (Array.isArray(raw)) {
+    let changed = false;
+    const out = new Array(raw.length);
+    for (let i = 0; i < raw.length; i += 1) {
+      const next = unwrapPlain(raw[i]);
+      if (next !== raw[i]) changed = true;
+      out[i] = next;
+    }
+    return (changed ? out : raw) as unknown as T;
+  }
+  if (raw instanceof Date || raw instanceof RegExp) return raw;
+  const record = raw as Record<string, unknown>;
+  const out: Record<string, unknown> = {};
+  let changed = false;
+  for (const key of Object.keys(record)) {
+    const next = unwrapPlain(record[key]);
+    if (next !== record[key]) changed = true;
+    out[key] = next;
+  }
+  return (changed ? out : raw) as unknown as T;
+}
+
 export async function saveBootCache(payload: BootCache): Promise<void> {
   const database = await open();
   if (!database) return;
   try {
-    // Vue hands out reactive proxies; structured clone refuses them, so the
-    // payload is reduced to plain data first.
-    const plain = JSON.parse(JSON.stringify(payload)) as BootCache;
+    // Omit decisions from boot cache writes: decisions load lazily on the planning tab.
+    const { decisions: _omit, ...rest } = payload;
+    const plain = unwrapPlain(rest) as BootCache;
     const { promise, resolve } = Promise.withResolvers<void>();
     const transaction = database.transaction(STORE, "readwrite");
     transaction.objectStore(STORE).put(plain, KEY);
@@ -73,13 +99,8 @@ export async function saveBootCache(payload: BootCache): Promise<void> {
 }
 
 /**
- * Remembers the library page the operator last saw. It is one page of rows, so it
- * is stored next to the boot state rather than inside it - rewriting the boot
- * record would clone every decision again.
- */
-/**
- * Bumped whenever the row payload gains a field: a page cached by the previous
- * version would be shown without it and the new columns would read empty.
+ * Stores the library page separately from boot state so updating it does not rewrite
+ * the whole boot record. Bump LIBRARY_CACHE_VERSION whenever row payloads gain fields.
  */
 const LIBRARY_CACHE_VERSION = 2;
 
@@ -90,7 +111,7 @@ export async function saveLibraryCache(page: unknown): Promise<void> {
     const { promise, resolve } = Promise.withResolvers<void>();
     const transaction = database.transaction(STORE, "readwrite");
     transaction.objectStore(STORE).put(
-      JSON.parse(JSON.stringify({ page, version: LIBRARY_CACHE_VERSION })),
+      unwrapPlain({ page, version: LIBRARY_CACHE_VERSION }),
       LIBRARY_KEY,
     );
     transaction.oncomplete = () => resolve();
@@ -111,7 +132,7 @@ export async function loadLibraryCache<T>(): Promise<T | null> {
     request.onerror = () => resolve();
     await promise;
     const stored = request.result as { page?: T; version?: number } | undefined;
-    // An older page carries fewer fields than the table now renders.
+    // Drop cached pages from an older schema version that lack newer table fields.
     if (!stored || stored.version !== LIBRARY_CACHE_VERSION) return null;
     return stored.page ?? null;
   } finally {

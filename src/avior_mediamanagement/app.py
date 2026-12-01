@@ -32,7 +32,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 # Distinct days a title has to appear on before the overview treats it as a
-# series rather than a film. Measured against the live EPG: two days also catch
+# series (not a film). Measured against the live EPG: two days also catch
 # one-off films that simply air twice, three separate the magazines cleanly.
 # The planner uses the same threshold to keep magazines out of the refresh pass.
 
@@ -59,7 +59,7 @@ def _package_hash() -> str:
     """SHA-256 over the deployed package, its sources and the built page.
 
     The image passes its git commit as ``AVIOR_DEPLOY_SHA``. Without it this
-    hash is the honest answer: it changes whenever the code the container runs
+    hash is the reliable answer: it changes whenever the code the container runs
     changes, and it cannot go stale like an environment value.
     """
     global _CONTENT_HASH
@@ -127,7 +127,7 @@ _MOVIE_DB_DROP_HEADERS = frozenset(
 )
 
 # The pattern assistant is used in bursts while a rule is edited, so the model
-# stays resident for that session instead of reloading on every click. Ollama
+# stays resident for that session without reloading on every click. Ollama
 # forwards keep_alive on its OpenAI-compatible endpoint; other providers ignore
 # the unknown field. The value is application-specific, not server-specific:
 # the scheduler must not pin the model between reconciliations.
@@ -207,6 +207,7 @@ from .planner import (
 )
 from .reconcile import (
     ReconcileReport,
+    TimerOwnerIndex,
     _delete_owned_timer,
     _timer_for_owner,
     commit_intents,
@@ -287,12 +288,12 @@ echo Fertig: dvbplay:// startet das Standardprogramm.
 pause
 """
 
-# The glossary a chat client may load instead of keeping its own copy.
+# The glossary a chat client can load directly without keeping a local copy.
 LLM_CONTEXT = Path(__file__).parent / "llm_context.md"
 LogFactsReader = Callable[[MovieFile], LogFacts | None]
 
 # Distinct days a title has to appear on before the overview treats it as a
-# series rather than a film. The planner uses the same threshold to keep
+# series (not a film). The planner uses the same threshold to keep
 # magazines out of the refresh pass.
 _SERIES_RECURRENCE_DAYS = RECURRENCE_DAYS
 
@@ -435,14 +436,14 @@ def _pattern_candidates(text: str) -> list[str]:
     return candidates
 
 
-# Which endpoint a role may reach, by path prefix and method. Admin is absent on
-# purpose: it may reach everything. Anything not listed is refused, so a new
+# Which endpoint a role may call, by path prefix and method. Admin is absent on
+# purpose: it may call everything. Anything not listed is refused, so a new
 # endpoint is admin-only until somebody decides otherwise.
 ACCESS: dict[str, dict[str, frozenset[str]]] = {
     ROLE_RO: {
         "/api/status": frozenset({"GET"}),
         # The configuration is readable for every role - only editing it needs an
-        # administrator. One rule instead of a list of cards that must not ask.
+        # administrator. One rule replaces a per-card allowlist.
         "/api/config": frozenset({"GET"}),
         "/api/channels": frozenset({"GET"}),
         "/api/timers": frozenset({"GET"}),
@@ -490,6 +491,28 @@ def _config_revision(path: Path) -> str:
     return f"{stat.st_mtime_ns}-{stat.st_size}"
 
 
+def _etag_for(payload: bytes) -> str:
+    """Strong quoted ETag derived from pre-serialized UTF-8 JSON bytes."""
+    return f'"{hashlib.sha256(payload).hexdigest()[:32]}"'
+
+
+def _etag_matches(if_none_match: str | None, etag: str) -> bool:
+    """Whether an If-None-Match header matches the current ETag."""
+    if not if_none_match:
+        return False
+    for raw in if_none_match.split(","):
+        token = raw.strip()
+        if not token:
+            continue
+        if token == "*":
+            return True
+        if token.startswith("W/"):
+            token = token[2:].strip()
+        if token == etag:
+            return True
+    return False
+
+
 class DeleteExternalRequest(BaseModel):
     timer_ids: list[str]
 
@@ -506,7 +529,7 @@ class RegexSuggestRequest(BaseModel):
 
 class ExclusionRequest(BaseModel):
     # Either a live timer, or a name the operator types - a magazine like
-    # "NaturNah" has no single timer to start from.
+    # "NaturNah" does not have a single timer to start from.
     timer_id: str | None = None
     label: str | None = None
 
@@ -540,13 +563,13 @@ _LIBRARY_EPISODE_MARKER = re.compile(r"\(\s*\d{1,6}(?:[_\s/]\d{1,6})?\s*\)")
 def _library_series_keys(
     library: LibraryIndex, patterns: Sequence[object]
 ) -> tuple[set[str], set[str]]:
-    """Series names the library already holds at least one episode of.
+    """Series names with at least one episode already in the library.
 
-    Two shapes occur. A marked file carries the counter in its name
+    Two shapes occur. A marked file includes the counter in its name
     ("Morden im Norden (3) - ..."), so the text before it is the series. An
     unmarked one relies on its folder ("Tracks East/"), which only counts as a
-    series when the folder holds more than one episode - a film folder holds a
-    single recording and must not turn a title into a series.
+    series when the folder contains more than one episode (a film folder contains a
+    single recording and must not turn a title into a series).
     """
     from_episodes: set[str] = set()
     # A folder only names a series when its files actually carry that name:
@@ -561,7 +584,7 @@ def _library_series_keys(
         match = _LIBRARY_EPISODE_MARKER.search(stem)
         if match is None:
             continue
-        # "Alles gelogen (2024).mkv" carries a release year, not an episode
+        # "Alles gelogen (2024).mkv" includes a release year, not an episode
         # counter. Treating it as one turned every film into a series.
         inner = match.group(0).strip("() ").strip()
         if inner.isdigit() and 1900 <= int(inner) <= 2100:
@@ -583,7 +606,7 @@ def _apply_library_series(
     patterns: Sequence[object],
     library: LibraryIndex,
 ) -> list[Decision]:
-    """Record missing episodes of a series the library already holds.
+    """Record missing episodes of a series already in the library.
 
     The operator keeps these series by hand; a rule that does not mention them
     must not stop the next episode. A recorded episode still goes through the
@@ -596,7 +619,7 @@ def _apply_library_series(
     # Only titles with an episode marker take part. A title without one cannot
     # be told apart from a daily magazine that simply has a folder of its own:
     # "Hamburg Journal" and "Landesschau" match the same signal as a documentary
-    # series, and the snapshot holds 773 such airings. Those series are recorded
+    # series, and the snapshot contains 773 such airings. Those series are recorded
     # with the Include button instead, which covers every airing of that title.
     matched: set[str] = set()
     for decision in decisions:
@@ -790,9 +813,9 @@ class TimerApplication:
         self.library_scanner = library_scanner
         self.log_reader = log_reader
         self.registry = TimerRegistry(self.state_dir / "timer-registry.sqlite")
-        # One row per account and work carries every field a person can set:
-        # seen, wanted, own rating, watch status and note. The two stores that
-        # held them separately are read into this table once.
+        # One row per account and work stores every field a person can set:
+        # seen, wanted, own rating, watch status and note. Legacy stores are
+        # migrated into this table once.
         self.media_marks = MediaMarks(self.state_dir / "media-marks.sqlite")
         self.media_marks.import_legacy(
             self.state_dir / "library-marks.sqlite",
@@ -802,7 +825,7 @@ class TimerApplication:
         # pulled from it so the library rows can carry a film's identity.
         self.works = Works(self.state_dir / "works.sqlite")
         # Quality is a property of the file: the comparison probes the recording
-        # and the library copy instead of reading a sidecar.
+        # and the library copy without reading a sidecar.
         self.media_probe = ProbeCache(media_probe or probe_media)
         self._mark_keys: dict[str, list[str]] = {}
         self.run_history = RunHistory(self.state_dir / "runs.sqlite")
@@ -817,11 +840,13 @@ class TimerApplication:
         self._timer_cache: tuple[float, list[TimerRecord]] | None = None
         self._timer_cache_seconds = 10.0
         self._timers_dirty = False
+        self._timers_revision = 0
+        self._timers_response_cache: tuple[int, dict[str, object], bytes, str] | None = None
         # The decisions payload is the largest answer the service gives: sixteen
         # thousand rows. It changes only when a cycle ends or a list changes, so
-        # it is built once per revision instead of per request.
+        # it is built once per revision, avoiding per-request rebuilds.
         self._decisions_revision = 0
-        self._decisions_cache: tuple[int, list[dict[str, object]]] | None = None
+        self._decisions_cache: tuple[int, bytes, str] | None = None
 
         self.epg_store = EpgStore(self.state_dir / "epg.sqlite")
         self.epg_refreshed_at: datetime | None = self.epg_store.last_refresh()
@@ -829,7 +854,7 @@ class TimerApplication:
         self.llm: Classifier | None = self._make_llm(self.config)
         self._lock = asyncio.Lock()
         # The outcome of the last cycle survives a restart, so the overview
-        # shows when it ran and how it ended instead of starting at "not-run".
+        # shows when it ran and how it ended so it does not start at "not-run".
         # A state directory without that record has never reconciled, and the
         # scheduler starts right away because the timer state is unknown.
         self.run_state_path = self.state_dir / "last-run.json"
@@ -854,7 +879,7 @@ class TimerApplication:
         self.timers_path = self.state_dir / "timers.json"
         self.channels_path = self.state_dir / "channels.json"
         self.directories_path = self.state_dir / "library-dirs.json"
-        # Which names each directory held last time, keyed by its mtime. An
+        # Which names each directory contained last time, keyed by its mtime. An
         # unchanged directory is not listed again, which is what the scan spends
         # its time on.
         self.directory_cache: dict[str, dict[str, object]] = self._load_directories()
@@ -879,9 +904,9 @@ class TimerApplication:
         if self.last_library is not None:
             self.library_metadata_worker.restore_library(self.last_library)
         # The genre count walks every recording once; it is kept beside the index
-        # it describes instead of being recounted for every search.
+        # it describes so it is not recounted for every search.
         self._genres_known: tuple[LibraryIndex, int] | None = None
-        # The restored index carries what the last scan saw. Starting from empty
+        # The restored index contains what the last scan saw. Starting from empty
         # counters made a complete library look like it covered no root at all.
         restored = self.last_library
         self.last_scan_errors: tuple[str, ...] = restored.scan_errors if restored else ()
@@ -897,13 +922,13 @@ class TimerApplication:
             self.last_library.scanned_at if self.last_library else None
         )
         # Wall-clock seconds per reconciliation stage, so a slow run points at the
-        # stage that took the time instead of requiring a profiler.
+        # stage that took the time without requiring a profiler.
         self.last_phase_timings: dict[str, float] = {}
         # Timers whose registry row pointed at a dead id and was re-pointed at
         # the live one during the last cycle.
         self.timers_reclaimed: int = 0
         # What the current cycle is doing. Written before each stage so a run
-        # that appears stuck says where it is instead of a bare "running".
+        # that looks stuck says where it is, never a bare "running".
         self.phase: str = "idle"
         self.phase_detail: str = ""
         self.phase_since: datetime | None = None
@@ -912,6 +937,12 @@ class TimerApplication:
     def bump_decisions(self) -> None:
         """Invalidate the cached decision list after anything that changes it."""
         self._decisions_revision += 1
+        self._decisions_cache = None
+
+    def bump_timers(self) -> None:
+        """Invalidate the rendered timer response cache."""
+        self._timers_revision += 1
+        self._timers_response_cache = None
 
     @staticmethod
     def _make_client(config: AppConfig) -> DvbmsClient:
@@ -959,7 +990,7 @@ class TimerApplication:
     async def sync_works(self) -> int:
         """Pull the film database's file list; the table is a copy of it.
 
-        The film database owns which file belongs to which film - this service
+        The film database tracks which file belongs to which film; this service
         only keeps a copy of that list, so a library row can carry the film's
         identity without reading its `.nfo`.
         """
@@ -1036,6 +1067,8 @@ class TimerApplication:
             # A new address deserves an answer before the next cycle.
             self.avior_go_status = "checking"
             asyncio.create_task(self.check_avior_connection())
+        self.bump_decisions()
+        self.bump_timers()
         return new_config
 
     async def reconcile_once(
@@ -1062,7 +1095,7 @@ class TimerApplication:
         scan_library: bool = True,
         commit: bool = True,
     ) -> dict[str, object]:
-        """Run one reconciliation. The caller holds self._lock.
+        """Run one reconciliation. Caller must acquire self._lock first.
 
         A rule change touches neither the EPG snapshot nor the library, so both
         can be skipped: the stored snapshot and the cached index answer the same
@@ -1125,7 +1158,7 @@ class TimerApplication:
 
             self._phase("channels", "reading channel list")
             started = time.perf_counter()
-            # Every group, not just HD: a configured SD feed lives in "AC3".
+            # Read every group (including "AC3" for configured SD feeds).
             live_channels = await self.client.get_channels()
             try:
                 self._write_json(
@@ -1134,9 +1167,8 @@ class TimerApplication:
             except OSError:
                 pass
             channel_by_id = {channel.channel_id: channel for channel in live_channels}
-            # A channel can be re-scanned and receive a new ID, which used to
-            # stop every cycle. The remaining channels are still usable, so a
-            # missing one is reported and skipped instead.
+            # A channel can be re-scanned and receive a new ID; report and skip
+            # missing channels so the remaining channels still reconcile.
             missing = [
                 configured
                 for configured in config.channels
@@ -1163,7 +1195,7 @@ class TimerApplication:
             started = time.perf_counter()
             now = datetime.now(ZoneInfo(config.timer.timezone)).replace(tzinfo=None)
             interval = config.epg.refresh_interval_seconds
-            # A scheduled cycle is the only one of the day, so it carries the
+            # A scheduled cycle is the only one of the day, so it triggers the
             # EPG refresh: reconciling against yesterday's snapshot would plan
             # timers for broadcasts that already changed.
             stale = refresh_epg and (
@@ -1527,11 +1559,12 @@ class TimerApplication:
         They predate the journal field, so nothing explains why they exist. The
         removal goes through the same journaled delete path as a normal cycle,
         and the immediate reconciliation recreates every airing that is still
-        wanted - this time with its reason. The whole run holds the cycle lock,
+        wanted, this time with its reason. The whole run acquires the cycle lock,
         so it cannot interleave with a reconciliation that is committing.
         """
         async with self._lock:
             timers = await self.client.get_timers()
+            timer_index = TimerOwnerIndex(timers)
             managed_ids = self.registry.managed_timer_ids_for(timers)
             payloads = self.registry.load_operation_payloads()
             deleted = 0
@@ -1544,7 +1577,7 @@ class TimerApplication:
                 # The same lookup the delete itself uses: a row whose stored id
                 # went stale still finds its timer through the signature, which
                 # is how the overview counts it as managed in the first place.
-                live = _timer_for_owner(owner, timers)
+                live = timer_index.find(owner)
                 if live is None or live.timer_id not in managed_ids:
                     continue
                 if live.recording:
@@ -1572,10 +1605,9 @@ class TimerApplication:
     async def run_scheduler(self) -> None:
         """Reconcile on the configured clock, never on process start.
 
-        A restart used to run a full cycle immediately, so every deploy and
-        every container update reconciled against DVBMS unasked. With a
-        recorded run the first cycle waits one interval like every later one.
-        Without one - a fresh state directory - the timer state is unknown, so
+        With a recorded run, the first cycle waits one interval like every later
+        one so deploys and container restarts do not reconcile DVBMS unasked.
+        Without one (a fresh state directory), the timer state is unknown, so
         it reconciles at once.
         """
         delay = 0.0 if self.last_run_at is None else self.next_run_delay()
@@ -1589,7 +1621,7 @@ class TimerApplication:
 
         The plan itself runs once a day, so without this a timer that ended at
         noon stayed in DVBViewer until the evening cycle - a timer that hangs.
-        It takes the cycle lock, so it never deletes while a plan is committed.
+        It acquires the cycle lock, so it never deletes while a plan is committed.
         """
         interval = max(60, self.config.timer.reconciliation_interval_seconds)
         while True:
@@ -1627,7 +1659,7 @@ class TimerApplication:
 
         With ``timer.schedule_at`` the cycle runs once a day at that time.
         Otherwise the plan only changes when the EPG snapshot changes, so a
-        cycle waits for the next EPG refresh instead of repeating an identical
+        cycle waits for the next EPG refresh to avoid repeating an identical
         plan on a fixed timer. ``timer.reconciliation_interval_seconds`` is the
         floor and the retry delay: a failed cycle must not wait a full EPG
         interval.
@@ -1686,11 +1718,11 @@ class TimerApplication:
         }
 
     def freshness(self) -> dict[str, object]:
-        """Whether the data behind the procedures is current, and what it costs to refresh.
+        """Whether the data behind the procedures is current, and how long a refresh takes.
 
         The procedures answer from the snapshot the last cycle built. When that
-        snapshot is missing or older than its own schedule, the answer would be
-        about yesterday's world - so the client is told instead of guessing.
+        snapshot is missing or older than its schedule, the answer would reflect
+        stale data, so the client is notified explicitly.
         """
         now_local = datetime.now(ZoneInfo(self.config.timer.timezone)).replace(tzinfo=None)
         now_utc = datetime.now(timezone.utc)
@@ -1924,7 +1956,7 @@ class TimerApplication:
     def _load_records(self, path: Path, kind):
         """Rows written by `_record_payload`, rebuilt as the given dataclass.
 
-        JSON has no datetimes: the fields the type declares as `datetime` are
+        JSON does not have datetimes: the fields the type declares as `datetime` are
         parsed back, or the caller compares a string with a datetime and fails.
         """
         try:
@@ -2010,6 +2042,7 @@ class TimerApplication:
         timers = list(await self.client.get_timers())
         self._timer_cache = (now, timers)
         self._timers_dirty = False
+        self.bump_timers()
         try:
             self._write_json(self.timers_path, [_record_payload(timer) for timer in timers])
         except OSError:
@@ -2019,11 +2052,12 @@ class TimerApplication:
     def forget_timers(self) -> None:
         """Drop the cached list after anything changed it.
 
-        The stored copy is stale then too: the next read asks DVBMS instead of
+        The stored copy is stale then too: the next read asks DVBMS directly, avoiding
         answering with what the file still says.
         """
         self._timer_cache = None
         self._timers_dirty = True
+        self.bump_timers()
 
     def event_for_timer(
         self, timer: TimerRecord, lookup: "TimerLookup"
@@ -2055,7 +2089,7 @@ class TimerApplication:
         """Foreign timers whose recording already exists in acceptable quality.
 
         Nothing here is deleted: the caller decides. A timer counts only when
-        the snapshot still carries its airing, the library holds that recording
+        the snapshot still includes its airing, the library has that recording
         and the copy passes the same quality policy the planner applies.
         """
         resolutions = {
@@ -2201,7 +2235,7 @@ class TimerApplication:
         """Rescan the media roots and replace the index the search reads.
 
         A full walk costs ~12 s on the share, so one scan at a time; a second
-        request while it runs waits instead of starting another.
+        request while it runs waits so no second scan starts.
         """
         async with self._library_scan_lock:
             wanted = list(roots or self.config.media.search_paths)
@@ -2278,6 +2312,7 @@ class TimerApplication:
             await self._save_library(index)
             self.library_metadata_worker.set_library(index)
             self.pending_cache.invalidate()
+            self.bump_timers()
             await asyncio.to_thread(
                 self.run_history.finish,
                 run_id,
@@ -2339,7 +2374,7 @@ class TimerApplication:
         """The index entry for a path, so a sidecar read cannot leave the library.
 
         Only a recording the last scan found has sidecars worth reading; anything
-        else is refused instead of being read from disk.
+        else is refused and not read from disk.
         """
         library = self.last_library
         if library is None or not path:
@@ -2366,7 +2401,7 @@ class TimerApplication:
         """Every key one recording answers to, best first, cached per path.
 
         The film database's copy of the file list answers before any sidecar is
-        read: a recording whose `.nfo` is missing still carries the id of the
+        read: a recording whose `.nfo` is missing still gets the id of the
         film it belongs to.
         """
         if path not in self._mark_keys:
@@ -2414,9 +2449,8 @@ class TimerApplication:
         """
         quality = self.config.media.log_quality
         # The rows on screen, so their rating and status can be read at once.
-        marked: list[dict[str, object]] = []
+        target_rows: list[tuple[dict[str, object], str, list[str]]] = []
         for key in ("library", "recordings", "pending"):
-
             rows = result.get(key)
             if not isinstance(rows, list):
                 continue
@@ -2429,88 +2463,99 @@ class TimerApplication:
                 # A mark belongs to the work, not the file: the tier suffix is
                 # dropped and Avior's strip patterns apply, so every copy of the
                 # same film or episode answers to the same key.
-                candidates = self.mark_keys(path_value)
-                row["mark_key"] = (
-                    self.media_marks.resolve(marks_user, candidates) if marks_user else candidates[0] if candidates else ""
+                target_rows.append((row, path_value, self.mark_keys(path_value)))
+
+        if marks_user and target_rows:
+            resolved_keys = self.media_marks.resolve_many(
+                marks_user, [candidates for _row, _path, candidates in target_rows]
+            )
+        else:
+            resolved_keys = [
+                candidates[0] if candidates else ""
+                for _row, _path, candidates in target_rows
+            ]
+
+        marked: list[dict[str, object]] = []
+        for (row, path_value, _candidates), mark_key in zip(target_rows, resolved_keys):
+            row["mark_key"] = mark_key
+            marked.append(row)
+            if not read_metadata:
+                continue
+            # Upgrade old indexed date-only values when the .txt now supplies a clock time.
+            indexed_recorded_at = row.get("recorded_at")
+            if isinstance(indexed_recorded_at, str) and len(indexed_recorded_at) == 10:
+                recorded_at = sidecar_recorded_at(Path(path_value)) or log_recorded_at(
+                    Path(path_value)
                 )
-                marked.append(row)
-                if not read_metadata:
-                    continue
-                # Upgrade old indexed date-only values when the .txt now supplies a clock time.
-                indexed_recorded_at = row.get("recorded_at")
-                if isinstance(indexed_recorded_at, str) and len(indexed_recorded_at) == 10:
-                    recorded_at = sidecar_recorded_at(Path(path_value)) or log_recorded_at(
-                        Path(path_value)
-                    )
-                    if recorded_at:
-                        row["recorded_at"] = recorded_at
-                needs = (
-                    not row.get("resolution")
-                    or not row.get("duration_minutes")
-                    or not row.get("year")
-                    or not row.get("recorded_at")
-                    or "errors" not in row
-                    or "audio" not in row
-                    or str(row.get("log_status") or "").casefold() in {"", "unknown"}
-                )
-                if not needs:
-                    continue
-                facts = self.log_facts(Path(path_value))
-                if facts is None:
-                    # No log beside this recording: say so instead of "unknown",
-                    # which reads like "not read yet". The sidecar is a separate
-                    # file and may still carry the year.
-                    row["log_status"] = "missing"
-                    row["errors"] = None
-                    row["audio"] = None
-                    if not row.get("year"):
-                        year = sidecar_year(Path(path_value))
-                        if year:
-                            row["year"] = year
-                    if not row.get("recorded_at"):
-                        recorded_at = sidecar_recorded_at(
-                            Path(path_value)
-                        ) or log_recorded_at(Path(path_value))
-                        if recorded_at:
-                            row["recorded_at"] = recorded_at
-                    continue
-                if facts.width and facts.height and not row.get("resolution"):
-                    row["resolution"] = f"{facts.width}x{facts.height}"
-                # A log that never got beyond its first seconds states no useful
-                # length; "0 min" would be a claim, not a measurement.
-                if (
-                    facts.duration_seconds
-                    and facts.duration_seconds >= 60
-                    and not row.get("duration_minutes")
-                ):
-                    row["duration_minutes"] = round(facts.duration_seconds / 60)
-                # Two states, because that is what a library can hold: a log in
-                # the current named-field format, or an old one. Whether the
-                # trailer is there says nothing about the recording - avior-go's
-                # encoding notes follow it in every complete log.
-                row["log_status"] = "current" if facts.current_format else "outdated"
-                # What the planner also looks at: a log with errors is why a
-                # recording is repeated, so the number belongs next to its state.
-                row["errors"] = facts.errors
-                # The planner compares the audio layout; the column shows the same
-                # answer: 5.1 or 2.0, and nothing when the log does not say.
-                row["audio"] = (
-                    None
-                    if facts.multichannel is None
-                    else ("5.1" if facts.multichannel else "2.0")
-                )
+                if recorded_at:
+                    row["recorded_at"] = recorded_at
+            needs = (
+                not row.get("resolution")
+                or not row.get("duration_minutes")
+                or not row.get("year")
+                or not row.get("recorded_at")
+                or "errors" not in row
+                or "audio" not in row
+                or str(row.get("log_status") or "").casefold() in {"", "unknown"}
+            )
+            if not needs:
+                continue
+            facts = self.log_facts(Path(path_value))
+            if facts is None:
+                # No log beside this recording: say so directly (never "unknown"),
+                # which reads like "not read yet". The sidecar is a separate
+                # file and may still carry the year.
+                row["log_status"] = "missing"
+                row["errors"] = None
+                row["audio"] = None
                 if not row.get("year"):
                     year = sidecar_year(Path(path_value))
                     if year:
                         row["year"] = year
                 if not row.get("recorded_at"):
-                    # The sidecar states it; the old recordings have no sidecar and
-                    # carry the day in the log's first line instead.
-                    recorded_at = sidecar_recorded_at(Path(path_value)) or log_recorded_at(
+                    recorded_at = sidecar_recorded_at(
                         Path(path_value)
-                    )
+                    ) or log_recorded_at(Path(path_value))
                     if recorded_at:
                         row["recorded_at"] = recorded_at
+                continue
+            if facts.width and facts.height and not row.get("resolution"):
+                row["resolution"] = f"{facts.width}x{facts.height}"
+            # A log that never got beyond its first seconds states no useful
+            # length; "0 min" would be a claim, not a measurement.
+            if (
+                facts.duration_seconds
+                and facts.duration_seconds >= 60
+                and not row.get("duration_minutes")
+            ):
+                row["duration_minutes"] = round(facts.duration_seconds / 60)
+            # Two states, because that is what a library can have: a log in
+            # the current named-field format, or an old one. Whether the
+            # trailer is there says nothing about the recording - avior-go's
+            # encoding notes follow it in every complete log.
+            row["log_status"] = "current" if facts.current_format else "outdated"
+            # What the planner also looks at: a log with errors is why a
+            # recording is repeated, so the number belongs next to its state.
+            row["errors"] = facts.errors
+            # The planner compares the audio layout; the column shows the same
+            # answer: 5.1 or 2.0, and nothing when the log does not say.
+            row["audio"] = (
+                None
+                if facts.multichannel is None
+                else ("5.1" if facts.multichannel else "2.0")
+            )
+            if not row.get("year"):
+                year = sidecar_year(Path(path_value))
+                if year:
+                    row["year"] = year
+            if not row.get("recorded_at"):
+                # The sidecar states it; the old recordings have no sidecar and
+                # carry the day in the log's first line instead.
+                recorded_at = sidecar_recorded_at(Path(path_value)) or log_recorded_at(
+                    Path(path_value)
+                )
+                if recorded_at:
+                    row["recorded_at"] = recorded_at
         if marks_user and marked:
             # Rating and status belong to the work: read them for exactly these
             # rows, not for the thousands of works the account has marked.
@@ -2523,7 +2568,7 @@ class TimerApplication:
                 row["rating"] = entry.get("rating")
                 row["status"] = entry.get("status")
                 # "New" is a fact of the collection, not of the account: a work
-                # that arrived within the window and has no stated status is
+                # that arrived within the window and does not have a stated status is
                 # new, and it stops being new on its own.
                 if (
                     row.get("status") is None
@@ -2733,7 +2778,7 @@ class TimerApplication:
                 "too_short": [
                     {**row(entry), **library_facts(entry)} for entry in scan.too_short
                 ],
-                # A short pool is still a pool: what the library already holds is
+                # A short pool is still a pool: what the library already has is
                 # offered for the recycle bin, exactly like in the duplicate task.
                 "duplicates": [
                     {**row(entry), **library_facts(entry)}
@@ -2842,7 +2887,7 @@ class TimerApplication:
                     if links:
                         row["play"] = links
                 # The library copy beside a pool recording is playable too: seeing
-                # what the library holds decides whether discarding is right.
+                # what the library has decides whether discarding is right.
                 library = row.get("library_path")
                 if isinstance(library, str):
                     links = self.config.playback.urls_for(library)
@@ -2911,8 +2956,7 @@ class TimerApplication:
         if title_key:
             # A channel title is a candidate when it is a prefix of this timer
             # title. Walking the prefixes of the timer title finds exactly those
-            # in O(len(title)) lookups, without scanning every title the channel
-            # carries.
+            # in O(len(title)) lookups, without scanning every title on the channel.
             for end in range(1, len(title_key) + 1):
                 candidate = title_key[:end]
                 for movie_key, event in lookup.by_title.get((timer.channel_id, candidate), ()):
@@ -2927,7 +2971,7 @@ def _same_programme(left: str, right: str) -> bool:
     """One programme under two names, e.g. with and without its Info line.
 
     A foreign timer may carry the full programme name where a managed one
-    carries the title alone. The length floor keeps "Tatort" from matching
+    contains the title alone. The length floor keeps "Tatort" from matching
     "Tatortreiniger".
     """
     first, second = normalize_title(left), normalize_title(right)
@@ -3108,7 +3152,7 @@ def _apply_library_view_filters(
     result["total"] = len(kept)
     result["returned"] = len(result["recordings"])
     if result.get("truncated") or len(rows) >= 500:
-        # The window held 500 candidates; a broader question than that is answered
+        # The window contained 500 candidates; a broader question than that is answered
         # from the first 500 and the caller says so.
         result["hint"] = (
             "Die Liste nennt die Jahre, die der Index kennt. Aufgenommen-Datum und "
@@ -3308,7 +3352,7 @@ def create_app(
         return client
 
     def allowed(role: str, method: str, path: str) -> bool:
-        """Which endpoint a role may reach. Admin is not listed: it may all."""
+        """Which endpoint a role may call. Admin is not listed: it may call all."""
         if role == ROLE_ADMIN:
             return True
         if path in {"/api/auth/me", "/api/auth/logout", "/api/auth/password", "/api/auth/config"}:
@@ -3391,83 +3435,95 @@ def create_app(
         return [{"channel": channel, "allowed": channel.channel_id in allowed} for channel in channels]
 
     @app.get("/api/decisions")
-    async def get_decisions():
+    async def get_decisions(request: Request):
+        revision = service._decisions_revision
         cached = service._decisions_cache
-        if cached is not None and cached[0] == service._decisions_revision:
-            return cached[1]
-        patterns = service.config.series.episode_patterns
-        # The names the operator or the configuration put on the exclude list, as
-        # the engine matches them: a whole series covers its episodes, so a key
-        # comparison alone would miss "Wissen vor acht - Erde" behind an excluded
-        # "Wissen vor acht".
-        excluded_names = {name: name for name in service.config.series.exclude}
-        excluded_names.update(dict(service.registry.load_series_exclusions()))
-        # "origin == operator" is true for an operator exclusion as well, so it
-        # cannot tell whether a row sits on the include list. The keys can.
-        include_keys = {key for key, _label in service.registry.load_movie_includes()}
-        events = [
-            entry["event"]
-            for entry in service.last_decisions
-            if isinstance(entry, dict) and isinstance(entry.get("event"), EpgEvent)
-        ]
-        recurring = _recurring_titles((event.title, event.start) for event in events)
-        result = []
-        for entry in service.last_decisions:
-            view = _decision_view(entry)
-            encoded = dict(jsonable_encoder(view))
-            event = view["event"]
-            # Decided here with the same patterns the rules use, so the UI never
-            # re-implements episode detection in another regex engine.
-            marker = episode_marker(event.title, patterns) is not None
-            repeated = normalize_title(event.title) in recurring
-            encoded["is_series"] = marker or repeated
-            encoded["series_basis"] = (
-                "episode-marker" if marker else "recurring" if repeated else None
-            )
-            folded_title = event.title.casefold().strip()
-            own_key = series_key(event.title, patterns)
-            matched_key = next(
-                (
-                    key
-                    for key, label in excluded_names.items()
-                    if key == own_key or _extends_label(folded_title, label)
-                ),
-                None,
-            )
-            encoded["excluded"] = matched_key is not None
-            # The row offers to take the entry off the list it sits on; the key is
-            # what that request names.
-            encoded["exclude_key"] = matched_key
-            own_include_key = include_key(
-                event.title, canonical_movie_key(event), patterns
-            )[0]
-            encoded["include_key"] = own_include_key if own_include_key in include_keys else None
-            encoded["included"] = encoded["include_key"] is not None
-            if encoded.get("included") and encoded["excluded"]:
-                # The exclusion wins, so the include entry is the harmless one and
-                # the entry carries the one click that removes it.
-                from urllib.parse import quote
+        if cached is not None and cached[0] == revision:
+            body, etag = cached[1], cached[2]
+        else:
+            def build_decisions() -> tuple[bytes, str]:
+                patterns = service.config.series.episode_patterns
+                # The names the operator or the configuration put on the exclude list, as
+                # the engine matches them: a whole series covers its episodes, so a key
+                # comparison alone would miss "Wissen vor acht - Erde" behind an excluded
+                # "Wissen vor acht".
+                excluded_names = {name: name for name in service.config.series.exclude}
+                excluded_names.update(dict(service.registry.load_series_exclusions()))
+                # "origin == operator" is true for an operator exclusion as well, so it
+                # cannot tell whether a row sits on the include list. The keys can.
+                include_keys = {key for key, _label in service.registry.load_movie_includes()}
+                decisions_snapshot = list(service.last_decisions)
+                events = [
+                    entry["event"]
+                    for entry in decisions_snapshot
+                    if isinstance(entry, dict) and isinstance(entry.get("event"), EpgEvent)
+                ]
+                recurring = _recurring_titles((event.title, event.start) for event in events)
+                result = []
+                for entry in decisions_snapshot:
+                    view = _decision_view(entry)
+                    encoded = dict(jsonable_encoder(view))
+                    event = view["event"]
+                    # Decided here with the same patterns the rules use, so the UI never
+                    # re-implements episode detection in another regex engine.
+                    marker = episode_marker(event.title, patterns) is not None
+                    repeated = normalize_title(event.title) in recurring
+                    encoded["is_series"] = marker or repeated
+                    encoded["series_basis"] = (
+                        "episode-marker" if marker else "recurring" if repeated else None
+                    )
+                    folded_title = event.title.casefold().strip()
+                    own_key = series_key(event.title, patterns)
+                    matched_key = next(
+                        (
+                            key
+                            for key, label in excluded_names.items()
+                            if key == own_key or _extends_label(folded_title, label)
+                        ),
+                        None,
+                    )
+                    encoded["excluded"] = matched_key is not None
+                    # The row offers to take the entry off the list it sits on; the key is
+                    # what that request names.
+                    encoded["exclude_key"] = matched_key
+                    own_include_key = include_key(
+                        event.title, canonical_movie_key(event), patterns
+                    )[0]
+                    encoded["include_key"] = (
+                        own_include_key if own_include_key in include_keys else None
+                    )
+                    encoded["included"] = encoded["include_key"] is not None
+                    if encoded.get("included") and encoded["excluded"]:
+                        # The exclusion wins, so the include entry is the harmless one and
+                        # the entry includes the one click that removes it.
+                        service.log.record(
+                            "warning",
+                            "lists",
+                            f"{event.title} steht auf der Include- und der Exclude-Liste.",
+                            key=f"{event.channel_id}|{series_key(event.title, patterns)}",
+                            detail=(
+                                "Der Ausschluss gewinnt, die Sendung wird also nicht aufgenommen. "
+                                "Der Include-Eintrag bewirkt nichts mehr."
+                            ),
+                            link=(
+                                f"{_decision_link(event)}&fix=remove-include"
+                                f"&include_key={quote(str(encoded.get('include_key') or ''))}"
+                            ),
+                        )
+                    result.append(encoded)
+                encoded_bytes = json.dumps(
+                    result, ensure_ascii=False, separators=(",", ":")
+                ).encode("utf-8")
+                return encoded_bytes, _etag_for(encoded_bytes)
 
-                service.log.record(
-                    "warning",
-                    "lists",
-                    f"{event.title} steht auf der Include- und der Exclude-Liste.",
-                    key=f"{event.channel_id}|{series_key(event.title, patterns)}",
-                    detail=(
-                        "Der Ausschluss gewinnt, die Sendung wird also nicht aufgenommen. "
-                        "Der Include-Eintrag bewirkt nichts mehr."
-                    ),
-                    link=(
-                        f"{_decision_link(event)}&fix=remove-include"
-                        f"&include_key={quote(str(encoded.get('include_key') or ''))}"
-                    ),
-                )
-            result.append(encoded)
-        service._decisions_cache = (service._decisions_revision, result)
-        return result
+            body, etag = await asyncio.to_thread(build_decisions)
+            if service._decisions_revision == revision:
+                service._decisions_cache = (revision, body, etag)
+        if _etag_matches(request.headers.get("if-none-match"), etag):
+            return Response(status_code=304, headers={"ETag": etag})
+        return Response(content=body, media_type="application/json", headers={"ETag": etag})
 
-    @app.get("/api/timers")
-    async def get_timers():
+    async def _timers_snapshot() -> tuple[dict[str, object], bytes, str]:
         try:
             timers = await service.cached_timers()
         except DvbmsError as exc:
@@ -3479,7 +3535,7 @@ def create_app(
                 link="/?goto=log",
             )
             raise HTTPException(status_code=502, detail=str(exc)) from exc
-        except Exception as exc:  # noqa: BLE001 - the cause must reach the operator
+        except Exception as exc:  # noqa: BLE001 - surface the cause to the operator
             # A failure the client did not wrap still has a name and a message; a
             # bare 500 hides both.
             service.log.record(
@@ -3493,214 +3549,236 @@ def create_app(
             raise HTTPException(
                 status_code=500, detail=f"{type(exc).__name__}: {exc}"
             ) from exc
-        owners = service.registry.load_managed_timers()
-        managed_ids = service.registry.managed_timer_ids_for(timers)
-        payloads = service.registry.load_operation_payloads()
-        now = datetime.now(ZoneInfo(service.config.timer.timezone)).replace(tzinfo=None)
-        lookup = service.build_timer_lookup(owners)
-        # The reason a row shows is the current plan's verdict for that airing,
-        # not the journal text from the cycle that created the timer. A reason
-        # that outlives its verdict reads like a live evaluation and is wrong.
-        decision_reasons: dict[tuple[str, str, str], str] = {}
-        for entry in service.last_decisions:
-            if not isinstance(entry, dict):
-                continue
-            event = entry.get("event")
-            reason = entry.get("timer_reason")
-            if isinstance(event, EpgEvent) and isinstance(reason, str) and reason:
-                decision_reasons[(event.channel_id, event.event_id or "", event.pdc or "")] = reason
-        channel_names = {
-            channel.channel_id: channel.name for channel in service.config.channels
-        }
-        # Map a live timer back to the registry entry that owns it, so the
-        # overview can explain timers the current cycle did not touch.
-        event_key_by_timer: dict[str, str] = {}
-        for owner in owners:
-            # Same lookup as the purge and the delete path: a stored id that
-            # DVBMS reissued still resolves through the signature, or the timer
-            # would show up as "no reason recorded" for the rest of its life.
-            matched = _timer_for_owner(owner, timers)
-            if matched is not None:
-                event_key_by_timer[matched.timer_id] = owner.event_key
 
-        patterns = service.config.series.episode_patterns
-        name_excludes, subtitle_excludes = service.filename_exclusions()
-        # A series does not always carry an episode marker: "SOKO Wismar" airs
-        # without one, and the overview misread 548 such timers as films. A title
-        # that appears on several days is a series or a magazine.
-        recurring = _recurring_titles(
-            (timer.title, timer.start) for timer in timers if timer.recording or timer.start > now
-        )
+        revision = service._timers_revision
+        cached = service._timers_response_cache
+        if cached is not None and cached[0] == revision:
+            return cached[1], cached[2], cached[3]
 
-        def timer_view(timer: TimerRecord) -> dict[str, object]:
-            value = jsonable_encoder(timer)
-            marker = episode_marker(timer.title, patterns) is not None
-            repeated = normalize_title(timer.title) in recurring
-            value["is_series"] = marker or repeated
-            value["series_basis"] = (
-                "episode-marker" if marker else "recurring" if repeated else None
-            )
-            value["movie_key"] = service.movie_key_for_timer(timer, owners, lookup)
-            # The release year: from the airing while it is in the snapshot,
-            # otherwise from the journal entry written when the timer was made.
-            matched_event = service.event_for_timer(timer, lookup)
-            year = None
-            if matched_event is not None:
-                _info, year = event_info_line_and_year(matched_event)
-            if year is None:
-                payload_year = payloads.get(event_key_by_timer.get(timer.timer_id, ""), {}).get(
-                    "year"
-                )
-                year = payload_year if isinstance(payload_year, int) else None
-            value["year"] = year
-            # The cap counts the recording, not the series: the name Avior-Go
-            # writes carries the episode ("Abenteuer Wildnis - ..."), the movie
-            # key carries only the title.
-            if matched_event is not None:
-                value["file_name"] = _generated_file_name(
-                    matched_event, name_excludes, subtitle_excludes
-                )
-            else:
-                # The airing left the snapshot. Our own timers still know their
-                # Info line from the journal; a foreign one usually carries the
-                # full programme name in its own title.
-                payload_subtitle = payloads.get(event_key_by_timer.get(timer.timer_id, ""), {}).get(
-                    "subtitle"
-                )
-                value["file_name"] = _generated_file_name_from_parts(
-                    timer.title,
-                    payload_subtitle if isinstance(payload_subtitle, str) else "",
-                    name_excludes,
-                    subtitle_excludes,
-                )
-            # Does the library already hold this recording? The name Avior-Go will
-            # write decides it, and the path lets the interface offer its text files.
-            library = service.last_library
-            existing: str | None = None
-            if library is not None:
-                generated = value.get("file_name") or timer.title
-                for movie in library.by_name_key.get(normalize_title(str(generated)), ()):
-                    if movie.path.suffix.casefold() == ".mkv":
-                        existing = str(movie.path)
-                        break
-            value["existing"] = existing
-            value["open"] = timer.recording or timer.start > now
-            value["channel_name"] = channel_names.get(timer.channel_id, timer.channel_id)
-            # A layout for every row: the EPG names one for a few channels only.
-            # The library carries it for the same work, or for other episodes of
-            # the series; only when neither knows it is stereo assumed, and the
-            # interface says where the value came from.
-            audio = (
-                epg_audio_layout(matched_event.technical_tags)
-                if matched_event is not None
-                else None
-            )
-            source = "epg" if audio else None
-            generated_name = str(value.get("file_name") or timer.title)
+        def build_timers_payload() -> tuple[dict[str, object], bytes, str]:
+            owners = service.registry.load_managed_timers()
+            managed_ids = service.registry.managed_timer_ids_for(timers)
+            payloads = service.registry.load_operation_payloads()
+            now = datetime.now(ZoneInfo(service.config.timer.timezone)).replace(tzinfo=None)
+            lookup = service.build_timer_lookup(owners)
+            # The reason a row shows is the current plan's verdict for that airing,
+            # not the journal text from the cycle that created the timer. A reason
+            # that outlives its verdict reads like a live evaluation and is wrong.
+            decision_reasons: dict[tuple[str, str, str], str] = {}
+            for entry in list(service.last_decisions):
+                if not isinstance(entry, dict):
+                    continue
+                event = entry.get("event")
+                reason = entry.get("timer_reason")
+                if isinstance(event, EpgEvent) and isinstance(reason, str) and reason:
+                    decision_reasons[
+                        (event.channel_id, event.event_id or "", event.pdc or "")
+                    ] = reason
+            channel_names = {
+                channel.channel_id: channel.name for channel in service.config.channels
+            }
+            # Map a live timer back to the registry entry that tracks it, so the
+            # overview can explain timers the current cycle did not touch.
+            timer_index = TimerOwnerIndex(timers)
+            event_key_by_timer: dict[str, str] = {}
+            for owner in owners:
+                # Same lookup as the purge and the delete path: a stored id that
+                # DVBMS reissued still resolves through the signature, or the timer
+                # would show up as "no reason recorded" for the rest of its life.
+                matched = timer_index.find(owner)
+                if matched is not None:
+                    event_key_by_timer[matched.timer_id] = owner.event_key
+
+            patterns = service.config.series.episode_patterns
+            name_excludes, subtitle_excludes = service.filename_exclusions()
             by_name, by_series = service.library_metadata.audio_layouts()
-            if audio is None:
-                audio = by_name.get(normalize_title(generated_name))
-                source = "library" if audio else None
-            if audio is None and value.get("is_series"):
-                head = generated_name.partition(" - ")[0]
-                audio = by_series.get(normalize_title(head))
-                source = "series" if audio else None
-            value["audio"] = audio or "2.0"
-            value["audio_source"] = source or "assumed"
-            payload = payloads.get(event_key_by_timer.get(timer.timer_id, ""), {})
-            value["subtitle"] = payload.get("subtitle") or ""
-            # The plot: from the snapshot while the airing is in it, otherwise
-            # from the journal entry written when the timer was created.
-            value["description"] = (
-                matched_event.description
-                if matched_event is not None and matched_event.description
-                else payload.get("description") or ""
+            # A series does not always carry an episode marker: "SOKO Wismar" airs
+            # without one, and the overview misread 548 such timers as films. A title
+            # that airs on several days is a series or a magazine.
+            recurring = _recurring_titles(
+                (timer.title, timer.start)
+                for timer in timers
+                if timer.recording or timer.start > now
             )
-            # The journal keeps the exact EPG slot. A timer itself stores the
-            # padded window, and a foreign timer's padding is unknown. When the
-            # broadcaster moves a programme the timer is edited but the journal
-            # is not, so a stale slot next to a correct timer looks like a broken
-            # timer: use the journal only while it still explains the start.
-            journal_start = payload.get("start")
-            journal_stop = payload.get("stop")
-            journal_fits = False
-            if isinstance(journal_start, str):
-                expected = timer.start + timedelta(minutes=service.config.timer.pre_minutes)
-                try:
-                    journal_fits = abs(
-                        (datetime.fromisoformat(journal_start) - expected).total_seconds()
-                    ) <= 300
-                except ValueError:
-                    journal_fits = False
-            if journal_start and journal_stop and journal_fits:
-                value["epg_start"] = journal_start
-                value["epg_stop"] = journal_stop
-                value["epg_source"] = "journal"
-            elif journal_start and journal_stop and matched_event is not None:
-                # The journal no longer explains the timer's start, so the
-                # programme moved and the timer was edited to the new slot. Show
-                # the slot that is really planned.
-                value["epg_start"] = matched_event.start.isoformat()
-                value["epg_stop"] = matched_event.stop.isoformat()
-                value["epg_source"] = "event"
-            elif journal_start and journal_stop:
-                value["epg_start"] = journal_start
-                value["epg_stop"] = journal_stop
-                value["epg_source"] = "journal"
-            elif timer.timer_id in managed_ids:
-                # Created from event.start - pre / event.stop + post.
-                value["epg_start"] = (
-                    timer.start + timedelta(minutes=service.config.timer.pre_minutes)
-                ).isoformat()
-                value["epg_stop"] = (
-                    timer.stop - timedelta(minutes=service.config.timer.post_minutes)
-                ).isoformat()
-                value["epg_source"] = "derived"
-            else:
-                value["epg_start"] = timer.start.isoformat()
-                value["epg_stop"] = timer.stop.isoformat()
-                value["epg_source"] = "timer"
-            reason = payload.get("reason")
-            if matched_event is not None and timer.timer_id in managed_ids:
-                reason = decision_reasons.get(
-                    (
-                        matched_event.channel_id,
-                        matched_event.event_id or "",
-                        matched_event.pdc or "",
-                    ),
-                    reason,
-                )
-            if not reason:
-                reason = (
-                    "external timer, not created by this service"
-                    if timer.timer_id not in managed_ids
-                    else "reason not recorded for this timer"
-                )
-            value["reason"] = reason
-            # True when the journal entry for this timer carried a reason, which
-            # only timers created after the journal kept it can say.
-            value["reason_recorded"] = bool(payload.get("reason"))
-            # A timer whose owner cannot be claimed has no comparable journal
-            # entry; counting it as "no reason" would offer a button that skips it.
-            # No claimable owner means no comparable journal entry. Counting such
-            # a timer as "no reason" would offer a button that skips it.
-            value["ownership"] = (
-                "matched" if timer.timer_id in event_key_by_timer else "unmatched"
-            )
-            return value
 
-        payload: dict[str, object] = {
-            "managed": [timer_view(timer) for timer in timers if timer.timer_id in managed_ids],
-            "external": [
-                timer_view(timer) for timer in timers if timer.timer_id not in managed_ids
-            ],
-        }
-        # A timer whose recording already exists gets the same playback links the
-        # library rows carry, so both lists offer the same actions.
-        return service.with_play_links(payload)
+            def timer_view(timer: TimerRecord) -> dict[str, object]:
+                value = jsonable_encoder(timer)
+                marker = episode_marker(timer.title, patterns) is not None
+                repeated = normalize_title(timer.title) in recurring
+                value["is_series"] = marker or repeated
+                value["series_basis"] = (
+                    "episode-marker" if marker else "recurring" if repeated else None
+                )
+                value["movie_key"] = service.movie_key_for_timer(timer, owners, lookup)
+                # The release year: from the airing while it is in the snapshot,
+                # otherwise from the journal entry written when the timer was made.
+                matched_event = service.event_for_timer(timer, lookup)
+                year = None
+                if matched_event is not None:
+                    _info, year = event_info_line_and_year(matched_event)
+                payload = payloads.get(event_key_by_timer.get(timer.timer_id, ""), {})
+                if year is None:
+                    payload_year = payload.get("year")
+                    year = payload_year if isinstance(payload_year, int) else None
+                value["year"] = year
+                # The cap counts the recording, not the series: the name Avior-Go
+                # writes includes the episode ("Abenteuer Wildnis - ..."), the movie
+                # key includes only the title.
+                if matched_event is not None:
+                    value["file_name"] = _generated_file_name(
+                        matched_event, name_excludes, subtitle_excludes
+                    )
+                else:
+                    # The airing left the snapshot. Our own timers still know their
+                    # Info line from the journal; a foreign one usually includes the
+                    # full programme name in its own title.
+                    payload_subtitle = payload.get("subtitle")
+                    value["file_name"] = _generated_file_name_from_parts(
+                        timer.title,
+                        payload_subtitle if isinstance(payload_subtitle, str) else "",
+                        name_excludes,
+                        subtitle_excludes,
+                    )
+                # Does the library already have this recording? The name Avior-Go will
+                # write decides it, and the path lets the interface offer its text files.
+                library = service.last_library
+                existing: str | None = None
+                if library is not None:
+                    generated = value.get("file_name") or timer.title
+                    for movie in library.by_name_key.get(normalize_title(str(generated)), ()):
+                        if movie.path.suffix.casefold() == ".mkv":
+                            existing = str(movie.path)
+                            break
+                value["existing"] = existing
+                value["open"] = timer.recording or timer.start > now
+                value["channel_name"] = channel_names.get(timer.channel_id, timer.channel_id)
+                # A layout for every row: the EPG names one for a few channels only.
+                # The library records it for the same work, or for other episodes of
+                # the series; only when neither knows it is stereo assumed, and the
+                # interface says where the value came from.
+                audio = (
+                    epg_audio_layout(matched_event.technical_tags)
+                    if matched_event is not None
+                    else None
+                )
+                source = "epg" if audio else None
+                generated_name = str(value.get("file_name") or timer.title)
+                if audio is None:
+                    audio = by_name.get(normalize_title(generated_name))
+                    source = "library" if audio else None
+                if audio is None and value.get("is_series"):
+                    head = generated_name.partition(" - ")[0]
+                    audio = by_series.get(normalize_title(head))
+                    source = "series" if audio else None
+                value["audio"] = audio or "2.0"
+                value["audio_source"] = source or "assumed"
+                value["subtitle"] = payload.get("subtitle") or ""
+                # The plot: from the snapshot while the airing is in it, otherwise
+                # from the journal entry written when the timer was created.
+                value["description"] = (
+                    matched_event.description
+                    if matched_event is not None and matched_event.description
+                    else payload.get("description") or ""
+                )
+                # The journal keeps the exact EPG slot. A timer itself stores the
+                # padded window, and a foreign timer's padding is unknown. When the
+                # broadcaster moves a programme the timer is edited but the journal
+                # is not, so a stale slot next to a correct timer looks like a broken
+                # timer: use the journal only while it still explains the start.
+                journal_start = payload.get("start")
+                journal_stop = payload.get("stop")
+                journal_fits = False
+                if isinstance(journal_start, str):
+                    expected = timer.start + timedelta(minutes=service.config.timer.pre_minutes)
+                    try:
+                        journal_fits = abs(
+                            (datetime.fromisoformat(journal_start) - expected).total_seconds()
+                        ) <= 300
+                    except ValueError:
+                        journal_fits = False
+                if journal_start and journal_stop and journal_fits:
+                    value["epg_start"] = journal_start
+                    value["epg_stop"] = journal_stop
+                    value["epg_source"] = "journal"
+                elif journal_start and journal_stop and matched_event is not None:
+                    # The journal no longer explains the timer's start, so the
+                    # programme moved and the timer was edited to the new slot. Show
+                    # the slot that is really planned.
+                    value["epg_start"] = matched_event.start.isoformat()
+                    value["epg_stop"] = matched_event.stop.isoformat()
+                    value["epg_source"] = "event"
+                elif journal_start and journal_stop:
+                    value["epg_start"] = journal_start
+                    value["epg_stop"] = journal_stop
+                    value["epg_source"] = "journal"
+                elif timer.timer_id in managed_ids:
+                    # Created from event.start - pre / event.stop + post.
+                    value["epg_start"] = (
+                        timer.start + timedelta(minutes=service.config.timer.pre_minutes)
+                    ).isoformat()
+                    value["epg_stop"] = (
+                        timer.stop - timedelta(minutes=service.config.timer.post_minutes)
+                    ).isoformat()
+                    value["epg_source"] = "derived"
+                else:
+                    value["epg_start"] = timer.start.isoformat()
+                    value["epg_stop"] = timer.stop.isoformat()
+                    value["epg_source"] = "timer"
+                reason = payload.get("reason")
+                if matched_event is not None and timer.timer_id in managed_ids:
+                    reason = decision_reasons.get(
+                        (
+                            matched_event.channel_id,
+                            matched_event.event_id or "",
+                            matched_event.pdc or "",
+                        ),
+                        reason,
+                    )
+                if not reason:
+                    reason = (
+                        "external timer, not created by this service"
+                        if timer.timer_id not in managed_ids
+                        else "reason not recorded for this timer"
+                    )
+                value["reason"] = reason
+                # True when the journal entry for this timer carried a reason, which
+                # only timers created after the journal kept it can say.
+                value["reason_recorded"] = bool(payload.get("reason"))
+                # No claimable owner means no comparable journal entry. Counting such
+                # a timer as "no reason" would offer a button that skips it.
+                value["ownership"] = (
+                    "matched" if timer.timer_id in event_key_by_timer else "unmatched"
+                )
+                return value
+
+            payload: dict[str, object] = {
+                "managed": [timer_view(timer) for timer in timers if timer.timer_id in managed_ids],
+                "external": [
+                    timer_view(timer) for timer in timers if timer.timer_id not in managed_ids
+                ],
+            }
+            # A timer whose recording already exists gets the same playback links the
+            # library rows carry, so both lists offer the same actions.
+            payload = service.with_play_links(payload)
+            encoded_bytes = json.dumps(
+                payload, ensure_ascii=False, separators=(",", ":")
+            ).encode("utf-8")
+            return payload, encoded_bytes, _etag_for(encoded_bytes)
+
+        payload, body, etag = await asyncio.to_thread(build_timers_payload)
+        if service._timers_revision == revision:
+            service._timers_response_cache = (revision, payload, body, etag)
+        return payload, body, etag
+
+    @app.get("/api/timers")
+    async def get_timers(request: Request):
+        _payload, body, etag = await _timers_snapshot()
+        if _etag_matches(request.headers.get("if-none-match"), etag):
+            return Response(status_code=304, headers={"ETag": etag})
+        return Response(content=body, media_type="application/json", headers={"ETag": etag})
 
     async def all_timer_rows() -> list[dict[str, object]]:
-        payload = await get_timers()
+        payload, _body, _etag = await _timers_snapshot()
         return list(payload["managed"]) + list(payload["external"])
 
     @app.get("/api/llm-context", response_class=PlainTextResponse)
@@ -3833,8 +3911,9 @@ def create_app(
             "pending": metadata_worker.pending,
         }
         result["total_exact"] = not (metadata_filter and not metadata_complete)
-        result = service.with_quality(
-            service.with_play_links(result), mark_user, read_metadata=False
+        result = service.with_play_links(result)
+        result = await asyncio.to_thread(
+            service.with_quality, result, mark_user, read_metadata=False
         )
         result["freshness"] = service.freshness()
         # A search can only find what the last scan covered. The response names the
@@ -3844,7 +3923,7 @@ def create_app(
         result["missing_roots"] = [
             root for root in service.config.media.search_paths if root not in scanned
         ]
-        # The caller should not have to hold the configuration to say "2 of 4".
+        # The caller should not have to keep the configuration to say "2 of 4".
         result["roots_configured"] = len(service.config.media.search_paths)
         result["scanned_at"] = (
             service.last_library_scanned_at.isoformat()
@@ -3877,88 +3956,91 @@ def create_app(
                 series_context=series_context,
             )
             if pending_result.get("recordings"):
-                pending_rows = service.with_play_links(
-                    service.with_quality(
-                        {"recordings": pending_result["recordings"]}, mark_user
-                    )
-                )["recordings"]
-                pending_by_path = {movie.path.as_posix(): movie for movie in pending_movies}
-                for row in pending_rows:
-                    if not isinstance(row, dict):
-                        continue
-                    row["pending"] = True
-                    candidate = pending_by_path.get(str(row.get("path") or ""))
-                    if candidate is not None:
-                        facts = service.log_facts(candidate.path)
-                        row["audio"] = (
-                            None
-                            if facts is None or facts.multichannel is None
-                            else ("5.1" if facts.multichannel else "2.0")
+                def enrich_pending_rows() -> list[dict[str, object]]:
+                    pending_rows = service.with_play_links(
+                        service.with_quality(
+                            {"recordings": pending_result["recordings"]}, mark_user
                         )
-                    current_recorded_at = row.get("recorded_at")
-                    if candidate is not None and (
-                        not current_recorded_at
-                        or (
-                            isinstance(current_recorded_at, str)
-                            and len(current_recorded_at) == 10
-                        )
-                    ):
-                        recorded_at = sidecar_recorded_at(candidate.path) or log_recorded_at(
-                            candidate.path
-                        )
-                        if recorded_at:
-                            row["recorded_at"] = recorded_at
-                    matches: dict[str, MovieFile] = {}
-                    if candidate is not None and library is not None:
-                        # The pending row uses the same Avior output-name keys as
-                        # the timer planner. Apply the same release-year handling:
-                        # a different-year bare name is not this film, and Avior
-                        # may have stored the matching copy with a year suffix.
-                        keys = {
-                            normalize_title(key)
-                            for key in (candidate.canonical_key, *candidate.aliases)
-                            if key
-                        }
-                        bare_matches: dict[str, MovieFile] = {}
-                        for key in keys:
-                            for movie in library.by_name_key.get(key, ()):
-                                bare_matches[movie.path.as_posix()] = movie
-                        if candidate.year is None:
-                            name_matches = bare_matches
-                        else:
-                            name_matches = {
-                                path: movie
-                                for path, movie in bare_matches.items()
-                                if movie_year(movie) in (None, candidate.year)
+                    )["recordings"]
+                    pending_by_path = {movie.path.as_posix(): movie for movie in pending_movies}
+                    for row in pending_rows:
+                        if not isinstance(row, dict):
+                            continue
+                        row["pending"] = True
+                        candidate = pending_by_path.get(str(row.get("path") or ""))
+                        if candidate is not None:
+                            facts = service.log_facts(candidate.path)
+                            row["audio"] = (
+                                None
+                                if facts is None or facts.multichannel is None
+                                else ("5.1" if facts.multichannel else "2.0")
+                            )
+                        current_recorded_at = row.get("recorded_at")
+                        if candidate is not None and (
+                            not current_recorded_at
+                            or (
+                                isinstance(current_recorded_at, str)
+                                and len(current_recorded_at) == 10
+                            )
+                        ):
+                            recorded_at = sidecar_recorded_at(candidate.path) or log_recorded_at(
+                                candidate.path
+                            )
+                            if recorded_at:
+                                row["recorded_at"] = recorded_at
+                        matches: dict[str, MovieFile] = {}
+                        if candidate is not None and library is not None:
+                            # The pending row uses the same Avior output-name keys as
+                            # the timer planner. Apply the same release-year handling:
+                            # a different-year bare name is not this film, and Avior
+                            # may have stored the matching copy with a year suffix.
+                            keys = {
+                                normalize_title(key)
+                                for key in (candidate.canonical_key, *candidate.aliases)
+                                if key
                             }
-                            if not name_matches:
-                                for key in keys:
-                                    for movie in library.by_name_key.get(
-                                        f"{key}{candidate.year}", ()
-                                    ):
-                                        if movie_year(movie) in (None, candidate.year):
-                                            name_matches[movie.path.as_posix()] = movie
-                        for path, movie in name_matches.items():
-                            if movie.path.suffix.casefold() == ".mkv":
-                                matches[path] = movie
-                    row["library_matches"] = sorted(matches)
-                if pending_date_filter:
-                    filtered_pending = _apply_library_view_filters(
-                        {"recordings": pending_rows},
-                        genre=None,
-                        from_date=from_date,
-                        to_date=to_date,
-                        min_minutes=None,
-                        max_minutes=None,
-                        limit=limit,
-                        offset=offset,
-                    )
-                    pending_rows = [
-                        row
-                        for row in filtered_pending["recordings"]
-                        if isinstance(row, dict)
-                    ]
-                result["pending"] = pending_rows
+                            bare_matches: dict[str, MovieFile] = {}
+                            for key in keys:
+                                for movie in library.by_name_key.get(key, ()):
+                                    bare_matches[movie.path.as_posix()] = movie
+                            if candidate.year is None:
+                                name_matches = bare_matches
+                            else:
+                                name_matches = {
+                                    path: movie
+                                    for path, movie in bare_matches.items()
+                                    if movie_year(movie) in (None, candidate.year)
+                                }
+                                if not name_matches:
+                                    for key in keys:
+                                        for movie in library.by_name_key.get(
+                                            f"{key}{candidate.year}", ()
+                                        ):
+                                            if movie_year(movie) in (None, candidate.year):
+                                                name_matches[movie.path.as_posix()] = movie
+                            for path, movie in name_matches.items():
+                                if movie.path.suffix.casefold() == ".mkv":
+                                    matches[path] = movie
+                        row["library_matches"] = sorted(matches)
+                    if pending_date_filter:
+                        filtered_pending = _apply_library_view_filters(
+                            {"recordings": pending_rows},
+                            genre=None,
+                            from_date=from_date,
+                            to_date=to_date,
+                            min_minutes=None,
+                            max_minutes=None,
+                            limit=limit,
+                            offset=offset,
+                        )
+                        pending_rows = [
+                            row
+                            for row in filtered_pending["recordings"]
+                            if isinstance(row, dict)
+                        ]
+                    return pending_rows
+
+                result["pending"] = await asyncio.to_thread(enrich_pending_rows)
         return result
 
     @app.get("/api/library/series")
@@ -4250,69 +4332,72 @@ def create_app(
     @app.get("/api/maintenance/pools")
     async def get_maintenance_pools():
         """Every configured housekeeping task with its current finding."""
-        tasks = []
+        def build_pools() -> dict[str, object]:
+            tasks = []
 
-        for pool in service.config.maintenance.recording_pools:
-            scan = service.pool_scan(pool.source)
-            if scan is None:
+            for pool in service.config.maintenance.recording_pools:
+                scan = service.pool_scan(pool.source)
+                if scan is None:
+                    tasks.append(
+                        {
+                            "kind": "duplicate",
+                            "configured": pool.configured,
+                            "ready": False,
+                            "source": pool.source,
+                            "archive": pool.archive_path,
+                            "reason": (
+                                "maintenance.recording_pools is not configured"
+                                if not pool.configured
+                                else "the library index has not been built yet - run a cycle first"
+                            ),
+                            "duplicates": [],
+                            "unique": [],
+                            "errors": [],
+                        }
+                    )
+                    continue
                 tasks.append(
                     {
                         "kind": "duplicate",
-                        "configured": pool.configured,
-                        "ready": False,
+                        "configured": True,
+                        "ready": True,
                         "source": pool.source,
                         "archive": pool.archive_path,
-                        "reason": (
-                            "maintenance.recording_pools is not configured"
-                            if not pool.configured
-                            else "the library index has not been built yet - run a cycle first"
-                        ),
-                        "duplicates": [],
-                        "unique": [],
-                        "errors": [],
+                        "move_target": pool.move_target,
+                        "scanned_at": scan.scanned_at.isoformat() if scan.scanned_at else None,
+                        "recordings": len(scan.recordings),
+                        **service.pool_report(scan),
                     }
                 )
-                continue
-            tasks.append(
-                {
-                    "kind": "duplicate",
-                    "configured": True,
-                    "ready": True,
-                    "source": pool.source,
-                    "archive": pool.archive_path,
-                    "move_target": pool.move_target,
-                    "scanned_at": scan.scanned_at.isoformat() if scan.scanned_at else None,
-                    "recordings": len(scan.recordings),
-                    **service.pool_report(scan),
-                }
-            )
 
-        for pool in service.config.maintenance.short_pools:
-            scan = service.short_scan(pool)
-            tasks.append(
-                {
-                    "kind": "short",
-                    "configured": pool.configured,
-                    "ready": not scan.errors,
-                    "source": pool.source,
-                    "archive": pool.archive_path,
-                    "move_target": pool.move_target,
-                    "scanned_at": scan.scanned_at.isoformat() if scan.scanned_at else None,
-                    "recordings": len(scan.recordings),
-                    "reason": "; ".join(scan.errors) or None,
-                    **service.short_report(scan),
-                }
-            )
+            for pool in service.config.maintenance.short_pools:
+                scan = service.short_scan(pool)
+                tasks.append(
+                    {
+                        "kind": "short",
+                        "configured": pool.configured,
+                        "ready": not scan.errors,
+                        "source": pool.source,
+                        "archive": pool.archive_path,
+                        "move_target": pool.move_target,
+                        "scanned_at": scan.scanned_at.isoformat() if scan.scanned_at else None,
+                        "recordings": len(scan.recordings),
+                        "reason": "; ".join(scan.errors) or None,
+                        **service.short_report(scan),
+                    }
+                )
 
-        # How old the index is decides how much a "not in the library" is worth:
-        # the walk runs once per cycle, so a recording encoded since then cannot
-        # be in it.
-        scanned_at = service.last_library_scanned_at
-        return {
-            "tasks": tasks,
-            "library_scanned_at": scanned_at.isoformat() if scanned_at else None,
-            "library_movies": len(service.last_library.movies) if service.last_library else 0,
-        }
+            # How old the index is decides how much a "not in the library" is worth:
+            # the walk runs once per cycle, so a recording encoded since then cannot
+            # be in it.
+            scanned_at = service.last_library_scanned_at
+            return {
+                "tasks": tasks,
+                "library_scanned_at": scanned_at.isoformat() if scanned_at else None,
+                "library_movies": len(service.last_library.movies) if service.last_library else 0,
+            }
+
+        return await asyncio.to_thread(build_pools)
 
     @app.post("/api/maintenance/pools/move")
     async def post_maintenance_pool_move(payload: PoolMoveRequest):
@@ -4330,10 +4415,14 @@ def create_app(
         library = service.last_library
         movies = library.movies if library is not None else ()
         worker = service.library_metadata_worker
-        with worker.lock:
-            return procedures_module.library_suggest(
-                movies, q, limit, indexed_metadata=worker.rows
-            )
+
+        def suggest():
+            with worker.lock:
+                return procedures_module.library_suggest(
+                    movies, q, limit, indexed_metadata=worker.rows
+                )
+
+        return await asyncio.to_thread(suggest)
 
     @app.get("/api/play-helper.cmd", response_class=PlainTextResponse)
     async def get_play_helper():
@@ -4383,7 +4472,7 @@ def create_app(
             today=datetime.now(ZoneInfo(service.config.timer.timezone)).date(),
         )
         # The client must be able to say "that answer is from a snapshot that
-        # predates the question" instead of presenting stale data as current.
+        # predates the question", avoiding stale data presented as current.
         result["freshness"] = service.freshness()
         return result
 
@@ -4396,7 +4485,7 @@ def create_app(
         q: str = "",
         limit: int = 100,
     ):
-        """Open timers inside a date window, with the metadata the plan carries."""
+        """Open timers inside a date window, with the metadata from the plan."""
         today = datetime.now(ZoneInfo(service.config.timer.timezone)).date()
         first = _iso_date(start_from) or today
         last = _iso_date(start_to) or first.fromordinal(first.toordinal() + 6)
@@ -4420,27 +4509,31 @@ def create_app(
         """Every episode of one series: in the library, planned, upcoming."""
         mark_user = (current_user(request).username if current_user(request) else None)
         library = service.last_library
+        movies = library.movies if library is not None else ()
         metadata_worker = service.library_metadata_worker
         timer_rows = await all_timer_rows()
+        decisions = list(service.last_decisions)
+        patterns = service.config.series.episode_patterns
+        today = datetime.now(ZoneInfo(service.config.timer.timezone)).date()
 
-        def series_detail():
+        def series_detail() -> dict[str, object]:
             with metadata_worker.lock:
-                return procedures_module.series_episodes(
+                result = procedures_module.series_episodes(
                     name,
-                    decisions=service.last_decisions,
+                    decisions=decisions,
                     timer_rows=timer_rows,
-                    library=library.movies if library is not None else (),
-                    patterns=service.config.series.episode_patterns,
+                    library=movies,
+                    patterns=patterns,
                     indexed_metadata=metadata_worker.rows,
                     limit=limit,
                     # The container runs in UTC; "ahead" has to mean ahead of the
                     # operator's day, not ahead of Greenwich.
-                    today=datetime.now(ZoneInfo(service.config.timer.timezone)).date(),
+                    today=today,
                 )
+            result["freshness"] = service.freshness()
+            return service.with_quality(service.with_play_links(result), mark_user)
 
-        result = await asyncio.to_thread(series_detail)
-        result["freshness"] = service.freshness()
-        return service.with_quality(service.with_play_links(result), mark_user)
+        return await asyncio.to_thread(series_detail)
 
     async def run_chat_tool(
         name: str, arguments: dict[str, object], username: str | None = None
@@ -4450,13 +4543,13 @@ def create_app(
         library = service.last_library
         # The pool is searched too, exactly as the Media Library does: a recording
         # that arrived an hour ago is not in the index yet, and answering "we do
-        # not have it" would be wrong. Such rows carry log_status "pending" and
-        # never reach the planner - it reads last_library alone.
+        # not have it" would be wrong. Such rows use log_status "pending" and
+        # never enter the planner, which reads last_library alone.
         pool = await asyncio.to_thread(service.pending_movies)
         movies = tuple(library.movies if library is not None else ()) + tuple(pool)
-        # An argument the procedure does not document used to vanish without a
-        # trace: "which episodes are planned" passed a title filter the procedure
-        # did not have, and the answer claimed there were no timers at all.
+        # Reject undocumented procedure arguments explicitly so an unknown
+        # filter (for example a title filter the procedure does not support)
+        # does not silently vanish and return an empty timer list.
         known = {
             parameter["name"]
             for entry in procedures_module.PROCEDURES
@@ -4770,7 +4863,7 @@ def create_app(
         except httpx.HTTPError as exc:
             raise HTTPException(status_code=502, detail=f"chat model failed: {exc}") from exc
         # Every turn is archived: "continue" picks one of these up. A turn that
-        # fails above is deliberately not stored - the client still holds it.
+        # fails above is deliberately not stored; the client still keeps it.
         chat_id = (request.chat_id or "").strip() or uuid.uuid4().hex
         title = await asyncio.to_thread(
             service.chat_history.save,
@@ -4891,7 +4984,7 @@ def create_app(
 
         The model proposes; the service decides. A pattern that does not compile,
         or that contradicts the examples the operator typed, is returned as a
-        failure instead of being offered as a value.
+        failure; it is not offered as a value.
         """
         config = service.config
         endpoints = [
@@ -4916,7 +5009,7 @@ def create_app(
             for entry in request.examples
             if isinstance(entry, dict) and isinstance(entry.get("text"), str) and entry["text"]
         ]
-        # A system message carries the "pattern only" rule far better than a
+        # A system message enforces the "pattern only" rule far better than a
         # paragraph in the user turn; the small models on this installation
         # answered with prose or repeated themselves otherwise.
         system = (
@@ -5060,6 +5153,8 @@ def create_app(
             raise HTTPException(status_code=422, detail="the name has no usable identity")
         label = series_label(name, patterns)
         service.registry.add_series_exclusion(key, label)
+        service.bump_decisions()
+        service.bump_timers()
         return {"key": key, "label": label}
 
     @app.post("/api/exclusions")
@@ -5107,6 +5202,7 @@ def create_app(
         # Stored only. The operator waits for the scheduled cycle; a click must
         # never start a run of its own.
         service.forget_timers()
+        service.bump_decisions()
         return {
             "key": key,
             "label": label,
@@ -5119,6 +5215,7 @@ def create_app(
         if not service.registry.remove_series_exclusion(key):
             raise HTTPException(status_code=404, detail=f"unknown exclusion: {key}")
         service.bump_decisions()
+        service.bump_timers()
         return {"removed": key}
 
     @app.get("/api/timers/redundant-external")
@@ -5128,7 +5225,7 @@ def create_app(
         ``limit`` pages the list for the operator: the count is a four-digit
         number on a long-running installation, and twenty examples cannot show
         which timers a deletion would take. ``reason`` narrows to one ground,
-        e.g. "acceptable" for copies the library already holds.
+        e.g. "acceptable" for copies the library already has.
         """
         library = service.last_library
         if library is None:
@@ -5203,7 +5300,7 @@ def create_app(
     async def delete_duplicates():
         """Remove managed timers that repeat an airing another managed timer covers.
 
-        DVBMS then holds two timers with the same channel, title and times. The
+        DVBMS then stores two timers with the same channel, title and times. The
         registry can only claim one, so the other blocks its slot without ever
         being editable. One of them is redundant by definition.
         """
@@ -5347,6 +5444,7 @@ def create_app(
             key, label = include_key(item.label or item.key, item.key, patterns)
             service.registry.add_movie_include(key, label)
         service.bump_decisions()
+        service.bump_timers()
         return {"added": len(request.items), "cycle": "next-scheduled"}
 
     @app.delete("/api/includes/{key}")
@@ -5354,6 +5452,7 @@ def create_app(
         if not service.registry.remove_movie_include(key):
             raise HTTPException(status_code=404, detail=f"unknown include: {key}")
         service.bump_decisions()
+        service.bump_timers()
         return {"removed": key}
 
     @app.get("/api/history")
@@ -5479,7 +5578,7 @@ def create_app(
         """The cycle for a chat client: it has to say yes on the operator's behalf.
 
         The GUI button uses /api/reconcile directly - a click is the confirmation.
-        A language model has no click, so its own path demands the flag and
+        A language model cannot click, so its own path demands the flag and
         refuses without it, returning the measured duration it should have quoted.
         """
         if not confirmed:
@@ -5607,7 +5706,7 @@ def create_app(
                 raise HTTPException(
                     status_code=401, detail="Benutzername oder Passwort ist falsch"
                 )
-            # The provider owns this account: a password here would be a second
+            # The identity provider provisions this account: a password here would be a second
             # way in that ignores its lockout, its policies and its MFA.
             raise HTTPException(
                 status_code=403,
@@ -5649,7 +5748,7 @@ def create_app(
         user = current_user(http_request)
         if user is None:
             raise HTTPException(status_code=401, detail="Anmeldung erforderlich")
-        # The current password proves the person, not only the session: a borrowed
+        # The current password proves the person beyond the session: a borrowed
         # browser must not become an account takeover.
         if user.source == "oidc":
             raise HTTPException(
@@ -5665,7 +5764,7 @@ def create_app(
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         # Changing a password ends every session of the account - including the one
         # that asked for it. The browser gets a fresh cookie, so the page that made
-        # the change stays usable instead of falling back to the login.
+        # the change stays usable without falling back to the login.
         answer = JSONResponse(
             {
                 "authenticated": True,
@@ -5978,7 +6077,7 @@ def create_app(
     async def proxy_movie_db(path: str, request: Request):
         user = current_user(request)
         if user is not None and user.role == ROLE_RO:
-            # Neither the page nor its API: the read-only role has no film
+            # Neither the page nor its API: the read-only role does not have the film
             # database in its menu.
             return JSONResponse(
                 {"detail": "Kein Zugriff auf die Filmdatenbank"}, status_code=403

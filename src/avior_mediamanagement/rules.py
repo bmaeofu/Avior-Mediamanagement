@@ -132,7 +132,7 @@ def event_info_line_and_year(event: EpgEvent) -> tuple[str | None, int | None]:
 
 
 def txt_info_line_and_year(info_line: str, description: str) -> tuple[str | None, int | None]:
-    """The same parse for a DVBViewer `.txt`, which carries both lines verbatim."""
+    """The same parse for a DVBViewer `.txt`, which includes both lines verbatim."""
     return _info_line_and_year(info_line, description)
 
 
@@ -223,10 +223,10 @@ _SEASON_IN_MARKER = re.compile(r"[Ss](?:taffel\s*)?(\d{1,3})")
 def season_number(title: str, patterns: Sequence[EpisodePattern]) -> str | None:
     """The season an episode marker names, as a string for the rule engine.
 
-    A standardised "S29/E01" marker carries the season first, so the counter
-    episode_number() returns is 29 - a season, not an episode count. "Staffel 3,
+    A standardised "S29/E01" marker puts the season first, so the counter
+    episode_number() returns is 29 (the season number). "Staffel 3,
     Folge 12" names it in words. A rule that wants "from season 29 on" needs
-    this field; a plain "(1042)" counter has no season at all.
+    this field; a plain "(1042)" counter does not include a season.
     """
     match = _marker_match(title, patterns)
     if match is None:
@@ -271,7 +271,7 @@ def include_key(
     """Identity and label for one operator inclusion.
 
     A series episode is included as the whole series, because that is what the
-    operator means by picking one: every episode, not only this broadcast. A
+    operator means by picking one: every episode of the series. A
     broadcast without an episode marker is a one-off and is included under its
     canonical movie identity.
     """
@@ -292,7 +292,7 @@ _TECHNICAL_TAG = re.compile(r"\[[^\]]*\]")
 
 
 def description_has_prose(description: str) -> bool:
-    """An EPG description of "only technical tags" carries no text to match."""
+    """An EPG description of "only technical tags" has nothing to match."""
     return bool(_TECHNICAL_TAG.sub(" ", description or "").strip())
 
 
@@ -308,7 +308,7 @@ async def classify_event(
     """Decide one airing.
 
     DVBMS omits the description for some slots while an earlier airing of the
-    same movie carries the text, which made the same documentary include on one
+    same movie includes the text, which made the same documentary include on one
     date and stay unresolved on another. The fallback is used for matching only:
     the decision keeps the original event, so the movie identity is unchanged.
     """
@@ -412,7 +412,7 @@ def _condition_matches(
         return actual.casefold() == expected.casefold()
     if condition.operator in {"contains", "not_contains"}:
         # Several terms separated by "|", so a keyword list needs one condition
-        # instead of one per keyword. Lines are accepted as well, so a value
+        # so each keyword does not need its own condition. Lines are accepted as well, so a value
         # written before the separator existed keeps working.
         terms = [
             term.strip().casefold()

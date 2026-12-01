@@ -100,7 +100,7 @@ describe("config round trip", () => {
 
     const dumped = dumpConfig(parseConfigYaml(source));
 
-    // A save from the GUI used to drop these three.
+    // Preserve optional media keys through a GUI save round-trip.
     expect(dumped).toContain("series_prefixes");
     expect(dumped).toContain("series_banners");
     expect(dumped).toContain("exclude");

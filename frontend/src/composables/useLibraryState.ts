@@ -1,0 +1,985 @@
+import { computed, ref, shallowRef, watch } from "vue";
+import {
+  getLibrary,
+  getLibraryMoveTargets,
+  getLibraryMoveUndo,
+  getLibrarySeries,
+  getLibrarySuggestions,
+  getSeriesEpisodes,
+  moveLibrary,
+  rescanLibrary,
+  undoLibraryMove,
+} from "../api";
+import { loadLibraryCache, saveLibraryCache } from "../bootCache";
+import { t } from "../i18n";
+import { metadataIndexPresentation } from "../metadataIndexPresentation";
+import type { LibraryResponse, SeriesCatalogResponse, SeriesResponse } from "../types";
+import {
+  episodeNumberInName,
+  errorMessage,
+  resolutionScore,
+  TYPING_PAUSE_MS,
+} from "./formatters";
+import type { MarksState } from "./useMarks";
+
+export type LibrarySection = "all" | "series" | "series-episodes";
+
+export type LibrarySortField =
+  | "title"
+  | "episode"
+  | "genre"
+  | "recorded"
+  | "resolution"
+  | "audio"
+  | "length"
+  | "log"
+  | "errors"
+  | "rating"
+  | "status"
+  | "year";
+
+export type SeriesCatalogSortField = "name" | "directory" | "seasons" | "episodes";
+
+export const SERVER_SORTED_LIBRARY_FIELDS: readonly LibrarySortField[] = [
+  "title",
+  "episode",
+  "genre",
+  "year",
+  "length",
+  "resolution",
+  "audio",
+  "log",
+  "errors",
+  "recorded",
+];
+
+const TRANSCODED_ROOTS = [
+  "/media/transcoded/SD",
+  "/media/transcoded/HD720",
+  "/media/transcoded/HD1080",
+];
+
+interface LibraryCache {
+  page: LibraryResponse;
+  query?: string;
+  genre?: string | null;
+  root?: string | null;
+  status?: string | null;
+  markStatus?: string | null;
+  from?: string;
+  to?: string;
+  sort?: LibrarySortField | null;
+  descending?: boolean;
+  limit?: number;
+}
+
+/** "In aller Freundschaft (1153) - Des Guten zu viel" -> "In aller Freundschaft". */
+function seriesHeads(titles: string[]): string[] {
+  const heads = new Set<string>();
+  for (const title of titles) {
+    const head = title
+      .split(" - ")[0]
+      .replace(/\s*\(\s*\d{1,6}\s*\)\s*$/, "")
+      .trim();
+    if (head && head !== title) heads.add(head);
+  }
+  return [...heads].sort((a, b) => a.localeCompare(b, "de"));
+}
+
+export interface UseLibraryStateDeps {
+  marks?: MarksState;
+  isAdmin?: () => boolean;
+  refreshGlobalSearch?: () => Promise<void>;
+}
+
+/**
+ * Media Library tab state:
+ * - "All" view: server-backed search/filter/sort/pagination, pending pool
+ *   recordings, metadata index progress, rescan actions, IndexedDB page cache.
+ *   BUG FIX: `libraryStatus` and `libraryLengthRange` filters run before
+ *   sorting, even when `librarySortField` is active.
+ * - "Series" catalog view: filtered series catalog with folder column, search
+ *   by series name, filtered count, and whole-series directory moves.
+ * - "Series episodes" view: individual series episode index, planned timers,
+ *   upcoming airings, autocomplete.
+ * - Safe media moves & undo for admin users.
+ */
+export function useLibraryState(deps: UseLibraryStateDeps = {}) {
+  const librarySection = ref<LibrarySection>("all");
+
+  // --- All Library filters & paging ---
+  const libraryQuery = ref("");
+  const libraryGenre = ref<string | null>(null);
+  const libraryRoot = ref<string | null>(null);
+  const libraryStatus = ref<string | null>(null);
+  const libraryMarkStatus = ref<string | null>(null);
+  const libraryFrom = ref("");
+  const libraryTo = ref("");
+  const libraryLengthRange = ref<string | null>(null);
+  const libraryYearFrom = ref("");
+  const libraryYearTo = ref("");
+  const libraryLimit = ref(100);
+  const libraryOffset = ref(0);
+  const libraryResult = shallowRef<LibraryResponse | null>(null);
+  const libraryMetadataPresentation = computed(() =>
+    metadataIndexPresentation(libraryResult.value?.metadata_index, libraryResult.value?.total_exact),
+  );
+  const libraryLoading = ref(false);
+  const libraryError = ref("");
+  const libraryRescanning = ref(false);
+  const libraryRescanNote = ref("");
+  const libraryAutoScanned = ref("");
+
+  const librarySortField = ref<LibrarySortField | null>(null);
+  const librarySortDescending = ref(false);
+
+  const libraryLengthRanges = computed(() => [
+    { title: t("Any length"), value: "" },
+    { title: t("up to 30 min"), value: "0-30" },
+    { title: t("30 – 60 min"), value: "30-60" },
+    { title: t("60 – 90 min"), value: "60-90" },
+    { title: t("90 – 120 min"), value: "90-120" },
+    { title: t("over 120 min"), value: "120-100000" },
+  ]);
+
+  const libraryLogStatuses = computed(() => [
+    { title: t("current"), value: "current" },
+    { title: t("outdated"), value: "outdated" },
+    { title: t("missing"), value: "missing" },
+  ]);
+
+  let librarySequence = 0;
+  let libraryLoadedAt = 0;
+  let suppressSortWatch = false;
+
+  function librarySortKey(): string {
+    if (librarySortField.value === "year") {
+      return librarySortDescending.value ? "year-desc" : "year";
+    }
+    if (librarySortField.value === "episode") {
+      return librarySortDescending.value ? "episode-desc" : "episode";
+    }
+    if (librarySortField.value === "title" && librarySortDescending.value) return "name-desc";
+    if (librarySortField.value === "genre" || librarySortField.value === "log") {
+      const field = librarySortField.value;
+      return librarySortDescending.value ? `${field}-desc` : field;
+    }
+    const quality = ["length", "resolution", "audio", "errors", "recorded"] as const;
+    const field = librarySortField.value as string | null;
+    if (field && (quality as readonly string[]).includes(field)) {
+      return librarySortDescending.value ? `${field}-desc` : field;
+    }
+    return "name";
+  }
+
+  function parsedLengthBounds(): { minMinutes: number | null; maxMinutes: number | null } {
+    const [minText, maxText] = (libraryLengthRange.value ?? "").split("-");
+    const minMinutes = minText ? Number.parseInt(minText, 10) : null;
+    const maxMinutes = maxText ? Number.parseInt(maxText, 10) : null;
+    return {
+      minMinutes: minMinutes !== null && Number.isFinite(minMinutes) ? minMinutes : null,
+      maxMinutes: maxMinutes !== null && Number.isFinite(maxMinutes) ? maxMinutes : null,
+    };
+  }
+
+  async function rescanLibraryRoots(roots: string[], automatic: boolean): Promise<boolean> {
+    if (libraryRescanning.value) return false;
+    libraryRescanning.value = true;
+    libraryRescanNote.value = "";
+    try {
+      const result = await rescanLibrary(roots);
+      libraryRescanNote.value = automatic
+        ? t(
+            "Nothing found — rescanned the transcoded folders: {count} recordings in {seconds} s.",
+            { count: result.movies, seconds: result.seconds },
+          )
+        : t("Rescanned {count} roots: {movies} recordings in {seconds} s.", {
+            count: result.roots.length,
+            movies: result.movies,
+            seconds: result.seconds,
+          });
+      return true;
+    } catch (error) {
+      libraryError.value = errorMessage(error);
+      return false;
+    } finally {
+      libraryRescanning.value = false;
+    }
+  }
+
+  async function rescanWhenEmpty(sequence: number): Promise<void> {
+    const result = libraryResult.value;
+    if (!result || result.total > 0 || (result.pending ?? []).length) return;
+    const key = `${libraryQuery.value}|${libraryGenre.value}|${libraryRoot.value}|${libraryStatus.value}|${libraryMarkStatus.value}`;
+    if (libraryAutoScanned.value === key) return;
+    libraryAutoScanned.value = key;
+    if ((await rescanLibraryRoots(TRANSCODED_ROOTS, true)) && sequence === librarySequence) {
+      const { minMinutes, maxMinutes } = parsedLengthBounds();
+      libraryResult.value = await getLibrary({
+        q: libraryQuery.value.trim(),
+        kind: libraryGenre.value,
+        root: libraryRoot.value,
+        logStatus: libraryStatus.value,
+        markStatus: libraryMarkStatus.value,
+        sort: librarySortKey(),
+        fromDate: libraryFrom.value || null,
+        toDate: libraryTo.value || null,
+        yearFrom: Number(libraryYearFrom.value) || null,
+        yearTo: Number(libraryYearTo.value) || null,
+        minMinutes,
+        maxMinutes,
+        limit: libraryLimit.value,
+        offset: libraryOffset.value,
+      });
+    }
+  }
+
+  async function loadLibrary(resetOffset = false): Promise<void> {
+    if (resetOffset) libraryOffset.value = 0;
+    const sequence = ++librarySequence;
+    libraryLoading.value = true;
+    libraryError.value = "";
+    try {
+      const { minMinutes, maxMinutes } = parsedLengthBounds();
+      const result = await getLibrary({
+        q: libraryQuery.value.trim(),
+        kind: libraryGenre.value,
+        root: libraryRoot.value,
+        logStatus: libraryStatus.value,
+        markStatus: libraryMarkStatus.value,
+        sort: librarySortKey(),
+        fromDate: libraryFrom.value || null,
+        toDate: libraryTo.value || null,
+        yearFrom: Number(libraryYearFrom.value) || null,
+        yearTo: Number(libraryYearTo.value) || null,
+        minMinutes,
+        maxMinutes,
+        limit: libraryLimit.value,
+        offset: libraryOffset.value,
+      });
+      if (sequence !== librarySequence) return;
+      libraryResult.value = result;
+      libraryLoadedAt = Date.now();
+      void saveLibraryCache({
+        page: result,
+        query: libraryQuery.value,
+        genre: libraryGenre.value,
+        root: libraryRoot.value,
+        status: libraryStatus.value,
+        markStatus: libraryMarkStatus.value,
+        from: libraryFrom.value,
+        to: libraryTo.value,
+        sort: librarySortField.value,
+        descending: librarySortDescending.value,
+        limit: libraryLimit.value,
+      });
+      await rescanWhenEmpty(sequence);
+    } catch (error) {
+      if (sequence !== librarySequence) return;
+      libraryError.value = errorMessage(error);
+    } finally {
+      if (sequence === librarySequence) libraryLoading.value = false;
+    }
+  }
+
+  function ensureLibraryLoaded(): void {
+    if (!libraryResult.value || libraryError.value || Date.now() - libraryLoadedAt > 60_000) {
+      void loadLibrary();
+    }
+  }
+
+  function libraryPage(step: number): void {
+    const total = libraryResult.value?.total ?? 0;
+    const next = libraryOffset.value + step * libraryLimit.value;
+    libraryOffset.value = Math.max(0, Math.min(next, Math.max(0, total - 1)));
+    void loadLibrary();
+  }
+
+  watch(librarySortField, (field) => {
+    if (suppressSortWatch || !field) return;
+    if (field === "episode") librarySortDescending.value = true;
+    if (SERVER_SORTED_LIBRARY_FIELDS.includes(field)) void loadLibrary(true);
+  });
+
+  function sortLibraryBy(field: LibrarySortField): void {
+    if (field === "title") {
+      if (librarySortField.value === "title" && !librarySortDescending.value) {
+        librarySortDescending.value = true;
+        void loadLibrary(true);
+        return;
+      }
+      if (librarySortField.value === "title" && librarySortDescending.value) {
+        librarySortField.value = "episode";
+        librarySortDescending.value = true;
+        void loadLibrary(true);
+        return;
+      }
+      librarySortField.value = "title";
+      librarySortDescending.value = false;
+      void loadLibrary(true);
+      return;
+    }
+    if (librarySortField.value === field) {
+      librarySortDescending.value = !librarySortDescending.value;
+      if (SERVER_SORTED_LIBRARY_FIELDS.includes(field)) void loadLibrary(true);
+      return;
+    }
+    librarySortField.value = field;
+    librarySortDescending.value = false;
+  }
+
+  /**
+   * Filters loaded rows by `libraryStatus` and `libraryLengthRange` first, then
+   * applies local sort when the server did not already sort globally.
+   */
+  const visibleLibraryRows = computed(() => {
+    const source = libraryResult.value?.recordings ?? [];
+    const range = libraryLengthRange.value ?? "";
+    const [minText, maxText] = range.split("-");
+    const min = minText ? Number.parseInt(minText, 10) : null;
+    const max = maxText ? Number.parseInt(maxText, 10) : null;
+
+    const rows = source.filter((row) => {
+      if (libraryStatus.value && row.log_status !== libraryStatus.value) return false;
+      if (min === null && max === null) return true;
+      const minutes = row.duration_minutes;
+      if (minutes === null || minutes === undefined) return false;
+      if (min !== null && minutes < min) return false;
+      if (max !== null && minutes > max) return false;
+      return true;
+    });
+
+    const field = librarySortField.value;
+    if (!field) return rows;
+    if (libraryResult.value?.sort_applied && SERVER_SORTED_LIBRARY_FIELDS.includes(field)) {
+      return rows;
+    }
+
+    const key = (row: (typeof rows)[number]): string | number => {
+      switch (field) {
+        case "genre":
+          return row.genre ? row.genre.toLowerCase() : "\uffff";
+        case "recorded":
+          return row.recorded_at || "9999-99-99";
+        case "resolution":
+          return resolutionScore(row.resolution) || (row.width ?? 0) * (row.height ?? 0);
+        case "audio":
+          return row.audio || "";
+        case "length":
+          return row.duration_minutes ?? -1;
+        case "log":
+          return row.log_status && row.log_status !== "unknown"
+            ? row.log_status.toLowerCase()
+            : "\uffff";
+        case "errors":
+          return row.errors ?? -1;
+        case "rating":
+          return (
+            row.rating ??
+            (librarySortDescending.value ? Number.MIN_SAFE_INTEGER : Number.MAX_SAFE_INTEGER)
+          );
+        case "status":
+          return (row.status ?? "").toLowerCase();
+        case "year":
+          return row.year ?? -1;
+        case "episode": {
+          const number = episodeNumberInName(row.name);
+          if (number !== null) return number;
+          return librarySortDescending.value ? -1 : Number.MAX_SAFE_INTEGER;
+        }
+        default:
+          return row.name.toLowerCase();
+      }
+    };
+
+    return rows.sort((left, right) => {
+      const a = key(left);
+      const b = key(right);
+      const order =
+        typeof a === "number" && typeof b === "number"
+          ? a - b
+          : String(a).localeCompare(String(b), "de");
+      return librarySortDescending.value ? -order : order;
+    });
+  });
+
+  const librarySortLabel = computed(() => {
+    const field = librarySortField.value;
+    if (!field) return "";
+    const result = libraryResult.value;
+    const order = librarySortDescending.value ? "descending" : "ascending";
+    const label = SERVER_SORTED_LIBRARY_FIELDS.includes(field) ? t(field) : field;
+    if (!SERVER_SORTED_LIBRARY_FIELDS.includes(field)) {
+      return t("Sorted by {field} ({order}) within the loaded rows.", {
+        field: label,
+        order: t(order),
+      });
+    }
+    if (result?.sort_limited) {
+      const metadata = libraryMetadataPresentation.value;
+      return t(
+        "Sorted by {field} ({order}) while metadata indexing is incomplete: {processed} of {total} recordings indexed.",
+        { field: label, order: t(order), processed: metadata.processed, total: metadata.total },
+      );
+    }
+    if (result?.sort_applied) {
+      return t("Sorted by {field} ({order}) across all {total} hits.", {
+        field: label,
+        order: t(order),
+        total: `${result.total_exact === false ? "~" : ""}${result.total}`,
+      });
+    }
+    return t("Sorted by {field} ({order}) within the loaded rows.", {
+      field: label,
+      order: t(order),
+    });
+  });
+
+  const libraryGenres = computed(() => {
+    const rows = libraryResult.value?.recordings ?? [];
+    return [...new Set(rows.map((row) => row.genre).filter(Boolean))].sort();
+  });
+
+  // Autocomplete suggestions (library all)
+  const libraryTitleSuggestions = ref<string[]>([]);
+  const librarySeriesSuggestions = ref<string[]>([]);
+  let librarySuggestTimer: ReturnType<typeof setTimeout> | undefined;
+
+  function refreshLibrarySuggestions(value: string): void {
+    if (librarySuggestTimer) clearTimeout(librarySuggestTimer);
+    const typed = value ?? "";
+    const needle = typed.trim();
+    if (needle.length < 2) {
+      libraryTitleSuggestions.value = [];
+      librarySeriesSuggestions.value = [];
+      return;
+    }
+    librarySuggestTimer = setTimeout(() => {
+      void getLibrarySuggestions(needle)
+        .then((result) => {
+          librarySeriesSuggestions.value = result.series ?? [];
+          libraryTitleSuggestions.value = result.titles ?? [];
+        })
+        .catch(() => {
+          librarySeriesSuggestions.value = [];
+          libraryTitleSuggestions.value = [];
+        });
+      libraryQuery.value = typed;
+      void loadLibrary(true);
+    }, TYPING_PAUSE_MS);
+  }
+
+  const librarySuggestionItems = computed(() => [
+    ...librarySeriesSuggestions.value,
+    ...libraryTitleSuggestions.value,
+  ]);
+
+  const libraryPageCount = computed(() => {
+    const total = libraryResult.value?.total ?? 0;
+    return Math.max(1, Math.ceil(total / libraryLimit.value));
+  });
+
+  const libraryPageNumber = computed(() => Math.floor(libraryOffset.value / libraryLimit.value) + 1);
+
+  function clearLibraryFilters(): void {
+    libraryQuery.value = "";
+    libraryGenre.value = null;
+    libraryRoot.value = null;
+    libraryStatus.value = null;
+    libraryMarkStatus.value = null;
+    libraryFrom.value = "";
+    libraryTo.value = "";
+    libraryLengthRange.value = null;
+    libraryYearFrom.value = "";
+    libraryYearTo.value = "";
+    suppressSortWatch = true;
+    librarySortField.value = null;
+    librarySortDescending.value = false;
+    suppressSortWatch = false;
+    void loadLibrary(true);
+  }
+
+  async function rescanWholeLibrary(): Promise<void> {
+    if (libraryRescanning.value) return;
+    libraryRescanning.value = true;
+    libraryRescanNote.value = "";
+    try {
+      const result = await rescanLibrary();
+      libraryRescanNote.value = t("Rescanned every root: {movies} recordings in {seconds} s.", {
+        movies: result.movies,
+        seconds: result.seconds,
+      });
+      libraryAutoScanned.value = "";
+      await loadLibrary();
+    } catch (error) {
+      libraryError.value = errorMessage(error);
+    } finally {
+      libraryRescanning.value = false;
+    }
+  }
+
+  async function rescanLibraryManually(): Promise<void> {
+    if (await rescanLibraryRoots([], false)) await loadLibrary(false);
+  }
+
+  async function hydrateLibraryFromCache(): Promise<void> {
+    const cached = await loadLibraryCache<LibraryCache>();
+    if (!cached?.page || libraryResult.value) return;
+    suppressSortWatch = true;
+    libraryQuery.value = cached.query ?? "";
+    libraryGenre.value = cached.genre ?? null;
+    libraryRoot.value = cached.root ?? null;
+    libraryStatus.value = cached.status ?? null;
+    libraryMarkStatus.value = cached.markStatus ?? null;
+    libraryFrom.value = cached.from ?? "";
+    libraryTo.value = cached.to ?? "";
+    librarySortField.value = cached.sort ?? null;
+    librarySortDescending.value = cached.descending ?? false;
+    libraryLimit.value = cached.limit ?? 100;
+    suppressSortWatch = false;
+    libraryResult.value = cached.page;
+    libraryLoadedAt = Date.now();
+  }
+
+  // --- Series catalog tab ("series") ---
+  const seriesCatalogQuery = ref("");
+  const seriesCatalogGenre = ref<string | null>(null);
+  const seriesCatalogYearFrom = ref("");
+  const seriesCatalogYearTo = ref("");
+  const seriesCatalogMarkStatus = ref<string | null>(null);
+  const seriesCatalogFrom = ref("");
+  const seriesCatalogTo = ref("");
+  const seriesCatalogLimit = ref(100);
+  const seriesCatalogOffset = ref(0);
+  const seriesCatalogFilterActive = computed(() =>
+    Boolean(
+      seriesCatalogQuery.value.trim() ||
+        seriesCatalogGenre.value ||
+        seriesCatalogYearFrom.value ||
+        seriesCatalogYearTo.value ||
+        seriesCatalogMarkStatus.value ||
+        seriesCatalogFrom.value ||
+        seriesCatalogTo.value,
+    ),
+  );
+  const seriesCatalogSortField = ref<SeriesCatalogSortField>("name");
+  const seriesCatalogSortDescending = ref(false);
+  const seriesCatalogResult = shallowRef<SeriesCatalogResponse | null>(null);
+  const seriesCatalogLoading = ref(false);
+  const seriesCatalogError = ref("");
+  const seriesCatalogMetadataPresentation = computed(() =>
+    metadataIndexPresentation(
+      seriesCatalogResult.value?.metadata_index,
+      seriesCatalogResult.value?.total_exact,
+    ),
+  );
+  let seriesCatalogSequence = 0;
+  let seriesCatalogQueryTimer: ReturnType<typeof setTimeout> | undefined;
+
+  const seriesCatalogPageCount = computed(() =>
+    Math.max(1, Math.ceil((seriesCatalogResult.value?.total ?? 0) / seriesCatalogLimit.value)),
+  );
+  const seriesCatalogPageNumber = computed(
+    () => Math.floor(seriesCatalogOffset.value / seriesCatalogLimit.value) + 1,
+  );
+
+  function seriesCatalogSortKey(): string {
+    return seriesCatalogSortDescending.value
+      ? `${seriesCatalogSortField.value}-desc`
+      : seriesCatalogSortField.value;
+  }
+
+  function seriesCatalogSortIcon(field: SeriesCatalogSortField): string | null {
+    if (seriesCatalogSortField.value !== field) return null;
+    return seriesCatalogSortDescending.value ? "mdi-arrow-down" : "mdi-arrow-up";
+  }
+
+  function sortSeriesCatalog(field: SeriesCatalogSortField): void {
+    if (seriesCatalogSortField.value === field) {
+      seriesCatalogSortDescending.value = !seriesCatalogSortDescending.value;
+    } else {
+      seriesCatalogSortField.value = field;
+      seriesCatalogSortDescending.value = false;
+    }
+    void loadSeriesCatalog(true);
+  }
+
+  async function loadSeriesCatalog(resetOffset = false): Promise<void> {
+    if (resetOffset) seriesCatalogOffset.value = 0;
+    const sequence = ++seriesCatalogSequence;
+    seriesCatalogLoading.value = true;
+    seriesCatalogError.value = "";
+    try {
+      const yearFrom = seriesCatalogYearFrom.value
+        ? Number.parseInt(seriesCatalogYearFrom.value, 10)
+        : null;
+      const yearTo = seriesCatalogYearTo.value
+        ? Number.parseInt(seriesCatalogYearTo.value, 10)
+        : null;
+      const result = await getLibrarySeries({
+        q: seriesCatalogQuery.value.trim() || null,
+        genre: seriesCatalogGenre.value,
+        yearFrom: yearFrom !== null && Number.isFinite(yearFrom) ? yearFrom : null,
+        yearTo: yearTo !== null && Number.isFinite(yearTo) ? yearTo : null,
+        markStatus: seriesCatalogMarkStatus.value,
+        fromDate: seriesCatalogFrom.value || null,
+        toDate: seriesCatalogTo.value || null,
+        sort: seriesCatalogSortKey(),
+        limit: seriesCatalogLimit.value,
+        offset: seriesCatalogOffset.value,
+      });
+      if (sequence !== seriesCatalogSequence) return;
+      seriesCatalogResult.value = result;
+    } catch (error) {
+      if (sequence !== seriesCatalogSequence) return;
+      seriesCatalogError.value = errorMessage(error);
+    } finally {
+      if (sequence === seriesCatalogSequence) seriesCatalogLoading.value = false;
+    }
+  }
+
+  function onSeriesCatalogFilterChange(): void {
+    void loadSeriesCatalog(true);
+  }
+
+  function onSeriesCatalogQuery(): void {
+    if (seriesCatalogQueryTimer) clearTimeout(seriesCatalogQueryTimer);
+    seriesCatalogQueryTimer = setTimeout(() => {
+      void loadSeriesCatalog(true);
+    }, TYPING_PAUSE_MS);
+  }
+
+  function clearSeriesCatalogFilters(): void {
+    seriesCatalogQuery.value = "";
+    seriesCatalogGenre.value = null;
+    seriesCatalogYearFrom.value = "";
+    seriesCatalogYearTo.value = "";
+    seriesCatalogMarkStatus.value = null;
+    seriesCatalogFrom.value = "";
+    seriesCatalogTo.value = "";
+    void loadSeriesCatalog(true);
+  }
+
+  function seriesCatalogPage(step: number): void {
+    const total = seriesCatalogResult.value?.total ?? 0;
+    const next = seriesCatalogOffset.value + step * seriesCatalogLimit.value;
+    seriesCatalogOffset.value = Math.max(0, Math.min(next, Math.max(0, total - 1)));
+    void loadSeriesCatalog();
+  }
+
+  function openSeriesEpisodes(name: string): void {
+    seriesName.value = name;
+    librarySection.value = "series-episodes";
+    void onLoadSeries();
+  }
+
+  // --- Series episodes tab ("series-episodes") ---
+  const seriesName = ref("");
+  const seriesResult = shallowRef<SeriesResponse | null>(null);
+  const seriesLoading = ref(false);
+  const seriesError = ref("");
+  const seriesLimit = ref(500);
+  const seriesNameSuggestions = ref<string[]>([]);
+  let seriesSuggestTimer: ReturnType<typeof setTimeout> | undefined;
+
+  function refreshSeriesSuggestions(value: string): void {
+    if (seriesSuggestTimer) clearTimeout(seriesSuggestTimer);
+    const needle = (value ?? "").trim();
+    if (needle.length < 2) {
+      seriesNameSuggestions.value = [];
+      return;
+    }
+    seriesSuggestTimer = setTimeout(() => {
+      void getLibrarySuggestions(needle, 10)
+        .then((result) => {
+          seriesNameSuggestions.value = result.series?.length
+            ? result.series
+            : seriesHeads(result.titles ?? []);
+        })
+        .catch(() => {
+          seriesNameSuggestions.value = [];
+        });
+    }, TYPING_PAUSE_MS);
+  }
+
+  async function onLoadSeries(): Promise<void> {
+    const name = seriesName.value.trim();
+    if (!name) return;
+    seriesLoading.value = true;
+    seriesError.value = "";
+    try {
+      const result = await getSeriesEpisodes(name, seriesLimit.value);
+      seriesResult.value = result;
+      if (typeof result.series === "string" && result.series.trim()) {
+        seriesName.value = result.series;
+      }
+    } catch (error) {
+      seriesResult.value = null;
+      seriesError.value = errorMessage(error);
+    } finally {
+      seriesLoading.value = false;
+    }
+  }
+
+  function useSuggestion(name: string): void {
+    seriesName.value = name;
+    void onLoadSeries();
+  }
+
+  // --- Safe media moves & undo (admin only) ---
+  const libraryMove = ref<{ sources: string[]; series: boolean; label: string } | null>(null);
+  const libraryMoveOpen = ref(false);
+  const libraryMoveTargets = ref<string[]>([]);
+  const libraryMoveTarget = ref("");
+  const libraryMoveLoading = ref(false);
+  const libraryMoveSaving = ref(false);
+  const libraryMoveError = ref("");
+  const libraryUndoAvailable = ref(false);
+  const libraryUndoCount = ref(0);
+  const libraryUndoBusy = ref(false);
+  const libraryUndoError = ref("");
+
+  async function refreshLibraryUndo(): Promise<void> {
+    if (deps.isAdmin && !deps.isAdmin()) {
+      libraryUndoAvailable.value = false;
+      libraryUndoCount.value = 0;
+      return;
+    }
+    try {
+      const status = await getLibraryMoveUndo();
+      libraryUndoAvailable.value = status.available;
+      libraryUndoCount.value = status.count;
+    } catch {
+      libraryUndoAvailable.value = false;
+      libraryUndoCount.value = 0;
+    }
+  }
+
+  async function openLibraryMove(sources: string[], series: boolean, label: string): Promise<void> {
+    if (!sources.length) return;
+    if (deps.isAdmin && !deps.isAdmin()) return;
+    libraryMove.value = { sources, series, label };
+    libraryMoveOpen.value = true;
+    libraryMoveLoading.value = true;
+    libraryMoveError.value = "";
+    try {
+      libraryMoveTargets.value = await getLibraryMoveTargets();
+      libraryMoveTarget.value = "";
+    } catch (error) {
+      libraryMoveError.value = errorMessage(error);
+    } finally {
+      libraryMoveLoading.value = false;
+    }
+  }
+
+  async function applyLibraryMove(): Promise<void> {
+    const move = libraryMove.value;
+    if (!move || !libraryMoveTarget.value) return;
+    libraryMoveSaving.value = true;
+    libraryMoveError.value = "";
+    try {
+      const result = await moveLibrary(
+        move.sources,
+        libraryMoveTarget.value,
+        move.series,
+        move.series ? move.label : undefined,
+      );
+      await refreshLibraryUndo();
+      if (result.errors.length || result.skipped.length) {
+        libraryMoveError.value = [
+          ...result.errors.map((item) => item.error),
+          ...result.skipped.map((item) => item.reason),
+        ].join(" · ");
+        const movedPaths = new Set(result.moved.map((item) => String(item.path ?? "")));
+        libraryMove.value = {
+          ...move,
+          sources: move.sources.filter((source) => !movedPaths.has(source)),
+        };
+        if (result.moved.length) {
+          await Promise.all([
+            deps.refreshGlobalSearch?.(),
+            loadLibrary(),
+            loadSeriesCatalog(true),
+          ]);
+          if (move.series) await onLoadSeries();
+        }
+        return;
+      }
+      libraryMoveOpen.value = false;
+      libraryMove.value = null;
+      await Promise.all([
+        deps.refreshGlobalSearch?.(),
+        loadLibrary(),
+        loadSeriesCatalog(true),
+      ]);
+      if (move.series) await onLoadSeries();
+    } catch (error) {
+      libraryMoveError.value = errorMessage(error);
+    } finally {
+      libraryMoveSaving.value = false;
+    }
+  }
+
+  async function undoLastLibraryMove(): Promise<void> {
+    if (libraryUndoBusy.value) return;
+    libraryUndoBusy.value = true;
+    libraryUndoError.value = "";
+    try {
+      await undoLibraryMove();
+      libraryUndoAvailable.value = false;
+      libraryUndoCount.value = 0;
+      await Promise.all([
+        deps.refreshGlobalSearch?.(),
+        loadLibrary(),
+        seriesCatalogResult.value ? loadSeriesCatalog() : Promise.resolve(),
+      ]);
+      if (seriesResult.value) await onLoadSeries();
+    } catch (error) {
+      libraryUndoError.value = errorMessage(error);
+    } finally {
+      libraryUndoBusy.value = false;
+      await refreshLibraryUndo();
+    }
+  }
+
+  function patchWorkFields(
+    key: string,
+    fields: { rating: number | null; status: string | null },
+  ): void {
+    const patch = <T extends { mark_key?: string }>(rows: T[]): T[] =>
+      rows.map((row) => (row.mark_key === key ? { ...row, ...fields } : row));
+    const result = libraryResult.value;
+    if (result) {
+      libraryResult.value = {
+        ...result,
+        recordings: patch(result.recordings ?? []),
+        pending: patch(result.pending ?? []),
+      };
+    }
+    const series = seriesResult.value;
+    if (series) {
+      seriesResult.value = { ...series, library: patch(series.library ?? []) };
+    }
+  }
+
+  function dispose(): void {
+    if (librarySuggestTimer) {
+      clearTimeout(librarySuggestTimer);
+      librarySuggestTimer = undefined;
+    }
+    if (seriesSuggestTimer) {
+      clearTimeout(seriesSuggestTimer);
+      seriesSuggestTimer = undefined;
+    }
+    if (seriesCatalogQueryTimer) {
+      clearTimeout(seriesCatalogQueryTimer);
+      seriesCatalogQueryTimer = undefined;
+    }
+  }
+
+  return {
+    librarySection,
+
+    // All library
+    libraryQuery,
+    libraryGenre,
+    libraryRoot,
+    libraryStatus,
+    libraryMarkStatus,
+    libraryFrom,
+    libraryTo,
+    libraryLengthRange,
+    libraryYearFrom,
+    libraryYearTo,
+    libraryLengthRanges,
+    libraryLogStatuses,
+    libraryLimit,
+    libraryOffset,
+    libraryResult,
+    libraryMetadataPresentation,
+    libraryLoading,
+    libraryError,
+    libraryRescanning,
+    libraryRescanNote,
+    librarySortField,
+    librarySortDescending,
+    visibleLibraryRows,
+    librarySortLabel,
+    libraryGenres,
+    librarySuggestionItems,
+    refreshLibrarySuggestions,
+    libraryPageCount,
+    libraryPageNumber,
+    libraryPage,
+    loadLibrary,
+    ensureLibraryLoaded,
+    clearLibraryFilters,
+    sortLibraryBy,
+    rescanWholeLibrary,
+    rescanLibraryRoots,
+    rescanLibraryManually,
+    hydrateLibraryFromCache,
+
+    // Series catalog
+    seriesCatalogQuery,
+    seriesCatalogGenre,
+    seriesCatalogYearFrom,
+    seriesCatalogYearTo,
+    seriesCatalogMarkStatus,
+    seriesCatalogFrom,
+    seriesCatalogTo,
+    seriesCatalogLimit,
+    seriesCatalogOffset,
+    seriesCatalogFilterActive,
+    seriesCatalogSortField,
+    seriesCatalogSortDescending,
+    seriesCatalogResult,
+    seriesCatalogLoading,
+    seriesCatalogError,
+    seriesCatalogMetadataPresentation,
+    seriesCatalogPageCount,
+    seriesCatalogPageNumber,
+    seriesCatalogSortKey,
+    seriesCatalogSortIcon,
+    sortSeriesCatalog,
+    loadSeriesCatalog,
+    onSeriesCatalogFilterChange,
+    onSeriesCatalogQuery,
+    clearSeriesCatalogFilters,
+    seriesCatalogPage,
+    openSeriesEpisodes,
+
+    // Series episodes
+    seriesName,
+    seriesResult,
+    seriesLoading,
+    seriesError,
+    seriesLimit,
+    seriesNameSuggestions,
+    refreshSeriesSuggestions,
+    onLoadSeries,
+    useSuggestion,
+
+    // Safe media moves & undo
+    libraryMove,
+    libraryMoveOpen,
+    libraryMoveTargets,
+    libraryMoveTarget,
+    libraryMoveLoading,
+    libraryMoveSaving,
+    libraryMoveError,
+    libraryUndoAvailable,
+    libraryUndoCount,
+    libraryUndoBusy,
+    libraryUndoError,
+    openLibraryMove,
+    applyLibraryMove,
+    refreshLibraryUndo,
+    undoLastLibraryMove,
+
+    patchWorkFields,
+    dispose,
+  };
+}
+
+export type LibraryState = ReturnType<typeof useLibraryState>;

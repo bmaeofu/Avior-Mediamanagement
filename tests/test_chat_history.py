@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from avior_mediamanagement.chat_history import ChatHistory, title_from
 
 
@@ -73,6 +75,7 @@ def test_deleting_a_thread_removes_its_messages(tmp_path: Path) -> None:
     assert history.delete("chat-1") is False
 
 
+@pytest.mark.slow
 def test_only_the_newest_threads_are_kept(tmp_path: Path) -> None:
     from avior_mediamanagement.chat_history import MAX_CHATS
 

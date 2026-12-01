@@ -6,7 +6,10 @@ from datetime import date, datetime, time, timedelta
 from pathlib import Path
 
 import httpx
+import pytest
 import yaml
+
+pytestmark = pytest.mark.slow
 from fastapi import FastAPI, Request
 from fastapi.responses import Response
 

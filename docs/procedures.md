@@ -1,45 +1,42 @@
 # Prepared procedures
 
-A language model cannot search 16,000 EPG rows and 67,000 library files itself, and it
-must not try: it would invent titles and dates. The service therefore offers three
-fixed procedures. The model chooses the parameters, the service answers from its own
-data, and the model phrases the result.
+A language model cannot search 16,000 EPG rows and 67,000 library files on its own, and
+attempting to do so leads to invented titles and dates. The service exposes four fixed
+procedures: the model chooses the parameters, the service answers from its own data, and
+the model phrases the result.
 
-The catalogue is machine-readable at `GET /api/procedures` — a client should read it
-from there rather than from a copy that goes stale. This file explains the same thing
-for a human reader.
+Clients should read the machine-readable catalogue at `GET /api/procedures` so their tool
+definitions stay current. This document describes the same endpoints for human readers.
 
-The vocabulary the model needs — what *Media-Library* means, managed versus foreign
-timers, every `reason` text, and which file or service holds which number — lives in
+The vocabulary the model relies on (what Media-Library means, managed versus external
+timers, every `reason` text, and which file or service stores each number) lives in
 [`src/avior_mediamanagement/llm_context.md`](../src/avior_mediamanagement/llm_context.md) and is
-served at `GET /api/llm-context`. It sits inside the package on purpose: the image
-copies only `src/`, and a test fails when a procedure is missing from it.
+served at `GET /api/llm-context`. The file sits inside the package because the container image
+copies only `src/`, and the test suite fails if a procedure is missing from it.
 
-Every procedure is read-only. Nothing here creates, edits or deletes a timer.
+Every procedure is read-only. These endpoints do not create, edit, or delete timers.
 
----
-
-## 1. `lookup` — one title or series across all three sources
+## 1. `lookup`: one title or series across all three sources
 
 ```
 GET /api/lookup?q=stralsund
 ```
 
-The procedure merges three sources by title identity: the recordings in the library,
-the airings in the EPG snapshot, and the timers DVBMS currently holds. A work that
-appears in all three is one entry, not three.
+This procedure merges three sources by title identity: recordings in the library, airings
+in the EPG snapshot, and timers currently scheduled in DVBMS. A work found in all three
+sources is returned as a single merged entry.
 
 ### Parameters
 
 | Name | Type | Required | Default | Meaning |
 |---|---|---|---|---|
-| `q` | string | **yes** | — | Title fragment or series name, case-insensitive. `stralsund` finds every Stralsund airing. |
-| `scope` | string | no | `all` | `all`, `library`, `epg` or `timer` — which sources to consult. |
-| `kind` | string | no | — | Genre. For a recording: the Info line, then its directory (`KrimiHD`, `DokHD`, `FilmeHD`, `SerienHD`, `MusikvideosHD`), then a proper series name (`Tatort`, `Terra X`, `Rockpalast`), then whether the series name recurs three times or more. For an airing, which has no directory: the Info line, the series name, and the genre of the same series in the library - 3032 of 17082 airings carry no genre in their Info line but belong to a series the library already files. |
+| `q` | string | yes | none | Title fragment or series name, case-insensitive. `stralsund` finds every Stralsund airing. |
+| `scope` | string | no | `all` | Which sources to query: `all`, `library`, `epg`, or `timer`. |
+| `kind` | string | no | none | Genre filter. For a recording, the service checks the Info line, then its directory (`KrimiHD`, `DokHD`, `FilmeHD`, `SerienHD`, `MusikvideosHD`), then curated series names (`Tatort`, `Terra X`, `Rockpalast`), then whether the series name recurs three or more times. Because an airing does not have a directory, the service checks its Info line, the series name, and the genre of that same series in the library (3,032 of 17,082 airings lack a genre in their Info line yet belong to a series already filed in the library). |
 | `from` | date | no | today | First day for airings and timers (`YYYY-MM-DD`). |
-| `to` | date | no | — | Last day for airings and timers. |
-| `only_missing` | bool | no | `false` | Keep only works that air but have neither a timer nor a recording. Hides everything already planned or recorded, so an empty list means "nothing is missing", not "no data". |
-| `limit` | int | no | 20 | Maximum matches, 1–100. |
+| `to` | date | no | none | Last day for airings and timers. |
+| `only_missing` | bool | no | `false` | Keep only works that air without a timer or a library recording. Filters out already planned or recorded works, so an empty list means every matching airing is covered. |
+| `limit` | int | no | 20 | Maximum matches, 1 to 100. |
 
 ### Result
 
@@ -82,56 +79,54 @@ appears in all three is one entry, not three.
 | `title` | display title of the work |
 | `key` | normalised identity, the same key the service and the rules use |
 | `kind` | `movie` or `series`, from the EPG title |
-| `is_series` | whether the title carries an episode marker or airs on several days |
-| `library.count` | how many recordings the library holds for it |
-| `library.best` | resolution of the best recording, `null` when the log did not state it |
+| `is_series` | whether the title includes an episode marker or airs on several days |
+| `library.count` | number of recordings in the library for this work |
+| `library.best` | resolution of the best recording, or `null` when the log did not state it |
 | `library.audio` | channel count of the best recording |
 | `library.path` | one example path, for the operator |
 | `epg.airings` | matching airings inside the window |
 | `epg.next_start` | ISO datetime of the next airing in the window |
 | `epg.next_channel` | channel of that airing |
-| `epg.rule` | the rule decision: `include`, `exclude`, `unresolved` |
-| `timer.planned` | a timer exists for a future airing |
+| `epg.rule` | rule decision: `include`, `exclude`, or `unresolved` |
+| `timer.planned` | whether a timer exists for a future airing |
 | `timer.next_start` / `channel` | when and where it records |
-| `timer.reason` | why the plan schedules it — or why it does not |
-| `verdict` | see below |
-| `truncated` | more matches existed than `limit` allowed |
-| `filtered_out` | matches hidden by `only_missing`; `0` when it was off |
-| `hint` | present when `only_missing` emptied the result, and says that nothing is missing |
+| `timer.reason` | why the plan schedules it, or why it skips it |
+| `verdict` | summary status (see below) |
+| `truncated` | whether more matches existed than `limit` allowed |
+| `filtered_out` | matches excluded by `only_missing`; `0` when the filter is off |
+| `hint` | present when `only_missing` emptied the result, stating that nothing is missing |
 
-### The verdict
+### Verdict
 
-Computed here, never by the model:
+The service computes the verdict before returning the response:
 
 | Verdict | Condition |
 |---|---|
 | `planned` | a timer exists for a future airing |
-| `have_it` | no timer, but the library holds a recording |
-| `airing_not_planned` | it airs, but there is neither a timer nor a recording |
-| `not_found` | nothing matched in the consulted sources |
+| `have_it` | no timer, and the library contains a recording |
+| `airing_not_planned` | the work airs, with neither a timer nor a recording |
+| `not_found` | nothing matched in the queried sources |
 
-Both facts stay in the result, so *"planned, and we already have it at 1280×720"* is
-expressible even though the verdict names only one of them. Matches are ordered
-`planned`, `airing_not_planned`, `have_it`, `not_found`.
+Both `library` and `timer` fields stay in the payload, so a client can still report
+*"planned, and already in the library at 1280x720"* even though `verdict` names only one state.
+Matches are sorted in the order `planned`, `airing_not_planned`, `have_it`, `not_found`.
 
----
-
-## 2. `library_search` — the recordings
+## 2. `library_search`: the recordings
 
 ```
 GET /api/library?q=stralsund
 ```
 
-Searches the index the last cycle built: file name, resolution, audio channels, log
-state. A recording added since the last cycle appears only after it runs.
+Searches the index built by the last cycle: file name, resolution, audio channels, and log
+state. A recording added after the last cycle is indexed only after the next cycle runs.
 
 ### Parameters
 
 | Name | Type | Required | Default | Meaning |
 |---|---|---|---|---|
-| `q` | string | no | — | Title fragment, case-insensitive. Empty means no title filter. |
-| `kind` | string | no | — | Genre filter on the Info line: `krimi`, `spielfilm`, `doku`. |
-| `limit` | int | no | 50 | Maximum recordings returned, 1–500. |
+| `q` | string | no | none | Title fragment, case-insensitive. Leave empty for no title filter. |
+| `kind` | string | no | none | Genre filter on the Info line: `krimi`, `spielfilm`, `doku`. |
+| `limit` | int | no | 50 | Maximum recordings returned, 1 to 500. |
 
 ### Result
 
@@ -158,30 +153,26 @@ state. A recording added since the last cycle appears only after it runs.
 }
 ```
 
-`total` counts every match and answers a counting question; `returned` is capped by
-`limit`. They were called `count` and `total` before, which invited the reading "50 crime
-titles" for a page of fifty.
+`total` counts every matching recording and answers counting questions; `returned` is capped
+by `limit`.
 
-`genres_indexed` is the number of recordings whose Info line is known. It is `0`
-whenever the scan has not read the `.txt` sidecars, and then a `kind` request carries a
-`hint` saying that a genre count cannot be answered from the index instead of counting
-titles that happen to contain the genre word.
+`genres_indexed` is the number of recordings whose Info line is known. When the scan has not
+read the `.txt` sidecars, `genres_indexed` is `0`, and a `kind` request returns a `hint`
+stating that the index cannot answer a genre count. This prevents counting titles that merely
+contain the genre word.
 
-`log_status` is `current`, `outdated`, `missing` or `unknown`; it comes from the
-recording log beside the file, which is what the quality comparison reads.
-`scanned_at` is `null` only on a fresh installation, before the first scan: the index is
-written to `state/library-index.json` and restored on the next start.
+`log_status` is `current`, `outdated`, `missing`, or `unknown`; the scanner reads it from the
+recording log beside the video file, which is the same log the quality comparison uses.
+`scanned_at` is `null` only on a fresh installation before the first scan. The service writes
+the index to `state/library-index.json` and reloads it on startup.
 
----
-
-## 3. `planned_recordings` — the timers in a window
+## 3. `planned_recordings`: the timers in a window
 
 ```
 GET /api/planned?from=2026-11-02&to=2026-11-08&kind=krimi
 ```
 
-Answers *which recordings are planned today / next week*, with the metadata the plan
-carries.
+Answers which recordings are planned today or next week, along with the planner's metadata.
 
 ### Parameters
 
@@ -189,8 +180,8 @@ carries.
 |---|---|---|---|---|
 | `from` | date | no | today | First day, `YYYY-MM-DD`. |
 | `to` | date | no | `from` + 6 days | Last day. |
-| `kind` | string | no | — | Substring of the Info line: `krimi`, `spielfilm`, `doku`. |
-| `limit` | int | no | 100 | Maximum timers, 1–500. |
+| `kind` | string | no | none | Substring of the Info line: `krimi`, `spielfilm`, `doku`. |
+| `limit` | int | no | 100 | Maximum timers, 1 to 500. |
 
 ### Result
 
@@ -213,53 +204,50 @@ carries.
 }
 ```
 
-`reason` is the service's own explanation, so a follow-up *"why is that one not
-planned?"* can be answered from the data instead of guessed.
+`reason` contains the planner's own explanation, so follow-up questions like *"why is that one
+not planned?"* can be answered directly from the returned data.
 
----
+## 4. `recommend_films`: what to watch next
 
-## 4. `recommend_films` — what to watch next
-
-Answers "which films should I watch" from the recordings. The rating is the IMDb
-value the film database scraped; the service keeps it in its copy of the works
-list (`state/works.sqlite`), filled by `/api/collection/works`, so no `.nfo` is
-read at question time.
+Answers "which films should I watch" from the recordings in the library. The rating comes from
+the IMDb score scraped by the film database; the service stores it in its copy of the works
+list (`state/works.sqlite`), populated by `/api/collection/works`, so the endpoint does not
+read `.nfo` files at query time.
 
 ### Parameters
 
 | Name | Type | Required | Default | Meaning |
 |---|---|---|---|---|
-| `min_rating` | number | no | `7` | lowest IMDb value, `7` and `7,5` both work |
-| `limit` | integer | no | `5` | at most this many films, 1–50 |
+| `min_rating` | number | no | `7` | lowest IMDb score (`7` and `7,5` both work) |
+| `limit` | integer | no | `5` | at most this many films, 1 to 50 |
 
 ### Result
 
 | Key | Meaning |
 |---|---|
-| `total` | films above the threshold the account has not settled |
+| `total` | films above the threshold that the account has not settled |
 | `excluded_seen` | dropped because the account marked them seen |
 | `excluded_wanted` | dropped because they are wanted or marked not interesting |
-| `without_rating` | recordings the film database has no rating for |
-| `films` | `title`, `year`, `imdb_rating`, `path`, best rating first |
+| `without_rating` | recordings without a rating in the film database |
+| `films` | `title`, `year`, `imdb_rating`, `path`, sorted by highest rating first |
 
-The exclusion is the account's own row in `media_marks` (the Seen / To watch /
-No interest buttons of the film dialog), keyed by the film's TMDB id. A copy of
-a film that appears twice in the library counts once. A film without a rating is
-never guessed: it is counted under `without_rating`.
+Exclusions come from the account's rows in `media_marks` (the Seen, To watch, and No interest
+buttons in the film dialog), keyed by the film's TMDB id. A film with multiple copies in the
+library counts once. The service never guesses a missing rating; unrated films are counted
+under `without_rating`.
 
 ## How a chat client uses this
 
-1. Article the question into a call: *"Welche Krimis aus der Stralsund-Serie sind
-   geplant?"* → `lookup(q="Stralsund", kind="krimi")`.
-2. Read the result. Do not invent a title, a date or a count that is not in it.
-3. Phrase the answer; for a plain list, the rows already are the answer.
+1. Translate the question into a procedure call, for example *"Welche Krimis aus der
+   Stralsund-Serie sind geplant?"* becomes `lookup(q="Stralsund", kind="krimi")`.
+2. Read the result without inventing a title, a date, or a count that is absent from it.
+3. Phrase the answer; for a plain list, the returned rows already form the answer.
 
-Measured on this installation with `llama3.1:8b-instruct-q5_K_M` and
-`gemma4:e4b-it-qat`: routing to the right procedure with the right arguments was
-correct in 12 of 12 German questions, and phrasing a returned table never invented a
-row (precision 1.00). The failure mode to watch is omission — the smaller the model,
-the more it drops rows from a long list — which is why the window and the kind filters
-belong in the request, not in the prompt.
+Measured on this installation with `llama3.1:8b-instruct-q5_K_M` and `gemma4:e4b-it-qat`,
+routing to the right procedure with the right arguments succeeded in 12 of 12 German
+questions, and phrasing a returned table invented zero rows (precision 1.00). Smaller models
+tend to drop rows from long lists, so pass the date window and `kind` filters in the request
+parameters to keep the result compact.
 
 ## Worked example from the live installation
 
@@ -270,5 +258,5 @@ Stralsund - Dunkle Tiefen   verdict planned   timer 2026-10-31T20:13  reason "ti
 Stralsund - Tote Träume     verdict have_it   library 1280x720          reason "an existing copy already matches at 1280x720"
 ```
 
-That answers all three original questions at once: what we hold, what is planned and
-when, and why an airing is not planned.
+This single response answers what is in the library, what is planned and when, and why an
+airing is not planned.

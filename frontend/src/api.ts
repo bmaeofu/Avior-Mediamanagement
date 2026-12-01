@@ -36,8 +36,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 
   if (!response.ok) {
     if (response.status === 401 && typeof window !== "undefined") {
-      // The session ended under the browser: show the login instead of a wall of
-      // error messages on every field.
+      // The session expired: dispatch unauthorized so the app opens the login screen.
       window.dispatchEvent(new Event("dvb:unauthorized"));
     }
     let detail = `Request failed (${response.status})`;

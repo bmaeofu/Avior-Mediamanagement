@@ -1,0 +1,318 @@
+<script setup lang="ts" generic="T extends Record<string, any>">
+import { computed } from "vue";
+import { t } from "../../i18n";
+import { usePagination } from "../../composables/usePagination";
+import { useTableSort } from "../../composables/useTableSort";
+import EmptyState from "./EmptyState.vue";
+import TablePager from "./TablePager.vue";
+import type { DataTableColumn } from "./types";
+
+const props = withDefaults(
+  defineProps<{
+    rows: readonly T[];
+    columns: readonly DataTableColumn<T>[];
+    rowKey: string | ((row: T, index: number) => string | number);
+    /** Initial client-side sort key. */
+    initialSortKey?: string;
+    initialSortDesc?: boolean;
+    /** Controlled server-side sort mode. */
+    serverSort?: boolean;
+    sortKey?: string;
+    sortDesc?: boolean;
+    /** Optional selection checkbox column (never sortable per AGENTS.md). */
+    selectable?: boolean;
+    selectedKeys?: ReadonlySet<string | number> | readonly (string | number)[];
+    /** Optional right-aligned actions column (never sortable per AGENTS.md). */
+    hasActions?: boolean;
+    actionsLabel?: string;
+    /** Optional client-side pagination. */
+    paginated?: boolean;
+    defaultPageSize?: number;
+    pageSizeOptions?: number[];
+    /** Row styling & interactivity. */
+    rowClass?: (row: T, index: number) => string | Record<string, boolean> | undefined;
+    rowClickable?: boolean;
+    loading?: boolean;
+    emptyText?: string;
+    emptyIcon?: string;
+  }>(),
+  {
+    initialSortKey: "",
+    initialSortDesc: false,
+    serverSort: false,
+    sortKey: undefined,
+    sortDesc: undefined,
+    selectable: false,
+    selectedKeys: undefined,
+    hasActions: false,
+    actionsLabel: "",
+    paginated: false,
+    defaultPageSize: 50,
+    pageSizeOptions: () => [25, 50, 100, 200],
+    rowClass: undefined,
+    rowClickable: false,
+    loading: false,
+    emptyText: undefined,
+    emptyIcon: "mdi-inbox-outline",
+  },
+);
+
+const emit = defineEmits<{
+  "update:sort": [key: string, desc: boolean];
+  "toggle-row": [key: string | number, row: T, checked: boolean];
+  "toggle-all": [checked: boolean, visibleKeys: (string | number)[]];
+  "row-click": [row: T, event: MouseEvent | KeyboardEvent];
+}>();
+
+const sorter = useTableSort<T>(() => props.rows, {
+  columns: () => props.columns,
+  initialKey: props.initialSortKey,
+  initialDesc: props.initialSortDesc,
+  serverSort: () => props.serverSort,
+  controlledKey: () => props.sortKey,
+  controlledDesc: () => props.sortDesc,
+  onSortChange: (key, desc) => emit("update:sort", key, desc),
+});
+
+const pager = usePagination<T>(sorter.sortedRows, props.defaultPageSize);
+
+const displayedRows = computed<T[]>(() =>
+  props.paginated ? pager.pageRows.value : sorter.sortedRows.value,
+);
+
+const selectedSet = computed<ReadonlySet<string | number>>(() => {
+  if (!props.selectedKeys) return new Set();
+  return props.selectedKeys instanceof Set ? props.selectedKeys : new Set(props.selectedKeys);
+});
+
+function keyOf(row: T, index: number): string | number {
+  if (typeof props.rowKey === "function") return props.rowKey(row, index);
+  const raw = row[props.rowKey];
+  return raw !== undefined && raw !== null ? String(raw) : index;
+}
+
+const visibleKeys = computed<(string | number)[]>(() =>
+  displayedRows.value.map((row, idx) => keyOf(row, idx)),
+);
+
+const allVisibleSelected = computed(
+  () =>
+    visibleKeys.value.length > 0 &&
+    visibleKeys.value.every((k) => selectedSet.value.has(k)),
+);
+
+const someVisibleSelected = computed(
+  () =>
+    !allVisibleSelected.value &&
+    visibleKeys.value.some((k) => selectedSet.value.has(k)),
+);
+
+const totalColSpan = computed(
+  () => props.columns.length + (props.selectable ? 1 : 0) + (props.hasActions ? 1 : 0),
+);
+
+function isSortable(col: DataTableColumn<T>): boolean {
+  return col.sortable !== false;
+}
+
+function sortIconClass(col: DataTableColumn<T>): string {
+  if (!sorter.isColumnActive(col)) return "mdi-unfold-more-horizontal";
+  return sorter.sortDesc.value ? "mdi-arrow-down" : "mdi-arrow-up";
+}
+
+function columnStyle(col: DataTableColumn<T>): Record<string, string> | undefined {
+  if (!col.width && !col.minWidth) return undefined;
+  const style: Record<string, string> = {};
+  if (col.width) style.width = col.width;
+  if (col.minWidth) style.minWidth = col.minWidth;
+  return style;
+}
+
+function cellClasses(col: DataTableColumn<T>): (string | Record<string, boolean> | undefined)[] {
+  return [
+    col.cellClass,
+    {
+      "dt-num": Boolean(col.numeric),
+      "dt-nowrap": Boolean(col.nowrap),
+      "dt-align-right": col.align === "right" || Boolean(col.numeric),
+      "dt-align-center": col.align === "center",
+    },
+  ];
+}
+
+function headerClasses(col: DataTableColumn<T>): (string | Record<string, boolean> | undefined)[] {
+  return [
+    col.headerClass,
+    {
+      "dt-sortable": isSortable(col),
+      "dt-sortable--active": sorter.isColumnActive(col),
+      "dt-align-right": col.align === "right" || Boolean(col.numeric),
+      "dt-align-center": col.align === "center",
+    },
+  ];
+}
+
+function onToggleAll(event: Event): void {
+  const checked = (event.target as HTMLInputElement).checked;
+  emit("toggle-all", checked, visibleKeys.value);
+}
+
+function onToggleRow(key: string | number, row: T, event: Event): void {
+  const checked = (event.target as HTMLInputElement).checked;
+  emit("toggle-row", key, row, checked);
+}
+
+function onRowClick(row: T, event: MouseEvent): void {
+  if (!props.rowClickable) return;
+  const target = event.target as HTMLElement | null;
+  if (target?.closest("button, a, input, select, textarea, label")) return;
+  emit("row-click", row, event);
+}
+
+function onRowKeydown(row: T, event: KeyboardEvent): void {
+  if (!props.rowClickable) return;
+  if (event.key === "Enter" || event.key === " ") {
+    event.preventDefault();
+    emit("row-click", row, event);
+  }
+}
+</script>
+
+<template>
+  <div class="dt-root">
+    <div v-if="loading" class="dt-loading-bar" role="progressbar" :aria-label="t('Loading…')" />
+
+    <div class="dt-scroll">
+      <table class="dt-table">
+        <thead>
+          <tr>
+            <th v-if="selectable" class="dt-col-select">
+              <input
+                type="checkbox"
+                class="dt-checkbox"
+                :checked="allVisibleSelected"
+                :indeterminate="someVisibleSelected"
+                :disabled="!displayedRows.length"
+                :aria-label="t('Select all')"
+                @change="onToggleAll"
+              />
+            </th>
+
+            <th
+              v-for="col in columns"
+              :key="col.key"
+              :class="headerClasses(col)"
+              :style="columnStyle(col)"
+              :aria-sort="sorter.ariaSortFor(col)"
+            >
+              <button
+                v-if="isSortable(col)"
+                type="button"
+                class="dt-sort-btn"
+                @click="sorter.toggleSort(col.key)"
+              >
+                <slot :name="`header-${col.key}`" :column="col">
+                  <span>{{ col.label }}</span>
+                </slot>
+                <i
+                  class="mdi dt-sort-icon"
+                  :class="[sortIconClass(col), { 'dt-sort-icon--active': sorter.isColumnActive(col) }]"
+                  aria-hidden="true"
+                />
+              </button>
+              <template v-else>
+                <slot :name="`header-${col.key}`" :column="col">
+                  {{ col.label }}
+                </slot>
+              </template>
+            </th>
+
+            <th v-if="hasActions" class="dt-col-actions">
+              {{ actionsLabel }}
+            </th>
+          </tr>
+        </thead>
+
+        <tbody>
+          <template v-if="displayedRows.length">
+            <tr
+              v-for="(row, index) in displayedRows"
+              :key="keyOf(row, index)"
+              :class="[
+                rowClass ? rowClass(row, index) : undefined,
+                {
+                  'dt-row-clickable': rowClickable,
+                  'dt-row-selected': selectable && selectedSet.has(keyOf(row, index)),
+                },
+              ]"
+              :tabindex="rowClickable ? 0 : undefined"
+              @click="onRowClick(row, $event)"
+              @keydown="onRowKeydown(row, $event)"
+            >
+              <td v-if="selectable" class="dt-col-select">
+                <input
+                  type="checkbox"
+                  class="dt-checkbox"
+                  :checked="selectedSet.has(keyOf(row, index))"
+                  :aria-label="t('Select')"
+                  @change="onToggleRow(keyOf(row, index), row, $event)"
+                />
+              </td>
+
+              <td
+                v-for="col in columns"
+                :key="col.key"
+                :class="cellClasses(col)"
+                :style="columnStyle(col)"
+              >
+                <slot
+                  :name="`cell-${col.key}`"
+                  :row="row"
+                  :value="row[col.key]"
+                  :index="index"
+                >
+                  {{ row[col.key] ?? "—" }}
+                </slot>
+              </td>
+
+              <td v-if="hasActions" class="dt-col-actions">
+                <div class="dt-actions">
+                  <slot name="actions" :row="row" :index="index" />
+                </div>
+              </td>
+            </tr>
+          </template>
+
+          <tr v-else>
+            <td :colspan="totalColSpan" class="dt-empty-cell">
+              <slot name="empty">
+                <EmptyState
+                  :message="emptyText ?? t('No entries.')"
+                  :icon="emptyIcon"
+                  compact
+                />
+              </slot>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <TablePager
+      v-if="paginated && sorter.sortedRows.value.length > 0"
+      :page="pager.page.value"
+      :page-size="pager.pageSize.value"
+      :total="pager.total.value"
+      :page-size-options="pageSizeOptions"
+      @update:page="pager.setPage"
+      @update:page-size="pager.setPageSize"
+    />
+  </div>
+</template>
+
+<style scoped>
+.dt-root {
+  width: 100%;
+  min-width: 0;
+}
+</style>

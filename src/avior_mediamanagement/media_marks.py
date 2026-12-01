@@ -2,13 +2,13 @@
 
 The media library and the film database name the same work differently - a
 recording by the Avior name key of its file, a film by its TMDB id - so a row
-carries one key and, when it is known, the TMDB id beside it. The alias table
+stores one key and, when it is known, the TMDB id beside it. The alias table
 joins the two spellings for an account, so a mark set on a copy that had an
 `.nfo` is found again by a copy that has none.
 
-Two stores used to hold this: `library-marks.sqlite` with the two checkboxes and
-`movie-user-data.sqlite` with rating, status and note. `import_legacy` reads both
-once into this table; after that there is one file, one key and one row per work
+`import_legacy` migrates existing `library-marks.sqlite` (watched/wanted) and
+`movie-user-data.sqlite` (rating, status, note) files once into this single
+table, leaving one file, one key, and one row per work.
 and account.
 """
 
@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import threading
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Mapping, Sequence
@@ -26,8 +27,7 @@ from typing import Mapping, Sequence
 STATUSES = ("neu", "schauen", "gesehen", "kein_interesse")
 SETTABLE_STATUSES = ("schauen", "gesehen", "kein_interesse")
 
-# The columns a row carries beside its key. All of them are optional; a row
-# without any of them is deleted instead of lingering as an empty record.
+# Optional columns stored alongside the key; rows with all fields empty are deleted.
 FIELDS = ("watched", "wanted", "rating", "status", "note")
 
 _KEEP = object()
@@ -48,6 +48,7 @@ class MediaMarks:
     def __init__(self, path: str | Path) -> None:
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
+        self._lock = threading.Lock()
         self._db = sqlite3.connect(self.path, check_same_thread=False)
         self._db.row_factory = sqlite3.Row
         self._db.execute("PRAGMA journal_mode=WAL")
@@ -94,43 +95,76 @@ class MediaMarks:
         self._db.commit()
 
     def close(self) -> None:
-        self._db.close()
+        with self._lock:
+            self._db.close()
 
     # --- keys --------------------------------------------------------------
 
     def resolve(self, username: str, candidates: Sequence[str]) -> str:
         """The work key a file belongs to: an existing binding wins."""
-        for candidate in candidates:
-            row = self._db.execute(
-                "SELECT work_key FROM mark_aliases WHERE username = ? AND alias_key = ?",
-                (username, candidate),
-            ).fetchone()
-            if row is not None:
-                return str(row["work_key"])
+        with self._lock:
+            for candidate in candidates:
+                row = self._db.execute(
+                    "SELECT work_key FROM mark_aliases WHERE username = ? AND alias_key = ?",
+                    (username, candidate),
+                ).fetchone()
+                if row is not None:
+                    return str(row["work_key"])
         return candidates[0] if candidates else ""
+
+    def aliases(self, username: str) -> dict[str, str]:
+        """All alias -> work_key bindings for one account in a single query."""
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT alias_key, work_key FROM mark_aliases WHERE username = ?",
+                (username,),
+            ).fetchall()
+        return {str(row["alias_key"]): str(row["work_key"]) for row in rows}
+
+    def resolve_many(
+        self, username: str, candidate_lists: Sequence[Sequence[str]]
+    ) -> list[str]:
+        """Resolve work keys for many recordings in a single SQLite read."""
+        if not candidate_lists:
+            return []
+        bindings = self.aliases(username)
+        resolved: list[str] = []
+        for candidates in candidate_lists:
+            work_key = ""
+            for candidate in candidates:
+                bound = bindings.get(candidate)
+                if bound is not None:
+                    work_key = bound
+                    break
+            if not work_key and candidates:
+                work_key = candidates[0]
+            resolved.append(work_key)
+        return resolved
 
     def bind(self, username: str, work_key: str, candidates: Sequence[str]) -> None:
         """Remember every key of the file for this work, without stealing one."""
-        for candidate in candidates:
-            self._db.execute(
-                """
-                INSERT INTO mark_aliases (username, alias_key, work_key)
-                VALUES (?, ?, ?)
-                ON CONFLICT(username, alias_key) DO NOTHING
-                """,
-                (username, candidate, work_key),
-            )
-        self._db.commit()
+        with self._lock:
+            for candidate in candidates:
+                self._db.execute(
+                    """
+                    INSERT INTO mark_aliases (username, alias_key, work_key)
+                    VALUES (?, ?, ?)
+                    ON CONFLICT(username, alias_key) DO NOTHING
+                    """,
+                    (username, candidate, work_key),
+                )
+            self._db.commit()
 
     # --- reading -----------------------------------------------------------
 
     def all(self, username: str) -> dict[str, dict[str, bool]]:
         """The two checkboxes of one account, keyed by the work."""
-        rows = self._db.execute(
-            "SELECT work_key, watched, wanted FROM media_marks WHERE username = ?"
-            " AND (watched = 1 OR wanted = 1)",
-            (username,),
-        ).fetchall()
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT work_key, watched, wanted FROM media_marks WHERE username = ?"
+                " AND (watched = 1 OR wanted = 1)",
+                (username,),
+            ).fetchall()
         return {
             str(row["work_key"]): {
                 "watched": bool(row["watched"]),
@@ -144,49 +178,53 @@ class MediaMarks:
     ) -> dict[str, dict[str, object]]:
         """Rating and watch status of the listed works, for the rows on screen.
 
-        Only the keys a page shows are read: an account carries a status for
-        thousands of films, and sending them all would cost a megabyte per page.
+        Only the keys a page shows are read: an account can store statuses for
+        thousands of films, and sending all of them would add a megabyte per page.
         """
         wanted = [key for key in dict.fromkeys(work_keys) if key]
         found: dict[str, dict[str, object]] = {}
-        for start in range(0, len(wanted), 500):
-            chunk = wanted[start : start + 500]
-            placeholders = ",".join("?" for _ in chunk)
-            rows = self._db.execute(
-                "SELECT work_key, rating, status FROM media_marks WHERE username = ?"
-                f" AND (rating IS NOT NULL OR status IS NOT NULL)"
-                f" AND work_key IN ({placeholders})",
-                (username, *chunk),
-            ).fetchall()
-            for row in rows:
-                found[str(row["work_key"])] = {
-                    "rating": row["rating"],
-                    "status": row["status"],
-                }
+        with self._lock:
+            for start in range(0, len(wanted), 500):
+                chunk = wanted[start : start + 500]
+                placeholders = ",".join("?" for _ in chunk)
+                rows = self._db.execute(
+                    "SELECT work_key, rating, status FROM media_marks WHERE username = ?"
+                    f" AND (rating IS NOT NULL OR status IS NOT NULL)"
+                    f" AND work_key IN ({placeholders})",
+                    (username, *chunk),
+                ).fetchall()
+                for row in rows:
+                    found[str(row["work_key"])] = {
+                        "rating": row["rating"],
+                        "status": row["status"],
+                    }
         return found
 
     def watched_keys(self, username: str) -> frozenset[str]:
-        rows = self._db.execute(
-            "SELECT work_key FROM media_marks WHERE username = ? AND watched = 1",
-            (username,),
-        ).fetchall()
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT work_key FROM media_marks WHERE username = ? AND watched = 1",
+                (username,),
+            ).fetchall()
         return frozenset(str(row["work_key"]) for row in rows)
 
     def wanted_keys(self, username: str) -> frozenset[str]:
-        rows = self._db.execute(
-            "SELECT work_key FROM media_marks WHERE username = ? AND wanted = 1",
-            (username,),
-        ).fetchall()
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT work_key FROM media_marks WHERE username = ? AND wanted = 1",
+                (username,),
+            ).fetchall()
         return frozenset(str(row["work_key"]) for row in rows)
 
     def mine(self, username: str) -> dict[int, dict[str, object]]:
         """Rating, status and note of one account, by TMDB id."""
-        rows = self._db.execute(
-            "SELECT tmdb_id, rating, status, note FROM media_marks"
-            " WHERE username = ? AND tmdb_id IS NOT NULL"
-            " AND (rating IS NOT NULL OR status IS NOT NULL OR note IS NOT NULL)",
-            (username,),
-        ).fetchall()
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT tmdb_id, rating, status, note FROM media_marks"
+                " WHERE username = ? AND tmdb_id IS NOT NULL"
+                " AND (rating IS NOT NULL OR status IS NOT NULL OR note IS NOT NULL)",
+                (username,),
+            ).fetchall()
         return {
             int(row["tmdb_id"]): {
                 "rating": row["rating"],
@@ -198,11 +236,12 @@ class MediaMarks:
 
     def ratings(self) -> dict[int, dict[str, object]]:
         """The average of every account's rating, by TMDB id."""
-        rows = self._db.execute(
-            "SELECT tmdb_id, ROUND(AVG(rating), 1) AS avg, COUNT(rating) AS count"
-            " FROM media_marks WHERE tmdb_id IS NOT NULL AND rating IS NOT NULL"
-            " GROUP BY tmdb_id"
-        ).fetchall()
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT tmdb_id, ROUND(AVG(rating), 1) AS avg, COUNT(rating) AS count"
+                " FROM media_marks WHERE tmdb_id IS NOT NULL AND rating IS NOT NULL"
+                " GROUP BY tmdb_id"
+            ).fetchall()
         return {
             int(row["tmdb_id"]): {"avg": row["avg"], "count": int(row["count"])}
             for row in rows
@@ -210,11 +249,12 @@ class MediaMarks:
 
     def detail(self, username: str, work_key: str) -> dict[str, object]:
         """Everything one account said about one work, for the editor."""
-        row = self._db.execute(
-            "SELECT watched, wanted, rating, status, note FROM media_marks"
-            " WHERE username = ? AND work_key = ?",
-            (username, work_key),
-        ).fetchone()
+        with self._lock:
+            row = self._db.execute(
+                "SELECT watched, wanted, rating, status, note FROM media_marks"
+                " WHERE username = ? AND work_key = ?",
+                (username, work_key),
+            ).fetchone()
         if row is None:
             return {"watched": False, "wanted": False, "rating": None, "status": None, "note": None}
         return {
@@ -235,44 +275,49 @@ class MediaMarks:
     # --- the id lists the collection filters need --------------------------
 
     def status_ids(self, username: str, status: str) -> list[int]:
-        rows = self._db.execute(
-            "SELECT tmdb_id FROM media_marks WHERE username = ? AND status = ?"
-            " AND tmdb_id IS NOT NULL ORDER BY tmdb_id",
-            (username, status),
-        ).fetchall()
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT tmdb_id FROM media_marks WHERE username = ? AND status = ?"
+                " AND tmdb_id IS NOT NULL ORDER BY tmdb_id",
+                (username, status),
+            ).fetchall()
         return [int(row["tmdb_id"]) for row in rows]
 
     def ids_with_any_status(self, username: str) -> list[int]:
         """TMDB ids the account has classified - everything else may be new."""
-        rows = self._db.execute(
-            "SELECT tmdb_id FROM media_marks WHERE username = ?"
-            " AND tmdb_id IS NOT NULL AND status IS NOT NULL",
-            (username,),
-        ).fetchall()
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT tmdb_id FROM media_marks WHERE username = ?"
+                " AND tmdb_id IS NOT NULL AND status IS NOT NULL",
+                (username,),
+            ).fetchall()
         return [int(row["tmdb_id"]) for row in rows]
 
     def ids_with_other_status(self, username: str, status: str) -> list[int]:
-        rows = self._db.execute(
-            "SELECT tmdb_id FROM media_marks WHERE username = ?"
-            " AND tmdb_id IS NOT NULL AND status IS NOT NULL AND status <> ?"
-            " ORDER BY tmdb_id",
-            (username, status),
-        ).fetchall()
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT tmdb_id FROM media_marks WHERE username = ?"
+                " AND tmdb_id IS NOT NULL AND status IS NOT NULL AND status <> ?"
+                " ORDER BY tmdb_id",
+                (username, status),
+            ).fetchall()
         return [int(row["tmdb_id"]) for row in rows]
 
     def rated_ids(self, username: str, minimum: int) -> list[int]:
-        rows = self._db.execute(
-            "SELECT tmdb_id FROM media_marks WHERE username = ? AND rating >= ?"
-            " AND tmdb_id IS NOT NULL ORDER BY tmdb_id",
-            (username, minimum),
-        ).fetchall()
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT tmdb_id FROM media_marks WHERE username = ? AND rating >= ?"
+                " AND tmdb_id IS NOT NULL ORDER BY tmdb_id",
+                (username, minimum),
+            ).fetchall()
         return [int(row["tmdb_id"]) for row in rows]
 
     def ids_by_average(self) -> list[int]:
-        rows = self._db.execute(
-            "SELECT tmdb_id FROM media_marks WHERE tmdb_id IS NOT NULL AND rating IS NOT NULL"
-            " GROUP BY tmdb_id ORDER BY AVG(rating) DESC, tmdb_id"
-        ).fetchall()
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT tmdb_id FROM media_marks WHERE tmdb_id IS NOT NULL AND rating IS NOT NULL"
+                " GROUP BY tmdb_id ORDER BY AVG(rating) DESC, tmdb_id"
+            ).fetchall()
         return [int(row["tmdb_id"]) for row in rows]
 
     # --- writing -----------------------------------------------------------
@@ -317,91 +362,93 @@ class MediaMarks:
         note: object = _KEEP,
     ) -> dict[str, object]:
         """Write the fields a caller names; everything else keeps its value."""
-        row = self._db.execute(
-            "SELECT watched, wanted, rating, status, note FROM media_marks"
-            " WHERE username = ? AND work_key = ?",
-            (username, work_key),
-        ).fetchone()
-        current: dict[str, object] = {
-            "watched": bool(row["watched"]) if row is not None else False,
-            "wanted": bool(row["wanted"]) if row is not None else False,
-            "rating": row["rating"] if row is not None else None,
-            "status": row["status"] if row is not None else None,
-            "note": row["note"] if row is not None else None,
-        }
-        if watched is not None:
-            current["watched"] = watched
-        if wanted is not None:
-            current["wanted"] = wanted
-        if rating is not _KEEP:
-            current["rating"] = rating
-        if status is not _KEEP:
-            current["status"] = status
-        if note is not _KEEP:
-            current["note"] = note
+        with self._lock:
+            row = self._db.execute(
+                "SELECT watched, wanted, rating, status, note FROM media_marks"
+                " WHERE username = ? AND work_key = ?",
+                (username, work_key),
+            ).fetchone()
+            current: dict[str, object] = {
+                "watched": bool(row["watched"]) if row is not None else False,
+                "wanted": bool(row["wanted"]) if row is not None else False,
+                "rating": row["rating"] if row is not None else None,
+                "status": row["status"] if row is not None else None,
+                "note": row["note"] if row is not None else None,
+            }
+            if watched is not None:
+                current["watched"] = watched
+            if wanted is not None:
+                current["wanted"] = wanted
+            if rating is not _KEEP:
+                current["rating"] = rating
+            if status is not _KEEP:
+                current["status"] = status
+            if note is not _KEEP:
+                current["note"] = note
 
-        if not any(current[field] for field in FIELDS):
+            if not any(current[field] for field in FIELDS):
+                self._db.execute(
+                    "DELETE FROM media_marks WHERE username = ? AND work_key = ?",
+                    (username, work_key),
+                )
+                self._db.execute(
+                    "DELETE FROM mark_aliases WHERE username = ? AND work_key = ?",
+                    (username, work_key),
+                )
+                self._db.commit()
+                return current
+
+            tmdb_id = None
+            if work_key.startswith("tmdb:"):
+                try:
+                    tmdb_id = int(work_key.split(":", 1)[1])
+                except ValueError:
+                    tmdb_id = None
             self._db.execute(
-                "DELETE FROM media_marks WHERE username = ? AND work_key = ?",
-                (username, work_key),
-            )
-            self._db.execute(
-                "DELETE FROM mark_aliases WHERE username = ? AND work_key = ?",
-                (username, work_key),
+                """
+                INSERT INTO media_marks
+                    (username, work_key, tmdb_id, rating, status, note, watched, wanted, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(username, work_key) DO UPDATE SET
+                    tmdb_id = excluded.tmdb_id,
+                    rating = excluded.rating,
+                    status = excluded.status,
+                    note = excluded.note,
+                    watched = excluded.watched,
+                    wanted = excluded.wanted,
+                    updated_at = excluded.updated_at
+                """,
+                (
+                    username,
+                    work_key,
+                    tmdb_id,
+                    current["rating"],
+                    current["status"],
+                    current["note"],
+                    int(bool(current["watched"])),
+                    int(bool(current["wanted"])),
+                    _now(),
+                ),
             )
             self._db.commit()
             return current
-
-        tmdb_id = None
-        if work_key.startswith("tmdb:"):
-            try:
-                tmdb_id = int(work_key.split(":", 1)[1])
-            except ValueError:
-                tmdb_id = None
-        self._db.execute(
-            """
-            INSERT INTO media_marks
-                (username, work_key, tmdb_id, rating, status, note, watched, wanted, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-            ON CONFLICT(username, work_key) DO UPDATE SET
-                tmdb_id = excluded.tmdb_id,
-                rating = excluded.rating,
-                status = excluded.status,
-                note = excluded.note,
-                watched = excluded.watched,
-                wanted = excluded.wanted,
-                updated_at = excluded.updated_at
-            """,
-            (
-                username,
-                work_key,
-                tmdb_id,
-                current["rating"],
-                current["status"],
-                current["note"],
-                int(bool(current["watched"])),
-                int(bool(current["wanted"])),
-                _now(),
-            ),
-        )
-        self._db.commit()
-        return current
 
     # --- the two files this table replaces ---------------------------------
 
     def import_legacy(self, library_marks: Path, film_marks: Path) -> int:
         """Read the old stores once; returns how many rows came over.
 
-        Does nothing when this table already holds a row: the caller may start
+        Does nothing when this table already has a row: the caller may start
         the service again without importing twice.
         """
-        if self._db.execute("SELECT 1 FROM media_marks LIMIT 1").fetchone() is not None:
-            return 0
-        imported = 0
-        imported += _import_library_marks(self._db, library_marks)
-        imported += _import_film_marks(self._db, film_marks)
-        self._db.commit()
-        return imported
+        with self._lock:
+            if self._db.execute("SELECT 1 FROM media_marks LIMIT 1").fetchone() is not None:
+                return 0
+            imported = 0
+            imported += _import_library_marks(self._db, library_marks)
+            imported += _import_film_marks(self._db, film_marks)
+            self._db.commit()
+            return imported
 
 
 def _read_only(path: Path) -> sqlite3.Connection | None:

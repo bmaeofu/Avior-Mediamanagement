@@ -76,7 +76,7 @@ class PendingCache:
                 try:
                     modified = path.stat().st_mtime
                 except OSError:
-                    # A file the media server still holds open cannot be read.
+                    # A file the media server still keeps open cannot be read.
                     continue
                 source_version = (
                     modified,
@@ -127,7 +127,7 @@ def _pending_movie(path: Path, modified: float, policy: PoolPolicy) -> MovieFile
         return None
     title, channel, recorded_at = parsed
 
-    # Required boundary: do not parse these fields locally. movie_nfo_lib owns
+    # Required boundary: do not parse these fields locally. movie_nfo_lib defines
     # .txt/.log metadata semantics; .txt supplies Avior's Info line and the
     # sibling .log supplements a missing year.
     if not path.with_suffix(".txt").is_file():

@@ -1,0 +1,719 @@
+<script setup lang="ts">
+import { computed } from "vue";
+import {
+  DataTable,
+  EmptyState,
+  PathBadge,
+  RowActionBtn,
+  SectionHeader,
+  StatusPill,
+  type DataTableColumn,
+} from "../components/ui";
+import { dateLocaleTag, formatBytes, formatDuration } from "../composables/formatters";
+import { useAppState } from "../composables/useAppState";
+import type { PoolView, ShortRow } from "../composables/useHousekeepingState";
+import { t, tServer } from "../i18n";
+import type { PoolTask } from "../types";
+
+const { core, housekeeping, dialogs } = useAppState();
+
+const shortColumns = computed<DataTableColumn<ShortRow>[]>(() => [
+  {
+    key: "name",
+    label: t("Name"),
+    sortBy: (row) => row.name || row.title || null,
+  },
+  {
+    key: "year",
+    label: t("Year"),
+    numeric: true,
+    nowrap: true,
+    sortBy: (row) => row.year ?? null,
+  },
+  {
+    key: "audio",
+    label: t("Audio"),
+    nowrap: true,
+    sortBy: (row) => row.audio || null,
+  },
+  {
+    key: "size",
+    label: t("Size"),
+    numeric: true,
+    nowrap: true,
+    sortBy: (row) => row.size ?? null,
+  },
+  {
+    key: "planned",
+    label: t("Planned"),
+    numeric: true,
+    nowrap: true,
+    sortBy: (row) => row.planned_seconds ?? null,
+  },
+  {
+    key: "recorded",
+    label: t("Recorded"),
+    numeric: true,
+    nowrap: true,
+    sortBy: (row) => row.recorded_seconds ?? null,
+  },
+  {
+    key: "missing",
+    label: t("Missing"),
+    numeric: true,
+    nowrap: true,
+    sortBy: (row) => row.shortfall_seconds ?? null,
+  },
+  {
+    key: "tolerance",
+    label: t("Tolerance"),
+    numeric: true,
+    nowrap: true,
+    sortBy: (row) => row.tolerance_minutes ?? null,
+  },
+  {
+    key: "verdict",
+    label: t("Existing verdict"),
+    cellClass: "verdict-cell",
+    sortBy: (row) => row.verdict || null,
+  },
+]);
+
+const duplicateColumns = computed<DataTableColumn<ShortRow>[]>(() => [
+  {
+    key: "name",
+    label: t("Name"),
+    sortBy: (row) => row.name || row.title || null,
+  },
+  {
+    key: "year",
+    label: t("Year"),
+    numeric: true,
+    nowrap: true,
+    sortBy: (row) => row.year ?? null,
+  },
+  {
+    key: "audio",
+    label: t("Audio"),
+    nowrap: true,
+    sortBy: (row) => row.audio || null,
+  },
+  {
+    key: "size",
+    label: t("Size"),
+    numeric: true,
+    nowrap: true,
+    sortBy: (row) => row.size ?? null,
+  },
+  {
+    key: "errors",
+    label: t("Errors"),
+    numeric: true,
+    nowrap: true,
+    sortBy: (row) => row.errors ?? null,
+  },
+  {
+    key: "verdict",
+    label: t("Existing verdict"),
+    cellClass: "verdict-cell",
+    sortBy: (row) => row.verdict || null,
+  },
+  {
+    key: "planned",
+    label: t("Planned"),
+    numeric: true,
+    nowrap: true,
+    sortBy: (row) => row.planned_seconds ?? null,
+  },
+  {
+    key: "missing",
+    label: t("Missing"),
+    numeric: true,
+    nowrap: true,
+    sortBy: (row) => row.shortfall_seconds ?? null,
+  },
+  {
+    key: "tolerance",
+    label: t("Tolerance"),
+    numeric: true,
+    nowrap: true,
+    sortBy: (row) => row.tolerance_minutes ?? null,
+  },
+]);
+
+function columnsFor(task: PoolTask): DataTableColumn<ShortRow>[] {
+  return task.kind === "short" ? shortColumns.value : duplicateColumns.value;
+}
+
+function taskHelpText(task: PoolTask): string {
+  if (task.kind === "short") {
+    return t(
+      'The folder name is the module\'s log line: Avior-Go refuses a new recording with "new file too short for replacement" when it ran shorter than its planned runtime by more than the tolerance for that length. Only the slot is compared, never another copy. This card measures each file against the planned duration in its .txt and asks the library separately — whether the film is already there is a second question, and a short recording without a copy stays unique. A file that entered the folder under the old percentage rule may pass this check today, which is why both groups sit in one table.',
+    );
+  }
+  return t(
+    "A recording counts as duplicate when the library already holds the name Avior-Go would write for it: title and subtitle through its exclusion lists, prefixes and banners dropped, the release year as the only further distinction. Nothing else is compared.",
+  );
+}
+
+function onSelectView(task: PoolTask, value: PoolView | undefined): void {
+  if (!value) return;
+  housekeeping.setPoolView(task, value);
+}
+
+function onToggleRow(task: PoolTask, key: string | number): void {
+  housekeeping.togglePoolStem(task, String(key));
+}
+
+function onToggleVisible(task: PoolTask, checked: boolean, visibleKeys: (string | number)[]): void {
+  const key = housekeeping.poolKey(task);
+  const next = new Set(housekeeping.poolSelectionSetFor(task));
+  for (const raw of visibleKeys) {
+    const stem = String(raw);
+    if (checked) next.add(stem);
+    else next.delete(stem);
+  }
+  housekeeping.poolSelection.value = { ...housekeeping.poolSelection.value, [key]: next };
+}
+
+function openPoolSidecars(task: PoolTask, entry: ShortRow): void {
+  if (!entry.path) return;
+  if (task.kind === "short") {
+    void dialogs.openSidecars(entry.path, undefined, {
+      path: entry.library_path,
+      size: entry.library_size,
+      minutes: entry.library_duration_minutes,
+      resolution: entry.library_resolution,
+    });
+  } else {
+    void dialogs.openSidecars(entry.path);
+  }
+}
+
+function startPoolMove(task: PoolTask, mode: "move" | "archive"): void {
+  housekeeping.poolMoveTask.value = task;
+  housekeeping.poolMoveMode.value = mode;
+}
+</script>
+
+<template>
+  <div class="view-stack housekeeping-view">
+    <SectionHeader
+      :title="t('Housekeeping')"
+      :eyebrow="t('Clean recording drive')"
+      :help-text="t('Tasks that tidy the recording pools. Nothing is deleted: every match is moved into its archive folder, so a move can be undone by hand. Each configured folder is one task with its own directory.')"
+    >
+      <template #actions>
+        <v-btn
+          color="primary"
+          rounded="pill"
+          prepend-icon="mdi-magnify"
+          :loading="housekeeping.poolLoading.value"
+          @click="housekeeping.scanPools()"
+        >
+          {{ t("Scan pools") }}
+        </v-btn>
+      </template>
+    </SectionHeader>
+
+    <div v-if="housekeeping.poolError.value || housekeeping.poolMoveResult.value" class="alert-row">
+      <v-alert
+        v-if="housekeeping.poolError.value"
+        type="error"
+        variant="tonal"
+        density="compact"
+      >
+        {{ housekeeping.poolError.value }}
+      </v-alert>
+
+      <v-alert
+        v-if="housekeeping.poolMoveResult.value"
+        type="success"
+        variant="tonal"
+        density="compact"
+        closable
+        @click:close="housekeeping.poolMoveResult.value = null"
+      >
+        <div>
+          {{
+            t("Moved {count} recording(s), {size} free.", {
+              count: housekeeping.poolMoveResult.value.moved,
+              size: formatBytes(housekeeping.poolMoveResult.value.freed),
+            })
+          }}
+        </div>
+        <div v-for="line in housekeeping.poolMoveResult.value.skipped" :key="line" class="dt-subtitle">
+          {{ line }}
+        </div>
+      </v-alert>
+    </div>
+
+    <v-card v-if="housekeeping.poolScanned.value && !housekeeping.poolReports.value.length" class="content-card">
+      <EmptyState
+        icon="mdi-broom"
+        :message="
+          housekeeping.poolConfigured.value
+            ? t('The service reported no pool folder.')
+            : t('No pool folder configured. Add maintenance.recording_pools to the configuration.')
+        "
+      />
+    </v-card>
+
+    <v-card
+      v-for="task in housekeeping.poolReports.value"
+      :key="housekeeping.poolKey(task)"
+      class="content-card table-card"
+    >
+      <div class="table-card-header pool-header">
+        <div class="pool-header-top">
+          <SectionHeader
+            :level="3"
+            :title="task.source"
+            :eyebrow="task.kind === 'short' ? t('Recordings too short in the pool') : t('Duplicate recordings in the pool')"
+            :help-text="taskHelpText(task)"
+            class="pool-section-header"
+          />
+
+          <div v-if="task.ready" class="pool-header-controls">
+            <div class="segmented" role="tablist" :aria-label="task.source">
+              <button
+                type="button"
+                role="tab"
+                :aria-selected="housekeeping.poolViewFor(task) === 'all'"
+                :class="['segmented-btn', { active: housekeeping.poolViewFor(task) === 'all' }]"
+                @click="onSelectView(task, 'all')"
+              >
+                {{ t("{count} recording(s) in the pool", { count: task.recordings ?? 0 }) }}
+              </button>
+              <button
+                v-if="task.kind === 'short'"
+                type="button"
+                role="tab"
+                :aria-selected="housekeeping.poolViewFor(task) === 'short'"
+                :class="['segmented-btn', { active: housekeeping.poolViewFor(task) === 'short' }]"
+                @click="onSelectView(task, 'short')"
+              >
+                {{ t("Shorter than planned: {count}", { count: (task.too_short ?? []).length }) }}
+              </button>
+              <button
+                type="button"
+                role="tab"
+                :aria-selected="housekeeping.poolViewFor(task) === 'duplicates'"
+                :class="['segmented-btn', { active: housekeeping.poolViewFor(task) === 'duplicates' }]"
+                @click="onSelectView(task, 'duplicates')"
+              >
+                {{ t("Film in the library: {count}", { count: (task.duplicates ?? []).length }) }}
+              </button>
+              <button
+                type="button"
+                role="tab"
+                :aria-selected="housekeeping.poolViewFor(task) === 'unique'"
+                :class="['segmented-btn', { active: housekeeping.poolViewFor(task) === 'unique' }]"
+                @click="onSelectView(task, 'unique')"
+              >
+                {{ t("Not in the library: {count}", { count: (task.unique ?? []).length }) }}
+              </button>
+            </div>
+
+            <v-btn
+              variant="text"
+              size="small"
+              rounded="pill"
+              :disabled="!housekeeping.poolRows(task).length"
+              @click="housekeeping.toggleAllPool(task)"
+            >
+              {{
+                housekeeping.poolSelectionSetFor(task).size === housekeeping.poolRows(task).length &&
+                housekeeping.poolRows(task).length > 0
+                  ? t("Select none")
+                  : t("Select all")
+              }}
+            </v-btn>
+          </div>
+        </div>
+
+        <div class="pool-paths-strip">
+          <StatusPill tone="neutral" icon="mdi-database-clock-outline">
+            {{
+              t("Library index: {when} · {count} recordings", {
+                when: housekeeping.poolLibraryAt.value
+                  ? core.formatDate(housekeeping.poolLibraryAt.value)
+                  : t("not built"),
+                count: housekeeping.poolLibraryMovies.value.toLocaleString(dateLocaleTag()),
+              })
+            }}
+          </StatusPill>
+          <PathBadge :label="t('Pool')" :path="task.source || t('not configured')" max-width="460px" />
+          <PathBadge :label="t('Recycle bin')" :path="task.archive || t('not configured')" max-width="460px" />
+          <PathBadge v-if="task.move_target" :label="t('Move to')" :path="task.move_target" max-width="460px" />
+        </div>
+      </div>
+
+      <div v-if="task.reason" class="pool-alert-wrap">
+        <v-alert type="info" variant="tonal" density="compact">
+          {{ tServer(task.reason) }}
+        </v-alert>
+      </div>
+
+      <template v-if="task.ready">
+        <div v-if="housekeeping.poolSelectionSetFor(task).size" class="pool-selection-bar">
+          <StatusPill tone="primary">
+            {{
+              t("{size} will be free.", {
+                size: formatBytes(housekeeping.poolSelectedSize(task)),
+              })
+            }}
+          </StatusPill>
+          <div class="pool-selection-actions">
+            <v-btn
+              v-if="task.move_target"
+              variant="outlined"
+              color="primary"
+              size="small"
+              rounded="pill"
+              prepend-icon="mdi-folder-move-outline"
+              :disabled="housekeeping.poolMoving.value"
+              @click="startPoolMove(task, 'move')"
+            >
+              {{
+                t("Move {count} to {folder}", {
+                  count: housekeeping.poolSelectionSetFor(task).size,
+                  folder: housekeeping.moveTargetName(task),
+                })
+              }}
+            </v-btn>
+            <v-btn
+              variant="outlined"
+              color="error"
+              size="small"
+              rounded="pill"
+              prepend-icon="mdi-delete-outline"
+              :disabled="housekeeping.poolMoving.value"
+              @click="startPoolMove(task, 'archive')"
+            >
+              {{ t("Move {count} to the recycle bin", { count: housekeeping.poolSelectionSetFor(task).size }) }}
+            </v-btn>
+          </div>
+        </div>
+
+        <DataTable
+          :rows="housekeeping.taskRows(task)"
+          :columns="columnsFor(task)"
+          row-key="stem"
+          selectable
+          :selected-keys="housekeeping.poolSelectionSetFor(task)"
+          has-actions
+          paginated
+          :default-page-size="50"
+          :empty-text="t('No recording matches this view.')"
+          @toggle-row="(key) => onToggleRow(task, key)"
+          @toggle-all="(checked, visibleKeys) => onToggleVisible(task, checked, visibleKeys)"
+        >
+          <template #cell-name="{ row }">
+            <div class="dt-title">{{ row.name || row.title }}</div>
+            <span v-if="task.kind === 'short'" class="dt-subtitle">
+              {{ row.channel }} · {{ core.formatDate(row.recorded_at) }}
+            </span>
+            <span v-else class="dt-subtitle pool-file">{{ row.stem }}</span>
+          </template>
+
+          <template #cell-year="{ row }">
+            {{ row.year ?? "—" }}
+          </template>
+
+          <template #cell-audio="{ row }">
+            {{ row.audio ?? "—" }}
+          </template>
+
+          <template #cell-size="{ row }">
+            {{ row.size ? formatBytes(row.size) : "—" }}
+          </template>
+
+          <template #cell-errors="{ row }">
+            {{ row.errors ?? "—" }}
+          </template>
+
+          <template #cell-planned="{ row }">
+            {{ formatDuration(row.planned_seconds) }}
+          </template>
+
+          <template #cell-recorded="{ row }">
+            {{ formatDuration(row.recorded_seconds) }}
+          </template>
+
+          <template #cell-missing="{ row }">
+            <strong v-if="(row.shortfall_seconds ?? 0) > 0" class="text-error">
+              {{ formatDuration(row.shortfall_seconds) }}
+            </strong>
+            <template v-else>—</template>
+          </template>
+
+          <template #cell-tolerance="{ row }">
+            {{ row.tolerance_minutes ? formatDuration(row.tolerance_minutes * 60) : "—" }}
+          </template>
+
+          <template #cell-verdict="{ row }">
+            <span :title="row.verdict ?? ''">{{ row.verdict || "—" }}</span>
+          </template>
+
+          <template #actions="{ row }">
+            <RowActionBtn
+              v-if="core.playUrl(row)"
+              tone="primary"
+              icon="mdi-play"
+              :title="`${t('Play new')}: ${row.path ?? ''}`"
+              @click="core.play(row)"
+            >
+              {{ t("Play new") }}
+            </RowActionBtn>
+            <RowActionBtn
+              tone="info"
+              icon="mdi-play-box-outline"
+              :disabled="!core.libraryPlayUrl(row)"
+              :title="
+                core.libraryPlayUrl(row)
+                  ? `${t('Play existing')}: ${row.library_path ?? ''}`
+                  : t('The library holds no copy of this recording')
+              "
+              @click="core.playLibrary(row)"
+            >
+              {{ t("Play ex.") }}
+            </RowActionBtn>
+            <RowActionBtn
+              v-if="row.path"
+              tone="neutral"
+              icon="mdi-file-document-multiple-outline"
+              :title="
+                task.kind === 'short' && row.library_path
+                  ? `Text files and the library copy of ${row.title}`
+                  : `Text files beside ${row.title}`
+              "
+              @click="openPoolSidecars(task, row)"
+            >
+              {{ t("RECINFO") }}
+            </RowActionBtn>
+            <RowActionBtn
+              v-if="row.library_path"
+              tone="neutral"
+              icon="mdi-file-document-multiple-outline"
+              :title="`Text files beside the library copy: ${row.library_path}`"
+              @click="dialogs.openSidecars(row.library_path ?? '')"
+            >
+              {{ t("RECINFO EX.") }}
+            </RowActionBtn>
+          </template>
+        </DataTable>
+      </template>
+    </v-card>
+
+    <!-- Pool move / recycle confirmation dialog -->
+    <v-dialog
+      :model-value="housekeeping.poolMoveTask.value !== null"
+      max-width="640"
+      persistent
+      scrollable
+      @update:model-value="(value) => { if (!value) housekeeping.poolMoveTask.value = null; }"
+    >
+      <v-card class="dialog-shell">
+        <v-card-title class="dialog-header">
+          <span>
+            {{
+              housekeeping.poolMoveMode.value === "move"
+                ? t("Move {count} recording(s) into {folder}?", {
+                    count: housekeeping.poolMoveTask.value
+                      ? housekeeping.poolSelectionSetFor(housekeeping.poolMoveTask.value).size
+                      : 0,
+                    folder: housekeeping.poolMoveTask.value
+                      ? housekeeping.moveTargetName(housekeeping.poolMoveTask.value)
+                      : "",
+                  })
+                : t("Move {count} recording(s) into the recycle bin?", {
+                    count: housekeeping.poolMoveTask.value
+                      ? housekeeping.poolSelectionSetFor(housekeeping.poolMoveTask.value).size
+                      : 0,
+                  })
+            }}
+          </span>
+        </v-card-title>
+        <v-card-text class="dialog-body">
+          <p class="confirm-copy">
+            {{
+              housekeeping.poolMoveMode.value === "move"
+                ? t("The files leave the pool and land in the configured folder with their logs and text files. Nothing is deleted; a move can be undone by hand.")
+                : t("The files leave the pool and land in the recycle bin with their logs and text files. Nothing is deleted; a move can be undone by hand.")
+            }}
+          </p>
+          <div class="move-paths">
+            <PathBadge
+              v-if="housekeeping.poolMoveTask.value?.source"
+              :label="t('Pool')"
+              :path="housekeeping.poolMoveTask.value.source"
+              max-width="100%"
+            />
+            <PathBadge
+              v-if="
+                housekeeping.poolMoveMode.value === 'move'
+                  ? housekeeping.poolMoveTask.value?.move_target
+                  : housekeeping.poolMoveTask.value?.archive
+              "
+              :label="housekeeping.poolMoveMode.value === 'move' ? t('Move to') : t('Recycle bin')"
+              :path="
+                (housekeeping.poolMoveMode.value === 'move'
+                  ? housekeeping.poolMoveTask.value?.move_target
+                  : housekeeping.poolMoveTask.value?.archive) ?? ''
+              "
+              max-width="100%"
+            />
+          </div>
+          <p class="muted small-note">
+            {{
+              t("{size} will be free.", {
+                size: formatBytes(
+                  housekeeping.poolMoveTask.value
+                    ? housekeeping.poolSelectedSize(housekeeping.poolMoveTask.value)
+                    : 0,
+                ),
+              })
+            }}
+          </p>
+        </v-card-text>
+        <v-card-actions class="dialog-footer">
+          <v-btn
+            variant="text"
+            rounded="pill"
+            :disabled="housekeeping.poolMoving.value"
+            @click="housekeeping.poolMoveTask.value = null"
+          >
+            {{ t("Cancel") }}
+          </v-btn>
+          <v-spacer />
+          <v-btn
+            :color="housekeeping.poolMoveMode.value === 'move' ? 'primary' : 'error'"
+            variant="flat"
+            rounded="pill"
+            :loading="housekeeping.poolMoving.value"
+            @click="housekeeping.poolMoveTask.value && housekeeping.applyPoolMove(housekeeping.poolMoveTask.value)"
+          >
+            {{
+              housekeeping.poolMoveMode.value === "move"
+                ? t("Move to the folder")
+                : t("Move to the recycle bin")
+            }}
+          </v-btn>
+        </v-card-actions>
+      </v-card>
+    </v-dialog>
+  </div>
+</template>
+
+<style scoped>
+.pool-header {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 12px;
+}
+
+.pool-header-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.pool-section-header {
+  margin-bottom: 0;
+}
+
+.pool-header-controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.pool-header-controls .segmented {
+  flex-wrap: wrap;
+}
+
+.pool-paths-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+}
+
+.pool-alert-wrap {
+  padding: 12px 22px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.pool-selection-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 22px;
+  background: var(--bg-elevated);
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.pool-selection-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.dialog-shell {
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+}
+
+.dialog-header {
+  padding: 18px 24px;
+  border-bottom: 1px solid var(--border-subtle);
+  white-space: normal;
+  line-height: 1.35;
+}
+
+.dialog-body {
+  padding: 18px 24px;
+  display: grid;
+  gap: 12px;
+}
+
+.dialog-footer {
+  padding: 14px 24px;
+  border-top: 1px solid var(--border-subtle);
+  gap: 8px;
+}
+
+.confirm-copy {
+  margin: 0;
+  font-size: var(--text-base);
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+
+.move-paths {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.pool-file {
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+}
+
+:deep(.verdict-cell) {
+  max-width: 240px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  font-size: var(--text-sm);
+}
+</style>

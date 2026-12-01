@@ -4,7 +4,7 @@ A language model must not query 16,000 EPG rows and a 67,000-file library itself
 Each entry below is a fixed procedure with a documented parameter list and a
 stable result shape; the model only chooses the parameters and phrases the
 result. `GET /api/procedures` serves this catalogue, so a client can be
-configured from the running service instead of a copy that goes stale.
+configured directly from the running service so it never goes stale.
 """
 
 from __future__ import annotations
@@ -599,8 +599,8 @@ def _timer_reason(
     """Why there is or is not a timer, in words the operator already knows.
 
     The planner only writes a reason where it emitted an intent; an airing that
-    is silent because the recording already matches has none, and "the plan did
-    not reach this airing" explains nothing. A recording is its own reason.
+    is silent because the recording already matches has none, and "the plan skipped
+    this airing" explains nothing. A recording is its own reason.
     """
     if timer is not None:
         return str(timer.get("reason") or "")
@@ -713,7 +713,7 @@ def lookup(
 
     if scope in {"all", "library"}:
         for movie in library:
-            # A pool file carries DVBViewer's scheme; `search_name` is the name
+            # A pool file uses DVBViewer's scheme; `search_name` is the name
             # the library will give it, and the one the operator asked for.
             name = movie.search_name or movie.path.stem
             if needle not in name.casefold():
@@ -797,7 +797,7 @@ def lookup(
         "truncated": len(matches) > bounded,
         # An empty list is an answer only if nothing was hidden by a filter. The
         # model asked for `unplanned_only` on a question about existing episodes,
-        # got nothing, and told the operator the EPG held no data.
+        # got nothing, and told the operator the EPG contained no data.
         "filtered_out": hidden_by_filter,
         "filter_ignored": bool(only_missing and scope == "library"),
         **(
@@ -826,11 +826,11 @@ def genre_from_path(path: Path) -> str:
 
 
 def _series_heads(movies: Iterable[MovieFile]) -> dict[str, int]:
-    """How often each series name appears - the episode marker alone fails.
+    """How often each series name occurs: the episode marker alone fails.
 
     "SOKO Wismar" airs without an episode number, and a knowledge magazine has
     no marker either; a name that returns on several days is a series all the
-    same. The library holds the evidence, so the counter is built once.
+    same. The library provides the evidence, so the counter is built once.
     """
     counts: dict[str, int] = defaultdict(int)
     for movie in movies:
@@ -869,8 +869,8 @@ RECURRING_SERIES = 3
 
 _SERIES_YEAR_SUFFIX = re.compile(r"\s*\((?:19|20)\d{2}\)\s*$")
 # "(1/2)", "(3/5)", on disk "(1_2)": the part of a film split across discs. It
-# belongs to the episode, not to the work - the sidecar Title carries it, so
-# every part would otherwise look like its own series.
+# belongs to the episode; because the sidecar Title includes it,
+# every part would otherwise look like a separate series.
 _PART_MARKER = re.compile(r"\s*\(\s*\d{1,3}\s*[/_]\s*\d{1,3}\s*\)\s*$")
 
 def _folder_series_name(movie: MovieFile) -> str | None:
@@ -1095,7 +1095,7 @@ def series_episodes(
     limit: int = 500,
     today: date | None = None,
 ) -> dict[str, object]:
-    """Every episode of one series: what the library holds, what is planned, what airs.
+    """Every episode of one series: what the library has, what is planned, what airs.
 
     The library and the EPG name an episode differently ("Serie - Folge" as a file,
     "Serie (716)" in the guide), so both sides are reduced to the same series key
@@ -1112,7 +1112,7 @@ def series_episodes(
     def head_matches(head: str) -> bool:
         """The series key, or the same search syntax the library field uses.
 
-        "in aller" as two terms finds the series whose name carries both; the key
+        "in aller" as two terms finds the series whose name includes both; the key
         comparison alone would answer "kein Treffer" because no series is called
         that.
         """
@@ -1321,8 +1321,8 @@ def nearest_labelled(
 ) -> list[str]:
     """Display names whose key is close to a key that matched nothing.
 
-    Every search in this module used to answer a misspelt query with a clean
-    zero, and a zero reads like "the data is not there". Similarity is computed
+    Without this fallback, a misspelt query returns zero results, which reads
+    like "the data is not there". Similarity is computed
     on the very keys the search uses, so a suggestion is always a name that
     works when tried. A dropped letter survives as a substring as well
     ("freundschaft" is inside "freundschaft" only after the fix, so both rules
@@ -1425,7 +1425,7 @@ def resolve_include(
 
     The chat may only include what it can find in the snapshot: the title has to
     match exactly (normalised), optionally narrowed by day and channel. Anything
-    ambiguous is reported instead of guessed.
+    ambiguous is reported without guessing.
     """
     needle = normalize_title(title)
     if not needle:
@@ -1582,9 +1582,9 @@ def count_known_genres(
 ) -> int:
     """Recordings whose genre the index can name at all.
 
-    The Info line carries one, and a directory name covers the rest. Both need a
-    look at the path, so the caller counts once per index instead of once per
-    search.
+    The Info line includes one, and a directory name covers the rest. Both need a
+    look at the path, so the caller counts once per index (never once per
+    search).
     """
     return sum(1 for movie in movies if movie.info_line or movie_genre(movie, heads))
 
@@ -1595,7 +1595,7 @@ def name_sort_key(name: str) -> str:
     Umlauts keep their base letter (``Ü`` sorts at ``U``, not behind ``Z``) and
     ``ß`` becomes ``ss``, so the page the server pages and the order the table
     displays use the same key. Without this the last page of a descending title
-    sort held the umlaut names while the browser re-sorted them into the middle.
+    sort contained the umlaut names while the browser re-sorted them into the middle.
     """
     folded = unicodedata.normalize("NFKD", name.casefold())
     return "".join(character for character in folded if not unicodedata.combining(character))
@@ -1684,9 +1684,9 @@ def library_search(
     """The recordings in the index that match a title fragment or a genre.
 
     `total` counts every match and is what a counting question wants; `returned`
-    is capped by `limit`. The two used to be called `count` and `total` with a
-    one-line description, and the model reported the capped page as the answer:
-    asked how many crime titles the library holds, it said "50" - the page size.
+    is capped by `limit`. Keeping the two names distinct prevents the model from
+    reporting the capped page size ("50") when asked how many crime titles the
+    library has.
     """
     # The suggestions re-read the collection, so a generator argument would be
     # empty by then.
@@ -1703,7 +1703,7 @@ def library_search(
         effective_query = ""
     root_prefix = (root or "").strip().rstrip("/")
     status_needle = (log_status or "").strip().casefold()
-    # "added in the last N days" is a question about the file, and the scan takes
+    # "added in the last N days" is a question about the file, and the scan reads
     # the modification time from the directory listing it already reads. Without
     # this, "what arrived this week" was answered with the size of the whole genre.
     cutoff = None
@@ -1920,7 +1920,7 @@ def library_search(
     bounded = max(1, min(limit, 500))
     start = max(0, offset)
     # The scan remains name-only. Sidecar metadata is added in the background;
-    # count known genre rows rather than treating every title as classified.
+    # count only known genre rows; do not treat every title as classified.
     if genres_known is None:
         if indexed_metadata is None:
             genres_known = count_known_genres(movies, heads)
@@ -2043,7 +2043,7 @@ def library_series(
     heads = _series_heads(library_movies)
     # This list names a work from two episodes on; the recognition used by the
     # filters and the planner waits for three airings. The extra keys widen only
-    # this catalog, and the episode count below still has to reach two.
+    # this catalog, and the episode count below still has to be at least two.
     catalog_keys = known_series_keys | frozenset(
         key
         for key in (
@@ -2184,7 +2184,7 @@ def _dm_hit(value: str, modified: float | None, now: float) -> bool | None:
 
     "dm:2025", "dm:2025-08", "dm:2025-08-20", "dm:7d" and "dm:today" are windows.
     Anything else must not silently drop every row: an unrecognised value is
-    reported as an ignored term instead of filtering with False.
+    reported as an ignored term; it does not filter with False.
     """
     value = value.strip().casefold()
     if value in {"today", "heute"}:
@@ -2456,7 +2456,7 @@ def planned(
     # "Which of these are new" must not be answered by a second call: asked for
     # the planned films and the new ones among them, the model ran one lookup per
     # title with only_missing set, got an empty list and reported films as
-    # missing that sit in the library. The row carries the answer instead.
+    # missing that sit in the library. The row includes the answer directly.
     recorded: dict[str, MovieFile] = {}
     for movie in library:
         key = _work_key(movie.path.stem, tier_pattern)
@@ -2618,7 +2618,7 @@ def _planned_result(
     The genre of a timer lives in the EPG Info line, not in its title: asked for
     a series, the model added `kind: krimi` and the filter emptied a list that
     had the timer in it. A genre that removes every row while the other filters
-    found some is reported as ignored instead of answering "nothing planned".
+    found some is reported as ignored so the answer does not falsely say "nothing planned".
     """
     kind_ignored = False
     if kind and genre_candidates:
@@ -2655,7 +2655,7 @@ def _planned_result(
             len(rows), new_count, len(rows) - new_count, new_rows, existing_rows
         ),
         "new": new_rows[:50],
-        # The mirror image: films the library already holds that are recorded
+        # The mirror image: films the library already has that are recorded
         # again, each with the reason. Without it the model relabelled the `new`
         # list as "already present" when asked the other question.
         "existing": existing_rows[:50],

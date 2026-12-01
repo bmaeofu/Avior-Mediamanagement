@@ -381,15 +381,7 @@ def test_wildcards_match_the_whole_name_like_everything() -> None:
     assert library_search(library, query="*Zebra*")["total"] == 2
     assert library_search(library, query="?ebra*")["total"] == 1
     assert library_search(library, query="?ebra")["total"] == 0
-
-
-def test_wildcards_match_the_way_everything_does() -> None:
-    """`*` and `?` are wildcards, not text fragments."""
-    assert library_search(LIBRARY, query="tatort*")["total"] == 1
-    assert library_search(LIBRARY, query="?atort")["total"] == 0
-    assert library_search(LIBRARY, query="?atort*")["total"] == 1
-    assert library_search(LIBRARY, query="*wismar*")["total"] == 1
-    assert library_search(LIBRARY, query="tatort* planet*")["total"] == 0
+    assert library_search(library, query="Z* *missing*")["total"] == 0
 
 
 def test_a_bar_with_spaces_around_it_is_an_alternation() -> None:

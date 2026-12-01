@@ -26,3 +26,4 @@ Dockerfile.local
 .verify.py
 .unraidtest.sh
 .preview.py
+.env

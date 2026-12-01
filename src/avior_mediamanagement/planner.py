@@ -80,8 +80,8 @@ def plan_movie_timers(
 ) -> DesiredTimerSet:
     """Plan a capped, date-spread set of future timers for included movie events.
 
-    With ``refresh_known_recordings`` an airing no rule included still takes part
-    when the library already holds the film: the same quality comparison decides,
+    With ``refresh_known_recordings`` an airing no rule included still enters
+    the comparison when the library already has the film: the same quality comparison decides,
     so a copy that fails the policy is replaced and an acceptable one is left
     alone.
     """
@@ -113,7 +113,7 @@ def plan_movie_timers(
             )
     # Grouped by (movie identity, recorded episode name). The movie identity
     # stays the title so the Include list, exclusions and the registry keep
-    # working; the episode is what the file name carries, and it is the unit the
+    # working; the episode is what the file name includes, and it is the unit the
     # per-movie cap has to count. Without it every episode of a series shared
     # one cap and only two of fifteen were scheduled.
     included: dict[tuple[str, str], list[EpgEvent]] = defaultdict(list)
@@ -122,7 +122,7 @@ def plan_movie_timers(
     relaxed_keys: set[str] = set()
     # A film airs a few times in three weeks; a magazine airs daily. Without this
     # guard "heute" and "ZDF-Morgenmagazin" would be refreshed every evening,
-    # because the library holds them too.
+    # because the library has them too.
     recurring: set[str] = set()
     if refresh_known_recordings:
         days: dict[str, set[object]] = defaultdict(set)
@@ -137,8 +137,8 @@ def plan_movie_timers(
     for decision in events:
         event = decision.event
         movie_key = decision.movie_key or canonical_movie_key(event)
-        # An airing no rule mentions still takes part when the library already
-        # holds the film: the copy decides, not the rule.
+        # An airing no rule mentions still enters the comparison when the library
+        # already has the film: the existing copy decides.
         relaxed = (
             refresh_known_recordings
             and decision.action == "unresolved"
@@ -149,8 +149,7 @@ def plan_movie_timers(
             continue
         if event.start <= now:
             # A finished or running airing cannot be scheduled any more. It gets
-            # an explicit skip so the overview explains it instead of reporting a
-            # plan that never reached the event.
+            # an explicit skip so the overview explains why it was not planned.
             if not relaxed:
                 intents.append(
                     TimerIntent(
@@ -172,7 +171,7 @@ def plan_movie_timers(
 
     for (movie_key, group_key), movie_events in included.items():
         base_key, event_year = _split_movie_key(movie_key)
-        # A series carries the episode name in its Info line, and the year there
+        # A series puts the episode name in its Info line, and the year there
         # is the production year, not part of the episode identity. Comparing it
         # against the archive would reject correct matches, so series are
         # identified by name alone.
@@ -208,7 +207,7 @@ def plan_movie_timers(
                         for movie in library.by_duplicate_key.get(key, ()):
                             strip_matches[str(movie.path)] = movie
         # Step 1: the name without a year. Avior-Go only appends "(YYYY)" once
-        # another film already owns the bare name, so a recorded airing is looked
+        # another film already uses the bare name, so a recorded airing is looked
         # up by the bare name first.
         matches = _movies_by_name(library, base_key, full_name_keys)
         if strip_matches:
@@ -236,8 +235,8 @@ def plan_movie_timers(
                 ]
         # The file name is the identity. The only refinement is the release year
         # of a film, and that comparison already happened while matching: a file
-        # with a conflicting year never reaches `matches`. The Info line is not
-        # examined separately - for a series it holds the episode name, which is
+        # with a conflicting year never enters `matches`. The Info line is not
+        # examined separately: for a series it contains the episode name, which is
         # part of the name, and for a film the library already extracted country
         # and year from it.
 
@@ -336,7 +335,7 @@ def plan_movie_timers(
             and not timer.recording
         }
         if group_key:
-            # A series episode owns its cap. Counting every timer of the series
+            # Each series episode has its own cap. Counting every timer of the series
             # would let one episode consume the slots of all others; timers of
             # other episodes belong to their own group, and a timer whose airing
             # left the EPG is removed by the cleanup pass instead.
@@ -434,7 +433,7 @@ def _movies_by_name(
 
 
 def _year_suffixed_keys(keys: Iterable[str], event_year: int | None) -> set[str]:
-    """The names Avior-Go writes once another film owns the bare name."""
+    """The names Avior-Go writes once another film uses the bare name."""
     if event_year is None:
         return set()
     return {f"{key}{event_year}" for key in keys if key}
@@ -797,7 +796,7 @@ def _existing_copies_status(
     acceptable = [entry for entry in checks if entry[2]]
     if acceptable:
         # A copy that matches the airing explains the decision better than the
-        # best one: "already matches at 1280x720" instead of "the 1080p copy is
+        # best one: "already matches at 1280x720" is clearer than "the 1080p copy is
         # better than what this channel offers", which reads like the only copy.
         matching = [entry for entry in acceptable if entry[5] == "equal"] or acceptable
         best = _best_movie([entry[0] for entry in matching])
@@ -833,7 +832,7 @@ def epg_audio_layout(tags: Sequence[str]) -> str | None:
 
     "5.1", "5.0" and "2.0" are the values DVBMS writes; "stereo" is the word
     some channels use for 2.0. None means the EPG does not state it, and the
-    interface shows a dash instead of guessing.
+    interface shows a dash without guessing.
     """
     combined = " ".join(tags).casefold()
     match = _AUDIO_LAYOUT.search(combined)
@@ -875,7 +874,7 @@ def _select_spread(events: Sequence[EpgEvent], limit: int, channel_names: dict[s
     if len(selected) < limit:
         selected_keys = {_event_key(event) for event in selected}
         # A second airing on a day that already has one is the same recording
-        # twice - the film appears twice in the list, the drive holds a copy
+        # twice: the film is listed twice, and the drive stores a copy
         # Avior-Go discards. The spare slots go to other days only.
         used_days = {event.start.date() for event in selected}
         selected.extend(
@@ -946,7 +945,7 @@ def _drop_same_broadcast_copies(
     keeps every episode, and a magazine repeated in the evening stays a second
     airing.
 
-    Operator picks are never dropped, and a timer the registry does not own is
+    Operator picks are never dropped, and a timer outside the registry is
     left alone: the service cannot delete it.
     """
     def episode_key(event: EpgEvent) -> str:

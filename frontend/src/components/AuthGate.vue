@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /// Login and the forced password change. Both live in one card because the
-/// second is only ever reached from the first: an administrator hands out an
-/// initial password, and the account is unusable until it is replaced.
+/// password form opens straight after login when an administrator sets an
+/// initial password; the account stays locked until the user sets a new one.
 import { computed, onMounted, ref } from "vue";
 
 import {
@@ -237,7 +237,11 @@ async function submitNewPassword(): Promise<void> {
 }
 .auth-card {
   width: min(420px, 100%);
-  padding: 22px 24px 24px;
+  padding: 24px 26px;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--border-subtle, var(--border));
+  background: var(--bg-surface, var(--surface));
+  box-shadow: var(--shadow-card, var(--shadow-sm));
 }
 .auth-head {
   display: flex;
@@ -248,6 +252,7 @@ async function submitNewPassword(): Promise<void> {
 .auth-head h1 {
   font-size: 18px;
   font-weight: 600;
+  color: var(--text-primary, var(--ink));
 }
 .auth-form {
   display: grid;
@@ -255,8 +260,8 @@ async function submitNewPassword(): Promise<void> {
 }
 .build-note {
   margin: 14px 0 0;
-  font-size: 11px;
-  color: #8a9a94;
+  font-size: 11.5px;
+  color: var(--text-muted, var(--muted));
   text-align: center;
   font-variant-numeric: tabular-nums;
 }

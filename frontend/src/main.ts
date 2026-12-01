@@ -4,7 +4,15 @@ import { de, en } from "vuetify/locale";
 import { locale as uiLocale } from "./i18n";
 import "@mdi/font/css/materialdesignicons.css";
 import "vuetify/styles";
+import "./styles/tokens.css";
+import "./styles/app.css";
+import "./styles/tables.css";
 import App from "./App.vue";
+
+const initialTheme =
+  typeof document !== "undefined" && document.documentElement.dataset.theme === "dark"
+    ? "aviorDark"
+    : "aviorLight";
 
 const vuetify = createVuetify({
   locale: {
@@ -13,28 +21,96 @@ const vuetify = createVuetify({
     messages: { de, en },
   },
   theme: {
-    defaultTheme: "timerLight",
+    defaultTheme: initialTheme,
     themes: {
-      timerLight: {
+      aviorLight: {
         dark: false,
         colors: {
-          background: "#f3f6f3",
+          background: "#fafafa",
           surface: "#ffffff",
-          primary: "#176b58",
-          secondary: "#44746c",
-          info: "#356b8c",
-          success: "#217a51",
-          warning: "#9a5b12",
-          error: "#b42318",
+          "surface-variant": "#f4f4f6",
+          "on-background": "#111827",
+          "on-surface": "#111827",
+          primary: "#007aff",
+          secondary: "#4b5563",
+          info: "#007aff",
+          success: "#1e8e3e",
+          warning: "#b25c00",
+          error: "#d70015",
+        },
+      },
+      aviorDark: {
+        dark: true,
+        colors: {
+          background: "#111113",
+          surface: "#18181b",
+          "surface-variant": "#222226",
+          "on-background": "#f4f4f5",
+          "on-surface": "#f4f4f5",
+          primary: "#0a84ff",
+          secondary: "#a1a1aa",
+          info: "#0a84ff",
+          success: "#30d158",
+          warning: "#ff9f0a",
+          error: "#ff453a",
         },
       },
     },
   },
   defaults: {
-    VBtn: { rounded: "lg" },
-    VCard: { rounded: "xl", elevation: 0 },
-    VTextField: { variant: "outlined", density: "comfortable" },
-    VSelect: { variant: "outlined", density: "comfortable" },
+    VBtn: {
+      rounded: "pill",
+      variant: "tonal",
+    },
+    VCard: {
+      rounded: "lg",
+      elevation: 0,
+    },
+    VChip: {
+      rounded: "pill",
+      density: "comfortable",
+    },
+    VTextField: {
+      variant: "outlined",
+      density: "compact",
+      color: "primary",
+    },
+    VSelect: {
+      variant: "outlined",
+      density: "compact",
+      color: "primary",
+    },
+    VCombobox: {
+      variant: "outlined",
+      density: "compact",
+      color: "primary",
+    },
+    VAutocomplete: {
+      variant: "outlined",
+      density: "compact",
+      color: "primary",
+    },
+    VTextarea: {
+      variant: "outlined",
+      density: "compact",
+      color: "primary",
+    },
+    VAlert: {
+      variant: "tonal",
+      density: "comfortable",
+      rounded: "lg",
+    },
+    VBtnToggle: {
+      rounded: "pill",
+      density: "compact",
+      variant: "outlined",
+    },
+    VDialog: {
+      scrollable: true,
+    },
+    VTooltip: {
+      openDelay: 250,
+    },
   },
 });
 

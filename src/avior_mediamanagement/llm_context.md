@@ -1,14 +1,14 @@
 # Begriffe und Datenquellen
 
 Diese Datei ist für den Chat geschrieben: sie definiert die Wörter, die in
-Fragen und Antworten vorkommen, und sagt, in welcher Quelle welche Zahl steht.
-Sie wird vom Dienst unter `GET /api/llm-context` ausgeliefert, damit ein Client
-sie einlesen kann, statt sie zu kopieren.
+Fragen und Antworten vorkommen, und nennt zu jeder Zahl die zugehörige Quelle.
+Der Dienst liefert sie unter `GET /api/llm-context` aus, damit ein Client sie
+direkt einliest.
 
 ## 1. Die Media-Library
 
-**Media-Library** (kurz *Library*, im Deutschen auch *Bestand*) sind **alle
-Aufnahmen unter den konfigurierten Movie-Roots**:
+Media-Library (kurz *Library*, im Deutschen auch *Bestand*) bezeichnet alle
+Aufnahmen unter den konfigurierten Movie-Roots:
 
 ```
 /media/tv
@@ -17,42 +17,42 @@ Aufnahmen unter den konfigurierten Movie-Roots**:
 /media/transcoded/HD1080
 ```
 
-Das sind die Pfade aus `media.search_paths`; ein anderer Pfad gehört nicht dazu.
-Die Aufnahmen liegen als `.mkv` mit `.txt`- und `.log`-Beischriften.
+Das sind die Pfade aus `media.search_paths`; andere Pfade gehören nicht dazu.
+Die Aufnahmen liegen als `.mkv` mit `.txt`- und `.log`-Beischriften vor.
 
 | Begriff | Bedeutung |
 |---|---|
-| **Aufnahme / Recording** | eine Datei in der Media-Library; eine Aufnahme pro Sendung |
-| **Film / Werk** | die inhaltliche Einheit: Titel (plus Jahr). Eine Sendung ist ein Werk, eine Serie hat viele |
-| **Episode** | ein Werk innerhalb einer Serie; unterschieden durch Titelmarke `(716)` oder den Episodennamen im Untertitel |
-| **Bibliotheksindex** | der vom letzten Scan erstellte Katalog der Media-Library (`state/library-index.json`) |
+| Aufnahme / Recording | eine Datei in der Media-Library; eine Aufnahme pro Sendung |
+| Film / Werk | die inhaltliche Einheit: Titel (plus Jahr). Eine Sendung ist ein Werk, eine Serie hat viele |
+| Episode | ein Werk innerhalb einer Serie; unterschieden durch Titelmarke `(716)` oder den Episodennamen im Untertitel |
+| Bibliotheksindex | der vom letzten Scan erstellte Katalog der Media-Library (`state/library-index.json`) |
 
-Verwechslungsgefahr: „Library" meint hier **nie** die Aufnahmeliste von
-DVBViewer oder einen Ordner auf dem PC, sondern ausschließlich die vier Roots.
+"Library" meint hier ausschließlich diese vier Roots, nie die Aufnahmeliste von
+DVBViewer oder einen Ordner auf dem PC.
 
 ## 2. Sendungen, Timer, Plan
 
 | Begriff | Bedeutung |
 |---|---|
-| **Sendung / Event** | eine Ausstrahlung im EPG: Sender + Startzeit + Titel |
-| **Timer** | der Aufnahmeauftrag in DVBMS für eine Sendung |
-| **verwalteter Timer (managed)** | ein Timer, den dieser Dienst angelegt hat und dessen Besitz die Registry belegt |
-| **fremder Timer (external)** | ein Timer, den dieser Dienst nicht angelegt hat; er wird nie geändert oder gelöscht, nur als Doppelung erkannt |
-| **Plan / Zyklus** | ein Lauf, der EPG und Library liest, entscheidet und die Timer angleicht |
-| **Entscheidung (Decision)** | das Urteil je Sendung: `action` + `reason` |
-| **Aktion (`action`)** | `include` (Regel will sie), `exclude` (Regel verbietet sie), `unresolved` (keine Regel trifft) |
-| **Timer-Aktion (`timer_action`)** | was der Plan mit der Sendung tut: `add`, `keep`, `skip`, `not-applicable`, `unresolved` |
-| **neu (`in_library: false`)** | für diese Sendung gibt es keine Aufnahme in der Media-Library |
-| **vorhanden (`in_library: true`)** | die Media-Library enthält das Werk; der Timer entsteht trotzdem, und `reason` sagt warum |
-| **Timer-Limit** | `timer.max_open_timers_per_movie` (Standard 2): höchstens zwei offene Timer **je Werk**, verteilt auf verschiedene Sendetage |
+| Sendung / Event | eine Ausstrahlung im EPG: Sender + Startzeit + Titel |
+| Timer | der Aufnahmeauftrag in DVBMS für eine Sendung |
+| verwalteter Timer (managed) | ein Timer, den dieser Dienst angelegt hat und dessen Besitz die Registry belegt |
+| fremder Timer (external) | ein Timer, den dieser Dienst nicht angelegt hat; er wird nie geändert oder gelöscht, nur als Doppelung erkannt |
+| Plan / Zyklus | ein Lauf, der EPG und Library liest, entscheidet und die Timer angleicht |
+| Entscheidung (Decision) | das Urteil je Sendung: `action` + `reason` |
+| Aktion (`action`) | `include` (Regel will sie), `exclude` (Regel verbietet sie), `unresolved` (keine Regel trifft) |
+| Timer-Aktion (`timer_action`) | was der Plan mit der Sendung tut: `add`, `keep`, `skip`, `not-applicable`, `unresolved` |
+| neu (`in_library: false`) | für diese Sendung gibt es keine Aufnahme in der Media-Library |
+| vorhanden (`in_library: true`) | die Media-Library enthält das Werk; der Timer entsteht trotzdem, und `reason` sagt warum |
+| Timer-Limit | `timer.max_open_timers_per_movie` (Standard 2): höchstens zwei offene Timer je Werk, verteilt auf verschiedene Sendetage |
 
 ### Die Begründungen (`reason`) wörtlich
 
-Der Text beschreibt, **warum der Timer angelegt wurde** - er ist so alt wie der
-Plan, der ihn erzeugt hat. Liegt inzwischen eine Aufnahme vor, kann er trotzdem
-noch `new matching movie` lauten: eine Datei behält beim Verschieben in die
-Media-Library ihre alte mtime. Ob eine Aufnahme existiert, sagt `in_library`,
-nicht `reason`.
+Der Text beschreibt, warum der Timer angelegt wurde; er stammt aus dem Plan,
+der ihn erzeugt hat. Liegt inzwischen eine Aufnahme vor, kann er trotzdem noch
+`new matching movie` lauten, weil eine Datei beim Verschieben in die
+Media-Library ihre alte mtime behält. Ob eine Aufnahme existiert, zeigt
+`in_library`.
 
 | Text | Bedeutung |
 |---|---|
@@ -70,7 +70,7 @@ nicht `reason`.
 
 | Quelle | Inhalt | Gelesen von |
 |---|---|---|
-| **DVBMS** (`server.base_url`) | Timer-Liste, Senderliste, EPG | `planned_recordings`, `service_status`, `lookup` (live) |
+| DVBMS (`server.base_url`) | Timer-Liste, Senderliste, EPG | `planned_recordings`, `service_status`, `lookup` (live) |
 | `state/epg.sqlite` | EPG-Snapshot des letzten Abrufs | `lookup`, Plausibilität von `freshness` |
 | `state/library-index.json` | Media-Library: Pfad, Auflösung, Audiospur, Log-Status | `library_search`, `lookup`, `planned_recordings` (`in_library`) |
 | `state/decisions.json` | die letzte Entscheidung je Sendung (`action`, `timer_action`, `reason`) | `plan_summary`, `lookup` |
@@ -81,7 +81,7 @@ nicht `reason`.
 | `state/chats.sqlite` | die archivierten Chat-Verläufe | `/api/chats` |
 | `state/last-run.json` | wann der letzte Zyklus lief und wie er endete | `service_status` |
 | `config.yaml` | Sender-Whitelist, Filmregeln, Timer-Vorgaben, Qualität | alle Werkzeuge |
-| **Avior-Go (MongoDB)** | `name_exclude`, `sub_exclude` (Dateinamen), `log_include` (Qualitätsmarker), `strip_pattern` (Vergleichsschlüssel) | Planung, `planned_recordings` |
+| Avior-Go (MongoDB) | `name_exclude`, `sub_exclude` (Dateinamen), `log_include` (Qualitätsmarker), `strip_pattern` (Vergleichsschlüssel) | Planung, `planned_recordings` |
 
 ## 4. Genres
 
@@ -102,25 +102,25 @@ Ein Genre wird in dieser Reihenfolge bestimmt:
 | `plan_summary` | wie viele Sendungen wurden aus welchem Grund nicht geplant | `decisions.json` |
 | `library_search` | welche Aufnahmen gibt es (Titel, Genre) | `library-index.json` |
 | `lookup` | gibt es das Werk, läuft es, ist es geplant | EPG-Snapshot + Library + Timer |
-| `recommend_films` | welche Filme ab einer IMDb-Bewertung lohnen - ohne was das Konto gesehen, vorgemerkt oder abgelehnt hat | `works.sqlite` + `media-marks.sqlite` |
+| `recommend_films` | welche Filme ab einer IMDb-Bewertung lohnen, ohne vom Konto gesehene, vorgemerkte oder abgelehnte Titel | `works.sqlite` + `media-marks.sqlite` |
 | `service_status` | wann lief der Zyklus, wie frisch sind EPG und Library | `last-run.json`, Registry |
-| `offer_reconcile` | schlägt einen Lauf vor, führt ihn nicht aus | – |
-| `series_episodes` | welche Episoden einer Serie es gibt - in der Library, geplant, noch zu senden | `library-index.json`, Timer, EPG-Snapshot |
-| `include_broadcast` | "bitte aufnehmen" - merkt eine Sendung zum Aufnehmen vor | Include-Liste |
+| `offer_reconcile` | schlägt einen Lauf vor, führt ihn nicht aus | keine |
+| `series_episodes` | welche Episoden einer Serie es gibt: in der Library, geplant, noch zu senden | `library-index.json`, Timer, EPG-Snapshot |
+| `include_broadcast` | "bitte aufnehmen": merkt eine Sendung zum Aufnehmen vor | Include-Liste |
 | `reconcile` | der volle Zyklus; nur mit Bestätigung des Bedieners (`POST /api/chat/reconcile?confirmed=true`) | DVBMS + Library |
 
-Ein Lauf (`reconcile`) ändert Timer. Alles andere ist Lesen.
+Nur `reconcile` ändert Timer; alle anderen Werkzeuge lesen Daten.
 
-Eine IMDb-Bewertung nennt nur `recommend_films`, und nur wenn die Filmdatenbank
-eine hat: für eine Aufnahme ohne Bewertung wird keine Zahl geschätzt, sondern
-gesagt, dass sie fehlt.
+Nur `recommend_films` nennt IMDb-Bewertungen, und zwar ausschließlich wenn die
+Filmdatenbank einen Wert liefert. Fehlt eine Bewertung, wird das offen gesagt
+und keine Zahl geschätzt.
 
 ## 6. Regeln für Antworten
 
-- Zahlen kommen aus dem Feld, das die Frage benennt; nichts addieren, was das
+- Zahlen kommen aus dem Feld, das die Frage benennt; addiere nichts, was das
   Werkzeug schon zählt.
-- `decisions` in `plan_summary` ist die Zahl der **Sendungen**, nicht der Aufnahmen.
-- „neu" heißt `in_library: false`, nicht „eben erst geplant".
+- `decisions` in `plan_summary` zählt Sendungen, keine Aufnahmen.
+- "neu" bedeutet `in_library: false`, also noch nicht in der Media-Library.
 - Eine Folgefrage zu einer Liste wird mit einem neuen Werkzeugaufruf beantwortet.
-- Fehlt eine Angabe, wird das gesagt — kein Pfad, kein Dateiname und kein Datum
+- Fehlt eine Angabe, wird das gesagt: kein Pfad, kein Dateiname und kein Datum
   werden erfunden.

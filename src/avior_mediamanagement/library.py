@@ -11,7 +11,7 @@ from typing import Sequence
 
 from movie_metadata.metadata import extract_txt_metadata
 
-# What the index holds. Both are searchable and playable; only .mkv counts as an
+# What the index stores. Both are searchable and playable; only .mkv counts as an
 # existing acceptable copy when the planner decides whether an airing is recorded
 # again - the operator's rule, and Avior-Go re-encodes to .mkv.
 LIBRARY_SUFFIXES = (".mkv", ".mp4")
@@ -79,8 +79,8 @@ class MovieFile:
     # directory stat it already performs, so "what arrived this week" costs no
     # extra round trip over the share.
     modified: float | None = None
-    # The name a search should match instead of the file stem. Only a recording
-    # still in the pool needs it: its file carries DVBViewer's scheme, while the
+    # Search matches this name ahead of the file stem. Only a recording
+    # still in the pool needs it: its file uses DVBViewer's scheme, while the
     # library name Avior-Go will write is built from the sidecar.
     search_name: str | None = None
 
@@ -93,8 +93,8 @@ class LibraryIndex:
     scanned_roots: tuple[str, ...] = ()
     # Recording count per root, so the GUI can show where a scan is stuck.
     root_counts: dict[str, int] = field(default_factory=dict)
-    # Bytes per root, summed from the sizes the directory listing already holds.
-    # The listing is cached, so this costs nothing per cycle.
+    # Bytes per root, summed from the sizes already in the directory listing.
+    # The listing is cached, so this adds no extra filesystem I/O per cycle.
     root_bytes: dict[str, int] = field(default_factory=dict)
     scanned_at: datetime | None = None
     # Every normalised name key (canonical key and aliases) mapped to the entries
@@ -191,16 +191,16 @@ def movie_year(movie: MovieFile) -> int | None:
 def _sidecar_fields(base: str, modified: float) -> tuple[int | None, str | None, int | None]:
     """Release year, Info line and runtime from the .txt sidecar, or the .log.
 
-    The scan does not open sidecars; this runs for the few files that reach an
-    identity or quality decision. ``modified`` keeps the cache honest when a
+    The scan does not open sidecars; this runs for the few files that enter an
+    identity or quality decision. ``modified`` invalidates the cache when a
     sidecar is rewritten.
 
-    Parsing is movie_nfo_lib's job: it owns the contract for which field of a
-    Recording-Service .txt carries country and year. One case it cannot decide on
-    its own is the title that ends in a year - "Info=Höllenfahrt - April bis
+    Parsing is movie_nfo_lib's job: it defines which field of a
+    Recording-Service .txt provides country and year. One case it cannot decide on
+    its own is the title that ends in a year: "Info=Höllenfahrt - April bis
     August 1939" is a 2018 production, because the production line says
     "Deutschland 2018". The library extracts that line separately, so it decides
-    whenever it carries the year at its end, and the library's own year is the
+    whenever it has the year at its end, and the library's own year is the
     fallback.
     """
     try:
@@ -230,8 +230,8 @@ _YEAR_AT_END = re.compile(r"(?<!\d)((?:19|20)\d{2})\s*(?:[,\])]|$)")
 
 
 # The text files that sit beside a recording. "plot" is the scraper's summary,
-# which DVBMS writes as "<name>.plot.txt" - a second suffix, hence the explicit
-# mapping instead of Path.with_suffix.
+# which DVBMS writes as "<name>.plot.txt", a second suffix that requires an explicit
+# mapping; Path.with_suffix would only strip ".txt".
 SIDECAR_KINDS: dict[str, str] = {
     "txt": ".txt",
     "log": ".log",
@@ -256,7 +256,7 @@ _START_LINE = re.compile(r"^\s*\d{1,2}:\d{2}:\d{2}\s+Start", re.MULTILINE)
 
 
 def _description_from_log(recording: Path) -> str | None:
-    """The plot an old-format log carries in its header.
+    """The plot stored in an old-format log header.
 
     Those logs print the station and date, the title with its time window, the
     country and year, and then the description - all before the first
@@ -528,7 +528,7 @@ def log_facts(
 ) -> LogFacts | None:
     """Read the recording log beside one movie, cached per file version.
 
-    The scan stays name-only; this is called for the few files that reach a
+    The scan stays name-only; this is called for the few files that enter a
     quality decision. The modification time is part of the cache key so a
     rewritten log is read again.
     """
@@ -549,8 +549,8 @@ def log_facts_for(
     include_terms: Sequence[str] = (),
     exclude_terms: Sequence[str] = (),
 ) -> LogFacts | None:
-    """The same read for a path that never became a MovieFile - a row of the
-    library index, which is name-only and carries no quality facts."""
+    """The same read for a path that never became a MovieFile: a row of the
+    library index, which is name-only and stores no quality facts."""
     log_path = recording.with_suffix(".log")
     try:
         modified = log_path.stat().st_mtime
@@ -597,7 +597,7 @@ def strip_series_banner(stem: str, banners: Sequence[str]) -> list[str]:
 
     "42 - Die Antwort auf fast alles - Bist Du psychopathisch" and
     "Bist Du psychopathisch - 42 - Die Antwort auf fast alles" name the same
-    episode, so the banner is removed from whichever end carries it.
+    episode, so the banner is removed from whichever end contains it.
     """
     results: list[str] = []
     for banner in banners:
@@ -647,7 +647,7 @@ def index_entry(
         path=path,
         canonical_key=key,
         # Filled by scan_library, which alone can tell whether the shortened
-        # form is safe. Holds the stripped name, already normalised.
+        # form is safe. Stores the stripped name, already normalised.
         # The raw stripped name; scan_library decides whether it is safe and
         # normalises it into the lookup table.
         aliases=tuple(aliases),
@@ -669,7 +669,7 @@ def split_episode_message(name: str) -> tuple[str, str] | None:
     "Morden im Norden (46) - Ausgekocht" -> ("Morden im Norden", "Ausgekocht")
     "Morden im Norden - Ausgekocht"      -> ("Morden im Norden", "Ausgekocht")
 
-    Returns None when the name carries no " - " separator or an empty part.
+    Returns None when the name does not contain a " - " separator or has an empty part.
     """
     parts = [part.strip() for part in name.split(" - ")]
     if len(parts) < 2:
@@ -684,14 +684,14 @@ def split_episode_message(name: str) -> tuple[str, str] | None:
 def _confirm_aliases(movies: Sequence[MovieFile]) -> tuple[MovieFile, ...]:
     """Expand shortened names into every name the library uses for an episode.
 
-    A library may hold the same episode under more than one valid name:
+    A library may store the same episode under more than one valid name:
 
       Heiter bis toedlich - Morden im Norden - Ausgekocht
       Morden im Norden (46) - Ausgekocht
 
     A timer is built from one of them, so both files have to answer to every
     name the episode is known by. A shortened name is accepted when it still
-    carries an episode marker, when the library holds that exact name without a
+    contains an episode marker, when the library has that exact name without a
     banner, or when it names a known episode of the same series. Without any
     signal it is dropped, because "Der Film - Teil 2" would otherwise collapse
     into a title that matches anything called "Teil 2".
@@ -746,9 +746,9 @@ def scan_library(
 ) -> LibraryIndex:
     """Walk the roots and index every recording.
 
-    `directory_cache` maps a directory to the modification time and the names it
-    held last time. An unchanged directory is not listed again: on the shfs
-    mount one `readdir` costs ~8 ms, and 4,490 of them cost 35 s per cycle for a
+    `directory_cache` maps a directory to the modification time and the names
+    found last time. An unchanged directory is not listed again: on the shfs
+    mount one `readdir` takes ~8 ms, and 4,490 of them take 35 s per cycle for a
     library that barely changes. One `stat` per directory decides instead.
     """
     movies_by_path: dict[str, MovieFile] = {}
@@ -770,8 +770,7 @@ def scan_library(
         # os.walk asks is_dir() for every entry, and on the shfs mount each of
         # those is a stat round trip: 67,000 recordings cost 35 s that way. A
         # recording is recognised by its suffix, so only directories and the
-        # few other files are stat'ed - one stat per directory instead of one
-        # per file.
+        # few other files are stat'ed (one stat per directory).
         stack = [root]
         while stack:
             directory = stack.pop()

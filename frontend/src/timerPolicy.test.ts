@@ -7,6 +7,7 @@ import {
   programmeMinutes,
   timerDurationMinutes,
 } from "./timerPolicy";
+import { parseQuery } from "./searchQuery";
 import type { TimerRecord } from "./types";
 
 function timer(id: string, movieKey: string | null, start: string, open: boolean): TimerRecord {
@@ -120,6 +121,13 @@ describe("timer overview filters", () => {
     expect(hasTimerFilters(emptyTimerFilters)).toBe(false);
     expect(hasTimerFilters({ ...emptyTimerFilters, text: "   " })).toBe(false);
     expect(hasTimerFilters({ ...emptyTimerFilters, minMinutes: "30" })).toBe(true);
+  });
+
+  it("accepts pre-parsed search terms for batch filtering", () => {
+    const terms = parseQuery("catastrophe !missing");
+    expect(matchesTimerFilters(base, emptyTimerFilters, terms)).toBe(true);
+    expect(matchesTimerFilters(base, emptyTimerFilters, parseQuery("other"))).toBe(false);
+    expect(matchesTimerFilters(base, emptyTimerFilters, [])).toBe(true);
   });
 });
 

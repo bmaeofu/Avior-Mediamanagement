@@ -1,6 +1,6 @@
 """The keys that name a work: the TMDB id of its `.nfo`, else its Avior name.
 
-The row that carries what a person marked lives in `media_marks.py`; this module
+The row that stores what a person marked lives in `media_marks.py`; this module
 only answers "which work is this file", so a mark set on one copy is found again
 by every other copy of the same film or episode.
 """
@@ -21,7 +21,7 @@ _TMDB_TAG = re.compile(r"<tmdbid>(\d+)<", re.IGNORECASE)
 
 
 def nfo_tmdb_id(recording: Path) -> str | None:
-    """The TMDB id the scraped `.nfo` beside a recording carries, if any."""
+    """The TMDB id stored in the scraped `.nfo` beside a recording, if any."""
     nfo = recording.with_suffix(".nfo")
     try:
         text = nfo.read_text(encoding="utf-8", errors="replace")

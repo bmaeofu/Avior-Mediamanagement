@@ -1,8 +1,8 @@
 """File paths and the TMDB id of the film they belong to.
 
-The film database owns that mapping - its movies table lists the media files of
+The film database stores that mapping: its movies table lists the media files of
 every film, as Kodi sees them. This table is a copy of it, refreshed through the
-film database's `/api/collection/works`, so a library row carries the film's
+film database's `/api/collection/works`, so a library row includes the film's
 identity without reading its `.nfo`: with it come the account's marks, which are
 keyed by that id. Both spellings of a path are stored - Kodi's root and the
 library root - so whichever view a row comes from finds its film.

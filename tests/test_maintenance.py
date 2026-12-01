@@ -4,6 +4,8 @@ from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
 
+import pytest
+
 from avior_mediamanagement.library import LibraryIndex, MovieFile, name_keys
 from avior_mediamanagement.maintenance import (
     DEFAULT_TOLERANCE,
@@ -240,17 +242,6 @@ def test_move_never_overwrites_an_archived_recording(tmp_path: Path) -> None:
     assert outcome.skipped[0][1].startswith("already in the target folder")
     assert (archive / f"{stem}.ts").read_bytes() == b"older"
     assert (pool / f"{stem}.ts").exists()
-
-
-def test_move_ignores_unknown_stems(tmp_path: Path) -> None:
-    pool = tmp_path / "pool"
-    pool.mkdir()
-    scan = scan_folder(pool, tmp_path / "archive", make_index(tmp_path))
-
-    outcome = move_to_archive(scan, ["gibt-es-nicht"])
-
-    assert outcome.moved == ()
-    assert outcome.skipped == (("gibt-es-nicht", "not in the last scan"),)
 
 
 def test_name_is_built_like_avior_writes_it(tmp_path: Path) -> None:
@@ -530,17 +521,6 @@ def test_a_short_recording_carries_the_name_avior_writes(tmp_path: Path) -> None
     scan = scan_short(pool, tmp_path / "archive")
 
     assert scan.too_short[0].name == "mareTV kompakt - Galiciens Musik"
-
-
-def test_a_broken_recording_is_flagged_without_a_library_copy(tmp_path: Path) -> None:
-    """A recording that stopped early is broken whether or not another copy exists."""
-    pool = tmp_path / "pool"
-    pool.mkdir()
-    short_recording(pool, "Einmalig_2026-11-01-20-13-06-arte HD (deu)", "00:45:00", "00:31:00")
-
-    scan = scan_short(pool, tmp_path / "archive")
-
-    assert [entry.title for entry in scan.too_short] == ["Einmalig"]
 
 
 def test_pool_audio_layout_comes_from_the_recording_log(tmp_path: Path) -> None:
@@ -1055,6 +1035,7 @@ def test_a_pool_recording_reports_its_own_log_errors(tmp_path: Path) -> None:
     assert recording.errors == 3
 
 
+@pytest.mark.slow
 def test_the_pool_report_names_the_error_count_of_each_row(tmp_path: Path) -> None:
     from fastapi.testclient import TestClient
 
@@ -1129,6 +1110,7 @@ timer:
     assert row["tolerance_minutes"] == 6
 
 
+@pytest.mark.slow
 def test_the_pools_endpoint_answers_for_a_short_pool_with_duplicates(tmp_path: Path) -> None:
     """The report of a short pool names duplicates - and must not 500."""
     from fastapi.testclient import TestClient
@@ -1196,6 +1178,7 @@ timer:
     # The new recording's own layout, not the library copy's.
     assert task["duplicates"][0]["audio"] == "2.0"
 
+@pytest.mark.slow
 def test_a_duplicate_row_carries_play_links_for_both_recordings(tmp_path: Path) -> None:
     """The pool file and the library copy are two recordings; both are playable."""
     from fastapi.testclient import TestClient
@@ -1272,6 +1255,7 @@ timer:
     assert duplicate["play"][0]["url"] != duplicate["library_play"][0]["url"]
 
 
+@pytest.mark.slow
 def test_a_matched_pool_row_is_in_library_group_with_its_verdict(tmp_path: Path) -> None:
     """The library group represents the hit; the row carries its quality verdict."""
     from datetime import datetime

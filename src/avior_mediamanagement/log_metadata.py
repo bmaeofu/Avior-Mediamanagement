@@ -20,7 +20,7 @@ _AUDIO_RE = re.compile(r"^.*\bPID\s+\d+:.*\bAudio\b.*$", re.MULTILINE)
 
 # The current recording format is identified by its header: named fields, each
 # introduced by a word and a colon. One line is not enough - "Timer Name:" alone
-# also appears in logs this project must not read - so the whole header counts.
+# also occurs in logs this project must not read, so the whole header counts.
 # DVBMS writes it for both the avior-go and the Tvheadend backend.
 LOG_FORMAT_MARKERS = (
     "Device:",
@@ -50,7 +50,7 @@ _BROADCAST_WINDOW = re.compile(r"\b(\d{1,2}):(\d{2})\s*\.\.\s*(\d{1,2}):(\d{2})\
 
 
 def is_current_log_format(text: str) -> bool:
-    """True when the log carries the full named header of the current format."""
+    """True when the log includes the full named header of the current format."""
     return all(marker in text for marker in LOG_FORMAT_MARKERS)
 
 
@@ -193,8 +193,8 @@ def parse_log_facts(
         resolution_pattern,
     )
     multichannel = multichannel_state(lines, max_seconds=audio_window_seconds)
-    # The module report is Avior-Go's verdict about the file, not the file's own
-    # log: it repeats the matching term and must never decide the next refresh.
+    # The module report is Avior-Go's verdict about the file: it repeats the
+    # matching term and must never decide the next refresh.
     folded = _MODULE_REPORT.sub("", text).casefold()
     # Both lists are searched in that region. The module runs in "include" mode,
     # so an include term wins over an exclude term; an exclude-only match keeps
@@ -239,7 +239,7 @@ def log_video_resolution(
 #
 # One implementation for every format the logs carry. The rules are ordered by
 # how explicit the evidence is: a named layout wins over a format default, and
-# a format that states no layout is unknown rather than a guess.
+# a format that does not state a layout is left unknown.
 #
 # Ported from avior-dedup's is_multichannel_from_log and extended: MP2 and MPEG
 # audio are DVB's two-channel formats, so a bare MP2 line states stereo without
@@ -309,7 +309,7 @@ def audio_state_from_line(line: str) -> bool | None:
     """Layout of one log line: True surround, False stereo, None not decidable.
 
     A named layout beats the format default, so "AC3 Audio 5.1" is surround even
-    if another marker suggests stereo. A format that never carries a layout is
+    if another marker suggests stereo. A format that never states a layout is
     decided by the format itself.
     """
     if "audio" not in line.casefold() and not _CHANNEL_PAIR.search(line):

@@ -1,0 +1,433 @@
+import { computed, ref, shallowRef, watch, type ShallowRef } from "vue";
+import { getLibrary } from "../api";
+import { t } from "../i18n";
+import { metadataIndexPresentation } from "../metadataIndexPresentation";
+import type { LibraryResponse, LibraryRow, TimerRecord, TimerResponse } from "../types";
+import {
+  episodeNumberInName,
+  errorMessage,
+  matchesParsedTerms,
+  parseQuery,
+  TYPING_PAUSE_MS,
+} from "./formatters";
+import type { MarksState } from "./useMarks";
+import { sortTimerRows, type TimerSortField } from "./useTimersState";
+
+export type GlobalSortField =
+  | "name"
+  | "episode"
+  | "genre"
+  | "year"
+  | "recorded"
+  | "length"
+  | "audio"
+  | "rating"
+  | "status";
+
+export const GLOBAL_PAGE_SIZES = [50, 100, 200, 500] as const;
+
+export const GLOBAL_GENRES = [
+  "doku",
+  "krimi",
+  "musik",
+  "serie",
+  "spielfilm",
+  "unterhaltung",
+] as const;
+
+const GLOBAL_SERVER_SORTED: readonly GlobalSortField[] = [
+  "name",
+  "episode",
+  "genre",
+  "year",
+  "recorded",
+  "length",
+  "audio",
+];
+
+export interface UseOverviewStateDeps {
+  timers: ShallowRef<TimerResponse>;
+  marks?: MarksState;
+}
+
+/**
+ * Overview tab state: unified Global Search across library, pool recordings,
+ * and open timers, with server-backed pagination/sorting and debounced queries.
+ */
+export function useOverviewState(deps: UseOverviewStateDeps) {
+  const { timers } = deps;
+
+  const globalQuery = ref("");
+  const globalLoading = ref(false);
+  const globalLibrary = shallowRef<LibraryRow[]>([]);
+  const globalRecordings = shallowRef<LibraryRow[]>([]);
+  const globalError = ref("");
+
+  // Filters
+  const globalFrom = ref("");
+  const globalTo = ref("");
+  const globalGenre = ref<string | null>(null);
+  const globalMinMinutes = ref("");
+  const globalMaxMinutes = ref("");
+  const globalYearFrom = ref("");
+  const globalYearTo = ref("");
+  const globalMarkStatus = ref<string | null>(null);
+
+  // Sorting & pagination
+  const globalSortField = ref<GlobalSortField>("name");
+  const globalSortDescending = ref(false);
+  const globalLimit = ref(100);
+  const globalPage = ref(0);
+  const globalTotal = ref(0);
+  const globalMetadataIndex = shallowRef<LibraryResponse["metadata_index"]>(undefined);
+  const globalTotalExact = ref(true);
+  const globalMetadataPresentation = computed(() =>
+    metadataIndexPresentation(globalMetadataIndex.value, globalTotalExact.value),
+  );
+  const globalSortApplied = ref(true);
+  const globalSortLimited = ref(false);
+
+  const globalOffset = computed(() => globalPage.value * globalLimit.value);
+
+  // Canonical backend genres so the filter is populated before the first search
+  // and on pages that do not contain every genre.
+  const globalGenres = [...GLOBAL_GENRES];
+
+  const globalHasFilters = computed(
+    () =>
+      Boolean(globalFrom.value || globalTo.value || globalGenre.value) ||
+      Boolean(globalMinMinutes.value.trim() || globalMaxMinutes.value.trim()) ||
+      Boolean(globalYearFrom.value.trim() || globalYearTo.value.trim()) ||
+      Boolean(globalMarkStatus.value),
+  );
+
+  let globalTimer: ReturnType<typeof setTimeout> | undefined;
+  let globalSequence = 0;
+
+  function globalServerSort(): string | undefined {
+    const field = globalSortField.value;
+    if (!GLOBAL_SERVER_SORTED.includes(field)) return undefined;
+    const base = field === "name" ? "name" : field;
+    return globalSortDescending.value ? `${base}-desc` : base;
+  }
+
+  function globalSortValue(row: LibraryRow): string | number {
+    switch (globalSortField.value) {
+      case "episode": {
+        const number = episodeNumberInName(row.name ?? "");
+        if (number !== null) return number;
+        return globalSortDescending.value ? -1 : Number.MAX_SAFE_INTEGER;
+      }
+      case "year":
+        return (
+          row.year ??
+          (globalSortDescending.value ? Number.MIN_SAFE_INTEGER : Number.MAX_SAFE_INTEGER)
+        );
+      case "genre":
+        return row.genre ? row.genre.toLowerCase() : "\uffff";
+      case "recorded":
+        return row.recorded_at ?? "";
+      case "length":
+        return row.duration_minutes ?? -1;
+      case "audio":
+        return (row.audio ?? "").toLowerCase();
+      case "rating":
+        return (
+          row.rating ??
+          (globalSortDescending.value ? Number.MIN_SAFE_INTEGER : Number.MAX_SAFE_INTEGER)
+        );
+      case "status":
+        return (row.status ?? "").toLowerCase();
+      default:
+        return (row.name ?? "").toLowerCase();
+    }
+  }
+
+  function globalSort(rows: LibraryRow[]): LibraryRow[] {
+    if (globalSortApplied.value && GLOBAL_SERVER_SORTED.includes(globalSortField.value)) {
+      return [...rows];
+    }
+    const factor = globalSortDescending.value ? -1 : 1;
+    return [...rows].sort((left, right) => {
+      const a = globalSortValue(left);
+      const b = globalSortValue(right);
+      return a < b ? -factor : a > b ? factor : 0;
+    });
+  }
+
+  const globalSortLabel = computed(() => {
+    const field = globalSortField.value;
+    const order = globalSortDescending.value ? "descending" : "ascending";
+    const count = `${globalMetadataPresentation.value.countsPartial ? "~" : ""}${globalTotal.value}`;
+    if (!GLOBAL_SERVER_SORTED.includes(field)) {
+      return t("Sorted by {field} ({order}) within the loaded rows.", {
+        field: t(field),
+        order: t(order),
+      });
+    }
+    if (globalSortLimited.value) {
+      const metadata = globalMetadataPresentation.value;
+      return t(
+        "Sorted by {field} ({order}) while metadata indexing is incomplete: {processed} of {total} recordings indexed.",
+        { field: t(field), order: t(order), processed: metadata.processed, total: metadata.total },
+      );
+    }
+    if (globalSortApplied.value) {
+      return t("Sorted by {field} ({order}) across all {total} hits.", {
+        field: t(field),
+        order: t(order),
+        total: count,
+      });
+    }
+    return t("Sorted by {field} ({order}) within the loaded rows.", {
+      field: t(field),
+      order: t(order),
+    });
+  });
+
+  const globalLibraryRows = computed(() => globalSort(globalLibrary.value));
+  const globalRecordingRows = computed(() => globalSort(globalRecordings.value));
+
+  // Pre-parse globalQuery once for timer hits
+  const globalTimerHits = computed(() => {
+    const needle = globalQuery.value.trim();
+    if (!needle) return [] as TimerRecord[];
+    const terms = parseQuery(needle);
+    const seen = new Set<string>();
+    const hits: TimerRecord[] = [];
+    for (const timer of [...(timers.value.managed ?? []), ...(timers.value.external ?? [])]) {
+      if (
+        !matchesParsedTerms(
+          `${timer.title} ${timer.subtitle ?? ""} ${timer.file_name ?? ""}`,
+          terms,
+        )
+      ) {
+        continue;
+      }
+      if (seen.has(timer.timer_id)) continue;
+      seen.add(timer.timer_id);
+      hits.push(timer);
+    }
+    return hits.sort((left, right) => left.start.localeCompare(right.start)).slice(0, 20);
+  });
+
+  const globalTimerRows = computed(() => {
+    const from = globalFrom.value;
+    const to = globalTo.value;
+    return globalTimerHits.value.filter((timer) => {
+      const day = (timer.start ?? "").slice(0, 10);
+      if (from && (!day || day < from)) return false;
+      if (to && (!day || day > to)) return false;
+      return true;
+    });
+  });
+
+  // Independent sort state for the Overview timer table
+  const overviewTimerSortField = ref<TimerSortField | null>(null);
+  const overviewTimerSortDescending = ref(false);
+
+  function sortOverviewTimers(field: TimerSortField): void {
+    if (overviewTimerSortField.value === field) {
+      overviewTimerSortDescending.value = !overviewTimerSortDescending.value;
+      return;
+    }
+    overviewTimerSortField.value = field;
+    overviewTimerSortDescending.value = false;
+  }
+
+  const overviewTimerRows = computed(() =>
+    sortTimerRows(
+      [...globalTimerRows.value],
+      overviewTimerSortField.value,
+      overviewTimerSortDescending.value,
+    ),
+  );
+
+  async function runGlobalSearch(resetPage = false): Promise<void> {
+    const needle = globalQuery.value.trim();
+    globalError.value = "";
+    if (resetPage && globalPage.value !== 0) globalPage.value = 0;
+    if (!needle && !globalHasFilters.value) {
+      globalSequence += 1;
+      globalLibrary.value = [];
+      globalRecordings.value = [];
+      globalTotal.value = 0;
+      globalMetadataIndex.value = undefined;
+      globalTotalExact.value = true;
+      return;
+    }
+    if (globalTimer) clearTimeout(globalTimer);
+    const sequence = ++globalSequence;
+    globalTimer = setTimeout(async () => {
+      if (sequence !== globalSequence) return;
+      globalLoading.value = true;
+      try {
+        const result = await getLibrary({
+          q: needle,
+          sort: globalServerSort(),
+          limit: globalLimit.value,
+          offset: globalPage.value * globalLimit.value,
+          genre: globalGenre.value?.trim() || null,
+          fromDate: globalFrom.value || null,
+          toDate: globalTo.value || null,
+          minMinutes: globalMinMinutes.value.trim() ? Number(globalMinMinutes.value) : null,
+          maxMinutes: globalMaxMinutes.value.trim() ? Number(globalMaxMinutes.value) : null,
+          yearFrom: globalYearFrom.value.trim() ? Number(globalYearFrom.value) : null,
+          yearTo: globalYearTo.value.trim() ? Number(globalYearTo.value) : null,
+          markStatus: globalMarkStatus.value,
+          pending: true,
+        });
+        if (sequence !== globalSequence) return;
+        globalLibrary.value = result.recordings;
+        globalRecordings.value = result.pending ?? [];
+        globalTotal.value = result.total;
+        globalMetadataIndex.value = result.metadata_index;
+        globalTotalExact.value = result.total_exact ?? true;
+        globalSortApplied.value = result.sort_applied ?? true;
+        globalSortLimited.value = result.sort_limited ?? false;
+      } catch (error) {
+        if (sequence !== globalSequence) return;
+        globalError.value = errorMessage(error);
+      } finally {
+        if (sequence === globalSequence) globalLoading.value = false;
+      }
+    }, TYPING_PAUSE_MS);
+  }
+
+  function onGlobalQuery(value: string | null): void {
+    globalQuery.value = value ?? "";
+    void runGlobalSearch(true);
+  }
+
+  function onGlobalFilter(): void {
+    void runGlobalSearch(true);
+  }
+
+  function clearGlobalFilters(): void {
+    globalFrom.value = "";
+    globalTo.value = "";
+    globalGenre.value = null;
+    globalMinMinutes.value = "";
+    globalMaxMinutes.value = "";
+    globalYearFrom.value = "";
+    globalYearTo.value = "";
+    globalMarkStatus.value = null;
+    void runGlobalSearch(true);
+  }
+
+  function patchWorkFields(
+    key: string,
+    fields: { rating: number | null; status: string | null },
+  ): void {
+    const patch = (rows: LibraryRow[]): LibraryRow[] =>
+      rows.map((row) => (row.mark_key === key ? { ...row, ...fields } : row));
+    if (globalLibrary.value.length) globalLibrary.value = patch(globalLibrary.value);
+    if (globalRecordings.value.length) globalRecordings.value = patch(globalRecordings.value);
+  }
+
+  function toggleGlobalSort(field: GlobalSortField): void {
+    if (field === "name") {
+      if (globalSortField.value === "name" && !globalSortDescending.value) {
+        globalSortDescending.value = true;
+        void runGlobalSearch(true);
+        return;
+      }
+      if (globalSortField.value === "name" && globalSortDescending.value) {
+        globalSortField.value = "episode";
+        globalSortDescending.value = true;
+        void runGlobalSearch(true);
+        return;
+      }
+      globalSortField.value = "name";
+      globalSortDescending.value = false;
+      void runGlobalSearch(true);
+      return;
+    }
+    if (globalSortField.value === field) {
+      globalSortDescending.value = !globalSortDescending.value;
+    } else {
+      globalSortField.value = field;
+      globalSortDescending.value = false;
+    }
+    if (GLOBAL_SERVER_SORTED.includes(field)) {
+      void runGlobalSearch(true);
+    }
+  }
+
+  watch(globalSortField, (field) => {
+    if (field !== "episode") return;
+    globalSortDescending.value = true;
+    void runGlobalSearch(true);
+  });
+
+  const globalPageCount = computed(() =>
+    Math.max(1, Math.ceil(globalTotal.value / globalLimit.value)),
+  );
+
+  function globalGoToPage(page: number): void {
+    globalPage.value = Math.max(0, Math.min(page, globalPageCount.value - 1));
+    void runGlobalSearch();
+  }
+
+  function globalFilteredLabel(shown: number, total: number): string {
+    return shown === total ? String(shown) : `${shown} / ${total}`;
+  }
+
+  function dispose(): void {
+    if (globalTimer) {
+      clearTimeout(globalTimer);
+      globalTimer = undefined;
+    }
+  }
+
+  return {
+    globalQuery,
+    globalLoading,
+    globalLibrary,
+    globalRecordings,
+    globalError,
+    globalFrom,
+    globalTo,
+    globalGenre,
+    globalGenres,
+    globalMinMinutes,
+    globalMaxMinutes,
+    globalYearFrom,
+    globalYearTo,
+    globalMarkStatus,
+    globalLimit,
+    GLOBAL_PAGE_SIZES,
+    globalPage,
+    globalOffset,
+    globalTotal,
+    globalMetadataIndex,
+    globalTotalExact,
+    globalMetadataPresentation,
+    globalPageCount,
+    globalSortField,
+    globalSortDescending,
+    globalSortApplied,
+    globalSortLimited,
+    globalSortLabel,
+    globalLibraryRows,
+    globalRecordingRows,
+    globalTimerHits,
+    globalTimerRows,
+    overviewTimerSortField,
+    overviewTimerSortDescending,
+    sortOverviewTimers,
+    overviewTimerRows,
+    globalHasFilters,
+    onGlobalQuery,
+    onGlobalFilter,
+    clearGlobalFilters,
+    runGlobalSearch,
+    toggleGlobalSort,
+    globalGoToPage,
+    globalFilteredLabel,
+    patchWorkFields,
+    dispose,
+  };
+}
+
+export type OverviewState = ReturnType<typeof useOverviewState>;

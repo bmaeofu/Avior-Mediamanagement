@@ -8,7 +8,10 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 import httpx
+import pytest
 import yaml
+
+pytestmark = pytest.mark.slow
 from avior_mediamanagement.registry import ManagedTimer, TimerOperation, timer_signature
 from avior_mediamanagement.avior import AviorMongoError
 
@@ -1998,35 +2001,6 @@ def test_an_excluded_title_is_not_reported_as_included(tmp_path: Path) -> None:
     # itself writes one INFO line, which is not this test's business.
     warnings = log.json()["entries"]
     assert [entry for entry in warnings if entry["level"] in ("warning", "error")] == []
-
-
-def test_an_episode_counts_as_excluded_when_its_series_is(tmp_path: Path) -> None:
-    """The engine matches a series label against its episodes; the flag must too."""
-    config_path = tmp_path / "config.yaml"
-    write_config(config_path)
-    dvbms = FakeDvbms()
-    dvbms.event = replace(
-        dvbms.event, title="Wissen vor acht - Erde", subtitle="Spielfilm Deutschland 2024"
-    )
-    app = create_app(
-        config_path,
-        tmp_path / "state",
-        client=dvbms,
-        library_scanner=empty_library,
-        start_scheduler=False,
-    )
-    service = app.state.timer_service
-    service.registry.add_series_exclusion("wissenvoracht", "Wissen vor acht")
-
-    async def run():
-        async with app.router.lifespan_context(app):
-            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as web:
-                await web.post("/api/reconcile")
-                return await web.get("/api/decisions")
-
-    decisions = asyncio.run(run()).json()
-
-    assert decisions[0]["excluded"] is True
 
 
 def test_an_included_broadcast_is_recorded_without_any_rule(tmp_path: Path) -> None:

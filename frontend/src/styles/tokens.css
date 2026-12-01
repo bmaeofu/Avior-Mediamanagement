@@ -1,0 +1,223 @@
+/* macOS-inspired Light & Dark design tokens ported from tg-viewer,
+ * with backward-compatible aliases for all Avior component variables. */
+
+:root,
+[data-theme='light'] {
+  color-scheme: light;
+
+  /* Core tg-viewer Light palette */
+  --bg-canvas: #ffffff;
+  --bg-sidebar: #fafafa;
+  --bg-toolbar: rgba(255, 255, 255, 0.92);
+  --bg-surface: #ffffff;
+  --bg-surface-translucent: rgba(255, 255, 255, 0.92);
+  --bg-elevated: #f4f4f6;
+  --bg-control: #ffffff;
+  --bg-hover: #f5f5f7;
+  --bg-active: rgba(0, 122, 255, 0.1);
+  --bg-active-unfocused: #f0f1f4;
+  --bg-code: #fafafa;
+  --bg-overlay: rgba(17, 24, 39, 0.24);
+
+  --border-subtle: #eaecef;
+  --border-default: #e2e5e9;
+  --border-strong: #cdd2d9;
+
+  --text-primary: #111827;
+  --text-secondary: #4b5563;
+  --text-muted: #6b7280;
+  --text-inverse: #ffffff;
+
+  /* Restrained macOS system colors */
+  --accent: #007aff;
+  --accent-hover: #0066d6;
+  --accent-soft: rgba(0, 122, 255, 0.09);
+  --accent-border: rgba(0, 122, 255, 0.28);
+
+  --add: #1e8e3e;
+  --add-dot: #34c759;
+  --add-bg: rgba(52, 199, 89, 0.08);
+  --add-border: rgba(52, 199, 89, 0.22);
+
+  --change: #b25c00;
+  --change-dot: #ff9500;
+  --change-bg: rgba(255, 149, 0, 0.08);
+  --change-border: rgba(255, 149, 0, 0.22);
+
+  --destroy: #d70015;
+  --destroy-dot: #ff3b30;
+  --destroy-bg: rgba(255, 59, 48, 0.07);
+  --destroy-border: rgba(255, 59, 48, 0.22);
+
+  --skipped: #7c3aed;
+  --skipped-dot: #af52de;
+  --skipped-bg: rgba(175, 82, 222, 0.07);
+  --skipped-border: rgba(175, 82, 222, 0.2);
+
+  --unchanged: #6b7280;
+  --unchanged-dot: #9ca3af;
+  --unchanged-bg: #f4f4f6;
+  --unchanged-border: #eaecef;
+
+  /* Ultra-light editorial shadows; hairline borders carry the structure */
+  --shadow-thumb: 0 1px 2px rgba(0, 0, 0, 0.07);
+  --shadow-card: 0 1px 3px rgba(0, 0, 0, 0.03);
+  --shadow-sidebar: 0 2px 10px rgba(0, 0, 0, 0.03);
+  --shadow-popover: 0 10px 28px rgba(0, 0, 0, 0.09), 0 1px 3px rgba(0, 0, 0, 0.04);
+  --shadow-sheet: 0 22px 54px rgba(0, 0, 0, 0.14), 0 2px 8px rgba(0, 0, 0, 0.05);
+
+  /* Typography */
+  --font-sans: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'SF Pro Display', 'Helvetica Neue',
+    system-ui, sans-serif;
+  --font-mono: 'SF Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+  --text-xs: 12px;
+  --text-sm: 13px;
+  --text-base: 14px;
+  --text-md: 16px;
+  --text-lg: 18px;
+  --text-xl: 22px;
+
+  /* Spacing Scale */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+
+  /* macOS 27 concentric rounding scale */
+  --radius-sm: 11px;
+  --radius-md: 16px;
+  --radius-lg: 20px;
+  --radius-sheet: 22px;
+  --radius-pill: 9999px;
+
+  /* Avior backward-compatible aliases (automatically follow theme) */
+  --bg: var(--bg-sidebar);
+  --surface: var(--bg-surface);
+  --surface-subtle: var(--bg-elevated);
+  --surface-header: #fafafa;
+  --surface-zebra: #fbfbfc;
+  --surface-hover: var(--bg-hover);
+  --surface-active: var(--bg-active);
+
+  --border: var(--border-subtle);
+  --divider: var(--border-subtle);
+
+  --ink: var(--text-primary);
+  --ink-secondary: var(--text-secondary);
+  --muted: var(--text-muted);
+  --path: var(--text-secondary);
+  --rule: var(--text-secondary);
+
+  --brand: var(--accent);
+  --focus: var(--accent);
+
+  --tone-primary-bg: var(--accent-soft);
+  --tone-primary-fg: var(--accent);
+  --tone-primary-border: var(--accent-border);
+
+  --tone-success-bg: var(--add-bg);
+  --tone-success-fg: var(--add);
+  --tone-success-border: var(--add-border);
+
+  --tone-warning-bg: var(--change-bg);
+  --tone-warning-fg: var(--change);
+  --tone-warning-border: var(--change-border);
+
+  --tone-error-bg: var(--destroy-bg);
+  --tone-error-fg: var(--destroy);
+  --tone-error-border: var(--destroy-border);
+
+  --tone-info-bg: var(--accent-soft);
+  --tone-info-fg: var(--accent);
+  --tone-info-border: var(--accent-border);
+
+  --tone-secondary-bg: var(--skipped-bg);
+  --tone-secondary-fg: var(--skipped);
+  --tone-secondary-border: var(--skipped-border);
+
+  --tone-neutral-bg: var(--unchanged-bg);
+  --tone-neutral-fg: var(--text-secondary);
+  --tone-neutral-border: var(--unchanged-border);
+
+  --shadow-sm: var(--shadow-card);
+  --shadow-md: var(--shadow-popover);
+
+  font-family: var(--font-sans);
+  color: var(--text-primary);
+  background: var(--bg);
+  font-synthesis: none;
+}
+
+[data-theme='dark'] {
+  color-scheme: dark;
+
+  /* Core tg-viewer Dark palette */
+  --bg-canvas: #111113;
+  --bg-sidebar: #161618;
+  --bg-toolbar: rgba(17, 17, 19, 0.9);
+  --bg-surface: #18181b;
+  --bg-surface-translucent: rgba(24, 24, 27, 0.9);
+  --bg-elevated: rgba(255, 255, 255, 0.06);
+  --bg-control: #222226;
+  --bg-hover: #222226;
+  --bg-active: rgba(10, 132, 255, 0.18);
+  --bg-active-unfocused: rgba(255, 255, 255, 0.08);
+  --bg-code: #131316;
+  --bg-overlay: rgba(0, 0, 0, 0.56);
+
+  --border-subtle: rgba(255, 255, 255, 0.08);
+  --border-default: rgba(255, 255, 255, 0.11);
+  --border-strong: rgba(255, 255, 255, 0.2);
+
+  --text-primary: #f4f4f5;
+  --text-secondary: #a1a1aa;
+  --text-muted: #8e8e93;
+  --text-inverse: #ffffff;
+
+  --accent: #0a84ff;
+  --accent-hover: #409cff;
+  --accent-soft: rgba(10, 132, 255, 0.14);
+  --accent-border: rgba(10, 132, 255, 0.34);
+
+  --add: #30d158;
+  --add-dot: #30d158;
+  --add-bg: rgba(48, 209, 88, 0.09);
+  --add-border: rgba(48, 209, 88, 0.22);
+
+  --change: #ff9f0a;
+  --change-dot: #ff9f0a;
+  --change-bg: rgba(255, 159, 10, 0.09);
+  --change-border: rgba(255, 159, 10, 0.22);
+
+  --destroy: #ff453a;
+  --destroy-dot: #ff453a;
+  --destroy-bg: rgba(255, 69, 58, 0.1);
+  --destroy-border: rgba(255, 69, 58, 0.24);
+
+  --skipped: #bf5af2;
+  --skipped-dot: #bf5af2;
+  --skipped-bg: rgba(191, 90, 242, 0.1);
+  --skipped-border: rgba(191, 90, 242, 0.24);
+
+  --unchanged: #8e8e93;
+  --unchanged-dot: #71717a;
+  --unchanged-bg: rgba(255, 255, 255, 0.06);
+  --unchanged-border: rgba(255, 255, 255, 0.08);
+
+  --shadow-thumb: 0 1px 2px rgba(0, 0, 0, 0.35);
+  --shadow-card: 0 1px 4px rgba(0, 0, 0, 0.22);
+  --shadow-sidebar: 0 4px 16px rgba(0, 0, 0, 0.24);
+  --shadow-popover: 0 14px 36px rgba(0, 0, 0, 0.48);
+  --shadow-sheet: 0 26px 64px rgba(0, 0, 0, 0.6);
+
+  /* Dark-specific Avior surface alias overrides */
+  --bg: var(--bg-canvas);
+  --surface-header: #1d1d21;
+  --surface-zebra: rgba(255, 255, 255, 0.02);
+
+  color: var(--text-primary);
+  background: var(--bg);
+}

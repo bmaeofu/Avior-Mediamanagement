@@ -2,7 +2,7 @@
 /// The account list, for an administrator only. A new account starts with a
 /// password the administrator types; the account has to replace it at the first
 /// sign-in, so the administrator never knows a password that stays valid.
-import { computed, onMounted, ref } from "vue";
+import { computed, inject, onMounted, ref } from "vue";
 
 import {
   createUser,
@@ -18,9 +18,22 @@ import {
   type Role,
   type SessionUser,
 } from "../auth";
+import { APP_STATE_KEY } from "../composables/useAppState";
 import { t } from "../i18n";
+import {
+  ConfirmDialog,
+  DataTable,
+  RowActionBtn,
+  StatusPill,
+  type DataTableColumn,
+  type StatusTone,
+} from "./ui";
 
-const props = defineProps<{ self: string }>();
+const props = defineProps<{ self?: string }>();
+const appState = inject(APP_STATE_KEY, null);
+const currentUsername = computed(
+  () => props.self ?? appState?.core.session.value?.username ?? "",
+);
 
 const users = ref<SessionUser[]>([]);
 const error = ref("");
@@ -52,14 +65,51 @@ const roles = computed(() =>
   })),
 );
 
+function roleTone(value: Role): StatusTone {
+  if (value === "admin") return "primary";
+  if (value === "user_ti") return "info";
+  return "neutral";
+}
+
+const accountColumns = computed<DataTableColumn<SessionUser>[]>(() => [
+  {
+    key: "username",
+    label: t("Username"),
+    nowrap: true,
+    sortBy: (user) => user.username,
+  },
+  {
+    key: "role",
+    label: t("Role"),
+    minWidth: "180px",
+    sortBy: (user) => t(roleLabel(user.role)),
+  },
+  {
+    key: "must_change_password",
+    label: t("Initial password pending"),
+    nowrap: true,
+    sortBy: (user) => (user.must_change_password ? 1 : 0),
+  },
+  {
+    key: "password_expires_in_days",
+    label: t("Password expires"),
+    numeric: true,
+    nowrap: true,
+    sortBy: (user) => user.password_expires_in_days ?? null,
+  },
+]);
+
 async function load(): Promise<void> {
   error.value = "";
+  busy.value = true;
   try {
     users.value = await listUsers();
     policy.value = await fetchPasswordPolicy();
     neverExpires.value = policy.value.max_age_days <= 0;
   } catch (caught) {
     error.value = caught instanceof Error ? caught.message : String(caught);
+  } finally {
+    busy.value = false;
   }
 }
 
@@ -67,7 +117,9 @@ const policyHints = computed(() => {
   const hints = [t("at least {n} characters", { n: policy.value.min_length })];
   if (policy.value.require_letter) hints.push(t("a letter"));
   if (policy.value.require_digit) hints.push(t("a digit"));
-  if (policy.value.require_symbol) hints.push(t("one of these symbols: {symbols}", { symbols: policy.value.allowed_symbols }));
+  if (policy.value.require_symbol) {
+    hints.push(t("one of these symbols: {symbols}", { symbols: policy.value.allowed_symbols }));
+  }
   return hints;
 });
 
@@ -170,13 +222,13 @@ async function submitReset(): Promise<void> {
   }
 }
 
-async function changeRole(user: SessionUser, role: Role): Promise<void> {
-  if (role === user.role) return;
+async function changeRole(user: SessionUser, nextRole: Role): Promise<void> {
+  if (nextRole === user.role) return;
   error.value = "";
   notice.value = "";
   try {
-    await setRole(user.username, role);
-    notice.value = t("{name} is now {role}.", { name: user.username, role: t(roleLabel(role)) });
+    await setRole(user.username, nextRole);
+    notice.value = t("{name} is now {role}.", { name: user.username, role: t(roleLabel(nextRole)) });
     await load();
   } catch (caught) {
     error.value = caught instanceof Error ? caught.message : String(caught);
@@ -205,74 +257,101 @@ onMounted(load);
 </script>
 
 <template>
-  <div class="user-admin">
-    <v-alert v-if="error" type="error" variant="tonal" density="compact" class="run-error">{{ error }}</v-alert>
-    <v-alert v-if="notice" type="success" variant="tonal" density="compact" class="run-error">{{ notice }}</v-alert>
+  <div class="view-stack user-admin">
+    <div v-if="error || notice" class="alert-row">
+      <v-alert v-if="error" type="error" variant="tonal" density="compact">{{ error }}</v-alert>
+      <v-alert v-if="notice" type="success" variant="tonal" density="compact">{{ notice }}</v-alert>
+    </div>
 
-    <v-card class="content-card">
-      <div class="card-heading">
-        <h3>{{ t("Accounts") }}</h3>
-        <v-btn variant="text" size="small" prepend-icon="mdi-refresh" :loading="busy" @click="load">{{ t("Reload") }}</v-btn>
+    <v-card class="content-card table-card">
+      <div class="table-card-header">
+        <div class="table-card-title">
+          <h3>{{ t("Accounts") }}</h3>
+          <StatusPill tone="neutral">{{ t("{count} entries", { count: users.length }) }}</StatusPill>
+        </div>
+        <v-btn variant="text" size="small" rounded="pill" prepend-icon="mdi-refresh" :loading="busy" @click="load">
+          {{ t("Reload") }}
+        </v-btn>
       </div>
-      <table class="data-table">
-        <thead>
-          <tr>
-            <th>{{ t("Username") }}</th>
-            <th>{{ t("Role") }}</th>
-            <th>{{ t("Initial password pending") }}</th>
-            <th>{{ t("Password expires") }}</th>
-            <th></th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr v-for="user in users" :key="user.username">
-            <td><strong>{{ user.username }}</strong> <span v-if="user.username === props.self" class="muted">({{ t("you") }})</span></td>
-            <td>
-              <v-select
-                :model-value="user.role"
-                :items="roles"
-                density="compact"
-                hide-details
-                variant="plain"
-                class="role-select"
-                @update:model-value="(value) => value && changeRole(user, value as Role)"
-              />
-            </td>
-            <td>{{ user.must_change_password ? t("yes") : t("no") }}</td>
-            <td>{{ expiryLabel(user) }}</td>
-            <td class="user-actions">
-              <v-btn
-                size="x-small"
-                variant="outlined"
-                :disabled="user.source === 'oidc'"
-                :title="user.source === 'oidc' ? t('The identity provider manages this account') : t('Reset password')"
-                @click="resetTarget = user.username"
-              >
-                {{ t("Reset password") }}
-              </v-btn>
-              <v-btn
-                size="x-small"
-                variant="text"
-                color="error"
-                :disabled="user.username === props.self"
-                :title="user.username === props.self ? t('The own account cannot be deleted') : t('Delete')"
-                @click="pendingDelete = user.username"
-              >
-                {{ t("Delete") }}
-              </v-btn>
-            </td>
-          </tr>
-        </tbody>
-      </table>
+
+      <DataTable
+        :rows="users"
+        :columns="accountColumns"
+        row-key="username"
+        initial-sort-key="username"
+        :loading="busy"
+        has-actions
+        :empty-text="t('No entries.')"
+      >
+        <template #cell-username="{ row }">
+          <span class="user-name-cell">
+            <strong>{{ row.username }}</strong>
+            <StatusPill v-if="row.username === currentUsername" tone="info">
+              {{ t("you") }}
+            </StatusPill>
+          </span>
+        </template>
+
+        <template #cell-role="{ row }">
+          <v-select
+            :model-value="row.role"
+            :items="roles"
+            density="compact"
+            hide-details
+            variant="plain"
+            class="role-select"
+            :aria-label="t('Role')"
+            @update:model-value="(value) => value && changeRole(row, value as Role)"
+          >
+            <template #selection="{ item }">
+              <StatusPill :tone="roleTone(row.role)">{{ item.title }}</StatusPill>
+            </template>
+          </v-select>
+        </template>
+
+        <template #cell-must_change_password="{ row }">
+          <StatusPill :tone="row.must_change_password ? 'warning' : 'success'">
+            {{ row.must_change_password ? t("yes") : t("no") }}
+          </StatusPill>
+        </template>
+
+        <template #cell-password_expires_in_days="{ row }">
+          {{ expiryLabel(row) }}
+        </template>
+
+        <template #actions="{ row }">
+          <RowActionBtn
+            icon="mdi-key-variant"
+            :disabled="row.source === 'oidc'"
+            :title="row.source === 'oidc' ? t('The identity provider manages this account') : t('Reset password')"
+            @click="resetTarget = row.username"
+          >
+            {{ t("Reset password") }}
+          </RowActionBtn>
+          <RowActionBtn
+            tone="error"
+            icon="mdi-delete-outline"
+            :disabled="row.username === currentUsername"
+            :title="row.username === currentUsername ? t('The own account cannot be deleted') : t('Delete')"
+            @click="pendingDelete = row.username"
+          >
+            {{ t("Delete") }}
+          </RowActionBtn>
+        </template>
+      </DataTable>
     </v-card>
 
     <v-card class="content-card">
       <div class="card-heading">
         <h3>{{ t("Password rules") }}</h3>
-        <v-btn variant="text" size="small" :loading="policySaving" @click="savePolicy">{{ t("Save") }}</v-btn>
+        <v-btn color="primary" variant="tonal" size="small" rounded="pill" :loading="policySaving" @click="savePolicy">
+          {{ t("Save") }}
+        </v-btn>
       </div>
-      <v-alert v-if="policyNotice" type="success" variant="tonal" density="compact" class="run-error">{{ policyNotice }}</v-alert>
-      <div class="user-form">
+      <v-alert v-if="policyNotice" type="success" variant="tonal" density="compact" class="policy-alert">
+        {{ policyNotice }}
+      </v-alert>
+      <div class="policy-grid">
         <v-text-field
           v-model.number="policy.min_length"
           type="number"
@@ -282,11 +361,6 @@ onMounted(load);
           density="compact"
           hide-details
         />
-        <v-checkbox v-model="policy.require_letter" :label="t('A letter')" density="compact" hide-details />
-        <v-checkbox v-model="policy.require_digit" :label="t('A digit')" density="compact" hide-details />
-        <v-checkbox v-model="policy.require_symbol" :label="t('A special character')" density="compact" hide-details />
-      </div>
-      <div class="user-form">
         <v-text-field
           v-model="policy.allowed_symbols"
           :label="t('Allowed special characters')"
@@ -294,7 +368,6 @@ onMounted(load);
           hide-details
           :disabled="!policy.require_symbol"
         />
-        <v-checkbox v-model="neverExpires" :label="t('Never expires')" density="compact" hide-details />
         <v-text-field
           v-model.number="policy.max_age_days"
           type="number"
@@ -306,14 +379,22 @@ onMounted(load);
           :disabled="neverExpires"
         />
       </div>
-      <p class="muted small-note">{{ t("Changes apply to the next password that is set. The rules live in the configuration file and are edited only here.") }}</p>
+      <div class="policy-toggles">
+        <v-checkbox v-model="policy.require_letter" :label="t('A letter')" density="compact" hide-details />
+        <v-checkbox v-model="policy.require_digit" :label="t('A digit')" density="compact" hide-details />
+        <v-checkbox v-model="policy.require_symbol" :label="t('A special character')" density="compact" hide-details />
+        <v-checkbox v-model="neverExpires" :label="t('Never expires')" density="compact" hide-details />
+      </div>
+      <p class="filter-note muted small-note">
+        {{ t("Changes apply to the next password that is set. The rules live in the configuration file and are edited only here.") }}
+      </p>
     </v-card>
 
     <v-card class="content-card">
       <div class="card-heading">
         <h3>{{ t("New account") }}</h3>
       </div>
-      <div class="user-form">
+      <div class="create-grid">
         <v-text-field v-model="username" :label="t('Username')" density="compact" hide-details />
         <v-select v-model="role" :items="roles" :label="t('Role')" density="compact" hide-details />
         <v-text-field
@@ -324,84 +405,173 @@ onMounted(load);
           density="compact"
           hide-details
         />
-        <v-btn color="primary" :loading="busy" @click="submitCreate">
+        <v-btn color="primary" rounded="pill" class="create-btn" :loading="busy" @click="submitCreate">
           {{ t("Create account") }}
         </v-btn>
       </div>
-      <p class="muted small-note">
-        {{ t("The account has to replace this password at the first sign-in.") }}
-      </p>
-      <p class="muted small-note">{{ t("The password needs") }}: {{ policyHints.join(" · ") }}</p>
-      <p v-if="password" class="muted small-note" :class="{ warning: describeProblems(password) }">
-        <template v-if="describeProblems(password)">{{ t("Missing: {rules}", { rules: describeProblems(password) }) }}</template>
-        <template v-else>{{ t("All rules are met.") }}</template>
-      </p>
+      <div class="create-notes">
+        <p class="muted small-note">
+          {{ t("The account has to replace this password at the first sign-in.") }}
+        </p>
+        <p class="muted small-note">{{ t("The password needs") }}: {{ policyHints.join(" · ") }}</p>
+        <p v-if="password" class="muted small-note" :class="{ 'error-text': describeProblems(password) }">
+          <template v-if="describeProblems(password)">{{ t("Missing: {rules}", { rules: describeProblems(password) }) }}</template>
+          <template v-else>{{ t("All rules are met.") }}</template>
+        </p>
+      </div>
     </v-card>
 
-    <v-dialog :model-value="resetTarget !== null" max-width="420" @update:model-value="(open) => { if (!open) resetTarget = null; }">
-      <v-card class="dialog-card">
-        <div class="card-heading"><h3>{{ t("Reset the password of {name}", { name: resetTarget ?? "" }) }}</h3></div>
-        <v-text-field
-          v-model="resetValue"
-          type="password"
-          :label="t('New initial password')"
-          autocomplete="new-password"
-          density="compact"
-          hide-details
-        />
-        <div class="dialog-actions">
-          <v-btn variant="text" @click="resetTarget = null">{{ t("Cancel") }}</v-btn>
-          <v-btn color="primary" :loading="busy" @click="submitReset">
+    <v-dialog
+      :model-value="resetTarget !== null"
+      max-width="460"
+      scrollable
+      @update:model-value="(open) => { if (!open) resetTarget = null; }"
+    >
+      <v-card class="dialog-shell">
+        <v-card-title class="dialog-header">
+          <span>{{ t("Reset the password of {name}", { name: resetTarget ?? "" }) }}</span>
+          <v-btn
+            icon="mdi-close"
+            variant="text"
+            size="small"
+            :aria-label="t('Close')"
+            @click="resetTarget = null"
+          />
+        </v-card-title>
+        <v-card-text class="dialog-body">
+          <v-text-field
+            v-model="resetValue"
+            type="password"
+            :label="t('New initial password')"
+            autocomplete="new-password"
+            density="compact"
+            hide-details
+          />
+        </v-card-text>
+        <v-card-actions class="dialog-footer">
+          <v-spacer />
+          <v-btn variant="text" rounded="pill" @click="resetTarget = null">{{ t("Cancel") }}</v-btn>
+          <v-btn color="primary" variant="flat" rounded="pill" :loading="busy" @click="submitReset">
             {{ t("Save") }}
           </v-btn>
-        </div>
+        </v-card-actions>
       </v-card>
     </v-dialog>
 
-    <v-dialog :model-value="pendingDelete !== null" max-width="420" @update:model-value="(open) => { if (!open) pendingDelete = null; }">
-      <v-card class="dialog-card">
-        <div class="card-heading"><h3>{{ t("Delete the account {name}?", { name: pendingDelete ?? "" }) }}</h3></div>
-        <p class="muted small-note">{{ t("The account loses access immediately.") }}</p>
-        <div class="dialog-actions">
-          <v-btn variant="text" @click="pendingDelete = null">{{ t("Cancel") }}</v-btn>
-          <v-btn color="error" :loading="busy" @click="confirmDelete">{{ t("Delete") }}</v-btn>
-        </div>
-      </v-card>
-    </v-dialog>
+    <ConfirmDialog
+      :model-value="pendingDelete !== null"
+      :title="t('Delete the account {name}?', { name: pendingDelete ?? '' })"
+      :message="t('The account loses access immediately.')"
+      confirm-color="error"
+      :confirm-label="t('Delete')"
+      :loading="busy"
+      :max-width="440"
+      @update:model-value="(open) => { if (!open) pendingDelete = null; }"
+      @confirm="confirmDelete"
+      @cancel="pendingDelete = null"
+    />
   </div>
 </template>
 
 <style scoped>
-.user-admin {
-  display: grid;
-  gap: 14px;
-}
-.role-select {
-  max-width: 170px;
-}
-.user-actions {
-  display: flex;
-  gap: 6px;
-  justify-content: flex-end;
-}
-.user-form {
-  display: flex;
-  flex-wrap: wrap;
+.table-card-title {
+  display: inline-flex;
+  align-items: center;
   gap: 10px;
+  flex-wrap: wrap;
+}
+
+.user-name-cell {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.role-select {
+  max-width: 190px;
+}
+
+.role-select :deep(.v-field__input) {
+  padding-top: 0;
+  padding-bottom: 0;
+  min-height: 28px;
   align-items: center;
 }
-.user-form > :deep(.v-field) {
-  min-width: 180px;
-  flex: 1 1 180px;
+
+.policy-alert {
+  margin-bottom: 14px;
 }
-.dialog-card {
-  padding: 16px 18px 18px;
+
+.policy-grid {
   display: grid;
-  gap: 12px;
+  grid-template-columns: repeat(3, minmax(170px, 1fr));
+  gap: 14px 16px;
+  margin-bottom: 12px;
 }
-.dialog-actions {
+
+.policy-toggles {
   display: flex;
-  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 6px 20px;
+  align-items: center;
+  margin-bottom: 10px;
+}
+
+.create-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(170px, 1fr)) auto;
+  gap: 14px 16px;
+  align-items: center;
+  margin-bottom: 12px;
+}
+
+.create-btn {
+  min-height: 40px;
+  padding-inline: 18px;
+}
+
+.create-notes {
+  display: grid;
+  gap: 4px;
+}
+
+.dialog-shell {
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+}
+
+.dialog-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 18px 24px;
+  border-bottom: 1px solid var(--border-subtle);
+  white-space: normal;
+  line-height: 1.35;
+}
+
+.dialog-body {
+  padding: 18px 24px;
+}
+
+.dialog-footer {
+  padding: 14px 24px;
+  border-top: 1px solid var(--border-subtle);
   gap: 8px;
+}
+
+@media (max-width: 900px) {
+  .policy-grid,
+  .create-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 600px) {
+  .policy-grid,
+  .create-grid {
+    grid-template-columns: 1fr;
+  }
 }
 </style>

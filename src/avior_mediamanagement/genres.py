@@ -43,8 +43,8 @@ _INFO_LINE_GENRES = (
 )
 
 # Series names that identify their genre on their own. Every entry is a proper
-# name, never a common word: "kommissar" only appears in crime series, "mord"
-# appears in film titles, episode names and song titles.
+# name, never a common word: "kommissar" occurs only in crime series, while "mord"
+# occurs in film titles, episode names and song titles.
 _TITLE_GENRES = (
     (
         "krimi",

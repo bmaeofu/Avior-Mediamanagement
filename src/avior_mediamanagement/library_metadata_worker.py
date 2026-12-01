@@ -279,7 +279,7 @@ class LibraryMetadataWorker:
                     break
                 else:
                     # Every row in this snapshot was attempted; failures remain
-                    # visibly incomplete instead of spinning on a bad share path.
+                    # visibly incomplete so the worker stops spinning on a bad share path.
                     break
 
 

@@ -3,7 +3,7 @@
 The comparison between a pool recording and a library copy asks about quality,
 and quality is a property of the file. Sidecars may be stale, missing or written
 for a different file, so nothing here reads a log: ffprobe opens the recording
-and answers. A file ffprobe cannot read has no facts - and is no usable copy.
+and answers. A file ffprobe cannot read provides no facts and is not a usable copy.
 """
 
 from __future__ import annotations

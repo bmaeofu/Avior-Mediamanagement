@@ -3,6 +3,8 @@
 /// knows whether it runs on Android, and a Windows click cannot be an intent://.
 /// It is chosen automatically and only shown as a small link, so an override
 /// stays possible without asking the operator to decide something we can detect.
+import { t } from "../i18n";
+
 defineProps<{ targets: string[]; modelValue: string }>();
 const emit = defineEmits<{ "update:modelValue": [value: string] }>();
 
@@ -15,7 +17,7 @@ function choose(name: string): void {
   <v-menu v-if="targets.length > 1" location="bottom end">
     <template #activator="{ props }">
       <button type="button" class="target-link" v-bind="props">
-        Playback: {{ modelValue }}
+        {{ t("Playback") }}: {{ modelValue }}
       </button>
     </template>
     <v-list density="compact">
@@ -35,10 +37,12 @@ function choose(name: string): void {
   background: none;
   border: none;
   padding: 0;
-  font-size: 12px;
-  color: #4c6b5b;
+  font-size: var(--text-xs);
+  color: var(--muted);
   cursor: pointer;
   text-decoration: underline dotted;
 }
-.target-link:hover { color: #1f4d3a; }
+.target-link:hover {
+  color: var(--accent);
+}
 </style>

@@ -96,8 +96,7 @@ export function sanitizePublicConfig(config: AppConfig): AppConfig {
 
 export function dumpConfig(config: AppConfig): string {
   return yaml.dump(sanitizePublicConfig(config), {
-    // No wrapping: a keyword list stays one line, so a separator is visible
-    // instead of the fold looking like one term per line.
+    // Keep each keyword list on one line so separators stay visible in YAML.
     lineWidth: -1,
     noRefs: true,
     sortKeys: false,
@@ -142,8 +141,8 @@ export function parseConfigYaml(source: string): AppConfig {
   return {
     ...parsed,
     server,
-    // Keep every other media key: series_prefixes and series_banners are part
-    // of the configuration and used to disappear on every save from the GUI.
+    // Keep every other media key (such as series_prefixes and series_banners)
+    // intact across GUI saves.
     media: { ...media, search_paths: media.search_paths as string[] },
     channels,
     film_rules: filmRules,
