@@ -1836,14 +1836,14 @@ async function applyLibraryMove(): Promise<void> {
       const movedPaths = new Set(result.moved.map((item) => String(item.path ?? "")));
       libraryMove.value = { ...move, sources: move.sources.filter((source) => !movedPaths.has(source)) };
       if (result.moved.length) {
-        await Promise.all([runGlobalSearch(), loadLibrary()]);
+        await Promise.all([runGlobalSearch(), loadLibrary(), loadSeriesCatalog(true)]);
         if (move.series) await onLoadSeries();
       }
       return;
     }
     libraryMoveOpen.value = false;
     libraryMove.value = null;
-    await Promise.all([runGlobalSearch(), loadLibrary()]);
+    await Promise.all([runGlobalSearch(), loadLibrary(), loadSeriesCatalog(true)]);
     if (move.series) await onLoadSeries();
   } catch (error) {
     libraryMoveError.value = errorMessage(error);
@@ -5063,6 +5063,17 @@ onBeforeUnmount(() => {
                                               <td>{{ row.episodes }}</td>
                                               <td class="row-actions">
                                                 <v-btn size="x-small" variant="text" color="primary" prepend-icon="mdi-playlist-play" @click="openSeriesEpisodes(row.name)">{{ t("Show episodes") }}</v-btn>
+                                                <!-- Moves the series directory as a whole: the route expands
+                                                     the one indexed recording to every episode and keeps
+                                                     the folder, instead of scattering single files. -->
+                                                <v-btn
+                                                  v-if="session?.role === 'admin' && row.path"
+                                                  size="x-small"
+                                                  variant="text"
+                                                  color="primary"
+                                                  prepend-icon="mdi-folder-move-outline"
+                                                  @click="openLibraryMove(row.path ? [row.path] : [], true, row.name)"
+                                                >{{ t("Move") }}</v-btn>
                                               </td>
                                             </tr>
                                           </tbody>

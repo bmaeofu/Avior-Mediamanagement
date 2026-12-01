@@ -2011,6 +2011,9 @@ def library_series(
 
     # Keep full-library counts separate from the per-record filter membership.
     aggregates: dict[str, tuple[str, set[str], set[str], bool]] = {}
+    # One indexed recording per series, so "move the whole series" has a source
+    # the move route can validate before it expands to every episode.
+    first_paths: dict[str, str] = {}
     for movie in library_movies:
         key, name, episode = _series_parts_for_movie(
             movie, episode_patterns, catalog_keys, metadata_rows
@@ -2053,6 +2056,7 @@ def library_series(
             if date_to and (recorded_date is None or recorded_date > date_to):
                 record_matches = False
         aggregates[key] = (name, episode_keys, season_keys, matched or record_matches)
+        first_paths.setdefault(key, movie.path.as_posix())
 
     # One recording is a film, not a series: the catalog lists a work only when
     # at least two distinct episodes exist. Copies of one episode collapse into
@@ -2061,6 +2065,7 @@ def library_series(
         {
             "key": key,
             "name": name,
+            "path": first_paths.get(key),
             "seasons": len(seasons) if seasons else None,
             "episodes": len(episodes),
         }

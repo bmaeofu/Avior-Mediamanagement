@@ -4073,18 +4073,22 @@ def create_app(
             if payload.series_name:
                 patterns = service.config.series.episode_patterns
                 wanted = series_key(payload.series_name.strip(), patterns)
-
-                def movie_series_key(path: Path) -> str:
-                    segments = [part.strip() for part in path.stem.split(" - ") if part.strip()]
-                    head = next(
-                        (part for part in segments if re.search(r"\(\s*\d{1,6}\s*\)$", part)),
-                        segments[0] if segments else path.stem,
-                    )
-                    return series_key(head, patterns)
-
+                # The same split the catalog uses: the sidecar's series name
+                # wins over the file head, so a two-part film and a cleaned
+                # label resolve to the same set of recordings.
+                worker = service.library_metadata_worker
+                with worker.lock:
+                    metadata_rows = dict(worker.rows)
+                known_keys = procedures_module._recognized_series_keys(
+                    tuple(library.movies), patterns, metadata_rows
+                )
                 complete_series = [
-                    movie.path for movie in library.movies
-                    if movie_series_key(movie.path) == wanted
+                    movie.path
+                    for movie in library.movies
+                    if procedures_module._series_parts_for_movie(
+                        movie, patterns, known_keys, metadata_rows
+                    )[0]
+                    == wanted
                 ]
                 if not complete_series:
                     raise HTTPException(status_code=404, detail=f"Keine indizierten Episoden für Serie: {payload.series_name}")

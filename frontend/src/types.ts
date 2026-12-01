@@ -343,6 +343,8 @@ export interface MetadataIndexProgress {
 export interface SeriesCatalogRow {
   key: string;
   name: string;
+  /** One recording of the series, the source a whole-series move validates. */
+  path?: string | null;
   seasons: number | null;
   episodes: number;
 }

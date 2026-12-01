@@ -673,7 +673,7 @@ mistaken for a value:
 | **DESC** | outlined, with a text icon | the plot — from the `.txt`, the `.log` header or the EPG |
 | **RECINFO** | outlined, with a document icon | the text files beside the recording; the dialog names the file and its full path on top |
 | **Files** | outlined, with a document icon | the text files of the existing copy the plan compared against (Timer plan only) |
-| **Move** | outlined, with a folder icon | moves the recording, or the whole series folder, to a genre folder; the picker offers the **first level under `/media/tv`** only (`FilmeHD`, `KrimiHD`, …) |
+| **Move** | outlined, with a folder icon | moves the recording, or the whole series folder, to a genre folder; the picker offers the **first level under `/media/tv`** only (`FilmeHD`, `KrimiHD`, …). The series catalog carries the same button on every row: one click moves the series **directory** with all its episodes |
 | **Exclude** | outlined, red | removes the timer (Timers only) |
 | **Clear filters** | icon only, with a tooltip | resets every field of the bar it sits in |
 | `Scheduled` · `Recording` · `Completed` | **chip**, pill-shaped | a state, not an action |
