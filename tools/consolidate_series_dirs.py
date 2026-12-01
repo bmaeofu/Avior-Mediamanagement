@@ -52,8 +52,12 @@ def pick_report_dir(explicit: Path | None) -> Path:
     if explicit is not None:
         return explicit
     for candidate in DEFAULT_REPORTS:
+        # Auf Windows ist "/mnt/user/..." ein gueltiger absoluter Pfad auf C: -
+        # nur ein vorhandenes Elternverzeichnis belegt, dass die Freigabe da ist.
+        if not candidate.parent.is_dir():
+            continue
         try:
-            candidate.parent.mkdir(parents=True, exist_ok=True)
+            candidate.mkdir(parents=True, exist_ok=True)
             return candidate
         except OSError:
             continue
@@ -187,7 +191,7 @@ def write_plan(reports: Path, moves: list[dict[str, object]], skipped: list[dict
     return plan_md, plan_json
 
 
-def apply(reports: Path, moves: list[dict[str, object]]) -> int:
+def apply(reports: Path, moves: list[dict[str, object]], root: Path) -> int:
     reports.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
     undo_path = reports / f"series-consolidate-{stamp}.undo.json"
@@ -202,6 +206,11 @@ def apply(reports: Path, moves: list[dict[str, object]]) -> int:
         # Vor der Umbenennung schreiben: ein Abbruch laesst sich immer zuruecknehmen.
         undo_path.write_text(json.dumps({"moves": journal}, ensure_ascii=False, indent=2), encoding="utf-8")
         try:
+            # Nur innerhalb der Medienwurzel: ein Plan-Eintrag ausserhalb ist ein
+            # Fehler, keine Umbenennung wert.
+            if not (source.is_relative_to(root) and target.is_relative_to(root)):
+                entry["status"] = "skipped: outside the media root"
+                continue
             target.parent.mkdir(parents=True, exist_ok=True)
             if target.exists():
                 entry["status"] = "skipped: target exists"
@@ -298,7 +307,7 @@ def main(argv: list[str]) -> int:
     if not args.apply:
         print("Trockenlauf - nichts veraendert. Mit --apply ausfuehren.")
         return 0
-    return 1 if apply(reports, moves) else 0
+    return 1 if apply(reports, moves, root) else 0
 
 
 if __name__ == "__main__":

@@ -51,7 +51,7 @@ def test_apply_and_undo_restore_the_original_paths(tmp_path: Path) -> None:
     fixture(root)
     moves, _ = tool.plan_moves(root, tool.series_groups(root))
 
-    assert tool.apply(reports, moves) == 0
+    assert tool.apply(reports, moves, root) == 0
     assert (root / "DokHD/SerieX/SerieX - Folge drei.mkv").is_file()
     assert (root / "DokHD/SerieX/SerieX - Folge drei-poster.jpg").is_file()
     assert not (root / "KrimiHD/SerieX/SerieX - Folge drei.mkv").exists()
@@ -78,7 +78,7 @@ def test_an_existing_target_is_never_overwritten(tmp_path: Path) -> None:
         target.write_bytes(data)
 
     moves, skipped = tool.plan_moves(root, tool.series_groups(root))
-    assert tool.apply(reports, moves) == 0
+    assert tool.apply(reports, moves, root) == 0
 
     # KrimiHD hat zwei Folgen und ist das Ziel; die gleichnamigen DokHD-Dateien
     # bleiben liegen, statt das Ziel zu ueberschreiben.
