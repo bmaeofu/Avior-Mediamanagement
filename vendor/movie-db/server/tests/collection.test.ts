@@ -64,6 +64,11 @@ describe("Sammlung", () => {
     expect(inception.poster_url).toBe("/media/tv/FilmeHD3/Inception-poster.jpg");
     // Der rohe Dateipfad bleibt ein Internum der Antwort.
     expect(inception.datei_pfade).toBeUndefined();
+    // Das Poster wird gespeichert: der naechste Aufruf sucht nicht wieder.
+    const gespeichert = db
+      .prepare("SELECT poster_url FROM movies WHERE tmdb_id = 27205")
+      .get() as { poster_url: string };
+    expect(gespeichert.poster_url).toBe("/media/tv/FilmeHD3/Inception-poster.jpg");
   });
 
   it("paginiert mit limit/offset und liefert Gesamtgenre als Facette", async () => {

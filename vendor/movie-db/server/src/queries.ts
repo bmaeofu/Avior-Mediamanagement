@@ -80,6 +80,14 @@ export function listMovieViews(
       }
     }
     const poster = r.poster_url ?? localPoster?.(dateien) ?? null;
+    if (poster !== null && poster !== r.poster_url) {
+      // Self-heal once: the file beside the recording is the poster this row
+      // was missing, and the next view must not search the disk again.
+      db.prepare("UPDATE movies SET poster_url = ? WHERE tmdb_id = ? AND poster_url IS NULL").run(
+        poster,
+        r.tmdb_id
+      );
+    }
     const { datei_pfade: _ignored, ...rest } = r;
     return {
     ...rest,

@@ -69,7 +69,8 @@ container resolves a stored path at the direct place first and then under
 `MEDIA_PATH_PREFIX` (default `/media/tv`), which is what makes the posters and
 file links of the Kodi entries appear. A movie whose database row has no
 `poster_url` gets the Kodi poster beside the recording (`<Name>-poster.jpg`) -
-the files are there even when the scrape never stored the URL. The Kodi root
+the files are there even when the scrape never stored the URL. The path is written
+back on that first view, so the disk is searched once per film. The Kodi root
 (`/media`) is removed
 before joining: `…/media/tv/media/FilmeHD/…` never existed, and the player
 received a path that does not resolve. **Abspielen** hands the *resolved* path to
