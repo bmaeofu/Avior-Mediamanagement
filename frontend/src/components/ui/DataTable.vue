@@ -128,14 +128,23 @@ function columnStyle(col: DataTableColumn<T>): Record<string, string> | undefine
   return style;
 }
 
+function alignClasses(col: DataTableColumn<T>): Record<string, boolean> {
+  const isRight = col.align === "right" || Boolean(col.numeric);
+  const isCenter = !isRight && col.align === "center";
+  return {
+    "dt-align-right": isRight,
+    "dt-align-center": isCenter,
+    "dt-align-left": !isRight && !isCenter,
+  };
+}
+
 function cellClasses(col: DataTableColumn<T>): (string | Record<string, boolean> | undefined)[] {
   return [
     col.cellClass,
+    alignClasses(col),
     {
       "dt-num": Boolean(col.numeric),
       "dt-nowrap": Boolean(col.nowrap),
-      "dt-align-right": col.align === "right" || Boolean(col.numeric),
-      "dt-align-center": col.align === "center",
     },
   ];
 }
@@ -143,11 +152,10 @@ function cellClasses(col: DataTableColumn<T>): (string | Record<string, boolean>
 function headerClasses(col: DataTableColumn<T>): (string | Record<string, boolean> | undefined)[] {
   return [
     col.headerClass,
+    alignClasses(col),
     {
       "dt-sortable": isSortable(col),
       "dt-sortable--active": sorter.isColumnActive(col),
-      "dt-align-right": col.align === "right" || Boolean(col.numeric),
-      "dt-align-center": col.align === "center",
     },
   ];
 }
@@ -271,7 +279,11 @@ function onRowKeydown(row: T, event: KeyboardEvent): void {
                   :value="row[col.key]"
                   :index="index"
                 >
-                  {{ row[col.key] ?? "—" }}
+                  <span
+                    v-if="row[col.key] === undefined || row[col.key] === null || row[col.key] === ''"
+                    class="dt-empty-val"
+                  >—</span>
+                  <template v-else>{{ row[col.key] }}</template>
                 </slot>
               </td>
 

@@ -69,6 +69,7 @@ const capColumns = computed<DataTableColumn<TimerMovieGroup>[]>(() => [
     key: "openCount",
     label: t("Open timers / cap"),
     numeric: true,
+    align: "right",
     nowrap: true,
     sortBy: (row) => row.openCount,
   },
@@ -485,7 +486,10 @@ const capColumns = computed<DataTableColumn<TimerMovieGroup>[]>(() => [
           </template>
 
           <template #cell-serviceDates="{ row }">
-            <span class="dt-date">{{ row.serviceDates.join(", ") || "—" }}</span>
+            <span v-if="row.serviceDates.length" class="dt-date">{{
+              row.serviceDates.join(", ")
+            }}</span>
+            <span v-else class="dt-empty-val">-</span>
           </template>
 
           <template #cell-state="{ row }">

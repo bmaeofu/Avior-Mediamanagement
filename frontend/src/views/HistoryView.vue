@@ -28,6 +28,7 @@ const runColumns = computed<DataTableColumn<RunSummary>[]>(() => [
     key: "duration",
     label: t("Duration"),
     numeric: true,
+    align: "right",
     nowrap: true,
     defaultDesc: true,
     sortBy: (row) => runSeconds(row),
@@ -46,6 +47,7 @@ const runColumns = computed<DataTableColumn<RunSummary>[]>(() => [
     key: "added",
     label: t("Added"),
     numeric: true,
+    align: "right",
     defaultDesc: true,
     sortBy: (row) => row.added,
   },
@@ -53,6 +55,7 @@ const runColumns = computed<DataTableColumn<RunSummary>[]>(() => [
     key: "edited",
     label: t("Edited"),
     numeric: true,
+    align: "right",
     defaultDesc: true,
     sortBy: (row) => row.edited,
   },
@@ -60,6 +63,7 @@ const runColumns = computed<DataTableColumn<RunSummary>[]>(() => [
     key: "deleted",
     label: t("Deleted"),
     numeric: true,
+    align: "right",
     defaultDesc: true,
     sortBy: (row) => row.deleted,
   },
@@ -67,6 +71,7 @@ const runColumns = computed<DataTableColumn<RunSummary>[]>(() => [
     key: "skipped",
     label: t("Skipped"),
     numeric: true,
+    align: "right",
     defaultDesc: true,
     sortBy: (row) => row.skipped,
   },
@@ -74,6 +79,7 @@ const runColumns = computed<DataTableColumn<RunSummary>[]>(() => [
     key: "managed",
     label: t("Managed"),
     numeric: true,
+    align: "right",
     defaultDesc: true,
     sortBy: (row) => row.managed_timers,
   },
@@ -81,6 +87,7 @@ const runColumns = computed<DataTableColumn<RunSummary>[]>(() => [
     key: "events",
     label: t("Events"),
     numeric: true,
+    align: "right",
     defaultDesc: true,
     sortBy: (row) => row.epg_events,
   },
@@ -88,6 +95,7 @@ const runColumns = computed<DataTableColumn<RunSummary>[]>(() => [
     key: "library",
     label: t("Library"),
     numeric: true,
+    align: "right",
     defaultDesc: true,
     sortBy: (row) => row.library_movies,
   },
@@ -161,7 +169,8 @@ const historyColumns = computed<DataTableColumn<HistoryEntry>[]>(() => [
             {{ core.formatDate(row.started_at) }}
           </template>
           <template #cell-duration="{ row }">
-            {{ runDuration(row) }}
+            <template v-if="(runSeconds(row) ?? -1) >= 0">{{ runDuration(row) }}</template>
+            <span v-else class="dt-empty-val">-</span>
           </template>
           <template #cell-status="{ row }">
             <StatusPill :tone="statusTone(row.status)">{{ tServer(row.status) }}</StatusPill>
@@ -174,9 +183,24 @@ const historyColumns = computed<DataTableColumn<HistoryEntry>[]>(() => [
           <template #cell-edited="{ row }">{{ row.edited }}</template>
           <template #cell-deleted="{ row }">{{ row.deleted }}</template>
           <template #cell-skipped="{ row }">{{ row.skipped }}</template>
-          <template #cell-managed="{ row }">{{ row.managed_timers ?? "—" }}</template>
-          <template #cell-events="{ row }">{{ row.epg_events ?? "—" }}</template>
-          <template #cell-library="{ row }">{{ row.library_movies ?? "—" }}</template>
+          <template #cell-managed="{ row }">
+            <template v-if="row.managed_timers !== null && row.managed_timers !== undefined">
+              {{ row.managed_timers }}
+            </template>
+            <span v-else class="dt-empty-val">-</span>
+          </template>
+          <template #cell-events="{ row }">
+            <template v-if="row.epg_events !== null && row.epg_events !== undefined">
+              {{ row.epg_events }}
+            </template>
+            <span v-else class="dt-empty-val">-</span>
+          </template>
+          <template #cell-library="{ row }">
+            <template v-if="row.library_movies !== null && row.library_movies !== undefined">
+              {{ row.library_movies }}
+            </template>
+            <span v-else class="dt-empty-val">-</span>
+          </template>
         </DataTable>
       </v-card>
     </section>

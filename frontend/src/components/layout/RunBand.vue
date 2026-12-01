@@ -5,7 +5,15 @@ import { t, tServer } from "../../i18n";
 
 const { core } = useAppState();
 
-const isRunning = computed(() => core.status.value?.status === "running");
+const activePhase = computed(() => {
+  const raw = core.status.value?.phase?.trim() ?? "";
+  return raw.toLowerCase() === "idle" ? "" : raw;
+});
+
+const visible = computed(() => {
+  if (core.reconciling.value) return true;
+  return core.status.value?.status === "running" && activePhase.value.length > 0;
+});
 
 const nowTick = ref(Date.now());
 let tickTimer: ReturnType<typeof setInterval> | undefined;
@@ -25,7 +33,7 @@ function stopTicker(): void {
 }
 
 watch(
-  isRunning,
+  visible,
   (running) => {
     if (running) {
       startTicker();
@@ -50,10 +58,10 @@ const elapsedLabel = computed(() => {
 </script>
 
 <template>
-  <div v-if="isRunning" class="run-band" role="status" aria-live="polite">
+  <div v-if="visible" class="run-band" role="status" aria-live="polite">
     <v-progress-linear indeterminate color="primary" height="3" />
     <div class="run-band-body">
-      <span class="run-band-stage">{{ t(core.status.value?.phase || "starting") }}</span>
+      <span class="run-band-stage">{{ t(activePhase || "starting") }}</span>
       <span v-if="core.status.value?.phase_detail" class="run-band-detail">
         {{ tServer(core.status.value.phase_detail) }}
       </span>

@@ -341,6 +341,7 @@ function onSuggestValues(payload: {
 }
 
 .nav-strip {
+  min-height: 46px;
   background: var(--bg-canvas, var(--surface));
   border-bottom: 1px solid var(--border-subtle, var(--border));
   max-width: 100%;
@@ -355,18 +356,27 @@ function onSuggestValues(payload: {
 
 .nav-strip :deep(.section-tabs) {
   border-bottom: 0;
-  margin-bottom: 0;
+  margin: 0;
+}
+
+.nav-strip :deep(.v-slide-group__content) {
+  gap: 4px;
 }
 
 .nav-strip :deep(.v-tab.v-btn) {
-  height: 44px;
-  min-height: 44px;
-  padding-inline: 14px;
+  height: 46px;
+  min-height: 46px;
+  padding: 0 14px;
+  margin: 0;
   font-size: 13.5px;
   font-weight: 500;
   text-transform: none;
   letter-spacing: -0.005em;
   color: var(--text-secondary, var(--ink-secondary));
+}
+
+.nav-strip :deep(.v-tab.v-btn:first-child) {
+  padding-left: 12px;
 }
 
 .nav-strip :deep(.v-tab.v-tab--selected) {
@@ -396,22 +406,22 @@ function onSuggestValues(payload: {
 
 @media (max-width: 720px) {
   .nav-strip__inner {
-    padding: 0 12px;
+    padding: 0 14px;
   }
 
   .page-main {
-    padding: 12px 14px 24px;
+    padding: 14px 14px 24px;
   }
 }
 
 @media (max-width: 480px) {
-  .nav-strip__inner {
-    padding: 0 8px;
+  .nav-strip :deep(.v-tab.v-btn) {
+    padding: 0 10px;
+    font-size: 13px;
   }
 
-  .nav-strip :deep(.v-tab.v-btn) {
-    padding-inline: 10px;
-    font-size: 13px;
+  .nav-strip :deep(.v-tab.v-btn:first-child) {
+    padding-left: 10px;
   }
 }
 </style>

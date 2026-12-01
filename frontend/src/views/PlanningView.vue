@@ -48,6 +48,28 @@ function originLabel(item: DecisionResult): string {
   return t("Unresolved");
 }
 
+function isRedundantDetail(
+  pillText: string | null | undefined,
+  detailText: string | null | undefined,
+): boolean {
+  const a = (pillText ?? "").trim().toLowerCase();
+  const b = (detailText ?? "").trim().toLowerCase();
+  return !b || (a !== "" && a === b);
+}
+
+function showRuleDetail(item: DecisionResult): boolean {
+  if (item.origin === "llm" && item.confidence !== null) return true;
+  return !isRedundantDetail(tServer(item.action), originLabel(item));
+}
+
+function timerPlanDetail(item: DecisionResult): string {
+  return item.file_name || item.movie_key || t("No canonical identity");
+}
+
+function showTimerDetail(item: DecisionResult): boolean {
+  return !isRedundantDetail(tServer(item.timer_action), timerPlanDetail(item));
+}
+
 // Map selected movie_keys back to row keys for DataTable checkbox state
 const selectedDecisionRowKeys = computed<Set<string>>(() => {
   const keys = planning.selectedDecisionKeys.value;
@@ -106,6 +128,7 @@ const decisionColumns = computed<DataTableColumn<DecisionResult>[]>(() => [
     key: "runtime",
     label: t("Runtime"),
     numeric: true,
+    align: "right",
     nowrap: true,
     sortBy: (row) => programmeMinutes(row.event.start, row.event.stop),
   },
@@ -142,6 +165,7 @@ const includeColumns = computed<DataTableColumn<IncludeRow>[]>(() => [
     key: "airings",
     label: t("Airings"),
     numeric: true,
+    align: "right",
     nowrap: true,
     sortBy: (row) => row.airings,
   },
@@ -411,28 +435,35 @@ const exclusionColumns = computed<DataTableColumn<ExcludedSeries>[]>(() => [
           </template>
 
           <template #cell-runtime="{ row }">
-            {{ decisionRuntime(row) }}
+            <template v-if="programmeMinutes(row.event.start, row.event.stop) !== null">
+              {{ decisionRuntime(row) }}
+            </template>
+            <span v-else class="dt-empty-val">-</span>
           </template>
 
           <template #cell-rule="{ row }">
-            <StatusPill :tone="toTone(actionColor(row.action))" :wrap="true">
-              {{ tServer(row.action) }}
-            </StatusPill>
-            <span class="dt-subtitle">
-              {{ originLabel(row) }}
-              <span v-if="row.origin === 'llm' && row.confidence !== null">
-                · {{ t("Confidence {percent}%", { percent: Math.round(row.confidence * 100) }) }}
+            <div class="decision-stack">
+              <StatusPill :tone="toTone(actionColor(row.action))" :wrap="true">
+                {{ tServer(row.action) }}
+              </StatusPill>
+              <span v-if="showRuleDetail(row)" class="decision-detail">
+                {{ originLabel(row) }}
+                <span v-if="row.origin === 'llm' && row.confidence !== null">
+                  · {{ t("Confidence {percent}%", { percent: Math.round(row.confidence * 100) }) }}
+                </span>
               </span>
-            </span>
+            </div>
           </template>
 
           <template #cell-timer="{ row }">
-            <StatusPill :tone="toTone(actionColor(row.timer_action))" :wrap="true">
-              {{ tServer(row.timer_action) }}
-            </StatusPill>
-            <span class="dt-subtitle">
-              {{ row.file_name || row.movie_key || t("No canonical identity") }}
-            </span>
+            <div class="decision-stack">
+              <StatusPill :tone="toTone(actionColor(row.timer_action))" :wrap="true">
+                {{ tServer(row.timer_action) }}
+              </StatusPill>
+              <span v-if="showTimerDetail(row)" class="decision-detail">
+                {{ timerPlanDetail(row) }}
+              </span>
+            </div>
           </template>
 
           <template #cell-reason="{ row }">
@@ -481,7 +512,7 @@ const exclusionColumns = computed<DataTableColumn<ExcludedSeries>[]>(() => [
 
             <RowActionBtn
               v-if="row.event.description"
-              tone="info"
+              tone="neutral"
               icon="mdi-text-box-outline"
               @click="dialogs.showEventDescription(row)"
             >
@@ -564,18 +595,20 @@ const exclusionColumns = computed<DataTableColumn<ExcludedSeries>[]>(() => [
           </template>
 
           <template #cell-next="{ row }">
-            <span class="dt-date">{{ row.next_start ? core.formatDate(row.next_start) : "—" }}</span>
+            <span v-if="row.next_start" class="dt-date">{{ core.formatDate(row.next_start) }}</span>
+            <span v-else class="dt-empty-val">-</span>
           </template>
 
           <template #cell-channel="{ row }">
-            {{ row.next_channel || "—" }}
+            <template v-if="row.next_channel">{{ row.next_channel }}</template>
+            <span v-else class="dt-empty-val">-</span>
           </template>
 
           <template #cell-plan="{ row }">
             <StatusPill v-if="row.next_plan" :tone="toTone(actionColor(row.next_plan))">
               {{ tServer(row.next_plan) }}
             </StatusPill>
-            <span v-else class="muted">—</span>
+            <span v-else class="dt-empty-val">-</span>
           </template>
 
           <template #cell-added="{ row }">
@@ -744,5 +777,19 @@ const exclusionColumns = computed<DataTableColumn<ExcludedSeries>[]>(() => [
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
+}
+
+.decision-stack {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  max-width: 300px;
+}
+
+.decision-detail {
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--text-secondary);
 }
 </style>

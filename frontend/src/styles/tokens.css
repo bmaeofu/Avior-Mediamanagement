@@ -154,69 +154,70 @@
 [data-theme='dark'] {
   color-scheme: dark;
 
-  /* Core tg-viewer Dark palette */
-  --bg-canvas: #111113;
-  --bg-sidebar: #161618;
-  --bg-toolbar: rgba(17, 17, 19, 0.9);
-  --bg-surface: #18181b;
-  --bg-surface-translucent: rgba(24, 24, 27, 0.9);
-  --bg-elevated: rgba(255, 255, 255, 0.06);
-  --bg-control: #222226;
-  --bg-hover: #222226;
-  --bg-active: rgba(10, 132, 255, 0.18);
-  --bg-active-unfocused: rgba(255, 255, 255, 0.08);
-  --bg-code: #131316;
+  /* Calm Material You (M3) Dark tonal palette */
+  --bg-canvas: #121417;
+  --bg-sidebar: #16191d;
+  --bg-toolbar: rgba(18, 20, 23, 0.92);
+  --bg-surface: #1d2127;
+  --bg-surface-translucent: rgba(29, 33, 39, 0.92);
+  --bg-elevated: #252a32;
+  --bg-control: #252a32;
+  --bg-hover: #2c323c;
+  --bg-active: rgba(138, 180, 248, 0.16);
+  --bg-active-unfocused: rgba(226, 232, 240, 0.08);
+  --bg-code: #181c21;
   --bg-overlay: rgba(0, 0, 0, 0.56);
 
-  --border-subtle: rgba(255, 255, 255, 0.08);
-  --border-default: rgba(255, 255, 255, 0.11);
-  --border-strong: rgba(255, 255, 255, 0.2);
+  --border-subtle: rgba(226, 232, 240, 0.09);
+  --border-default: rgba(226, 232, 240, 0.14);
+  --border-strong: rgba(226, 232, 240, 0.24);
 
-  --text-primary: #f4f4f5;
-  --text-secondary: #a1a1aa;
-  --text-muted: #8e8e93;
-  --text-inverse: #ffffff;
+  --text-primary: #f1f5f9;
+  --text-secondary: #d4dce6;
+  --text-muted: #b0bccb;
+  --text-inverse: #0f172a;
 
-  --accent: #0a84ff;
-  --accent-hover: #409cff;
-  --accent-soft: rgba(10, 132, 255, 0.14);
-  --accent-border: rgba(10, 132, 255, 0.34);
+  /* Soft Material You pastel tonal accents */
+  --accent: #8ab4f8;
+  --accent-hover: #a8c7fa;
+  --accent-soft: rgba(138, 180, 248, 0.14);
+  --accent-border: rgba(138, 180, 248, 0.30);
 
-  --add: #30d158;
-  --add-dot: #30d158;
-  --add-bg: rgba(48, 209, 88, 0.09);
-  --add-border: rgba(48, 209, 88, 0.22);
+  --add: #81c995;
+  --add-dot: #81c995;
+  --add-bg: rgba(129, 201, 149, 0.13);
+  --add-border: rgba(129, 201, 149, 0.28);
 
-  --change: #ff9f0a;
-  --change-dot: #ff9f0a;
-  --change-bg: rgba(255, 159, 10, 0.09);
-  --change-border: rgba(255, 159, 10, 0.22);
+  --change: #f5c27b;
+  --change-dot: #f5c27b;
+  --change-bg: rgba(245, 194, 123, 0.13);
+  --change-border: rgba(245, 194, 123, 0.28);
 
-  --destroy: #ff453a;
-  --destroy-dot: #ff453a;
-  --destroy-bg: rgba(255, 69, 58, 0.1);
-  --destroy-border: rgba(255, 69, 58, 0.24);
+  --destroy: #f28b82;
+  --destroy-dot: #f28b82;
+  --destroy-bg: rgba(242, 139, 130, 0.13);
+  --destroy-border: rgba(242, 139, 130, 0.28);
 
-  --skipped: #bf5af2;
-  --skipped-dot: #bf5af2;
-  --skipped-bg: rgba(191, 90, 242, 0.1);
-  --skipped-border: rgba(191, 90, 242, 0.24);
+  --skipped: #c5a3f5;
+  --skipped-dot: #c5a3f5;
+  --skipped-bg: rgba(197, 163, 245, 0.13);
+  --skipped-border: rgba(197, 163, 245, 0.28);
 
-  --unchanged: #8e8e93;
-  --unchanged-dot: #71717a;
-  --unchanged-bg: rgba(255, 255, 255, 0.06);
-  --unchanged-border: rgba(255, 255, 255, 0.08);
+  --unchanged: #b0bccb;
+  --unchanged-dot: #94a3b8;
+  --unchanged-bg: rgba(226, 232, 240, 0.08);
+  --unchanged-border: rgba(226, 232, 240, 0.14);
 
-  --shadow-thumb: 0 1px 2px rgba(0, 0, 0, 0.35);
+  --shadow-thumb: 0 1px 2px rgba(0, 0, 0, 0.3);
   --shadow-card: 0 1px 4px rgba(0, 0, 0, 0.22);
   --shadow-sidebar: 0 4px 16px rgba(0, 0, 0, 0.24);
-  --shadow-popover: 0 14px 36px rgba(0, 0, 0, 0.48);
-  --shadow-sheet: 0 26px 64px rgba(0, 0, 0, 0.6);
+  --shadow-popover: 0 14px 36px rgba(0, 0, 0, 0.45);
+  --shadow-sheet: 0 26px 64px rgba(0, 0, 0, 0.56);
 
   /* Dark-specific Avior surface alias overrides */
   --bg: var(--bg-canvas);
-  --surface-header: #1d1d21;
-  --surface-zebra: rgba(255, 255, 255, 0.02);
+  --surface-header: #22272f;
+  --surface-zebra: rgba(226, 232, 240, 0.025);
 
   color: var(--text-primary);
   background: var(--bg);

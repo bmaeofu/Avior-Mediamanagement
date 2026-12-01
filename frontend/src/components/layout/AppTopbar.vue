@@ -412,10 +412,6 @@ function onLocaleChange(value: Locale): void {
 }
 
 @media (max-width: 1120px) {
-  .app-topbar__inner {
-    padding: 8px 16px;
-  }
-
   .desktop-only {
     display: none;
   }
@@ -446,7 +442,7 @@ function onLocaleChange(value: Locale): void {
 
 @media (max-width: 480px) {
   .app-topbar__inner {
-    padding: 8px 12px;
+    padding: 8px 14px;
     gap: 6px;
   }
 

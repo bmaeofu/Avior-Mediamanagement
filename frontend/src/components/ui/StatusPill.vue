@@ -42,9 +42,10 @@ withDefaults(
   letter-spacing: 0;
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
-  border: 0.5px solid transparent;
+  border: 1px solid transparent;
   vertical-align: middle;
   flex-shrink: 0;
+  transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
 }
 
 .status-pill--wrap {

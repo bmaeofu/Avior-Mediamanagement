@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, ref, watch } from "vue";
 import {
   ConfirmDialog,
   DataTable,
@@ -12,8 +12,70 @@ import {
 import { useAppState } from "../composables/useAppState";
 import { t, tServer } from "../i18n";
 import { regexAlternatives } from "../regexValues";
+import type { ChannelAvailability } from "../types";
 
 const { core, config, dialogs } = useAppState();
+
+const CHANNEL_RENDER_CAP = 100;
+const channelFilterMode = ref<"selected" | "all" | null>(null);
+const channelSearch = ref("");
+const showAllChannels = ref(false);
+
+watch(channelSearch, () => {
+  showAllChannels.value = false;
+});
+
+const effectiveChannelMode = computed<"selected" | "all">(() => {
+  if (channelFilterMode.value) return channelFilterMode.value;
+  return core.uniqueChannels.value.length > 50 && config.allowedChannelIds.value.size > 0
+    ? "selected"
+    : "all";
+});
+
+function setChannelFilterMode(mode: "selected" | "all"): void {
+  channelFilterMode.value = mode;
+  showAllChannels.value = false;
+}
+
+const filteredChannels = computed(() => {
+  const query = channelSearch.value.trim().toLowerCase();
+  const all = core.uniqueChannels.value;
+  if (query) {
+    return all.filter(
+      (entry) =>
+        entry.channel.name.toLowerCase().includes(query) ||
+        entry.channel.channel_id.toLowerCase().includes(query),
+    );
+  }
+  if (effectiveChannelMode.value === "selected") {
+    const allowed = config.allowedChannelIds.value;
+    return all.filter((entry) => allowed.has(entry.channel.channel_id));
+  }
+  return all;
+});
+
+const visibleChannels = computed(() =>
+  showAllChannels.value || filteredChannels.value.length <= CHANNEL_RENDER_CAP
+    ? filteredChannels.value
+    : filteredChannels.value.slice(0, CHANNEL_RENDER_CAP),
+);
+
+const hiddenChannelCount = computed(() =>
+  Math.max(0, filteredChannels.value.length - visibleChannels.value.length),
+);
+
+function onChannelToggle(entry: ChannelAvailability, event: Event): void {
+  const target = event.target as HTMLInputElement;
+  config.setAllowed(entry, target.checked);
+}
+
+const contentCodesOpen = ref(false);
+const activeContentCodeValue = ref<unknown>(null);
+
+function openContentCodes(value: unknown): void {
+  activeContentCodeValue.value = value;
+  contentCodesOpen.value = true;
+}
 
 interface ContentCodeRow {
   nibble: number;
@@ -285,18 +347,78 @@ const hasOrphanChannels = computed(() => {
           <p class="muted small-note config-card-lead">
             {{ t("Only checked channels are scanned. New DVBMS channels are never added implicitly.") }}
           </p>
-          <div v-if="core.uniqueChannels.value.length" class="channel-grid">
-            <v-checkbox
-              v-for="entry in core.uniqueChannels.value"
-              :key="entry.channel.channel_id"
-              :model-value="config.isAllowed(entry)"
-              :label="entry.channel.name"
-              color="primary"
-              density="compact"
-              hide-details
-              @update:model-value="config.setAllowed(entry, $event)"
-            />
-          </div>
+          <template v-if="core.uniqueChannels.value.length">
+            <div class="channel-filter-bar">
+              <div class="channel-mode-toggle" role="group" :aria-label="t('Channel whitelist')">
+                <button
+                  type="button"
+                  class="channel-mode-btn"
+                  :class="{
+                    'channel-mode-btn--active':
+                      !channelSearch.trim() && effectiveChannelMode === 'selected',
+                  }"
+                  @click="setChannelFilterMode('selected')"
+                >
+                  {{ t("Selected") }} ({{ config.allowedChannelIds.value.size }})
+                </button>
+                <button
+                  type="button"
+                  class="channel-mode-btn"
+                  :class="{
+                    'channel-mode-btn--active':
+                      Boolean(channelSearch.trim()) || effectiveChannelMode === 'all',
+                  }"
+                  @click="setChannelFilterMode('all')"
+                >
+                  {{ t("All") }} ({{ core.uniqueChannels.value.length }})
+                </button>
+              </div>
+              <div class="channel-search-wrap">
+                <i class="mdi mdi-magnify channel-search-icon" aria-hidden="true" />
+                <input
+                  v-model="channelSearch"
+                  type="search"
+                  class="channel-search-input"
+                  :placeholder="t('Filter channels...')"
+                  :aria-label="t('Filter channels...')"
+                />
+              </div>
+            </div>
+            <div v-if="visibleChannels.length" class="channel-grid">
+              <label
+                v-for="entry in visibleChannels"
+                :key="entry.channel.channel_id"
+                class="channel-chip"
+                :class="{
+                  'channel-chip--active': config.allowedChannelIds.value.has(
+                    entry.channel.channel_id,
+                  ),
+                  'channel-chip--disabled': !config.configEditing.value,
+                }"
+              >
+                <input
+                  type="checkbox"
+                  class="dt-checkbox"
+                  :checked="config.allowedChannelIds.value.has(entry.channel.channel_id)"
+                  :disabled="!config.configEditing.value"
+                  @change="onChannelToggle(entry, $event)"
+                />
+                <span class="channel-chip-name">{{ entry.channel.name }}</span>
+              </label>
+            </div>
+            <p v-else class="muted small-note channel-empty-note">
+              {{ t("No channels match this filter.") }}
+            </p>
+            <div v-if="hiddenChannelCount > 0" class="channel-list-footer">
+              <button
+                type="button"
+                class="channel-show-all-btn"
+                @click="showAllChannels = true"
+              >
+                {{ t("Show all {count}", { count: filteredChannels.length }) }}
+              </button>
+            </div>
+          </template>
           <v-alert v-else type="warning" variant="tonal" density="compact">
             {{ t("No DVBMS channels are available. Check the service connection.") }}
           </v-alert>
@@ -410,6 +532,66 @@ const hasOrphanChannels = computed(() => {
             :message="t('No rules configured. Automatic scheduling remains disabled until a rule is added.')"
             compact
           />
+
+          <div v-else-if="!config.configEditing.value" class="rule-list">
+            <div
+              v-for="entry in config.visibleRules.value"
+              :key="entry.index"
+              :data-rule-id="entry.rule.id"
+              class="rule-card rule-card--readonly"
+            >
+              <div class="rule-read-header">
+                <span class="rule-read-id">{{ entry.rule.id }}</span>
+                <StatusPill :tone="entry.rule.decision === 'include' ? 'success' : 'error'">
+                  {{ entry.rule.decision }}
+                </StatusPill>
+                <StatusPill tone="neutral">{{ entry.rule.mode }}</StatusPill>
+                <StatusPill :tone="entry.rule.enabled ? 'primary' : 'neutral'">
+                  {{ entry.rule.enabled ? t("Enabled") : t("Disabled") }}
+                </StatusPill>
+                <StatusPill
+                  v-if="config.ruleMatches.value[entry.index]"
+                  :tone="config.ruleMatches.value[entry.index].matches ? 'success' : 'warning'"
+                  :title="config.ruleMatches.value[entry.index].examples.join('\n')"
+                >
+                  {{ t("{count} match(es)", { count: config.ruleMatches.value[entry.index].matches }) }}
+                </StatusPill>
+                <StatusPill
+                  v-if="config.ruleMatchErrors.value[entry.index]"
+                  tone="error"
+                  :title="config.ruleMatchErrors.value[entry.index]"
+                >
+                  {{ t("invalid") }}
+                </StatusPill>
+              </div>
+              <div v-if="entry.rule.conditions.length" class="rule-read-conditions">
+                <div
+                  v-for="(condition, conditionIndex) in entry.rule.conditions"
+                  :key="conditionIndex"
+                  class="rule-cond-chip"
+                >
+                  <span class="rule-cond-chip__field">{{ condition.field }}</span>
+                  <span class="rule-cond-chip__op">{{ condition.operator }}</span>
+                  <code class="rule-cond-chip__val">{{ condition.value }}</code>
+                  <span
+                    v-if="condition.field === 'content_code'"
+                    class="rule-cond-chip__hint"
+                  >
+                    {{ config.contentCodeHint(condition.value) }}
+                  </span>
+                  <button
+                    v-if="condition.field === 'content_code'"
+                    type="button"
+                    class="rule-cond-help-btn"
+                    :aria-label="t('Content code reference')"
+                    @click="openContentCodes(condition.value)"
+                  >
+                    <i class="mdi mdi-help-circle-outline" aria-hidden="true" />
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
 
           <div v-else class="rule-list">
             <v-card
@@ -529,53 +711,14 @@ const hasOrphanChannels = computed(() => {
                 >
                   {{ t("Values") }}
                 </v-btn>
-                <v-menu
+                <v-btn
                   v-if="condition.field === 'content_code'"
-                  location="bottom start"
-                  offset="6"
-                  :close-on-content-click="false"
-                >
-                  <template #activator="{ props: menuProps }">
-                    <v-btn
-                      v-bind="menuProps"
-                      icon="mdi-help-circle-outline"
-                      variant="text"
-                      size="small"
-                      :aria-label="t('Content code reference')"
-                    />
-                  </template>
-                  <v-card class="content-code-help" min-width="320" max-width="480" elevation="0">
-                    <v-card-text class="content-code-help__body">
-                      <p class="eyebrow content-code-help__title">{{ t("DVB CONTENT CODES") }}</p>
-                      <DataTable
-                        :rows="config.contentCodeTable"
-                        :columns="contentCodeColumns"
-                        row-key="code"
-                        initial-sort-key="code"
-                        :row-class="
-                          (row) =>
-                            row.nibble === (Number(condition.value) >> 4)
-                              ? 'content-code-current'
-                              : undefined
-                        "
-                      >
-                        <template #cell-hex="{ row }">
-                          <code>0x{{ row.hex }}</code>
-                        </template>
-                        <template #cell-label="{ row }">
-                          {{ t(row.label) }}
-                        </template>
-                      </DataTable>
-                      <p class="muted small-note content-code-help__note">
-                        {{
-                          t(
-                            "The high nibble names the genre, the low nibble is the broadcaster's sub-genre; broadcasters map it loosely, so only the coarse category is reliable.",
-                          )
-                        }}
-                      </p>
-                    </v-card-text>
-                  </v-card>
-                </v-menu>
+                  icon="mdi-help-circle-outline"
+                  variant="text"
+                  size="small"
+                  :aria-label="t('Content code reference')"
+                  @click="openContentCodes(condition.value)"
+                />
                 <v-btn
                   icon="mdi-close"
                   variant="text"
@@ -802,6 +945,51 @@ const hasOrphanChannels = computed(() => {
       confirm-color="error"
       @confirm="config.confirmRemoveRule"
     />
+
+    <v-dialog v-model="contentCodesOpen" max-width="560">
+      <v-card class="content-code-help" elevation="0">
+        <v-card-text class="content-code-help__body">
+          <div class="content-code-help__header">
+            <p class="eyebrow content-code-help__title">{{ t("DVB CONTENT CODES") }}</p>
+            <v-btn
+              icon="mdi-close"
+              variant="text"
+              size="small"
+              :aria-label="t('Close')"
+              @click="contentCodesOpen = false"
+            />
+          </div>
+          <DataTable
+            :rows="config.contentCodeTable"
+            :columns="contentCodeColumns"
+            row-key="code"
+            initial-sort-key="code"
+            :row-class="
+              (row) =>
+                activeContentCodeValue !== null &&
+                activeContentCodeValue !== '' &&
+                row.nibble === (Number(activeContentCodeValue) >> 4)
+                  ? 'content-code-current'
+                  : undefined
+            "
+          >
+            <template #cell-hex="{ row }">
+              <code>0x{{ row.hex }}</code>
+            </template>
+            <template #cell-label="{ row }">
+              {{ t(row.label) }}
+            </template>
+          </DataTable>
+          <p class="muted small-note content-code-help__note">
+            {{
+              t(
+                "The high nibble names the genre, the low nibble is the broadcaster's sub-genre; broadcasters map it loosely, so only the coarse category is reliable.",
+              )
+            }}
+          </p>
+        </v-card-text>
+      </v-card>
+    </v-dialog>
   </div>
 </template>
 
@@ -854,6 +1042,148 @@ const hasOrphanChannels = computed(() => {
 .rule-search {
   margin: 0 0 14px;
   max-width: 440px;
+  pointer-events: auto;
+}
+
+.channel-filter-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+  pointer-events: auto;
+}
+
+.channel-mode-toggle {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-elevated);
+  gap: 2px;
+}
+
+.channel-mode-btn {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 12.5px;
+  font-weight: 500;
+  padding: 4px 10px;
+  border-radius: calc(var(--radius-sm) - 2px);
+  cursor: pointer;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  transition: background-color 0.12s ease, color 0.12s ease;
+}
+
+.channel-mode-btn:hover {
+  color: var(--text-primary);
+}
+
+.channel-mode-btn--active {
+  background: var(--tone-primary-bg);
+  color: var(--tone-primary-fg);
+}
+
+.channel-search-wrap {
+  position: relative;
+  flex: 1 1 200px;
+  max-width: 320px;
+  display: flex;
+  align-items: center;
+}
+
+.channel-search-icon {
+  position: absolute;
+  left: 9px;
+  font-size: 16px;
+  color: var(--text-muted);
+  pointer-events: none;
+}
+
+.channel-search-input {
+  width: 100%;
+  height: 32px;
+  padding: 0 10px 0 30px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-default);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font-size: 13px;
+  outline: none;
+}
+
+.channel-search-input:focus {
+  border-color: var(--tone-primary-border);
+}
+
+.channel-chip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font-size: 13.5px;
+  line-height: 1.3;
+  cursor: pointer;
+  user-select: none;
+  min-width: 0;
+  transition: border-color 0.12s ease, background-color 0.12s ease;
+}
+
+.channel-chip:hover:not(.channel-chip--disabled) {
+  border-color: var(--border-default);
+  background: var(--bg-elevated);
+}
+
+.channel-chip--active {
+  background: var(--tone-primary-bg);
+  border-color: var(--tone-primary-border);
+}
+
+.channel-chip--disabled {
+  cursor: default;
+}
+
+.channel-chip-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.channel-empty-note {
+  margin: 6px 0;
+}
+
+.channel-list-footer {
+  display: flex;
+  justify-content: flex-start;
+  margin-top: 10px;
+  pointer-events: auto;
+}
+
+.channel-show-all-btn {
+  appearance: none;
+  border: 1px solid var(--border-default);
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  font-size: 12.5px;
+  font-weight: 500;
+  padding: 5px 12px;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
+.channel-show-all-btn:hover {
+  border-color: var(--tone-primary-border);
+  color: var(--tone-primary-fg);
 }
 
 .rule-list {
@@ -871,6 +1201,84 @@ const hasOrphanChannels = computed(() => {
   border: 1px solid var(--border-subtle) !important;
   border-radius: var(--radius-md) !important;
   background: var(--bg-surface) !important;
+}
+
+.rule-card--readonly {
+  gap: 10px;
+}
+
+.rule-read-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.rule-read-id {
+  font-weight: 600;
+  font-size: 14px;
+  color: var(--text-primary);
+  margin-right: 4px;
+}
+
+.rule-read-conditions {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.rule-cond-chip {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 6px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-elevated);
+  font-size: 12.5px;
+  line-height: 1.4;
+}
+
+.rule-cond-chip__field {
+  font-family: var(--font-mono);
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.rule-cond-chip__op {
+  font-family: var(--font-mono);
+  color: var(--text-muted);
+}
+
+.rule-cond-chip__val {
+  font-family: var(--font-mono);
+  color: var(--text-primary);
+  word-break: break-word;
+  white-space: pre-wrap;
+}
+
+.rule-cond-chip__hint {
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.rule-cond-help-btn {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  padding: 0 2px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  font-size: 15px;
+  line-height: 1;
+  pointer-events: auto;
+}
+
+.rule-cond-help-btn:hover {
+  color: var(--text-primary);
 }
 
 .rule-heading {
@@ -901,8 +1309,7 @@ const hasOrphanChannels = computed(() => {
 }
 
 .content-code-help {
-  max-height: 70vh;
-  max-width: min(480px, calc(100vw - 24px));
+  max-height: 80vh;
   overflow-y: auto;
   border: 1px solid var(--border-default);
   border-radius: var(--radius-sm);
@@ -914,8 +1321,16 @@ const hasOrphanChannels = computed(() => {
   padding: 16px 18px !important;
 }
 
-.content-code-help__title {
+.content-code-help__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
   margin-bottom: 10px;
+}
+
+.content-code-help__title {
+  margin-bottom: 0;
 }
 
 .content-code-help__note {

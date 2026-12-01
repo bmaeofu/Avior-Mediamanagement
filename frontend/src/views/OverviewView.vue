@@ -70,11 +70,11 @@ const libraryColumns = computed<DataTableColumn<LibraryRow>[]>(() => [
     minWidth: "240px",
   },
   { key: "genre", label: t("Genre") },
-  { key: "year", label: t("Year"), numeric: true },
+  { key: "year", label: t("Year"), numeric: true, align: "right" },
   { key: "recorded", label: t("Recorded"), nowrap: true },
-  { key: "length", label: t("Length"), numeric: true, nowrap: true },
+  { key: "length", label: t("Length"), numeric: true, align: "right", nowrap: true },
   { key: "audio", label: t("Audio") },
-  { key: "rating", label: t("Rating"), numeric: true, width: "86px" },
+  { key: "rating", label: t("Rating"), numeric: true, align: "right", width: "86px" },
   { key: "status", label: t("Mark status"), nowrap: true, minWidth: "120px" },
 ]);
 
@@ -100,6 +100,7 @@ const recordingColumns = computed<DataTableColumn<LibraryRow>[]>(() => [
     key: "year",
     label: t("Year"),
     numeric: true,
+    align: "right",
     sortBy: (row) => row.year ?? null,
   },
   {
@@ -112,6 +113,7 @@ const recordingColumns = computed<DataTableColumn<LibraryRow>[]>(() => [
     key: "length",
     label: t("Length"),
     numeric: true,
+    align: "right",
     nowrap: true,
     sortBy: (row) => row.duration_minutes ?? null,
   },
@@ -124,6 +126,7 @@ const recordingColumns = computed<DataTableColumn<LibraryRow>[]>(() => [
     key: "rating",
     label: t("Rating"),
     numeric: true,
+    align: "right",
     width: "86px",
     sortBy: (row) => row.rating ?? null,
   },
@@ -148,6 +151,7 @@ const timerColumns = computed<DataTableColumn<TimerRecord>[]>(() => [
     key: "year",
     label: t("Year"),
     numeric: true,
+    align: "right",
     sortBy: (row) => row.year ?? null,
   },
   {
@@ -483,19 +487,24 @@ function onGlobalLimitChange(value: number): void {
               <span class="dt-subtitle">{{ row.path }}</span>
             </template>
             <template #cell-genre="{ row }">
-              {{ row.genre || "—" }}
+              <template v-if="row.genre">{{ row.genre }}</template>
+              <span v-else class="dt-empty-val">-</span>
             </template>
             <template #cell-year="{ row }">
-              {{ row.year ?? "—" }}
+              <template v-if="row.year !== null && row.year !== undefined">{{ row.year }}</template>
+              <span v-else class="dt-empty-val">-</span>
             </template>
             <template #cell-recorded="{ row }">
-              {{ row.recorded_at ? core.formatDate(row.recorded_at) : "—" }}
+              <template v-if="row.recorded_at">{{ core.formatDate(row.recorded_at) }}</template>
+              <span v-else class="dt-empty-val">-</span>
             </template>
             <template #cell-length="{ row }">
-              {{ row.duration_minutes ? `${row.duration_minutes} min` : "—" }}
+              <template v-if="row.duration_minutes">{{ `${row.duration_minutes} min` }}</template>
+              <span v-else class="dt-empty-val">-</span>
             </template>
             <template #cell-audio="{ row }">
-              {{ row.audio || "—" }}
+              <template v-if="row.audio">{{ row.audio }}</template>
+              <span v-else class="dt-empty-val">-</span>
             </template>
             <template #cell-rating="{ row }">
               <button
@@ -504,7 +513,8 @@ function onGlobalLimitChange(value: number): void {
                 :title="t('Rating, status and note')"
                 @click="marks.openMarkEditor(row)"
               >
-                {{ row.rating ?? "—" }}
+                <template v-if="row.rating !== null && row.rating !== undefined">{{ row.rating }}</template>
+                <span v-else class="dt-empty-val">-</span>
               </button>
             </template>
             <template #cell-status="{ row }">
@@ -517,7 +527,7 @@ function onGlobalLimitChange(value: number): void {
                 <StatusPill v-if="row.status" :tone="markStatusTone(row.status)">
                   {{ marks.statusLabel(row.status) }}
                 </StatusPill>
-                <span v-else class="muted">—</span>
+                <span v-else class="dt-empty-val">-</span>
               </button>
             </template>
             <template #actions="{ row }">
@@ -532,7 +542,7 @@ function onGlobalLimitChange(value: number): void {
                   {{ t("Play") }}
                 </RowActionBtn>
                 <RowActionBtn
-                  tone="info"
+                  tone="neutral"
                   icon="mdi-text-box-outline"
                   :title="t('Description of {name}', { name: row.name })"
                   @click="dialogs.openSidecars(row.path, 'description')"
@@ -540,6 +550,7 @@ function onGlobalLimitChange(value: number): void {
                   {{ t("DESC") }}
                 </RowActionBtn>
                 <RowActionBtn
+                  tone="neutral"
                   icon="mdi-file-document-multiple-outline"
                   :title="t('Text files beside {name}', { name: row.name })"
                   @click="dialogs.openSidecars(row.path)"
@@ -547,7 +558,7 @@ function onGlobalLimitChange(value: number): void {
                   {{ t("RECINFO") }}
                 </RowActionBtn>
                 <RowActionBtn
-                  tone="secondary"
+                  tone="neutral"
                   icon="mdi-star-outline"
                   :title="t('Rating, status and note')"
                   @click="marks.openMarkEditor(row)"
@@ -556,6 +567,7 @@ function onGlobalLimitChange(value: number): void {
                 </RowActionBtn>
                 <RowActionBtn
                   v-if="isAdmin"
+                  tone="neutral"
                   icon="mdi-folder-move-outline"
                   :title="t('Move movie and sidecars')"
                   @click="library.openLibraryMove([row.path], false, row.name)"
@@ -607,19 +619,24 @@ function onGlobalLimitChange(value: number): void {
               </span>
             </template>
             <template #cell-genre="{ row }">
-              {{ row.genre || "—" }}
+              <template v-if="row.genre">{{ row.genre }}</template>
+              <span v-else class="dt-empty-val">-</span>
             </template>
             <template #cell-year="{ row }">
-              {{ row.year ?? "—" }}
+              <template v-if="row.year !== null && row.year !== undefined">{{ row.year }}</template>
+              <span v-else class="dt-empty-val">-</span>
             </template>
             <template #cell-recorded="{ row }">
-              {{ row.recorded_at ? core.formatDate(row.recorded_at) : "—" }}
+              <template v-if="row.recorded_at">{{ core.formatDate(row.recorded_at) }}</template>
+              <span v-else class="dt-empty-val">-</span>
             </template>
             <template #cell-length="{ row }">
-              {{ row.duration_minutes ? `${row.duration_minutes} min` : "—" }}
+              <template v-if="row.duration_minutes">{{ `${row.duration_minutes} min` }}</template>
+              <span v-else class="dt-empty-val">-</span>
             </template>
             <template #cell-audio="{ row }">
-              {{ row.audio || "—" }}
+              <template v-if="row.audio">{{ row.audio }}</template>
+              <span v-else class="dt-empty-val">-</span>
             </template>
             <template #cell-rating="{ row }">
               <button
@@ -628,7 +645,8 @@ function onGlobalLimitChange(value: number): void {
                 :title="t('Rating, status and note')"
                 @click="marks.openMarkEditor(row)"
               >
-                {{ row.rating ?? "—" }}
+                <template v-if="row.rating !== null && row.rating !== undefined">{{ row.rating }}</template>
+                <span v-else class="dt-empty-val">-</span>
               </button>
             </template>
             <template #cell-status="{ row }">
@@ -641,7 +659,7 @@ function onGlobalLimitChange(value: number): void {
                 <StatusPill v-if="row.status" :tone="markStatusTone(row.status)">
                   {{ marks.statusLabel(row.status) }}
                 </StatusPill>
-                <span v-else class="muted">—</span>
+                <span v-else class="dt-empty-val">-</span>
               </button>
             </template>
             <template #actions="{ row }">
@@ -656,7 +674,7 @@ function onGlobalLimitChange(value: number): void {
                   {{ t("Play") }}
                 </RowActionBtn>
                 <RowActionBtn
-                  tone="info"
+                  tone="neutral"
                   icon="mdi-text-box-outline"
                   :title="t('Description of {name}', { name: row.name })"
                   @click="dialogs.openSidecars(row.path, 'description')"
@@ -664,6 +682,7 @@ function onGlobalLimitChange(value: number): void {
                   {{ t("DESC") }}
                 </RowActionBtn>
                 <RowActionBtn
+                  tone="neutral"
                   icon="mdi-file-document-multiple-outline"
                   :title="t('Text files beside {name}', { name: row.name })"
                   @click="dialogs.openSidecars(row.path)"
@@ -671,7 +690,7 @@ function onGlobalLimitChange(value: number): void {
                   {{ t("RECINFO") }}
                 </RowActionBtn>
                 <RowActionBtn
-                  tone="secondary"
+                  tone="neutral"
                   icon="mdi-star-outline"
                   :title="t('Rating, status and note')"
                   @click="marks.openMarkEditor(row)"
@@ -709,7 +728,8 @@ function onGlobalLimitChange(value: number): void {
               <span class="dt-subtitle">{{ row.movie_key ?? t("Movie identity unresolved") }}</span>
             </template>
             <template #cell-year="{ row }">
-              {{ row.year ?? "—" }}
+              <template v-if="row.year !== null && row.year !== undefined">{{ row.year }}</template>
+              <span v-else class="dt-empty-val">-</span>
             </template>
             <template #cell-start="{ row }">
               {{ core.formatDate(row.start) }}
@@ -723,7 +743,8 @@ function onGlobalLimitChange(value: number): void {
               </span>
             </template>
             <template #cell-reason="{ row }">
-              <span class="reason-cell">{{ tServer(row.reason) || "—" }}</span>
+              <span v-if="tServer(row.reason)" class="reason-cell">{{ tServer(row.reason) }}</span>
+              <span v-else class="dt-empty-val">-</span>
             </template>
             <template #cell-state="{ row }">
               <StatusPill :tone="row.recording ? 'warning' : row.open ? 'success' : 'secondary'">
@@ -743,7 +764,7 @@ function onGlobalLimitChange(value: number): void {
                 </RowActionBtn>
                 <RowActionBtn
                   v-if="row.description"
-                  tone="info"
+                  tone="neutral"
                   icon="mdi-text-box-outline"
                   :title="t('Description of this airing')"
                   @click="dialogs.showTimerDescription(row)"
@@ -752,6 +773,7 @@ function onGlobalLimitChange(value: number): void {
                 </RowActionBtn>
                 <RowActionBtn
                   v-if="row.existing"
+                  tone="neutral"
                   icon="mdi-file-document-multiple-outline"
                   :title="row.existing"
                   @click="dialogs.openSidecars(row.existing)"
@@ -1112,17 +1134,21 @@ function onGlobalLimitChange(value: number): void {
 .mark-cell-btn {
   display: inline-flex;
   align-items: center;
-  border: 0;
-  padding: 2px 4px;
+  justify-content: center;
+  min-height: 26px;
+  border: 1px solid transparent;
+  padding: 2px 6px;
   border-radius: var(--radius-sm);
   background: transparent;
   color: inherit;
   font: inherit;
   cursor: pointer;
+  transition: background-color 0.12s ease, border-color 0.12s ease;
 }
 
 .mark-cell-btn:hover {
-  background: var(--surface-hover);
+  background: var(--bg-hover, var(--surface-hover));
+  border-color: var(--border-subtle);
 }
 
 .mark-cell-btn:focus-visible {
@@ -1132,10 +1158,10 @@ function onGlobalLimitChange(value: number): void {
 
 .row-actions-wrap {
   display: inline-flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+  align-items: center;
   justify-content: flex-end;
-  gap: 8px;
-  max-width: 260px;
+  gap: 6px;
 }
 
 .sort-badge {

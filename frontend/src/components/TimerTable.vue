@@ -91,6 +91,7 @@ const columns = computed<DataTableColumn<TimerRecord>[]>(() => {
       key: "year",
       label: t("Year"),
       numeric: true,
+      align: "right",
       nowrap: true,
       width: "76px",
       sortBy: (row) => row.year ?? null,
@@ -165,11 +166,13 @@ const columns = computed<DataTableColumn<TimerRecord>[]>(() => {
     </template>
 
     <template #cell-year="{ row }">
-      {{ row.year ?? "—" }}
+      <template v-if="row.year !== null && row.year !== undefined">{{ row.year }}</template>
+      <span v-else class="dt-empty-val">-</span>
     </template>
 
     <template #cell-audio="{ row }">
-      <span :title="audioHint(row)">{{ row.audio || "—" }}</span>
+      <span v-if="row.audio" :title="audioHint(row)">{{ row.audio }}</span>
+      <span v-else class="dt-empty-val" :title="audioHint(row)">-</span>
     </template>
 
     <template #cell-start="{ row }">
@@ -186,7 +189,8 @@ const columns = computed<DataTableColumn<TimerRecord>[]>(() => {
     </template>
 
     <template #cell-reason="{ row }">
-      {{ tServer(row.reason) || "—" }}
+      <template v-if="tServer(row.reason)">{{ tServer(row.reason) }}</template>
+      <span v-else class="dt-empty-val">-</span>
     </template>
 
     <template #cell-state="{ row }">
@@ -207,7 +211,7 @@ const columns = computed<DataTableColumn<TimerRecord>[]>(() => {
       </RowActionBtn>
       <RowActionBtn
         v-if="row.description"
-        tone="info"
+        tone="neutral"
         icon="mdi-text-box-outline"
         :title="t('Description of this airing')"
         @click="emit('desc', row)"

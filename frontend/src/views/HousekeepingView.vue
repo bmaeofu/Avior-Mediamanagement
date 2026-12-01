@@ -27,6 +27,7 @@ const shortColumns = computed<DataTableColumn<ShortRow>[]>(() => [
     key: "year",
     label: t("Year"),
     numeric: true,
+    align: "right",
     nowrap: true,
     sortBy: (row) => row.year ?? null,
   },
@@ -40,6 +41,7 @@ const shortColumns = computed<DataTableColumn<ShortRow>[]>(() => [
     key: "size",
     label: t("Size"),
     numeric: true,
+    align: "right",
     nowrap: true,
     sortBy: (row) => row.size ?? null,
   },
@@ -47,6 +49,7 @@ const shortColumns = computed<DataTableColumn<ShortRow>[]>(() => [
     key: "planned",
     label: t("Planned"),
     numeric: true,
+    align: "right",
     nowrap: true,
     sortBy: (row) => row.planned_seconds ?? null,
   },
@@ -54,6 +57,7 @@ const shortColumns = computed<DataTableColumn<ShortRow>[]>(() => [
     key: "recorded",
     label: t("Recorded"),
     numeric: true,
+    align: "right",
     nowrap: true,
     sortBy: (row) => row.recorded_seconds ?? null,
   },
@@ -61,6 +65,7 @@ const shortColumns = computed<DataTableColumn<ShortRow>[]>(() => [
     key: "missing",
     label: t("Missing"),
     numeric: true,
+    align: "right",
     nowrap: true,
     sortBy: (row) => row.shortfall_seconds ?? null,
   },
@@ -68,6 +73,7 @@ const shortColumns = computed<DataTableColumn<ShortRow>[]>(() => [
     key: "tolerance",
     label: t("Tolerance"),
     numeric: true,
+    align: "right",
     nowrap: true,
     sortBy: (row) => row.tolerance_minutes ?? null,
   },
@@ -89,6 +95,7 @@ const duplicateColumns = computed<DataTableColumn<ShortRow>[]>(() => [
     key: "year",
     label: t("Year"),
     numeric: true,
+    align: "right",
     nowrap: true,
     sortBy: (row) => row.year ?? null,
   },
@@ -102,6 +109,7 @@ const duplicateColumns = computed<DataTableColumn<ShortRow>[]>(() => [
     key: "size",
     label: t("Size"),
     numeric: true,
+    align: "right",
     nowrap: true,
     sortBy: (row) => row.size ?? null,
   },
@@ -109,6 +117,7 @@ const duplicateColumns = computed<DataTableColumn<ShortRow>[]>(() => [
     key: "errors",
     label: t("Errors"),
     numeric: true,
+    align: "right",
     nowrap: true,
     sortBy: (row) => row.errors ?? null,
   },
@@ -122,6 +131,7 @@ const duplicateColumns = computed<DataTableColumn<ShortRow>[]>(() => [
     key: "planned",
     label: t("Planned"),
     numeric: true,
+    align: "right",
     nowrap: true,
     sortBy: (row) => row.planned_seconds ?? null,
   },
@@ -129,6 +139,7 @@ const duplicateColumns = computed<DataTableColumn<ShortRow>[]>(() => [
     key: "missing",
     label: t("Missing"),
     numeric: true,
+    align: "right",
     nowrap: true,
     sortBy: (row) => row.shortfall_seconds ?? null,
   },
@@ -136,6 +147,7 @@ const duplicateColumns = computed<DataTableColumn<ShortRow>[]>(() => [
     key: "tolerance",
     label: t("Tolerance"),
     numeric: true,
+    align: "right",
     nowrap: true,
     sortBy: (row) => row.tolerance_minutes ?? null,
   },
@@ -418,42 +430,56 @@ function startPoolMove(task: PoolTask, mode: "move" | "archive"): void {
           </template>
 
           <template #cell-year="{ row }">
-            {{ row.year ?? "—" }}
+            <template v-if="row.year !== null && row.year !== undefined">{{ row.year }}</template>
+            <span v-else class="dt-empty-val">-</span>
           </template>
 
           <template #cell-audio="{ row }">
-            {{ row.audio ?? "—" }}
+            <template v-if="row.audio">{{ row.audio }}</template>
+            <span v-else class="dt-empty-val">-</span>
           </template>
 
           <template #cell-size="{ row }">
-            {{ row.size ? formatBytes(row.size) : "—" }}
+            <template v-if="row.size">{{ formatBytes(row.size) }}</template>
+            <span v-else class="dt-empty-val">-</span>
           </template>
 
           <template #cell-errors="{ row }">
-            {{ row.errors ?? "—" }}
+            <template v-if="row.errors !== null && row.errors !== undefined">{{ row.errors }}</template>
+            <span v-else class="dt-empty-val">-</span>
           </template>
 
           <template #cell-planned="{ row }">
-            {{ formatDuration(row.planned_seconds) }}
+            <template v-if="row.planned_seconds !== null && row.planned_seconds !== undefined">
+              {{ formatDuration(row.planned_seconds) }}
+            </template>
+            <span v-else class="dt-empty-val">-</span>
           </template>
 
           <template #cell-recorded="{ row }">
-            {{ formatDuration(row.recorded_seconds) }}
+            <template v-if="row.recorded_seconds !== null && row.recorded_seconds !== undefined">
+              {{ formatDuration(row.recorded_seconds) }}
+            </template>
+            <span v-else class="dt-empty-val">-</span>
           </template>
 
           <template #cell-missing="{ row }">
             <strong v-if="(row.shortfall_seconds ?? 0) > 0" class="text-error">
               {{ formatDuration(row.shortfall_seconds) }}
             </strong>
-            <template v-else>—</template>
+            <span v-else class="dt-empty-val">-</span>
           </template>
 
           <template #cell-tolerance="{ row }">
-            {{ row.tolerance_minutes ? formatDuration(row.tolerance_minutes * 60) : "—" }}
+            <template v-if="row.tolerance_minutes">
+              {{ formatDuration(row.tolerance_minutes * 60) }}
+            </template>
+            <span v-else class="dt-empty-val">-</span>
           </template>
 
           <template #cell-verdict="{ row }">
-            <span :title="row.verdict ?? ''">{{ row.verdict || "—" }}</span>
+            <span v-if="row.verdict" :title="row.verdict">{{ row.verdict }}</span>
+            <span v-else class="dt-empty-val">-</span>
           </template>
 
           <template #actions="{ row }">
@@ -467,7 +493,7 @@ function startPoolMove(task: PoolTask, mode: "move" | "archive"): void {
               {{ t("Play new") }}
             </RowActionBtn>
             <RowActionBtn
-              tone="info"
+              tone="neutral"
               icon="mdi-play-box-outline"
               :disabled="!core.libraryPlayUrl(row)"
               :title="

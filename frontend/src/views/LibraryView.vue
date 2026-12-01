@@ -97,6 +97,7 @@ const pendingColumns = computed<DataTableColumn<LibraryRow>[]>(() => [
     key: "rating",
     label: t("Rating"),
     numeric: true,
+    align: "right",
     width: "86px",
     sortBy: (row) => row.rating ?? null,
   },
@@ -118,14 +119,14 @@ const libraryColumns = computed<DataTableColumn<LibraryRow>[]>(() => [
     minWidth: "240px",
   },
   { key: "genre", label: t("Genre") },
-  { key: "year", label: t("Year"), numeric: true },
+  { key: "year", label: t("Year"), numeric: true, align: "right" },
   { key: "recorded", label: t("Recorded"), nowrap: true },
   { key: "resolution", label: t("Resolution"), nowrap: true },
   { key: "audio", label: t("Audio") },
-  { key: "length", label: t("Length"), numeric: true, nowrap: true },
+  { key: "length", label: t("Length"), numeric: true, align: "right", nowrap: true },
   { key: "log", label: t("Log") },
-  { key: "errors", label: t("Errors"), numeric: true },
-  { key: "rating", label: t("Rating"), numeric: true, width: "86px" },
+  { key: "errors", label: t("Errors"), numeric: true, align: "right" },
+  { key: "rating", label: t("Rating"), numeric: true, align: "right", width: "86px" },
   { key: "status", label: t("Mark status"), nowrap: true, minWidth: "120px" },
 ]);
 
@@ -156,12 +157,14 @@ const seriesCatalogColumns = computed<DataTableColumn<SeriesCatalogRow>[]>(() =>
     key: "seasons",
     label: t("Seasons"),
     numeric: true,
+    align: "right",
     width: "100px",
   },
   {
     key: "episodes",
     label: t("Episodes"),
     numeric: true,
+    align: "right",
     width: "110px",
   },
   {
@@ -192,6 +195,7 @@ const seriesLibraryColumns = computed<DataTableColumn<SeriesLibraryRow>[]>(() =>
     key: "number",
     label: t("Nr."),
     numeric: true,
+    align: "right",
     width: "72px",
     nowrap: true,
     sortBy: (row) => row.number ?? null,
@@ -206,6 +210,7 @@ const seriesLibraryColumns = computed<DataTableColumn<SeriesLibraryRow>[]>(() =>
     key: "year",
     label: t("Year"),
     numeric: true,
+    align: "right",
     sortBy: (row) => row.year ?? null,
   },
   {
@@ -224,6 +229,7 @@ const seriesLibraryColumns = computed<DataTableColumn<SeriesLibraryRow>[]>(() =>
     key: "length",
     label: t("Length"),
     numeric: true,
+    align: "right",
     nowrap: true,
     sortBy: (row) => row.duration_minutes ?? null,
   },
@@ -231,6 +237,7 @@ const seriesLibraryColumns = computed<DataTableColumn<SeriesLibraryRow>[]>(() =>
     key: "rating",
     label: t("Rating"),
     numeric: true,
+    align: "right",
     width: "86px",
     sortBy: (row) => row.rating ?? null,
   },
@@ -722,7 +729,8 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
               <span class="dt-subtitle">{{ row.path }}</span>
             </template>
             <template #cell-recorded="{ row }">
-              {{ row.recorded_at ? core.formatDate(row.recorded_at) : "—" }}
+              <template v-if="row.recorded_at">{{ core.formatDate(row.recorded_at) }}</template>
+              <span v-else class="dt-empty-val">-</span>
             </template>
             <template #cell-rating="{ row }">
               <button
@@ -731,7 +739,8 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
                 :title="t('Rating, status and note')"
                 @click="marks.openMarkEditor(row)"
               >
-                {{ row.rating ?? "—" }}
+                <template v-if="row.rating !== null && row.rating !== undefined">{{ row.rating }}</template>
+                <span v-else class="dt-empty-val">-</span>
               </button>
             </template>
             <template #cell-status="{ row }">
@@ -744,7 +753,7 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
                 <StatusPill v-if="row.status" :tone="markStatusTone(row.status)">
                   {{ marks.statusLabel(row.status) }}
                 </StatusPill>
-                <span v-else class="muted">—</span>
+                <span v-else class="dt-empty-val">-</span>
               </button>
             </template>
             <template #actions="{ row }">
@@ -759,7 +768,7 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
                   {{ t("Play") }}
                 </RowActionBtn>
                 <RowActionBtn
-                  tone="info"
+                  tone="neutral"
                   icon="mdi-file-document-multiple-outline"
                   :title="t('Text files beside {name}', { name: row.name })"
                   @click="dialogs.openSidecars(row.path)"
@@ -767,7 +776,7 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
                   {{ t("RECINFO") }}
                 </RowActionBtn>
                 <RowActionBtn
-                  tone="secondary"
+                  tone="neutral"
                   icon="mdi-star-outline"
                   :title="t('Rating, status and note')"
                   @click="marks.openMarkEditor(row)"
@@ -806,35 +815,45 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
               <div class="dt-title">{{ row.name }}</div>
             </template>
             <template #cell-genre="{ row }">
-              {{ row.genre || "—" }}
+              <template v-if="row.genre">{{ row.genre }}</template>
+              <span v-else class="dt-empty-val">-</span>
             </template>
             <template #cell-year="{ row }">
-              {{ row.year ?? "—" }}
+              <template v-if="row.year !== null && row.year !== undefined">{{ row.year }}</template>
+              <span v-else class="dt-empty-val">-</span>
             </template>
             <template #cell-recorded="{ row }">
-              {{ row.recorded_at ? core.formatDate(row.recorded_at) : "—" }}
+              <template v-if="row.recorded_at">{{ core.formatDate(row.recorded_at) }}</template>
+              <span v-else class="dt-empty-val">-</span>
             </template>
             <template #cell-resolution="{ row }">
-              {{
-                row.resolution || (row.width && row.height ? `${row.width}x${row.height}` : "—")
-              }}
+              <template v-if="row.resolution || (row.width && row.height)">
+                {{ row.resolution || `${row.width}x${row.height}` }}
+              </template>
+              <span v-else class="dt-empty-val">-</span>
             </template>
             <template #cell-audio="{ row }">
-              {{ row.audio || "—" }}
+              <template v-if="row.audio">{{ row.audio }}</template>
+              <span v-else class="dt-empty-val">-</span>
             </template>
             <template #cell-length="{ row }">
-              {{ row.duration_minutes ? `${row.duration_minutes} min` : "—" }}
+              <template v-if="row.duration_minutes">{{ `${row.duration_minutes} min` }}</template>
+              <span v-else class="dt-empty-val">-</span>
             </template>
             <template #cell-log="{ row }">
               <StatusPill v-if="row.log_status" :tone="logStatusTone(row.log_status)">
                 {{ tServer(row.log_status) }}
               </StatusPill>
-              <span v-else class="muted">—</span>
+              <span v-else class="dt-empty-val">-</span>
             </template>
             <template #cell-errors="{ row }">
-              <span :class="{ 'error-count': (row.errors ?? 0) > 0 }">
-                {{ row.errors === null || row.errors === undefined ? "—" : row.errors }}
+              <span
+                v-if="row.errors !== null && row.errors !== undefined"
+                :class="{ 'error-count': (row.errors ?? 0) > 0 }"
+              >
+                {{ row.errors }}
               </span>
+              <span v-else class="dt-empty-val">-</span>
             </template>
             <template #cell-rating="{ row }">
               <button
@@ -843,7 +862,8 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
                 :title="t('Rating, status and note')"
                 @click="marks.openMarkEditor(row)"
               >
-                {{ row.rating ?? "—" }}
+                <template v-if="row.rating !== null && row.rating !== undefined">{{ row.rating }}</template>
+                <span v-else class="dt-empty-val">-</span>
               </button>
             </template>
             <template #cell-status="{ row }">
@@ -856,7 +876,7 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
                 <StatusPill v-if="row.status" :tone="markStatusTone(row.status)">
                   {{ marks.statusLabel(row.status) }}
                 </StatusPill>
-                <span v-else class="muted">—</span>
+                <span v-else class="dt-empty-val">-</span>
               </button>
             </template>
             <template #actions="{ row }">
@@ -871,7 +891,7 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
                   {{ t("Play") }}
                 </RowActionBtn>
                 <RowActionBtn
-                  tone="info"
+                  tone="neutral"
                   icon="mdi-text-box-outline"
                   :title="t('Description of {name}', { name: row.name })"
                   @click="dialogs.openSidecars(row.path, 'description')"
@@ -879,6 +899,7 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
                   {{ t("DESC") }}
                 </RowActionBtn>
                 <RowActionBtn
+                  tone="neutral"
                   icon="mdi-file-document-multiple-outline"
                   :title="t('Text files beside {name}', { name: row.name })"
                   @click="dialogs.openSidecars(row.path)"
@@ -886,7 +907,7 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
                   {{ t("RECINFO") }}
                 </RowActionBtn>
                 <RowActionBtn
-                  tone="secondary"
+                  tone="neutral"
                   icon="mdi-star-outline"
                   :title="t('Rating, status and note')"
                   @click="marks.openMarkEditor(row)"
@@ -895,6 +916,7 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
                 </RowActionBtn>
                 <RowActionBtn
                   v-if="isAdmin"
+                  tone="neutral"
                   icon="mdi-folder-move-outline"
                   :title="t('Move movie and sidecars')"
                   @click="library.openLibraryMove([row.path], false, row.name)"
@@ -1182,7 +1204,8 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
               <div class="dt-title">{{ row.name }}</div>
             </template>
             <template #cell-seasons="{ row }">
-              {{ row.seasons ?? "—" }}
+              <template v-if="row.seasons !== null && row.seasons !== undefined">{{ row.seasons }}</template>
+              <span v-else class="dt-empty-val">-</span>
             </template>
             <template #cell-episodes="{ row }">
               {{ row.episodes }}
@@ -1197,7 +1220,7 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
                 />
               </div>
               <PathBadge v-else-if="row.directory" :path="row.directory" max-width="100%" />
-              <span v-else class="muted">—</span>
+              <span v-else class="dt-empty-val">-</span>
             </template>
             <template #actions="{ row }">
               <div class="row-actions-wrap">
@@ -1210,6 +1233,7 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
                 </RowActionBtn>
                 <RowActionBtn
                   v-if="isAdmin && row.path"
+                  tone="neutral"
                   icon="mdi-folder-move-outline"
                   :title="t('Move series directory')"
                   @click.stop="library.openLibraryMove([row.path], true, row.name)"
@@ -1444,22 +1468,27 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
             :empty-text="t('No recording of this series in the index.')"
           >
             <template #cell-number="{ row }">
-              {{ row.number ?? "—" }}
+              <template v-if="row.number !== null && row.number !== undefined">{{ row.number }}</template>
+              <span v-else class="dt-empty-val">-</span>
             </template>
             <template #cell-episode="{ row }">
               <div class="dt-title">{{ row.episode }}</div>
             </template>
             <template #cell-year="{ row }">
-              {{ row.year || "—" }}
+              <template v-if="row.year">{{ row.year }}</template>
+              <span v-else class="dt-empty-val">-</span>
             </template>
             <template #cell-recorded="{ row }">
-              {{ row.recorded_at ? core.formatDate(row.recorded_at) : "—" }}
+              <template v-if="row.recorded_at">{{ core.formatDate(row.recorded_at) }}</template>
+              <span v-else class="dt-empty-val">-</span>
             </template>
             <template #cell-resolution="{ row }">
-              {{ row.resolution || "—" }}
+              <template v-if="row.resolution">{{ row.resolution }}</template>
+              <span v-else class="dt-empty-val">-</span>
             </template>
             <template #cell-length="{ row }">
-              {{ row.duration_minutes ? `${row.duration_minutes} min` : "—" }}
+              <template v-if="row.duration_minutes">{{ `${row.duration_minutes} min` }}</template>
+              <span v-else class="dt-empty-val">-</span>
             </template>
             <template #cell-rating="{ row }">
               <button
@@ -1468,7 +1497,8 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
                 :title="t('Rating, status and note')"
                 @click="marks.openMarkEditor({ path: row.path, name: row.episode })"
               >
-                {{ row.rating ?? "—" }}
+                <template v-if="row.rating !== null && row.rating !== undefined">{{ row.rating }}</template>
+                <span v-else class="dt-empty-val">-</span>
               </button>
             </template>
             <template #cell-status="{ row }">
@@ -1481,7 +1511,7 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
                 <StatusPill v-if="row.status" :tone="markStatusTone(row.status)">
                   {{ marks.statusLabel(row.status) }}
                 </StatusPill>
-                <span v-else class="muted">—</span>
+                <span v-else class="dt-empty-val">-</span>
               </button>
             </template>
             <template #actions="{ row }">
@@ -1496,7 +1526,7 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
                   {{ t("Play") }}
                 </RowActionBtn>
                 <RowActionBtn
-                  tone="info"
+                  tone="neutral"
                   icon="mdi-text-box-outline"
                   :title="t('Description of {name}', { name: row.path })"
                   @click="dialogs.openSidecars(row.path, 'description')"
@@ -1504,6 +1534,7 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
                   {{ t("DESC") }}
                 </RowActionBtn>
                 <RowActionBtn
+                  tone="neutral"
                   icon="mdi-file-document-multiple-outline"
                   :title="t('Text files beside {name}', { name: row.path })"
                   @click="dialogs.openSidecars(row.path)"
@@ -1511,7 +1542,7 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
                   {{ t("RECINFO") }}
                 </RowActionBtn>
                 <RowActionBtn
-                  tone="secondary"
+                  tone="neutral"
                   icon="mdi-star-outline"
                   :title="t('Rating, status and note')"
                   @click="marks.openMarkEditor({ path: row.path, name: row.episode })"
@@ -1545,10 +1576,12 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
             :empty-text="t('No timer for this series.')"
           >
             <template #cell-start="{ row }">
-              {{ row.start ? core.formatDate(row.start) : "—" }}
+              <template v-if="row.start">{{ core.formatDate(row.start) }}</template>
+              <span v-else class="dt-empty-val">-</span>
             </template>
             <template #cell-channel="{ row }">
-              {{ row.channel || "—" }}
+              <template v-if="row.channel">{{ row.channel }}</template>
+              <span v-else class="dt-empty-val">-</span>
             </template>
             <template #cell-title="{ row }">
               <div class="dt-title">{{ row.title }}</div>
@@ -1578,10 +1611,12 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
             :empty-text="t('No upcoming airing in the snapshot.')"
           >
             <template #cell-start="{ row }">
-              {{ row.start ? core.formatDate(row.start) : "—" }}
+              <template v-if="row.start">{{ core.formatDate(row.start) }}</template>
+              <span v-else class="dt-empty-val">-</span>
             </template>
             <template #cell-channel="{ row }">
-              {{ row.channel || "—" }}
+              <template v-if="row.channel">{{ row.channel }}</template>
+              <span v-else class="dt-empty-val">-</span>
             </template>
             <template #cell-title="{ row }">
               <div class="dt-title">{{ row.title }}</div>
@@ -1590,13 +1625,13 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
               <StatusPill v-if="row.rule" :tone="toTone(actionColor(row.rule))">
                 {{ tServer(row.rule) }}
               </StatusPill>
-              <span v-else class="muted">—</span>
+              <span v-else class="dt-empty-val">-</span>
             </template>
             <template #cell-plan="{ row }">
               <StatusPill v-if="row.plan" :tone="toTone(actionColor(row.plan))">
                 {{ tServer(row.plan) }}
               </StatusPill>
-              <span v-else class="muted">—</span>
+              <span v-else class="dt-empty-val">-</span>
             </template>
           </DataTable>
         </v-card>
@@ -1655,17 +1690,21 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
 .mark-cell-btn {
   display: inline-flex;
   align-items: center;
-  border: 0;
-  padding: 2px 4px;
+  justify-content: center;
+  min-height: 26px;
+  border: 1px solid transparent;
+  padding: 2px 6px;
   border-radius: var(--radius-sm);
   background: transparent;
   color: inherit;
   font: inherit;
   cursor: pointer;
+  transition: background-color 0.12s ease, border-color 0.12s ease;
 }
 
 .mark-cell-btn:hover {
-  background: var(--surface-hover);
+  background: var(--bg-hover, var(--surface-hover));
+  border-color: var(--border-subtle);
 }
 
 .mark-cell-btn:focus-visible {
@@ -1675,10 +1714,10 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
 
 .row-actions-wrap {
   display: inline-flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+  align-items: center;
   justify-content: flex-end;
-  gap: 8px;
-  max-width: 260px;
+  gap: 6px;
 }
 
 .sort-badge {

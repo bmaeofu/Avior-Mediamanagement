@@ -225,12 +225,14 @@ export function useConfigState(deps: UseConfigStateDeps) {
     }
   }
 
+  // O(1) channel allowlist lookup
+  const allowedChannelIds = computed<ReadonlySet<string>>(
+    () => new Set(config.value?.channels.map((entry) => entry.channel_id) ?? []),
+  );
+
   // Channel allowlist helpers
   function isAllowed(channel: ChannelAvailability): boolean {
-    return (
-      config.value?.channels.some((entry) => entry.channel_id === channel.channel.channel_id) ??
-      false
-    );
+    return allowedChannelIds.value.has(channel.channel.channel_id);
   }
 
   function setAllowed(channel: ChannelAvailability, selected: boolean | null): void {
@@ -491,6 +493,7 @@ export function useConfigState(deps: UseConfigStateDeps) {
     refreshRuleMatches,
 
     // Actions
+    allowedChannelIds,
     isAllowed,
     setAllowed,
     addSearchPath,

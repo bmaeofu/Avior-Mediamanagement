@@ -853,6 +853,11 @@ export const de: Record<string, string> = {
 
   // Configuration form & rules
   "{count} selected": "{count} ausgewählt",
+  Selected: "Ausgewählt",
+  "Filter channels...": "Sender filtern...",
+  "Show all {count}": "Alle {count} anzeigen",
+  "No channels match this filter.": "Kein Sender entspricht diesem Filter.",
+  Disabled: "Deaktiviert",
   "Remove search path": "Suchpfad entfernen",
   "Duplicate rule": "Regel duplizieren",
   "Remove condition": "Bedingung entfernen",

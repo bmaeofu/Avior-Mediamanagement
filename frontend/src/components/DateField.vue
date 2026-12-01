@@ -20,6 +20,7 @@ defineOptions({ inheritAttrs: false });
 const emit = defineEmits<{ "update:modelValue": [value: string] }>();
 
 const open = ref(false);
+const focused = ref(false);
 const draft = ref(props.modelValue || today());
 
 function today(): string {
@@ -77,12 +78,14 @@ function clear(): void {
         class="date-field"
         :model-value="display"
         :label="label"
-        :placeholder="t('DD.MM.YYYY')"
+        :placeholder="focused || open ? t('DD.MM.YYYY') : undefined"
         readonly
         variant="outlined"
         density="compact"
         hide-details
         append-inner-icon="mdi-calendar"
+        @focus="focused = true"
+        @blur="focused = false"
       />
     </template>
     <v-card class="date-card">

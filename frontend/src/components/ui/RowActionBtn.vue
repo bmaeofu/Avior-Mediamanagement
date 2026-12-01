@@ -88,7 +88,7 @@ function onClick(event: MouseEvent): void {
   height: 28px;
   padding: 0 11px;
   border-radius: var(--radius-pill);
-  border: 0.5px solid var(--border-default, var(--border-strong));
+  border: 1px solid var(--border-default, var(--border-strong));
   background: var(--bg-control, var(--surface));
   color: var(--text-primary, var(--ink-secondary));
   font-family: var(--font-sans);
@@ -98,7 +98,7 @@ function onClick(event: MouseEvent): void {
   white-space: nowrap;
   text-decoration: none;
   cursor: pointer;
-  box-shadow: var(--shadow-thumb, var(--shadow-sm));
+  box-shadow: none;
   transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
 }
 
@@ -142,8 +142,8 @@ function onClick(event: MouseEvent): void {
 }
 
 .row-action-btn--primary:hover:not(:disabled):not(.row-action-btn--disabled) {
-  background: color-mix(in srgb, var(--tone-primary-fg) 14%, var(--tone-primary-bg));
-  border-color: var(--tone-primary-fg);
+  background: color-mix(in srgb, var(--tone-primary-fg) 10%, var(--tone-primary-bg));
+  border-color: var(--tone-primary-border);
   color: var(--tone-primary-fg);
 }
 
@@ -154,8 +154,8 @@ function onClick(event: MouseEvent): void {
 }
 
 .row-action-btn--success:hover:not(:disabled):not(.row-action-btn--disabled) {
-  background: color-mix(in srgb, var(--tone-success-fg) 14%, var(--tone-success-bg));
-  border-color: var(--tone-success-fg);
+  background: color-mix(in srgb, var(--tone-success-fg) 10%, var(--tone-success-bg));
+  border-color: var(--tone-success-border);
   color: var(--tone-success-fg);
 }
 
@@ -166,8 +166,8 @@ function onClick(event: MouseEvent): void {
 }
 
 .row-action-btn--warning:hover:not(:disabled):not(.row-action-btn--disabled) {
-  background: color-mix(in srgb, var(--tone-warning-fg) 14%, var(--tone-warning-bg));
-  border-color: var(--tone-warning-fg);
+  background: color-mix(in srgb, var(--tone-warning-fg) 10%, var(--tone-warning-bg));
+  border-color: var(--tone-warning-border);
   color: var(--tone-warning-fg);
 }
 
@@ -178,8 +178,8 @@ function onClick(event: MouseEvent): void {
 }
 
 .row-action-btn--error:hover:not(:disabled):not(.row-action-btn--disabled) {
-  background: color-mix(in srgb, var(--tone-error-fg) 14%, var(--tone-error-bg));
-  border-color: var(--tone-error-fg);
+  background: color-mix(in srgb, var(--tone-error-fg) 10%, var(--tone-error-bg));
+  border-color: var(--tone-error-border);
   color: var(--tone-error-fg);
 }
 
@@ -190,8 +190,8 @@ function onClick(event: MouseEvent): void {
 }
 
 .row-action-btn--info:hover:not(:disabled):not(.row-action-btn--disabled) {
-  background: color-mix(in srgb, var(--tone-info-fg) 14%, var(--tone-info-bg));
-  border-color: var(--tone-info-fg);
+  background: color-mix(in srgb, var(--tone-info-fg) 10%, var(--tone-info-bg));
+  border-color: var(--tone-info-border);
   color: var(--tone-info-fg);
 }
 
@@ -202,8 +202,8 @@ function onClick(event: MouseEvent): void {
 }
 
 .row-action-btn--secondary:hover:not(:disabled):not(.row-action-btn--disabled) {
-  background: color-mix(in srgb, var(--tone-secondary-fg) 14%, var(--tone-secondary-bg));
-  border-color: var(--tone-secondary-fg);
+  background: color-mix(in srgb, var(--tone-secondary-fg) 10%, var(--tone-secondary-bg));
+  border-color: var(--tone-secondary-border);
   color: var(--tone-secondary-fg);
 }
 

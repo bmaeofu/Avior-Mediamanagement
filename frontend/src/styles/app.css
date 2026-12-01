@@ -494,7 +494,7 @@ button:focus-visible,
 .app-shell {
   max-width: 1520px;
   margin: 0 auto;
-  padding: 14px clamp(16px, 2.4vw, 32px) 24px;
+  padding: 14px 24px 24px;
 }
 
 .topbar {
@@ -1908,10 +1908,10 @@ h3 {
 
 @media (max-width: 720px) {
   .app-shell {
-    padding-top: 10px;
+    padding: 10px 14px 24px;
   }
   .page-main {
-    padding: 12px 14px 24px !important;
+    padding: 14px 14px 24px !important;
   }
   h1 .eyebrow {
     display: none;
