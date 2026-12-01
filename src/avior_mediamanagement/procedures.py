@@ -873,9 +873,31 @@ _SERIES_YEAR_SUFFIX = re.compile(r"\s*\((?:19|20)\d{2}\)\s*$")
 # every part would otherwise look like its own series.
 _PART_MARKER = re.compile(r"\s*\(\s*\d{1,3}\s*[/_]\s*\d{1,3}\s*\)\s*$")
 
+def _folder_series_name(movie: MovieFile) -> str | None:
+    """The folder that names the series: "KrimiHD/Der Bozen-Krimi/…".
+
+    A folder is the series only when its name really begins the recording's
+    name - "Der Bozen-Krimi" beside "Der Bozen-Krimi Zuendstoff", while
+    "FilmeHD3" beside "American Beauty" is a batch folder and says nothing.
+    """
+    folder = movie.path.parent.name.strip()
+    if not folder:
+        return None
+    key = normalize_title(folder)
+    stem = normalize_title(movie.path.stem)
+    if key and len(key) < len(stem) and stem.startswith(key):
+        return folder
+    return None
+
+
 def _indexed_series_name(
     movie: MovieFile, indexed_metadata: Mapping[str, Mapping[str, object]]
 ) -> str | None:
+    # The series folder wins over the sidecar: its Title names the episode
+    # ("Der Bozen-Krimi - Blutrache"), which would make every film its own series.
+    folder = _folder_series_name(movie)
+    if folder:
+        return _PART_MARKER.sub("", folder).strip() or folder
     row = indexed_metadata.get(movie.path.as_posix())
     value = row.get("series_name") if row is not None else None
     name = value.strip() if isinstance(value, str) else ""
@@ -1002,7 +1024,12 @@ def _series_parts_for_movie(
             return parsed
         key = series_key(metadata_name, patterns)
         if key:
-            return key, _clean_series_label(metadata_name, patterns), movie.path.stem
+            # The name may be the folder that begins the file name; then the
+            # rest is the episode ("Der Bozen-Krimi Zuendstoff" -> "Zuendstoff").
+            episode = movie.path.stem
+            if episode.casefold().startswith(metadata_name.casefold()):
+                episode = episode[len(metadata_name):].strip(" -:.,;")
+            return key, _clean_series_label(metadata_name, patterns), episode
     return _series_parts(movie.path.stem, patterns, known_series_keys)
 
 

@@ -1015,6 +1015,12 @@ The tab has three subviews: **All** is the recording index, **Series** is the
 catalog, and **Series Episodes** keeps the existing per-series view of library
 episodes, planned recordings and upcoming airings.
 
+The series **folder** wins over the sidecar when its name begins the file name:
+`KrimiHD/Der Bozen-Krimi/Der Bozen-Krimi Zuendstoff.mkv` is one series
+"Der Bozen-Krimi" with every film as an episode, although each sidecar Title
+names only its own film. A folder that does not begin the file name (`FilmeHD3`
+beside `American Beauty.mkv`) stays a batch folder and names nothing.
+
 The catalog shows one row per recorded series **with at least two distinct
 episodes**; a work with a single recording is a film and stays out of this list
 (its copies in different quality tiers collapse into one episode, so they cannot

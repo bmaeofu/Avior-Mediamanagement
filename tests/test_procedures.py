@@ -1410,6 +1410,49 @@ def test_the_catalog_reports_the_filtered_and_the_full_count() -> None:
     assert result["total_all"] == 2
 
 
+def test_the_series_folder_names_the_series() -> None:
+    """The Bozen films share a folder: one series "Der Bozen-Krimi", not one per film."""
+    import avior_mediamanagement.procedures as procedures_module
+    from avior_mediamanagement.config import load_config
+
+    patterns = load_config("config.example.yaml", {}).series.episode_patterns
+    folder = "Der Bozen-Krimi"
+    movies = [
+        replace(
+            recording("Der Bozen-Krimi Blutrache"),
+            path=Path(f"/media/tv/KrimiHD/{folder}/Der Bozen-Krimi Blutrache.mkv"),
+        ),
+        replace(
+            recording("Der Bozen-Krimi Zündstoff"),
+            path=Path(f"/media/tv/KrimiHD/{folder}/Der Bozen-Krimi Zündstoff.mkv"),
+        ),
+    ]
+    # The sidecars name the film ("Der Bozen-Krimi - Blutrache"); the folder wins.
+    metadata = {
+        movie.path.as_posix(): {
+            "series_name": f"{folder} - {movie.path.stem.split(' ', 2)[-1]}"
+        }
+        for movie in movies
+    }
+
+    catalog = procedures_module.library_series(
+        movies, episode_patterns=patterns, indexed_metadata=metadata
+    )
+    detail = series_episodes(
+        "Der Bozen-Krimi",
+        decisions=[],
+        timer_rows=[],
+        library=movies,
+        indexed_metadata=metadata,
+        patterns=patterns,
+        today=date(2026, 12, 1),
+    )
+
+    assert [row["name"] for row in catalog["series"]] == ["Der Bozen-Krimi"]
+    assert catalog["series"][0]["episodes"] == 2
+    assert sorted(row["episode"] for row in detail["library"]) == ["Blutrache", "Zündstoff"]
+
+
 def test_library_series_prefers_txt_series_name_to_first_title_segment() -> None:
     import avior_mediamanagement.procedures as procedures_module
     from avior_mediamanagement.config import load_config
