@@ -6,6 +6,7 @@ import { TmdbError, type TmdbClient } from "../tmdb.js";
 import type { OmdbClient } from "../omdb.js";
 import { asyncHandler, AuthedRequest } from "../middleware.js";
 import { listMovieViews } from "../queries.js";
+import { mediaPrefixes, resolveMediaFile } from "../media.js";
 import { fetchKodiActorPhotos, fetchKodiPosters, type KodiSyncConfig } from "../kodiSync.js";
 
 /** fehlt=… → SQL-Bedingung je Feldname (identisch zu den Enrich-Feldern). */
@@ -140,9 +141,23 @@ export function createCollectionRouter(
   db: Database.Database,
   tmdb: TmdbClient,
   omdb?: OmdbClient,
-  mediaDir?: string
+  mediaDir?: string,
+  prefixes: string[] = mediaPrefixes()
 ): Router {
   const router = Router();
+  // Kodi legt "<Name>-poster.jpg" neben die Aufnahme; fehlt das Poster in der
+  // Datenbank, ist die Datei die Antwort - genau der Pfad, den /media liefert.
+  function posterNextTo(files: string[]): string | null {
+    if (mediaDir === undefined) return null;
+    for (const raw of files) {
+      const ohneEndung = raw.replace(/\.[^./\\]+$/, "");
+      for (const suffix of ["-poster.jpg", "-poster.png"]) {
+        const kandidat = ohneEndung + suffix;
+        if (resolveMediaFile(mediaDir, kandidat, prefixes)) return kandidat;
+      }
+    }
+    return null;
+  }
     const upsertMovie = db.prepare(
     `INSERT INTO movies (tmdb_id, titel, jahr, medientyp, genres, poster_url, overview, tmdb_json,
                         land, regisseure, autoren, "cast", tmdb_bewertung, tmdb_stimmen, imdb_bewertung, imdb_stimmen, laufzeit_minuten, source)
@@ -369,7 +384,8 @@ export function createCollectionRouter(
         (sort === "bewertung" && !orderIds
           ? orderBy.zuletzt_hinzugefuegt
           : orderBy[sort]) ?? orderBy.zuletzt_hinzugefuegt,
-        seite
+        seite,
+        posterNextTo
       );
       res.json(rows);
     })

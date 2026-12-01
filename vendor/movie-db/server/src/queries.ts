@@ -45,13 +45,15 @@ export function listMovieViews(
   extraWhere: string[],
   params: Record<string, unknown>,
   orderBy: string,
-  seite?: { limit: number; offset: number }
+  seite?: { limit: number; offset: number },
+  localPoster?: (files: string[]) => string | null
 ): MovieView[] {
   const where = extraWhere.length ? "WHERE " + extraWhere.join(" AND ") : "";
   const grenze = seite ? "LIMIT @limit OFFSET @offset" : "";
   const rows = db
     .prepare(
       `SELECT m.tmdb_id, m.titel, m.jahr, m.medientyp, m.genres, m.poster_url, m.overview,
+              m.datei_pfade,
               m.land, m.regisseure, m.autoren, m."cast", m.tmdb_bewertung, m.tmdb_stimmen, m.imdb_bewertung, m.imdb_stimmen,
               m.laufzeit_minuten, json_extract(m.tmdb_json, '$.imdb_id') AS imdb_id, m.source,
               c.added_at, u.name AS added_by_name,
@@ -65,8 +67,23 @@ export function listMovieViews(
     )
     .all({ userId, ...params, ...(seite ?? {}) }) as any[];
 
-  return rows.map((r) => ({
-    ...r,
+  return rows.map((r) => {
+    // Ohne gespeichertes Poster neben der Aufnahme nachsehen: Kodi legt
+    // "<Name>-poster.jpg" ab, und das Poster fehlt nur in der Datenbank.
+    let dateien: string[] = [];
+    if (r.poster_url === null && r.datei_pfade && localPoster) {
+      try {
+        const gespeichert = JSON.parse(r.datei_pfade) as unknown;
+        if (Array.isArray(gespeichert)) dateien = gespeichert.filter((pfad): pfad is string => typeof pfad === "string");
+      } catch {
+        dateien = [];
+      }
+    }
+    const poster = r.poster_url ?? localPoster?.(dateien) ?? null;
+    const { datei_pfade: _ignored, ...rest } = r;
+    return {
+    ...rest,
+    poster_url: poster,
     genres: JSON.parse(r.genres),
     land: JSON.parse(r.land),
     regisseure: JSON.parse(r.regisseure),
@@ -80,5 +97,6 @@ export function listMovieViews(
     my_note: null,
     avg_rating: null,
     rating_count: 0,
-  }));
+    };
+  });
 }

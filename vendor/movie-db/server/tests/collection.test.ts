@@ -2,6 +2,9 @@ import { beforeEach, describe, expect, it } from "vitest";
 import request from "supertest";
 import type Database from "better-sqlite3";
 import { createApp } from "../src/app.js";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { createDb } from "../src/db.js";
 import type { Express } from "express";
 import { TmdbError } from "../src/tmdb.js";
@@ -40,6 +43,27 @@ describe("Sammlung", () => {
     await request(app).post("/api/collection").set(anna).send({ tmdb_id: 27205, medientyp: "film" });
     await request(app).post("/api/collection").set(anna).send({ tmdb_id: 157336, medientyp: "film" });
     await request(app).post("/api/collection").set(ben).send({ tmdb_id: 1399, medientyp: "serie" });
+  });
+
+  it("zeigt das Kodi-Poster, wenn die Datenbank keins hat", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "poster-"));
+    const ordner = join(dir, "tv", "FilmeHD3");
+    mkdirSync(ordner, { recursive: true });
+    writeFileSync(join(ordner, "Inception-poster.jpg"), "poster");
+    const mitMedien = createApp(db, fakeTmdb, {
+      mediaDir: dir,
+      mediaPrefixes: [join(dir, "tv")],
+    });
+    db.prepare("UPDATE movies SET poster_url = NULL, datei_pfade = ? WHERE tmdb_id = 27205").run(
+      JSON.stringify(["/media/tv/FilmeHD3/Inception.mkv"])
+    );
+
+    const antwort = await request(mitMedien).get("/api/collection").set(anna);
+    const inception = antwort.body.find((m: { tmdb_id: number }) => m.tmdb_id === 27205);
+
+    expect(inception.poster_url).toBe("/media/tv/FilmeHD3/Inception-poster.jpg");
+    // Der rohe Dateipfad bleibt ein Internum der Antwort.
+    expect(inception.datei_pfade).toBeUndefined();
   });
 
   it("paginiert mit limit/offset und liefert Gesamtgenre als Facette", async () => {

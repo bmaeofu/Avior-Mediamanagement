@@ -44,7 +44,7 @@ export function createApp(db: Database.Database, tmdb: TmdbClient, options: AppO
   const mediaDir = options.mediaDir ?? "/media";
   app.use("/api/admin", createAdminRouter(db, tmdb, options.omdb));
   app.use("/api/search", createSearchRouter(db, tmdb));
-  app.use("/api/collection", createCollectionRouter(db, tmdb, options.omdb, mediaDir));
+  app.use("/api/collection", createCollectionRouter(db, tmdb, options.omdb, mediaDir, medienPraefixe));
   app.use("/api/movies", createMovieRouter(db, mediaDir, medienPraefixe));
   app.use("/api/lists", createListRouter(db));
   app.use("/api/actors", createActorRouter(db, mediaDir));
