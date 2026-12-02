@@ -474,7 +474,7 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
             hide-no-data
             no-filter
             class="filter-wide"
-            placeholder="Freundschaft"
+            :placeholder="t('Type a title, a series or a file name')"
             @update:search="(value) => library.refreshLibrarySuggestions(value ?? '')"
             @keyup.enter="library.loadLibrary(true)"
           />
