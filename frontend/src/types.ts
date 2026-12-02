@@ -358,6 +358,8 @@ export interface SeriesCatalogResponse {
   total: number;
   /** The catalog size without the per-recording filters. */
   total_all?: number;
+  /** Genres the catalog holds; the filter offers exactly these. */
+  genres?: string[];
   returned: number;
   limit: number;
   offset: number;

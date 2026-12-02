@@ -676,6 +676,8 @@ def test_library_series_route_filters_sorts_and_pages(tmp_path: Path) -> None:
             "episodes": 3,
         }
     ]
+    # The filter offers the genres the catalog holds, not the loaded library page.
+    assert filtered["genres"] == ["crime", "drama"]
     assert filtered["metadata_index"]["complete"] is True
     assert filtered["total_exact"] is True
     assert first["total"] == second["total"] == 1

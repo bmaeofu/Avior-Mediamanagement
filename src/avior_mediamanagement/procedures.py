@@ -2063,6 +2063,9 @@ def library_series(
     first_paths: dict[str, str] = {}
     # Every folder the series' recordings live in; the row shows the common one.
     directories: dict[str, set[str]] = {}
+    # The genres the catalog actually holds - the GUI offers these in the
+    # filter, independent of which page of the media library is loaded.
+    record_genres: dict[str, set[str]] = {}
     for movie in library_movies:
         key, name, episode = _series_parts_for_movie(
             movie, episode_patterns, catalog_keys, metadata_rows
@@ -2082,6 +2085,9 @@ def library_series(
         if season is not None:
             season_keys.add(season)
 
+        record_genres.setdefault(key, set()).add(
+            _library_genre_for(movie, metadata_rows, heads)
+        )
         record_matches = True
         if genre_needle and genre_needle not in _library_genre_for(
             movie, metadata_rows, heads
@@ -2164,10 +2170,19 @@ def library_series(
     bounded = max(1, min(limit, 500))
     start = max(0, offset)
     page = rows[start : start + bounded]
+    catalog_genres = sorted(
+        {
+            genre
+            for row in all_rows
+            for genre in record_genres.get(str(row["key"]), set())
+            if genre
+        }
+    )
     return {
         "series": page,
         "total": len(rows),
         "total_all": len(all_rows),
+        "genres": catalog_genres,
         "returned": len(page),
         "limit": bounded,
         "offset": start,
