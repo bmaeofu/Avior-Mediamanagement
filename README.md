@@ -52,8 +52,6 @@ Clicking Abspielen in the film dialog launches the client's media player (`dvbpl
 
 The film database stores paths relative to Kodi's mount root (`/media/FilmeHD/...`), while this container mounts the share one level deeper (`/media/tv/FilmeHD/...`). The container checks the stored path directly first and then prepends `MEDIA_PATH_PREFIX` (default `/media/tv`), stripping any leading `/media` before joining so paths never double up as `/media/tv/media/FilmeHD/...`. When a movie row lacks a `poster_url`, the container locates `<Name>-poster.jpg` beside the recording and writes the path back on first view, scanning disk once per film. Abspielen sends the resolved share path (`dvbplay://192.168.178.75/media/tv/FilmeHD/...`) to the client.
 
-The film database stores paths relative to Kodi's mount root (`/media/FilmeHD/...`), while this container mounts the share one level deeper (`/media/tv/FilmeHD/...`). The container checks the stored path directly first and then prepends `MEDIA_PATH_PREFIX` (default `/media/tv`), stripping any leading `/media` before joining so paths never double up as `/media/tv/media/FilmeHD/...`. When a movie row lacks a `poster_url`, the container locates `<Name>-poster.jpg` beside the recording and writes the path back on first view, scanning disk once per film. Abspielen sends the resolved share path (`dvbplay://192.168.178.75/media/tv/FilmeHD/...`) to the client.
-
 The `movie-db` container requires `TMDB_API_KEY` (and optionally `OMDB_API_KEY`). Create its data directory once before the first deploy:
 
 ```sh
@@ -86,7 +84,6 @@ On first start with an empty state directory, the service creates an `admin` acc
 [auth] Erstes Konto 'admin' angelegt (Standard), Startpasswort: admin
 ```
 
-The header and login card label both markers: `Commit 86674bef05 · Bibliothek 4f3a9c1d22`. The commit is baked at image build time - `GIT_SHA` when the stack passes it, otherwise `git rev-parse HEAD` from the build context, written to `/app/.deploy-sha`; only a build without a checkout falls back to a hash of the installed package. The second value is the **Shared Library version**: a 10-character hash over every recording's path and modification time, written into the library index by the scan. Unchanged content keeps the value, a new or changed recording changes it; an index written before this field existed falls back to its scan time. If a browser displays an older value, it is running a cached page or an older container.
 The header and login card label both markers: `Commit 86674bef05 · Bibliothek 1.0.80`. The commit is baked at image build time - `GIT_SHA` when the stack passes it, otherwise `git rev-parse HEAD` from the build context, written to `/app/.deploy-sha`; only a build without a checkout falls back to a hash of the installed package. The second value is the **Shared Library version**: the version of the installed movie library package (`movie_nfo_lib`, which parses the sidecars), read from its `__version__`. Without one, the index's content hash answers, then its scan time. The media library's heading carries the scan time itself (`Letzter Scan: …`). If a browser displays an older value, it is running a cached page or an older container.
 
 Failed logins trigger a growing delay after three wrong passwords and block the client IP for five minutes after ten failures. Because the counter lives in memory, restarting the container resets it.
@@ -153,7 +150,6 @@ On each turn, the client sends the active conversation thread and the service fo
 
 The How to ask button beside the heading opens a help panel listing what the assistant can answer (recordings, timer plan, EPG, and IMDb-ranked recommendations excluding works marked seen, wanted, or not interesting), what it does not do (general knowledge, guessing missing ratings, modifying timers without confirmation), and clickable example questions that populate the input field for editing.
 
-
 Before each turn, the service queries `/api/ps` on every configured host. Hosts that already have the target model loaded answer a "ready?" probe and the fastest responder wins; hosts loaded with a different model step aside to avoid swap delays. If no host has the model loaded, the first host is asked to load it within `llm.chat.load_timeout_seconds` (default 15 s; a 3.9 GB quantisation loaded in 13 s).
 
 Context window sizes are chosen from live VRAM measurements: `qwen3:8b` (5.6 GB) fits 16,384 tokens at 100% VRAM and drops to 78% at 32,768; `qwen3:8b-iq3_m` (3.9 GB) fits 8,192 tokens at 100% VRAM and drops to 87% at 16,384. Because the KV cache grows by roughly 80 KB per token, exceeding the VRAM ceiling pushes layers into system RAM and slows responses sharply. That is why `config.example.yaml` assigns different `num_ctx` values to primary and fallback hosts.
@@ -161,11 +157,6 @@ Context window sizes are chosen from live VRAM measurements: `qwen3:8b` (5.6 GB)
 `llm.chat.ready_timeout_seconds` (default 5 s) limits the pre-turn readiness probe, whose winner is cached for 30 s. `llm.chat.timeout_seconds` (default 30 s) sets the first-attempt budget per host, and `llm.chat.slow_timeout_seconds` (default 90 s) sets the retry budget if every host misses the first attempt. Both assume reasoning is disabled; the heaviest query (a hundred films over seven days) ran in 68 s. Hosts with the model already in memory are tried first so an unloaded fallback does not add load latency when the primary is ready. Each reply names the host and model that answered (`served_by`).
 
 The system prompt includes the current date and time so small models do not invent date ranges. Channel-specific questions route through `planned_recordings` with its `channel` parameter: the service filters the data and the model phrases the rows.
-The prompt also enforces a pre-reply check: every title, date, and count must come from the current turn's tool output, reported totals must come from the tool's counting field (`total`, `count`, `library_count`), no row may repeat, and titles and paths must be copied verbatim. Preserving exact characters matters because the UI search bar splits on whitespace, turning a typographic en dash pasted from chat into a separate broken term (`SOKO Potsdam - Kalte` matches, while a typographic dash returns 0).
-
-Questions about recently added recordings bypass model formatting: `library_search` with `days` returns a pre-formatted `rendered` block (count from `total`, one line per recording with file time, newest first, verbatim titles) and instructs the model to print it unchanged, matching the pattern used by `planned_recordings`. After the model replies, the service validates the output: duplicate lines are stripped and flagged, a mismatched count is corrected with an appended note, and any path absent from the turn's tool results is marked unverified.
-
-Configure primary and fallback hosts separately when they run different models or hardware:
 
 The prompt also enforces a pre-reply check: every title, date, and count must come from the current turn's tool output, reported totals must come from the tool's counting field (`total`, `count`, `library_count`), no row may repeat, and titles and paths must be copied verbatim. Preserving exact characters matters because the UI search bar splits on whitespace, turning a typographic en dash pasted from chat into a separate broken term (`SOKO Potsdam - Kalte` matches, while a typographic dash returns 0).
 
@@ -256,8 +247,6 @@ Audio is compared before resolution by layout class (multichannel 5.0/5.1 versus
 Only information available before recording is compared: the airing's EPG resolution and audio tags against the existing recording's log. Avior-Go's own post-recording modules inspect the finished file (audio, length, errors), so this service only decides whether to feed a recording into Avior-Go's queue.
 
 Each better airing is evaluated individually, so a 720p airing is never scheduled merely because another channel broadcasts in 1080p. The reason names Avior-Go's action (`replaces the existing copy` or `kept beside the existing copy`) and cites both sides (`existing copy is stereo at 1280x720; the airing offers 5.1 at 1920x1080`). An erroring copy reports its error count and quality (`existing copy has 2 error(s) (stereo at 1280x720)`). Only verified facts from the log, file metadata, and EPG are shown, so an airing without audio tags reports resolution alone. Existing timers display the same quality reason; when no library copy exists, the row says `new matching movie`.
-
-Worse airings follow `lower_quality_action`. With `discard`, the planner skips the airing because Avior-Go would discard the resulting file. With `keep`, the planner schedules it once per quality tier: Avior-Go keeps the second file under a tier suffix that includes the audio layout (`Alles gelogen (720p, STEREO).mkv`), and that copy satisfies subsequent 720p stereo airings. `max_open_timers_per_movie` still caps the total open timers.
 
 Worse airings follow `lower_quality_action`. With `discard`, the planner skips the airing because Avior-Go would discard the resulting file. With `keep`, the planner schedules it once per quality tier: Avior-Go keeps the second file under a tier suffix that includes the audio layout (`Alles gelogen (720p, STEREO).mkv`), and that copy satisfies subsequent 720p stereo airings. `max_open_timers_per_movie` still caps the total open timers.
 
@@ -480,11 +469,9 @@ Name matches place pool recordings under "Film in the library" regardless of qua
 
 The verdict compares the two files directly: "better" means the library copy is better, "worse" means the pool recording is better, and "equal" means neither wins. Audio layout class decides first (multichannel versus stereo, never channel count), followed by resolution (20% more pixels is better; any drop is worse). Log error counts describe the pool file separately from the quality verdict, and `lower_quality_action` / `higher_quality_action` govern Avior-Go's disposition without altering the verdict.
 
-
 Moving a recording transfers all companion files together (`.ts`, `.log`, `.ts.INFO.log`, `.txt`) so no partial recording is left behind. Files are never deleted or overwritten; an existing file at the destination blocks the move. Before moving, the backend re-scans the pool so a stale browser selection cannot move a recording that became unique.
 
 Both maintenance views read from the last cycle's library index; run a cycle after library changes to refresh them. `GET /api/maintenance/pools` returns scan results for every configured pool, and `POST /api/maintenance/pools/move` accepts `source` and `stems` to move selected items into that pool's archive.
-The verdict evaluates the library copy from its own `.log` file and probes the video stream only when no readable log exists. Because an AV1/Opus re-encode of an `AC3 Audio Stereo` broadcast can report 5.1 channels in its container stream, reading the recording log prevents re-encoded stream metadata from skewing the comparison.
 
 The verdict evaluates the library copy from its own `.log` file and probes the video stream only when no readable log exists. Because an AV1/Opus re-encode of an `AC3 Audio Stereo` broadcast can report 5.1 channels in its container stream, reading the recording log prevents re-encoded stream metadata from skewing the comparison.
 
@@ -533,10 +520,6 @@ A recording within tolerance that beats at least one matching library copy is pr
 
 Live first run on `/recording_pool/NewFileTooShort`: 52 recordings, 13 flagged, 39 kept.
 
-A recording within tolerance that beats at least one matching library copy is protected from moving, based strictly on the quality verdict above.
-
-Live first run on `/recording_pool/NewFileTooShort`: 52 recordings, 13 flagged, 39 kept.
-
 The folder name reflects Avior-Go's `DuplicateLengthCheckModule` log line ("new file too short for replacement"), which compares a recording against its own planned slot using the same tolerance bands without comparing against another copy. The module is disabled on the live installation, so new reports omit that line while the card still displays it for older reports.
 
 Library presence is evaluated separately ("Film in the library" versus "Not in the library"). A recording moved to the folder under an older percentage rule can pass the minute-based length check and remain listed as unique if no library copy exists.
@@ -551,13 +534,9 @@ The Overview global search also lists `.ts` files from `media.pending_paths` und
 
 Personal ratings, watch status, and notes apply only to persistent Media Library entries, never to temporary recording-drive files.
 
-
 Recording Drive rows display the audio layout from the recording log (`5.1` or `2.0`), showing a dash when unavailable or undecidable.
 
 For pending recordings, general `.txt`/`.log` metadata must come from `movie_nfo_lib`'s `movie_metadata.metadata.extract_txt_metadata(base_path)`, where `base_path` is the shared stem without a sidecar suffix. Do not duplicate its field parsing locally. The pending scanner requires `.txt` for Avior's Info line, and the shared extractor fills in a missing year from `.log`. Cache freshness tracks the `.ts`, `.txt`, and `.log` mtimes. App-local log parsing is limited to fields the shared extractor omits, such as audio and video quality. RECINFO displays the raw `.txt` and `.log` files.
-Recorded date and time use `.txt` `Date=` plus `Time=` when both exist, falling back to `.txt` `Created=` (with time) if `Date=` is absent, or the date-only header in older `.log` files. If neither sidecar provides a date, the field stays unset.
-
-The Overview Added from/to filters also apply to recording-drive rows using their sidecar recorded date.
 
 Recorded date and time use `.txt` `Date=` plus `Time=` when both exist, falling back to `.txt` `Created=` (with time) if `Date=` is absent, or the date-only header in older `.log` files. If neither sidecar provides a date, the field stays unset.
 
@@ -568,6 +547,7 @@ Every visible Year column sorts ascending on the first click and descending on t
 ## Search field
 
 The Media Library, Overview cross-search, timer list, timer plan, and chat search tools use the documented Everything-compatible syntax. The Series name field selects one series using substring suggestions.
+
 Each filter bar stays on a single row when viewport width permits, sizing fields to their content (four digits for years, date widths for `Von`/`Bis`, remaining space for titles) and using an icon for reset. Bars wrap cleanly without truncating labels only when controls exceed the available width. The timer and decision lists filter in the browser and support terms, `|`, `!`, quotes, and whole-name `*`/`?` wildcards; because `path:`, `ext:`, and `dm:` require file metadata, those terms are ignored on timer and decision lists.
 
 Overview cross-search and Media Library filter, count, and sort matches across the complete scanned library before pagination. Names and file times come from the scan snapshot, while recorded date/time, genre, sidecar release year and Info line, duration, resolution, audio layout, log state, and error counts come from the persistent metadata index. A background worker populates that index in bounded batches after a full reconciliation with a library scan (`scan_library=true`) or an explicit Media Library rescan. On startup, matching SQLite rows are restored without opening sidecars, leaving missing rows pending until an allowed scan runs. Both views distinguish active progress from pending work. Metadata-filtered totals remain approximate and metadata-based sorts provisional until enrichment finishes. Because metadata rows are keyed by path and video-file mtime, editing only a `.txt` or `.log` sidecar does not invalidate a row.
@@ -645,18 +625,6 @@ Chat:
 This tab browses the recording index built by the last scan with filters for title fragment, genre, root, log status, length, arrival window, release year (`Jahr von` / `Jahr bis`), page size, and pagination.
 
 It contains three subviews: All shows the recording index, Series shows the series catalog, and Series Episodes shows the per-series view of library episodes, planned recordings, and upcoming airings.
-
-A series folder overrides the sidecar when its name starts the filename: `KrimiHD/Der Bozen-Krimi/Der Bozen-Krimi Zuendstoff.mkv` belongs to the series "Der Bozen-Krimi" even though each sidecar `Title=` names only the individual film. A folder whose name does not start the filename (`FilmeHD3` beside `American Beauty.mkv`) remains a batch folder.
-
-The Series catalog displays one row per recorded series with at least two distinct episodes; single-recording works are films and stay out of this catalog (multiple quality tiers of the same episode collapse into one). The `.txt` `Title=` field is the primary series name, including full titles containing ` - `. When `Title=` is empty, `.txt` `Series=` serves as fallback; a conflicting `Series=` value never overrides `Title=`. Without either field, a configured episode marker establishes the series, or an unmarked main title is recognized once it occurs in at least three indexed recordings. A dash alone never promotes a one-off title, and a later segment with an episode marker stays the series identity for a spin-off.
-
-Series Episodes matches names using the same rules as the planner and displays the resolved series name: querying `"1937 - Das Ende der Unschuld (1/2)"` resolves to `"1937 - Das Ende der Unschuld (2 episodes)"` because `(1/2)` marks the part. Suggestions prefer the sidecar's series name over the filename prefix so a two-part film is listed under its full name.
-
-Cached metadata lacking a series-name source marker is re-read in the background whenever the video file's modification time still matches, replacing older `Series=` values with `Title=` where available. New or changed files stay pending until the next library scan. Episode totals count distinct normalized episode titles, collapsing multiple copies of the same episode. For a recognized series, a trailing four-digit year after the episode title is ignored during episode matching, so `Morden im Norden - Am Abgrund` and `Morden im Norden - Am Abgrund (2024)` count as one episode. A `.txt` description can corroborate a match, while runtime identity uses the recognized series key plus the yearless normalized episode title. Sidecars provide metadata and never count as separate episodes.
-
-Genre, inclusive release-year, account-specific Mark Status, and inclusive Recorded-date filters combine with AND per recording. A series is included in the filtered catalog when at least one of its recordings matches every active filter; recordings missing a year or recorded date do not match an active range filter. Displayed season and episode counts still reflect every indexed episode of that series. Seasons are counted only when a configured marker supplies the season number, displaying a dash when unknown. Metadata-backed filtered totals remain approximate until background indexing finishes.
-
-The Series name field filters the catalog by case-insensitive substring (debounced 600 ms after the last keystroke), so `"bozen"` finds `"Der Bozen-Krimi"`. The chip beside the subviews shows the catalog count, displaying `"12 of 623 series"` when a filter is active.
 
 A series folder overrides the sidecar when its name starts the filename: `KrimiHD/Der Bozen-Krimi/Der Bozen-Krimi Zuendstoff.mkv` belongs to the series "Der Bozen-Krimi" even though each sidecar `Title=` names only the individual film. A folder whose name does not start the filename (`FilmeHD3` beside `American Beauty.mkv`) remains a batch folder.
 

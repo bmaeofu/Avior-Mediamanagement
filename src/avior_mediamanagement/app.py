@@ -52,6 +52,12 @@ _LOGIN_TRACKED_CLIENTS = 10_000
 _DEPLOY_LENGTH = 10
 _LIBRARY_STAMP = re.compile(r'"scanned_at":\s*"([^"]+)"')
 _LIBRARY_VERSION = re.compile(r'"version":\s*"([^"]+)"')
+# The version of the movie library package the container installed
+# (movie_nfo_lib). It is the "Shared Library version" the header names.
+try:
+    from movie_metadata import __version__ as _MOVIE_LIBRARY_VERSION
+except Exception:  # noqa: BLE001 - the marker must not break the session
+    _MOVIE_LIBRARY_VERSION = ""
 _CONTENT_HASH: str | None = None
 # The image writes the commit it was built from here; the checkout does too.
 _DEPLOY_FILES = (
@@ -98,17 +104,16 @@ def deploy_hash(environment: Mapping[str, str] | None = None) -> str:
 
 
 def library_version(index_file: Path) -> str:
-    """The Shared Library version: a short hash of its recordings.
     """The Shared Library version: the installed movie library package.
 
-    The index carries it as the first key; an index written before this field
-    existed falls back to the scan time ("YYYY-MM-DD HH:MM"), so the header is
-    never empty for lack of a version.
     `movie_nfo_lib` carries its own version (e.g. "1.0.80"); it is the library
     that parses the sidecars. Without one, the index's content hash answers,
     and an index written before that field falls back to its scan time - the
     header is never empty for lack of a version.
     """
+    stated = str(_MOVIE_LIBRARY_VERSION or "").strip()
+    if stated:
+        return stated
     try:
         with index_file.open("r", encoding="utf-8", errors="replace") as handle:
             head = handle.read(4096)
@@ -3736,6 +3741,7 @@ def create_app(
         # All matching, sorting and paging use the same persistent metadata view.
         # The lock keeps a batch from changing the map while this worker thread
         # reads it; sidecar parsing itself never runs in this request.
+        def search(scoped_limit: int, scoped_offset: int, order: str) -> dict[str, object]:
             with metadata_worker.lock:
                 return procedures_module.library_search(
                     movies,
