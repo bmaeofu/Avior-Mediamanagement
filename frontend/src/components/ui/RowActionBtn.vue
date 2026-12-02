@@ -218,4 +218,13 @@ function onClick(event: MouseEvent): void {
   border-color: transparent;
   color: var(--text-inverse, #ffffff);
 }
+
+.row-action-btn:disabled,
+.row-action-btn--disabled {
+  border-color: var(--border-subtle);
+  background: var(--bg-elevated);
+  color: var(--text-muted);
+  opacity: 0.56;
+  cursor: not-allowed;
+}
 </style>

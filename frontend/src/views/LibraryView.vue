@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, watch } from "vue";
 import DateField from "../components/DateField.vue";
 import PlaybackTarget from "../components/PlaybackTarget.vue";
 import SearchHelp from "../components/SearchHelp.vue";
@@ -9,17 +9,16 @@ import {
   FilterBar,
   PathBadge,
   RowActionBtn,
-  RowOptionsMenu,
   SectionHeader,
   StatusPill,
   TablePager,
   type DataTableColumn,
-  type RowOptionItem,
   type StatusTone,
 } from "../components/ui";
 import { actionColor, resolutionScore } from "../composables/formatters";
 import { useAppState } from "../composables/useAppState";
 import type { LibrarySortField, SeriesCatalogSortField } from "../composables/useLibraryState";
+import { useRowSelection } from "../composables/useRowSelection";
 import { t, tServer } from "../i18n";
 import type {
   LibraryRow,
@@ -35,64 +34,59 @@ const { core, config, library, marks, dialogs } = useAppState();
 const LIBRARY_PAGE_SIZES = [50, 100, 200, 500];
 const isAdmin = computed(() => core.session.value?.role === "admin");
 
-function pendingRowOptions(row: LibraryRow): RowOptionItem[] {
-  return [
-    {
-      label: t("Desc"),
-      icon: "mdi-text-box-outline",
-      title: t("Description of {name}", { name: row.name }),
-      onClick: () => dialogs.openSidecars(row.path, "description"),
-    },
-    {
-      label: t("Marks"),
-      icon: "mdi-star-outline",
-      title: t("Rating, status and note"),
-      onClick: () => marks.openMarkEditor(row),
-    },
-  ];
-}
+const librarySelection = useRowSelection<LibraryRow>(
+  () => library.visibleLibraryRows.value,
+  (row) => row.path,
+);
+const pendingSelection = useRowSelection<LibraryRow>(
+  () => library.libraryResult.value?.pending ?? [],
+  (row) => row.path,
+);
+const seriesCatalogSelection = useRowSelection<SeriesCatalogRow>(
+  () => library.seriesCatalogResult.value?.series ?? [],
+  (row) => row.key,
+);
+const seriesEpisodeSelection = useRowSelection<SeriesLibraryRow>(
+  () => library.seriesResult.value?.library ?? [],
+  (row) => row.path,
+);
 
-function libraryRowOptions(row: LibraryRow): RowOptionItem[] {
-  const items: RowOptionItem[] = [
-    {
-      label: t("Desc"),
-      icon: "mdi-text-box-outline",
-      title: t("Description of {name}", { name: row.name }),
-      onClick: () => dialogs.openSidecars(row.path, "description"),
-    },
-    {
-      label: t("Marks"),
-      icon: "mdi-star-outline",
-      title: t("Rating, status and note"),
-      onClick: () => marks.openMarkEditor(row),
-    },
-  ];
-  if (isAdmin.value) {
-    items.push({
-      label: t("Move"),
-      icon: "mdi-folder-move-outline",
-      title: t("Move movie and sidecars"),
-      onClick: () => library.openLibraryMove([row.path], false, row.name),
-    });
-  }
-  return items;
-}
+const selectedLibraryRow = librarySelection.selectedRow;
+const selectedPendingRow = pendingSelection.selectedRow;
+const selectedSeriesCatalogRow = seriesCatalogSelection.selectedRow;
+const selectedSeriesEpisodeRow = seriesEpisodeSelection.selectedRow;
 
-function seriesEpisodeOptions(row: SeriesLibraryRow): RowOptionItem[] {
-  return [
-    {
-      label: t("Desc"),
-      icon: "mdi-text-box-outline",
-      title: t("Description of {name}", { name: row.path }),
-      onClick: () => dialogs.openSidecars(row.path, "description"),
-    },
-    {
-      label: t("Marks"),
-      icon: "mdi-star-outline",
-      title: t("Rating, status and note"),
-      onClick: () => marks.openMarkEditor({ path: row.path, name: row.episode }),
-    },
-  ];
+const showingPendingOnly = computed(
+  () =>
+    !(library.libraryResult.value?.recordings ?? []).length &&
+    (library.libraryResult.value?.pending ?? []).length > 0,
+);
+
+watch(
+  () => library.libraryOffset.value,
+  () => librarySelection.clear(),
+);
+watch(
+  () => library.seriesCatalogOffset.value,
+  () => seriesCatalogSelection.clear(),
+);
+watch(
+  () => library.librarySection.value,
+  () => {
+    librarySelection.clear();
+    pendingSelection.clear();
+    seriesCatalogSelection.clear();
+    seriesEpisodeSelection.clear();
+  },
+);
+watch(
+  () => library.seriesResult.value,
+  () => seriesEpisodeSelection.clear(),
+);
+
+function playTooltip(row: { path: string; play?: { name: string; url: string }[] } | null): string {
+  if (!row) return t("Select a row first");
+  return core.playUrl(row) ? row.path : t("No playback target is configured");
 }
 
 const librarySections = computed(() => [
@@ -725,8 +719,58 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
 
       <v-card class="content-card table-card" elevation="0">
         <div class="table-card-header">
-          <SectionHeader :level="3" :title="t('Recordings')">
+          <SectionHeader
+            :level="3"
+            :title="t('Recordings')"
+            :subtitle="showingPendingOnly ? undefined : t('Click on row to select')"
+          >
             <template #actions>
+              <div v-if="!showingPendingOnly" class="table-header-actions">
+                <RowActionBtn
+                  tone="primary"
+                  icon="mdi-play"
+                  :disabled="!selectedLibraryRow || !core.playUrl(selectedLibraryRow)"
+                  :title="playTooltip(selectedLibraryRow)"
+                  @click="selectedLibraryRow && core.play(selectedLibraryRow)"
+                >
+                  {{ t("Play") }}
+                </RowActionBtn>
+                <RowActionBtn
+                  tone="neutral"
+                  icon="mdi-text-box-outline"
+                  :disabled="!selectedLibraryRow"
+                  :title="
+                    selectedLibraryRow
+                      ? t('Description of {name}', { name: selectedLibraryRow.name })
+                      : t('Select a row first')
+                  "
+                  @click="selectedLibraryRow && dialogs.openSidecars(selectedLibraryRow.path, 'description')"
+                >
+                  {{ t("Desc") }}
+                </RowActionBtn>
+                <RowActionBtn
+                  tone="neutral"
+                  icon="mdi-star-outline"
+                  :disabled="!selectedLibraryRow"
+                  :title="selectedLibraryRow ? t('Rating, status and note') : t('Select a row first')"
+                  @click="selectedLibraryRow && marks.openMarkEditor(selectedLibraryRow)"
+                >
+                  {{ t("Marks") }}
+                </RowActionBtn>
+                <RowActionBtn
+                  tone="neutral"
+                  icon="mdi-folder-move-outline"
+                  :disabled="!isAdmin || !selectedLibraryRow"
+                  :title="selectedLibraryRow ? t('Move movie and sidecars') : t('Select a row first')"
+                  @click="
+                    isAdmin &&
+                    selectedLibraryRow &&
+                    library.openLibraryMove([selectedLibraryRow.path], false, selectedLibraryRow.name)
+                  "
+                >
+                  {{ t("Move") }}
+                </RowActionBtn>
+              </div>
               <StatusPill tone="neutral">
                 {{
                   t("Page {page} of {pages}", {
@@ -772,19 +816,55 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
               "
             >
               <template #actions>
+                <div class="table-header-actions">
+                  <RowActionBtn
+                    tone="primary"
+                    icon="mdi-play"
+                    :disabled="!selectedPendingRow || !core.playUrl(selectedPendingRow)"
+                    :title="playTooltip(selectedPendingRow)"
+                    @click="selectedPendingRow && core.play(selectedPendingRow)"
+                  >
+                    {{ t("Play") }}
+                  </RowActionBtn>
+                  <RowActionBtn
+                    tone="neutral"
+                    icon="mdi-text-box-outline"
+                    :disabled="!selectedPendingRow"
+                    :title="
+                      selectedPendingRow
+                        ? t('Description of {name}', { name: selectedPendingRow.name })
+                        : t('Select a row first')
+                    "
+                    @click="selectedPendingRow && dialogs.openSidecars(selectedPendingRow.path, 'description')"
+                  >
+                    {{ t("Desc") }}
+                  </RowActionBtn>
+                  <RowActionBtn
+                    tone="neutral"
+                    icon="mdi-star-outline"
+                    :disabled="!selectedPendingRow"
+                    :title="selectedPendingRow ? t('Rating, status and note') : t('Select a row first')"
+                    @click="selectedPendingRow && marks.openMarkEditor(selectedPendingRow)"
+                  >
+                    {{ t("Marks") }}
+                  </RowActionBtn>
+                </div>
                 <StatusPill tone="neutral">
                   {{ (library.libraryResult.value?.pending ?? []).length }}
                 </StatusPill>
               </template>
             </SectionHeader>
+            <p class="table-select-hint">{{ t("Click on row to select") }}</p>
           </div>
           <DataTable
             :rows="library.libraryResult.value?.pending ?? []"
             :columns="pendingColumns"
             row-key="path"
             initial-sort-key="title"
-            has-actions
+            row-clickable
+            :active-key="pendingSelection.selectedKey.value"
             :empty-text="t('No recording matches these filters.')"
+            @row-click="pendingSelection.toggle"
           >
             <template #cell-title="{ row }">
               <div class="dt-title">{{ row.name }}</div>
@@ -795,42 +875,14 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
               <span v-else class="dt-empty-val">-</span>
             </template>
             <template #cell-rating="{ row }">
-              <button
-                type="button"
-                class="mark-cell-btn"
-                :title="t('Rating, status and note')"
-                @click="marks.openMarkEditor(row)"
-              >
-                <template v-if="row.rating !== null && row.rating !== undefined">{{ row.rating }}</template>
-                <span v-else class="dt-empty-val">-</span>
-              </button>
+              <template v-if="row.rating !== null && row.rating !== undefined">{{ row.rating }}</template>
+              <span v-else class="dt-empty-val">-</span>
             </template>
             <template #cell-status="{ row }">
-              <button
-                type="button"
-                class="mark-cell-btn"
-                :title="t('Rating, status and note')"
-                @click="marks.openMarkEditor(row)"
-              >
-                <StatusPill v-if="row.status" :tone="markStatusTone(row.status)">
-                  {{ marks.statusLabel(row.status) }}
-                </StatusPill>
-                <span v-else class="dt-empty-val">-</span>
-              </button>
-            </template>
-            <template #actions="{ row }">
-              <div class="row-actions-wrap">
-                <RowActionBtn
-                  v-if="core.playUrl(row)"
-                  tone="primary"
-                  icon="mdi-play"
-                  :title="row.path"
-                  @click="core.play(row)"
-                >
-                  {{ t("Play") }}
-                </RowActionBtn>
-                <RowOptionsMenu :items="pendingRowOptions(row)" />
-              </div>
+              <StatusPill v-if="row.status" :tone="markStatusTone(row.status)">
+                {{ marks.statusLabel(row.status) }}
+              </StatusPill>
+              <span v-else class="dt-empty-val">-</span>
             </template>
           </DataTable>
         </div>
@@ -844,9 +896,11 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
             :sort-key="library.librarySortField.value ?? ''"
             :sort-desc="library.librarySortDescending.value"
             :loading="library.libraryLoading.value"
-            has-actions
+            row-clickable
+            :active-key="librarySelection.selectedKey.value"
             :empty-text="t('No recording matches these filters.')"
             @update:sort="onLibrarySort"
+            @row-click="librarySelection.toggle"
           >
             <template #header-title>
               <span
@@ -903,42 +957,14 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
               <span v-else class="dt-empty-val">-</span>
             </template>
             <template #cell-rating="{ row }">
-              <button
-                type="button"
-                class="mark-cell-btn"
-                :title="t('Rating, status and note')"
-                @click="marks.openMarkEditor(row)"
-              >
-                <template v-if="row.rating !== null && row.rating !== undefined">{{ row.rating }}</template>
-                <span v-else class="dt-empty-val">-</span>
-              </button>
+              <template v-if="row.rating !== null && row.rating !== undefined">{{ row.rating }}</template>
+              <span v-else class="dt-empty-val">-</span>
             </template>
             <template #cell-status="{ row }">
-              <button
-                type="button"
-                class="mark-cell-btn"
-                :title="t('Rating, status and note')"
-                @click="marks.openMarkEditor(row)"
-              >
-                <StatusPill v-if="row.status" :tone="markStatusTone(row.status)">
-                  {{ marks.statusLabel(row.status) }}
-                </StatusPill>
-                <span v-else class="dt-empty-val">-</span>
-              </button>
-            </template>
-            <template #actions="{ row }">
-              <div class="row-actions-wrap">
-                <RowActionBtn
-                  v-if="core.playUrl(row)"
-                  tone="primary"
-                  icon="mdi-play"
-                  :title="row.path"
-                  @click="core.play(row)"
-                >
-                  {{ t("Play") }}
-                </RowActionBtn>
-                <RowOptionsMenu :items="libraryRowOptions(row)" />
-              </div>
+              <StatusPill v-if="row.status" :tone="markStatusTone(row.status)">
+                {{ marks.statusLabel(row.status) }}
+              </StatusPill>
+              <span v-else class="dt-empty-val">-</span>
             </template>
           </DataTable>
 
@@ -1171,8 +1197,43 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
 
       <v-card class="content-card table-card" elevation="0">
         <div class="table-card-header">
-          <SectionHeader :level="3" :title="t('Series')">
+          <SectionHeader :level="3" :title="t('Series')" :subtitle="t('Click on row to select')">
             <template #actions>
+              <div class="table-header-actions">
+                <RowActionBtn
+                  tone="primary"
+                  icon="mdi-playlist-play"
+                  :disabled="!selectedSeriesCatalogRow"
+                  :title="selectedSeriesCatalogRow ? selectedSeriesCatalogRow.name : t('Select a row first')"
+                  @click="
+                    selectedSeriesCatalogRow &&
+                    library.openSeriesEpisodes(selectedSeriesCatalogRow.name)
+                  "
+                >
+                  {{ t("Show episodes") }}
+                </RowActionBtn>
+                <RowActionBtn
+                  tone="neutral"
+                  icon="mdi-folder-move-outline"
+                  :disabled="!isAdmin || !selectedSeriesCatalogRow?.path"
+                  :title="
+                    selectedSeriesCatalogRow?.path
+                      ? t('Move series directory')
+                      : t('Select a row first')
+                  "
+                  @click="
+                    isAdmin &&
+                    selectedSeriesCatalogRow?.path &&
+                    library.openLibraryMove(
+                      [selectedSeriesCatalogRow.path],
+                      true,
+                      selectedSeriesCatalogRow.name,
+                    )
+                  "
+                >
+                  {{ t("Move") }}
+                </RowActionBtn>
+              </div>
               <StatusPill tone="neutral">
                 {{
                   t("Page {page} of {pages}", {
@@ -1210,10 +1271,10 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
             :sort-desc="library.seriesCatalogSortDescending.value"
             :loading="library.seriesCatalogLoading.value"
             row-clickable
-            has-actions
+            :active-key="seriesCatalogSelection.selectedKey.value"
             :empty-text="t('No series matches these filters.')"
             @update:sort="onSeriesCatalogSort"
-            @row-click="(row) => library.openSeriesEpisodes(row.name)"
+            @row-click="seriesCatalogSelection.toggle"
           >
             <template #cell-name="{ row }">
               <div class="dt-title">{{ row.name }}</div>
@@ -1236,26 +1297,6 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
               </div>
               <PathBadge v-else-if="row.directory" :path="row.directory" max-width="100%" />
               <span v-else class="dt-empty-val">-</span>
-            </template>
-            <template #actions="{ row }">
-              <div class="row-actions-wrap">
-                <RowActionBtn
-                  tone="primary"
-                  icon="mdi-playlist-play"
-                  @click.stop="library.openSeriesEpisodes(row.name)"
-                >
-                  {{ t("Show episodes") }}
-                </RowActionBtn>
-                <RowActionBtn
-                  v-if="isAdmin && row.path"
-                  tone="neutral"
-                  icon="mdi-folder-move-outline"
-                  :title="t('Move series directory')"
-                  @click.stop="library.openLibraryMove([row.path], true, row.name)"
-                >
-                  {{ t("Move") }}
-                </RowActionBtn>
-              </div>
             </template>
           </DataTable>
 
@@ -1458,6 +1499,52 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
               "
             >
               <template #actions>
+                <div class="table-header-actions">
+                  <RowActionBtn
+                    tone="primary"
+                    icon="mdi-play"
+                    :disabled="!selectedSeriesEpisodeRow || !core.playUrl(selectedSeriesEpisodeRow)"
+                    :title="playTooltip(selectedSeriesEpisodeRow)"
+                    @click="selectedSeriesEpisodeRow && core.play(selectedSeriesEpisodeRow)"
+                  >
+                    {{ t("Play") }}
+                  </RowActionBtn>
+                  <RowActionBtn
+                    tone="neutral"
+                    icon="mdi-text-box-outline"
+                    :disabled="!selectedSeriesEpisodeRow"
+                    :title="
+                      selectedSeriesEpisodeRow
+                        ? t('Description of {name}', { name: selectedSeriesEpisodeRow.path })
+                        : t('Select a row first')
+                    "
+                    @click="
+                      selectedSeriesEpisodeRow &&
+                      dialogs.openSidecars(selectedSeriesEpisodeRow.path, 'description')
+                    "
+                  >
+                    {{ t("Desc") }}
+                  </RowActionBtn>
+                  <RowActionBtn
+                    tone="neutral"
+                    icon="mdi-star-outline"
+                    :disabled="!selectedSeriesEpisodeRow"
+                    :title="
+                      selectedSeriesEpisodeRow
+                        ? t('Rating, status and note')
+                        : t('Select a row first')
+                    "
+                    @click="
+                      selectedSeriesEpisodeRow &&
+                      marks.openMarkEditor({
+                        path: selectedSeriesEpisodeRow.path,
+                        name: selectedSeriesEpisodeRow.episode,
+                      })
+                    "
+                  >
+                    {{ t("Marks") }}
+                  </RowActionBtn>
+                </div>
                 <StatusPill tone="neutral">
                   {{
                     t("{count} episodes", {
@@ -1472,6 +1559,7 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
                 />
               </template>
             </SectionHeader>
+            <p class="table-select-hint">{{ t("Click on row to select") }}</p>
           </div>
 
           <DataTable
@@ -1479,8 +1567,10 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
             :columns="seriesLibraryColumns"
             row-key="path"
             initial-sort-key="number"
-            has-actions
+            row-clickable
+            :active-key="seriesEpisodeSelection.selectedKey.value"
             :empty-text="t('No recording of this series in the index.')"
+            @row-click="seriesEpisodeSelection.toggle"
           >
             <template #cell-number="{ row }">
               <template v-if="row.number !== null && row.number !== undefined">{{ row.number }}</template>
@@ -1506,42 +1596,14 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
               <span v-else class="dt-empty-val">-</span>
             </template>
             <template #cell-rating="{ row }">
-              <button
-                type="button"
-                class="mark-cell-btn"
-                :title="t('Rating, status and note')"
-                @click="marks.openMarkEditor({ path: row.path, name: row.episode })"
-              >
-                <template v-if="row.rating !== null && row.rating !== undefined">{{ row.rating }}</template>
-                <span v-else class="dt-empty-val">-</span>
-              </button>
+              <template v-if="row.rating !== null && row.rating !== undefined">{{ row.rating }}</template>
+              <span v-else class="dt-empty-val">-</span>
             </template>
             <template #cell-status="{ row }">
-              <button
-                type="button"
-                class="mark-cell-btn"
-                :title="t('Rating, status and note')"
-                @click="marks.openMarkEditor({ path: row.path, name: row.episode })"
-              >
-                <StatusPill v-if="row.status" :tone="markStatusTone(row.status)">
-                  {{ marks.statusLabel(row.status) }}
-                </StatusPill>
-                <span v-else class="dt-empty-val">-</span>
-              </button>
-            </template>
-            <template #actions="{ row }">
-              <div class="row-actions-wrap">
-                <RowActionBtn
-                  v-if="core.playUrl(row)"
-                  tone="primary"
-                  icon="mdi-play"
-                  :title="row.path"
-                  @click="core.play(row)"
-                >
-                  {{ t("Play") }}
-                </RowActionBtn>
-                <RowOptionsMenu :items="seriesEpisodeOptions(row)" />
-              </div>
+              <StatusPill v-if="row.status" :tone="markStatusTone(row.status)">
+                {{ marks.statusLabel(row.status) }}
+              </StatusPill>
+              <span v-else class="dt-empty-val">-</span>
             </template>
           </DataTable>
         </v-card>
@@ -1677,39 +1739,6 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
   display: flex;
   flex-wrap: wrap;
   gap: 4px;
-}
-
-.mark-cell-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-height: 26px;
-  border: 1px solid transparent;
-  padding: 2px 6px;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  cursor: pointer;
-  transition: background-color 0.12s ease, border-color 0.12s ease;
-}
-
-.mark-cell-btn:hover {
-  background: var(--bg-hover, var(--surface-hover));
-  border-color: var(--border-subtle);
-}
-
-.mark-cell-btn:focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: 2px;
-}
-
-.row-actions-wrap {
-  display: inline-flex;
-  flex-wrap: nowrap;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 6px;
 }
 
 .sort-badge {

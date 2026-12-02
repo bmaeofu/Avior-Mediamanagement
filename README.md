@@ -430,7 +430,7 @@ Every list uses the same control styles so actions are visually distinct from st
 | Clear filters | icon only, with a tooltip | resets every field in its filter bar |
 | `Scheduled` · `Recording` · `Completed` | pill-shaped chip | status indicator |
 
-A button renders only when its target exists: Play requires a recording, DESC requires a plot, and RECINFO requires a sidecar file.
+On Media Library, Timer planning, Timers, and Clean Recording Drive, row action buttons sit in each table header with a "Click on row to select" hint. All actions for that table stay visible in the header and render disabled (greyed out) until you click a row to select it; actions that do not apply to the selected row stay disabled (for example Play without a playback target, DESC without a plot, RECINFO or Files without a library copy, or Remove on a config-managed exclusion). Clicking the selected row again clears the selection. On Timer planning and Clean Recording Drive, clicking a row activates the single-item header buttons while the checkboxes continue to control multi-row batch actions. Other lists render a row button only when its target exists.
 
 A row already on a list displays its state in place of the action button: an included broadcast shows "In der Liste" where *Aufnehmen* would sit, and an excluded title shows the same state where *Ausschließen* would sit. The opposite action remains available so you can move the row to the other list.
 
@@ -475,7 +475,7 @@ Both maintenance views read from the last cycle's library index; run a cycle aft
 
 The verdict evaluates the library copy from its own `.log` file and probes the video stream only when no readable log exists. Because an AV1/Opus re-encode of an `AC3 Audio Stereo` broadcast can report 5.1 channels in its container stream, reading the recording log prevents re-encoded stream metadata from skewing the comparison.
 
-Rows show a Play button whenever a playback target maps their path. Because `/recording_pool` sits outside `/media`, add its prefix to `path_map`:
+The Clean Recording Drive table header shows `Play new`, `Play ex.`, `RECINFO`, and `RECINFO EX.`; selecting a row enables the play buttons whenever a playback target maps that row's path. Because `/recording_pool` sits outside `/media`, add its prefix to `path_map`:
 
 ```yaml
 playback:
@@ -638,11 +638,11 @@ Genre, inclusive release-year, account-specific Mark Status, and inclusive Recor
 
 The Series name field filters the catalog by case-insensitive substring (debounced 600 ms after the last keystroke), so `"bozen"` finds `"Der Bozen-Krimi"`. The chip beside the subviews shows the catalog count, displaying `"12 of 623 series"` when a filter is active.
 
-The Series catalog sorts Series, Seasons, Episodes, and Directory across all matching series before pagination. Names and paths sort case-insensitively, counts sort numerically, and missing values sort last in ascending order. The Directory column lists the series folder, joining multiple paths with ` · ` when a series spans genre folders (`KrimiHD` and `DokHD`), and sorting by the first folder. The action column is not sortable, and the catalog maintains its own sort state.
+The Series catalog sorts Series, Seasons, Episodes, and Directory across all matching series before pagination. Names and paths sort case-insensitively, counts sort numerically, and missing values sort last in ascending order. The Directory column lists the series folder, joining multiple paths with ` · ` when a series spans genre folders (`KrimiHD` and `DokHD`), and sorting by the first folder. Clicking a series row selects it and activates `Show episodes` and `Move` in the table header, and the catalog maintains its own sort state.
 
 In All, every data column is sortable: click a header to sort ascending, click again for descending, or pick the field and direction in the toolbar. Title and release year sort on the server and determine which rows fill each page; genre, recorded date, resolution, length, log state, and error count come from per-row file metadata and sort the loaded rows. A status line below the filters states which sort scope is active. `total` is always the full count of matching recordings, while `returned` counts the rows on the current page.
 
-Each row displays the recording title; click RECINFO (DATEIEN) to inspect the full file path above the sidecar text tabs.
+Each row displays the recording title; select a row and click Desc in the table header to inspect its description and sidecar text tabs (with the full file path at the top), or use Play, Marks, and Move from the same header.
 
 The release year comes from the filename (`(2025)`) or, failing that, the sidecar parsed by `movie_nfo_lib` (`extract_txt_metadata`), which reads Recording-Service `.txt` files and falls back to older `.log` files when no `.txt` exists. When the extracted production line (`description_meta_line`, e.g. `Deutschland 2018`) contains a year, it wins over a year inside the episode title (`Höllenfahrt - April bis August 1939` is a 2018 production). Because the year is indexed for every recording, year-range filters apply across the entire result set. Recordings without a year are excluded when either year bound is set and sort after dated rows.
 

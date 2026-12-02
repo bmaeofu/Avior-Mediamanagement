@@ -32,6 +32,8 @@ const props = withDefaults(
     /** Row styling & interactivity. */
     rowClass?: (row: T, index: number) => string | Record<string, boolean> | undefined;
     rowClickable?: boolean;
+    /** Active single-selected row key (highlighted with `.dt-row-active`). */
+    activeKey?: string | number | null;
     loading?: boolean;
     emptyText?: string;
     emptyIcon?: string;
@@ -51,6 +53,7 @@ const props = withDefaults(
     pageSizeOptions: () => [25, 50, 100, 200],
     rowClass: undefined,
     rowClickable: false,
+    activeKey: undefined,
     loading: false,
     emptyText: undefined,
     emptyIcon: "mdi-inbox-outline",
@@ -59,6 +62,8 @@ const props = withDefaults(
 
 const emit = defineEmits<{
   "update:sort": [key: string, desc: boolean];
+  "update:page": [page: number];
+  "update:page-size": [size: number];
   "toggle-row": [key: string | number, row: T, checked: boolean];
   "toggle-all": [checked: boolean, visibleKeys: (string | number)[]];
   "row-click": [row: T, event: MouseEvent | KeyboardEvent];
@@ -170,6 +175,24 @@ function onToggleRow(key: string | number, row: T, event: Event): void {
   emit("toggle-row", key, row, checked);
 }
 
+function isActiveRow(row: T, index: number): boolean {
+  return (
+    props.activeKey !== undefined &&
+    props.activeKey !== null &&
+    keyOf(row, index) === props.activeKey
+  );
+}
+
+function onPageChange(page: number): void {
+  pager.setPage(page);
+  emit("update:page", page);
+}
+
+function onPageSizeChange(size: number): void {
+  pager.setPageSize(size);
+  emit("update:page-size", size);
+}
+
 function onRowClick(row: T, event: MouseEvent): void {
   if (!props.rowClickable) return;
   const target = event.target as HTMLElement | null;
@@ -251,8 +274,10 @@ function onRowKeydown(row: T, event: KeyboardEvent): void {
                 {
                   'dt-row-clickable': rowClickable,
                   'dt-row-selected': selectable && selectedSet.has(keyOf(row, index)),
+                  'dt-row-active': isActiveRow(row, index),
                 },
               ]"
+              :aria-selected="activeKey !== undefined ? isActiveRow(row, index) : undefined"
               :tabindex="rowClickable ? 0 : undefined"
               @click="onRowClick(row, $event)"
               @keydown="onRowKeydown(row, $event)"
@@ -316,8 +341,8 @@ function onRowKeydown(row: T, event: KeyboardEvent): void {
       :page-size="pager.pageSize.value"
       :total="pager.total.value"
       :page-size-options="pageSizeOptions"
-      @update:page="pager.setPage"
-      @update:page-size="pager.setPageSize"
+      @update:page="onPageChange"
+      @update:page-size="onPageSizeChange"
     />
   </div>
 </template>
