@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, ref, watch } from "vue";
 import {
   DataTable,
   EmptyState,
@@ -168,8 +168,92 @@ function taskHelpText(task: PoolTask): string {
   );
 }
 
+const activeStemByTask = ref<Record<string, string | null>>({});
+
+watch(
+  () => housekeeping.poolReports.value,
+  () => {
+    activeStemByTask.value = {};
+  },
+);
+
+function activeStemFor(task: PoolTask): string | null {
+  return activeStemByTask.value[housekeeping.poolKey(task)] ?? null;
+}
+
+function activeRowFor(task: PoolTask): ShortRow | null {
+  const stem = activeStemFor(task);
+  if (!stem) return null;
+  return housekeeping.taskRows(task).find((row) => row.stem === stem) ?? null;
+}
+
+function toggleActiveRow(task: PoolTask, row: ShortRow): void {
+  const key = housekeeping.poolKey(task);
+  activeStemByTask.value = {
+    ...activeStemByTask.value,
+    [key]: activeStemByTask.value[key] === row.stem ? null : row.stem,
+  };
+}
+
+function clearActiveRow(task: PoolTask): void {
+  const key = housekeeping.poolKey(task);
+  if (activeStemByTask.value[key]) {
+    activeStemByTask.value = { ...activeStemByTask.value, [key]: null };
+  }
+}
+
+function playNewTitle(entry: ShortRow | null): string {
+  if (!entry) return t("Select a row first");
+  return core.playUrl(entry)
+    ? `${t("Play new")}: ${entry.path ?? ""}`
+    : t("No playback target is configured");
+}
+
+function playExistingTitle(entry: ShortRow | null): string {
+  if (!entry) return t("Select a row first");
+  return core.libraryPlayUrl(entry)
+    ? `${t("Play existing")}: ${entry.library_path ?? ""}`
+    : t("The library holds no copy of this recording");
+}
+
+function recinfoTitle(task: PoolTask, entry: ShortRow | null): string {
+  if (!entry) return t("Select a row first");
+  if (!entry.path) return t("Select a row first");
+  return task.kind === "short" && entry.library_path
+    ? t("Text files and the library copy of {name}", { name: entry.title })
+    : t("Text files beside {name}", { name: entry.title });
+}
+
+function recinfoExistingTitle(entry: ShortRow | null): string {
+  if (!entry) return t("Select a row first");
+  return entry.library_path
+    ? t("Text files beside the library copy: {path}", { path: entry.library_path })
+    : t("The library holds no copy of this recording");
+}
+
+function onPlayNew(task: PoolTask): void {
+  const entry = activeRowFor(task);
+  if (entry && core.playUrl(entry)) core.play(entry);
+}
+
+function onPlayExisting(task: PoolTask): void {
+  const entry = activeRowFor(task);
+  if (entry && core.libraryPlayUrl(entry)) core.playLibrary(entry);
+}
+
+function onOpenRecinfo(task: PoolTask): void {
+  const entry = activeRowFor(task);
+  if (entry?.path) openPoolSidecars(task, entry);
+}
+
+function onOpenRecinfoExisting(task: PoolTask): void {
+  const entry = activeRowFor(task);
+  if (entry?.library_path) void dialogs.openSidecars(entry.library_path);
+}
+
 function onSelectView(task: PoolTask, value: PoolView | undefined): void {
   if (!value) return;
+  clearActiveRow(task);
   housekeeping.setPoolView(task, value);
 }
 
@@ -359,6 +443,48 @@ function startPoolMove(task: PoolTask, mode: "move" | "archive"): void {
           <PathBadge :label="t('Recycle bin')" :path="task.archive || t('not configured')" max-width="min(460px, 100%)" />
           <PathBadge v-if="task.move_target" :label="t('Move to')" :path="task.move_target" max-width="min(460px, 100%)" />
         </div>
+
+        <template v-if="task.ready">
+          <p class="table-select-hint">{{ t("Click on row to select") }}</p>
+          <div class="table-header-actions">
+          <RowActionBtn
+            tone="primary"
+            icon="mdi-play"
+            :disabled="!activeRowFor(task) || !core.playUrl(activeRowFor(task)!)"
+            :title="playNewTitle(activeRowFor(task))"
+            @click="onPlayNew(task)"
+          >
+            {{ t("Play new") }}
+          </RowActionBtn>
+          <RowActionBtn
+            tone="neutral"
+            icon="mdi-play-box-outline"
+            :disabled="!activeRowFor(task) || !core.libraryPlayUrl(activeRowFor(task)!)"
+            :title="playExistingTitle(activeRowFor(task))"
+            @click="onPlayExisting(task)"
+          >
+            {{ t("Play ex.") }}
+          </RowActionBtn>
+          <RowActionBtn
+            tone="neutral"
+            icon="mdi-file-document-multiple-outline"
+            :disabled="!activeRowFor(task)?.path"
+            :title="recinfoTitle(task, activeRowFor(task))"
+            @click="onOpenRecinfo(task)"
+          >
+            {{ t("RECINFO") }}
+          </RowActionBtn>
+          <RowActionBtn
+            tone="neutral"
+            icon="mdi-file-document-multiple-outline"
+            :disabled="!activeRowFor(task)?.library_path"
+            :title="recinfoExistingTitle(activeRowFor(task))"
+            @click="onOpenRecinfoExisting(task)"
+          >
+            {{ t("RECINFO EX.") }}
+          </RowActionBtn>
+          </div>
+        </template>
       </div>
 
       <div v-if="task.reason" class="pool-alert-wrap">
@@ -414,12 +540,16 @@ function startPoolMove(task: PoolTask, mode: "move" | "archive"): void {
           row-key="stem"
           selectable
           :selected-keys="housekeeping.poolSelectionSetFor(task)"
-          has-actions
+          row-clickable
+          :active-key="activeStemFor(task)"
           paginated
           :default-page-size="50"
           :empty-text="t('No recording matches this view.')"
           @toggle-row="(key) => onToggleRow(task, key)"
           @toggle-all="(checked, visibleKeys) => onToggleVisible(task, checked, visibleKeys)"
+          @row-click="(row) => toggleActiveRow(task, row)"
+          @update:page="clearActiveRow(task)"
+          @update:page-size="clearActiveRow(task)"
         >
           <template #cell-name="{ row }">
             <div class="dt-title">{{ row.name || row.title }}</div>
@@ -480,53 +610,6 @@ function startPoolMove(task: PoolTask, mode: "move" | "archive"): void {
           <template #cell-verdict="{ row }">
             <span v-if="row.verdict" :title="row.verdict">{{ row.verdict }}</span>
             <span v-else class="dt-empty-val">-</span>
-          </template>
-
-          <template #actions="{ row }">
-            <RowActionBtn
-              v-if="core.playUrl(row)"
-              tone="primary"
-              icon="mdi-play"
-              :title="`${t('Play new')}: ${row.path ?? ''}`"
-              @click="core.play(row)"
-            >
-              {{ t("Play new") }}
-            </RowActionBtn>
-            <RowActionBtn
-              tone="neutral"
-              icon="mdi-play-box-outline"
-              :disabled="!core.libraryPlayUrl(row)"
-              :title="
-                core.libraryPlayUrl(row)
-                  ? `${t('Play existing')}: ${row.library_path ?? ''}`
-                  : t('The library holds no copy of this recording')
-              "
-              @click="core.playLibrary(row)"
-            >
-              {{ t("Play ex.") }}
-            </RowActionBtn>
-            <RowActionBtn
-              v-if="row.path"
-              tone="neutral"
-              icon="mdi-file-document-multiple-outline"
-              :title="
-                task.kind === 'short' && row.library_path
-                  ? t('Text files and the library copy of {name}', { name: row.title })
-                  : t('Text files beside {name}', { name: row.title })
-              "
-              @click="openPoolSidecars(task, row)"
-            >
-              {{ t("RECINFO") }}
-            </RowActionBtn>
-            <RowActionBtn
-              v-if="row.library_path"
-              tone="neutral"
-              icon="mdi-file-document-multiple-outline"
-              :title="t('Text files beside the library copy: {path}', { path: row.library_path })"
-              @click="dialogs.openSidecars(row.library_path ?? '')"
-            >
-              {{ t("RECINFO EX.") }}
-            </RowActionBtn>
           </template>
         </DataTable>
       </template>

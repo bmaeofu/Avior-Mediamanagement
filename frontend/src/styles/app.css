@@ -866,9 +866,28 @@ h3 {
   border-bottom: 1px solid var(--border-subtle);
 }
 
+.table-card-header > .sec-header {
+  flex: 1 1 auto;
+}
+
 .table-card-header .sec-header,
 .view-stack > .sec-header {
   margin: 0;
+}
+
+.table-header-actions {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.table-select-hint {
+  width: 100%;
+  margin: 0;
+  font-size: var(--text-xs);
+  line-height: 1.4;
+  color: var(--text-muted);
 }
 
 .filter-note {

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, watch } from "vue";
 import DateField from "../components/DateField.vue";
 import {
   ConfirmDialog,
@@ -15,6 +15,7 @@ import {
 import { actionColor, dateLocaleTag, decisionKey, decisionRuntime } from "../composables/formatters";
 import { useAppState } from "../composables/useAppState";
 import type { DecisionSortField } from "../composables/usePlanningState";
+import { useRowSelection } from "../composables/useRowSelection";
 import { t, tServer } from "../i18n";
 import { programmeMinutes } from "../timerPolicy";
 import type { DecisionResult, ExcludedSeries, IncludeRow } from "../types";
@@ -37,6 +38,70 @@ function toTone(color: string): StatusTone {
 
 function decisionRowKey(item: DecisionResult): string {
   return `${item.event.channel_id}-${item.event.event_id ?? ""}-${item.event.pdc ?? ""}-${item.event.start}`;
+}
+
+const decisionSelection = useRowSelection<DecisionResult>(
+  () => planning.visibleDecisions.value,
+  decisionRowKey,
+);
+const includeSelection = useRowSelection<IncludeRow>(
+  () => core.includes.value,
+  (row) => row.key,
+);
+const exclusionSelection = useRowSelection<ExcludedSeries>(
+  () => core.exclusions.value,
+  (row) => row.key,
+);
+
+const selectedDecision = decisionSelection.selectedRow;
+const selectedInclude = includeSelection.selectedRow;
+const selectedExclusion = exclusionSelection.selectedRow;
+
+watch(
+  () => planning.planSection.value,
+  () => {
+    decisionSelection.clear();
+    includeSelection.clear();
+    exclusionSelection.clear();
+  },
+);
+watch(
+  [() => planning.decisionPage.value, () => planning.decisionLimit.value],
+  () => decisionSelection.clear(),
+);
+
+function decisionIncludeTitle(row: DecisionResult | null): string {
+  if (!row) return t("Select a row first");
+  if (row.included && !row.excluded) return t("Remove from the include list");
+  if (row.excluded) return t("Excluded");
+  if (!row.movie_key) return t("No canonical identity");
+  return t("Include");
+}
+
+function decisionExcludeTitle(row: DecisionResult | null): string {
+  if (!row) return t("Select a row first");
+  if (row.excluded) return t("Remove from the exclude list");
+  return t("Exclude");
+}
+
+function onDecisionIncludeAction(): void {
+  const row = selectedDecision.value;
+  if (!row || row.excluded) return;
+  if (row.included) {
+    planning.askRemoveFromList("include", row.include_key, row.event.title);
+  } else if (row.movie_key) {
+    void planning.onIncludeBroadcast(row);
+  }
+}
+
+function onDecisionExcludeAction(): void {
+  const row = selectedDecision.value;
+  if (!row) return;
+  if (row.excluded) {
+    planning.askRemoveFromList("exclude", row.exclude_key, row.event.title);
+  } else if (row.event.title) {
+    void planning.onExcludeBroadcast(row);
+  }
 }
 
 function originLabel(item: DecisionResult): string {
@@ -380,32 +445,102 @@ const exclusionColumns = computed<DataTableColumn<ExcludedSeries>[]>(() => [
       </div>
 
       <v-card class="content-card table-card">
-        <div class="table-card-header">
-          <div class="table-card-title">
-            <h3>{{ t("EPG DECISIONS") }}</h3>
-            <StatusPill tone="neutral">
-              {{ t("{count} events", { count: planning.filteredDecisions.value.length }) }}
-            </StatusPill>
+        <div class="table-card-header planning-card-header">
+          <div class="planning-header-top">
+            <div class="table-card-title">
+              <h3>{{ t("EPG DECISIONS") }}</h3>
+              <StatusPill tone="neutral">
+                {{ t("{count} events", { count: planning.filteredDecisions.value.length }) }}
+              </StatusPill>
+            </div>
+            <div class="bulk-actions">
+              <v-btn
+                v-if="planning.selectedDecisionKeys.value.size > 0"
+                size="small"
+                variant="text"
+                rounded="pill"
+                @click="planning.clearDecisionSelection()"
+              >
+                {{ t("Clear selection") }}
+              </v-btn>
+              <v-btn
+                color="primary"
+                size="small"
+                rounded="pill"
+                :disabled="!planning.selectedIncludable.value.length"
+                @click="planning.onIncludeSelected()"
+              >
+                {{ t("Include {count}", { count: planning.selectedIncludable.value.length }) }}
+              </v-btn>
+            </div>
           </div>
-          <div class="bulk-actions">
-            <v-btn
-              v-if="planning.selectedDecisionKeys.value.size > 0"
-              size="small"
-              variant="text"
-              rounded="pill"
-              @click="planning.clearDecisionSelection()"
+
+          <p class="table-select-hint">{{ t("Click on row to select") }}</p>
+
+          <div class="table-header-actions">
+            <RowActionBtn
+              :tone="selectedDecision?.included && !selectedDecision?.excluded ? 'success' : 'primary'"
+              :icon="selectedDecision?.included && !selectedDecision?.excluded ? 'mdi-check' : 'mdi-plus'"
+              :disabled="
+                !selectedDecision ||
+                selectedDecision.excluded ||
+                (!selectedDecision.included && !selectedDecision.movie_key)
+              "
+              :title="decisionIncludeTitle(selectedDecision)"
+              @click="onDecisionIncludeAction"
             >
-              {{ t("Clear selection") }}
-            </v-btn>
-            <v-btn
-              color="primary"
-              size="small"
-              rounded="pill"
-              :disabled="!planning.selectedIncludable.value.length"
-              @click="planning.onIncludeSelected()"
+              {{
+                selectedDecision?.included && !selectedDecision?.excluded
+                  ? t("Included")
+                  : t("Include")
+              }}
+            </RowActionBtn>
+
+            <RowActionBtn
+              :tone="selectedDecision?.excluded ? 'warning' : 'error'"
+              :icon="selectedDecision?.excluded ? 'mdi-check' : 'mdi-cancel'"
+              :disabled="!selectedDecision || (!selectedDecision.excluded && !selectedDecision.event.title)"
+              :title="decisionExcludeTitle(selectedDecision)"
+              @click="onDecisionExcludeAction"
             >
-              {{ t("Include {count}", { count: planning.selectedIncludable.value.length }) }}
-            </v-btn>
+              {{ selectedDecision?.excluded ? t("Excluded") : t("Exclude") }}
+            </RowActionBtn>
+
+            <RowActionBtn
+              tone="neutral"
+              icon="mdi-text-box-outline"
+              :disabled="!selectedDecision || !selectedDecision.event.description"
+              :title="
+                selectedDecision
+                  ? selectedDecision.event.description
+                    ? t('Description of this airing')
+                    : t('No description available')
+                  : t('Select a row first')
+              "
+              @click="
+                selectedDecision &&
+                selectedDecision.event.description &&
+                dialogs.showEventDescription(selectedDecision)
+              "
+            >
+              {{ t("DESC") }}
+            </RowActionBtn>
+
+            <RowActionBtn
+              tone="neutral"
+              icon="mdi-file-multiple-outline"
+              :disabled="!selectedDecision || !selectedDecision.copy_path"
+              :title="
+                selectedDecision
+                  ? selectedDecision.copy_path
+                    ? `${t('Files')}: ${selectedDecision.copy_path}`
+                    : t('The library holds no copy of this recording')
+                  : t('Select a row first')
+              "
+              @click="selectedDecision?.copy_path && dialogs.openSidecars(selectedDecision.copy_path)"
+            >
+              {{ t("Files") }}
+            </RowActionBtn>
           </div>
         </div>
 
@@ -418,12 +553,14 @@ const exclusionColumns = computed<DataTableColumn<ExcludedSeries>[]>(() => [
           :sort-desc="planning.decisionSortDescending.value"
           selectable
           :selected-keys="selectedDecisionRowKeys"
-          has-actions
+          row-clickable
+          :active-key="decisionSelection.selectedKey.value"
           :loading="planning.decisionsLoading.value"
           :empty-text="t('No decisions match these filters.')"
           @update:sort="onDecisionSort"
           @toggle-row="onToggleDecisionRow"
           @toggle-all="onToggleAllVisibleDecisions"
+          @row-click="decisionSelection.toggle"
         >
           <template #cell-event="{ row }">
             <div class="dt-title" :data-decision="decisionKey(row)">{{ row.event.title }}</div>
@@ -465,65 +602,6 @@ const exclusionColumns = computed<DataTableColumn<ExcludedSeries>[]>(() => [
             <span v-if="row.timer_reason" class="dt-subtitle">{{ tServer(row.timer_reason) }}</span>
             <span v-if="showOriginMeta(row)" class="dt-subtitle">{{ ruleOriginText(row) }}</span>
           </template>
-
-          <template #actions="{ row }">
-            <RowActionBtn
-              v-if="row.included && !row.excluded"
-              tone="success"
-              icon="mdi-check"
-              :title="t('Remove from the include list')"
-              @click="planning.askRemoveFromList('include', row.include_key, row.event.title)"
-            >
-              {{ t("Included") }}
-            </RowActionBtn>
-            <RowActionBtn
-              v-else-if="!row.excluded"
-              tone="primary"
-              icon="mdi-plus"
-              :disabled="!row.movie_key"
-              @click="planning.onIncludeBroadcast(row)"
-            >
-              {{ t("Include") }}
-            </RowActionBtn>
-
-            <RowActionBtn
-              v-if="row.excluded"
-              tone="warning"
-              icon="mdi-check"
-              :title="t('Remove from the exclude list')"
-              @click="planning.askRemoveFromList('exclude', row.exclude_key, row.event.title)"
-            >
-              {{ t("Excluded") }}
-            </RowActionBtn>
-            <RowActionBtn
-              v-else
-              tone="error"
-              icon="mdi-cancel"
-              :disabled="!row.event.title"
-              @click="planning.onExcludeBroadcast(row)"
-            >
-              {{ t("Exclude") }}
-            </RowActionBtn>
-
-            <RowActionBtn
-              v-if="row.event.description"
-              tone="neutral"
-              icon="mdi-text-box-outline"
-              @click="dialogs.showEventDescription(row)"
-            >
-              {{ t("DESC") }}
-            </RowActionBtn>
-
-            <RowActionBtn
-              v-if="row.copy_path"
-              tone="neutral"
-              icon="mdi-file-multiple-outline"
-              :title="`${t('Files')}: ${row.copy_path}`"
-              @click="dialogs.openSidecars(row.copy_path!)"
-            >
-              {{ t("Files") }}
-            </RowActionBtn>
-          </template>
         </DataTable>
 
         <TablePager
@@ -562,23 +640,41 @@ const exclusionColumns = computed<DataTableColumn<ExcludedSeries>[]>(() => [
       </div>
 
       <v-card class="content-card table-card">
-        <div class="table-card-header">
-          <div class="table-card-title">
-            <h3>{{ t("Include list") }}</h3>
-            <StatusPill tone="neutral">
-              {{ t("{count} entries", { count: core.includes.value.length }) }}
-            </StatusPill>
+        <div class="table-card-header planning-card-header">
+          <div class="planning-header-top">
+            <div class="table-card-title">
+              <h3>{{ t("Include list") }}</h3>
+              <StatusPill tone="neutral">
+                {{ t("{count} entries", { count: core.includes.value.length }) }}
+              </StatusPill>
+            </div>
+            <div class="table-header-actions">
+              <RowActionBtn
+                tone="error"
+                icon="mdi-close"
+                :disabled="!selectedInclude"
+                :title="selectedInclude ? t('Remove from the include list') : t('Select a row first')"
+                @click="selectedInclude && planning.onRemoveInclude(selectedInclude.key)"
+              >
+                {{ t("Remove") }}
+              </RowActionBtn>
+            </div>
           </div>
+          <p class="table-select-hint">{{ t("Click on row to select") }}</p>
         </div>
         <DataTable
           :rows="core.includes.value"
           :columns="includeColumns"
           row-key="key"
           initial-sort-key="label"
-          has-actions
+          row-clickable
+          :active-key="includeSelection.selectedKey.value"
           paginated
           :default-page-size="50"
           :empty-text="t('Nothing on the include list. Pick a broadcast in the timer plan view.')"
+          @row-click="includeSelection.toggle"
+          @update:page="includeSelection.clear"
+          @update:page-size="includeSelection.clear"
         >
           <template #cell-label="{ row }">
             <div class="dt-title">{{ row.label }}</div>
@@ -608,12 +704,6 @@ const exclusionColumns = computed<DataTableColumn<ExcludedSeries>[]>(() => [
 
           <template #cell-added="{ row }">
             <span class="dt-date">{{ core.formatDate(row.created_at) }}</span>
-          </template>
-
-          <template #actions="{ row }">
-            <RowActionBtn tone="error" icon="mdi-close" @click="planning.onRemoveInclude(row.key)">
-              {{ t("Remove") }}
-            </RowActionBtn>
           </template>
         </DataTable>
       </v-card>
@@ -675,48 +765,67 @@ const exclusionColumns = computed<DataTableColumn<ExcludedSeries>[]>(() => [
       </v-card>
 
       <v-card class="content-card table-card">
-        <div class="table-card-header">
-          <div class="table-card-title">
-            <h3>{{ t("Exclude list") }}</h3>
-            <StatusPill tone="neutral">
-              {{ t("{count} entries", { count: core.exclusions.value.length }) }}
-            </StatusPill>
+        <div class="table-card-header planning-card-header">
+          <div class="planning-header-top">
+            <div class="table-card-title">
+              <h3>{{ t("Exclude list") }}</h3>
+              <StatusPill tone="neutral">
+                {{ t("{count} entries", { count: core.exclusions.value.length }) }}
+              </StatusPill>
+            </div>
+            <div class="table-header-actions">
+              <RowActionBtn
+                tone="error"
+                icon="mdi-close"
+                :disabled="!selectedExclusion || selectedExclusion.source === 'config'"
+                :title="
+                  selectedExclusion
+                    ? selectedExclusion.source === 'config'
+                      ? t('from config')
+                      : t('Remove from the exclude list')
+                    : t('Select a row first')
+                "
+                @click="
+                  selectedExclusion &&
+                  selectedExclusion.source !== 'config' &&
+                  planning.onRemoveExclusion(selectedExclusion.key)
+                "
+              >
+                {{ t("Remove") }}
+              </RowActionBtn>
+            </div>
           </div>
+          <p class="table-select-hint">{{ t("Click on row to select") }}</p>
         </div>
         <DataTable
           :rows="core.exclusions.value"
           :columns="exclusionColumns"
           row-key="key"
           initial-sort-key="label"
-          has-actions
+          row-clickable
+          :active-key="exclusionSelection.selectedKey.value"
           paginated
           :default-page-size="50"
           :empty-text="t('No name excluded.')"
+          @row-click="exclusionSelection.toggle"
+          @update:page="exclusionSelection.clear"
+          @update:page-size="exclusionSelection.clear"
         >
           <template #cell-label="{ row }">
-            <div class="dt-title">{{ row.label }}</div>
+            <div class="dt-title exclusion-title-row">
+              <span>{{ row.label }}</span>
+              <StatusPill
+                v-if="row.source === 'config'"
+                tone="neutral"
+                icon="mdi-file-cog-outline"
+              >
+                {{ t("from config") }}
+              </StatusPill>
+            </div>
           </template>
 
           <template #cell-key="{ row }">
             <span class="muted small-note">{{ row.key }}</span>
-          </template>
-
-          <template #actions="{ row }">
-            <StatusPill
-              v-if="row.source === 'config'"
-              tone="neutral"
-              icon="mdi-file-cog-outline"
-            >
-              {{ t("from config") }}
-            </StatusPill>
-            <RowActionBtn
-              v-else
-              tone="error"
-              icon="mdi-close"
-              @click="planning.onRemoveExclusion(row.key)"
-            >
-              {{ t("Remove") }}
-            </RowActionBtn>
           </template>
         </DataTable>
       </v-card>
@@ -765,6 +874,27 @@ const exclusionColumns = computed<DataTableColumn<ExcludedSeries>[]>(() => [
   gap: 10px;
   flex-wrap: wrap;
   min-width: 0;
+}
+
+.planning-card-header {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
+}
+
+.planning-header-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+}
+
+.exclusion-title-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
 }
 
 .bulk-actions {

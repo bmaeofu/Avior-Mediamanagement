@@ -4,7 +4,7 @@ import { t, tServer } from "../i18n";
 import { formatServiceTime, formatServiceTimeOnly } from "../time";
 import { timerDurationMinutes } from "../timerPolicy";
 import type { TimerRecord } from "../types";
-import { DataTable, RowActionBtn, StatusPill, type DataTableColumn } from "./ui";
+import { DataTable, StatusPill, type DataTableColumn } from "./ui";
 
 const props = withDefaults(
   defineProps<{
@@ -14,6 +14,7 @@ const props = withDefaults(
     paginated?: boolean;
     defaultPageSize?: number;
     emptyText?: string;
+    activeKey?: string | null;
     // The timer list contains only open timers, so "Scheduled" would repeat in every row.
     // Callers that also show completed timers keep the column.
     showStatus?: boolean;
@@ -24,15 +25,15 @@ const props = withDefaults(
     paginated: false,
     defaultPageSize: 50,
     emptyText: undefined,
+    activeKey: null,
     showStatus: true,
   },
 );
 
 const emit = defineEmits<{
-  exclude: [timer: TimerRecord];
-  text: [timer: TimerRecord];
-  desc: [timer: TimerRecord];
-  play: [timer: TimerRecord];
+  "row-click": [timer: TimerRecord];
+  "update:page": [page: number];
+  "update:page-size": [size: number];
 }>();
 
 const AUDIO_HINTS: Record<string, string> = {
@@ -149,8 +150,12 @@ const columns = computed<DataTableColumn<TimerRecord>[]>(() => {
     :row-key="rowKey"
     :paginated="paginated"
     :default-page-size="defaultPageSize"
-    has-actions
+    row-clickable
+    :active-key="activeKey"
     :empty-text="emptyText ?? t('No timers in this group.')"
+    @row-click="(row) => emit('row-click', row)"
+    @update:page="(page) => emit('update:page', page)"
+    @update:page-size="(size) => emit('update:page-size', size)"
   >
     <template #cell-programme="{ row }">
       <div class="dt-title timer-title-row">
@@ -197,43 +202,6 @@ const columns = computed<DataTableColumn<TimerRecord>[]>(() => {
       <StatusPill :tone="stateTone(row)">
         {{ stateLabel(row) }}
       </StatusPill>
-    </template>
-
-    <template #actions="{ row }">
-      <RowActionBtn
-        v-if="(row.play ?? []).length"
-        tone="primary"
-        icon="mdi-play"
-        :title="row.existing || ''"
-        @click="emit('play', row)"
-      >
-        {{ t("Play") }}
-      </RowActionBtn>
-      <RowActionBtn
-        v-if="row.description"
-        tone="neutral"
-        icon="mdi-text-box-outline"
-        :title="t('Description of this airing')"
-        @click="emit('desc', row)"
-      >
-        {{ t("DESC") }}
-      </RowActionBtn>
-      <RowActionBtn
-        v-if="row.existing"
-        tone="neutral"
-        icon="mdi-file-document-multiple-outline"
-        :title="row.existing"
-        @click="emit('text', row)"
-      >
-        {{ t("RECINFO") }}
-      </RowActionBtn>
-      <RowActionBtn
-        tone="error"
-        icon="mdi-minus-circle-outline"
-        @click="emit('exclude', row)"
-      >
-        {{ t("Exclude") }}
-      </RowActionBtn>
     </template>
   </DataTable>
 </template>

@@ -206,6 +206,15 @@ th.dt-align-center .dt-sort-btn,
   background: var(--bg-active);
 }
 
+.dt-table tbody tr.dt-row-active,
+.dt-table tbody tr.dt-row-active:hover {
+  background: var(--bg-active);
+}
+
+.dt-table tbody tr.dt-row-active td:first-child {
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+
 /* Column alignment & specialized cells */
 .dt-table thead th.dt-align-left,
 .dt-table tbody td.dt-align-left,

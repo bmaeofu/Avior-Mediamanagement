@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, watch } from "vue";
 import type { RedundantExternal } from "../api";
 import DateField from "../components/DateField.vue";
 import TimerTable from "../components/TimerTable.vue";
@@ -7,13 +7,16 @@ import {
   ConfirmDialog,
   DataTable,
   FilterBar,
+  RowActionBtn,
   SectionHeader,
   StatusPill,
   type DataTableColumn,
 } from "../components/ui";
 import { useAppState } from "../composables/useAppState";
+import { useRowSelection } from "../composables/useRowSelection";
 import { t, tServer } from "../i18n";
 import type { TimerMovieGroup } from "../timerPolicy";
+import type { TimerRecord } from "../types";
 
 const { core, config, timers, planning, dialogs, notifications } = useAppState();
 
@@ -21,6 +24,24 @@ type RedundantExample = RedundantExternal["examples"][number];
 
 const timezone = computed(
   () => core.status.value?.timezone ?? config.config.value?.timer.timezone ?? "Europe/Berlin",
+);
+
+function timerRowKey(timer: TimerRecord): string {
+  return timer.guid || timer.timer_id;
+}
+
+const activeTimerRows = computed<readonly TimerRecord[]>(() => {
+  if (timers.timerList.value === "managed") return timers.openManaged.value;
+  if (timers.timerList.value === "external") return timers.openExternal.value;
+  return [];
+});
+
+const timerSelection = useRowSelection<TimerRecord>(() => activeTimerRows.value, timerRowKey);
+const selectedTimer = timerSelection.selectedRow;
+
+watch(
+  [() => timers.timerList.value, () => timers.timerTypeFilter.value, () => timers.timerFilters.value],
+  () => timerSelection.clear(),
 );
 
 const redundantColumns = computed<DataTableColumn<RedundantExample>[]>(() => [
@@ -344,88 +365,152 @@ const capColumns = computed<DataTableColumn<TimerMovieGroup>[]>(() => [
     </v-card>
 
     <v-card class="content-card table-card">
-      <div class="table-card-header">
-        <div class="table-card-title">
-          <h3>{{ timers.timerListTitle.value }}</h3>
-          <StatusPill tone="neutral">
-            {{
-              timers.timerList.value === "managed"
-                ? timers.timersAvailable.value
-                  ? timers.openManaged.value.length
-                  : "?"
-                : timers.timerList.value === "external"
+      <div class="table-card-header timers-card-header">
+        <div class="timers-header-top">
+          <div class="table-card-title">
+            <h3>{{ timers.timerListTitle.value }}</h3>
+            <StatusPill tone="neutral">
+              {{
+                timers.timerList.value === "managed"
                   ? timers.timersAvailable.value
-                    ? timers.openExternal.value.length
+                    ? timers.openManaged.value.length
                     : "?"
-                  : timers.timersAvailable.value
-                    ? timers.timerGroups.value.length
-                    : "?"
-            }}
-          </StatusPill>
-        </div>
-
-        <div class="timer-header-controls">
-          <v-select
-            v-model="timers.timerTypeFilter.value"
-            :items="planning.typeOptions.value"
-            item-title="title"
-            item-value="value"
-            :label="t('Type')"
-            density="compact"
-            hide-details
-            class="type-filter"
-          />
-
-          <div class="segmented" role="tablist" :aria-label="t('Timer overview')">
-            <button
-              type="button"
-              role="tab"
-              :aria-selected="timers.timerList.value === 'managed'"
-              :class="['segmented-btn', { active: timers.timerList.value === 'managed' }]"
-              @click="timers.timerList.value = 'managed'"
-            >
-              {{
-                t("Managed · {count}", {
-                  count: timers.timersAvailable.value ? timers.openManaged.value.length : "?",
-                })
-              }}<template v-if="timers.timersAvailable.value && timers.timerFilterActive.value">
-                / {{ timers.openManagedAll.value.length }}</template
-              >
-            </button>
-            <button
-              type="button"
-              role="tab"
-              :aria-selected="timers.timerList.value === 'external'"
-              :class="['segmented-btn', { active: timers.timerList.value === 'external' }]"
-              @click="timers.timerList.value = 'external'"
-            >
-              {{
-                t("External · {count}", {
-                  count: timers.timersAvailable.value ? timers.openExternal.value.length : "?",
-                })
-              }}<template v-if="timers.timersAvailable.value && timers.timerFilterActive.value">
-                / {{ timers.openExternalAll.value.length }}</template
-              >
-            </button>
-            <button
-              type="button"
-              role="tab"
-              :aria-selected="timers.timerList.value === 'caps'"
-              :class="['segmented-btn', { active: timers.timerList.value === 'caps' }]"
-              @click="timers.timerList.value = 'caps'"
-            >
-              {{
-                t("Caps · {count}", {
-                  count: timers.timersAvailable.value ? timers.timerGroups.value.length : "?",
-                })
+                  : timers.timerList.value === "external"
+                    ? timers.timersAvailable.value
+                      ? timers.openExternal.value.length
+                      : "?"
+                    : timers.timersAvailable.value
+                      ? timers.timerGroups.value.length
+                      : "?"
               }}
-            </button>
+            </StatusPill>
           </div>
 
-          <v-btn size="small" variant="text" rounded="pill" @click="timers.onDeleteDuplicates()">
-            {{ t("Remove duplicate timers") }}
-          </v-btn>
+          <div class="timer-header-controls">
+            <v-select
+              v-model="timers.timerTypeFilter.value"
+              :items="planning.typeOptions.value"
+              item-title="title"
+              item-value="value"
+              :label="t('Type')"
+              density="compact"
+              hide-details
+              class="type-filter"
+            />
+
+            <div class="segmented" role="tablist" :aria-label="t('Timer overview')">
+              <button
+                type="button"
+                role="tab"
+                :aria-selected="timers.timerList.value === 'managed'"
+                :class="['segmented-btn', { active: timers.timerList.value === 'managed' }]"
+                @click="timers.timerList.value = 'managed'"
+              >
+                {{
+                  t("Managed · {count}", {
+                    count: timers.timersAvailable.value ? timers.openManaged.value.length : "?",
+                  })
+                }}<template v-if="timers.timersAvailable.value && timers.timerFilterActive.value">
+                  / {{ timers.openManagedAll.value.length }}</template
+                >
+              </button>
+              <button
+                type="button"
+                role="tab"
+                :aria-selected="timers.timerList.value === 'external'"
+                :class="['segmented-btn', { active: timers.timerList.value === 'external' }]"
+                @click="timers.timerList.value = 'external'"
+              >
+                {{
+                  t("External · {count}", {
+                    count: timers.timersAvailable.value ? timers.openExternal.value.length : "?",
+                  })
+                }}<template v-if="timers.timersAvailable.value && timers.timerFilterActive.value">
+                  / {{ timers.openExternalAll.value.length }}</template
+                >
+              </button>
+              <button
+                type="button"
+                role="tab"
+                :aria-selected="timers.timerList.value === 'caps'"
+                :class="['segmented-btn', { active: timers.timerList.value === 'caps' }]"
+                @click="timers.timerList.value = 'caps'"
+              >
+                {{
+                  t("Caps · {count}", {
+                    count: timers.timersAvailable.value ? timers.timerGroups.value.length : "?",
+                  })
+                }}
+              </button>
+            </div>
+
+            <v-btn size="small" variant="text" rounded="pill" @click="timers.onDeleteDuplicates()">
+              {{ t("Remove duplicate timers") }}
+            </v-btn>
+          </div>
         </div>
+
+        <template v-if="timers.timerList.value === 'managed' || timers.timerList.value === 'external'">
+          <p class="table-select-hint">{{ t("Click on row to select") }}</p>
+          <div class="table-header-actions">
+          <RowActionBtn
+            tone="primary"
+            icon="mdi-play"
+            :disabled="!selectedTimer || !(selectedTimer.play ?? []).length"
+            :title="
+              selectedTimer
+                ? (selectedTimer.play ?? []).length
+                  ? selectedTimer.existing || ''
+                  : t('No playback target is configured')
+                : t('Select a row first')
+            "
+            @click="selectedTimer && core.play(selectedTimer)"
+          >
+            {{ t("Play") }}
+          </RowActionBtn>
+          <RowActionBtn
+            tone="neutral"
+            icon="mdi-text-box-outline"
+            :disabled="!selectedTimer || !selectedTimer.description"
+            :title="
+              selectedTimer
+                ? selectedTimer.description
+                  ? t('Description of this airing')
+                  : t('No description available')
+                : t('Select a row first')
+            "
+            @click="
+              selectedTimer &&
+              selectedTimer.description &&
+              dialogs.showTimerDescription(selectedTimer)
+            "
+          >
+            {{ t("DESC") }}
+          </RowActionBtn>
+          <RowActionBtn
+            tone="neutral"
+            icon="mdi-file-document-multiple-outline"
+            :disabled="!selectedTimer || !selectedTimer.existing"
+            :title="
+              selectedTimer
+                ? selectedTimer.existing || t('The library holds no copy of this recording')
+                : t('Select a row first')
+            "
+            @click="selectedTimer && selectedTimer.existing && dialogs.openSidecars(selectedTimer.existing)"
+          >
+            {{ t("RECINFO") }}
+          </RowActionBtn>
+          <RowActionBtn
+            tone="error"
+            icon="mdi-minus-circle-outline"
+            :disabled="!selectedTimer"
+            :title="selectedTimer ? t('Exclude') : t('Select a row first')"
+            @click="selectedTimer && timers.onExcludeTimer(selectedTimer)"
+          >
+            {{ t("Exclude") }}
+          </RowActionBtn>
+          </div>
+        </template>
       </div>
 
       <!-- Managed timers (own independent sort state) -->
@@ -435,12 +520,12 @@ const capColumns = computed<DataTableColumn<TimerMovieGroup>[]>(() => [
         :items="timers.openManaged.value"
         :timezone="timezone"
         :show-status="false"
+        :active-key="timerSelection.selectedKey.value"
         paginated
         :default-page-size="50"
-        @exclude="timers.onExcludeTimer"
-        @text="(timer) => timer.existing && dialogs.openSidecars(timer.existing)"
-        @desc="dialogs.showTimerDescription"
-        @play="core.play"
+        @row-click="timerSelection.toggle"
+        @update:page="timerSelection.clear"
+        @update:page-size="timerSelection.clear"
       />
 
       <!-- External timers (own independent sort state) -->
@@ -450,12 +535,12 @@ const capColumns = computed<DataTableColumn<TimerMovieGroup>[]>(() => [
         :items="timers.openExternal.value"
         :timezone="timezone"
         :show-status="false"
+        :active-key="timerSelection.selectedKey.value"
         paginated
         :default-page-size="50"
-        @exclude="timers.onExcludeTimer"
-        @text="(timer) => timer.existing && dialogs.openSidecars(timer.existing)"
-        @desc="dialogs.showTimerDescription"
-        @play="core.play"
+        @row-click="timerSelection.toggle"
+        @update:page="timerSelection.clear"
+        @update:page-size="timerSelection.clear"
       />
 
       <!-- Per-movie cap and date coverage -->
@@ -538,6 +623,20 @@ const capColumns = computed<DataTableColumn<TimerMovieGroup>[]>(() => [
 </template>
 
 <style scoped>
+.timers-card-header {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
+}
+
+.timers-header-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+}
+
 .table-card-title {
   display: inline-flex;
   align-items: center;
