@@ -157,6 +157,15 @@ const hasOrphanChannels = computed(() => {
   const availableIds = new Set(core.uniqueChannels.value.map((entry) => entry.channel.channel_id));
   return configured.some((item) => !availableIds.has(item.channel_id));
 });
+
+function conditionRows(value: unknown): number {
+  const text = String(value ?? "");
+  if (!text) return 1;
+  const lines = text
+    .split("\n")
+    .reduce((sum, line) => sum + Math.max(1, Math.ceil(line.length / 96)), 0);
+  return Math.min(12, Math.max(1, lines));
+}
 </script>
 
 <template>
@@ -811,10 +820,7 @@ const hasOrphanChannels = computed(() => {
                       }"
                       class="condition-row__value"
                       density="compact"
-                      auto-grow
-                      no-resize
-                      rows="1"
-                      max-rows="8"
+                      :rows="conditionRows(condition.value)"
                       :hint="
                         condition.field === 'content_code'
                           ? config.contentCodeHint(condition.value)
@@ -1475,6 +1481,11 @@ const hasOrphanChannels = computed(() => {
 
 .condition-row__value {
   width: 100%;
+}
+
+.condition-row__value :deep(textarea.v-field__input) {
+  resize: vertical;
+  min-height: 42px;
 }
 
 .rule-footer {

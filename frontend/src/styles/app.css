@@ -320,14 +320,14 @@ button:focus-visible,
 }
 
 /* Consistent 40px compact height, centered text, placeholders, and append chevrons */
-.v-text-field .v-field--variant-outlined,
+.v-text-field:not(.v-textarea) .v-field--variant-outlined,
 .v-select .v-field--variant-outlined,
 .v-combobox .v-field--variant-outlined,
 .v-autocomplete .v-field--variant-outlined {
   min-height: 40px;
 }
 
-.v-text-field .v-field__input,
+.v-text-field:not(.v-textarea) .v-field__input,
 .v-select .v-field__input,
 .v-combobox .v-field__input,
 .v-autocomplete .v-field__input {
@@ -365,7 +365,8 @@ button:focus-visible,
 
 /* Textarea readability & monospace variants */
 .v-textarea .v-field--variant-outlined .v-field__input {
-  padding: 12px 14px 10px !important;
+  margin-top: 12px;
+  padding: 0 14px 10px !important;
   line-height: 1.55 !important;
   font-size: var(--text-base);
   color: var(--text-primary);
