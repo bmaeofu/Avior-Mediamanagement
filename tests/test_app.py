@@ -66,8 +66,12 @@ def test_the_library_version_is_the_shared_library_hash(tmp_path: Path) -> None:
     assert library_version(index) == "4f3a9c1d22"
     assert library_version(tmp_path / "missing.json") == ""
 
+def test_the_library_version_is_the_movie_library_package(tmp_path: Path, monkeypatch) -> None:
+    """asked for the library version: the installed movie_nfo_lib's own version."""
+    from avior_mediamanagement import app as app_module
 
 def test_an_index_without_a_version_falls_back_to_the_scan_time(tmp_path: Path) -> None:
+    monkeypatch.setattr(app_module, "_MOVIE_LIBRARY_VERSION", "1.0.80")
     index = tmp_path / "library-index.json"
     index.write_text(
         '{"scanned_at": "2026-11-30T13:44:05+01:00", "movies": []}', encoding="utf-8"
@@ -678,6 +682,13 @@ def test_library_series_route_filters_sorts_and_pages(tmp_path: Path) -> None:
                     "/api/auth/login",
                     json={"username": "reader", "password": "reader-passwort-1"},
                 )
+                app.state.users.create(
+                    "reader", "reader-passwort-1", "user_ro", must_change_password=False
+                )
+                reader_login = await web.post(
+                    "/api/auth/login",
+                    json={"username": "reader", "password": "reader-passwort-1"},
+                )
                 assert reader_login.status_code == 200
                 # The read-only role has no library menu, so the route is closed.
                 assert (await web.get("/api/library/series")).status_code == 403
@@ -708,6 +719,68 @@ def test_library_series_route_filters_sorts_and_pages(tmp_path: Path) -> None:
     assert first["series"][0]["name"] == "Alpha"
     assert second["series"] == []
 
+
+def test_series_episodes_route_uses_txt_title_before_series_field(tmp_path: Path) -> None:
+    series_name = "42 - Die Antwort auf fast alles"
+    media = tmp_path / "series"
+    media.mkdir()
+    movies = []
+    for episode in ("Mikrobiom", "Psychopathisch", "Mikroben"):
+        path = media / f"{episode}.mkv"
+        path.write_bytes(b"video")
+        path.with_suffix(".txt").write_text(
+            "[0]\nTitle=42 - Die Antwort auf fast alles\n"
+            f"Info={episode}\nSeries=42\n",
+            encoding="utf-8",
+        )
+        movies.append(index_entry(path, modified=path.stat().st_mtime))
+    library = build_index(
+        tuple(movies),
+        scanned_roots=(str(media),),
+        root_counts={str(media): len(movies)},
+    )
+    config_path = tmp_path / "config.yaml"
+    write_config(config_path)
+    app = create_app(
+        config_path,
+        tmp_path / "state",
+        client=FakeDvbms(),
+        library_scanner=lambda _roots, **_kwargs: library,
+        start_scheduler=False,
+        require_auth=False,
+    )
+
+    async def run() -> tuple[dict, dict]:
+        async with app.router.lifespan_context(app):
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app), base_url="http://test"
+            ) as web:
+                rescan = await web.post(
+                    "/api/library/rescan", json={"roots": ["/media/tv"]}
+                )
+                assert rescan.status_code == 200
+                worker = app.state.timer_service.library_metadata_worker
+                for _ in range(500):
+                    if worker.complete:
+                        break
+                    await asyncio.sleep(0.01)
+                assert worker.complete
+                catalog = await web.get("/api/library/series")
+                detail = await web.get(
+                    "/api/series-episodes", params={"name": series_name}
+                )
+                return catalog.json(), detail.json()
+
+    catalog, detail = asyncio.run(run())
+
+    assert catalog["series"][0]["name"] == series_name
+    assert catalog["series"][0]["episodes"] == 3
+    assert detail["library_count"] == 3
+    assert {row["episode"] for row in detail["library"]} == {
+        "Mikrobiom",
+        "Psychopathisch",
+        "Mikroben",
+    }
 
 def test_series_episodes_route_uses_txt_title_before_series_field(tmp_path: Path) -> None:
     series_name = "42 - Die Antwort auf fast alles"
@@ -887,6 +960,103 @@ def test_full_scan_automatically_creates_timer_and_exposes_reason(tmp_path: Path
     assert timers.json()["managed"][0]["open"] is True
     assert dvbms.add_calls == 1
     assert dvbms.closed
+
+
+def test_a_timer_row_shows_the_current_plan_reason(tmp_path: Path) -> None:
+    """A stored reason from the creating cycle must not outlive the verdict."""
+    config_path = tmp_path / "config.yaml"
+    write_config(config_path)
+    app = create_app(
+        config_path,
+        tmp_path / "state",
+        client=FakeDvbms(),
+        library_scanner=empty_library,
+        start_scheduler=False,
+    )
+
+    async def run():
+        async with app.router.lifespan_context(app):
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app), base_url="http://test"
+            ) as web:
+                await web.post("/api/reconcile")
+                for entry in app.state.timer_service.last_decisions:
+                    if isinstance(entry, dict) and entry.get("timer_reason"):
+                        entry["timer_reason"] = "an existing copy already matches at 1280x720"
+                timers = await web.get("/api/timers")
+        return timers.json()["managed"][0]
+
+    row = asyncio.run(run())
+
+    assert row["reason"] == "an existing copy already matches at 1280x720"
+
+
+def test_a_timer_row_states_a_layout_when_the_epg_names_none(tmp_path: Path) -> None:
+    """The EPG names the layout for a few channels only; the row says stereo."""
+    config_path = tmp_path / "config.yaml"
+    write_config(config_path)
+    app = create_app(
+        config_path,
+        tmp_path / "state",
+        client=FakeDvbms(),
+        library_scanner=empty_library,
+        start_scheduler=False,
+    )
+
+    async def run():
+        async with app.router.lifespan_context(app):
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app), base_url="http://test"
+            ) as web:
+                await web.post("/api/reconcile")
+                timers = await web.get("/api/timers")
+        return timers.json()["managed"][0]
+
+    row = asyncio.run(run())
+
+    assert row["audio"] == "2.0"
+    assert row["audio_source"] == "assumed"
+
+
+def test_a_library_copy_names_the_layout_of_a_planned_recording(tmp_path: Path) -> None:
+    config_path = tmp_path / "config.yaml"
+    write_config(config_path)
+    app = create_app(
+        config_path,
+        tmp_path / "state",
+        client=FakeDvbms(),
+        library_scanner=empty_library,
+        start_scheduler=False,
+    )
+
+    async def run():
+        async with app.router.lifespan_context(app):
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app), base_url="http://test"
+            ) as web:
+                await web.post("/api/reconcile")
+                # After the cycle: its library scan prunes metadata of files the
+                # (empty) index does not know.
+                app.state.timer_service.library_metadata.upsert_batch(
+                    [
+                        {
+                            "path": (
+                                "/media/tv/FilmeHD/"
+                                "Alles gelogen - Spielfilm Deutschland 2024.mkv"
+                            ),
+                            "video_mtime": 1.0,
+                            "audio": "5.1",
+                            "series_name": "",
+                        }
+                    ]
+                )
+                timers = await web.get("/api/timers")
+        return timers.json()["managed"][0]
+
+    row = asyncio.run(run())
+
+    assert row["audio"] == "5.1"
+    assert row["audio_source"] == "library"
 
 
 def test_a_timer_row_shows_the_current_plan_reason(tmp_path: Path) -> None:

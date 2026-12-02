@@ -554,6 +554,7 @@ export const de: Record<string, string> = {
   "Initial password pending": "Startpasswort noch nicht geändert",
   "Reset password": "Passwort zurücksetzen",
   "Deploy": "Stand",
+  "Last scan: {when}": "Letzter Scan: {when}",
   "Commit": "Commit",
   "Library version": "Bibliotheksversion",
   "Files": "Dateien",

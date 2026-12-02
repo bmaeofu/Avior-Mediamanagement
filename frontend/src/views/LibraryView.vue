@@ -401,6 +401,14 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
         "
       >
         <template #actions>
+          <span
+            v-if="library.libraryResult.value?.scanned_at || core.status.value?.library_scanned_at"
+            class="scan-note"
+          >
+            {{ t("Last scan: {when}", {
+              when: core.formatDate(library.libraryResult.value?.scanned_at ?? core.status.value?.library_scanned_at ?? null),
+            }) }}
+          </span>
           <div class="segmented" role="tablist" :aria-label="t('Library view')">
             <button
               v-for="tab in librarySections"
@@ -1695,6 +1703,13 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
 </template>
 
 <style scoped>
+.scan-note {
+  font-size: 12px;
+  color: var(--muted, #6b7a74);
+  white-space: nowrap;
+  margin-right: 8px;
+}
+
 .filter-actions {
   display: inline-flex;
   align-items: center;

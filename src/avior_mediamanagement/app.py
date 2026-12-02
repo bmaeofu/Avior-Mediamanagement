@@ -99,10 +99,15 @@ def deploy_hash(environment: Mapping[str, str] | None = None) -> str:
 
 def library_version(index_file: Path) -> str:
     """The Shared Library version: a short hash of its recordings.
+    """The Shared Library version: the installed movie library package.
 
     The index carries it as the first key; an index written before this field
     existed falls back to the scan time ("YYYY-MM-DD HH:MM"), so the header is
     never empty for lack of a version.
+    `movie_nfo_lib` carries its own version (e.g. "1.0.80"); it is the library
+    that parses the sidecars. Without one, the index's content hash answers,
+    and an index written before that field falls back to its scan time - the
+    header is never empty for lack of a version.
     """
     try:
         with index_file.open("r", encoding="utf-8", errors="replace") as handle:
@@ -3731,7 +3736,6 @@ def create_app(
         # All matching, sorting and paging use the same persistent metadata view.
         # The lock keeps a batch from changing the map while this worker thread
         # reads it; sidecar parsing itself never runs in this request.
-        def search(scoped_limit: int, scoped_offset: int, order: str) -> dict[str, object]:
             with metadata_worker.lock:
                 return procedures_module.library_search(
                     movies,
