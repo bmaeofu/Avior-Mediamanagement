@@ -345,7 +345,7 @@ function startPoolMove(task: PoolTask, mode: "move" | "archive"): void {
         </div>
 
         <div class="pool-paths-strip">
-          <StatusPill tone="neutral" icon="mdi-database-clock-outline">
+          <StatusPill tone="neutral" icon="mdi-database-clock-outline" class="pool-index-pill">
             {{
               t("Library index: {when} · {count} recordings", {
                 when: housekeeping.poolLibraryAt.value
@@ -355,9 +355,9 @@ function startPoolMove(task: PoolTask, mode: "move" | "archive"): void {
               })
             }}
           </StatusPill>
-          <PathBadge :label="t('Pool')" :path="task.source || t('not configured')" max-width="460px" />
-          <PathBadge :label="t('Recycle bin')" :path="task.archive || t('not configured')" max-width="460px" />
-          <PathBadge v-if="task.move_target" :label="t('Move to')" :path="task.move_target" max-width="460px" />
+          <PathBadge :label="t('Pool')" :path="task.source || t('not configured')" max-width="min(460px, 100%)" />
+          <PathBadge :label="t('Recycle bin')" :path="task.archive || t('not configured')" max-width="min(460px, 100%)" />
+          <PathBadge v-if="task.move_target" :label="t('Move to')" :path="task.move_target" max-width="min(460px, 100%)" />
         </div>
       </div>
 
@@ -638,6 +638,8 @@ function startPoolMove(task: PoolTask, mode: "move" | "archive"): void {
   flex-direction: column;
   align-items: stretch;
   gap: 12px;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .pool-header-top {
@@ -646,10 +648,14 @@ function startPoolMove(task: PoolTask, mode: "move" | "archive"): void {
   justify-content: space-between;
   flex-wrap: wrap;
   gap: 12px;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .pool-section-header {
   margin-bottom: 0;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .pool-header-controls {
@@ -657,10 +663,22 @@ function startPoolMove(task: PoolTask, mode: "move" | "archive"): void {
   align-items: center;
   flex-wrap: wrap;
   gap: 8px;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .pool-header-controls .segmented {
+  display: flex;
   flex-wrap: wrap;
+  gap: 4px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.pool-header-controls .segmented-btn {
+  max-width: 100%;
+  white-space: normal;
+  text-align: center;
 }
 
 .pool-paths-strip {
@@ -668,6 +686,31 @@ function startPoolMove(task: PoolTask, mode: "move" | "archive"): void {
   flex-wrap: wrap;
   align-items: center;
   gap: 8px 10px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.pool-index-pill {
+  max-width: 100%;
+  white-space: normal;
+  border-radius: var(--radius-sm);
+}
+
+@media (max-width: 720px) {
+  .pool-header-controls {
+    width: 100%;
+  }
+
+  .pool-header-controls .segmented {
+    width: 100%;
+    border-radius: 14px;
+    padding: 4px;
+  }
+
+  .pool-header-controls .segmented-btn {
+    flex: 1 1 auto;
+    border-radius: 10px;
+  }
 }
 
 .pool-alert-wrap {

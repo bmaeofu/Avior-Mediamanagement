@@ -13,6 +13,8 @@
   --bg-surface-translucent: rgba(255, 255, 255, 0.94);
   --bg-elevated: #e6ebf2;
   --bg-control: #ffffff;
+  --bg-input: #f8fafc;
+  --bg-input-focus: #ffffff;
   --bg-hover: #edf2f7;
   --bg-active: rgba(0, 95, 204, 0.12);
   --bg-active-unfocused: #e5eaf1;
@@ -22,6 +24,9 @@
   --border-subtle: #d3dbe5;
   --border-default: #b8c4d2;
   --border-strong: #8fa0b5;
+  --border-input: #aebbc9;
+  --border-input-hover: #74879d;
+  --shadow-input: inset 0 1px 2px rgba(15, 23, 42, 0.04);
 
   --text-primary: #0f172a;
   --text-secondary: #334155;
@@ -160,17 +165,22 @@
   --bg-toolbar: rgba(15, 18, 22, 0.94);
   --bg-surface: #1a1f27;
   --bg-surface-translucent: rgba(26, 31, 39, 0.94);
-  --bg-elevated: #232a35;
-  --bg-control: #232a35;
+  --bg-elevated: #222936;
+  --bg-control: #27303f;
+  --bg-input: #11161e;
+  --bg-input-focus: #0e131a;
   --bg-hover: #2a3340;
   --bg-active: rgba(96, 165, 250, 0.18);
   --bg-active-unfocused: rgba(226, 232, 240, 0.1);
   --bg-code: #151a21;
   --bg-overlay: rgba(0, 0, 0, 0.6);
 
-  --border-subtle: rgba(226, 232, 240, 0.11);
-  --border-default: rgba(226, 232, 240, 0.18);
-  --border-strong: rgba(226, 232, 240, 0.30);
+  --border-subtle: rgba(226, 232, 240, 0.12);
+  --border-default: rgba(226, 232, 240, 0.20);
+  --border-strong: rgba(226, 232, 240, 0.34);
+  --border-input: rgba(226, 232, 240, 0.24);
+  --border-input-hover: rgba(226, 232, 240, 0.42);
+  --shadow-input: inset 0 1px 2px rgba(0, 0, 0, 0.28);
 
   --text-primary: #f8fafc;
   --text-secondary: #dce4ee;
