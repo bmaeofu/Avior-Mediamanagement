@@ -377,6 +377,8 @@ export interface LibraryResponse {
   kind: string;
   root: string;
   log_status: string;
+  /** Genres the index can name; the filter offers these. */
+  genres?: string[];
   sort: string;
   total: number;
   returned: number;

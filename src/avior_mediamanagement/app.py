@@ -3882,6 +3882,8 @@ def create_app(
                     return pending_rows
 
                 result["pending"] = await asyncio.to_thread(enrich_pending_rows)
+        # The genre filter must offer the whole index, not the rows of this page.
+        result["genres"] = service.library_metadata.genres()
         return result
 
     @app.get("/api/library/series")

@@ -110,6 +110,19 @@ class LibraryMetadataIndex:
                         found[path] = dict(row)
         return found
 
+    def genres(self) -> list[str]:
+        """Every genre the index has parsed - the filter's options.
+
+        A distinct query over the table: the options must not depend on which
+        page of the library a request happens to load.
+        """
+        with closing(sqlite3.connect(self.path)) as connection:
+            rows = connection.execute(
+                "SELECT DISTINCT genre FROM library_metadata"
+                " WHERE genre IS NOT NULL AND genre <> ''"
+            ).fetchall()
+        return sorted(str(row[0]) for row in rows)
+
     def audio_layouts(self) -> tuple[dict[str, str], dict[str, str]]:
         """The best-known audio layout per recording name and per series.
 

@@ -436,7 +436,10 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
   });
 
   const libraryGenres = computed(() => {
+    // Server-side list first: the loaded page's rows may all share one genre.
     const rows = libraryResult.value?.recordings ?? [];
+    const fromServer = libraryResult.value?.genres ?? [];
+    if (fromServer.length) return [...fromServer];
     return [...new Set(rows.map((row) => row.genre).filter(Boolean))].sort();
   });
 

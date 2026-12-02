@@ -624,6 +624,7 @@ def test_library_series_route_filters_sorts_and_pages(tmp_path: Path) -> None:
                         break
                     await asyncio.sleep(0.01)
                 assert worker.complete
+                library_rows = await web.get("/api/library")
                 service.media_marks.set_status(
                     "series-admin", ids_by_path[movies[0].path.as_posix()], "gesehen"
                 )
@@ -659,9 +660,9 @@ def test_library_series_route_filters_sorts_and_pages(tmp_path: Path) -> None:
                 assert reader_login.status_code == 200
                 # The read-only role has no library menu, so the route is closed.
                 assert (await web.get("/api/library/series")).status_code == 403
-                return filtered.json(), first.json(), second.json()
+                return filtered.json(), first.json(), second.json(), library_rows.json()
 
-    filtered, first, second = asyncio.run(run())
+    filtered, first, second, library_rows = asyncio.run(run())
 
     assert filtered["series"] == [
         {
@@ -678,6 +679,8 @@ def test_library_series_route_filters_sorts_and_pages(tmp_path: Path) -> None:
     ]
     # The filter offers the genres the catalog holds, not the loaded library page.
     assert filtered["genres"] == ["crime", "drama"]
+    # The media library's genre filter reads the whole index, not this page.
+    assert library_rows["genres"] == ["crime", "drama"]
     assert filtered["metadata_index"]["complete"] is True
     assert filtered["total_exact"] is True
     assert first["total"] == second["total"] == 1
