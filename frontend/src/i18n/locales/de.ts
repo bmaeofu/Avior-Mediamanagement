@@ -554,6 +554,7 @@ export const de: Record<string, string> = {
   "Initial password pending": "Startpasswort noch nicht geändert",
   "Reset password": "Passwort zurücksetzen",
   "Deploy": "Stand",
+  "Commit": "Commit",
   "Library version": "Bibliotheksversion",
   "Files": "Dateien",
   "The identity provider manages this account": "Dieses Konto verwaltet der Identitätsanbieter",

@@ -38,6 +38,17 @@ def test_the_deploy_marker_prefers_the_built_commit() -> None:
     assert deploy_hash({"AVIOR_DEPLOY_SHA": "0123456789abcdef"}) == "0123456789"
 
 
+def test_the_deploy_marker_reads_the_baked_commit(tmp_path: Path, monkeypatch) -> None:
+    """The image writes its commit to a file; that is the unambiguous value."""
+    from avior_mediamanagement import app as app_module
+
+    deploy_file = tmp_path / ".deploy-sha"
+    deploy_file.write_text("c3105d99b0f00d1234", encoding="utf-8")
+    monkeypatch.setattr(app_module, "_DEPLOY_FILES", (deploy_file,))
+
+    assert app_module.deploy_hash({}) == "c3105d99b0"
+
+
 def test_the_deploy_marker_falls_back_to_the_package_hash() -> None:
     marker = deploy_hash({})
 

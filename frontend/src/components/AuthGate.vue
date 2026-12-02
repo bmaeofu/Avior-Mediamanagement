@@ -260,7 +260,7 @@ async function submitNewPassword(): Promise<void> {
           <!-- Which code and library the page answers with: a stale tab is
                recognisable against the running container. -->
           <p v-if="config.deploy" class="build-note">
-            {{ t("Deploy") }} {{ config.deploy }}<template v-if="config.library"> · {{ t("Library version") }} {{ config.library }}</template>
+            {{ t("Commit") }} {{ config.deploy }}<template v-if="config.library"> · {{ t("Library") }} {{ config.library }}</template>
           </p>
         </v-card>
       </div>

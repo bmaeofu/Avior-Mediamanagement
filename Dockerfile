@@ -26,6 +26,14 @@ COPY src/ ./src/
 # runs inside the container so the DVBMS credentials never leave the environment.
 COPY tools/ ./tools/
 COPY --from=frontend-build /web/src/avior_mediamanagement/static/ ./src/avior_mediamanagement/static/
+# Der Commit, mit dem das Image gebaut wurde: GIT_SHA, sonst aus dem
+# Build-Kontext. Der Header zeigt ihn statt eines austauschbaren Hashs.
+COPY .git ./.git
+RUN set -eu; \
+    sha="${GIT_SHA:-}"; \
+    if [ -z "$sha" ]; then sha="$(git -C /app rev-parse --short=10 HEAD)"; fi; \
+    printf '%s' "$sha" > /app/.deploy-sha; \
+    rm -rf /app/.git
 ARG GIT_TOKEN
 RUN set -eu; \
     git_config_key=""; \

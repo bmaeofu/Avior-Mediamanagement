@@ -84,7 +84,7 @@ On first start with an empty state directory, the service creates an `admin` acc
 [auth] Erstes Konto 'admin' angelegt (Standard), Startpasswort: admin
 ```
 
-The header and login card show the deployed build ID and the last library scan timestamp (`8bdf0baebc · 2026-11-30 13:44`). The deploy ID is the git commit when `GIT_SHA` is supplied at build time (passed as `AVIOR_DEPLOY_SHA`), or a hash of the installed Python package otherwise. The second value is `scanned_at` from the library index. If a browser displays an older ID, it is running a cached page or an older container.
+The header and login card label both markers: `Commit 86674bef05 · Bibliothek 2026-12-02 08:05`. The commit is baked at image build time - `GIT_SHA` when the stack passes it, otherwise `git rev-parse HEAD` from the build context, written to `/app/.deploy-sha`; only a build without a checkout falls back to a hash of the installed package. The second value is `scanned_at` from the library index. If a browser displays an older value, it is running a cached page or an older container.
 
 Failed logins trigger a growing delay after three wrong passwords and block the client IP for five minutes after ten failures. Because the counter lives in memory, restarting the container resets it.
 

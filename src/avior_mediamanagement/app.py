@@ -52,6 +52,11 @@ _LOGIN_TRACKED_CLIENTS = 10_000
 _DEPLOY_LENGTH = 10
 _LIBRARY_STAMP = re.compile(r'"scanned_at":\s*"([^"]+)"')
 _CONTENT_HASH: str | None = None
+# The image writes the commit it was built from here; the checkout does too.
+_DEPLOY_FILES = (
+    Path("/app/.deploy-sha"),
+    Path(__file__).resolve().parents[2] / ".deploy-sha",
+)
 MEDIA_TV_ROOT = Path("/media/tv")
 
 
@@ -79,7 +84,16 @@ def deploy_hash(environment: Mapping[str, str] | None = None) -> str:
     """The deployed code's id: the image's commit, else the package hash."""
     source = os.environ if environment is None else environment
     stated = (source.get("AVIOR_DEPLOY_SHA") or "").strip()
-    return stated[:_DEPLOY_LENGTH] if stated else _package_hash()
+    if stated:
+        return stated[:_DEPLOY_LENGTH]
+    for candidate in _DEPLOY_FILES:
+        try:
+            from_file = candidate.read_text(encoding="utf-8").strip()
+        except OSError:
+            continue
+        if from_file:
+            return from_file[:_DEPLOY_LENGTH]
+    return _package_hash()
 
 
 def library_version(index_file: Path) -> str:

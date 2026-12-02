@@ -35,9 +35,9 @@ function onLocaleChange(value: Locale): void {
               class="build-pill"
               :title="`${t('Deploy')} · ${t('Library version')}`"
             >
-              <template v-if="core.deployHash.value">{{ core.deployHash.value }}</template>
+              <template v-if="core.deployHash.value">{{ t("Commit") }} {{ core.deployHash.value }}</template>
               <template v-if="core.deployHash.value && core.libraryVersion.value"> · </template>
-              <template v-if="core.libraryVersion.value">{{ core.libraryVersion.value }}</template>
+              <template v-if="core.libraryVersion.value">{{ t("Library") }} {{ core.libraryVersion.value }}</template>
             </span>
           </div>
         </div>
