@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, watch } from "vue";
 import DateField from "../components/DateField.vue";
 import SearchHelp from "../components/SearchHelp.vue";
 import {
@@ -8,17 +8,16 @@ import {
   FilterBar,
   MetricCard,
   RowActionBtn,
-  RowOptionsMenu,
   SectionHeader,
   StatusPill,
   TablePager,
   type DataTableColumn,
-  type RowOptionItem,
   type StatusTone,
 } from "../components/ui";
 import { dateLocaleTag, formatBytes } from "../composables/formatters";
 import { useAppState } from "../composables/useAppState";
 import type { GlobalSortField } from "../composables/useOverviewState";
+import { useRowSelection } from "../composables/useRowSelection";
 import { t, tServer } from "../i18n";
 import { formatServiceTimeOnly } from "../time";
 import { timerDurationMinutes } from "../timerPolicy";
@@ -33,30 +32,35 @@ const timezone = computed(
 );
 const isAdmin = computed(() => core.session.value?.role === "admin");
 
-function overviewMediaOptions(row: LibraryRow, allowMove: boolean): RowOptionItem[] {
-  const items: RowOptionItem[] = [
-    {
-      label: t("Desc"),
-      icon: "mdi-text-box-outline",
-      title: t("Description of {name}", { name: row.name }),
-      onClick: () => dialogs.openSidecars(row.path, "description"),
-    },
-    {
-      label: t("Marks"),
-      icon: "mdi-star-outline",
-      title: t("Rating, status and note"),
-      onClick: () => marks.openMarkEditor(row),
-    },
-  ];
-  if (allowMove && isAdmin.value) {
-    items.push({
-      label: t("Move"),
-      icon: "mdi-folder-move-outline",
-      title: t("Move movie and sidecars"),
-      onClick: () => library.openLibraryMove([row.path], false, row.name),
-    });
-  }
-  return items;
+function timerRowKey(row: TimerRecord): string {
+  return row.guid || row.timer_id;
+}
+
+const librarySelection = useRowSelection<LibraryRow>(
+  () => overview.globalLibraryRows.value,
+  (row) => row.path,
+);
+const recordingSelection = useRowSelection<LibraryRow>(
+  () => overview.globalRecordings.value,
+  (row) => row.path,
+);
+const timerSelection = useRowSelection<TimerRecord>(
+  () => overview.globalTimerRows.value,
+  timerRowKey,
+);
+
+const selectedLibraryRow = librarySelection.selectedRow;
+const selectedRecordingRow = recordingSelection.selectedRow;
+const selectedTimerRow = timerSelection.selectedRow;
+
+watch(
+  [() => overview.globalPage.value, () => overview.globalLimit.value],
+  () => librarySelection.clear(),
+);
+
+function playTooltip(row: { path: string; play?: { name: string; url: string }[] } | null): string {
+  if (!row) return t("Select a row first");
+  return core.playUrl(row) ? row.path : t("No playback target is configured");
 }
 
 function toTone(color: string): StatusTone {
@@ -476,8 +480,69 @@ function onGlobalLimitChange(value: number): void {
 
         <v-card class="table-card" elevation="0">
           <div class="table-card-header">
-            <SectionHeader :level="3" :title="t('Media Library')">
+            <SectionHeader
+              :level="3"
+              :title="t('Media Library')"
+              :subtitle="t('Click on row to select')"
+            >
               <template #actions>
+                <div class="table-header-actions">
+                  <RowActionBtn
+                    tone="primary"
+                    icon="mdi-play"
+                    :disabled="!selectedLibraryRow || !core.playUrl(selectedLibraryRow)"
+                    :title="playTooltip(selectedLibraryRow)"
+                    @click="selectedLibraryRow && core.play(selectedLibraryRow)"
+                  >
+                    {{ t("Play") }}
+                  </RowActionBtn>
+                  <RowActionBtn
+                    tone="neutral"
+                    icon="mdi-text-box-outline"
+                    :disabled="!selectedLibraryRow"
+                    :title="
+                      selectedLibraryRow
+                        ? t('Description of {name}', { name: selectedLibraryRow.name })
+                        : t('Select a row first')
+                    "
+                    @click="
+                      selectedLibraryRow &&
+                      dialogs.openSidecars(selectedLibraryRow.path, 'description')
+                    "
+                  >
+                    {{ t("Desc") }}
+                  </RowActionBtn>
+                  <RowActionBtn
+                    tone="neutral"
+                    icon="mdi-star-outline"
+                    :disabled="!selectedLibraryRow"
+                    :title="
+                      selectedLibraryRow ? t('Rating, status and note') : t('Select a row first')
+                    "
+                    @click="selectedLibraryRow && marks.openMarkEditor(selectedLibraryRow)"
+                  >
+                    {{ t("Marks") }}
+                  </RowActionBtn>
+                  <RowActionBtn
+                    tone="neutral"
+                    icon="mdi-folder-move-outline"
+                    :disabled="!isAdmin || !selectedLibraryRow"
+                    :title="
+                      selectedLibraryRow ? t('Move movie and sidecars') : t('Select a row first')
+                    "
+                    @click="
+                      isAdmin &&
+                      selectedLibraryRow &&
+                      library.openLibraryMove(
+                        [selectedLibraryRow.path],
+                        false,
+                        selectedLibraryRow.name,
+                      )
+                    "
+                  >
+                    {{ t("Move") }}
+                  </RowActionBtn>
+                </div>
                 <StatusPill tone="neutral">
                   {{ overview.globalMetadataPresentation.value.countsPartial ? "~" : ""
                   }}{{ overview.globalTotal.value }}
@@ -493,9 +558,11 @@ function onGlobalLimitChange(value: number): void {
             :sort-key="overview.globalSortField.value"
             :sort-desc="overview.globalSortDescending.value"
             :loading="overview.globalLoading.value"
-            has-actions
+            row-clickable
+            :active-key="librarySelection.selectedKey.value"
             :empty-text="t('Nothing there.')"
             @update:sort="onLibrarySort"
+            @row-click="librarySelection.toggle"
           >
             <template #header-name>
               <span
@@ -534,42 +601,14 @@ function onGlobalLimitChange(value: number): void {
               <span v-else class="dt-empty-val">-</span>
             </template>
             <template #cell-rating="{ row }">
-              <button
-                type="button"
-                class="mark-cell-btn"
-                :title="t('Rating, status and note')"
-                @click="marks.openMarkEditor(row)"
-              >
-                <template v-if="row.rating !== null && row.rating !== undefined">{{ row.rating }}</template>
-                <span v-else class="dt-empty-val">-</span>
-              </button>
+              <template v-if="row.rating !== null && row.rating !== undefined">{{ row.rating }}</template>
+              <span v-else class="dt-empty-val">-</span>
             </template>
             <template #cell-status="{ row }">
-              <button
-                type="button"
-                class="mark-cell-btn"
-                :title="t('Rating, status and note')"
-                @click="marks.openMarkEditor(row)"
-              >
-                <StatusPill v-if="row.status" :tone="markStatusTone(row.status)">
-                  {{ marks.statusLabel(row.status) }}
-                </StatusPill>
-                <span v-else class="dt-empty-val">-</span>
-              </button>
-            </template>
-            <template #actions="{ row }">
-              <div class="row-actions-wrap">
-                <RowActionBtn
-                  v-if="core.playUrl(row)"
-                  tone="primary"
-                  icon="mdi-play"
-                  :title="row.path"
-                  @click="core.play(row)"
-                >
-                  {{ t("Play") }}
-                </RowActionBtn>
-                <RowOptionsMenu :items="overviewMediaOptions(row, true)" />
-              </div>
+              <StatusPill v-if="row.status" :tone="markStatusTone(row.status)">
+                {{ marks.statusLabel(row.status) }}
+              </StatusPill>
+              <span v-else class="dt-empty-val">-</span>
             </template>
           </DataTable>
 
@@ -586,8 +625,50 @@ function onGlobalLimitChange(value: number): void {
 
         <v-card class="table-card" elevation="0">
           <div class="table-card-header">
-            <SectionHeader :level="3" :title="t('Recording Drive')">
+            <SectionHeader
+              :level="3"
+              :title="t('Recording Drive')"
+              :subtitle="t('Click on row to select')"
+            >
               <template #actions>
+                <div class="table-header-actions">
+                  <RowActionBtn
+                    tone="primary"
+                    icon="mdi-play"
+                    :disabled="!selectedRecordingRow || !core.playUrl(selectedRecordingRow)"
+                    :title="playTooltip(selectedRecordingRow)"
+                    @click="selectedRecordingRow && core.play(selectedRecordingRow)"
+                  >
+                    {{ t("Play") }}
+                  </RowActionBtn>
+                  <RowActionBtn
+                    tone="neutral"
+                    icon="mdi-text-box-outline"
+                    :disabled="!selectedRecordingRow"
+                    :title="
+                      selectedRecordingRow
+                        ? t('Description of {name}', { name: selectedRecordingRow.name })
+                        : t('Select a row first')
+                    "
+                    @click="
+                      selectedRecordingRow &&
+                      dialogs.openSidecars(selectedRecordingRow.path, 'description')
+                    "
+                  >
+                    {{ t("Desc") }}
+                  </RowActionBtn>
+                  <RowActionBtn
+                    tone="neutral"
+                    icon="mdi-star-outline"
+                    :disabled="!selectedRecordingRow"
+                    :title="
+                      selectedRecordingRow ? t('Rating, status and note') : t('Select a row first')
+                    "
+                    @click="selectedRecordingRow && marks.openMarkEditor(selectedRecordingRow)"
+                  >
+                    {{ t("Marks") }}
+                  </RowActionBtn>
+                </div>
                 <StatusPill tone="neutral">
                   {{ overview.globalRecordings.value.length }}
                 </StatusPill>
@@ -599,8 +680,10 @@ function onGlobalLimitChange(value: number): void {
             :columns="recordingColumns"
             row-key="path"
             initial-sort-key="name"
-            has-actions
+            row-clickable
+            :active-key="recordingSelection.selectedKey.value"
             :empty-text="t('Nothing there.')"
+            @row-click="recordingSelection.toggle"
           >
             <template #cell-name="{ row }">
               <div class="dt-title">{{ row.name }}</div>
@@ -634,50 +717,89 @@ function onGlobalLimitChange(value: number): void {
               <span v-else class="dt-empty-val">-</span>
             </template>
             <template #cell-rating="{ row }">
-              <button
-                type="button"
-                class="mark-cell-btn"
-                :title="t('Rating, status and note')"
-                @click="marks.openMarkEditor(row)"
-              >
-                <template v-if="row.rating !== null && row.rating !== undefined">{{ row.rating }}</template>
-                <span v-else class="dt-empty-val">-</span>
-              </button>
+              <template v-if="row.rating !== null && row.rating !== undefined">{{ row.rating }}</template>
+              <span v-else class="dt-empty-val">-</span>
             </template>
             <template #cell-status="{ row }">
-              <button
-                type="button"
-                class="mark-cell-btn"
-                :title="t('Rating, status and note')"
-                @click="marks.openMarkEditor(row)"
-              >
-                <StatusPill v-if="row.status" :tone="markStatusTone(row.status)">
-                  {{ marks.statusLabel(row.status) }}
-                </StatusPill>
-                <span v-else class="dt-empty-val">-</span>
-              </button>
-            </template>
-            <template #actions="{ row }">
-              <div class="row-actions-wrap">
-                <RowActionBtn
-                  v-if="core.playUrl(row)"
-                  tone="primary"
-                  icon="mdi-play"
-                  :title="row.path"
-                  @click="core.play(row)"
-                >
-                  {{ t("Play") }}
-                </RowActionBtn>
-                <RowOptionsMenu :items="overviewMediaOptions(row, false)" />
-              </div>
+              <StatusPill v-if="row.status" :tone="markStatusTone(row.status)">
+                {{ marks.statusLabel(row.status) }}
+              </StatusPill>
+              <span v-else class="dt-empty-val">-</span>
             </template>
           </DataTable>
         </v-card>
 
         <v-card class="table-card" elevation="0">
           <div class="table-card-header">
-            <SectionHeader :level="3" :title="t('Timers')">
+            <SectionHeader
+              :level="3"
+              :title="t('Timers')"
+              :subtitle="t('Click on row to select')"
+            >
               <template #actions>
+                <div class="table-header-actions">
+                  <RowActionBtn
+                    tone="primary"
+                    icon="mdi-play"
+                    :disabled="!selectedTimerRow || !(selectedTimerRow.play ?? []).length"
+                    :title="
+                      selectedTimerRow
+                        ? (selectedTimerRow.play ?? []).length
+                          ? selectedTimerRow.existing || ''
+                          : t('No playback target is configured')
+                        : t('Select a row first')
+                    "
+                    @click="selectedTimerRow && core.play(selectedTimerRow)"
+                  >
+                    {{ t("Play") }}
+                  </RowActionBtn>
+                  <RowActionBtn
+                    tone="neutral"
+                    icon="mdi-text-box-outline"
+                    :disabled="!selectedTimerRow || !selectedTimerRow.description"
+                    :title="
+                      selectedTimerRow
+                        ? selectedTimerRow.description
+                          ? t('Description of this airing')
+                          : t('No description available')
+                        : t('Select a row first')
+                    "
+                    @click="
+                      selectedTimerRow &&
+                      selectedTimerRow.description &&
+                      dialogs.showTimerDescription(selectedTimerRow)
+                    "
+                  >
+                    {{ t("DESC") }}
+                  </RowActionBtn>
+                  <RowActionBtn
+                    tone="neutral"
+                    icon="mdi-file-document-multiple-outline"
+                    :disabled="!selectedTimerRow || !selectedTimerRow.existing"
+                    :title="
+                      selectedTimerRow
+                        ? selectedTimerRow.existing ||
+                          t('The library holds no copy of this recording')
+                        : t('Select a row first')
+                    "
+                    @click="
+                      selectedTimerRow &&
+                      selectedTimerRow.existing &&
+                      dialogs.openSidecars(selectedTimerRow.existing)
+                    "
+                  >
+                    {{ t("RECINFO") }}
+                  </RowActionBtn>
+                  <RowActionBtn
+                    tone="error"
+                    icon="mdi-minus-circle-outline"
+                    :disabled="!selectedTimerRow"
+                    :title="selectedTimerRow ? t('Exclude') : t('Select a row first')"
+                    @click="selectedTimerRow && timers.onExcludeTimer(selectedTimerRow)"
+                  >
+                    {{ t("Exclude") }}
+                  </RowActionBtn>
+                </div>
                 <StatusPill tone="neutral">
                   {{ overview.globalTimerRows.value.length }}
                 </StatusPill>
@@ -687,10 +809,12 @@ function onGlobalLimitChange(value: number): void {
           <DataTable
             :rows="overview.globalTimerRows.value"
             :columns="timerColumns"
-            :row-key="(row) => row.guid || row.timer_id"
+            :row-key="timerRowKey"
             initial-sort-key="start"
-            has-actions
+            row-clickable
+            :active-key="timerSelection.selectedKey.value"
             :empty-text="t('Nothing there.')"
+            @row-click="timerSelection.toggle"
           >
             <template #cell-programme="{ row }">
               <div class="dt-title">{{ row.title }}</div>
@@ -722,44 +846,6 @@ function onGlobalLimitChange(value: number): void {
               <StatusPill :tone="row.recording ? 'warning' : row.open ? 'success' : 'secondary'">
                 {{ t(row.recording ? "Recording" : row.open ? "Scheduled" : "Completed") }}
               </StatusPill>
-            </template>
-            <template #actions="{ row }">
-              <div class="row-actions-wrap">
-                <RowActionBtn
-                  v-if="(row.play ?? []).length"
-                  tone="primary"
-                  icon="mdi-play"
-                  :title="row.existing || ''"
-                  @click="core.play(row)"
-                >
-                  {{ t("Play") }}
-                </RowActionBtn>
-                <RowActionBtn
-                  v-if="row.description"
-                  tone="neutral"
-                  icon="mdi-text-box-outline"
-                  :title="t('Description of this airing')"
-                  @click="dialogs.showTimerDescription(row)"
-                >
-                  {{ t("DESC") }}
-                </RowActionBtn>
-                <RowActionBtn
-                  v-if="row.existing"
-                  tone="neutral"
-                  icon="mdi-file-document-multiple-outline"
-                  :title="row.existing"
-                  @click="dialogs.openSidecars(row.existing)"
-                >
-                  {{ t("RECINFO") }}
-                </RowActionBtn>
-                <RowActionBtn
-                  tone="error"
-                  icon="mdi-minus-circle-outline"
-                  @click="timers.onExcludeTimer(row)"
-                >
-                  {{ t("Exclude") }}
-                </RowActionBtn>
-              </div>
             </template>
           </DataTable>
         </v-card>
@@ -1165,39 +1251,6 @@ function onGlobalLimitChange(value: number): void {
   white-space: normal;
   overflow-wrap: anywhere;
   font-size: var(--text-sm);
-}
-
-.mark-cell-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-height: 26px;
-  border: 1px solid transparent;
-  padding: 2px 6px;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  cursor: pointer;
-  transition: background-color 0.12s ease, border-color 0.12s ease;
-}
-
-.mark-cell-btn:hover {
-  background: var(--bg-hover, var(--surface-hover));
-  border-color: var(--border-subtle);
-}
-
-.mark-cell-btn:focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: 2px;
-}
-
-.row-actions-wrap {
-  display: inline-flex;
-  flex-wrap: nowrap;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 6px;
 }
 
 .sort-badge {
