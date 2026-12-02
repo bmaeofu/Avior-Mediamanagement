@@ -24,6 +24,7 @@ import sys
 from collections import Counter, defaultdict
 from datetime import datetime
 from pathlib import Path
+from typing import Sequence
 
 DEFAULT_ROOTS = (Path("/media/tv"), Path(r"\\192.168.178.75\media\tv"))
 DEFAULT_REPORTS = (
@@ -64,19 +65,26 @@ def pick_report_dir(explicit: Path | None) -> Path:
     raise SystemExit("Kein beschreibbares Verzeichnis fuer die Protokolle (--reports angeben)")
 
 
-def series_groups(root: Path) -> dict[str, dict[str, Path]]:
-    """Serienname -> {Genre: Pfad des Serienordners} fuer Ordner mit >= 2 Genres."""
+def series_groups(
+    root: Path, wanted: Sequence[str] | None = None
+) -> dict[str, dict[str, Path]]:
+    """Serienname -> {Genre: Pfad des Serienordners} fuer Ordner mit >= 2 Genres.
+
+    Aufnahmen zaehlen auch in Unterordnern ("Staffel 1"): eine Serie ist erst
+    dann nur in einem Genre-Ordner, wenn dort auch die Staffelordner liegen.
+    Mit `wanted` wird nur nach diesen Namen gesucht - ein Scan ueber alle 4 000
+    Serienordner dauert ueber SMB Minuten.
+    """
     groups: dict[str, dict[str, Path]] = defaultdict(dict)
     for genre_dir in sorted(root.iterdir()):
         if not genre_dir.is_dir():
             continue
-        for series_dir in sorted(genre_dir.iterdir()):
-            if not series_dir.is_dir():
-                continue
-            if not any(
-                child.is_file() and child.suffix.casefold() in RECORDING_SUFFIXES
-                for child in series_dir.iterdir()
-            ):
+        if wanted is None:
+            candidates = [child for child in sorted(genre_dir.iterdir()) if child.is_dir()]
+        else:
+            candidates = [genre_dir / name for name in wanted if (genre_dir / name).is_dir()]
+        for series_dir in candidates:
+            if not has_recordings(series_dir):
                 continue
             groups[series_dir.name][genre_dir.name] = series_dir
     return {name: dirs for name, dirs in groups.items() if len(dirs) >= 2}
@@ -85,9 +93,22 @@ def series_groups(root: Path) -> dict[str, dict[str, Path]]:
 def episode_count(directory: Path) -> int:
     return sum(
         1
-        for child in directory.iterdir()
+        for child in directory.rglob("*")
         if child.is_file() and child.suffix.casefold() in RECORDING_SUFFIXES
     )
+
+
+def has_recordings(directory: Path) -> bool:
+    """Schneller Test fuer die Gruppenerkennung: erst die oberste Ebene, erst
+    bei reinen Staffelordnern rekursiv - sonst kostet der Scan ueber SMB Minuten."""
+    top = [
+        child
+        for child in directory.iterdir()
+        if child.is_file() and child.suffix.casefold() in RECORDING_SUFFIXES
+    ]
+    if top:
+        return True
+    return any(child.is_dir() and episode_count(child) > 0 for child in directory.iterdir())
 
 
 def belongs_to(recording: Path, candidate: Path) -> bool:
@@ -118,36 +139,42 @@ def plan_moves(root: Path, groups: dict[str, dict[str, Path]]) -> tuple[list[dic
         for genre, source_dir in sorted(dirs.items()):
             if genre == target_genre:
                 continue
-            # Ein Verzeichnis-Listing je Quelle: ueber SMB ist das der teuerste Teil.
-            children = [child for child in source_dir.iterdir() if child.is_file()]
-            for source in sorted(children):
-                if source.suffix.casefold() not in RECORDING_SUFFIXES:
-                    continue
-                group = [source]
-                for sibling in children:
-                    if sibling != source and belongs_to(source, sibling):
-                        group.append(sibling)
-                for item in group:
-                    destination = target_dir / item.name
-                    if destination.exists():
-                        skipped.append(
+            # Je Ordner ein Listing (auch Staffelordner), damit Sidecars mit ihrer
+            # Aufnahme wandern und die Unterordnerstruktur im Ziel erhalten bleibt.
+            folders: dict[Path, list[Path]] = {}
+            for child in source_dir.rglob("*"):
+                if child.is_file():
+                    folders.setdefault(child.parent, []).append(child)
+            for folder, children in sorted(folders.items()):
+                relative = folder.relative_to(source_dir)
+                for source in sorted(children):
+                    if source.suffix.casefold() not in RECORDING_SUFFIXES:
+                        continue
+                    group = [source]
+                    for sibling in children:
+                        if sibling != source and belongs_to(source, sibling):
+                            group.append(sibling)
+                    for item in group:
+                        destination = target_dir / relative / item.name
+                        if destination.exists():
+                            skipped.append(
+                                {
+                                    "series": name,
+                                    "file": str(item),
+                                    "reason": "Ziel existiert bereits",
+                                }
+                            )
+                            continue
+                        moves.append(
                             {
                                 "series": name,
-                                "file": str(item),
-                                "reason": "Ziel existiert bereits",
+                                "source": str(item),
+                                "target": str(destination),
+                                "size": item.stat().st_size,
+                                "target_genre": target_genre,
+                                "counts": counts,
                             }
                         )
-                        continue
-                    moves.append(
-                        {
-                            "series": name,
-                            "source": str(item),
-                            "target": str(destination),
-                            "size": item.stat().st_size,
-                            "target_genre": target_genre,
-                            "counts": counts,
-                        }
-                    )
     # Doppelte Eintraege ausschliessen (ein Sidecar kann an zwei Aufnahmen haengen).
     seen: set[str] = set()
     unique: list[dict[str, object]] = []
@@ -283,20 +310,93 @@ def undo(reports: Path, undo_file: Path) -> int:
     return errors
 
 
+def prune_empty(reports: Path, undo_files: list[Path], root: Path) -> int:
+    """Leere Quellordner der Konsolidierung entfernen - nur Verzeichnisse, nie Dateien.
+
+    Grundlage sind die Undo-Dateien: nur Ordner, aus denen wirklich etwas
+    verschoben wurde, kommen in Frage. `rmdir` scheitert an einem nicht leeren
+    Ordner, ein rekursives Loeschen gibt es hier nicht.
+    """
+    reports.mkdir(parents=True, exist_ok=True)
+    parents: set[Path] = set()
+    for undo_file in undo_files:
+        payload = json.loads(undo_file.read_text(encoding="utf-8"))
+        for move in payload.get("moves") or []:
+            parents.add(Path(str(move["from"])).parent)
+
+    removed: list[str] = []
+    kept: list[dict[str, str]] = []
+    for folder in sorted(parents, key=lambda path: len(path.parts), reverse=True):
+        if not folder.is_dir() or not folder.is_relative_to(root):
+            continue
+        # Erst die leer gewordenen Unterordner (Staffel 1), dann der Serienordner.
+        nested = [child for child in folder.rglob("*") if child.is_dir()]
+        for child in sorted(nested, key=lambda path: len(path.parts), reverse=True):
+            if not child.is_relative_to(root):
+                continue
+            try:
+                if any(child.iterdir()):
+                    continue
+                child.rmdir()
+                removed.append(str(child))
+            except OSError as exc:
+                kept.append({"path": str(child), "reason": str(exc)})
+        try:
+            if any(folder.iterdir()):
+                kept.append({"path": str(folder), "reason": "nicht leer"})
+                continue
+            folder.rmdir()
+            removed.append(str(folder))
+        except OSError as exc:
+            kept.append({"path": str(folder), "reason": str(exc)})
+
+    stamp = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
+    log = reports / f"series-prune-{stamp}.json"
+    log.write_text(
+        json.dumps({"removed": removed, "kept": kept}, ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )
+    print(f"entfernte leere Ordner: {len(removed)}")
+    print(f"stehen gelassen: {len(kept)}")
+    print(f"Protokoll: {log}")
+    return 0
+
+
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, default=None, help="/media/tv oder die Freigabe")
     parser.add_argument("--reports", type=Path, default=None, help="Zielordner fuer Protokolle")
     parser.add_argument("--apply", action="store_true", help="Umbenennungen wirklich ausfuehren")
-    parser.add_argument("--undo", type=Path, default=None, help="Undo-Datei rueckwaerts abarbeiten")
+    parser.add_argument(
+        "--undo",
+        type=Path,
+        action="append",
+        default=None,
+        help="Undo-Datei rueckwaerts abarbeiten (mehrfach bei --prune-empty)",
+    )
+    parser.add_argument(
+        "--series",
+        action="append",
+        default=None,
+        help="nur diese Seriennamen pruefen (mehrfach; ohne = alle)",
+    )
+    parser.add_argument(
+        "--prune-empty",
+        action="store_true",
+        help="leere Quellordner der angegebenen Undo-Dateien entfernen (nur Verzeichnisse)",
+    )
     args = parser.parse_args(argv)
 
     root = pick_root(args.root)
     reports = pick_report_dir(args.reports)
-    if args.undo is not None:
-        return 1 if undo(reports, args.undo) else 0
+    if args.prune_empty:
+        if not args.undo:
+            raise SystemExit("--prune-empty braucht mindestens eine --undo-Datei")
+        return prune_empty(reports, list(args.undo), root)
+    if args.undo:
+        return 1 if undo(reports, args.undo[-1]) else 0
 
-    groups = series_groups(root)
+    groups = series_groups(root, args.series)
     moves, skipped = plan_moves(root, groups)
     plan_md, plan_json = write_plan(reports, moves, skipped)
     print(f"Serien in mehreren Genre-Ordnern: {len(groups)}")

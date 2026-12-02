@@ -27,3 +27,5 @@ Dockerfile.local
 .unraidtest.sh
 .preview.py
 .env
+tests/test_consolidate_series_dirs.py
+tools/consolidate_series_dirs.py
