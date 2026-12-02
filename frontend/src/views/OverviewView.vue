@@ -1057,7 +1057,7 @@ function onGlobalLimitChange(value: number): void {
 
 .root-state-pill__files {
   flex: 1 1 auto;
-  text-align: right;
+  text-align: left;
 }
 
 .root-state-pill__files:only-child,
@@ -1067,7 +1067,7 @@ function onGlobalLimitChange(value: number): void {
 }
 
 .root-state-pill__size {
-  min-width: calc(8.5ch + 10px);
+  min-width: calc(7.4ch + 10px);
   padding-left: 10px;
   text-align: right;
   opacity: 0.9;
