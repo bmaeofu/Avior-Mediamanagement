@@ -84,7 +84,7 @@ On first start with an empty state directory, the service creates an `admin` acc
 [auth] Erstes Konto 'admin' angelegt (Standard), Startpasswort: admin
 ```
 
-The header and login card label both markers: `Commit 86674bef05 · Bibliothek 2026-12-02 08:05`. The commit is baked at image build time - `GIT_SHA` when the stack passes it, otherwise `git rev-parse HEAD` from the build context, written to `/app/.deploy-sha`; only a build without a checkout falls back to a hash of the installed package. The second value is `scanned_at` from the library index. If a browser displays an older value, it is running a cached page or an older container.
+The header and login card label both markers: `Commit 86674bef05 · Bibliothek 4f3a9c1d22`. The commit is baked at image build time - `GIT_SHA` when the stack passes it, otherwise `git rev-parse HEAD` from the build context, written to `/app/.deploy-sha`; only a build without a checkout falls back to a hash of the installed package. The second value is the **Shared Library version**: a 10-character hash over every recording's path and modification time, written into the library index by the scan. Unchanged content keeps the value, a new or changed recording changes it; an index written before this field existed falls back to its scan time. If a browser displays an older value, it is running a cached page or an older container.
 
 Failed logins trigger a growing delay after three wrong passwords and block the client IP for five minutes after ten failures. Because the counter lives in memory, restarting the container resets it.
 

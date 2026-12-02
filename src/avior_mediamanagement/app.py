@@ -51,6 +51,7 @@ _LOGIN_TRACKED_CLIENTS = 10_000
 # stale marker: the deploy id is the code the container runs.
 _DEPLOY_LENGTH = 10
 _LIBRARY_STAMP = re.compile(r'"scanned_at":\s*"([^"]+)"')
+_LIBRARY_VERSION = re.compile(r'"version":\s*"([^"]+)"')
 _CONTENT_HASH: str | None = None
 # The image writes the commit it was built from here; the checkout does too.
 _DEPLOY_FILES = (
@@ -97,21 +98,25 @@ def deploy_hash(environment: Mapping[str, str] | None = None) -> str:
 
 
 def library_version(index_file: Path) -> str:
-    """The scan the library views show, as "YYYY-MM-DD HH:MM".
+    """The Shared Library version: a short hash of its recordings.
 
-    The index is written with ``scanned_at`` first, so a short read answers
-    without parsing a multi-megabyte file.
+    The index carries it as the first key; an index written before this field
+    existed falls back to the scan time ("YYYY-MM-DD HH:MM"), so the header is
+    never empty for lack of a version.
     """
     try:
         with index_file.open("r", encoding="utf-8", errors="replace") as handle:
             head = handle.read(4096)
     except OSError:
         return ""
-    match = _LIBRARY_STAMP.search(head)
-    if match is None:
+    match = _LIBRARY_VERSION.search(head)
+    if match is not None:
+        return match.group(1)
+    stamp = _LIBRARY_STAMP.search(head)
+    if stamp is None:
         return ""
     try:
-        return datetime.fromisoformat(match.group(1)).strftime("%Y-%m-%d %H:%M")
+        return datetime.fromisoformat(stamp.group(1)).strftime("%Y-%m-%d %H:%M")
     except ValueError:
         return ""
 

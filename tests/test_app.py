@@ -56,14 +56,24 @@ def test_the_deploy_marker_falls_back_to_the_package_hash() -> None:
     assert all(character in "0123456789abcdef" for character in marker)
 
 
-def test_the_library_version_is_the_scan_time(tmp_path: Path) -> None:
+def test_the_library_version_is_the_shared_library_hash(tmp_path: Path) -> None:
+    index = tmp_path / "library-index.json"
+    index.write_text(
+        '{"version": "4f3a9c1d22", "scanned_at": "2026-11-30T13:44:05+01:00", "movies": []}',
+        encoding="utf-8",
+    )
+
+    assert library_version(index) == "4f3a9c1d22"
+    assert library_version(tmp_path / "missing.json") == ""
+
+
+def test_an_index_without_a_version_falls_back_to_the_scan_time(tmp_path: Path) -> None:
     index = tmp_path / "library-index.json"
     index.write_text(
         '{"scanned_at": "2026-11-30T13:44:05+01:00", "movies": []}', encoding="utf-8"
     )
 
     assert library_version(index) == "2026-11-30 13:44"
-    assert library_version(tmp_path / "missing.json") == ""
 
 
 def app_factory(*args, **kwargs):

@@ -678,6 +678,36 @@ def test_an_unmarked_recent_recording_is_new_until_the_window_passes(tmp_path) -
 
 
 @pytest.mark.slow
+def test_the_library_fingerprint_tracks_the_recordings(tmp_path: Path) -> None:
+    """Same content, same version; a changed file yields a new one."""
+    from dataclasses import replace
+
+    from avior_mediamanagement.library import MovieFile, library_fingerprint
+
+    def entry(name: str, modified: float) -> MovieFile:
+        return MovieFile(
+            path=Path(f"/media/tv/{name}.mkv"),
+            canonical_key=name.casefold(),
+            aliases=(),
+            year=None,
+            log_status="unknown",
+            metadata=None,
+            duration_seconds=None,
+            width=None,
+            height=None,
+            audio_codecs=(),
+            audio_channels=(),
+            modified=modified,
+        )
+
+    first = entry("A", 1.0)
+    stayed = entry("B", 2.0)
+    changed = replace(stayed, modified=3.0)
+
+    assert library_fingerprint([first, stayed]) == library_fingerprint([stayed, first])
+    assert library_fingerprint([first, stayed]) != library_fingerprint([first, changed])
+
+
 def test_the_new_filter_lists_only_recent_unclassified_works(tmp_path) -> None:
     """/api/library?mark_status=neu: recent, works-known, no verdict."""
     client = _quality_app(tmp_path, ["Frisch", "Alt", "Sortiert"], ages_days={"Alt": 400})

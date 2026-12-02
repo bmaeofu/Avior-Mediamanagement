@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from functools import lru_cache
 
+import hashlib
 import os
 import re
 from dataclasses import dataclass, field, replace
@@ -97,12 +98,30 @@ class LibraryIndex:
     # The listing is cached, so this adds no extra filesystem I/O per cycle.
     root_bytes: dict[str, int] = field(default_factory=dict)
     scanned_at: datetime | None = None
+    # A short hash over the recordings the index holds: the "Shared Library
+    # version". Identical content yields the same value, a changed file a new one.
+    version: str | None = None
     # Every normalised name key (canonical key and aliases) mapped to the entries
     # that answer to it. Built once so a lookup does not scan the whole library.
     by_name_key: dict[str, tuple[MovieFile, ...]] = field(default_factory=dict)
     # Avior-Go's comparison key over the same recordings. It depends on the
     # strip patterns from Avior's database, so the planner fills it per cycle.
     by_duplicate_key: dict[str, tuple[MovieFile, ...]] = field(default_factory=dict)
+
+
+def library_fingerprint(movies: Sequence[MovieFile]) -> str:
+    """A short version of the library content: path plus modification time.
+
+    The header names it as the Shared Library version: a rescan of unchanged
+    files produces the same value, any new or changed recording a new one.
+    """
+    digest = hashlib.sha256()
+    for movie in sorted(movies, key=lambda entry: entry.path.as_posix().casefold()):
+        digest.update(movie.path.as_posix().casefold().encode())
+        digest.update(b"\0")
+        digest.update(str(movie.modified or "").encode())
+        digest.update(b"\0")
+    return digest.hexdigest()[:10]
 
 
 def normalize_title(value: str) -> str:
@@ -875,6 +894,7 @@ def library_payload(index: LibraryIndex) -> dict[str, object]:
     status and the metadata the planner ranks by.
     """
     return {
+        "version": index.version,
         "scanned_at": index.scanned_at.isoformat() if index.scanned_at else None,
         "scanned_roots": list(index.scanned_roots),
         "root_counts": dict(index.root_counts),
@@ -967,7 +987,7 @@ def library_from_payload(payload: object) -> LibraryIndex | None:
         parsed = datetime.fromisoformat(str(scanned_at)) if scanned_at else None
     except ValueError:
         parsed = None
-    return build_index(
+    index = build_index(
         movies,
         scan_errors=tuple(payload.get("scan_errors") or ()),
         scanned_roots=tuple(payload.get("scanned_roots") or ()),
@@ -975,6 +995,10 @@ def library_from_payload(payload: object) -> LibraryIndex | None:
         root_bytes={key: int(value) for key, value in (payload.get("root_bytes") or {}).items()},
         scanned_at=parsed,
     )
+    stored_version = payload.get("version")
+    if isinstance(stored_version, str) and stored_version:
+        index = replace(index, version=stored_version)
+    return index
 
 
 def build_index(
@@ -1014,5 +1038,6 @@ def build_index(
         root_counts=root_counts or {},
         root_bytes=root_bytes or {},
         scanned_at=scanned_at,
+        version=library_fingerprint(confirmed),
         by_name_key=by_name,
     )
