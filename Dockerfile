@@ -19,6 +19,11 @@ RUN apt-get update \
     && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ffmpeg git tzdata \
     && rm -rf /var/lib/apt/lists/*
 COPY pyproject.toml ./
+# The pinned library release is the version the header names: movie_nfo_lib's
+# own __version__ lagged behind its tags (v1.0.81 still said 1.0.79).
+RUN set -eu; \
+    ref="$(sed -n 's/.*movie_nfo_lib\.git@\(v[0-9][0-9.]*\).*/\1/p' pyproject.toml | head -1)"; \
+    printf '%s' "$ref" > /app/.deploy-lib
 # The hint in the start error points here.
 COPY config.example.yaml ./config.example.yaml
 COPY src/ ./src/

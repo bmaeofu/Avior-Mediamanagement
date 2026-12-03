@@ -64,6 +64,11 @@ _DEPLOY_FILES = (
     Path("/app/.deploy-sha"),
     Path(__file__).resolve().parents[2] / ".deploy-sha",
 )
+# The library release the image was built with (v1.0.81), written from the pin.
+_LIBRARY_FILES = (
+    Path("/app/.deploy-lib"),
+    Path(__file__).resolve().parents[2] / ".deploy-lib",
+)
 MEDIA_TV_ROOT = Path("/media/tv")
 
 
@@ -111,6 +116,15 @@ def library_version(index_file: Path) -> str:
     and an index written before that field falls back to its scan time - the
     header is never empty for lack of a version.
     """
+    # The build's pin first: the library's own __version__ was seen to lag its
+    # release tag by two versions, so the tag is the honest identifier.
+    for candidate in _LIBRARY_FILES:
+        try:
+            pinned = candidate.read_text(encoding="utf-8").strip()
+        except OSError:
+            continue
+        if pinned:
+            return pinned
     stated = str(_MOVIE_LIBRARY_VERSION or "").strip()
     if stated:
         return stated

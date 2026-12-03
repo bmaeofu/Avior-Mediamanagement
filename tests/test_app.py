@@ -56,10 +56,25 @@ def test_the_deploy_marker_falls_back_to_the_package_hash() -> None:
     assert all(character in "0123456789abcdef" for character in marker)
 
 
-def test_the_library_version_is_the_movie_library_package(tmp_path: Path, monkeypatch) -> None:
-    """asked for the library version: the installed movie_nfo_lib's own version."""
+def test_the_library_version_reads_the_built_pin(tmp_path: Path, monkeypatch) -> None:
+    """The build writes the pinned release; it wins over a stale __version__."""
     from avior_mediamanagement import app as app_module
 
+    pinned = tmp_path / ".deploy-lib"
+    pinned.write_text("v1.0.81", encoding="utf-8")
+    monkeypatch.setattr(app_module, "_LIBRARY_FILES", (pinned,))
+    monkeypatch.setattr(app_module, "_MOVIE_LIBRARY_VERSION", "1.0.79")
+    index = tmp_path / "library-index.json"
+    index.write_text('{"version": "4f3a9c1d22", "movies": []}', encoding="utf-8")
+
+    assert library_version(index) == "v1.0.81"
+
+
+def test_the_library_version_is_the_movie_library_package(tmp_path: Path, monkeypatch) -> None:
+    """Without a build pin, the installed movie_nfo_lib's own version answers."""
+    from avior_mediamanagement import app as app_module
+
+    monkeypatch.setattr(app_module, "_LIBRARY_FILES", (tmp_path / "missing-lib",))
     monkeypatch.setattr(app_module, "_MOVIE_LIBRARY_VERSION", "1.0.80")
     index = tmp_path / "library-index.json"
     index.write_text(
@@ -74,6 +89,7 @@ def test_the_library_version_is_the_movie_library_package(tmp_path: Path, monkey
 def test_without_a_package_version_the_index_hash_answers(tmp_path: Path, monkeypatch) -> None:
     from avior_mediamanagement import app as app_module
 
+    monkeypatch.setattr(app_module, "_LIBRARY_FILES", (tmp_path / "missing-lib",))
     monkeypatch.setattr(app_module, "_MOVIE_LIBRARY_VERSION", "")
     index = tmp_path / "library-index.json"
     index.write_text(
@@ -88,6 +104,7 @@ def test_without_a_package_version_the_index_hash_answers(tmp_path: Path, monkey
 def test_an_index_without_a_version_falls_back_to_the_scan_time(tmp_path: Path, monkeypatch) -> None:
     from avior_mediamanagement import app as app_module
 
+    monkeypatch.setattr(app_module, "_LIBRARY_FILES", (tmp_path / "missing-lib",))
     monkeypatch.setattr(app_module, "_MOVIE_LIBRARY_VERSION", "")
     index = tmp_path / "library-index.json"
     index.write_text(
