@@ -9,9 +9,7 @@ import pytest
 from avior_mediamanagement.library import LibraryIndex, MovieFile, name_keys
 from avior_mediamanagement.maintenance import (
     DEFAULT_TOLERANCE,
-    PoolRecording,
     PoolPolicy,
-    library_candidates,
     move_to_archive,
     pool_identity,
     read_pool_recording,
@@ -1405,82 +1403,3 @@ def test_a_short_recording_says_which_copy_is_better(tmp_path: Path) -> None:
     # Only the comparison is a quality statement; the .INFO.log is not read.
     assert entry.comparison in {"equal", "worse"}
     assert scan.too_short[0].comparison == entry.comparison
-
-
-def _index_by_name(*stems: str) -> tuple[LibraryIndex, list[MovieFile]]:
-    movies = []
-    by_name: dict[str, tuple[MovieFile, ...]] = {}
-    for stem in stems:
-        entry = MovieFile(
-            path=Path(f"/media/tv/DokHD/{stem}.mkv"),
-            canonical_key=stem.casefold(),
-            aliases=(),
-            year=None,
-            log_status="current",
-            metadata=None,
-            duration_seconds=None,
-            width=1280,
-            height=720,
-            audio_codecs=("ac3",),
-            audio_channels=(2,),
-        )
-        movies.append(entry)
-        key = name_keys(stem)[0]
-        by_name[key] = (*by_name.get(key, ()), entry)
-    return (
-        LibraryIndex(movies=tuple(movies), by_canonical_key=by_name, scan_errors=(), by_name_key=by_name),
-        movies,
-    )
-
-
-def test_a_library_suffix_named_after_the_country_is_the_same_recording() -> None:
-    """Avior-Go wrote "Title - Irland_"; the pool file carries only the title."""
-    recording = PoolRecording(
-        stem="Irlands Küsten, Leben zwischen Land und Meer_2026-12-01-08-53-00-arte HD (deu)",
-        title="Irlands Küsten, Leben zwischen Land und Meer",
-        channel="arte HD (deu)",
-        recorded_at=datetime(2026, 12, 1, 8, 53),
-        files=("x.ts",),
-        size=0,
-        errors=246,
-        audio="2.0",
-        width=1280,
-        height=720,
-        planned_seconds=5400,
-        recorded_seconds=5400,
-        info_line="Irland/Frankreich 2024",
-        year=2024,
-    )
-    index, (copy,) = _index_by_name("Irlands Küsten, Leben zwischen Land und Meer - Irland_")
-
-    hits = library_candidates(
-        index, pool_identity(recording, DEFAULT_POLICY), {}, {}, sorted(index.by_name_key)
-    )
-
-    assert hits == [copy]
-
-
-def test_the_prefix_fallback_needs_a_name_that_identifies_the_work() -> None:
-    recording = PoolRecording(
-        stem="Tatort_2026-12-01-20-15-00-ard HD (deu)",
-        title="Tatort",
-        channel="ard HD (deu)",
-        recorded_at=datetime(2026, 12, 1, 20, 15),
-        files=("x.ts",),
-        size=0,
-        errors=0,
-        audio="2.0",
-        width=1280,
-        height=720,
-        planned_seconds=5400,
-        recorded_seconds=5400,
-        info_line="Krimireihe Deutschland 2026",
-        year=2026,
-    )
-    index, _movies = _index_by_name("Tatort Münster - Erster Fall")
-
-    hits = library_candidates(
-        index, pool_identity(recording, DEFAULT_POLICY), {}, {}, sorted(index.by_name_key)
-    )
-
-    assert hits == []

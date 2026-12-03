@@ -13,7 +13,6 @@ runtime, not the plot - and neither does this module.
 
 from __future__ import annotations
 
-import bisect
 import re
 import shutil
 from dataclasses import dataclass, field, replace
@@ -30,7 +29,6 @@ from .library import (
     duplicate_key,
     movie_year,
     name_keys,
-    normalize_title,
     read_text_file,
     read_text_as_written,
     series_episode_title_only,
@@ -75,10 +73,6 @@ class PoolIdentity:
     keys: tuple[str, ...]
     strip_keys: tuple[str, ...]
     year: int | None
-    # Normalised sidecar title, without Avior's appended country/year suffix.
-    # A library name may carry that suffix ("Title - Irland_"), so the title is
-    # the only common prefix the two naming schemes share.
-    title_key: str = ""
 
 
 @dataclass(frozen=True)
@@ -366,7 +360,6 @@ def pool_identity(recording: PoolRecording, policy: PoolPolicy) -> PoolIdentity:
         keys=tuple(dict.fromkeys(keys)),
         strip_keys=strip_keys,
         year=year,
-        title_key=normalize_title(recording.title),
     )
 
 
@@ -380,17 +373,11 @@ def avior_index(
     return {key: tuple(entries) for key, entries in index.items()}
 
 
-# A prefix fallback needs a name long enough that it cannot describe half the
-# library; short series titles would otherwise pull in every episode.
-_PREFIX_KEY_MIN = 10
-
-
 def library_candidates(
     index: LibraryIndex,
     identity: PoolIdentity,
     by_avior: dict[str, tuple[MovieFile, ...]],
     tiers: dict[str, tuple[MovieFile, ...]],
-    ordered_keys: Sequence[str] = (),
 ) -> list[MovieFile]:
     """Every library entry that answers to one of the identity's names."""
     found: dict[str, MovieFile] = {}
@@ -404,17 +391,6 @@ def library_candidates(
         add(tiers.get(key, ()))
     for key in identity.strip_keys:
         add(by_avior.get(key, ()))
-    if not found and ordered_keys and len(identity.title_key) >= _PREFIX_KEY_MIN:
-        # Avior-Go appends a suffix the pool file does not carry ("Title -
-        # Irland_", "Title (2_5) - Dänemark_"). The title stays the same work,
-        # so a library name that starts with it is the copy.
-        start = bisect.bisect_left(ordered_keys, identity.title_key)
-        for key in ordered_keys[start:]:
-            if not key.startswith(identity.title_key):
-                break
-            add(index.by_name_key.get(key, ()))
-        if found:
-            return list(found.values())
 
     if identity.year is None:
         return list(found.values())
@@ -462,7 +438,6 @@ def scan_pool(
 
     by_avior = avior_index(index.movies, policy.strip_patterns) if policy.strip_patterns else {}
     tiers = quality_tier_index(index.movies, policy.quality_tier_pattern)
-    ordered_keys = sorted(index.by_name_key)
 
     for entry in entries:
         if not entry.is_file() or not entry.name.endswith(".ts") or entry.name.endswith(".INFO.log"):
@@ -475,7 +450,7 @@ def scan_pool(
         recordings.append(recording)
 
         identity = pool_identity(recording, policy)
-        for movie in library_candidates(index, identity, by_avior, tiers, ordered_keys):
+        for movie in library_candidates(index, identity, by_avior, tiers):
             matches.append(
                 PoolMatch(
                     recording=recording,
@@ -1034,14 +1009,11 @@ def scan_short(
         # name or in the release year.
         by_avior = avior_index(library.movies, policy.strip_patterns) if policy.strip_patterns else {}
         tiers = quality_tier_index(library.movies, policy.quality_tier_pattern)
-        ordered_keys = sorted(library.by_name_key)
         for recording_index, recording in enumerate(recordings):
             # The copy is answered by the name search over the current index. The
             # `DupPath` in Avior-Go's own report names the file of a comparison
             # that already happened and goes stale as soon as that file is renamed.
-            hits = library_candidates(
-                library, identities[recording.stem], by_avior, tiers, ordered_keys
-            )
+            hits = library_candidates(library, identities[recording.stem], by_avior, tiers)
             # Group membership depends on the library match, not its verdict.
             threshold = quality.resolution_min_improvement_percent if quality else 20
             verdicts = [
