@@ -110,7 +110,10 @@
 
 .dt-table thead th.dt-sortable--active {
   color: var(--accent);
-  background: var(--accent-soft);
+  /* accent-soft is translucent; as the sticky header's only background the
+     scrolled rows would shine through it. The opaque base keeps the tint. */
+  background-color: var(--surface-header);
+  background-image: linear-gradient(var(--accent-soft), var(--accent-soft));
 }
 
 .dt-sort-btn {
