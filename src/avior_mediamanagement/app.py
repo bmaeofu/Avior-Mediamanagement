@@ -5658,7 +5658,10 @@ def create_app(
     @app.get("/", include_in_schema=False)
     async def get_index():
         if index_file.is_file():
-            return FileResponse(index_file)
+            # The asset names carry the build hash; the HTML that references
+            # them must never be served from a heuristic cache, or a deploy
+            # keeps the old bundle in an open tab.
+            return FileResponse(index_file, headers={"Cache-Control": "no-cache"})
         return JSONResponse({"message": "Frontend is not built yet", "status": service.last_status})
 
     return app
