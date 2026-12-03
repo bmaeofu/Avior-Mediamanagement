@@ -41,7 +41,10 @@
 .dt-table,
 .data-table {
   width: 100%;
-  border-collapse: collapse;
+  /* Collapsed borders make Chromium paint scrolling rows above a sticky
+     header; separate borders keep the header on top of its own rows. */
+  border-collapse: separate;
+  border-spacing: 0;
   font-size: var(--text-base);
   line-height: 1.44;
   text-align: left;
@@ -55,7 +58,7 @@
      otherwise the rows scroll through the header. */
   position: sticky;
   top: 0;
-  z-index: 2;
+  z-index: 3;
   padding: 10px 14px;
   background: var(--surface-header);
   color: var(--text-secondary);
