@@ -112,6 +112,39 @@ suffixed twice (`media.HasYearSuffix`). Same content → the original name stays
 In the library this is visible, measured 2026-12-02 on 69,462 files: **201** names end in
 ` (YYYY)`.
 
+### How a collision is decided — same work or a different film
+
+A name collision is only a *candidate*. The identity is settled in this order
+(`worker/worker.go`: `findDuplicateYear`, `decideDuplicateIdentity`,
+`compareDescriptions`):
+
+1. **Year gate.** Only when `Local.YearAwareDupes` is on and the new name does not
+   already end in ` (YYYY)`. The new recording's year comes from the subtitle, then
+   `Info=`, then the description's meta segment, then the recorder log; the existing
+   copy's year from its file-name suffix first, then its own metadata.
+   - Both years known and **equal** → same work, no further identity check; the
+     quality modules decide what happens to the duplicate.
+2. **Description comparison** — mandatory when the years differ or either is unknown.
+   The new recording is not treated as the same work by default.
+   - `DescriptionsEquivalent`: both descriptions are normalised (dates and years
+     removed, lowercase, only letters/digits and umlauts, whitespace collapsed) and
+     compared for **exact equality**. Equal and non-empty → same content, score 1.
+   - Otherwise the LLM adapter runs: `AVIOR_LLM_ADAPTER` (a Python script, JSON on
+     stdin) returns a score. The threshold is the Avior DB field
+     `description_similarity_threshold` (default **0.79**); the result counts as the
+     same content only when `score > threshold` (strict).
+3. **Missing description** on either side → the job aborts; nothing is moved and no
+   suffix is guessed.
+4. **Outcome.** Same content → the name stays; the existing file is the duplicate and
+   the quality modules run. Different content → the new file is renamed to
+   `Name (YYYY)` (`Name - Subtitle (YYYY)` when a subtitle exists) and is then compared
+   only with files of that new name. Without a year the job aborts instead of renaming.
+
+This app does not run the LLM: it *predicts* names and matches them. Its identity is
+the name plus the release year (`movie_year`: ` (YYYY)` suffix first, then the `.txt`;
+a missing year is accepted). That is why the planner looks up the bare name first and
+only then the `Name (YYYY)` form — exactly the order the year gate above produces.
+
 ## 7. Quality suffix — only when both versions are kept
 
 `worker.keepBothFor` returns true only for the resolution and audio modules, and only when
