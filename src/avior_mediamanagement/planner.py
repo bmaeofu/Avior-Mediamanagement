@@ -3,11 +3,17 @@ from __future__ import annotations
 import re
 from collections import defaultdict
 from dataclasses import dataclass, replace
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Callable, Iterable, Mapping, Sequence
 
 from .config import LogQualityConfig, QualityConfig, TimerConfig
-from .domain import Decision, EpgEvent, TimerRecord
+from .domain import (
+    SKIP_AIRING_ALMOST_OVER,
+    SKIP_AIRING_ENDED,
+    Decision,
+    EpgEvent,
+    TimerRecord,
+)
 from .log_metadata import LogFacts
 from .library import (
     LibraryIndex,
@@ -48,6 +54,10 @@ class DesiredTimerSet:
 # Same threshold the overview uses to tell a series from a one-off film: a title
 # that airs on three distinct days inside one EPG window is not a film.
 RECURRENCE_DAYS = 3
+
+# A broadcast that is already on air is still recorded, but a timer that would
+# catch less than this is not worth a file: it starts and stops in one breath.
+MIN_RUNNING_REST = timedelta(minutes=2)
 
 # Two airings that start this close together are the same broadcast on two
 # channels, not two programmes. Fifteen minutes covers a station that starts its
@@ -147,10 +157,16 @@ def plan_movie_timers(
         )
         if decision.action != "include" and not relaxed:
             continue
-        if event.start <= now:
-            # A finished or running airing cannot be scheduled any more. It gets
-            # an explicit skip so the overview explains why it was not planned.
+        if event.start <= now and event.stop > now + MIN_RUNNING_REST:
+            # Already on air: the recording starts now instead of at a start in
+            # the past. The airing keeps its real times; record_from moves only
+            # the requested window.
+            event = replace(event, record_from=now)
+        elif event.start <= now:
+            # A finished (or almost finished) airing has nothing left to catch.
+            # It gets an explicit skip so the overview explains why.
             if not relaxed:
+                reason = SKIP_AIRING_ENDED if event.stop <= now else SKIP_AIRING_ALMOST_OVER
                 intents.append(
                     TimerIntent(
                         _event_key(event),
@@ -158,7 +174,7 @@ def plan_movie_timers(
                         "skip",
                         event,
                         None,
-                        "airing started before this plan",
+                        reason,
                     )
                 )
             continue
@@ -382,6 +398,17 @@ def plan_movie_timers(
         name_excludes,
         subtitle_excludes,
     )
+    # A running airing's row must say that the recording starts mid-broadcast,
+    # not name a library comparison that hides the missing beginning.
+    intents = [
+        replace(
+            intent,
+            reason=f"{intent.reason}; broadcast already running, records the remainder",
+        )
+        if intent.action == "add" and intent.event is not None and intent.event.record_from is not None
+        else intent
+        for intent in intents
+    ]
     return DesiredTimerSet(tuple(intents), tuple(decisions))
 
 

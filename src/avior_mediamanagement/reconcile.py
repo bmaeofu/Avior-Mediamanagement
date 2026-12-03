@@ -1123,13 +1123,15 @@ def _timer_needs_update(
     timer comes back with them already applied. Comparing the raw event times
     marked every timer as stale, so each cycle rewrote the same set again.
     """
-    expected_start = event.start - timedelta(minutes=options.pre_minutes)
+    expected_start = (event.record_from or event.start) - timedelta(minutes=options.pre_minutes)
     expected_stop = event.stop + timedelta(minutes=options.post_minutes)
     return (
         timer.channel_id != event.channel_id
         or timer.event_id != event.event_id
         or timer.pdc != event.pdc
-        or timer.start != expected_start
+        # A running airing is recorded from the moment it was planned; the
+        # next cycle must not compare that start against its own, later one.
+        or (event.record_from is None and timer.start != expected_start)
         or timer.stop != expected_stop
         or normalize_title(timer.title) != normalize_title(event.title)
     )
@@ -1156,7 +1158,7 @@ def _event_payload(event: EpgEvent, movie_key: str, reason: str = "") -> dict[st
         # The plot travels with the timer: months later the airing has left the
         # EPG snapshot, and the overview still has something to show.
         "description": event.description,
-        "start": event.start.isoformat(),
+        "start": (event.record_from or event.start).isoformat(),
         "stop": event.stop.isoformat(),
         # The release year, so a timer whose airing left the snapshot still
         # shows which film it is - two films can share a name.

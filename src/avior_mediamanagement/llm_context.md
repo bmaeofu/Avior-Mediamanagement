@@ -62,7 +62,9 @@ Media-Library ihre alte mtime behält. Ob eine Aufnahme existiert, zeigt
 | `existing movie log contains '<Muster>'` | die vorhandene Aufnahme enthält einen Marker aus Avior-Gos `log_include`; sie wird ersetzt |
 | `existing movie is 1920x1080 while the channel offers 44% of those pixels` | die vorhandene Kopie ist besser als die angebotene Ausstrahlung |
 | `max_open_timers_per_movie reached` | das Werk hat schon seine zwei Timer |
-| `airing started before this plan` | die Sendung lief beim Planen bereits |
+| `broadcast already running, records the remainder` | die Sendung lief beim Planen bereits; der Timer startet sofort und nimmt den Rest auf |
+| `broadcast has already ended` | die Sendung war beim Planen vorbei |
+| `broadcast ends in less than 2 minutes` | zu wenig Rest für eine sinnvolle Aufnahme |
 | `the plan did not reach this airing` | die Sendung wurde nicht bewertet (z. B. Serie ohne Regel) |
 | `existing copy quality is unknown` | die vorhandene Aufnahme lässt sich nicht beurteilen |
 

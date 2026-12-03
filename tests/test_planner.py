@@ -6,7 +6,13 @@ from pathlib import Path
 
 import pytest
 
-from avior_mediamanagement.domain import Decision, EpgEvent, TimerRecord
+from avior_mediamanagement.domain import (
+    SKIP_AIRING_ALMOST_OVER,
+    SKIP_AIRING_ENDED,
+    Decision,
+    EpgEvent,
+    TimerRecord,
+)
 from avior_mediamanagement.library import LibraryIndex, MovieFile, normalize_title
 from avior_mediamanagement.log_metadata import LogFacts, RecordingMetadata
 from avior_mediamanagement.planner import plan_movie_timers
@@ -859,7 +865,7 @@ def test_a_year_without_its_own_recording_is_planned() -> None:
     assert [intent.action for intent in desired.intents] == ["add"]
 
 
-def test_an_airing_that_already_started_is_skipped_with_a_reason() -> None:
+def test_an_ended_airing_is_skipped_with_a_reason() -> None:
     """The plan cannot schedule a finished airing; it must say so.
 
     Without an intent the overview had to guess, and reported the event as
@@ -879,7 +885,53 @@ def test_an_airing_that_already_started_is_skipped_with_a_reason() -> None:
     )
 
     assert [(intent.action, intent.reason) for intent in desired.intents] == [
-        ("skip", "airing started before this plan")
+        ("skip", SKIP_AIRING_ENDED)
+    ]
+
+
+def test_a_running_airing_is_recorded_from_now() -> None:
+    """A broadcast that is already on air is planned for its remainder."""
+    running = replace(
+        epg_event(20), start=datetime(2026, 10, 20, 11, 30), stop=datetime(2026, 10, 20, 13, 0)
+    )
+
+    desired = plan_movie_timers(
+        [decision(running)],
+        library(),
+        timers=(),
+        channels=(),
+        policy=policy(1),
+        quality=quality(),
+        now=NOW,
+        log_reader=reader(),
+    )
+
+    [intent] = desired.intents
+    assert intent.action == "add"
+    assert intent.event is not None and intent.event.record_from == NOW
+    assert intent.reason.endswith("broadcast already running, records the remainder")
+    # The airing keeps its real start: it is part of the broadcast's identity.
+    assert intent.event.start == running.start
+
+
+def test_an_airing_that_is_almost_over_is_skipped() -> None:
+    ending = replace(
+        epg_event(20), start=datetime(2026, 10, 20, 11, 0), stop=datetime(2026, 10, 20, 12, 1)
+    )
+
+    desired = plan_movie_timers(
+        [decision(ending)],
+        library(),
+        timers=(),
+        channels=(),
+        policy=policy(1),
+        quality=quality(),
+        now=NOW,
+        log_reader=reader(),
+    )
+
+    assert [(intent.action, intent.reason) for intent in desired.intents] == [
+        ("skip", SKIP_AIRING_ALMOST_OVER)
     ]
 
 

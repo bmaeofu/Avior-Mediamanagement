@@ -12,7 +12,11 @@ from avior_mediamanagement.domain import Decision, EpgEvent, TimerOptions, Timer
 from avior_mediamanagement.planner import DesiredTimerSet, TimerIntent
 from avior_mediamanagement.dvbms import DvbmsError
 from avior_mediamanagement.registry import TimerOperation, TimerRegistry
-from avior_mediamanagement.reconcile import delete_finished_timers, reconcile_timers
+from avior_mediamanagement.reconcile import (
+    _timer_needs_update,
+    delete_finished_timers,
+    reconcile_timers,
+)
 
 
 def event(event_id: str = "event-1", pdc: str = "pdc-1", start: datetime | None = None) -> EpgEvent:
@@ -1143,3 +1147,23 @@ def test_a_manual_timer_for_the_same_broadcast_is_left_alone(tmp_path) -> None:
     asyncio.run(reconcile_timers(client, registry, desired, options()))
 
     assert "manual-1" in [current.timer_id for current in client.timers]
+
+
+def test_a_running_airings_timer_keeps_its_start() -> None:
+    """The next cycle must not rewrite a timer it created mid-broadcast."""
+    started = replace(
+        event(),
+        start=datetime(2026, 10, 21, 20, 15),
+        stop=datetime(2026, 10, 21, 21, 45),
+        record_from=datetime(2026, 10, 21, 20, 40),
+    )
+    current = replace(
+        timer(started),
+        start=datetime(2026, 10, 21, 20, 40),
+        stop=datetime(2026, 10, 21, 21, 47),
+    )
+    options = TimerOptions(2, 2, "Auto", 2, 50, "avior_transcode")
+
+    assert _timer_needs_update(current, started, options) is False
+    # Without the running marker the original start decides again.
+    assert _timer_needs_update(current, replace(started, record_from=None), options) is True
