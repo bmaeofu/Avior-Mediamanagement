@@ -40,7 +40,9 @@ For every configured term contained in the subtitle, longest first, the subtitle
 **at the term's position** (`subtitle[:idx]`) — the term and everything after it disappear.
 When the cut leaves a trailing `-`, it is removed. Several terms can cut in sequence.
 
-This is the step that produces the country suffixes seen in the library. Live list example
+A country remainder left in the name (`… - Irland_`) is **not** a naming variant: it is
+the visible trace of a missing or wrong `sub_exclude` entry at rename time. The rules never
+add a country; they only remove what the list names. Live list example
 (MongoDB `Avior.sub_exclude`, 2026-12):
 
 ```
@@ -127,11 +129,14 @@ Pool (raw recorder name, no Avior naming yet):
 Irlands Küsten, Leben zwischen Land und Meer_2026-12-01-08-53-00-arte HD (deu).ts
 ```
 
-Library (named by Avior-Go):
+Library (named by Avior-Go, before `Irland` was in `sub_exclude`):
 
 ```
 Irlands Küsten, Leben zwischen Land und Meer - Irland_.mkv
 ```
+
+That suffix is a naming error of the incomplete list, not the intended form. With the
+corrected list the same airing gets the bare title.
 
 With the **live** `sub_exclude` list the builder reproduces the library name exactly:
 
@@ -155,10 +160,10 @@ named with (an empty or stale list, e.g. before the start-time Avior check finis
 
 ## 10. Limits worth knowing
 
-- The name is a function of the **current** exclusion lists. The lists grow over time, so
-  files renamed years ago can carry suffixes the current list would not produce:
-  `Vorstadtweiber - Österreich_.mkv` exists although `Österreich` is now in the list and the
-  builder returns only `Vorstadtweiber`.
+- The name is a function of the **current** exclusion lists. A suffix that remains in a
+  file name (`Vorstadtweiber - Österreich_.mkv`) is a naming error from an incomplete list
+  at rename time, not a rule: the builder with today's list returns only `Vorstadtweiber`.
+  Such files are not renamed retroactively, so the stored names keep the defect.
 - Measured 2026-12-03 against the live index: **587** library names end in a suffix whose
   start is a current `sub_exclude` term (`Serie`, `Frankreich_`, `Großbritannien 2020`, ...).
   Every new entry in the list therefore widens the gap between the predicted name of a new
