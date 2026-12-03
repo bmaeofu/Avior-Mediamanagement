@@ -3,8 +3,10 @@
 .dt-scroll,
 .table-scroll {
   width: 100%;
-  overflow-x: auto;
-  overflow-y: visible;
+  /* The list scrolls inside the card, so the header row stays in view and the
+     action buttons of every row are reachable while scrolling. */
+  max-height: calc(100vh - 260px);
+  overflow: auto;
   -webkit-overflow-scrolling: touch;
   scrollbar-width: thin;
   scrollbar-color: var(--border-default) transparent;
@@ -49,6 +51,11 @@
 
 .dt-table thead th,
 .data-table thead th {
+  /* Sticky inside .dt-scroll/.table-scroll: an opaque background is required,
+     otherwise the rows scroll through the header. */
+  position: sticky;
+  top: 0;
+  z-index: 2;
   padding: 10px 14px;
   background: var(--surface-header);
   color: var(--text-secondary);
