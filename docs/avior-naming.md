@@ -1,0 +1,187 @@
+# Avior-Go file-name formation
+
+The planner has to know the name Avior-Go will give a recording **before** it exists:
+the plan compares an airing with the library by that name, and the pool scans compare a
+leftover pool file with the library. A wrong model silently plans a duplicate or claims a
+copy is missing. This document is the reference for the rules; the code is a port of them.
+
+Sources of truth:
+
+| Step | Avior-Go (Go) | This app (Python) |
+|---|---|---|
+| Title and Info from the recorder's `.txt` | `media.File` (`media/media.go`), filled from the job | `txt_info_line_and_year` / the sidecar reader |
+| Exclusion cleanup | `media.File.trimName` (`media/media.go:484`) | `clean_avior_name`, `clean_avior_subtitle` in `avior_filename.py` |
+| Illegal characters | `tools.RemoveIllegalChars` (`tools/tools.go:38`) | `_remove_illegal_chars` in `avior_filename.py` |
+| Assembled name | `media.File.OutName` (`media/media.go:182`) | `build_avior_output_name` |
+| Quality suffix | `media.QualitySuffixFor`, `worker.keepBothFor` (`worker/worker.go:763`) | `quality_tier_index` understands the suffix |
+| Year on collision | `worker.appendReleaseYear` (`worker/worker.go:937`), `worker.decideDuplicateIdentity` (`worker/worker.go:851`) | `_split_movie_key`, `movie_year`, the year step in `library_candidates` |
+| Comparison key | `media.DuplicateNameKey` / `DuplicateKeyFor` (`media/media.go:222`) | `duplicate_key` in `library.py` |
+
+## 1. The base name: Title and Info
+
+```
+name = Title
+subtitle = Info            # e.g. "Spielfilm Deutschland 2024", "Irland/Frankreich 2023"
+```
+
+The app reads the same two lines from the `.txt` a recording carries (`Title=`, `Info=`),
+and from the EPG for a planned airing (`event.title`, the Info line built from the event).
+
+## 2. `NameExclude` removes a prefix
+
+For every configured term contained in the name, longest first, everything **up to and
+including** that term is cut (`strings.Index` → `name[idx+len(term):]`). The rest of the
+name stays. `"Dokumentarfilm im Ersten - Die Nordsee"` becomes `"Die Nordsee"` when that
+term is configured.
+
+## 3. `SubExclude` truncates the subtitle
+
+For every configured term contained in the subtitle, longest first, the subtitle is cut
+**at the term's position** (`subtitle[:idx]`) — the term and everything after it disappear.
+When the cut leaves a trailing `-`, it is removed. Several terms can cut in sequence.
+
+This is the step that produces the country suffixes seen in the library. Live list example
+(MongoDB `Avior.sub_exclude`, 2026-12):
+
+```
+Info  = "Irland/Frankreich 2023"
+term  = "Frankreich 20"           # present at index 7
+cut   = "Irland/"                 # sanitised below to "Irland_"
+```
+
+A term that matches at index 0 empties the subtitle, and the file name keeps only the
+title. `"Österreich/Deutschland 2016"` with `"Österreich"` in the list is such a case.
+
+## 4. Illegal characters
+
+| Character | Result |
+|---|---|
+| `\` `<` `>` `|` | space |
+| `:` `?` `*` `"` | removed |
+| `/` | `_` |
+| leading/trailing spaces | trimmed |
+
+`"Irland/"` therefore becomes `"Irland_"` — the trailing underscore is not a naming
+convention, it is the sanitised remnant of the cut.
+
+## 5. Assembly
+
+```
+OutName = Name
+        + (" - " + Subtitle) if Subtitle != ""
+        + (" (" + QualitySuffix + ")") if QualitySuffix != ""
+```
+
+The extension comes from the Linux-side config (`Local.Ext`, `.mkv`).
+
+## 6. Year suffix — only for a real collision
+
+When duplicate detection finds an existing file with the same normalised name (see §7) but
+the descriptions prove **different content**, the new recording is renamed with its release
+year in parentheses:
+
+```
+Name - Subtitle (YYYY)        # subtitle present
+Name (YYYY)                   # no subtitle left
+```
+
+Sources for the year, in order: the subtitle, `Info=`, the description's meta segment, the
+recorder log's `Timer Name`/meta line. A name that already ends in `(YYYY)` is never
+suffixed twice (`media.HasYearSuffix`). Same content → the original name stays.
+
+In the library this is visible, measured 2026-12-02 on 69,462 files: **201** names end in
+` (YYYY)`.
+
+## 7. Quality suffix — only when both versions are kept
+
+`worker.keepBothFor` returns true only for the resolution and audio modules, and only when
+the matching quality action says "keep": `lower_quality_action = keep` for the discarded
+new copy (`DISC`) and `higher_quality_action = keep` for the replaced new copy (`REPL`).
+Then the new file is named:
+
+```
+Name - Subtitle (720p, STEREO)
+```
+
+`QualitySuffixFor` = vertical resolution (`1280x720` → `720p`) + audio label
+(`STEREO`, `5.1`, `MULTI`); unknown parts are omitted. Measured: **133** library names
+carry such a suffix. The app recognises them through `quality_tier_index` (regex
+`(sd|hd|uhd|4k|\d{3,4}[pi])(, label)?` at the end).
+
+## 8. Comparison key: punctuation never matters
+
+`DuplicateKeyFor` removes the configured strip patterns from the stem and then keeps only
+lowercase letters and digits (`DuplicateNameKey`). Spaces, hyphens, underscores, commas and
+dots all drop out. `"Terra X - Mars"` and `"Mars"` can match when the strip pattern removes
+the framing. The app mirrors this in `duplicate_key` / `normalize_title`.
+
+This is why "strip hyphens and underscores" is never the fix for a missing match: they are
+already gone. A mismatch is always a difference in the remaining letters — a suffix that
+one side has and the other does not.
+
+## 9. Worked example: the pool file and its library copy
+
+Pool (raw recorder name, no Avior naming yet):
+
+```
+Irlands Küsten, Leben zwischen Land und Meer_2026-12-01-08-53-00-arte HD (deu).ts
+```
+
+Library (named by Avior-Go):
+
+```
+Irlands Küsten, Leben zwischen Land und Meer - Irland_.mkv
+```
+
+With the **live** `sub_exclude` list the builder reproduces the library name exactly:
+
+```
+build_avior_output_name(
+    "Irlands Küsten, Leben zwischen Land und Meer",
+    "Irland/Frankreich 2024",        # pool .txt Info=
+    subtitle_excludes=live_list,
+) == "Irlands Küsten, Leben zwischen Land und Meer - Irland_"
+```
+
+Note the year difference (2024 in the pool sidecar, 2023 in the library sidecar) does not
+matter: the exclusion cut removes the year before it can enter the name.
+
+Measured on the live library index and the real pool folder `TooManyErrors`: all four
+recordings match their library copy with the live exclusion list, including this one
+(verdict `equal`). A scan with an **empty** list produces
+`… - Irland_Frankreich 2024`, which matches nothing. That is the only way this comparison
+can fail while the file exists: the lists the scan used were not the lists the file was
+named with (an empty or stale list, e.g. before the start-time Avior check finished).
+
+## 10. Limits worth knowing
+
+- The name is a function of the **current** exclusion lists. The lists grow over time, so
+  files renamed years ago can carry suffixes the current list would not produce:
+  `Vorstadtweiber - Österreich_.mkv` exists although `Österreich` is now in the list and the
+  builder returns only `Vorstadtweiber`.
+- The year suffix depends on collision detection (an existing same-name file with a
+  different description). A film that never collided has no `(YYYY)` in its name even
+  though its year is known.
+- The quality suffix depends on the two quality actions at rename time. Files written when
+  both copies were kept keep the suffix; changing the actions later does not rename them.
+
+## 11. Reproducing a name from the live data
+
+```python
+from avior_mediamanagement.avior import AviorMongoRepository
+from avior_mediamanagement.avior_filename import build_avior_output_name
+
+repo = AviorMongoRepository("mongodb://192.168.178.75:27017", database="Avior")
+name_excludes, subtitle_excludes = repo.get_filename_exclusions()
+repo.close()
+
+build_avior_output_name(
+    title, info_line,
+    name_excludes=name_excludes,
+    subtitle_excludes=subtitle_excludes,
+)
+```
+
+If the result differs from a library stem, compare which exclusion terms match the subtitle
+first (§3); the difference is almost always a term that one side of the comparison did not
+have when the file was renamed.
