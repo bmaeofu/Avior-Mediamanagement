@@ -1403,3 +1403,118 @@ def test_a_short_recording_says_which_copy_is_better(tmp_path: Path) -> None:
     # Only the comparison is a quality statement; the .INFO.log is not read.
     assert entry.comparison in {"equal", "worse"}
     assert scan.too_short[0].comparison == entry.comparison
+
+
+def test_a_pool_scan_judges_with_the_current_exclusion_lists(tmp_path: Path) -> None:
+    """A term added in Avior after the last cycle takes effect without a cycle."""
+    from fastapi.testclient import TestClient
+
+    from avior_mediamanagement.avior import DuplicatePolicy
+    from avior_mediamanagement.app import create_app
+    from avior_mediamanagement.library import LibraryIndex, MovieFile, name_keys
+
+    pool = tmp_path / "pool"
+    pool.mkdir()
+    archive = tmp_path / "archive"
+    archive.mkdir()
+    stem = "Irlands Küsten, Leben zwischen Land und Meer_2026-12-01-08-53-00-arte HD (deu)"
+    (pool / f"{stem}.ts").write_bytes(b"\0" * 100)
+    (pool / f"{stem}.log").write_text(
+        "arte HD (deu) 01/12/2026\n"
+        "20:13:10 / 00:00:04 (~ 0,10 MB) PID 5356: AC3 Audio Stereo, 48 khz, 448 kb/s\n",
+        encoding="utf-8",
+    )
+    (pool / f"{stem}.ts.INFO.log").write_text("info\n", encoding="utf-8")
+    (pool / f"{stem}.txt").write_text(
+        "[General]\nVersion=1.1\n\n[Media]\nCreated=01.12.2026 08:54:56\n"
+        "Channel=arte HD (deu)\n\n[0]\nId=1219\nDate=01.12.2026\nTime=08:55:00\n"
+        "Duration=01:30:00\nTitle=Irlands Küsten, Leben zwischen Land und Meer\n"
+        "Info=Irland/Frankreich 2024\nDescription=\n",
+        encoding="utf-8",
+    )
+    movie = MovieFile(
+        path=Path("/media/tv/DokHD/Irlands Küsten/Irlands Küsten, Leben zwischen Land und Meer.mkv"),
+        canonical_key="irlands küsten, leben zwischen land und meer",
+        aliases=(),
+        year=2024,
+        log_status="current",
+        metadata=None,
+        duration_seconds=None,
+        width=1280,
+        height=720,
+        audio_codecs=("ac3",),
+        audio_channels=(2,),
+    )
+    key = name_keys(movie.path.stem)[0]
+    library = LibraryIndex(
+        movies=(movie,),
+        by_canonical_key={key: (movie,)},
+        scan_errors=(),
+        by_name_key={key: (movie,)},
+    )
+
+    class FakeAvior:
+        subtitle_excludes: tuple[str, ...] = ()
+
+        def get_filename_exclusions(self):
+            return (), self.subtitle_excludes
+
+        def get_log_includes(self):
+            return ()
+
+        def get_log_excludes(self):
+            return ()
+
+        def get_duplicate_policy(self):
+            return DuplicatePolicy()
+
+        def close(self):
+            pass
+
+    fake = FakeAvior()
+    config = tmp_path / "config.yaml"
+    config.write_text(
+        f"""
+server:
+  base_url: http://dvbms:8089
+media:
+  search_paths: [/media/tv]
+channels: []
+film_rules: []
+maintenance:
+  recording_pools:
+  - source: {pool.as_posix()}
+    archive: {archive.as_posix()}
+avior_go:
+  mongo_url: mongodb://ignored:27017
+quality:
+  resolution_min_improvement_percent: 20
+  audio_accuracy: medium
+timer:
+  max_open_timers_per_movie: 2
+  pre_minutes: 2
+  post_minutes: 2
+  timezone: Europe/Berlin
+""",
+        encoding="utf-8",
+    )
+    app = create_app(
+        config,
+        tmp_path / "state",
+        start_scheduler=False,
+        environment={"LLM_API_KEY": ""},
+        require_auth=False,
+        avior_db=fake,
+    )
+    app.state.timer_service.last_library = library
+    client = TestClient(app)
+
+    # Without the term the predicted name carries the whole Info line.
+    first = client.get("/api/maintenance/pools").json()["tasks"][0]
+    assert first["duplicates"] == []
+
+    # The operator added the term in Avior's database; the next page load sees it.
+    fake.subtitle_excludes = ("Frankreich 20", "Irland/")
+    second = client.get("/api/maintenance/pools").json()["tasks"][0]
+
+    assert [entry["stem"] for entry in second["duplicates"]] == [stem]

@@ -2547,6 +2547,15 @@ class TimerApplication:
 
     def _pool_scan(self, pool: RecordingPoolConfig) -> PoolScan:
         """Scan one pool folder with the name rules the planner uses."""
+        # A list edited in Avior's database after the last cycle must not judge
+        # this page with the names of the old list: the operator adds a term,
+        # renames the copy, and the page would still predict the old name.
+        if self.avior_db is not None and self.config.avior_go.mongo_url:
+            try:
+                self.refresh_avior_rules()
+            except AviorMongoError:
+                # Keep the last known lists; a pool page must still render.
+                self.avior_go_status = "error"
         name_excludes, subtitle_excludes = self._filename_exclusions
         return scan_pool_folder(
             Path(pool.source),
