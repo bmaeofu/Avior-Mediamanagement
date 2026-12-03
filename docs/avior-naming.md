@@ -42,37 +42,35 @@ When the cut leaves a trailing `-`, it is removed. Several terms can cut in sequ
 
 ### When a country may end a name
 
-A country at the end is correct exactly when the **whole** Info line is that country:
+A country at the end is correct when it is **what remains of the Info line after the cuts** —
+whether the Info is only the country or starts with it:
 
 ```
 Title=Leben zwischen Land und Meer
-Info=Irland                       ->  "Leben zwischen Land und Meer - Irland"
+Info=Irland                          -> "… - Irland"   (nothing matches, nothing cut)
+Info=Irland Irland/Frankreich 2024   -> "… - Irland"   (see below)
 ```
 
-Nothing is cut there, so the country is the subtitle Avior-Go intended. That is why the
-live list uses the combined variants (`Irland/`, `Irland 19`, `Irland 20`, `Irland_`) and
-not the bare `Irland`: a bare country Info survives, a combined one does not.
+The second case, step by step (longest matching term first, every cut keeps the prefix):
 
-A country remainder in a longer Info is a defect:
+```
+"Irland Irland/Frankreich 2024"
+  term "Frankreich 20" at 14  -> "Irland Irland/"
+  term "Irland/"        at 7  -> "Irland"          correct
+```
+
+Wrong is only a remainder that is not the intended subtitle — a fragment of a longer Info:
 
 ```
 Title=Irlands Küsten, Leben zwischen Land und Meer
-Info=Irland/Frankreich 2023       ->  "… - Irland_"   (wrong)
+Info=Irland/Frankreich 2023
+  formerly: term "Frankreich 20" at 7 -> "Irland/" -> "Irland_"   (wrong)
+  today:    term "Irland/"       at 0 -> ""                        (correct)
 ```
 
-The rules never add a country; they only remove what the list names. With the corrected
-list the combined form is cut at index 0 and the name keeps only the title:
-
-```
-Info  = "Irland/Frankreich 2023"
-term  = "Irland/"                 # index 0 -> subtitle empty
-name  = "Irlands Küsten, Leben zwischen Land und Meer"
-```
-
-The existing file's ` - Irland_` dates from before that entry existed; back then the
-longest match was `Frankreich 20` at index 7, leaving `Irland/`, sanitised to `Irland_`.
-`"Österreich/Deutschland 2016"` is the same today (`Österreich` in the list, name keeps only
-the title).
+This is why the live list holds the combined variants (`Irland/`, `Irland 19`, `Irland 20`,
+`Irland_`) and never the bare `Irland`: a bare term would also cut the legitimate prefix
+case (it matches at index 0 of `Irland Irland/...`) and empty the whole subtitle.
 
 ## 4. Illegal characters
 
@@ -155,29 +153,31 @@ Library (named by Avior-Go, before `Irland` was in `sub_exclude`):
 Irlands Küsten, Leben zwischen Land und Meer - Irland_.mkv
 ```
 
-That suffix is a naming error of the incomplete list, not the intended form: the Info line
-was longer than a country, so no country belonged in the name. With the corrected list the
-same airing gets the bare title.
+That suffix is not a legitimate country: it is the fragment `Irland/` left by the cut and
+sanitised to `Irland_`. At rename time the list had no `Irland/` entry, so the longest match
+was `Frankreich 20` at index 7.
 
-With the **live** `sub_exclude` list the builder reproduces the library name exactly:
+With that list the builder reproduces the stored name exactly:
 
 ```
 build_avior_output_name(
     "Irlands Küsten, Leben zwischen Land und Meer",
     "Irland/Frankreich 2024",        # pool .txt Info=
-    subtitle_excludes=live_list,
+    subtitle_excludes=list_of_that_time,
 ) == "Irlands Küsten, Leben zwischen Land und Meer - Irland_"
 ```
 
-Note the year difference (2024 in the pool sidecar, 2023 in the library sidecar) does not
-matter: the exclusion cut removes the year before it can enter the name.
+With today's list the same call returns the bare title, because `Irland/` cuts at index 0.
+The stored name keeps the old suffix (files are not renamed retroactively), so the pool
+comparison does not find it any more.
 
-Measured on the live library index and the real pool folder `TooManyErrors`: all four
-recordings match their library copy with the live exclusion list, including this one
-(verdict `equal`). A scan with an **empty** list produces
-`… - Irland_Frankreich 2024`, which matches nothing. That is the only way this comparison
-can fail while the file exists: the lists the scan used were not the lists the file was
-named with (an empty or stale list, e.g. before the start-time Avior check finished).
+Measured on the live index and the real pool folder `TooManyErrors`:
+`… - Irland_Frankreich 2024` matches nothing (the empty-list failure mode); with the list of
+that time all four recordings matched, the Irlands one with verdict `equal`; with today's
+list three match and the Irlands file does not. The name comparison fails while the file
+exists exactly when the lists the scan used are not the lists the file was named with. The
+year difference (2024 in the pool sidecar, 2023 in the library sidecar) never enters the
+name: the cut removes it.
 
 ## 10. Limits worth knowing
 
