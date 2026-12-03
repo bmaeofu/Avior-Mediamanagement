@@ -40,19 +40,39 @@ For every configured term contained in the subtitle, longest first, the subtitle
 **at the term's position** (`subtitle[:idx]`) — the term and everything after it disappear.
 When the cut leaves a trailing `-`, it is removed. Several terms can cut in sequence.
 
-A country remainder left in the name (`… - Irland_`) is **not** a naming variant: it is
-the visible trace of a missing or wrong `sub_exclude` entry at rename time. The rules never
-add a country; they only remove what the list names. Live list example
-(MongoDB `Avior.sub_exclude`, 2026-12):
+### When a country may end a name
+
+A country at the end is correct exactly when the **whole** Info line is that country:
+
+```
+Title=Leben zwischen Land und Meer
+Info=Irland                       ->  "Leben zwischen Land und Meer - Irland"
+```
+
+Nothing is cut there, so the country is the subtitle Avior-Go intended. That is why the
+live list uses the combined variants (`Irland/`, `Irland 19`, `Irland 20`, `Irland_`) and
+not the bare `Irland`: a bare country Info survives, a combined one does not.
+
+A country remainder in a longer Info is a defect:
+
+```
+Title=Irlands Küsten, Leben zwischen Land und Meer
+Info=Irland/Frankreich 2023       ->  "… - Irland_"   (wrong)
+```
+
+The rules never add a country; they only remove what the list names. With the corrected
+list the combined form is cut at index 0 and the name keeps only the title:
 
 ```
 Info  = "Irland/Frankreich 2023"
-term  = "Frankreich 20"           # present at index 7
-cut   = "Irland/"                 # sanitised below to "Irland_"
+term  = "Irland/"                 # index 0 -> subtitle empty
+name  = "Irlands Küsten, Leben zwischen Land und Meer"
 ```
 
-A term that matches at index 0 empties the subtitle, and the file name keeps only the
-title. `"Österreich/Deutschland 2016"` with `"Österreich"` in the list is such a case.
+The existing file's ` - Irland_` dates from before that entry existed; back then the
+longest match was `Frankreich 20` at index 7, leaving `Irland/`, sanitised to `Irland_`.
+`"Österreich/Deutschland 2016"` is the same today (`Österreich` in the list, name keeps only
+the title).
 
 ## 4. Illegal characters
 
@@ -135,8 +155,9 @@ Library (named by Avior-Go, before `Irland` was in `sub_exclude`):
 Irlands Küsten, Leben zwischen Land und Meer - Irland_.mkv
 ```
 
-That suffix is a naming error of the incomplete list, not the intended form. With the
-corrected list the same airing gets the bare title.
+That suffix is a naming error of the incomplete list, not the intended form: the Info line
+was longer than a country, so no country belonged in the name. With the corrected list the
+same airing gets the bare title.
 
 With the **live** `sub_exclude` list the builder reproduces the library name exactly:
 
