@@ -229,19 +229,15 @@ class DvbmsClient:
     @staticmethod
     def _timer_params(event: EpgEvent, options: TimerOptions) -> dict[str, str]:
         epoch = date(1899, 12, 30)
-        # A broadcast that is already on air is recorded from the moment the
-        # plan ran; a pre-roll would push the start into the past.
-        start_at = event.record_from or event.start
-        pre_minutes = 0 if event.record_from else options.pre_minutes
-        start_minutes = start_at.hour * 60 + start_at.minute
+        start_minutes = event.start.hour * 60 + event.start.minute
         stop_minutes = event.stop.hour * 60 + event.stop.minute
         params = {
             "ch": event.channel_id,
-            "dor": str((start_at.date() - epoch).days),
+            "dor": str((event.start.date() - epoch).days),
             "enable": "1",
             "start": str(start_minutes),
             "stop": str(stop_minutes),
-            "pre": str(pre_minutes),
+            "pre": str(options.pre_minutes),
             "post": str(options.post_minutes),
             "title": event.title,
             "encoding": "255",

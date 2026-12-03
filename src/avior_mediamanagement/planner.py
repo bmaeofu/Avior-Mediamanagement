@@ -3,13 +3,13 @@ from __future__ import annotations
 import re
 from collections import defaultdict
 from dataclasses import dataclass, replace
-from datetime import datetime, timedelta
+from datetime import datetime
 from typing import Callable, Iterable, Mapping, Sequence
 
 from .config import LogQualityConfig, QualityConfig, TimerConfig
 from .domain import (
-    SKIP_AIRING_ALMOST_OVER,
     SKIP_AIRING_ENDED,
+    SKIP_TIMER_MISSING_ON_AIR,
     Decision,
     EpgEvent,
     TimerRecord,
@@ -55,9 +55,6 @@ class DesiredTimerSet:
 # that airs on three distinct days inside one EPG window is not a film.
 RECURRENCE_DAYS = 3
 
-# A broadcast that is already on air is still recorded, but a timer that would
-# catch less than this is not worth a file: it starts and stops in one breath.
-MIN_RUNNING_REST = timedelta(minutes=2)
 
 # Two airings that start this close together are the same broadcast on two
 # channels, not two programmes. Fifteen minutes covers a station that starts its
@@ -157,16 +154,10 @@ def plan_movie_timers(
         )
         if decision.action != "include" and not relaxed:
             continue
-        if event.start <= now and event.stop > now + MIN_RUNNING_REST:
-            # Already on air: the recording starts now instead of at a start in
-            # the past. The airing keeps its real times; record_from moves only
-            # the requested window.
-            event = replace(event, record_from=now)
-        elif event.start <= now:
-            # A finished (or almost finished) airing has nothing left to catch.
-            # It gets an explicit skip so the overview explains why.
+        if event.start <= now and event.stop <= now:
+            # A finished airing has nothing left to catch. It gets an explicit
+            # skip so the overview explains why it was not planned.
             if not relaxed:
-                reason = SKIP_AIRING_ENDED if event.stop <= now else SKIP_AIRING_ALMOST_OVER
                 intents.append(
                     TimerIntent(
                         _event_key(event),
@@ -174,7 +165,44 @@ def plan_movie_timers(
                         "skip",
                         event,
                         None,
-                        reason,
+                        SKIP_AIRING_ENDED,
+                    )
+                )
+            continue
+        if event.start <= now:
+            # The cycles plan ahead of the broadcast, so every airing that is on
+            # air now was planned by an earlier cycle (at most 24 hours ago) and
+            # its timer is recording. A missing timer is an anomaly: an earlier
+            # cycle failed or the timer was lost. It is reported, never repaired
+            # with a recording that starts mid-broadcast.
+            match = next(
+                (
+                    timer for timer in timers
+                    if _timer_event_key(timer) == _event_key(event)
+                    or _same_event_signature(timer, event)
+                ),
+                None,
+            )
+            if match is not None:
+                intents.append(
+                    TimerIntent(
+                        _event_key(event),
+                        movie_key or "",
+                        "keep",
+                        event,
+                        match.timer_id,
+                        "timer already planned; the broadcast is on air",
+                    )
+                )
+            elif not relaxed:
+                intents.append(
+                    TimerIntent(
+                        _event_key(event),
+                        movie_key or "",
+                        "skip",
+                        event,
+                        None,
+                        SKIP_TIMER_MISSING_ON_AIR,
                     )
                 )
             continue
@@ -398,17 +426,6 @@ def plan_movie_timers(
         name_excludes,
         subtitle_excludes,
     )
-    # A running airing's row must say that the recording starts mid-broadcast,
-    # not name a library comparison that hides the missing beginning.
-    intents = [
-        replace(
-            intent,
-            reason=f"{intent.reason}; broadcast already running, records the remainder",
-        )
-        if intent.action == "add" and intent.event is not None and intent.event.record_from is not None
-        else intent
-        for intent in intents
-    ]
     return DesiredTimerSet(tuple(intents), tuple(decisions))
 
 

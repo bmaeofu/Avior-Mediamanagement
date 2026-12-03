@@ -169,40 +169,6 @@ def test_add_timer_posts_expected_epg_link_and_timer_options() -> None:
     assert params["after"] == "avior_transcode"
 
 
-def test_a_running_airing_is_requested_without_a_pre_roll() -> None:
-    """The timer starts at the moment it was planned, not at the original start."""
-    client, seen = make_client({"/api/timeradd.html": "<result>ok</result>"})
-    options = TimerOptions(2, 2, "Auto", 2, 50, "avior_transcode")
-    event = EpgEvent(
-        channel_id="2359890582722193469",
-        epg_id="562954315180093",
-        event_id="13560",
-        pdc="709903",
-        start=datetime(2026, 10, 21, 20, 15),
-        stop=datetime(2026, 10, 21, 21, 45),
-        title="Sommer auf Asphalt",
-        subtitle="Spielfilm Deutschland 2026",
-        description="",
-        content_code=16,
-        technical_tags=(),
-        record_from=datetime(2026, 10, 21, 20, 40),
-    )
-
-    async def run():
-        try:
-            await client.add_timer(event, options)
-        finally:
-            await client.close()
-
-    asyncio.run(run())
-    params = dict(seen[0].url.params)
-    assert seen[0].url.path == "/api/timeradd.html"
-    assert params["start"] == str(20 * 60 + 40)
-    assert params["pre"] == "0"
-    # The end stays the broadcast's end plus the post-roll.
-    assert params["stop"] == str(21 * 60 + 45)
-
-
 def test_delete_timer_never_requests_recording_file_deletion() -> None:
     client, seen = make_client({"/api/timerdelete.html": "<result>ok</result>"})
 

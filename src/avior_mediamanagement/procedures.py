@@ -21,7 +21,7 @@ from datetime import date, datetime
 from pathlib import Path, PurePosixPath
 from typing import Callable, Iterable, Mapping, Sequence
 
-from .domain import SKIP_AIRING_ALMOST_OVER, SKIP_AIRING_ENDED, EpgEvent
+from .domain import SKIP_AIRING_ENDED, SKIP_TIMER_MISSING_ON_AIR, EpgEvent
 from .genres import classify, directory_genre, library_genre, matches
 from .rules import episode_marker, season_number, series_key, series_label
 from .library import MovieFile, normalize_title
@@ -149,7 +149,7 @@ PROCEDURES: list[dict[str, object]] = [
             "prevented_by_acceptable_copy": "airings not recorded because an acceptable copy is in the library - this is the answer to that question",
             "prevented_by_acceptable_copy_detail": "the same count split by resolution",
             "prevented_by_timer_cap": "airings not recorded because the movie already has its two timers",
-            "prevented_by_started_airing": "airings that had already ended or were about to end",
+            "prevented_by_started_airing": "airings that had already ended, or were on air without a timer",
             "added": "timers this plan creates",
             "kept": "airings whose timer already exists",
             "decisions": "airings in the snapshot",
@@ -1568,7 +1568,7 @@ def plan_summary(decisions: Iterable[Mapping[str, object]]) -> dict[str, object]
         "prevented_by_acceptable_copy_detail": copy_reasons,
         "prevented_by_timer_cap": skipped.get("max_open_timers_per_movie reached", 0),
         "prevented_by_started_airing": (
-            skipped.get(SKIP_AIRING_ENDED, 0) + skipped.get(SKIP_AIRING_ALMOST_OVER, 0)
+            skipped.get(SKIP_AIRING_ENDED, 0) + skipped.get(SKIP_TIMER_MISSING_ON_AIR, 0)
         ),
         "added": actions.get("add", 0),
         "kept": actions.get("keep", 0),

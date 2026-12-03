@@ -7,8 +7,8 @@ from pathlib import Path
 import pytest
 
 from avior_mediamanagement.domain import (
-    SKIP_AIRING_ALMOST_OVER,
     SKIP_AIRING_ENDED,
+    SKIP_TIMER_MISSING_ON_AIR,
     Decision,
     EpgEvent,
     TimerRecord,
@@ -889,8 +889,46 @@ def test_an_ended_airing_is_skipped_with_a_reason() -> None:
     ]
 
 
-def test_a_running_airing_is_recorded_from_now() -> None:
-    """A broadcast that is already on air is planned for its remainder."""
+def test_a_running_airing_keeps_the_timer_of_an_earlier_cycle() -> None:
+    """Every cycle plans ahead, so a running airing was planned before it started."""
+    running = replace(
+        epg_event(20), start=datetime(2026, 10, 20, 11, 30), stop=datetime(2026, 10, 20, 13, 0)
+    )
+    existing = TimerRecord(
+        timer_id="77",
+        guid="{GUID}",
+        channel_id=running.channel_id,
+        event_id=running.event_id,
+        pdc=running.pdc,
+        start=running.start,
+        stop=running.stop,
+        title=running.title,
+        source="Search:avior",
+        recording=True,
+    )
+
+    desired = plan_movie_timers(
+        [decision(running)],
+        library(),
+        timers=(existing,),
+        channels=(),
+        policy=policy(1),
+        quality=quality(),
+        now=NOW,
+        log_reader=reader(),
+    )
+
+    [intent] = desired.intents
+    assert (intent.action, intent.timer_id, intent.reason) == (
+        "keep",
+        "77",
+        "timer already planned; the broadcast is on air",
+    )
+    assert not [candidate for candidate in desired.intents if candidate.action == "add"]
+
+
+def test_a_running_airing_without_a_timer_is_reported_not_planned() -> None:
+    """A missing timer is an anomaly; a mid-broadcast recording is no repair."""
     running = replace(
         epg_event(20), start=datetime(2026, 10, 20, 11, 30), stop=datetime(2026, 10, 20, 13, 0)
     )
@@ -906,32 +944,8 @@ def test_a_running_airing_is_recorded_from_now() -> None:
         log_reader=reader(),
     )
 
-    [intent] = desired.intents
-    assert intent.action == "add"
-    assert intent.event is not None and intent.event.record_from == NOW
-    assert intent.reason.endswith("broadcast already running, records the remainder")
-    # The airing keeps its real start: it is part of the broadcast's identity.
-    assert intent.event.start == running.start
-
-
-def test_an_airing_that_is_almost_over_is_skipped() -> None:
-    ending = replace(
-        epg_event(20), start=datetime(2026, 10, 20, 11, 0), stop=datetime(2026, 10, 20, 12, 1)
-    )
-
-    desired = plan_movie_timers(
-        [decision(ending)],
-        library(),
-        timers=(),
-        channels=(),
-        policy=policy(1),
-        quality=quality(),
-        now=NOW,
-        log_reader=reader(),
-    )
-
     assert [(intent.action, intent.reason) for intent in desired.intents] == [
-        ("skip", SKIP_AIRING_ALMOST_OVER)
+        ("skip", SKIP_TIMER_MISSING_ON_AIR)
     ]
 
 

@@ -25,16 +25,13 @@ class EpgEvent:
     content_code: int | None
     technical_tags: tuple[str, ...]
     channel_name: str = ""
-    # Set when the broadcast is already on air at planning time: the timer has
-    # to start at this moment instead of the airing's original start. The
-    # airing keeps its real start, because that is its identity.
-    record_from: datetime | None = None
 
 
-# A broadcast that has not started can wait for its slot; one that is over has
-# nothing left to catch. Both stay visible as explicit skips.
+# A broadcast that is over cannot be recorded any more. One that is already on
+# air must have a timer from an earlier cycle; without one, the plan reports the
+# gap instead of starting a recording in the middle of the broadcast.
 SKIP_AIRING_ENDED = "broadcast has already ended"
-SKIP_AIRING_ALMOST_OVER = "broadcast ends in less than 2 minutes"
+SKIP_TIMER_MISSING_ON_AIR = "no timer for a broadcast already on air"
 
 
 @dataclass(frozen=True)
