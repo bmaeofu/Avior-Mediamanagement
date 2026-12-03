@@ -159,6 +159,13 @@ named with (an empty or stale list, e.g. before the start-time Avior check finis
   files renamed years ago can carry suffixes the current list would not produce:
   `Vorstadtweiber - Österreich_.mkv` exists although `Österreich` is now in the list and the
   builder returns only `Vorstadtweiber`.
+- Measured 2026-12-03 against the live index: **587** library names end in a suffix whose
+  start is a current `sub_exclude` term (`Serie`, `Frankreich_`, `Großbritannien 2020`, ...).
+  Every new entry in the list therefore widens the gap between the predicted name of a new
+  recording and the stored name of the old copy. Adding `Irland` turned
+  `Irlands Küsten, … - Irland_.mkv` into a name the builder no longer predicts (the
+  TooManyErrors row lost its `equal` verdict again), so a comparison that relies on the full
+  name alone cannot find copies renamed under an older list.
 - The year suffix depends on collision detection (an existing same-name file with a
   different description). A film that never collided has no `(YYYY)` in its name even
   though its year is known.
