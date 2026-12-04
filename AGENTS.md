@@ -12,34 +12,29 @@
 - Check the real data (files, logs, database rows) before claiming a cause. A
   measured number beats a plausible explanation.
 
-## Tests: fast suite by default, ask before the full suite
+## Tests: only what this change needs
 
-Run the fast suite on every change. Together, the fast Python tests and the
-frontend tests finish in under 20 seconds and cover core unit logic, rules,
-config, planner, reconcile, search, marks, moves, performance caches, essential
-auth checks, and UI logic:
+Every test run costs the operator time and money. Run the smallest check that
+exercises the changed behaviour, and nothing else. This rule overrides any habit
+of "running the suite" after a change.
 
-```bash
-.venv/bin/python -m pytest -m "not slow" -q
-```
+- Changed one payload field, endpoint answer, label, or column? Run the single
+  test asserting it:
+  `.venv/Scripts/python.exe -m pytest -q tests/<file>.py -k "<test name>"`.
+  Not the whole file, not the suite.
+- Changed shared logic (planner, reconcile, matching keys, config validation,
+  auth)? Run the files that cover that logic. The full suite only when the blast
+  radius is genuinely unclear, and then ask first.
+- Frontend change? `npx vue-tsc --noEmit` and one `npm run build`. Open the
+  affected page once for the visual proof; no second instance, no repeated
+  screenshots of the same state.
+- Never re-run a check whose output you already have; never run anything "for
+  safety"; never reproduce a failure the user already reported - the report is
+  the repro.
+- A failing check is the answer: report it instead of broadening the run.
 
-```bash
-cd frontend && npm test
-```
-
-The `slow` marker (`@pytest.mark.slow`, registered in pyproject.toml) tags
-broader HTTP app lifecycle, OIDC, multi-cycle integration, and retention tests.
-Ask the user whether to run the full suite (or the slow suite alone) when making
-larger changes across HTTP endpoints, authentication, multi-cycle
-reconciliation, or database migrations:
-
-```bash
-.venv/bin/python -m pytest -q
-```
-
-```bash
-.venv/bin/python -m pytest -m slow -q
-```
+The full suite (including `@pytest.mark.slow`) is for a release or a broad
+refactor that touches many areas, not for a normal change.
 
 ## Avior-Go log matches and the quality actions
 
