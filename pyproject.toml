@@ -8,7 +8,10 @@ version = "0.1.0"
 description = "Automatic DVBViewer Media Server EPG timer reconciliation"
 requires-python = ">=3.12"
 dependencies = [
-  "fastapi>=0.115,<1",
+  # 0.142 added native OpenTelemetry telemetry, and its call shape depends on an
+  # opentelemetry-api newer than the resolver guarantees: the container then
+  # failed every request with "get_logger() takes 1 positional argument".
+  "fastapi>=0.115,<0.142",
   "httpx>=0.27,<1",
   "pydantic>=2.8,<3",
   "pymongo>=4.8,<5",
