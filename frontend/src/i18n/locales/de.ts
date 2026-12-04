@@ -464,6 +464,8 @@ export const de: Record<string, string> = {
   "EPG snapshot and library were reused: no scan, no EPG fetch, {seconds} s for the commit.": "EPG-Snapshot und Bibliothek wurden wiederverwendet: kein Scan, kein EPG-Abruf, {seconds} s für den Commit.",
   "EPG fetched {when}": "EPG abgerufen {when}",
   "EPG not fetched yet": "EPG noch nicht abgerufen",
+  "Media Library updated {when}": "Medienbibliothek aktualisiert {when}",
+  "Media Library not scanned yet": "Medienbibliothek noch nicht eingelesen",
   "{count} external timers left untouched": "{count} fremde Timer unberührt gelassen",
   "{count} files": "{count} Dateien",
   "{count} match(es)": "{count} Treffer",

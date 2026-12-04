@@ -910,12 +910,22 @@ function onGlobalLimitChange(value: number): void {
         :tone="toTone(core.statusColor.value)"
         compact-value
         :value="core.formatDate(core.status.value?.last_run_at)"
-        :footnote="
-          core.status.value?.last_error
-            ? tServer(core.status.value.last_error)
-            : t('Latest service result')
-        "
-      />
+      >
+        <template #footnote>
+          <span>{{
+            core.status.value?.last_error
+              ? tServer(core.status.value.last_error)
+              : t("Latest service result")
+          }}</span>
+          <span class="metric-foot-line">{{
+            core.status.value?.library_scanned_at
+              ? t("Media Library updated {when}", {
+                  when: core.formatDate(core.status.value.library_scanned_at),
+                })
+              : t("Media Library not scanned yet")
+          }}</span>
+        </template>
+      </MetricCard>
     </div>
 
     <div class="overview-grid">
@@ -1262,5 +1272,9 @@ function onGlobalLimitChange(value: number): void {
   color: var(--tone-primary-fg);
   font-size: 11px;
   font-weight: 700;
+}
+.metric-foot-line {
+  display: block;
+  margin-top: 2px;
 }
 </style>
