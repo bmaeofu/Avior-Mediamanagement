@@ -206,7 +206,10 @@ class DvbmsClient:
                     stop=stop,
                     title=self._text(node.find("Title")) or self._text(node.find("Descr")),
                     source=self._text(node.find("Source")) or None,
-                    recording=self._text(node.find("Recording")) == "1",
+                    # The Media Server marks a running capture with "-1", not
+                    # "1". Comparing with "1" made every live recording look
+                    # idle, and the delete/edit guards trusted that.
+                    recording=self._text(node.find("Recording")) not in {"", "0"},
                 )
             )
         return timers

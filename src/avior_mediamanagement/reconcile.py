@@ -909,10 +909,10 @@ def _slot_key_for(timer: TimerRecord) -> str:
 def _slot_is_running(timer: TimerRecord, now: datetime | None = None) -> bool:
     """True while the timer's slot covers this moment.
 
-    DVBMS marks a capturing timer with `<Recording>1</Recording>`, but that flag
-    comes from the media server and was seen to be 0 while a recording was
-    running. The slot is the second witness: between start and stop a delete
-    would cut a recording short, so such a timer waits for the next cycle.
+    The Media Server marks a capturing timer with `<Recording>-1</Recording>`;
+    a parser that looked for `1` read every live recording as idle. The slot is
+    the second witness: between start and stop a delete would cut a recording
+    short, so such a timer waits for the next cycle.
     """
     moment = now or datetime.now().astimezone()
     start, stop = timer.start, timer.stop
@@ -971,12 +971,12 @@ def _may_still_record(
 ) -> bool:
     """True while the timer can still be recording - a delete must wait.
 
-    The timer list is no witness for a running recording: the Media Server was
-    seen to answer `<Recording>0</Recording>` and a `Dur` that no longer covers
-    the slot while it was capturing, and the cleanup then deleted the running
-    timer. The airing stored with the timer keeps the event's end, so nothing is
-    deleted before that end plus the freeze window. An impossible slot without a
-    stored end is treated as running as well.
+    The Media Server's timer list marks a running capture with
+    `<Recording>-1</Recording>`; the parser compared with `1` and read every live
+    recording as idle, and a cleanup then deleted the running timer. The flag,
+    the timer's own slot, the airing stored with the registry row and the plan's
+    snapshot are all consulted: nothing is deleted before the latest known end
+    plus the freeze window. A slot without any stored end counts as running.
     """
     if current.recording or _slot_is_running(current, now):
         return True

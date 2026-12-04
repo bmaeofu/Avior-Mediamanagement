@@ -246,3 +246,39 @@ def test_a_connect_timeout_names_the_host_and_the_budget() -> None:
     assert "http://192.168.178.103:8089" in message
     assert "20.0s" in message
     assert "never reached the server" in message
+
+
+def test_a_running_timer_is_recognised_by_its_recording_state() -> None:
+    """The Media Server marks a running capture with -1, not 1."""
+    xml = """<?xml version="1.0" encoding="utf-8"?>
+<Timers>
+  <Timer Type="1" ID="{GUID-1}" Date="04.12.2026" Start="18:43:00" Dur="49" End="19:32:00"
+         EPGEventID="12024" PDC="156845">
+    <Title>Big Dope</Title>
+    <Channel ID="2359890544173394850|ZDFinfo HD (AC3,deu)" EPGID="577023706618014626" />
+    <Recording>-1</Recording>
+    <ID>407875</ID>
+    <GUID>{GUID-1}</GUID>
+    <RealFilename>\\share\\recording\\Big Dope.ts</RealFilename>
+    <Recordstat StartTime="04.12.2026 18:45:20" Duration="931">\\share\\recording\\Big Dope.ts</Recordstat>
+  </Timer>
+  <Timer Type="1" ID="{GUID-2}" Date="05.12.2026" Start="20:15:00" Dur="45" End="21:00:00">
+    <Title>Planned</Title>
+    <Channel ID="2359890582722193469|Das Erste HD (AC3,deu)" EPGID="562954315180093" />
+    <Recording>0</Recording>
+    <ID>407876</ID>
+    <GUID>{GUID-2}</GUID>
+  </Timer>
+</Timers>"""
+    client, _seen = make_client({"/api/timerlist.html": xml})
+
+    async def run():
+        try:
+            return await client.get_timers()
+        finally:
+            await client.close()
+
+    running, planned = asyncio.run(run())
+
+    assert running.recording is True
+    assert planned.recording is False
