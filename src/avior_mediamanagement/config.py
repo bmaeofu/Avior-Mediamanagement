@@ -107,8 +107,9 @@ class MediaConfig(StrictModel):
     # here, so both spellings are kept and a library row finds its film either
     # way. Kodi and Avior mount the same share at different paths.
     kodi_path_roots: tuple[str, ...] = ("/media/tv",)
-    # A work is "new" for this many days after it arrived - a state the
-    # collection computes, which expires on its own. 0 turns the state off.
+    # A work is "new" for this many days after it was recorded - a state the
+    # collection computes from the sidecar date (file mtime only as fallback),
+    # which expires on its own. 0 turns the state off.
     new_window_days: int = Field(default=90, ge=0)
 
     # Series banners that broadcasters prepend and the EPG omits, e.g.

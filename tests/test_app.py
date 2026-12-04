@@ -4445,3 +4445,21 @@ def _run(app, scenario):
                 return await scenario(web)
 
     return wrapper()
+
+
+def test_new_uses_the_recording_date_not_the_file_mtime() -> None:
+    """A May recording stays old although the file was written in October."""
+    from avior_mediamanagement.app import _is_new
+
+    now = 1793000000.0  # 2026-10-26, roughly
+    old_recording = {"recorded_at": "2026-05-25T18:23:00", "modified": now - 86400}
+    fresh_recording = {"recorded_at": "2026-10-25T18:23:00", "modified": now - 400 * 86400}
+    without_date = {"modified": now - 86400}
+    old_without_date = {"modified": now - 400 * 86400}
+
+    assert _is_new(old_recording, 90, now) is False
+    assert _is_new(fresh_recording, 90, now) is True
+    # A file without a stated date keeps the old mtime rule.
+    assert _is_new(without_date, 90, now) is True
+    assert _is_new(old_without_date, 90, now) is False
+    assert _is_new(fresh_recording, 0, now) is False

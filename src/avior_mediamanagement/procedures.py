@@ -1656,6 +1656,22 @@ def _library_recorded_at_for(
     return value if isinstance(value, str) and value else None
 
 
+def _recording_moment(
+    movie: MovieFile, indexed_metadata: Mapping[str, Mapping[str, object]] | None
+) -> float:
+    """Epoch of the recording date, else of the file's mtime."""
+    if indexed_metadata:
+        meta = indexed_metadata.get(str(movie.path))
+        if isinstance(meta, Mapping):
+            value = meta.get("recorded_at")
+            if isinstance(value, str) and value:
+                try:
+                    return datetime.fromisoformat(value).timestamp()
+                except ValueError:
+                    pass
+    return movie.modified or 0
+
+
 def library_search(
     movies: Iterable[MovieFile],
     *,
@@ -1713,7 +1729,9 @@ def library_search(
         cutoff = time.time() - max(1, days) * 86400
     if new_days is not None:
         # The computed "new" window tightens whatever the caller asked: a work
-        # that arrived earlier is not new, whatever else it is.
+        # recorded earlier is not new, whatever else it is. The recording date
+        # decides (the same one the row shows); the file mtime only covers
+        # recordings without a stated date - a re-encode moves it.
         arrived = time.time() - max(1, new_days) * 86400
         cutoff = arrived if cutoff is None else min(cutoff, arrived)
     # The query is parsed once, not once per recording: match_query re-splits its
@@ -1840,7 +1858,7 @@ def library_search(
     found = [
         movie
         for movie in movies
-        if (cutoff is None or (movie.modified or 0) >= cutoff)
+        if (cutoff is None or _recording_moment(movie, indexed_metadata) >= cutoff)
         and matches_query(movie)
         and all(matches_series(movie) == expected for expected in series_filters)
         and matches_kind(movie)

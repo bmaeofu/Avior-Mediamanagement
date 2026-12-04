@@ -2543,13 +2543,10 @@ class TimerApplication:
                 row["rating"] = entry.get("rating")
                 row["status"] = entry.get("status")
                 # "New" is a fact of the collection, not of the account: a work
-                # that arrived within the window and does not have a stated status is
-                # new, and it stops being new on its own.
-                if (
-                    row.get("status") is None
-                    and self.config.media.new_window_days > 0
-                    and isinstance(row.get("modified"), (int, float))
-                    and row["modified"] >= time.time() - self.config.media.new_window_days * 86400
+                # recorded within the window and without a stated status is new,
+                # and it stops being new on its own.
+                if row.get("status") is None and _is_new(
+                    row, self.config.media.new_window_days
                 ):
                     row["status"] = "neu"
         return result
@@ -3008,6 +3005,38 @@ def _recurring_titles(entries: Iterable[tuple[str, datetime]]) -> set[str]:
     return {
         key for key, seen in days.items() if len(seen) >= _SERIES_RECURRENCE_DAYS
     }
+
+
+def _recorded_epoch(row: Mapping[str, object]) -> float | None:
+    """When the recording was made, else when its file was written."""
+    value = row.get("recorded_at")
+    if isinstance(value, str) and value:
+        try:
+            moment = datetime.fromisoformat(value)
+        except ValueError:
+            moment = None
+        if moment is not None:
+            return moment.timestamp()
+    modified = row.get("modified")
+    if isinstance(modified, (int, float)):
+        return float(modified)
+    return None
+
+
+def _is_new(row: Mapping[str, object], window_days: int, now: float | None = None) -> bool:
+    """Whether an unstated row counts as new.
+
+    The recording date decides, not the file mtime a re-encode moved: the row
+    shows the sidecar's date in "Recorded", and a May recording must not read as
+    new after an October transcode. mtime is only the fallback for a recording
+    without a stated date.
+    """
+    if window_days <= 0:
+        return False
+    moment = _recorded_epoch(row)
+    if moment is None:
+        return False
+    return moment >= (time.time() if now is None else now) - window_days * 86400
 
 
 def _generated_file_name_from_parts(

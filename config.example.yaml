@@ -57,8 +57,9 @@ media:
   # reads the same share under these roots (/media/tv/FilmeHD2/...). The film
   # database provides the path-to-film mapping, so both spellings go into the works copy.
   kodi_path_roots: ["/media/tv"]
-  # Number of days a work is marked "new" after it is added to the share; this
-  # state expires automatically. Set 0 to disable.
+  # Number of days a work is marked "new" after it was recorded (the sidecar's
+  # date; the file mtime only when no date is stated). The state expires
+  # automatically. Set 0 to disable.
   new_window_days: 90
   series_banners: []
   # The suffix Avior-Go appends to a kept second copy: "(720p)",
