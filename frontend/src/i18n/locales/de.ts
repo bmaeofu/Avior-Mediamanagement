@@ -168,6 +168,7 @@ export const de: Record<string, string> = {
   Enabled: "Aktiviert",
   Episode: "Folge",
   Errors: "Fehler",
+  "Copy errors": "Fehler der Kopie",
   Event: "Sendung",
   Events: "Sendungen",
   "Every recording the last scan found under the configured roots. A background metadata index fills in sidecar and log fields for filters, ordering and recorded dates.":

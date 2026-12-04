@@ -432,6 +432,8 @@ export interface PoolEntry {
   audio?: string | null;
   /** The `Errors:` sum of the pool recording's own log; null without a log. */
   errors?: number | null;
+  /** The same sum for the matched library copy; null without a copy or log. */
+  library_errors?: number | null;
   /** Slot length from the `.txt`, runtime from the `.log`, and their gap. */
   planned_seconds?: number | null;
   recorded_seconds?: number | null;

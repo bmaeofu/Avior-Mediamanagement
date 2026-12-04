@@ -2726,6 +2726,8 @@ class TimerApplication:
                 "year": entry.year,
                 # Audio layout of the new recording, read from its own log.
                 "audio": entry.audio,
+                # The recording's own log errors, next to the copy's count.
+                "errors": entry.errors,
                 "channel": entry.channel,
                 "recorded_at": entry.recorded_at.isoformat(),
                 "size": entry.size,
@@ -2746,7 +2748,11 @@ class TimerApplication:
             match = scan.library_match_for(entry.name)
             if match is None:
                 return {}
+            copy_facts = self.library_log_facts(match.path)
             return {
+                # The copy's own defect count: the same number Avior-Go reads
+                # from its log, so the operator can compare both files.
+                "library_errors": copy_facts.errors if copy_facts is not None else None,
                 "library_path": match.path.as_posix(),
                 "library_size": _file_size(match.path),
                 "library_duration_minutes": (

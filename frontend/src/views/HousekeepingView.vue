@@ -38,6 +38,14 @@ const shortColumns = computed<DataTableColumn<ShortRow>[]>(() => [
     sortBy: (row) => row.audio || null,
   },
   {
+    key: "errors",
+    label: t("Errors"),
+    numeric: true,
+    align: "right",
+    nowrap: true,
+    sortBy: (row) => row.errors ?? null,
+  },
+  {
     key: "size",
     label: t("Size"),
     numeric: true,
@@ -82,6 +90,14 @@ const shortColumns = computed<DataTableColumn<ShortRow>[]>(() => [
     label: t("Existing verdict"),
     cellClass: "verdict-cell",
     sortBy: (row) => row.verdict || null,
+  },
+  {
+    key: "library_errors",
+    label: t("Copy errors"),
+    numeric: true,
+    align: "right",
+    nowrap: true,
+    sortBy: (row) => row.library_errors ?? null,
   },
 ]);
 
@@ -609,6 +625,13 @@ function startPoolMove(task: PoolTask, mode: "move" | "archive"): void {
 
           <template #cell-verdict="{ row }">
             <span v-if="row.verdict" :title="row.verdict">{{ row.verdict }}</span>
+            <span v-else class="dt-empty-val">-</span>
+          </template>
+
+          <template #cell-library_errors="{ row }">
+            <template v-if="row.library_errors !== null && row.library_errors !== undefined">
+              {{ row.library_errors }}
+            </template>
             <span v-else class="dt-empty-val">-</span>
           </template>
         </DataTable>

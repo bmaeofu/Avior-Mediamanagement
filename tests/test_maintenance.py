@@ -1177,6 +1177,11 @@ timer:
     ]
     # The new recording's own layout, not the library copy's.
     assert task["duplicates"][0]["audio"] == "2.0"
+    # Both defect counts travel with the row: the pool file and its copy.
+    assert task["duplicates"][0]["errors"] == 0
+    assert task["duplicates"][0]["library_errors"] == 0
+    # The too-short row names the same copy here, so the count is present too.
+    assert task["too_short"][0]["library_errors"] == 0
 
 @pytest.mark.slow
 def test_a_duplicate_row_carries_play_links_for_both_recordings(tmp_path: Path) -> None:
