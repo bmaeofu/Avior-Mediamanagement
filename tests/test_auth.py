@@ -98,7 +98,12 @@ def test_the_health_endpoint_answers_without_a_session(tmp_path: Path) -> None:
     health, status = run(app, scenario)
 
     assert health.status_code == 200
-    assert health.json() == {"status": "ok"}
+    body = health.json()
+    assert body["status"] == "ok"
+    # The running build is readable without a session, so a deploy can verify
+    # the commit the container actually executes.
+    assert body["deploy"]
+    assert body["deploy_full"].startswith(body["deploy"])
     assert status.status_code == 401
 
 
@@ -759,6 +764,8 @@ def test_the_served_build_is_reported(tmp_path: Path) -> None:
     config, anonymous, signed_in = run(app, scenario)
 
     marker = config.json()["deploy"]
+    full = config.json()["deploy_full"]
+    assert full.startswith(marker) or marker == full
     assert len(marker) == 10
     assert anonymous.json()["deploy"] == marker
     assert signed_in.json()["deploy"] == marker

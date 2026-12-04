@@ -295,6 +295,7 @@ class AuthService:
         throttle: LoginThrottle | None = None,
         password_policy_getter: Callable[[], PasswordPolicy] | None = None,
         deploy_marker: Callable[[], str] | None = None,
+        deploy_full_marker: Callable[[], str] | None = None,
         library_marker: Callable[[], str] | None = None,
     ) -> None:
         self.users = users
@@ -328,6 +329,7 @@ class AuthService:
         self.require_auth = require_auth
         self._password_policy_getter = password_policy_getter or PasswordPolicy
         self._deploy_marker = deploy_marker or (lambda: "")
+        self._deploy_full_marker = deploy_full_marker or self._deploy_marker
         self._library_marker = library_marker or (lambda: "")
 
     def bootstrap_admin(self, environment: Mapping[str, str]) -> None:
@@ -524,6 +526,7 @@ class AuthService:
     def build_auth_marker(self) -> dict[str, str]:
         return {
             "deploy": self._deploy_marker(),
+            "deploy_full": self._deploy_full_marker(),
             "library": self._library_marker(),
         }
 

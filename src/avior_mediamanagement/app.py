@@ -92,20 +92,29 @@ def _package_hash() -> str:
     return _CONTENT_HASH
 
 
-def deploy_hash(environment: Mapping[str, str] | None = None) -> str:
-    """The deployed code's id: the image's commit, else the package hash."""
+def deploy_full_hash(environment: Mapping[str, str] | None = None) -> str:
+    """The deployed commit as the image recorded it, untruncated.
+
+    The header shows ten characters; GitHub and `git show` accept the full
+    value, so the API answers it verbatim.
+    """
     source = os.environ if environment is None else environment
     stated = (source.get("AVIOR_DEPLOY_SHA") or "").strip()
     if stated:
-        return stated[:_DEPLOY_LENGTH]
+        return stated
     for candidate in _DEPLOY_FILES:
         try:
             from_file = candidate.read_text(encoding="utf-8").strip()
         except OSError:
             continue
         if from_file:
-            return from_file[:_DEPLOY_LENGTH]
+            return from_file
     return _package_hash()
+
+
+def deploy_hash(environment: Mapping[str, str] | None = None) -> str:
+    """The deployed code's id, shortened for the header: commit or package hash."""
+    return deploy_full_hash(environment)[:_DEPLOY_LENGTH]
 
 
 def library_version(index_file: Path) -> str:
@@ -3259,6 +3268,7 @@ def create_app(
         ),
         password_policy_getter=lambda: service.config.auth.password,
         deploy_marker=lambda: deploy_hash(environment),
+        deploy_full_marker=lambda: deploy_full_hash(environment),
         library_marker=lambda: library_version(service.library_path),
     )
     auth.bootstrap_admin(environment_values)
@@ -3298,9 +3308,10 @@ def create_app(
 
     @app.get("/api/health")
     async def get_health():
-        # Liveness only, no data: the container healthcheck runs without a
-        # session, and every other /api path answers 401 to it.
-        return {"status": "ok"}
+        # Liveness plus the built commit: the container healthcheck runs without
+        # a session, and the deploy check must be able to read the running code
+        # without one. No other data is exposed here.
+        return {"status": "ok", "deploy": deploy_hash(), "deploy_full": deploy_full_hash()}
 
     @app.get("/api/status")
     async def get_status():

@@ -30,12 +30,19 @@ from avior_mediamanagement.app import TimerApplication
 from avior_mediamanagement.app import _apply_library_series
 from avior_mediamanagement.app import _apply_series_inclusion
 from avior_mediamanagement.app import create_app as _app_factory
-from avior_mediamanagement.app import deploy_hash, library_version
+from avior_mediamanagement.app import deploy_full_hash, deploy_hash, library_version
 
 
 def test_the_deploy_marker_prefers_the_built_commit() -> None:
     """The image passes its commit; a long value is shortened for the header."""
     assert deploy_hash({"AVIOR_DEPLOY_SHA": "0123456789abcdef"}) == "0123456789"
+
+
+def test_the_full_deploy_marker_keeps_the_whole_commit() -> None:
+    """GitHub and git show need the full value; the header keeps ten characters."""
+    commit = "0123456789abcdef0123456789abcdef01234567"
+    assert deploy_full_hash({"AVIOR_DEPLOY_SHA": commit}) == commit
+    assert deploy_hash({"AVIOR_DEPLOY_SHA": commit}) == commit[:10]
 
 
 def test_the_deploy_marker_reads_the_baked_commit(tmp_path: Path, monkeypatch) -> None:

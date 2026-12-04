@@ -125,6 +125,7 @@ export function useCoreData(deps: UseCoreDataDeps) {
   const { session, authReady } = auth;
 
   const deployHash = computed(() => session.value?.deploy ?? "");
+  const deployFullHash = computed(() => session.value?.deploy_full ?? session.value?.deploy ?? "");
   const libraryVersion = computed(() => session.value?.library ?? "");
 
   const visibleTabs = computed(() =>
@@ -565,6 +566,7 @@ export function useCoreData(deps: UseCoreDataDeps) {
     session,
     authReady,
     deployHash,
+    deployFullHash,
     libraryVersion,
     visibleTabs,
     signOut,

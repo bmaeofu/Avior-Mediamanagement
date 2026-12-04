@@ -36,7 +36,7 @@ COPY --from=frontend-build /web/src/avior_mediamanagement/static/ ./src/avior_me
 COPY .git ./.git
 RUN set -eu; \
     sha="${GIT_SHA:-}"; \
-    if [ -z "$sha" ]; then sha="$(git -C /app rev-parse --short=10 HEAD)"; fi; \
+    if [ -z "$sha" ]; then sha="$(git -C /app rev-parse HEAD)"; fi; \
     printf '%s' "$sha" > /app/.deploy-sha; \
     rm -rf /app/.git
 ARG GIT_TOKEN
