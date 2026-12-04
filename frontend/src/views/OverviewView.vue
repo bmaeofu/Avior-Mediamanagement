@@ -912,10 +912,8 @@ function onGlobalLimitChange(value: number): void {
         :value="core.formatDate(core.status.value?.last_run_at)"
       >
         <template #footnote>
-          <span>{{
-            core.status.value?.last_error
-              ? tServer(core.status.value.last_error)
-              : t("Latest service result")
+          <span v-if="core.status.value?.last_error" class="metric-foot-line">{{
+            tServer(core.status.value.last_error)
           }}</span>
           <span class="metric-foot-line">{{
             core.status.value?.library_scanned_at
@@ -1275,6 +1273,5 @@ function onGlobalLimitChange(value: number): void {
 }
 .metric-foot-line {
   display: block;
-  margin-top: 2px;
 }
 </style>
