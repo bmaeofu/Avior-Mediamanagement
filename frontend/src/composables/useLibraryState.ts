@@ -23,6 +23,11 @@ import {
 import type { SeriesPreset } from "../queryJump";
 import type { MarksState } from "./useMarks";
 
+/** A cleared text field emits null, not ""; every filter read goes through here. */
+function trimmed(value: string | null | undefined): string {
+  return (value ?? "").trim();
+}
+
 export type LibrarySection = "all" | "series" | "series-episodes";
 
 export type LibrarySortField =
@@ -223,7 +228,7 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
     if ((await rescanLibraryRoots(TRANSCODED_ROOTS, true)) && sequence === librarySequence) {
       const { minMinutes, maxMinutes } = parsedLengthBounds();
       libraryResult.value = await getLibrary({
-        q: libraryQuery.value.trim(),
+        q: trimmed(libraryQuery.value),
         kind: libraryGenre.value,
         root: libraryRoot.value,
         logStatus: libraryStatus.value,
@@ -235,16 +240,16 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
         yearTo: Number(libraryYearTo.value) || null,
         minMinutes,
         maxMinutes,
-        minRating: libraryMinRating.value.trim()
+        minRating: trimmed(libraryMinRating.value)
           ? Number(libraryMinRating.value)
           : null,
-        maxRating: libraryMaxRating.value.trim()
+        maxRating: trimmed(libraryMaxRating.value)
           ? Number(libraryMaxRating.value)
           : null,
-        minMarkRating: libraryMinOwnRating.value.trim()
+        minMarkRating: trimmed(libraryMinOwnRating.value)
           ? Number(libraryMinOwnRating.value)
           : null,
-        maxMarkRating: libraryMaxOwnRating.value.trim()
+        maxMarkRating: trimmed(libraryMaxOwnRating.value)
           ? Number(libraryMaxOwnRating.value)
           : null,
         limit: libraryLimit.value,
@@ -261,7 +266,7 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
     try {
       const { minMinutes, maxMinutes } = parsedLengthBounds();
       const result = await getLibrary({
-        q: libraryQuery.value.trim(),
+        q: trimmed(libraryQuery.value),
         kind: libraryGenre.value,
         root: libraryRoot.value,
         logStatus: libraryStatus.value,
@@ -273,16 +278,16 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
         yearTo: Number(libraryYearTo.value) || null,
         minMinutes,
         maxMinutes,
-        minRating: libraryMinRating.value.trim()
+        minRating: trimmed(libraryMinRating.value)
           ? Number(libraryMinRating.value)
           : null,
-        maxRating: libraryMaxRating.value.trim()
+        maxRating: trimmed(libraryMaxRating.value)
           ? Number(libraryMaxRating.value)
           : null,
-        minMarkRating: libraryMinOwnRating.value.trim()
+        minMarkRating: trimmed(libraryMinOwnRating.value)
           ? Number(libraryMinOwnRating.value)
           : null,
-        maxMarkRating: libraryMaxOwnRating.value.trim()
+        maxMarkRating: trimmed(libraryMaxOwnRating.value)
           ? Number(libraryMaxOwnRating.value)
           : null,
         limit: libraryLimit.value,
@@ -599,7 +604,7 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
   const seriesCatalogOffset = ref(0);
   const seriesCatalogFilterActive = computed(() =>
     Boolean(
-      seriesCatalogQuery.value.trim() ||
+      trimmed(seriesCatalogQuery.value) ||
         seriesCatalogGenre.value ||
         seriesCatalogYearFrom.value ||
         seriesCatalogYearTo.value ||
@@ -667,7 +672,7 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
         ? Number.parseInt(seriesCatalogYearTo.value, 10)
         : null;
       const result = await getLibrarySeries({
-        q: seriesCatalogQuery.value.trim() || null,
+        q: trimmed(seriesCatalogQuery.value) || null,
         genre: seriesCatalogGenre.value,
         yearFrom: yearFrom !== null && Number.isFinite(yearFrom) ? yearFrom : null,
         yearTo: yearTo !== null && Number.isFinite(yearTo) ? yearTo : null,
@@ -798,7 +803,7 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
   }
 
   async function onLoadSeries(resetOffset = true): Promise<void> {
-    const name = seriesName.value.trim();
+    const name = trimmed(seriesName.value);
     if (!name) return;
     if (resetOffset) seriesOffset.value = 0;
     seriesLoading.value = true;

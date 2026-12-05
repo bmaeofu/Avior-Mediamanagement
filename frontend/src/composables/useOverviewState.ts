@@ -14,6 +14,11 @@ import type { MarksState } from "./useMarks";
 import type { OverviewPreset } from "../queryJump";
 import { sortTimerRows, type TimerSortField } from "./useTimersState";
 
+/** A cleared text field emits null, not ""; every filter read goes through here. */
+function trimmed(value: string | null | undefined): string {
+  return (value ?? "").trim();
+}
+
 export type GlobalSortField =
   | "name"
   | "episode"
@@ -101,10 +106,10 @@ export function useOverviewState(deps: UseOverviewStateDeps) {
   const globalHasFilters = computed(
     () =>
       Boolean(globalFrom.value || globalTo.value || globalGenre.value) ||
-      Boolean(globalMinMinutes.value.trim() || globalMaxMinutes.value.trim()) ||
-      Boolean(globalYearFrom.value.trim() || globalYearTo.value.trim()) ||
-      Boolean(globalMinRating.value.trim() || globalMaxRating.value.trim()) ||
-      Boolean(globalMinOwnRating.value.trim() || globalMaxOwnRating.value.trim()) ||
+      Boolean(trimmed(globalMinMinutes.value) || trimmed(globalMaxMinutes.value)) ||
+      Boolean(trimmed(globalYearFrom.value) || trimmed(globalYearTo.value)) ||
+      Boolean(trimmed(globalMinRating.value) || trimmed(globalMaxRating.value)) ||
+      Boolean(trimmed(globalMinOwnRating.value) || trimmed(globalMaxOwnRating.value)) ||
       Boolean(globalMarkStatus.value),
   );
 
@@ -197,7 +202,7 @@ export function useOverviewState(deps: UseOverviewStateDeps) {
 
   // Pre-parse globalQuery once for timer hits
   const globalTimerHits = computed(() => {
-    const needle = globalQuery.value.trim();
+    const needle = trimmed(globalQuery.value);
     if (!needle) return [] as TimerRecord[];
     const terms = parseQuery(needle);
     const seen = new Set<string>();
@@ -251,7 +256,7 @@ export function useOverviewState(deps: UseOverviewStateDeps) {
   );
 
   async function runGlobalSearch(resetPage = false): Promise<void> {
-    const needle = globalQuery.value.trim();
+    const needle = trimmed(globalQuery.value);
     globalError.value = "";
     if (resetPage && globalPage.value !== 0) globalPage.value = 0;
     if (!needle && !globalHasFilters.value) {
@@ -277,16 +282,16 @@ export function useOverviewState(deps: UseOverviewStateDeps) {
           genre: globalGenre.value?.trim() || null,
           fromDate: globalFrom.value || null,
           toDate: globalTo.value || null,
-          minMinutes: globalMinMinutes.value.trim() ? Number(globalMinMinutes.value) : null,
-          maxMinutes: globalMaxMinutes.value.trim() ? Number(globalMaxMinutes.value) : null,
-          yearFrom: globalYearFrom.value.trim() ? Number(globalYearFrom.value) : null,
-          yearTo: globalYearTo.value.trim() ? Number(globalYearTo.value) : null,
-          minRating: globalMinRating.value.trim() ? Number(globalMinRating.value) : null,
-          maxRating: globalMaxRating.value.trim() ? Number(globalMaxRating.value) : null,
-          minMarkRating: globalMinOwnRating.value.trim()
+          minMinutes: trimmed(globalMinMinutes.value) ? Number(globalMinMinutes.value) : null,
+          maxMinutes: trimmed(globalMaxMinutes.value) ? Number(globalMaxMinutes.value) : null,
+          yearFrom: trimmed(globalYearFrom.value) ? Number(globalYearFrom.value) : null,
+          yearTo: trimmed(globalYearTo.value) ? Number(globalYearTo.value) : null,
+          minRating: trimmed(globalMinRating.value) ? Number(globalMinRating.value) : null,
+          maxRating: trimmed(globalMaxRating.value) ? Number(globalMaxRating.value) : null,
+          minMarkRating: trimmed(globalMinOwnRating.value)
             ? Number(globalMinOwnRating.value)
             : null,
-          maxMarkRating: globalMaxOwnRating.value.trim()
+          maxMarkRating: trimmed(globalMaxOwnRating.value)
             ? Number(globalMaxOwnRating.value)
             : null,
           markStatus: globalMarkStatus.value,
