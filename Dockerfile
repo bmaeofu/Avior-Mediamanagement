@@ -35,9 +35,9 @@ COPY --from=frontend-build /web/src/avior_mediamanagement/static/ ./src/avior_me
 # Build-Kontext. Der Header zeigt ihn statt eines austauschbaren Hashs.
 COPY .git ./.git
 RUN set -eu; \
-    sha="${GIT_SHA:-}"; \
-    if [ -z "$sha" ]; then sha="$(git -C /app rev-parse HEAD)"; fi; \
-    printf '%s' "$sha" > /app/.deploy-sha; \
+    # The marker names the commit of the tree that was copied, never the
+    # GIT_SHA build argument: a stale build context must show its real hash.
+    printf '%s' "$(git -C /app rev-parse HEAD)" > /app/.deploy-sha; \
     rm -rf /app/.git
 ARG GIT_TOKEN
 RUN set -eu; \

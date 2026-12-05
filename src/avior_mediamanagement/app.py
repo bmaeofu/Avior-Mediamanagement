@@ -6,6 +6,7 @@ import json
 import logging
 import os
 import stat
+import subprocess
 import re
 import tempfile
 import traceback
@@ -92,29 +93,76 @@ def _package_hash() -> str:
     return _CONTENT_HASH
 
 
-def deploy_full_hash(environment: Mapping[str, str] | None = None) -> str:
-    """The deployed commit as the image recorded it, untruncated.
+_GIT_COMMIT: str | None = None
 
-    The header shows ten characters; GitHub and `git show` accept the full
-    value, so the API answers it verbatim.
+
+def _git_commit() -> str | None:
+    """The commit of the source tree the container actually runs.
+
+    Read from the image's own `.git`, not from a build argument: a stack that
+    builds from a stale checkout then shows the old hash instead of pretending
+    to be the pushed commit. Cached for the process lifetime.
     """
-    source = os.environ if environment is None else environment
-    stated = (source.get("AVIOR_DEPLOY_SHA") or "").strip()
-    if stated:
-        return stated
+    global _GIT_COMMIT
+    if _GIT_COMMIT is None:
+        root = Path(__file__).resolve().parents[2]
+        try:
+            result = subprocess.run(
+                ["git", "-C", str(root), "rev-parse", "HEAD"],
+                capture_output=True,
+                text=True,
+                timeout=5,
+            )
+            _GIT_COMMIT = result.stdout.strip() if result.returncode == 0 else ""
+        except (OSError, subprocess.SubprocessError):
+            _GIT_COMMIT = ""
+    return _GIT_COMMIT or None
+
+
+def _deploy_file() -> str:
     for candidate in _DEPLOY_FILES:
         try:
-            from_file = candidate.read_text(encoding="utf-8").strip()
+            value = candidate.read_text(encoding="utf-8").strip()
         except OSError:
             continue
-        if from_file:
-            return from_file
-    return _package_hash()
+        if value:
+            return value
+    return ""
+
+
+def deploy_info(environment: Mapping[str, str] | None = None) -> dict[str, object]:
+    """What the container really runs, and whether the stack env disagrees."""
+    source = os.environ if environment is None else environment
+    git = _git_commit()
+    from_file = _deploy_file()
+    stated = (source.get("AVIOR_DEPLOY_SHA") or "").strip()
+    full = git or from_file or stated or _package_hash()
+    origin = (
+        "git" if git else "file" if from_file else "env" if stated else "content"
+    )
+    mismatch = bool(
+        git
+        and stated
+        and not (git.startswith(stated) or stated.startswith(git))
+    )
+    return {
+        "deploy": full[:_DEPLOY_LENGTH],
+        "deploy_full": full,
+        "deploy_source": origin,
+        "deploy_env": stated or None,
+        "deploy_mismatch": mismatch,
+        "deploy_content": _package_hash(),
+    }
+
+
+def deploy_full_hash(environment: Mapping[str, str] | None = None) -> str:
+    """The deployed commit of the tree the container runs, untruncated."""
+    return str(deploy_info(environment)["deploy_full"])
 
 
 def deploy_hash(environment: Mapping[str, str] | None = None) -> str:
     """The deployed code's id, shortened for the header: commit or package hash."""
-    return deploy_full_hash(environment)[:_DEPLOY_LENGTH]
+    return str(deploy_info(environment)["deploy"])
 
 
 def library_version(index_file: Path) -> str:
@@ -3363,7 +3411,7 @@ def create_app(
         # Liveness plus the built commit: the container healthcheck runs without
         # a session, and the deploy check must be able to read the running code
         # without one. No other data is exposed here.
-        return {"status": "ok", "deploy": deploy_hash(), "deploy_full": deploy_full_hash()}
+        return {"status": "ok", **deploy_info()}
 
     @app.get("/api/status")
     async def get_status():

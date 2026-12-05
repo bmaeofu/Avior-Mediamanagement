@@ -33,30 +33,42 @@ from avior_mediamanagement.app import create_app as _app_factory
 from avior_mediamanagement.app import deploy_full_hash, deploy_hash, library_version
 
 
-def test_the_deploy_marker_prefers_the_built_commit() -> None:
-    """The image passes its commit; a long value is shortened for the header."""
-    assert deploy_hash({"AVIOR_DEPLOY_SHA": "0123456789abcdef"}) == "0123456789"
+def test_the_deploy_marker_comes_from_the_tree_not_the_build_argument(
+    monkeypatch,
+) -> None:
+    """A stale build context must show its real commit, not the pushed one."""
+    from avior_mediamanagement import app as app_module
 
+    monkeypatch.setattr(
+        app_module, "_git_commit", lambda: "0123456789abcdef0123456789abcdef01234567"
+    )
+    info = app_module.deploy_info({"AVIOR_DEPLOY_SHA": "fedcba9876543210fedcba9876543210fedcba98"})
 
-def test_the_full_deploy_marker_keeps_the_whole_commit() -> None:
-    """GitHub and git show need the full value; the header keeps ten characters."""
-    commit = "0123456789abcdef0123456789abcdef01234567"
-    assert deploy_full_hash({"AVIOR_DEPLOY_SHA": commit}) == commit
-    assert deploy_hash({"AVIOR_DEPLOY_SHA": commit}) == commit[:10]
+    assert info["deploy"] == "0123456789"
+    assert info["deploy_full"] == "0123456789abcdef0123456789abcdef01234567"
+    assert info["deploy_source"] == "git"
+    assert info["deploy_mismatch"] is True
+    assert info["deploy_env"] == "fedcba9876543210fedcba9876543210fedcba98"
 
 
 def test_the_deploy_marker_reads_the_baked_commit(tmp_path: Path, monkeypatch) -> None:
-    """The image writes its commit to a file; that is the unambiguous value."""
+    """Without a .git the image's file answers; the build wrote it from the tree."""
     from avior_mediamanagement import app as app_module
 
     deploy_file = tmp_path / ".deploy-sha"
     deploy_file.write_text("c3105d99b0f00d1234", encoding="utf-8")
+    monkeypatch.setattr(app_module, "_git_commit", lambda: None)
     monkeypatch.setattr(app_module, "_DEPLOY_FILES", (deploy_file,))
 
     assert app_module.deploy_hash({}) == "c3105d99b0"
 
 
-def test_the_deploy_marker_falls_back_to_the_package_hash() -> None:
+def test_the_deploy_marker_falls_back_to_the_package_hash(monkeypatch) -> None:
+    from avior_mediamanagement import app as app_module
+
+    monkeypatch.setattr(app_module, "_git_commit", lambda: None)
+    monkeypatch.setattr(app_module, "_DEPLOY_FILES", ())
+
     marker = deploy_hash({})
 
     assert len(marker) == 10

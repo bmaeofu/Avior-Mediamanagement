@@ -153,6 +153,33 @@ describe("queryJumpFor", () => {
     expect(dropped.unsupported).toEqual([]);
   });
 
+  it("maps the own and the IMDb rating ranges", () => {
+    const jump = queryJumpFor(
+      call({
+        source: "library",
+        filter: [
+          { field: "rating", op: ">=", value: 4 },
+          { field: "imdb_rating", op: "<=", value: 8 },
+        ],
+      }),
+    );
+    if (jump?.target !== "overview") throw new Error("expected the overview");
+    expect(jump.unsupported).toEqual([]);
+    expect(jump.preset.minOwnRating).toBe("4");
+    expect(jump.preset.maxRating).toBe("8");
+  });
+
+  it("reports an own rating outside the 1-5 scale", () => {
+    const jump = queryJumpFor(
+      call({
+        source: "library",
+        filter: [{ field: "rating", op: ">=", value: 7 }],
+      }),
+    );
+    if (jump?.target !== "overview") throw new Error("expected the overview");
+    expect(jump.unsupported).toEqual(["rating >="]);
+  });
+
   it("maps a series question onto the series area", () => {
     const jump = queryJumpFor(
       call({
