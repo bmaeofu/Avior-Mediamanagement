@@ -1863,3 +1863,61 @@ def test_an_avior_n_of_m_marker_belongs_to_its_series() -> None:
     )
     assert episode_number("Babylon Berlin (7_8) (2026)", patterns) == "7"
     assert season_number("Babylon Berlin (7_8) (2026)", patterns) is None
+
+
+@pytest.mark.slow
+def test_the_chat_runs_a_query_over_the_service_rows(tmp_path: Path, monkeypatch) -> None:
+    """The query tool is dispatched by the service, not by the model's data."""
+    import yaml
+
+    config_path = tmp_path / "config.yaml"
+    write_config(config_path)
+    data = yaml.safe_load(config_path.read_text(encoding="utf-8"))
+    data["llm"] = {
+        "chat": {"base_url": "http://model.test/v1", "model": "test", "api": "openai"}
+    }
+    config_path.write_text(yaml.safe_dump(data), encoding="utf-8")
+    movie = recording("Stralsund - Tote Träume")
+    library = LibraryIndex(
+        movies=(movie,),
+        by_canonical_key={movie.canonical_key: (movie,)},
+        scan_errors=(),
+        by_name_key={movie.canonical_key: (movie,)},
+        scanned_at=datetime(2026, 10, 29, 22, 30),
+    )
+    app = create_app_with(tmp_path, FakeDvbms(), lambda roots, **_kwargs: library)
+    seen: dict[str, object] = {}
+
+    async def fake_chat(**kwargs):
+        seen["allow_queries"] = kwargs.get("allow_queries")
+        result = await kwargs["run_tool"](
+            "query",
+            {
+                "source": "library",
+                "filter": '[{"field": "title", "op": "contains", "value": "stralsund"}]',
+            },
+        )
+        return {"reply": json.dumps(result), "tool_calls": [{"name": "query"}], "served_by": {}}
+
+    from avior_mediamanagement import app as app_module
+
+    monkeypatch.setattr(app_module.chat_module, "chat", fake_chat)
+
+    async def run():
+        async with app.router.lifespan_context(app):
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app), base_url="http://test"
+            ) as web:
+                await web.post("/api/reconcile")
+                return await web.post(
+                    "/api/chat",
+                    json={"messages": [{"role": "user", "content": "Welche Stralsund-Aufnahmen gibt es?"}]},
+                )
+
+    response = asyncio.run(run())
+    assert response.status_code == 200, response.text
+    assert seen["allow_queries"] is True
+    reply = json.loads(response.json()["reply"])
+    assert reply["total"] == 1
+    assert reply["rows"][0]["title"] == "Stralsund - Tote Träume"
+    assert reply["rows"][0]["path"] == movie.path.as_posix()

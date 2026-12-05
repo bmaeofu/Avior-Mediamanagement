@@ -891,3 +891,23 @@ def test_the_query_tool_description_carries_the_schema() -> None:
         "epg",
         "timer",
     ]
+
+
+def test_a_large_query_result_keeps_its_rows_when_trimmed() -> None:
+    result = {
+        "source": "library",
+        "total": 500,
+        "returned": 200,
+        "limit": 200,
+        "truncated": True,
+        "rows": [
+            {"title": f"Film {index}", "year": 2000 + index, "path": "/media/tv/" + "x" * 80}
+            for index in range(200)
+        ],
+    }
+    text = tool_content(result, 2000)
+    parsed = json.loads(text)
+    assert parsed["truncated_for_model"] is True
+    assert parsed["rows_shown"] > 0
+    assert parsed["rows"], "a trimmed query result must still carry rows"
+    assert parsed["total"] == 500

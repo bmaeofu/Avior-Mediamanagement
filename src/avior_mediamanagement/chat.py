@@ -245,19 +245,30 @@ def result_view(
     view: dict[str, object] = {
         key: result[key] for key in _VIEW_KEYS if key in result
     }
-    for key in ("recordings", "timers", "matches", "library", "planned", "airing"):
+    for key in (*_LIST_KEYS, "rows"):
         value = result.get(key)
         if isinstance(value, list):
-            def cut(items: list[object]) -> list[dict[str, object]]:
-                return [
-                    {name: row[name] for name in _ROW_KEYS if name in row}
-                    for row in items
-                    if isinstance(row, Mapping)
+            if key == "rows":
+                # The query procedure has its own allow-listed columns; the
+                # fixed row keys of the table procedures would empty them.
+                view["rows"] = [
+                    dict(row) for row in value[:rows] if isinstance(row, Mapping)
                 ]
+                if tail:
+                    view["rows_tail"] = [
+                        dict(row) for row in value[-tail:] if isinstance(row, Mapping)
+                    ]
+            else:
+                def cut(items: list[object]) -> list[dict[str, object]]:
+                    return [
+                        {name: row[name] for name in _ROW_KEYS if name in row}
+                        for row in items
+                        if isinstance(row, Mapping)
+                    ]
 
-            view["rows"] = cut(value[:rows])
-            if tail:
-                view["rows_tail"] = cut(value[-tail:])
+                view["rows"] = cut(value[:rows])
+                if tail:
+                    view["rows_tail"] = cut(value[-tail:])
             view["rows_of"] = len(value)
             break
     if "error" in result:
@@ -469,7 +480,7 @@ def with_claim_check(
     return reply + "\n\n⚠ Geprüft vom Dienst: " + "\n".join(notes), unknown
 
 
-_LIST_KEYS = ("recordings", "timers", "matches", "library", "planned", "airing")
+_LIST_KEYS = ("recordings", "timers", "matches", "library", "planned", "airing", "rows")
 
 
 def _source_rows(result: Mapping[str, object]) -> list[Mapping[str, object]]:
