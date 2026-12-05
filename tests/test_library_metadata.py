@@ -156,3 +156,44 @@ def test_audio_layouts_map_names_and_series(tmp_path) -> None:
     )
     by_name, _series = index.audio_layouts()
     assert by_name["neu"] == "5.0"
+
+
+def test_an_old_metadata_table_gains_the_rating_columns(tmp_path: Path) -> None:
+    """ALTER TABLE needs a commit; without it the worker cannot store ratings."""
+    import sqlite3
+
+    from avior_mediamanagement.library_metadata import LibraryMetadataIndex
+
+    path = tmp_path / "library-metadata.sqlite"
+    with sqlite3.connect(path) as connection:
+        connection.execute(
+            """
+            CREATE TABLE library_metadata (
+                path TEXT PRIMARY KEY NOT NULL,
+                video_mtime REAL NOT NULL,
+                recorded_at TEXT,
+                year INTEGER,
+                genre TEXT,
+                info_line TEXT,
+                duration_minutes INTEGER,
+                resolution TEXT,
+                audio TEXT,
+                errors INTEGER,
+                log_status TEXT
+            )
+            """
+        )
+
+    LibraryMetadataIndex(path)
+
+    with sqlite3.connect(path) as connection:
+        columns = {row[1] for row in connection.execute("PRAGMA table_info(library_metadata)")}
+    assert {
+        "series_name",
+        "series_name_source",
+        "imdb_rating",
+        "imdb_votes",
+        "tmdb_rating",
+        "tmdb_votes",
+        "nfo_scanned",
+    } <= columns

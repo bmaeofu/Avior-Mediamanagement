@@ -90,6 +90,10 @@ class LibraryMetadataIndex:
                     connection.execute(
                         f"ALTER TABLE library_metadata ADD COLUMN {name} {kind}"
                     )
+            # ALTER TABLE runs inside a transaction; closing the connection
+            # without this commit rolls every new column back, and the index
+            # then fails to store the ratings while the worker looks stuck.
+            connection.commit()
 
     def get(self, path: str, video_mtime: float) -> dict[str, object] | None:
         """Return metadata only for the version currently in the library."""
