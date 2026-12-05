@@ -5,11 +5,15 @@ inside the `media` user share: 1,273 files in total (403 `.mkv`, 870 `.log`/`.tx
 0 errors, no collisions. Every target folder matches its expected count; the rollback log is
 `library-series-split-done.csv`.
 
-Remaining in the source folders, as planned: the series that were already separate
-(`Agatha Christie` 154 mkv: Poirot, Marple, Hjerson; `Heiter bis tödlich` 20 mkv: Fuchs und Gans,
-München 7; `The Killing` 56; `Ägypten` 6 "Ägyptens ..." recordings). `Miss Fishers` and
-`Es war einmal` are empty except for a stray `log.txt`; remove them once the rescan confirmed the
-move. A library rescan is required before the app sees the new paths. Source: `state/library-index.json`
+Follow-up the same day: the already-separate Agatha series were split too - Poirot 126,
+Marple 23, Hjerson 4 and one one-off into `Agatha Christie - Poirot`, `- Marple`, `- Hjerson`,
+`- Einzelfilme` (521 files including sidecars; rollback in `agatha-poirot-marple-done.csv`). The
+old `Agatha Christie` folder now holds only `.actors` and `log.txt`.
+
+Still in the source folders: `Heiter bis tödlich` 20 mkv (Fuchs und Gans, München 7),
+`The Killing` 56, `Ägypten` 6 "Ägyptens ..." recordings; `Miss Fishers` and `Es war einmal` are
+empty except for a stray `log.txt`. A library rescan is required before the app sees the new
+paths. Source: `state/library-index.json`
 (69,562 recordings) and `state/library-metadata.sqlite` of the live instance. The method and the
 execution steps are in this file; the concrete per-file moves are in `library-series-split.csv`
 (403 rows, workspace root, not committed).
