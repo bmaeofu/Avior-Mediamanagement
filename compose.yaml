@@ -66,6 +66,13 @@ services:
       # Characters of one tool result the chat sends to the model.
       LLM_CHAT_RESULT_CHARS: ${LLM_CHAT_RESULT_CHARS:-6000}
       LLM_CHAT_HISTORY_MESSAGES: ${LLM_CHAT_HISTORY_MESSAGES:-12}
+      # "think": false is the same switch as REASONING_EFFORT=none; leave empty
+      # when the effort variable is set.
+      LLM_CHAT_THINK: ${LLM_CHAT_THINK:-}
+      # First attempt and retry budget per endpoint, in seconds.
+      LLM_CHAT_TIMEOUT_SECONDS: ${LLM_CHAT_TIMEOUT_SECONDS:-}
+      LLM_CHAT_SLOW_TIMEOUT_SECONDS: ${LLM_CHAT_SLOW_TIMEOUT_SECONDS:-}
+      LLM_CHAT_FALLBACK_THINK: ${LLM_CHAT_FALLBACK_THINK:-}
       # The film database container; the proxy connects to it under this hostname.
       MOVIE_DB_URL: http://movie-db:3000
     depends_on:
