@@ -141,6 +141,20 @@ def test_contains_and_text_equality_ignore_case() -> None:
     assert result["total"] == 2
 
 
+def test_recorded_year_is_a_plain_number() -> None:
+    rows = [
+        {"recorded_at": "2026-11-01T20:15", "recorded_year": 2026},
+        {"recorded_at": "2024-01-05T20:15", "recorded_year": 2024},
+        {"recorded_at": None, "recorded_year": None},
+    ]
+    result = dataquery.run_query(
+        rows,
+        source="library",
+        filters='[{"field": "recorded_year", "op": "=", "value": 2026}]',
+    )
+    assert [row["recorded_at"] for row in result["rows"]] == ["2026-11-01T20:15"]
+
+
 def test_date_equality_compares_the_day() -> None:
     result = dataquery.run_query(
         LIBRARY,

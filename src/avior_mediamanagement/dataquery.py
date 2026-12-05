@@ -29,6 +29,11 @@ FIELDS: dict[str, dict[str, str]] = {
         "audio_channels": "number",
         "duration_minutes": "number",
         "recorded_at": "date",
+        # The recording year as a number: "Krimis mit Aufnahmejahr 2026" is an
+        # equality on this, not on `year` (the work's release year). Measured:
+        # the model read "Aufnahmejahr" as `year` and answered 222 instead of
+        # the 1,753 recordings that actually carry a 2026 date.
+        "recorded_year": "number",
         "modified": "date",
     },
     "epg": {
@@ -80,8 +85,36 @@ class QueryError(ValueError):
     """A query the model can fix: the message names the valid choices."""
 
 
+# What a name does not say by itself. Short, because the whole schema travels
+# in every request; only the fields that were misread in practice.
+HINTS: dict[str, dict[str, str]] = {
+    "library": {
+        "year": "release year of the work, not when it was recorded",
+        "recorded_at": "date it was recorded (broadcast)",
+        "recorded_year": "year of recorded_at - use this for 'Aufnahmejahr'",
+        "modified": "file modification time, not the recording date",
+        "log_status": "quality verdict from the Avior log",
+        "audio_channels": "highest track count",
+    },
+    "epg": {
+        "action": "decision of the rules: include, exclude, unresolved",
+        "timer_action": "what the plan does: add, keep, skip, not-applicable",
+        "timer_reason": "the plan's reason, verbatim",
+    },
+    "timer": {
+        "in_library": "a library copy of the work already exists",
+        "runtime_minutes": "planned length, not measured",
+        "status": "managed (created here) or external (never modified)",
+    },
+}
+
+
 def _fields_text(source: str) -> str:
-    return ", ".join(f"{name}:{kind}" for name, kind in FIELDS[source].items())
+    hints = HINTS.get(source, {})
+    return ", ".join(
+        f"{name}:{kind}" + (f" ({hints[name]})" if name in hints else "")
+        for name, kind in FIELDS[source].items()
+    )
 
 
 def describe() -> str:

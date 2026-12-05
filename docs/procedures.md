@@ -262,6 +262,10 @@ fields and their types are published in the tool description and in
 are `count sum avg min max`; `limit` is capped at 200 and `total` always counts
 every match. Missing values never match a comparison (`exists` tests for them),
 text compares case-insensitively, numbers numerically, dates on the day.
+`year` is the work's release year; `recorded_at`/`recorded_year` describe the
+recording. "How many crime films recorded in 2026" is an equality on
+`recorded_year`, not on `year` - measured, the two differ by a factor of eight
+on the live index (1,753 recordings vs 222 productions dated 2026).
 
 Nothing is executed but this interpreter (`src/avior_mediamanagement/dataquery.py`):
 no SQL, no code, no file or network access. A wrong field or operator is answered

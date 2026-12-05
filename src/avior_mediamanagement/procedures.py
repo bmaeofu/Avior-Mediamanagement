@@ -2819,6 +2819,12 @@ def library_query_rows(
             if movie.modified
             else None
         )
+        recorded_at = _library_recorded_at_for(movie, indexed_metadata)
+        recorded_year = (
+            int(recorded_at[:4])
+            if recorded_at and recorded_at[:4].isdigit()
+            else None
+        )
         rows.append(
             {
                 "title": movie.search_name or movie.path.stem,
@@ -2830,7 +2836,8 @@ def library_query_rows(
                 "height": movie.height,
                 "audio_channels": max(movie.audio_channels) if movie.audio_channels else None,
                 "duration_minutes": minutes,
-                "recorded_at": _library_recorded_at_for(movie, indexed_metadata),
+                "recorded_at": recorded_at,
+                "recorded_year": recorded_year,
                 "modified": modified,
             }
         )

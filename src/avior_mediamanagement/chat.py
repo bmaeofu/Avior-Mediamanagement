@@ -838,6 +838,10 @@ die unbelegte Zeile oder korrigiere die Zahl, statt die Antwort zu senden.
     es mit einem Fehler, nennt die Meldung die gültigen Felder - korrigiere die
     Abfrage und rufe es erneut auf, statt die Zahl zu raten. Zähle nie die Zeilen
     selbst: die Gesamtzahl steht in `total`, `rows` ist durch `limit` gekappt.
+    `year` ist das Erscheinungsjahr des Werks, `recorded_at` das Aufnahmedatum
+    und `recorded_year` dessen Jahr. "Aufnahmejahr", "aufgenommen 2026" oder
+    "Folgen aus 2026" filtern `recorded_year` (oder `recorded_at` von 2026-01-01
+    bis 2026-12-31), niemals `year`.
     Die festen Werkzeuge bleiben die erste Wahl, wo sie die Frage schon
     beantworten.
 """

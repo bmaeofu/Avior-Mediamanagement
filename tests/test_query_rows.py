@@ -49,6 +49,7 @@ def test_library_rows_publish_the_scanned_fields(tmp_path: Path) -> None:
             "audio_channels": 6,
             "duration_minutes": 45,
             "recorded_at": "2026-11-20T19:38:00",
+            "recorded_year": 2026,
             "modified": datetime.fromtimestamp(movie.modified).isoformat(timespec="minutes"),
         }
     ]
@@ -60,6 +61,7 @@ def test_library_rows_fall_back_to_the_file_fields() -> None:
     assert row["year"] == 1999
     assert row["duration_minutes"] == 90
     assert row["recorded_at"] is None
+    assert row["recorded_year"] is None
     assert row["audio_channels"] == 6
 
 
