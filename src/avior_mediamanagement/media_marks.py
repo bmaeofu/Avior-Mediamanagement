@@ -337,6 +337,22 @@ class MediaMarks:
             self.bind(username, work_key, candidates)
         return {"watched": state["watched"], "wanted": state["wanted"]}
 
+    def ids_with_rating(
+        self, username: str, minimum: float, maximum: float
+    ) -> frozenset[int]:
+        """TMDB ids whose own rating lies in the range, for the library filter.
+
+        The BEWERTUNG column shows this rating (1-5 stars), not the film
+        database's IMDb value; filtering it must use the same number.
+        """
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT DISTINCT tmdb_id FROM media_marks WHERE username = ?"
+                " AND tmdb_id IS NOT NULL AND rating BETWEEN ? AND ?",
+                (username, minimum, maximum),
+            ).fetchall()
+        return frozenset(int(row["tmdb_id"]) for row in rows)
+
     def set_rating(self, username: str, tmdb_id: int, sterne: int) -> None:
         self._update(username, work_key_for_tmdb(tmdb_id), rating=sterne)
 

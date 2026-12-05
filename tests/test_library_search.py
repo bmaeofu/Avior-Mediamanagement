@@ -509,3 +509,19 @@ def test_the_rating_filter_counts_only_rated_recordings_inside_the_range() -> No
         "SOKO Wismar - Geklaut",
     }
     assert library_search(LIBRARY, ratings=ratings, min_rating=9.5)["total"] == 0
+
+
+def test_the_own_rating_filter_uses_the_work_id() -> None:
+    """The BEWERTUNG column is the account's 1-5 rating, not the IMDb value."""
+    movies = [movie("Mit Bewertung", "Spielfilm"), movie("Ohne Bewertung", "Spielfilm")]
+    tmdb = {
+        movies[0].path.as_posix(): 1,
+        movies[1].path.as_posix(): 2,
+    }
+
+    result = library_search(
+        movies, mark_rating_ids=frozenset({1}), tmdb_of=tmdb.get
+    )
+
+    assert result["total"] == 1
+    assert result["recordings"][0]["name"] == "Mit Bewertung"

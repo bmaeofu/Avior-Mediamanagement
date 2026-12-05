@@ -1839,6 +1839,7 @@ def library_search(
     ratings: Mapping[str, float] | None = None,
     min_rating: float | None = None,
     max_rating: float | None = None,
+    mark_rating_ids: frozenset[int] | None = None,
 ) -> dict[str, object]:
     """The recordings in the index that match a title fragment or a genre.
 
@@ -2037,6 +2038,10 @@ def library_search(
                 and (min_rating is None or rating_for(movie) >= min_rating)
                 and (max_rating is None or rating_for(movie) <= max_rating)
             )
+        )
+        and (
+            mark_rating_ids is None
+            or (tmdb_of is not None and tmdb_of(movie.path.as_posix()) in mark_rating_ids)
         )
     ]
     if sort == "duration":

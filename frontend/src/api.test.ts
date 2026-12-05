@@ -75,6 +75,22 @@ describe("timer service API", () => {
     expect(url).toContain("max_rating=8.5");
   });
 
+  it("sends the account's own rating range", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ recordings: [], total: 0 }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await getLibrary({ minMarkRating: 4, maxMarkRating: 5 });
+
+    const url = String(fetchMock.mock.calls[0][0]);
+    expect(url).toContain("min_mark_rating=4");
+    expect(url).toContain("max_mark_rating=5");
+  });
+
   it("keeps a max rating of zero instead of dropping it", async () => {
     const fetchMock = vi.fn().mockResolvedValue(
       new Response(JSON.stringify({ recordings: [], total: 0 }), {

@@ -123,6 +123,8 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
   const libraryYearTo = ref("");
   const libraryMinRating = ref("");
   const libraryMaxRating = ref("");
+  const libraryMinOwnRating = ref("");
+  const libraryMaxOwnRating = ref("");
   const libraryLimit = ref(100);
   const libraryOffset = ref(0);
   const libraryResult = shallowRef<LibraryResponse | null>(null);
@@ -239,6 +241,12 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
         maxRating: libraryMaxRating.value.trim()
           ? Number(libraryMaxRating.value)
           : null,
+        minMarkRating: libraryMinOwnRating.value.trim()
+          ? Number(libraryMinOwnRating.value)
+          : null,
+        maxMarkRating: libraryMaxOwnRating.value.trim()
+          ? Number(libraryMaxOwnRating.value)
+          : null,
         limit: libraryLimit.value,
         offset: libraryOffset.value,
       });
@@ -270,6 +278,12 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
           : null,
         maxRating: libraryMaxRating.value.trim()
           ? Number(libraryMaxRating.value)
+          : null,
+        minMarkRating: libraryMinOwnRating.value.trim()
+          ? Number(libraryMinOwnRating.value)
+          : null,
+        maxMarkRating: libraryMaxOwnRating.value.trim()
+          ? Number(libraryMaxOwnRating.value)
           : null,
         limit: libraryLimit.value,
         offset: libraryOffset.value,
@@ -516,6 +530,8 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
     libraryYearTo.value = "";
     libraryMinRating.value = "";
     libraryMaxRating.value = "";
+    libraryMinOwnRating.value = "";
+    libraryMaxOwnRating.value = "";
     suppressSortWatch = true;
     librarySortField.value = null;
     librarySortDescending.value = false;
@@ -977,6 +993,8 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
     libraryYearTo,
     libraryMinRating,
     libraryMaxRating,
+    libraryMinOwnRating,
+    libraryMaxOwnRating,
     libraryLengthRanges,
     libraryLogStatuses,
     libraryLimit,

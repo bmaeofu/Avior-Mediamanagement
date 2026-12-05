@@ -598,7 +598,7 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
             min="0"
             max="10"
             step="0.1"
-            :label="t('Rating from')"
+            :label="t('IMDb from')"
             density="compact"
             hide-details
             clearable
@@ -611,7 +611,33 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
             min="0"
             max="10"
             step="0.1"
-            :label="t('Rating to')"
+            :label="t('IMDb to')"
+            density="compact"
+            hide-details
+            clearable
+            @update:model-value="library.loadLibrary(true)"
+          />
+          <v-text-field
+            v-model="library.libraryMinOwnRating.value"
+            class="filter-narrow"
+            type="number"
+            min="1"
+            max="5"
+            step="1"
+            :label="t('Own rating from')"
+            density="compact"
+            hide-details
+            clearable
+            @update:model-value="library.loadLibrary(true)"
+          />
+          <v-text-field
+            v-model="library.libraryMaxOwnRating.value"
+            class="filter-narrow"
+            type="number"
+            min="1"
+            max="5"
+            step="1"
+            :label="t('Own rating to')"
             density="compact"
             hide-details
             clearable

@@ -3769,6 +3769,8 @@ def create_app(
         max_minutes: int | None = None,
         min_rating: float | None = None,
         max_rating: float | None = None,
+        min_mark_rating: float | None = None,
+        max_mark_rating: float | None = None,
         mark_status: str | None = None,
     ):
         """Search and page the recording index the last cycle built.
@@ -3797,6 +3799,30 @@ def create_app(
         ):
             raise HTTPException(
                 status_code=400, detail="Bewertung von ist größer als bis"
+            )
+        # The account's own rating is 1-5 stars; the BEWERTUNG column shows it.
+        for bound in (min_mark_rating, max_mark_rating):
+            if bound is not None and not 1 <= bound <= 5:
+                raise HTTPException(
+                    status_code=400, detail="Eigene Bewertung liegt zwischen 1 und 5"
+                )
+        if (
+            min_mark_rating is not None
+            and max_mark_rating is not None
+            and min_mark_rating > max_mark_rating
+        ):
+            raise HTTPException(
+                status_code=400, detail="Eigene Bewertung von ist größer als bis"
+            )
+        if mark_user is None or (
+            min_mark_rating is None and max_mark_rating is None
+        ):
+            mark_rating_ids = None
+        else:
+            mark_rating_ids = service.media_marks.ids_with_rating(
+                mark_user,
+                min_mark_rating if min_mark_rating is not None else 1,
+                max_mark_rating if max_mark_rating is not None else 5,
             )
         new_days: int | None = None
         if mark_user is None or mark_status is None:
@@ -3861,7 +3887,11 @@ def create_app(
                     year_to=year_to,
                     episode_patterns=service.config.series.episode_patterns,
                     mark_status_ids=mark_status_ids,
-                    tmdb_of=service.works.tmdb_for if mark_status_ids is not None else None,
+                    tmdb_of=(
+                        service.works.tmdb_for
+                        if mark_status_ids is not None or mark_rating_ids is not None
+                        else None
+                    ),
                     new_days=new_days,
                     indexed_metadata=metadata_worker.rows,
                     genre_filter=genre,
@@ -3876,6 +3906,7 @@ def create_app(
                     ),
                     min_rating=min_rating,
                     max_rating=max_rating,
+                    mark_rating_ids=mark_rating_ids,
                 )
 
         result = await asyncio.to_thread(search, limit, offset, sort)

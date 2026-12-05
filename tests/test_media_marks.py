@@ -197,3 +197,18 @@ def test_the_two_old_files_are_read_once(tmp_path: Path) -> None:
         tmp_path / "library-marks.sqlite", tmp_path / "movie-user-data.sqlite"
     ) == 0
     marks.close()
+
+
+def test_ids_with_rating_selects_the_account_and_the_range(tmp_path: Path) -> None:
+    from avior_mediamanagement.media_marks import MediaMarks
+
+    marks = MediaMarks(tmp_path / "media-marks.sqlite")
+    marks.set_rating("anna", 1, 5)
+    marks.set_rating("anna", 2, 3)
+    marks.set_rating("anna", 3, 4)
+    marks.set_rating("bert", 1, 4)
+
+    assert marks.ids_with_rating("anna", 4, 5) == frozenset({1, 3})
+    assert marks.ids_with_rating("anna", 1, 3) == frozenset({2})
+    assert marks.ids_with_rating("bert", 4, 5) == frozenset({1})
+    assert marks.ids_with_rating("anna", 5, 5) == frozenset({1})
