@@ -833,3 +833,37 @@ def test_a_host_that_failed_is_named_in_the_answer() -> None:
     skipped = result["skipped"]
     assert any(entry["model"] == "gemini-2.5-flash" for entry in skipped)
     assert any("500" in str(entry["reason"]) for entry in skipped)
+
+
+def test_a_rejected_request_names_the_host_answer() -> None:
+    """The host's 400 body names the rejected field; keep it for the operator."""
+    from avior_mediamanagement.chat import ChatUnavailable
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            400, json={"error": {"message": "Unknown name reason_effort"}}
+        )
+
+    async def run() -> None:
+        transport = httpx.MockTransport(handler)
+        async with httpx.AsyncClient(transport=transport) as client:
+            await chat(
+                endpoints=[
+                    {
+                        "base_url": "https://generativelanguage.example/openai",
+                        "model": "gemini-3.5-flash-lite",
+                        "api": "openai",
+                        "api_key": "key",
+                    }
+                ],
+                messages=[{"role": "user", "content": "Hallo"}],
+                run_tool=lambda name, arguments: _no_tool(name, arguments),
+                client=client,
+                now=datetime(2026, 10, 30, 21, 15, tzinfo=BERLIN),
+            )
+
+    with pytest.raises(ChatUnavailable) as caught:
+        asyncio.run(run())
+
+    reason = caught.value.attempts[0]["reason"]
+    assert "Unknown name reason_effort" in reason

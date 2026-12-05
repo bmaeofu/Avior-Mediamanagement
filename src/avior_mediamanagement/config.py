@@ -522,6 +522,10 @@ class ChatConfig(StrictModel):
     # Default budgets for a host that names none of its own.
     timeout_seconds: float | None = Field(default=None, gt=0, le=600)
     slow_timeout_seconds: float | None = Field(default=None, gt=0, le=900)
+    # "configured" tries the primary first and the fallback only when it fails;
+    # "fastest" reorders by readiness, which suits two local instances but
+    # starves a hosted primary in favour of a warm local one.
+    preference: Literal["configured", "fastest"] = "configured"
     num_ctx: int | None = Field(default=None, ge=512, le=131072)
     reasoning: Literal["none", "minimal", "low", "medium", "high"] | None = None
     fallback: ChatEndpoint | None = None
@@ -867,6 +871,8 @@ def load_config(path: str | Path, environ: Mapping[str, str] | None = None) -> A
         chat["timeout_seconds"] = value
     if value := chat_env("SLOW_TIMEOUT_SECONDS"):
         chat["slow_timeout_seconds"] = value
+    if value := chat_env("ORDER"):
+        chat["preference"] = value
     # "think: false" is what Ollama calls it; both spellings set the same field.
     think = chat_env("THINK").lower()
     if think in {"false", "0", "no", "off"}:

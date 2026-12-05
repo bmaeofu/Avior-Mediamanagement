@@ -74,6 +74,9 @@ services:
       LLM_CHAT_FALLBACK_TIMEOUT_SECONDS: ${LLM_CHAT_FALLBACK_TIMEOUT_SECONDS:-}
       LLM_CHAT_FALLBACK_SLOW_TIMEOUT_SECONDS: ${LLM_CHAT_FALLBACK_SLOW_TIMEOUT_SECONDS:-}
       # --- Chat: behaviour shared by both hosts -------------------------------
+      # configured = primary first, fallback only on failure; fastest = reorder
+      # by readiness (suits two local instances, starves a hosted primary).
+      LLM_CHAT_ORDER: ${LLM_CHAT_ORDER:-configured}
       # Characters of one tool result the chat sends to the model.
       LLM_CHAT_RESULT_CHARS: ${LLM_CHAT_RESULT_CHARS:-6000}
       # Conversation messages sent with the next turn.

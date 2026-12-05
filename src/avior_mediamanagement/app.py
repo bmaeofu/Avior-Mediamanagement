@@ -4867,6 +4867,9 @@ def create_app(
                     if config.llm.chat is not None
                     else 90.0
                 ),
+                preference=(
+                    config.llm.chat.preference if config.llm.chat is not None else "configured"
+                ),
                 ready_timeout=(
                     config.llm.chat.ready_timeout_seconds
                     if config.llm.chat is not None
@@ -4879,6 +4882,15 @@ def create_app(
                 ),
                 path_exists=service.path_exists,
             )
+        except chat_module.ChatUnavailable as exc:
+            reasons = "; ".join(
+                f"{entry.get('model') or entry.get('base_url')}: {entry.get('reason')}"
+                for entry in exc.attempts
+            )
+            raise HTTPException(
+                status_code=502,
+                detail=f"kein Chat-Host hat geantwortet: {reasons or exc}",
+            ) from exc
         except httpx.HTTPError as exc:
             raise HTTPException(status_code=502, detail=f"chat model failed: {exc}") from exc
         # Every turn is archived: "continue" picks one of these up. A turn that

@@ -84,7 +84,12 @@ async def _turn(
             # The generation is stochastic even at low temperature, so one
             # repeat usually produces a valid call.
             response = await http.post(base + "/api/chat", json=payload, timeout=timeout)
-        response.raise_for_status()
+        if response.status_code >= 400:
+            raise httpx.HTTPStatusError(
+                f"{response.status_code} {response.reason_phrase}: {response.text[:300]}",
+                request=response.request,
+                response=response,
+            )
         message = response.json()["message"]
         # Native shape, kept as received: the follow-up assistant message must
         # repeat it verbatim, with the arguments as an object, or the next turn
@@ -109,12 +114,22 @@ async def _turn(
     response = await http.post(
         base + "/chat/completions", json=body, headers=headers, timeout=timeout
     )
-    if response.status_code == 400 and "reasoning" in response.text.casefold():
+    if response.status_code == 400 and "reasoning_effort" in body:
+        # The field is our own addition and optional. Google answers a bare
+        # "Request contains an invalid argument." for the OpenAI spelling, so the
+        # body text cannot be the test: any 400 drops it and retries once.
         body.pop("reasoning_effort", None)
         response = await http.post(
             base + "/chat/completions", json=body, headers=headers, timeout=timeout
         )
-    response.raise_for_status()
+    if response.status_code >= 400:
+        # A bare "400 Bad Request" leaves the operator guessing which field the
+        # host rejected; the answer itself names it.
+        raise httpx.HTTPStatusError(
+            f"{response.status_code} {response.reason_phrase}: {response.text[:300]}",
+            request=response.request,
+            response=response,
+        )
     return response.json()["choices"][0]["message"]
 
 
@@ -853,6 +868,16 @@ _LOADED_CACHE: dict[str, tuple[float, str]] = {}
 _LOADED_TTL = 15.0
 
 
+class ChatUnavailable(RuntimeError):
+    """No configured host answered, with one entry per failed endpoint."""
+
+    def __init__(self, attempts: Sequence[Mapping[str, object]], last_error: Exception | None) -> None:
+        super().__init__("no chat endpoint answered")
+        self.attempts = list(attempts)
+        if last_error is not None:
+            self.__cause__ = last_error
+
+
 def _headers(endpoint: Mapping[str, object]) -> dict[str, str]:
     """The bearer token an OpenAI-compatible host needs; Ollama needs none."""
     key = str(endpoint.get("api_key") or "").strip()
@@ -970,6 +995,7 @@ async def _preferred(
     endpoints: Sequence[Mapping[str, object]],
     ready_timeout: float = 5.0,
     load_timeout: float = 15.0,
+    preference: str = "configured",
 ) -> list[Mapping[str, object]]:
     """The endpoints in the order to try them.
 
@@ -980,6 +1006,16 @@ async def _preferred(
     3. When no host has our model loaded, the first one is told to load it and gets
        `load_timeout` seconds to do so; measured 13 s for a 3.9 GB quantisation.
     """
+    if preference != "fastest":
+        # The operator named a primary and a fallback: that order is the
+        # contract. A hosted primary would otherwise lose against a warm local
+        # fallback on every turn and never be used.
+        if endpoints and endpoints[0].get("api") == "ollama":
+            state = await _model_state(http, endpoints[0])
+            if state == "empty":
+                await _load(http, endpoints[0], load_timeout)
+        return list(endpoints)
+
     states = await asyncio.gather(
         *(_model_state(http, endpoint) for endpoint in endpoints), return_exceptions=True
     )
@@ -1023,6 +1059,7 @@ async def chat(
     slow_timeout: float = 90.0,
     ready_timeout: float = 5.0,
     load_timeout: float = 15.0,
+    preference: str = "configured",
     client: httpx.AsyncClient | None = None,
     result_chars: int = 6000,
     history: int = 30,
@@ -1089,7 +1126,9 @@ async def chat(
         for _round in range(MAX_ROUNDS):
             # Re-ordered every round: an endpoint that just timed out is tried
             # last in the next one, so its budget is not spent twice.
-            ordered = await _preferred(http, endpoints, ready_timeout, load_timeout)
+            ordered = await _preferred(
+                http, endpoints, ready_timeout, load_timeout, preference
+            )
             # The window is known per endpoint, so the request is trimmed to fit it
             # automatically. Trimming keeps the
             # newest turns, which is what a follow-up refers to.
@@ -1136,7 +1175,7 @@ async def chat(
                 if choice is not None:
                     break
             if choice is None:
-                raise last_error or RuntimeError("no chat endpoint answered")
+                raise ChatUnavailable(skipped, last_error)
             calls = choice.get("tool_calls") or []
             if not calls:
                 answer = (choice.get("content") or "").strip()
