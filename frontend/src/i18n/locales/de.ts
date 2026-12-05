@@ -473,6 +473,8 @@ export const de: Record<string, string> = {
   "{count} recordings": "{count} Aufnahmen",
   "scanned {when}": "gescannt {when}",
   "Page {page} of {pages}": "Seite {page} von {pages}",
+  "{shown} of {total} recordings": "{shown} von {total} Aufnahmen",
+  "{shown} of {total} series": "{shown} von {total} Serien",
   "Showing {from}–{to} of {total}": "Treffer {from}–{to} von {total}",
   "{count} events": "{count} Sendungen",
   "Include {count}": "{count} aufnehmen",

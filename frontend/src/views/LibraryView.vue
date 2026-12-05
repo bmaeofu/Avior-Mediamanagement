@@ -15,7 +15,7 @@ import {
   type DataTableColumn,
   type StatusTone,
 } from "../components/ui";
-import { actionColor, resolutionScore } from "../composables/formatters";
+import { actionColor, dateLocaleTag, resolutionScore } from "../composables/formatters";
 import { useAppState } from "../composables/useAppState";
 import type { LibrarySortField, SeriesCatalogSortField } from "../composables/useLibraryState";
 import { useRowSelection } from "../composables/useRowSelection";
@@ -780,6 +780,15 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
               </div>
               <StatusPill tone="neutral">
                 {{
+                  t("{shown} of {total} recordings", {
+                    shown: library.libraryResult.value?.returned ?? 0,
+                    total:
+                      (library.libraryResult.value?.total_exact === false ? "~" : "") +
+                      (library.libraryResult.value?.total ?? 0).toLocaleString(dateLocaleTag()),
+                  })
+                }}
+                ·
+                {{
                   t("Page {page} of {pages}", {
                     page: library.libraryPageNumber.value,
                     pages: library.libraryPageCount.value,
@@ -1242,6 +1251,13 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
                 </RowActionBtn>
               </div>
               <StatusPill tone="neutral">
+                {{
+                  t("{shown} of {total} series", {
+                    shown: library.seriesCatalogResult.value?.returned ?? 0,
+                    total: (library.seriesCatalogResult.value?.total ?? 0).toLocaleString(dateLocaleTag()),
+                  })
+                }}
+                ·
                 {{
                   t("Page {page} of {pages}", {
                     page: library.seriesCatalogPageNumber.value,
