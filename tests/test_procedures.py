@@ -2023,3 +2023,81 @@ def test_the_newest_recordings_follow_the_recording_date() -> None:
     ]
     assert result["newest_recorded"][0]["episode"] == "Der Neue"
     assert all("recorded_at" in row for row in result["library"])
+
+
+def test_a_short_series_name_does_not_pull_in_other_series() -> None:
+    """The former substring fallback mixed SOKO Köln and a Sokolov concert in."""
+    library = [
+        recording("SOKO - Betrogen"),
+        recording("SOKO Köln - Wut"),
+        recording("SOKO Leipzig - Wir sehen uns gestern"),
+        recording("David Fray und Valery Sokolov in Verbier - Beethoven Sonate"),
+    ]
+
+    result = series_episodes(
+        "SOKO",
+        decisions=[],
+        timer_rows=[],
+        library=library,
+        patterns=(),
+        today=date(2026, 11, 1),
+    )
+
+    assert [row["episode"] for row in result["library"]] == ["Betrogen"]
+
+
+def test_a_multi_word_phrase_still_finds_its_series() -> None:
+    """The fallback exists for "in aller", not for partial single words."""
+    library = [recording("In aller Freundschaft (1000) - Ringtausch")]
+
+    result = series_episodes(
+        "in aller",
+        decisions=[],
+        timer_rows=[],
+        library=library,
+        patterns=(),
+        today=date(2026, 11, 1),
+    )
+
+    assert result["library_count"] == 1
+    assert [row["episode"] for row in result["library"]] == [
+        "Ringtausch"
+    ] or result["library"][0]["episode"].startswith("Ringtausch")
+
+
+def test_a_shared_folder_does_not_merge_distinct_series_from_their_sidecars() -> None:
+    """SOKO 5113, SOKO Köln and SOKO Leipzig share one folder on the share."""
+    koeln = replace(
+        recording("SOKO Köln - Wut"),
+        path=Path("/media/tv/KrimiHD/SOKO/SOKO Köln - Wut.mkv"),
+    )
+    leipzig = replace(
+        recording("SOKO Leipzig - Windschatten"),
+        path=Path("/media/tv/KrimiHD/SOKO/SOKO Leipzig - Windschatten.mkv"),
+    )
+    metadata = {
+        koeln.path.as_posix(): {"series_name": "SOKO Köln"},
+        leipzig.path.as_posix(): {"series_name": "SOKO Leipzig"},
+    }
+
+    koeln_result = series_episodes(
+        "SOKO Köln",
+        decisions=[],
+        timer_rows=[],
+        library=[koeln, leipzig],
+        patterns=(),
+        indexed_metadata=metadata,
+        today=date(2026, 11, 1),
+    )
+    assert [row["episode"] for row in koeln_result["library"]] == ["Wut"]
+
+    soko_result = series_episodes(
+        "SOKO",
+        decisions=[],
+        timer_rows=[],
+        library=[koeln, leipzig],
+        patterns=(),
+        indexed_metadata=metadata,
+        today=date(2026, 11, 1),
+    )
+    assert soko_result["library_count"] == 0

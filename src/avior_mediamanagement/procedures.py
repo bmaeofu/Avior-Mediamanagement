@@ -966,15 +966,27 @@ def _indexed_series_name(
 ) -> str | None:
     # The series folder wins over the sidecar: its Title names the episode
     # ("Der Bozen-Krimi - Blutrache"), which would make every film its own series.
-    folder = _folder_series_name(movie)
-    if folder:
-        return _PART_MARKER.sub("", folder).strip() or folder
+    # A *shared* bucket folder must not merge distinct series: "SOKO" holds the
+    # 5113, Köln, Leipzig and Potsdam files, and their sidecars name each series
+    # more precisely ("SOKO Köln"). Only that more specific name may win.
     row = indexed_metadata.get(movie.path.as_posix())
     value = row.get("series_name") if row is not None else None
-    name = value.strip() if isinstance(value, str) else ""
-    if not name:
-        return None
-    return _PART_MARKER.sub("", name).strip() or name
+    name = _PART_MARKER.sub("", value.strip()) if isinstance(value, str) else ""
+    name = name.strip()
+    folder = _folder_series_name(movie)
+    if folder:
+        # Only a short, name-like suffix wins ("SOKO Köln" over "SOKO"); a
+        # sidecar that continues with the episode ("Der Bozen-Krimi - Blutrache")
+        # must not turn each film into its own series.
+        rest = (
+            name[len(folder):].strip()
+            if name.casefold().startswith(folder.casefold() + " ")
+            else ""
+        )
+        if rest and not rest.startswith(("-", ":", "\u2013", "\u2014")) and len(rest.split()) == 1:
+            return name
+        return _PART_MARKER.sub("", folder).strip() or folder
+    return name or None
 
 
 def _recognized_series_keys(
@@ -1181,15 +1193,27 @@ def series_episodes(
     metadata_rows = indexed_metadata or {}
     known_series_keys = _recognized_series_keys(library_movies, patterns, metadata_rows)
     def head_matches(head: str) -> bool:
-        """The series key, or the same search syntax the library field uses.
+        """The series key, or a multi-word phrase the library knows.
 
-        "in aller" as two terms finds the series whose name includes both; the key
-        comparison alone would answer "kein Treffer" because no series is called
-        that.
+        "in aller" as two terms finds the series whose name includes both words;
+        the key comparison alone would answer "kein Treffer" because no series is
+        called that. A single word must match the key exactly: the former
+        substring fallback let "SOKO" pull in "SOKO Köln" and "SOKO Leipzig" as
+        well as a concert with a violinist called Sokolov, and those rows then
+        sat in the SOKO episode list.
         """
         if series_key(head, patterns) == wanted:
             return True
-        return bool(name.strip()) and match_query(name, name=head)
+        if any(character in name for character in '"!|:'):
+            return False
+        terms = [term for term in re.split(r"\s+", name.strip().casefold()) if term]
+        if len(terms) < 2:
+            return False
+        words = head.casefold()
+        return all(
+            re.search(rf"(?<!\w){re.escape(term)}(?!\w)", words) is not None
+            for term in terms
+        )
 
     # "Bitte In aller Freundschaft episode 334 abspielen" is a request, not a
     # series name. Before giving up, look for a series the library knows inside
