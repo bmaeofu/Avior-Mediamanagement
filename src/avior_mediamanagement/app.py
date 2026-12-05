@@ -4795,6 +4795,7 @@ def create_app(
                     "base_url": primary.base_url,
                     "model": primary.model,
                     "api": primary.api,
+                    "api_key": primary.api_key,
                     "num_ctx": primary.num_ctx,
                     "reasoning": primary.reasoning,
                 }
@@ -4814,6 +4815,7 @@ def create_app(
                     "base_url": chat_config.fallback.base_url,
                     "model": chat_config.fallback.model,
                     "api": chat_config.fallback.api,
+                    "api_key": chat_config.fallback.api_key,
                     "num_ctx": chat_config.fallback.num_ctx,
                     "reasoning": chat_config.fallback.reasoning,
                 }

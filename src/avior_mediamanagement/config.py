@@ -496,6 +496,9 @@ class ChatEndpoint(StrictModel):
     # "openai" posts to /chat/completions, "ollama" to the native /api/chat.
     # Only the native API honours num_ctx per request.
     api: Literal["openai", "ollama"] = "openai"
+    # Bearer token for an OpenAI-compatible host (Gemini's compatibility API,
+    # a hosted gateway). A local Ollama needs none.
+    api_key: str | None = None
     # Context window for this request; None keeps the model's own default.
     # Only used with api: ollama.
     num_ctx: int | None = Field(default=None, ge=512, le=131072)
@@ -510,6 +513,8 @@ class ChatConfig(StrictModel):
     base_url: str | None = None
     model: str | None = None
     api: Literal["openai", "ollama"] = "openai"
+    # Bearer token of the primary host; the fallback carries its own.
+    api_key: str | None = None
     num_ctx: int | None = Field(default=None, ge=512, le=131072)
     reasoning: Literal["none", "minimal", "low", "medium", "high"] | None = None
     fallback: ChatEndpoint | None = None
@@ -554,6 +559,7 @@ class ChatConfig(StrictModel):
             base_url=self.base_url,
             model=self.model,
             api=self.api,
+            api_key=self.api_key,
             num_ctx=self.num_ctx,
             reasoning=self.reasoning,
         )
@@ -831,6 +837,13 @@ def load_config(path: str | Path, environ: Mapping[str, str] | None = None) -> A
         chat["model"] = env["OLLAMA_CHAT_MODEL"]
     if env.get("OLLAMA_CHAT_API"):
         chat["api"] = env["OLLAMA_CHAT_API"]
+    # A hosted, OpenAI-compatible host (Gemini's compatibility API) needs a
+    # bearer token; the local fallback needs none.
+    if env.get("LLM_CHAT_API_KEY"):
+        chat["api_key"] = env["LLM_CHAT_API_KEY"]
+    fallback_chat = chat.get("fallback")
+    if env.get("LLM_CHAT_FALLBACK_API_KEY") and isinstance(fallback_chat, dict):
+        fallback_chat["api_key"] = env["LLM_CHAT_FALLBACK_API_KEY"]
     if env.get("OLLAMA_CHAT_NUM_CTX"):
         chat["num_ctx"] = env["OLLAMA_CHAT_NUM_CTX"]
     if env.get("OLLAMA_CHAT_TIMEOUT_SECONDS"):

@@ -105,10 +105,15 @@ async def _turn(
         # OpenAI-compatible servers spell it this way; models that cannot think
         # reject the field, and the retry below drops it.
         body["reasoning_effort"] = endpoint["reasoning"]
-    response = await http.post(base + "/chat/completions", json=body, timeout=timeout)
+    headers = _headers(endpoint)
+    response = await http.post(
+        base + "/chat/completions", json=body, headers=headers, timeout=timeout
+    )
     if response.status_code == 400 and "reasoning" in response.text.casefold():
         body.pop("reasoning_effort", None)
-        response = await http.post(base + "/chat/completions", json=body, timeout=timeout)
+        response = await http.post(
+            base + "/chat/completions", json=body, headers=headers, timeout=timeout
+        )
     response.raise_for_status()
     return response.json()["choices"][0]["message"]
 
@@ -848,6 +853,12 @@ _LOADED_CACHE: dict[str, tuple[float, str]] = {}
 _LOADED_TTL = 15.0
 
 
+def _headers(endpoint: Mapping[str, object]) -> dict[str, str]:
+    """The bearer token an OpenAI-compatible host needs; Ollama needs none."""
+    key = str(endpoint.get("api_key") or "").strip()
+    return {"Authorization": f"Bearer {key}"} if key else {}
+
+
 async def _model_state(http: httpx.AsyncClient, endpoint: Mapping[str, object]) -> str:
     """What the host has in memory: our model, another one, or nothing.
 
@@ -946,7 +957,7 @@ async def _ready(
 
     started = time.monotonic()
     try:
-        await http.post(url, json=payload, timeout=budget)
+        await http.post(url, json=payload, headers=_headers(endpoint), timeout=budget)
         seconds: float | None = time.monotonic() - started
     except Exception:  # noqa: BLE001 - no answer inside the budget is the answer
         seconds = None

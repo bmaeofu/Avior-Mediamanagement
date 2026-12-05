@@ -748,3 +748,40 @@ def test_an_answer_that_ignores_the_asked_number_is_sent_back_once() -> None:
 
     assert calls["corrected"] == 1
     assert "334" in result["reply"]
+
+
+def test_an_openai_host_gets_the_configured_bearer_token() -> None:
+    """Gemini's compatibility API authenticates with a bearer token."""
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(
+            200,
+            json={"choices": [{"message": {"content": "ok", "tool_calls": []}}]},
+        )
+
+    async def run() -> dict[str, object]:
+        transport = httpx.MockTransport(handler)
+        async with httpx.AsyncClient(transport=transport) as client:
+            return await chat(
+                endpoints=[
+                    {
+                        "base_url": "https://generativelanguage.example/openai",
+                        "model": "gemini-2.5-flash",
+                        "api": "openai",
+                        "api_key": "test-key",
+                    }
+                ],
+                messages=[{"role": "user", "content": "Hallo"}],
+                run_tool=lambda name, arguments: _no_tool(name, arguments),
+                client=client,
+                now=datetime(2026, 10, 30, 21, 15, tzinfo=BERLIN),
+            )
+
+    asyncio.run(run())
+
+    assert seen
+    assert all(
+        request.headers.get("authorization") == "Bearer test-key" for request in seen
+    )

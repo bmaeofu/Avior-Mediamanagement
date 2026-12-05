@@ -374,9 +374,18 @@ llm:
   # num_ctx, because the OpenAI-compatible path ignores it. Leave the block out
   # to fall back to OLLAMA_BASE_URL/OLLAMA_MODEL.
   chat:
+    # Primary and fallback are just an ordered list: the first host that answers
+    # wins. For Gemini AI Studio's free tier, replace the pair with
+    #   base_url: "https://generativelanguage.googleapis.com/v1beta/openai"
+    #   model: "gemini-2.5-flash"
+    #   api: openai
+    # and put the key in LLM_CHAT_API_KEY; the local Ollama then moves into
+    # `fallback` (api: ollama). Swapping the two blocks restores local-first.
     base_url: "http://192.168.178.65:11434"
     model: "qwen3:8b"
     api: ollama
+    # Bearer token of a hosted OpenAI-compatible host; null for Ollama.
+    api_key: null
     # Measured on the live hosts (Ollama /api/ps, size_vram of the loaded model):
     #   qwen3:8b, 5.6 GB weights   4096 -> 5.30 GB 100 % VRAM
     #                              8192 -> 5.63 GB 100 %
