@@ -185,6 +185,32 @@ class LibraryMetadataIndex:
             with connection:
                 connection.executemany(_UPSERT, values)
 
+    def update_ratings_batch(self, rows: Sequence[Mapping[str, object]]) -> None:
+        """Fill only the NFO ratings of rows whose other fields are current.
+
+        A full re-read parses the log of every recording; the ratings live in a
+        small XML file, so this pass costs a fraction of that.
+        """
+        values = (
+            (
+                row.get("imdb_rating"),
+                row.get("imdb_votes"),
+                row.get("tmdb_rating"),
+                row.get("tmdb_votes"),
+                row.get("path"),
+                row.get("video_mtime"),
+            )
+            for row in rows
+        )
+        with closing(sqlite3.connect(self.path)) as connection:
+            with connection:
+                connection.executemany(
+                    "UPDATE library_metadata SET imdb_rating = ?, imdb_votes = ?,"
+                    " tmdb_rating = ?, tmdb_votes = ?, nfo_scanned = 1"
+                    " WHERE path = ? AND video_mtime = ?",
+                    values,
+                )
+
     def remove_missing(self, paths: Collection[str]) -> int:
         """Delete entries outside the current library snapshot."""
         self._audio_cache = None

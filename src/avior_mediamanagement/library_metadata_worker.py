@@ -215,7 +215,37 @@ class LibraryMetadataWorker:
         with self.lock:
             for row in rows:
                 path = str(row["path"])
-                self.rows[path] = dict(row)
+                current = self.rows.get(path)
+                if current is None:
+                    self.rows[path] = dict(row)
+                else:
+                    current.update(row)
+
+    def _read_ratings_batch(
+        self, movies: Sequence[MovieFile]
+    ) -> list[dict[str, object]]:
+        """Read only the .nfo of a batch and update the rating columns."""
+        rows: list[dict[str, object]] = []
+        for movie in movies:
+            expected_mtime = movie.modified
+            if expected_mtime is None:
+                continue
+            try:
+                if movie.path.stat().st_mtime != expected_mtime:
+                    continue
+            except OSError:
+                continue
+            rows.append(
+                {
+                    "path": movie.path.as_posix(),
+                    "video_mtime": expected_mtime,
+                    **nfo_ratings(movie.path),
+                    "nfo_scanned": 1,
+                }
+            )
+        if rows:
+            self.index.update_ratings_batch(rows)
+        return rows
 
     def _read_and_store_batch(
         self, movies: Sequence[MovieFile]
@@ -270,14 +300,21 @@ class LibraryMetadataWorker:
                     return
                 if revision != self._revision:
                     continue
-                needs_read = {
+                missing_series = {
                     path
                     for path, row in saved.items()
                     if row.get("series_name_source") is None
-                    # The rating columns and nfo_scanned arrived after the first
-                    # cache: one re-read fills them for the existing library.
-                    or not row.get("nfo_scanned")
                 }
+                # The rating columns and nfo_scanned arrived after the first
+                # cache. Rows whose other fields are current need only their
+                # .nfo read, not a log parse; the rest are fully re-enriched.
+                ratings_only = {
+                    path
+                    for path, row in saved.items()
+                    if row.get("series_name_source") is not None
+                    and not row.get("nfo_scanned")
+                }
+                needs_read = missing_series | ratings_only
                 await asyncio.to_thread(self._replace_rows, saved)
                 self._processed = len(saved) - len(needs_read)
                 self._ready = True
@@ -288,27 +325,46 @@ class LibraryMetadataWorker:
                         if movie.modified is not None
                         and (
                             movie.path.as_posix() not in saved
-                            or movie.path.as_posix() in needs_read
+                            or movie.path.as_posix() in missing_series
                         )
                     ]
-                elif needs_read:
+                elif missing_series:
                     # The cache predates title-first identity; only re-read cached paths.
                     pending = [
                         movie
                         for movie in movies
                         if movie.modified is not None
-                        and movie.path.as_posix() in needs_read
+                        and movie.path.as_posix() in missing_series
                     ]
                 else:
+                    pending = []
+                ratings_pending = [
+                    movie
+                    for movie in movies
+                    if movie.modified is not None
+                    and movie.path.as_posix() in ratings_only
+                ]
+                if not pending and not ratings_pending:
                     break
                 progressed = False
-                self._running = bool(pending)
+                self._running = bool(pending or ratings_pending)
                 try:
                     for start in range(0, len(pending), self.batch_size):
                         if self._stopping or revision != self._revision:
                             break
                         batch = pending[start : start + self.batch_size]
                         rows = await asyncio.to_thread(self._read_and_store_batch, batch)
+                        if revision != self._revision:
+                            break
+                        if rows:
+                            await asyncio.to_thread(self._merge_rows, rows)
+                            self._processed += len(rows)
+                            progressed = True
+                    for start in range(0, len(ratings_pending), self.batch_size):
+                        if self._stopping or revision != self._revision:
+                            break
+                        batch = ratings_pending[start : start + self.batch_size]
+                        rows = await asyncio.to_thread(self._read_ratings_batch, batch)
                         if revision != self._revision:
                             break
                         if rows:

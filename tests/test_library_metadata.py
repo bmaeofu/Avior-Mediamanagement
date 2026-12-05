@@ -197,3 +197,42 @@ def test_an_old_metadata_table_gains_the_rating_columns(tmp_path: Path) -> None:
         "tmdb_votes",
         "nfo_scanned",
     } <= columns
+
+
+def test_the_rating_update_touches_only_the_four_columns(tmp_path: Path) -> None:
+    from avior_mediamanagement.library_metadata import LibraryMetadataIndex
+
+    index = LibraryMetadataIndex(tmp_path / "library-metadata.sqlite")
+    index.upsert_batch(
+        [
+            {
+                "path": "/media/tv/Film.mkv",
+                "video_mtime": 1.0,
+                "year": 1999,
+                "genre": "krimi",
+                "imdb_rating": 6.0,
+                "tmdb_rating": None,
+                "nfo_scanned": 0,
+            }
+        ]
+    )
+    index.update_ratings_batch(
+        [
+            {
+                "path": "/media/tv/Film.mkv",
+                "video_mtime": 1.0,
+                "imdb_rating": 5.8,
+                "imdb_votes": 68,
+                "tmdb_rating": 5.8,
+                "tmdb_votes": 4,
+            }
+        ]
+    )
+
+    row = index.get("/media/tv/Film.mkv", 1.0)
+    assert row is not None
+    assert row["year"] == 1999
+    assert row["genre"] == "krimi"
+    assert (row["imdb_rating"], row["imdb_votes"]) == (5.8, 68)
+    assert (row["tmdb_rating"], row["tmdb_votes"]) == (5.8, 4)
+    assert row["nfo_scanned"] == 1
