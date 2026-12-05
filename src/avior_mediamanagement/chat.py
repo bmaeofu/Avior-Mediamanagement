@@ -842,7 +842,9 @@ die unbelegte Zeile oder korrigiere die Zahl, statt die Antwort zu senden.
     selbst: die Gesamtzahl steht in `total`, `rows` ist durch `limit` gekappt.
     Für "mehr als N" nimm `>` bzw. `>=` direkt; rate nicht erst mit `=` auf eine
     Spalte und wiederhole die Abfrage. "Die meisten" ist `sort` + `limit`, kein
-    Filter.
+    Filter. Ein `series`-Ergebnis ist bereits eine Zeile je Serie: für "die
+    meisten Folgen" sortierst du `episodes` ohne `group_by`; mit `group_by`
+    heißt das Feld `sum_episodes`.
     `year` ist das Erscheinungsjahr des Werks, `recorded_at` das Aufnahmedatum
     und `recorded_year` dessen Jahr. "Aufnahmejahr", "aufgenommen 2026" oder
     "Folgen aus 2026" filtern `recorded_year` (oder `recorded_at` von 2026-01-01

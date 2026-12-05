@@ -404,7 +404,7 @@ function openEpisodeHandoff(name: string | null): void {
             :tone="call.ok ? 'success' : 'error'"
             wrap
           >
-            {{ call.name }}{{ Object.keys(call.arguments).length ? " · " + Object.values(call.arguments).join(", ") : "" }}
+            {{ call.name }}{{ Object.keys(call.arguments).length ? " · " + JSON.stringify(call.arguments) : "" }}
           </StatusPill>
         </div>
 

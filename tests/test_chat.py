@@ -888,6 +888,7 @@ def test_the_query_tool_description_carries_the_schema() -> None:
     assert "library" in description and "year:number" in description
     assert "recorded_year" in description
     assert "release year" in description
+    assert "sum_episodes" in description
     assert "contains" in description
     assert spec["function"]["parameters"]["properties"]["source"]["enum"] == [
         "library",

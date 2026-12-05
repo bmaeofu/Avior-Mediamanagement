@@ -163,8 +163,11 @@ def describe() -> str:
         "title and EPG/timers by start. limit is 1-200 (default 50); total "
         "counts every match before the limit. Dates are ISO text and compare on "
         "the day ('2026-11-01'). Missing values never match a comparison; "
-        "'exists' tests for them. A wrong field or operator is answered with the "
-        "valid list - correct the query and call again."
+        "'exists' tests for them. With group_by, filter and sort by the aggregate "
+        "alias (sum_episodes), never by the raw field. The series source is "
+        "already one row per series: grouping by name is never needed to count "
+        "its episodes. A wrong field or operator is answered with the valid "
+        "list - correct the query and call again."
     )
 
 

@@ -172,6 +172,31 @@ describe("queryJumpFor", () => {
     expect(jump.preset.sortDescending).toBe(true);
   });
 
+  it("maps a series query that grouped by its unique name", () => {
+    const jump = queryJumpFor(
+      call({
+        source: "series",
+        group_by: "name",
+        aggregate: [{ fn: "sum", field: "episodes" }],
+        filter: [{ field: "sum_episodes", op: ">", value: 20 }],
+        sort: "-sum_episodes",
+      }),
+    );
+    if (jump?.target !== "series") throw new Error("expected the series area");
+    expect(jump.unsupported).toEqual([]);
+    expect(jump.preset.minEpisodes).toBe("21");
+    expect(jump.preset.sortField).toBe("episodes");
+    expect(jump.preset.sortDescending).toBe(true);
+  });
+
+  it("keeps grouped summaries out when they are not a row list", () => {
+    expect(
+      queryJumpFor(
+        call({ source: "series", group_by: "genre", aggregate: [{ fn: "count" }] }),
+      ),
+    ).toBeNull();
+  });
+
   it("reports series fields the catalogue filters per episode, not per series", () => {
     const jump = queryJumpFor(
       call({

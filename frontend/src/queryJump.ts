@@ -322,7 +322,11 @@ function overviewJump(
   return { target: "overview", preset, unsupported };
 }
 
-function seriesJump(args: Record<string, unknown>, conditions: unknown[]): QueryJump {
+function seriesJump(
+  args: Record<string, unknown>,
+  conditions: unknown[],
+  counts: Record<string, "episodes" | "seasons">,
+): QueryJump {
   const preset: SeriesPreset = {
     query: "",
     minEpisodes: "",
@@ -365,11 +369,35 @@ function seriesJump(args: Record<string, unknown>, conditions: unknown[]): Query
           unsupported.push(`seasons ${op}`);
         }
         break;
-      default:
+      default: {
+        // A grouped query filters by the aggregate alias (sum_episodes).
+        const counted = counts[field];
+        if (counted === "episodes") {
+          if (!bounded(op, value, (v) => (minEpisodes = v), (v) => (maxEpisodes = v))) {
+            unsupported.push(`${field} ${op}`);
+          }
+          break;
+        }
+        if (counted === "seasons") {
+          if (!bounded(op, value, (v) => (minSeasons = v), (v) => (maxSeasons = v))) {
+            unsupported.push(`${field} ${op}`);
+          }
+          break;
+        }
         // genre, first_year/last_year and the recorded range are per-episode
         // filters in the catalogue (a record matches), while the query row is
         // the whole series - mapping them would show a different set.
         unsupported.push(field || "filter");
+      }
+    }
+  }
+
+  const sort = firstSort(args);
+  if (sort) {
+    const field: string = counts[sort.field] ?? sort.field;
+    if (field === "name" || field === "episodes" || field === "seasons") {
+      preset.sortField = field;
+      preset.sortDescending = sort.descending;
     }
   }
 
@@ -392,13 +420,6 @@ function seriesJump(args: Record<string, unknown>, conditions: unknown[]): Query
     unsupported.push("seasons (empty range)");
   }
 
-  const sort = firstSort(args);
-  if (sort) {
-    if (sort.field === "name" || sort.field === "episodes" || sort.field === "seasons") {
-      preset.sortField = sort.field;
-      preset.sortDescending = sort.descending;
-    }
-  }
   return { target: "series", preset, unsupported };
 }
 
@@ -502,10 +523,27 @@ export function queryJumpFor(
 ): QueryJump | null {
   if (!call || call.name !== "query") return null;
   const args = call.arguments ?? {};
-  if (String(args.group_by ?? "").trim()) return null;
+  const groupBy = String(args.group_by ?? "").trim();
+  const source = String(args.source ?? "");
+  const counts: Record<string, "episodes" | "seasons"> = {};
+  if (groupBy) {
+    // A grouped answer is a summary, not a row list - except here: the series
+    // source already has one row per series, and grouping by the unique name
+    // with a sum/max of its episodes is what a small model writes for "more
+    // than N episodes". The alias maps back onto the catalogue's counts.
+    if (source !== "series" || groupBy !== "name") return null;
+    for (const spec of parseList(args.aggregate) ?? []) {
+      if (!spec || typeof spec !== "object") continue;
+      const aggregate = spec as Record<string, unknown>;
+      const fn = String(aggregate.fn ?? "");
+      const field = String(aggregate.field ?? "");
+      if ((fn === "sum" || fn === "max") && (field === "episodes" || field === "seasons")) {
+        counts[`${fn}_${field}`] = field;
+      }
+    }
+  }
   const conditions = parseList(args.filter);
   if (conditions === null) return null;
-  const source = String(args.source ?? "");
   if (source === "library" || source === "timer") {
     return overviewJump(args, source, conditions);
   }
@@ -513,7 +551,7 @@ export function queryJumpFor(
     return planningJump(args, conditions, options);
   }
   if (source === "series") {
-    return seriesJump(args, conditions);
+    return seriesJump(args, conditions, counts);
   }
   return null;
 }
