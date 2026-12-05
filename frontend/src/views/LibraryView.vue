@@ -580,6 +580,32 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
             clearable
             @update:model-value="library.loadLibrary(true)"
           />
+          <v-text-field
+            v-model="library.libraryMinRating.value"
+            class="filter-narrow"
+            type="number"
+            min="0"
+            max="10"
+            step="0.1"
+            :label="t('Rating from')"
+            density="compact"
+            hide-details
+            clearable
+            @update:model-value="library.loadLibrary(true)"
+          />
+          <v-text-field
+            v-model="library.libraryMaxRating.value"
+            class="filter-narrow"
+            type="number"
+            min="0"
+            max="10"
+            step="0.1"
+            :label="t('Rating to')"
+            density="compact"
+            hide-details
+            clearable
+            @update:model-value="library.loadLibrary(true)"
+          />
           <v-select
             v-model="library.libraryLengthRange.value"
             :items="library.libraryLengthRanges.value"

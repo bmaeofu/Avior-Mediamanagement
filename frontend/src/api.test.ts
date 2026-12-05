@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { getLibrarySeries, saveConfig } from "./api";
+import { getLibrary, getLibrarySeries, saveConfig } from "./api";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -57,5 +57,35 @@ describe("timer service API", () => {
       expect.objectContaining({ headers: { Accept: "application/json" } }),
     );
     expect(result).toEqual(payload);
+  });
+
+  it("sends the rating range with the library search", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ recordings: [], total: 0 }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await getLibrary({ minRating: 7, maxRating: 8.5, limit: 50 });
+
+    const url = String(fetchMock.mock.calls[0][0]);
+    expect(url).toContain("min_rating=7");
+    expect(url).toContain("max_rating=8.5");
+  });
+
+  it("keeps a max rating of zero instead of dropping it", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ recordings: [], total: 0 }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await getLibrary({ maxRating: 0 });
+
+    expect(String(fetchMock.mock.calls[0][0])).toContain("max_rating=0");
   });
 });

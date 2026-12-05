@@ -69,6 +69,8 @@ interface LibraryCache {
   markStatus?: string | null;
   from?: string;
   to?: string;
+  minRating?: string;
+  maxRating?: string;
   sort?: LibrarySortField | null;
   descending?: boolean;
   limit?: number;
@@ -119,6 +121,8 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
   const libraryLengthRange = ref<string | null>(null);
   const libraryYearFrom = ref("");
   const libraryYearTo = ref("");
+  const libraryMinRating = ref("");
+  const libraryMaxRating = ref("");
   const libraryLimit = ref(100);
   const libraryOffset = ref(0);
   const libraryResult = shallowRef<LibraryResponse | null>(null);
@@ -211,7 +215,7 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
   async function rescanWhenEmpty(sequence: number): Promise<void> {
     const result = libraryResult.value;
     if (!result || result.total > 0 || (result.pending ?? []).length) return;
-    const key = `${libraryQuery.value}|${libraryGenre.value}|${libraryRoot.value}|${libraryStatus.value}|${libraryMarkStatus.value}`;
+    const key = `${libraryQuery.value}|${libraryGenre.value}|${libraryRoot.value}|${libraryStatus.value}|${libraryMarkStatus.value}|${libraryMinRating.value}|${libraryMaxRating.value}`;
     if (libraryAutoScanned.value === key) return;
     libraryAutoScanned.value = key;
     if ((await rescanLibraryRoots(TRANSCODED_ROOTS, true)) && sequence === librarySequence) {
@@ -229,6 +233,12 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
         yearTo: Number(libraryYearTo.value) || null,
         minMinutes,
         maxMinutes,
+        minRating: libraryMinRating.value.trim()
+          ? Number(libraryMinRating.value)
+          : null,
+        maxRating: libraryMaxRating.value.trim()
+          ? Number(libraryMaxRating.value)
+          : null,
         limit: libraryLimit.value,
         offset: libraryOffset.value,
       });
@@ -255,6 +265,12 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
         yearTo: Number(libraryYearTo.value) || null,
         minMinutes,
         maxMinutes,
+        minRating: libraryMinRating.value.trim()
+          ? Number(libraryMinRating.value)
+          : null,
+        maxRating: libraryMaxRating.value.trim()
+          ? Number(libraryMaxRating.value)
+          : null,
         limit: libraryLimit.value,
         offset: libraryOffset.value,
       });
@@ -270,6 +286,8 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
         markStatus: libraryMarkStatus.value,
         from: libraryFrom.value,
         to: libraryTo.value,
+        minRating: libraryMinRating.value,
+        maxRating: libraryMaxRating.value,
         sort: librarySortField.value,
         descending: librarySortDescending.value,
         limit: libraryLimit.value,
@@ -496,6 +514,8 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
     libraryLengthRange.value = null;
     libraryYearFrom.value = "";
     libraryYearTo.value = "";
+    libraryMinRating.value = "";
+    libraryMaxRating.value = "";
     suppressSortWatch = true;
     librarySortField.value = null;
     librarySortDescending.value = false;
@@ -537,6 +557,8 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
     libraryMarkStatus.value = cached.markStatus ?? null;
     libraryFrom.value = cached.from ?? "";
     libraryTo.value = cached.to ?? "";
+    libraryMinRating.value = cached.minRating ?? "";
+    libraryMaxRating.value = cached.maxRating ?? "";
     librarySortField.value = cached.sort ?? null;
     librarySortDescending.value = cached.descending ?? false;
     libraryLimit.value = cached.limit ?? 100;
@@ -940,6 +962,8 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
     libraryLengthRange,
     libraryYearFrom,
     libraryYearTo,
+    libraryMinRating,
+    libraryMaxRating,
     libraryLengthRanges,
     libraryLogStatuses,
     libraryLimit,

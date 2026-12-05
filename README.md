@@ -566,7 +566,7 @@ The summary chips filter the table. Short-recording tasks open filtered to `Shor
 
 The scanner indexes `.mkv` and `.mp4` files under the configured roots. Both formats are searchable, listed, and playable, while only `.mkv` counts as an existing acceptable copy during timer planning because Avior-Go outputs `.mkv`. An `.mp4` therefore shows up in the Media Library without suppressing a new recording.
 
-The Overview global search filters by IMDb rating (`Bewertung ab`/`bis`, 0-10). The rating comes from the film database's works copy, read once per request; an unrated recording never matches a rating range. The rating sort itself stays client-side over the loaded rows, as the hint above the table says.
+The Overview global search and the Media Library's All view filter by IMDb rating (`Bewertung ab`/`bis`, 0-10). The rating comes from the film database's works copy, read once per request; an unrated recording never matches a rating range. The rating sort itself stays client-side over the loaded rows, as the hint above the table says.
 
 The Overview global search also lists `.ts` files from `media.pending_paths` under Recording drive. These stay separate from the indexed library; when a pending recording's Avior name matches an indexed `.mkv`, its row displays Same Avior name in library with the existing path. This indicates a name match only and does not trigger any keep, replace, or discard action; quality policy runs separately.
 
