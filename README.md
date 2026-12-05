@@ -187,7 +187,6 @@ Environment variables (Komodo) override the YAML file, so a stack setting these 
 |---|---|---|---|
 | `LLM_CHAT_BASE_URL`, `LLM_CHAT_MODEL`, `LLM_CHAT_API` | from YAML | the primary chat host; `ollama` posts to `/api/chat` (only that path honours `num_ctx`), `openai` to `/chat/completions` | `https://generativelanguage.googleapis.com/v1beta/openai`, `gemini-2.5-flash`, `openai` |
 | `LLM_CHAT_API_KEY` | unset | bearer token of an OpenAI-compatible primary host | the key from aistudio.google.com |
-| `GEMINI_API_KEY` | unset | the name AI Studio documents; used when `LLM_CHAT_API_KEY` is empty | the same key |
 | `LLM_CHAT_NUM_CTX` | model default | context window of the request, in tokens | `8192` (qwen3:8b VRAM: 4k 5.30 GB, 8k 5.63 GB, 16k 6.28 GB) |
 | `LLM_CHAT_REASONING_EFFORT` | model default | reasoning budget; `none` maps to `think: false` (Ollama) or `reasoning_effort: none` (OpenAI-compatible) | `none` (same answer in 1.2-3.4 s vs 12-37 s) |
 | `LLM_CHAT_THINK` | unset | alias for the reasoning switch; `false` maps to `none` | leave unset when `..._REASONING_EFFORT` is set |

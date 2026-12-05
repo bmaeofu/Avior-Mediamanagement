@@ -54,9 +54,8 @@ services:
       # benefit. none|minimal|low|medium|high, or leave empty for the default.
       LLM_CHAT_REASONING_EFFORT: ${LLM_CHAT_REASONING_EFFORT:-none}
       # Bearer token of an OpenAI-compatible host (Gemini AI Studio). The local
-      # Ollama needs none; GEMINI_API_KEY is the name AI Studio documents.
+      # Ollama needs none.
       LLM_CHAT_API_KEY: ${LLM_CHAT_API_KEY:-}
-      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
       # Second host with the same variables; inherits the reasoning setting.
       LLM_CHAT_FALLBACK_BASE_URL: ${LLM_CHAT_FALLBACK_BASE_URL:-}
       LLM_CHAT_FALLBACK_MODEL: ${LLM_CHAT_FALLBACK_MODEL:-}

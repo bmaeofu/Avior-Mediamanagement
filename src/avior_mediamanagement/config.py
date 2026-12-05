@@ -848,11 +848,9 @@ def load_config(path: str | Path, environ: Mapping[str, str] | None = None) -> A
     if value := chat_env("API"):
         chat["api"] = value
     # A hosted, OpenAI-compatible host (Gemini's compatibility API) needs a
-    # bearer token; the local fallback needs none. GEMINI_API_KEY is the name
-    # AI Studio documents, so it works without renaming the stack variable.
-    if value := (
-        chat_env("API_KEY") or (env.get("GEMINI_API_KEY") or "").strip()
-    ):
+    # bearer token; the local fallback needs none. One name per value: the key
+    # from AI Studio is set in LLM_CHAT_API_KEY like any other chat setting.
+    if value := chat_env("API_KEY"):
         chat["api_key"] = value
     if value := chat_env("NUM_CTX"):
         chat["num_ctx"] = value

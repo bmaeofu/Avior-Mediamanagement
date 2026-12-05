@@ -536,7 +536,7 @@ def test_the_chat_can_be_steered_entirely_from_the_environment(tmp_path) -> None
             "LLM_CHAT_BASE_URL": "https://generativelanguage.googleapis.com/v1beta/openai",
             "LLM_CHAT_MODEL": "gemini-2.5-flash",
             "LLM_CHAT_API": "openai",
-            "GEMINI_API_KEY": "gemini-key",
+            "LLM_CHAT_API_KEY": "gemini-key",
             "LLM_CHAT_FALLBACK_BASE_URL": "http://local:11434",
             "LLM_CHAT_FALLBACK_MODEL": "qwen3:8b",
             "LLM_CHAT_FALLBACK_API": "ollama",
