@@ -10,6 +10,7 @@ import { t, tn, tServer } from "../i18n";
 import { pageWindow } from "../pagination";
 import { matchingSuggestions } from "../suggestions";
 import { programmeMinutes } from "../timerPolicy";
+import type { PlanningPreset } from "../queryJump";
 import type { DecisionResult } from "../types";
 import {
   decisionKey,
@@ -81,6 +82,19 @@ export function usePlanningState(deps: UsePlanningStateDeps) {
     { title: t("Series only"), value: "series" },
     { title: t("Films only"), value: "films" },
   ]);
+
+  function openWithPreset(preset: PlanningPreset): void {
+    filterTitle.value = preset.title;
+    debouncedFilterTitle.value = preset.title;
+    filterFrom.value = preset.from;
+    filterTo.value = preset.to;
+    filterChannel.value = preset.channel;
+    filterRuleAction.value = preset.ruleAction;
+    filterTimerPlan.value = preset.timerPlan;
+    decisionTypeFilter.value = preset.type;
+    decisionPage.value = 0;
+    void loadDecisions();
+  }
 
   const filterChannel = ref<string | null>(null);
   const filterTitle = ref<string>("");
@@ -533,6 +547,7 @@ export function usePlanningState(deps: UsePlanningStateDeps) {
     ensureDecisionsLoaded,
 
     // Filters
+    openWithPreset,
     typeOptions,
     filterChannel,
     filterTitle,

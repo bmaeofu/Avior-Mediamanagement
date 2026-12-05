@@ -240,6 +240,14 @@ only takes over a failed turn - measured on `qwen3:8b-iq3_m`: one question
 produced broken tool JSON, the correction was answered with prose instead of a
 tool call.
 
+The chat does not build a second table. A `query` answer offers **"Open in the
+overview"** (library and timers) or **"Open in planning"** (EPG decisions), with
+the query's conditions applied as that tab's filters, sort included where the
+table supports it. Conditions the target cannot express (a title filter, log
+status, resolution) are named instead of silently dropped; a grouped answer
+offers no jump at all. `library` rows in the query result carry their play
+links, so the fifteen rows shown under the answer are playable directly.
+
 `recommend_films` answers "which films should I watch" by ranking library recordings using IMDb ratings scraped by the film database, excluding titles the signed-in account marked seen, wanted, or not interesting. Ratings come from the works list (`/api/collection/works`, stored in `state/works.sqlite`), so no `.nfo` file is read at query time. Unrated films are counted under `without_rating` and never guessed.
 
 ### Duplicate handling mirrors Avior-Go

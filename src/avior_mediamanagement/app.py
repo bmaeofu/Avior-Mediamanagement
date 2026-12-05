@@ -2872,6 +2872,9 @@ class TimerApplication:
             "too_short",
             "duplicates",
             "unique",
+            # The chat's query procedure returns flat rows; without this the
+            # answer could name recordings but not offer a play button.
+            "rows",
         ):
             rows = result.get(key)
             if not isinstance(rows, list):
@@ -4809,6 +4812,7 @@ def create_app(
                 # The message names the valid fields; the model corrects the
                 # query in the same turn instead of guessing an answer.
                 return {"error": str(exc)}
+            result = service.with_play_links(result)
             result["freshness"] = service.freshness()
             if ignored:
                 result["ignored_arguments"] = ignored

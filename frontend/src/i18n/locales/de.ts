@@ -954,6 +954,9 @@ export const de: Record<string, string> = {
 
   // Chat
   "Result from {name} — {summary}": "Ergebnis von {name} — {summary}",
+  "Open in the overview": "In der Übersicht öffnen",
+  "Open in planning": "In der Planung öffnen",
+  "Not filterable there: {fields}": "Dort nicht filterbar: {fields}",
   unreadable: "nicht lesbar",
   ", first {rows} of them": ", erste {rows} davon",
   "{returned} of {total} hits": "{returned} von {total} Treffern",

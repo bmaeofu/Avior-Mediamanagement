@@ -1876,6 +1876,15 @@ def test_the_chat_runs_a_query_over_the_service_rows(tmp_path: Path, monkeypatch
     data["llm"] = {
         "chat": {"base_url": "http://model.test/v1", "model": "test", "api": "openai"}
     }
+    data["playback"] = {
+        "targets": [
+            {
+                "name": "desktop",
+                "template": "dvbplay://{{path}}",
+                "path_map": {"/media": "server/media"},
+            }
+        ]
+    }
     config_path.write_text(yaml.safe_dump(data), encoding="utf-8")
     movie = recording("Stralsund - Tote Träume")
     library = LibraryIndex(
@@ -1921,3 +1930,7 @@ def test_the_chat_runs_a_query_over_the_service_rows(tmp_path: Path, monkeypatch
     assert reply["total"] == 1
     assert reply["rows"][0]["title"] == "Stralsund - Tote Träume"
     assert reply["rows"][0]["path"] == movie.path.as_posix()
+    # The UI renders Play from the row; without the link the operator would
+    # have to retype the path.
+    play = reply["rows"][0]["play"]
+    assert play and play[0]["url"].startswith("dvbplay://")

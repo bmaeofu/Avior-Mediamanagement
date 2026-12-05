@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { computed } from "vue";
 import PlaybackTarget from "../components/PlaybackTarget.vue";
 import {
   ConfirmDialog,
@@ -16,8 +17,33 @@ import {
   prettyResult,
 } from "../composables/useChatState";
 import { t, tn, tServer } from "../i18n";
+import { queryJumpFor } from "../queryJump";
 
-const { core, chat } = useAppState();
+const { core, chat, overview, planning } = useAppState();
+
+// The last executed query of this turn, mapped onto the table that can act on
+// it: the Overview (library, timers) or the Planning tab (EPG decisions).
+const queryJump = computed(() => {
+  const calls = chat.chatToolCalls.value.filter(
+    (call) => call.name === "query" && call.ok,
+  );
+  const last = calls[calls.length - 1];
+  return last
+    ? queryJumpFor(last, { channels: planning.decisionChannels.value })
+    : null;
+});
+
+function openQueryJump(): void {
+  const jump = queryJump.value;
+  if (!jump) return;
+  if (jump.target === "overview") {
+    core.activeTab.value = "overview";
+    overview.openWithPreset(jump.preset);
+    return;
+  }
+  core.activeTab.value = "decisions";
+  planning.openWithPreset(jump.preset);
+}
 </script>
 
 <template>
@@ -332,6 +358,30 @@ const { core, chat } = useAppState();
             </v-expansion-panel-text>
           </v-expansion-panel>
         </v-expansion-panels>
+
+        <div v-if="queryJump" class="chat-tools chat-jump">
+          <v-btn
+            v-if="!queryJump.unsupported.length"
+            size="small"
+            variant="outlined"
+            rounded="pill"
+            prepend-icon="mdi-table-large"
+            @click="openQueryJump"
+          >
+            {{
+              queryJump.target === "overview"
+                ? t("Open in the overview")
+                : t("Open in planning")
+            }}
+          </v-btn>
+          <span v-else class="chat-tools-label">
+            {{
+              t("Not filterable there: {fields}", {
+                fields: queryJump.unsupported.join(", "),
+              })
+            }}
+          </span>
+        </div>
       </div>
 
       <v-alert v-if="chat.chatError.value" type="error" variant="tonal" density="compact">

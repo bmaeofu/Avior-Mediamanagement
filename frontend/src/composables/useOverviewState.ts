@@ -11,6 +11,7 @@ import {
   TYPING_PAUSE_MS,
 } from "./formatters";
 import type { MarksState } from "./useMarks";
+import type { OverviewPreset } from "../queryJump";
 import { sortTimerRows, type TimerSortField } from "./useTimersState";
 
 export type GlobalSortField =
@@ -294,6 +295,24 @@ export function useOverviewState(deps: UseOverviewStateDeps) {
     }, TYPING_PAUSE_MS);
   }
 
+  function openWithPreset(preset: OverviewPreset): void {
+    globalQuery.value = preset.query;
+    globalFrom.value = preset.from;
+    globalTo.value = preset.to;
+    globalGenre.value = preset.genre;
+    globalMinMinutes.value = preset.minMinutes;
+    globalMaxMinutes.value = preset.maxMinutes;
+    globalYearFrom.value = preset.yearFrom;
+    globalYearTo.value = preset.yearTo;
+    globalMarkStatus.value = null;
+    globalPage.value = 0;
+    if (preset.sortField) {
+      globalSortField.value = preset.sortField;
+      globalSortDescending.value = preset.sortDescending;
+    }
+    void runGlobalSearch(true);
+  }
+
   function onGlobalQuery(value: string | null): void {
     globalQuery.value = value ?? "";
     void runGlobalSearch(true);
@@ -418,6 +437,7 @@ export function useOverviewState(deps: UseOverviewStateDeps) {
     sortOverviewTimers,
     overviewTimerRows,
     globalHasFilters,
+    openWithPreset,
     onGlobalQuery,
     onGlobalFilter,
     clearGlobalFilters,

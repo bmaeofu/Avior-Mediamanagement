@@ -274,6 +274,12 @@ with the valid list, so the model corrects the query in the same turn.
 Measured on the live index: 69,562 rows are built in ~0.5 s and a filtered,
 grouped query answers in 0.07-0.12 s.
 
+The chat maps the executed query back onto the working tables
+(`frontend/src/queryJump.ts`): `library` and `timer` onto the Overview's global
+filters, `epg` onto the Planning tab's filters. Only conditions those tabs can
+express are mapped; the rest are listed, and the link is withheld rather than
+showing a superset. `library` rows also carry `play` links.
+
 ## How a chat client uses this
 
 1. Translate the question into a procedure call, for example *"Welche Krimis aus der
