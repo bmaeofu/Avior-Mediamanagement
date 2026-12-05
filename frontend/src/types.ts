@@ -256,6 +256,8 @@ export interface SeriesPlayLink {
 export interface SeriesLibraryRow {
   /** Episode number from the file name; null when the name has none. */
   number: number | null;
+  /** Season from the file name or its folder; null when neither names one. */
+  season?: number | null;
   /** Recording date/time from the sidecar, as an ISO date or datetime. */
   recorded_at?: string | null;
   duration_minutes?: number | null;

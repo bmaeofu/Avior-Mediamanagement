@@ -1312,6 +1312,23 @@ def test_library_series_deduplicates_year_variants_for_known_episode() -> None:
     episode = next(row for row in detail["library"] if row["episode"] == "Am Abgrund")
     assert episode["copies"] == 2
 
+    # The season comes from the file name or its folder; the detail row names it.
+    from dataclasses import replace
+
+    in_season_folder = replace(
+        recording("Babylon Berlin (29)"),
+        path=Path("/media/tv/SerienHD/Babylon Berlin/Staffel 4/Babylon Berlin (29).mkv"),
+    )
+    nested = series_episodes(
+        "Babylon Berlin",
+        decisions=[],
+        timer_rows=[],
+        library=[in_season_folder, replace(in_season_folder, path=Path("/media/tv/SerienHD/Babylon Berlin/Staffel 4/Babylon Berlin (30).mkv"))],
+        patterns=patterns,
+        today=date(2026, 11, 1),
+    )
+    assert {row["season"] for row in nested["library"]} == {4}
+
 def test_library_series_hides_a_work_with_one_recording() -> None:
     """One recording is a film; only two distinct episodes make a series."""
     import avior_mediamanagement.procedures as procedures_module

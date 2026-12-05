@@ -1186,8 +1186,14 @@ def series_episodes(
                 series_id,
                 _indexed_series_name(movie, metadata_rows),
             )
+            season = season_number(movie.path.stem, patterns) or season_from_path(
+                movie.path
+            )
             held[key] = {
                 "episode": episode,
+                # The season the file name or its folder names; null when
+                # neither does ("Babylon Berlin (29)" in a flat folder).
+                "season": int(season) if season is not None else None,
                 # The production number sits in the file name - "In aller
                 # Freundschaft (1000) - Ringtausch". Without it the answer can
                 # only count rows, and a running index reads like an episode

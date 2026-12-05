@@ -257,6 +257,15 @@ const seriesLibraryColumns = computed<DataTableColumn<SeriesLibraryRow>[]>(() =>
     sortBy: (row) => row.number ?? null,
   },
   {
+    key: "season",
+    label: t("Season"),
+    numeric: true,
+    align: "right",
+    width: "84px",
+    nowrap: true,
+    sortBy: (row) => row.season ?? null,
+  },
+  {
     key: "episode",
     label: t("Episode"),
     minWidth: "220px",
@@ -1596,6 +1605,10 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
           >
             <template #cell-number="{ row }">
               <template v-if="row.number !== null && row.number !== undefined">{{ row.number }}</template>
+              <span v-else class="dt-empty-val">-</span>
+            </template>
+            <template #cell-season="{ row }">
+              <template v-if="row.season !== null && row.season !== undefined">{{ row.season }}</template>
               <span v-else class="dt-empty-val">-</span>
             </template>
             <template #cell-episode="{ row }">
