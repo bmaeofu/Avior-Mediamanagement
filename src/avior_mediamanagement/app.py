@@ -2875,6 +2875,9 @@ class TimerApplication:
             # The chat's query procedure returns flat rows; without this the
             # answer could name recordings but not offer a play button.
             "rows",
+            # The series episodes' recorded-date order, so "the newest
+            # recordings" are playable like the rest.
+            "newest_recorded",
         ):
             rows = result.get(key)
             if not isinstance(rows, list):

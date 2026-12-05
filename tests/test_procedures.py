@@ -1983,3 +1983,43 @@ def test_the_library_filters_by_rating_from_the_works_copy(tmp_path: Path) -> No
     assert at_eight.json()["total"] == 1
     assert at_nine.json()["total"] == 0
     assert invalid.status_code == 400
+
+
+def test_the_newest_recordings_follow_the_recording_date() -> None:
+    """The episode number is not the recording date; a series is a trap here."""
+    newer, older = (
+        replace(
+            recording("SOKO 5113 - Der Neue"),
+            modified=1_000.0,
+        ),
+        replace(
+            recording("SOKO 5113 - Betrogen"),
+            modified=2_000.0,
+        ),
+    )
+    metadata = {
+        newer.path.as_posix(): {
+            "video_mtime": 1_000.0,
+            "recorded_at": "2026-11-01T20:15:00",
+        },
+        older.path.as_posix(): {
+            "video_mtime": 2_000.0,
+            "recorded_at": "2020-01-01T20:15:00",
+        },
+    }
+    result = series_episodes(
+        "SOKO 5113",
+        decisions=[],
+        timer_rows=[],
+        library=[newer, older],
+        patterns=(),
+        indexed_metadata=metadata,
+        today=date(2026, 11, 1),
+    )
+
+    assert [row["recorded_at"] for row in result["newest_recorded"]] == [
+        "2026-11-01T20:15:00",
+        "2020-01-01T20:15:00",
+    ]
+    assert result["newest_recorded"][0]["episode"] == "Der Neue"
+    assert all("recorded_at" in row for row in result["library"])

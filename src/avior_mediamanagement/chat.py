@@ -271,6 +271,12 @@ def result_view(
                     view["rows_tail"] = cut(value[-tail:])
             view["rows_of"] = len(value)
             break
+    # The recorded-date order, which the number-sorted rows cannot express.
+    recorded = result.get("newest_recorded")
+    if isinstance(recorded, list):
+        view["newest_recorded"] = [
+            dict(row) for row in recorded if isinstance(row, Mapping)
+        ]
     if "error" in result:
         view["error"] = result["error"]
     return view
@@ -623,7 +629,9 @@ def tool_content(result: Mapping[str, object], limit_chars: int) -> str:
             f"Nur {shown} von {view.get('rows_of', shown)} Zeilen sind hier gezeigt. "
             "`newest` sind die letzten, `oldest` die ersten Einträge der "
             "Sortierreihenfolge (Library nach Folgennummer, Timer und Sendungen nach "
-            'Startzeit) - für "die neuesten" nimm `newest`, nicht `rows`. '
+            'Startzeit); `newest_recorded` einer Serie ist nach Aufnahmedatum '
+            "sortiert - für 'die neuesten Aufnahmen' nimm `newest_recorded`, "
+            "sonst `newest`, nicht `rows`. "
             "Nenne die Gesamtzahl aus dem Zählfeld und verweise für die vollständige "
             "Liste auf die Oberfläche. Zeilen außerhalb dieser Listen existieren für "
             "dich nicht: erfinde weder Nummern noch Titel."
@@ -769,12 +777,16 @@ die unbelegte Zeile oder korrigiere die Zahl, statt die Antwort zu senden.
     Serie im Tab **Media Library**, Umschalter **Series** (neben **All** und
     **Series episodes**): dort den Seriennamen eingeben und "Show episodes"
     drücken. Unter der Antwort steht dafür auch ein Knopf, der diese Ansicht
-    mit den Filtern öffnet. Du zählst die gezeigten
+    mit den Filtern öffnet. Fragt der Operator dagegen nach einer Liste von N
+    Zeilen ("die 20 neuesten", "die letzten 10"), übergib `limit: N` und liste
+    die N Zeilen aus dem Ergebnis - verweise dann nicht auf die Oberfläche.
+    Du zählst die gezeigten
     Zeilen nicht als Antwort aus und erfindest keine Zeilen jenseits von
     `rows_shown`. Feldnamen (`newest`, `rows`, `rows_shown`, `library_count`)
     nennst du dem Operator nicht - die sind für dich, nicht für ihn.
-    "Die neuesten" beantwortest du aus `newest`, "die ersten" aus `oldest` -
-    beide stehen fertig sortiert im Ergebnis. Nutze nicht `rows` dafür und
+    "Die neuesten" beantwortest du aus `newest_recorded`, wenn das Ergebnis es
+    hat (Serie, nach Aufnahmedatum); sonst aus `newest` (nach Folgennummer).
+    "Die ersten" aus `oldest` - alle stehen fertig sortiert im Ergebnis. Nutze nicht `rows` dafür und
     sortiere nichts selbst um. Steht die gewünschte Angabe in keiner der Listen,
     sagst du das - erfundene Nummern oder Titel wie "Folge 716 (Nachspiel 3)"
     sind die schlechteste mögliche Antwort.

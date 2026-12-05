@@ -40,6 +40,8 @@ def test_the_prompt_names_the_tab_instead_of_a_json_key() -> None:
     assert "Tab **Media Library**" in prompt
     assert "Umschalter **Series**" in prompt
     assert "Show episodes" in prompt
+    assert "newest_recorded" in prompt
+    assert "`limit: N`" in prompt
     assert "nennst du dem Operator nicht" in prompt
 
 
@@ -1042,3 +1044,20 @@ def test_a_fallback_keeps_query_when_the_turn_already_used_it(monkeypatch) -> No
     assert result["reply"] == "Antwort vom kleinen Modell"
     names = {entry["function"]["name"] for entry in records[0]["tools"]}
     assert "query" in names, "the conversation already contains a query call"
+
+
+def test_a_trimmed_series_result_keeps_the_newest_recordings() -> None:
+    result = {
+        "series": "SOKO 5113",
+        "library_count": 400,
+        "library": [
+            {"episode": f"Folge {index}", "number": index, "path": "/media/tv/x.mkv"}
+            for index in range(200)
+        ],
+        "newest_recorded": [
+            {"episode": "Der Neue", "number": 1, "recorded_at": "2026-11-01T20:15:00"}
+        ],
+    }
+    parsed = json.loads(tool_content(result, 1500))
+    assert parsed["truncated_for_model"] is True
+    assert parsed["newest_recorded"][0]["episode"] == "Der Neue"

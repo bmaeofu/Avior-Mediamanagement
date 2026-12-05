@@ -1274,6 +1274,9 @@ def series_episodes(
                 ),
                 "copies": 1,
                 "year": movie.year,
+                # "Die 20 neuesten Aufnahmen" is a question about the recording
+                # date, which the episode number cannot answer.
+                "recorded_at": _library_recorded_at_for(movie, metadata_rows),
                 "path": str(movie.path),
                 "resolution": (
                     f"{movie.width}x{movie.height}" if movie.width and movie.height else None
@@ -1354,6 +1357,20 @@ def series_episodes(
     library_page = library_rows[:cap]
     planned_page = ordered(planned, "start")
     airing_page = ordered(airing, "start")
+    # The newest *recordings*, not the highest episode numbers. The episode
+    # list is number-sorted, so a question about the recording date would
+    # otherwise be answered from the wrong end.
+    recorded_rows = [
+        row for row in library_rows if isinstance(row.get("recorded_at"), str)
+    ]
+    recorded_rows.sort(
+        key=lambda row: (str(row["recorded_at"]), row.get("number") or 0),
+        reverse=True,
+    )
+    newest_recorded = [
+        {name: row.get(name) for name in ("episode", "title", "number", "season", "recorded_at", "path")}
+        for row in recorded_rows[:20]
+    ]
     result: dict[str, object] = {
         "series": matched_from or series_label(requested, patterns),
         "key": wanted,
@@ -1364,6 +1381,8 @@ def series_episodes(
         "planned": planned_page,
         "airing": airing_page,
     }
+    if newest_recorded:
+        result["newest_recorded"] = newest_recorded
     # A count that is larger than the list is the trap that produced "the newest
     # episode is 937": the list had been cut at 100 rows, and its last row was
     # reported as the end of the series.

@@ -48,7 +48,14 @@ export function answerRecordings(message: ChatMessage): {
   >();
   for (const call of message.tool_calls ?? []) {
     const data = parsedResult(call);
-    const rows = Array.isArray(data?.rows) ? data.rows : [];
+    // `rows` is the page; `newest_recorded`/`newest`/`oldest` are the ordered
+    // views the trimmed result offers. All of them can carry a play link.
+    const rows = ["rows", "newest_recorded", "newest", "oldest"].flatMap(
+      (key) => {
+        const value = data?.[key];
+        return Array.isArray(value) ? value : [];
+      },
+    );
     for (const row of rows) {
       if (!row) continue;
       const entry = row as Record<string, unknown>;
@@ -71,8 +78,14 @@ export function playLinks(
   call: ChatToolCall,
 ): { url: string; label: string; platform: string }[] {
   const data = parsedResult(call);
-  const rows = Array.isArray(data?.rows) ? data.rows : [];
+  const rows = ["rows", "newest_recorded", "newest", "oldest"].flatMap(
+    (key) => {
+      const value = data?.[key];
+      return Array.isArray(value) ? value : [];
+    },
+  );
   const links: { url: string; label: string; platform: string }[] = [];
+  const seen = new Set<string>();
   for (const row of rows) {
     if (!row) continue;
     const entry = row as Record<string, unknown>;
@@ -80,7 +93,8 @@ export function playLinks(
     const targets = Array.isArray(entry.play) ? entry.play : [];
     for (const target of targets) {
       const item = target as Record<string, unknown>;
-      if (typeof item.url === "string") {
+      if (typeof item.url === "string" && !seen.has(item.url)) {
+        seen.add(item.url);
         links.push({ url: item.url, label, platform: String(item.name || "") });
       }
     }
