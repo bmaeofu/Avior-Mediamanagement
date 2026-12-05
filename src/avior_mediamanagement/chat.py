@@ -866,6 +866,11 @@ die unbelegte Zeile oder korrigiere die Zahl, statt die Antwort zu senden.
     und `recorded_year` dessen Jahr. "Aufnahmejahr", "aufgenommen 2026" oder
     "Folgen aus 2026" filtern `recorded_year` (oder `recorded_at` von 2026-01-01
     bis 2026-12-31), niemals `year`.
+    Fragt jemand "welche" zu einer filterbaren Größe, liste die Zeilen aus dem
+    Ergebnis selbst (bis 30 vollständig, mit `limit: 30`) - verweise nicht auf
+    einen Reiter, der den Filter nicht hat. Der Reiter Serien zeigt Serien, keine
+    Bewertungen einzelner Folgen. Den passenden Sprung-Knopf bietet die
+    Oberfläche unter der Antwort an; du musst ihn nicht ankündigen.
     Die festen Werkzeuge bleiben die erste Wahl, wo sie die Frage schon
     beantworten.
 """

@@ -525,3 +525,32 @@ def test_the_own_rating_filter_uses_the_work_id() -> None:
 
     assert result["total"] == 1
     assert result["recordings"][0]["name"] == "Mit Bewertung"
+
+
+def test_the_library_filters_by_tmdb_rating_from_the_sidecar() -> None:
+    low = replace(movie("Low", ""), modified=101.0)
+    high = replace(movie("High", ""), modified=102.0)
+    missing = replace(movie("Missing", ""), modified=103.0)
+    metadata = {
+        low.path.as_posix(): {"video_mtime": 101.0, "tmdb_rating": 5.8},
+        high.path.as_posix(): {"video_mtime": 102.0, "tmdb_rating": 8.1},
+        missing.path.as_posix(): {"video_mtime": 103.0},
+    }
+
+    result = library_search(
+        [low, high, missing],
+        indexed_metadata=metadata,
+        min_tmdb_rating=7,
+    )
+
+    assert result["total"] == 1
+    assert result["recordings"][0]["name"] == "High"
+    assert library_search(
+        [low, high, missing], indexed_metadata=metadata, max_tmdb_rating=7
+    )["total"] == 1
+    assert library_search(
+        [low, high, missing],
+        indexed_metadata=metadata,
+        min_tmdb_rating=7,
+        max_tmdb_rating=9,
+    )["total"] == 1

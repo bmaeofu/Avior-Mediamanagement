@@ -643,6 +643,32 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
             clearable
             @update:model-value="library.loadLibrary(true)"
           />
+          <v-text-field
+            v-model="library.libraryMinTmdbRating.value"
+            class="filter-narrow"
+            type="number"
+            min="0"
+            max="10"
+            step="0.1"
+            :label="t('TMDB from')"
+            density="compact"
+            hide-details
+            clearable
+            @update:model-value="library.loadLibrary(true)"
+          />
+          <v-text-field
+            v-model="library.libraryMaxTmdbRating.value"
+            class="filter-narrow"
+            type="number"
+            min="0"
+            max="10"
+            step="0.1"
+            :label="t('TMDB to')"
+            density="compact"
+            hide-details
+            clearable
+            @update:model-value="library.loadLibrary(true)"
+          />
           <v-select
             v-model="library.libraryLengthRange.value"
             :items="library.libraryLengthRanges.value"

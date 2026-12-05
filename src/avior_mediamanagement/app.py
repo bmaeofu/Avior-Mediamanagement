@@ -3819,6 +3819,8 @@ def create_app(
         max_rating: float | None = None,
         min_mark_rating: float | None = None,
         max_mark_rating: float | None = None,
+        min_tmdb_rating: float | None = None,
+        max_tmdb_rating: float | None = None,
         mark_status: str | None = None,
     ):
         """Search and page the recording index the last cycle built.
@@ -3862,6 +3864,19 @@ def create_app(
             raise HTTPException(
                 status_code=400, detail="Eigene Bewertung von ist größer als bis"
             )
+        for bound in (min_tmdb_rating, max_tmdb_rating):
+            if bound is not None and not 0 <= bound <= 10:
+                raise HTTPException(
+                    status_code=400, detail="TMDB-Bewertung liegt zwischen 0 und 10"
+                )
+        if (
+            min_tmdb_rating is not None
+            and max_tmdb_rating is not None
+            and min_tmdb_rating > max_tmdb_rating
+        ):
+            raise HTTPException(
+                status_code=400, detail="TMDB-Bewertung von ist größer als bis"
+            )
         if mark_user is None or (
             min_mark_rating is None and max_mark_rating is None
         ):
@@ -3889,7 +3904,15 @@ def create_app(
         indexed_count, indexed_total = metadata_worker.progress
         metadata_complete = metadata_worker.complete
         metadata_filter = bool(kind or genre or log_status or from_date or to_date) or any(
-            value is not None for value in (year_from, year_to, min_minutes, max_minutes)
+            value is not None
+            for value in (
+                year_from,
+                year_to,
+                min_minutes,
+                max_minutes,
+                min_tmdb_rating,
+                max_tmdb_rating,
+            )
         )
         metadata_sort = sort in {
             "genre",
@@ -3954,6 +3977,8 @@ def create_app(
                     ),
                     min_rating=min_rating,
                     max_rating=max_rating,
+                    min_tmdb_rating=min_tmdb_rating,
+                    max_tmdb_rating=max_tmdb_rating,
                     mark_rating_ids=mark_rating_ids,
                 )
 

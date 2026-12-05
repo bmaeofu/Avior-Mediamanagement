@@ -169,6 +169,33 @@ describe("queryJumpFor", () => {
     expect(jump.preset.maxRating).toBe("8");
   });
 
+  it("maps the TMDB rating range onto the overview", () => {
+    const jump = queryJumpFor(
+      call({
+        source: "library",
+        filter: [
+          { field: "tmdb_rating", op: ">=", value: 7 },
+          { field: "tmdb_rating", op: "<=", value: 9 },
+        ],
+      }),
+    );
+    if (jump?.target !== "overview") throw new Error("expected the overview");
+    expect(jump.unsupported).toEqual([]);
+    expect(jump.preset.minTmdbRating).toBe("7");
+    expect(jump.preset.maxTmdbRating).toBe("9");
+  });
+
+  it("reports a TMDB rating outside the 0-10 scale", () => {
+    const jump = queryJumpFor(
+      call({
+        source: "library",
+        filter: [{ field: "tmdb_rating", op: ">=", value: 11 }],
+      }),
+    );
+    if (jump?.target !== "overview") throw new Error("expected the overview");
+    expect(jump.unsupported).toEqual(["tmdb_rating >="]);
+  });
+
   it("reports an own rating outside the 1-5 scale", () => {
     const jump = queryJumpFor(
       call({

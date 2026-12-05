@@ -428,6 +428,9 @@ export interface LibraryQuery {
   // The account's own rating (the BEWERTUNG column), 1-5 stars.
   minMarkRating?: number | null;
   maxMarkRating?: number | null;
+  // TheMovieDB rating from the .nfo, 0-10.
+  minTmdbRating?: number | null;
+  maxTmdbRating?: number | null;
   // The account's watch status of the film a recording belongs to; the server
   // knows the film through the works copy, so this filters every recording.
   markStatus?: string | null;
@@ -473,6 +476,10 @@ export function getLibrary(query: LibraryQuery = {}): Promise<LibraryResponse> {
     params.set("min_mark_rating", String(query.minMarkRating));
   if (query.maxMarkRating != null)
     params.set("max_mark_rating", String(query.maxMarkRating));
+  if (query.minTmdbRating != null)
+    params.set("min_tmdb_rating", String(query.minTmdbRating));
+  if (query.maxTmdbRating != null)
+    params.set("max_tmdb_rating", String(query.maxTmdbRating));
   if (query.markStatus) params.set("mark_status", query.markStatus);
   params.set("limit", String(query.limit ?? 100));
   params.set("offset", String(query.offset ?? 0));

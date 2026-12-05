@@ -21,6 +21,7 @@ const COGNATE_ALLOWLIST = new Set([
   "Avior",
   "Avior Mediamanagement",
   "Chat",
+  "Commit",
   "DE",
   "DESC",
   "DVBMS {state}",

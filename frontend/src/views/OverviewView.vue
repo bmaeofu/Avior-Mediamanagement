@@ -442,6 +442,32 @@ function onGlobalLimitChange(value: number): void {
           clearable
           @update:model-value="overview.onGlobalFilter"
         />
+        <v-text-field
+          v-model="overview.globalMinTmdbRating.value"
+          type="number"
+          min="0"
+          max="10"
+          step="0.1"
+          :label="t('TMDB from')"
+          class="filter-narrow"
+          density="compact"
+          hide-details
+          clearable
+          @update:model-value="overview.onGlobalFilter"
+        />
+        <v-text-field
+          v-model="overview.globalMaxTmdbRating.value"
+          type="number"
+          min="0"
+          max="10"
+          step="0.1"
+          :label="t('TMDB to')"
+          class="filter-narrow"
+          density="compact"
+          hide-details
+          clearable
+          @update:model-value="overview.onGlobalFilter"
+        />
         <v-select
           v-model="overview.globalMarkStatus.value"
           class="filter-status"

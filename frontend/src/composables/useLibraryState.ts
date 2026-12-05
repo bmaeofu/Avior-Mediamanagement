@@ -130,6 +130,8 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
   const libraryMaxRating = ref("");
   const libraryMinOwnRating = ref("");
   const libraryMaxOwnRating = ref("");
+  const libraryMinTmdbRating = ref("");
+  const libraryMaxTmdbRating = ref("");
   const libraryLimit = ref(100);
   const libraryOffset = ref(0);
   const libraryResult = shallowRef<LibraryResponse | null>(null);
@@ -252,6 +254,12 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
         maxMarkRating: trimmed(libraryMaxOwnRating.value)
           ? Number(libraryMaxOwnRating.value)
           : null,
+        minTmdbRating: trimmed(libraryMinTmdbRating.value)
+          ? Number(libraryMinTmdbRating.value)
+          : null,
+        maxTmdbRating: trimmed(libraryMaxTmdbRating.value)
+          ? Number(libraryMaxTmdbRating.value)
+          : null,
         limit: libraryLimit.value,
         offset: libraryOffset.value,
       });
@@ -289,6 +297,12 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
           : null,
         maxMarkRating: trimmed(libraryMaxOwnRating.value)
           ? Number(libraryMaxOwnRating.value)
+          : null,
+        minTmdbRating: trimmed(libraryMinTmdbRating.value)
+          ? Number(libraryMinTmdbRating.value)
+          : null,
+        maxTmdbRating: trimmed(libraryMaxTmdbRating.value)
+          ? Number(libraryMaxTmdbRating.value)
           : null,
         limit: libraryLimit.value,
         offset: libraryOffset.value,
@@ -537,6 +551,8 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
     libraryMaxRating.value = "";
     libraryMinOwnRating.value = "";
     libraryMaxOwnRating.value = "";
+    libraryMinTmdbRating.value = "";
+    libraryMaxTmdbRating.value = "";
     suppressSortWatch = true;
     librarySortField.value = null;
     librarySortDescending.value = false;
@@ -1000,6 +1016,8 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
     libraryMaxRating,
     libraryMinOwnRating,
     libraryMaxOwnRating,
+    libraryMinTmdbRating,
+    libraryMaxTmdbRating,
     libraryLengthRanges,
     libraryLogStatuses,
     libraryLimit,

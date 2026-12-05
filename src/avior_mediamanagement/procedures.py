@@ -1839,6 +1839,8 @@ def library_search(
     ratings: Mapping[str, float] | None = None,
     min_rating: float | None = None,
     max_rating: float | None = None,
+    min_tmdb_rating: float | None = None,
+    max_tmdb_rating: float | None = None,
     mark_rating_ids: frozenset[int] | None = None,
 ) -> dict[str, object]:
     """The recordings in the index that match a title fragment or a genre.
@@ -1964,6 +1966,11 @@ def library_search(
         # The film database owns the rating; this map is read once per request.
         return ratings.get(movie.path.as_posix()) if ratings is not None else None
 
+    def tmdb_rating_for(movie: MovieFile) -> float | None:
+        row = metadata_for(movie)
+        value = row.get("tmdb_rating") if row is not None else None
+        return float(value) if isinstance(value, (int, float)) else None
+
     def resolution_for(movie: MovieFile) -> str | None:
         row = metadata_for(movie)
         value = row.get("resolution") if row is not None else None
@@ -2042,6 +2049,14 @@ def library_search(
         and (
             mark_rating_ids is None
             or (tmdb_of is not None and tmdb_of(movie.path.as_posix()) in mark_rating_ids)
+        )
+        and (
+            (min_tmdb_rating is None and max_tmdb_rating is None)
+            or (
+                tmdb_rating_for(movie) is not None
+                and (min_tmdb_rating is None or tmdb_rating_for(movie) >= min_tmdb_rating)
+                and (max_tmdb_rating is None or tmdb_rating_for(movie) <= max_tmdb_rating)
+            )
         )
     ]
     if sort == "duration":

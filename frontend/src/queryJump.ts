@@ -29,6 +29,8 @@ export interface OverviewPreset {
   maxRating: string;
   minOwnRating: string;
   maxOwnRating: string;
+  minTmdbRating: string;
+  maxTmdbRating: string;
   sortField: GlobalSortField | null;
   sortDescending: boolean;
 }
@@ -201,6 +203,8 @@ function overviewJump(
     maxRating: "",
     minOwnRating: "",
     maxOwnRating: "",
+    minTmdbRating: "",
+    maxTmdbRating: "",
     sortField: null,
     sortDescending: false,
   };
@@ -213,6 +217,8 @@ function overviewJump(
   let maxRating: number | null = null;
   let minOwnRating: number | null = null;
   let maxOwnRating: number | null = null;
+  let minTmdbRating: number | null = null;
+  let maxTmdbRating: number | null = null;
 
   for (const raw of conditions) {
     if (!raw || typeof raw !== "object") {
@@ -341,6 +347,23 @@ function overviewJump(
         }
         break;
       }
+      case "tmdb_rating": {
+        let low: number | null = minTmdbRating;
+        let high: number | null = maxTmdbRating;
+        const number = Number(value);
+        if (
+          !bounded(op, value, (v) => (low = v), (v) => (high = v)) ||
+          !Number.isFinite(number) ||
+          number < 0 ||
+          number > 10
+        ) {
+          unsupported.push(`tmdb_rating ${op}`);
+        } else {
+          minTmdbRating = low;
+          maxTmdbRating = high;
+        }
+        break;
+      }
       default:
         unsupported.push(field || "filter");
     }
@@ -354,6 +377,8 @@ function overviewJump(
   if (maxRating !== null) preset.maxRating = String(maxRating);
   if (minOwnRating !== null) preset.minOwnRating = String(minOwnRating);
   if (maxOwnRating !== null) preset.maxOwnRating = String(maxOwnRating);
+  if (minTmdbRating !== null) preset.minTmdbRating = String(minTmdbRating);
+  if (maxTmdbRating !== null) preset.maxTmdbRating = String(maxTmdbRating);
   if (preset.yearFrom && preset.yearTo && Number(preset.yearFrom) > Number(preset.yearTo)) {
     unsupported.push("year (empty range)");
   }

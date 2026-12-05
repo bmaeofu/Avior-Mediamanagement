@@ -4475,3 +4475,38 @@ def test_new_uses_the_recording_date_not_the_file_mtime() -> None:
     assert _is_new(without_date, 90, now) is True
     assert _is_new(old_without_date, 90, now) is False
     assert _is_new(fresh_recording, 0, now) is False
+
+
+def test_the_tmdb_rating_filter_accepts_only_the_zero_to_ten_scale(
+    tmp_path: Path,
+) -> None:
+    config_path = tmp_path / "config.yaml"
+    write_config(config_path)
+    app = create_app(
+        config_path,
+        tmp_path / "state",
+        client=FakeDvbms(),
+        library_scanner=lambda _roots, **_kwargs: build_index(
+            [], scanned_roots=(), root_counts={}
+        ),
+        start_scheduler=False,
+    )
+
+    async def run() -> list[int]:
+        async with app.router.lifespan_context(app):
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app), base_url="http://test"
+            ) as web:
+                statuses = []
+                for params in (
+                    {"min_tmdb_rating": 11},
+                    {"max_tmdb_rating": -1},
+                    {"min_tmdb_rating": 9, "max_tmdb_rating": 8},
+                ):
+                    response = await web.get("/api/library", params=params)
+                    statuses.append(response.status_code)
+                ok = await web.get("/api/library", params={"min_tmdb_rating": 7})
+                statuses.append(ok.status_code)
+                return statuses
+
+    assert asyncio.run(run()) == [400, 400, 400, 200]
