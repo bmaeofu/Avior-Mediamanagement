@@ -36,6 +36,7 @@ FIELDS: dict[str, dict[str, str]] = {
         "recorded_year": "number",
         "modified": "date",
         "imdb_rating": "number",
+        "tmdb_rating": "number",
         "rating": "number",
     },
     "epg": {
@@ -120,6 +121,7 @@ HINTS: dict[str, dict[str, str]] = {
         "log_status": "quality verdict from the Avior log",
         "audio_channels": "highest track count",
         "imdb_rating": "IMDb rating 0-10 from the film database",
+        "tmdb_rating": "TheMovieDB rating 0-10 from the .nfo",
         "rating": "the account's own 1-5 star rating",
     },
     "epg": {

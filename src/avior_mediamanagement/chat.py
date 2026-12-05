@@ -858,7 +858,8 @@ die unbelegte Zeile oder korrigiere die Zahl, statt die Antwort zu senden.
     meisten Folgen" sortierst du `episodes` ohne `group_by`; mit `group_by`
     heißt das Feld `sum_episodes`.
     "Bewertung" ohne Zusatz ist die eigene 1–5-Sterne-Bewertung (`rating`);
-    "IMDb-Bewertung" ist `imdb_rating` (0–10). "4 oder 5" schreibst du als
+    "IMDb-Bewertung" ist `imdb_rating` (0–10), "TMDB-Bewertung" ist
+    `tmdb_rating` (0–10, aus der .nfo). "4 oder 5" schreibst du als
     `in` mit [4, 5]. Der `series`-Katalog hat keine Bewertung - Fragen zu
     bewerteten Folgen beantwortest du über `library` (eine Zeile je Aufnahme).
     `year` ist das Erscheinungsjahr des Werks, `recorded_at` das Aufnahmedatum

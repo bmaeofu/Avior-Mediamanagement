@@ -347,3 +347,41 @@ def test_restoring_library_waits_for_scan_before_extracting(tmp_path) -> None:
 
     asyncio.run(run())
     assert extracted == ["Film"]
+
+
+def test_nfo_ratings_reads_imdb_and_tmdb(tmp_path: Path) -> None:
+    from avior_mediamanagement.library_metadata_worker import nfo_ratings
+
+    video = tmp_path / "Küss mich, Tiger!.mkv"
+    video.write_bytes(b"")
+    (tmp_path / "Küss mich, Tiger!.nfo").write_text(
+        "<?xml version='1.0' encoding='utf-8'?>\n"
+        "<movie><ratings>\n"
+        "  <rating name=\"imdb\" max=\"10\" default=\"true\"><value>5.800000</value><votes>68</votes></rating>\n"
+        "  <rating name=\"themoviedb\" max=\"10\"><value>5.800000</value><votes>4</votes></rating>\n"
+        "</ratings></movie>",
+        encoding="utf-8",
+    )
+
+    ratings = nfo_ratings(video)
+
+    assert ratings == {
+        "imdb_rating": 5.8,
+        "imdb_votes": 68,
+        "tmdb_rating": 5.8,
+        "tmdb_votes": 4,
+    }
+
+
+def test_a_video_without_an_nfo_has_no_ratings(tmp_path: Path) -> None:
+    from avior_mediamanagement.library_metadata_worker import nfo_ratings
+
+    video = tmp_path / "Ohne NFO.mkv"
+    video.write_bytes(b"")
+
+    assert nfo_ratings(video) == {
+        "imdb_rating": None,
+        "imdb_votes": None,
+        "tmdb_rating": None,
+        "tmdb_votes": None,
+    }

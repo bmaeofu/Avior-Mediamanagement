@@ -55,6 +55,7 @@ def test_library_rows_publish_the_scanned_fields(tmp_path: Path) -> None:
             "recorded_year": 2026,
             "modified": datetime.fromtimestamp(movie.modified).isoformat(timespec="minutes"),
             "imdb_rating": None,
+            "tmdb_rating": None,
             "rating": None,
         }
     ]

@@ -256,6 +256,12 @@ groupings such as "which genres have the most recordings".
  "limit": 20}
 ```
 
+The `library` rows carry three different ratings: `rating` (the account's own
+1-5 stars, the value the BEWERTUNG column shows), `imdb_rating` (0-10 from the
+film database's works copy) and `tmdb_rating` (0-10 from the recording's `.nfo`,
+parsed by the metadata index together with the vote counts). A question has to
+name which one it means; "Bewertung" alone is the own rating.
+
 The source is `library`, `epg` (the last plan's decisions), `timer` or
 `series` (the Series tab's catalogue: one row per work with episodes, seasons,
 predominant genre, first/last production year and the recorded range; 4,415

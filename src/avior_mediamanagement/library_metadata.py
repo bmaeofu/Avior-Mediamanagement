@@ -23,6 +23,11 @@ _FIELDS = (
     "audio",
     "errors",
     "log_status",
+    "imdb_rating",
+    "imdb_votes",
+    "tmdb_rating",
+    "tmdb_votes",
+    "nfo_scanned",
 )
 _COLUMNS = ", ".join(_FIELDS)
 _PLACEHOLDERS = ", ".join("?" for _ in range(len(_FIELDS) + 2))
@@ -59,7 +64,12 @@ class LibraryMetadataIndex:
                     resolution TEXT,
                     audio TEXT,
                     errors INTEGER,
-                    log_status TEXT
+                    log_status TEXT,
+                    imdb_rating REAL,
+                    imdb_votes INTEGER,
+                    tmdb_rating REAL,
+                    tmdb_votes INTEGER,
+                    nfo_scanned INTEGER DEFAULT 0
                 )
                 """
             )
@@ -67,12 +77,19 @@ class LibraryMetadataIndex:
                 str(row[1])
                 for row in connection.execute("PRAGMA table_info(library_metadata)")
             }
-            if "series_name" not in columns:
-                connection.execute("ALTER TABLE library_metadata ADD COLUMN series_name TEXT")
-            if "series_name_source" not in columns:
-                connection.execute(
-                    "ALTER TABLE library_metadata ADD COLUMN series_name_source TEXT"
-                )
+            for name, kind in (
+                ("series_name", "TEXT"),
+                ("series_name_source", "TEXT"),
+                ("imdb_rating", "REAL"),
+                ("imdb_votes", "INTEGER"),
+                ("tmdb_rating", "REAL"),
+                ("tmdb_votes", "INTEGER"),
+                ("nfo_scanned", "INTEGER DEFAULT 0"),
+            ):
+                if name not in columns:
+                    connection.execute(
+                        f"ALTER TABLE library_metadata ADD COLUMN {name} {kind}"
+                    )
 
     def get(self, path: str, video_mtime: float) -> dict[str, object] | None:
         """Return metadata only for the version currently in the library."""

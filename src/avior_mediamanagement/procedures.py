@@ -3063,6 +3063,7 @@ def library_query_rows(
                 "recorded_year": recorded_year,
                 "modified": modified,
                 "imdb_rating": work.get("imdb_rating"),
+                "tmdb_rating": (row or {}).get("tmdb_rating"),
                 "rating": (own or {}).get("rating"),
             }
         )
