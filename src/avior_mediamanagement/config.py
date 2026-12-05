@@ -831,71 +831,72 @@ def load_config(path: str | Path, environ: Mapping[str, str] | None = None) -> A
     # classifier only decides yes or no. Keeping them apart lets the chat use
     # the better model without changing the classification.
     chat = dict(llm.get("chat") or {})
-    if env.get("OLLAMA_CHAT_BASE_URL"):
-        chat["base_url"] = env["OLLAMA_CHAT_BASE_URL"]
-    if env.get("OLLAMA_CHAT_MODEL"):
-        chat["model"] = env["OLLAMA_CHAT_MODEL"]
-    if env.get("OLLAMA_CHAT_API"):
-        chat["api"] = env["OLLAMA_CHAT_API"]
+
+    def chat_env(name: str) -> str:
+        """LLM_CHAT_<name>, with the stack's older OLLAMA_CHAT_<name> accepted.
+
+        The canonical names are provider-neutral: Gemini's OpenAI-compatible
+        endpoint is not an Ollama setting, and the operator sets these in the
+        stack environment, not in the YAML. The old names keep working so an
+        existing stack does not need a rewrite.
+        """
+        return (env.get("LLM_CHAT_" + name) or env.get("OLLAMA_CHAT_" + name) or "").strip()
+
+    if value := chat_env("BASE_URL"):
+        chat["base_url"] = value
+    if value := chat_env("MODEL"):
+        chat["model"] = value
+    if value := chat_env("API"):
+        chat["api"] = value
     # A hosted, OpenAI-compatible host (Gemini's compatibility API) needs a
-    # bearer token; the local fallback needs none.
-    if env.get("LLM_CHAT_API_KEY"):
-        chat["api_key"] = env["LLM_CHAT_API_KEY"]
-    fallback_chat = chat.get("fallback")
-    if env.get("LLM_CHAT_FALLBACK_API_KEY") and isinstance(fallback_chat, dict):
-        fallback_chat["api_key"] = env["LLM_CHAT_FALLBACK_API_KEY"]
-    if env.get("OLLAMA_CHAT_NUM_CTX"):
-        chat["num_ctx"] = env["OLLAMA_CHAT_NUM_CTX"]
-    if env.get("OLLAMA_CHAT_TIMEOUT_SECONDS"):
-        chat["timeout_seconds"] = env["OLLAMA_CHAT_TIMEOUT_SECONDS"]
-    if env.get("OLLAMA_CHAT_SLOW_TIMEOUT_SECONDS"):
-        chat["slow_timeout_seconds"] = env["OLLAMA_CHAT_SLOW_TIMEOUT_SECONDS"]
-    # "think: false" is what Ollama calls it; the environment of an existing
-    # stack uses that name, so both spellings set the same field.
-    think = (env.get("OLLAMA_CHAT_THINK") or "").strip().lower()
+    # bearer token; the local fallback needs none. GEMINI_API_KEY is the name
+    # AI Studio documents, so it works without renaming the stack variable.
+    if value := (
+        chat_env("API_KEY") or (env.get("GEMINI_API_KEY") or "").strip()
+    ):
+        chat["api_key"] = value
+    if value := chat_env("NUM_CTX"):
+        chat["num_ctx"] = value
+    if value := chat_env("TIMEOUT_SECONDS"):
+        chat["timeout_seconds"] = value
+    if value := chat_env("SLOW_TIMEOUT_SECONDS"):
+        chat["slow_timeout_seconds"] = value
+    # "think: false" is what Ollama calls it; both spellings set the same field.
+    think = chat_env("THINK").lower()
     if think in {"false", "0", "no", "off"}:
         chat["reasoning"] = "none"
     elif think in {"true", "1", "yes", "on"} and not chat.get("reasoning"):
         chat["reasoning"] = None
-    # What one tool result may carry and how much of a thread travels along. The
-    # stack sets these; before, only the YAML honoured them, so a value in the
-    # environment looked set and did nothing.
-    if env.get("OLLAMA_CHAT_RESULT_CHARS"):
-        llm["result_chars"] = env["OLLAMA_CHAT_RESULT_CHARS"]
-    if env.get("OLLAMA_CHAT_HISTORY_MESSAGES"):
-        llm["history_messages"] = env["OLLAMA_CHAT_HISTORY_MESSAGES"]
+    # What one tool result may carry and how much of a thread travels along.
+    if value := chat_env("RESULT_CHARS"):
+        llm["result_chars"] = value
+    if value := chat_env("HISTORY_MESSAGES"):
+        llm["history_messages"] = value
     # Same switch the shared library uses for its plot comparison: the chat has
     # its own value, and OLLAMA_REASONING_EFFORT applies to both.
-    effort = (
-        (env.get("OLLAMA_CHAT_REASONING_EFFORT") or env.get("OLLAMA_REASONING_EFFORT") or "")
-        .strip()
-        .lower()
-    )
+    effort = (chat_env("REASONING_EFFORT") or env.get("OLLAMA_REASONING_EFFORT") or "").lower()
     if effort:
         chat["reasoning"] = effort
+
     fallback = dict(chat.get("fallback") or {})
-    if env.get("OLLAMA_CHAT_FALLBACK_BASE_URL"):
-        fallback["base_url"] = env["OLLAMA_CHAT_FALLBACK_BASE_URL"]
-    if env.get("OLLAMA_CHAT_FALLBACK_MODEL"):
-        fallback["model"] = env["OLLAMA_CHAT_FALLBACK_MODEL"]
-    if env.get("OLLAMA_CHAT_FALLBACK_API"):
-        fallback["api"] = env["OLLAMA_CHAT_FALLBACK_API"]
-    if env.get("OLLAMA_CHAT_FALLBACK_NUM_CTX"):
-        fallback["num_ctx"] = env["OLLAMA_CHAT_FALLBACK_NUM_CTX"]
+    if value := chat_env("FALLBACK_BASE_URL"):
+        fallback["base_url"] = value
+    if value := chat_env("FALLBACK_MODEL"):
+        fallback["model"] = value
+    if value := chat_env("FALLBACK_API"):
+        fallback["api"] = value
+    if value := chat_env("FALLBACK_API_KEY"):
+        fallback["api_key"] = value
+    if value := chat_env("FALLBACK_NUM_CTX"):
+        fallback["num_ctx"] = value
     # The fallback inherits the chat's setting: an operator who switches reasoning
     # off means it for every host that answers, and a fallback that silently
-    # thinks for 12-105 s is the slowest possible surprise. "THINK" is accepted
-    # here as well, because a stack that spells it that way should not be ignored.
-    fallback_think = (env.get("OLLAMA_CHAT_FALLBACK_THINK") or "").strip().lower()
-    if fallback_think in {"false", "0", "no", "off"}:
-        fallback_effort = "none"
-    elif fallback_think in {"true", "1", "yes", "on"}:
-        fallback_effort = ""
-    else:
-        fallback_effort = ""
+    # thinks for 12-105 s is the slowest possible surprise.
+    fallback_think = chat_env("FALLBACK_THINK").lower()
+    fallback_effort = "none" if fallback_think in {"false", "0", "no", "off"} else ""
     fallback_effort = (
-        env.get("OLLAMA_CHAT_FALLBACK_REASONING_EFFORT") or fallback_effort or effort or ""
-    ).strip().lower()
+        chat_env("FALLBACK_REASONING_EFFORT") or fallback_effort or effort or ""
+    ).lower()
     if fallback_effort:
         fallback["reasoning"] = fallback_effort
     if fallback:

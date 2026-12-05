@@ -189,7 +189,10 @@ Environment variables (Komodo) override the YAML file, so a stack setting these 
 | `OLLAMA_CHAT_MODEL` | from YAML | model that calls tools and writes German prose | a tool-calling model, e.g. `qwen3:8b` |
 | `OLLAMA_CHAT_API` | `openai` | `ollama` posts to `/api/chat`; only that path honors `num_ctx` | `ollama` |
 | `LLM_CHAT_API_KEY` | unset | bearer token for an OpenAI-compatible primary host (Gemini AI Studio, a gateway) | the key from aistudio.google.com |
+| `GEMINI_API_KEY` | unset | the name AI Studio documents; used when `LLM_CHAT_API_KEY` is empty | the same key |
 | `LLM_CHAT_FALLBACK_API_KEY` | unset | the same for the fallback host | leave unset for a local Ollama |
+| `LLM_CHAT_BASE_URL`, `LLM_CHAT_MODEL`, `LLM_CHAT_API` | YAML | primary chat host; the older `OLLAMA_CHAT_*` names are accepted as aliases | `https://generativelanguage.googleapis.com/v1beta/openai`, `gemini-2.5-flash`, `openai` |
+| `LLM_CHAT_FALLBACK_BASE_URL`, `..._MODEL`, `..._API`, `..._NUM_CTX` | YAML | the fallback host | `http://host:11434`, `qwen3:8b`, `ollama`, `16384` |
 | `OLLAMA_CHAT_NUM_CTX` | model default | context window of the request, in tokens | `8192` (qwen3:8b VRAM: 4k 5.30 GB, 8k 5.63 GB, 16k 6.28 GB) |
 | `OLLAMA_CHAT_REASONING_EFFORT` | model default | reasoning budget; `none` maps to `think: false` | `none` (same answer in 1.2-3.4 s vs 12-37 s) |
 | `OLLAMA_CHAT_THINK` | unset | alias for the reasoning switch; `false` maps to `none` | leave unset when `..._REASONING_EFFORT` is set |

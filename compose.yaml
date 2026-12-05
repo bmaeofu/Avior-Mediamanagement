@@ -64,7 +64,18 @@ services:
       # Bearer token of an OpenAI-compatible chat host (Gemini AI Studio). The
       # local Ollama needs none; leave both empty for a local-only stack.
       LLM_CHAT_API_KEY: ${LLM_CHAT_API_KEY:-}
+      # The name AI Studio documents; used when LLM_CHAT_API_KEY is empty.
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
       LLM_CHAT_FALLBACK_API_KEY: ${LLM_CHAT_FALLBACK_API_KEY:-}
+      # Provider-neutral chat settings; the OLLAMA_CHAT_* names above still work.
+      LLM_CHAT_BASE_URL: ${LLM_CHAT_BASE_URL:-}
+      LLM_CHAT_MODEL: ${LLM_CHAT_MODEL:-}
+      LLM_CHAT_API: ${LLM_CHAT_API:-}
+      LLM_CHAT_NUM_CTX: ${LLM_CHAT_NUM_CTX:-}
+      LLM_CHAT_FALLBACK_BASE_URL: ${LLM_CHAT_FALLBACK_BASE_URL:-}
+      LLM_CHAT_FALLBACK_MODEL: ${LLM_CHAT_FALLBACK_MODEL:-}
+      LLM_CHAT_FALLBACK_API: ${LLM_CHAT_FALLBACK_API:-}
+      LLM_CHAT_FALLBACK_NUM_CTX: ${LLM_CHAT_FALLBACK_NUM_CTX:-}
       # The film database container; the proxy connects to it under this hostname.
       MOVIE_DB_URL: http://movie-db:3000
     depends_on:

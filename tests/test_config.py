@@ -519,3 +519,40 @@ maintenance:
 
     with pytest.raises(ConfigError):
         load_config(config)
+
+
+def test_the_chat_can_be_steered_entirely_from_the_environment(tmp_path) -> None:
+    """Komodo sets env vars, not YAML: Gemini primary, local Ollama fallback."""
+    import shutil
+
+    from avior_mediamanagement.config import load_config
+
+    config = tmp_path / "config.yaml"
+    shutil.copy("config.example.yaml", config)
+
+    loaded = load_config(
+        config,
+        {
+            "LLM_CHAT_BASE_URL": "https://generativelanguage.googleapis.com/v1beta/openai",
+            "LLM_CHAT_MODEL": "gemini-2.5-flash",
+            "LLM_CHAT_API": "openai",
+            "GEMINI_API_KEY": "gemini-key",
+            "LLM_CHAT_FALLBACK_BASE_URL": "http://local:11434",
+            "LLM_CHAT_FALLBACK_MODEL": "qwen3:8b",
+            "LLM_CHAT_FALLBACK_API": "ollama",
+            "LLM_CHAT_FALLBACK_NUM_CTX": "16384",
+        },
+    )
+
+    chat = loaded.llm.chat
+    assert chat is not None
+    assert chat.base_url == "https://generativelanguage.googleapis.com/v1beta/openai"
+    assert chat.model == "gemini-2.5-flash"
+    assert chat.api == "openai"
+    assert chat.api_key == "gemini-key"
+    assert chat.fallback is not None
+    assert chat.fallback.base_url == "http://local:11434"
+    assert chat.fallback.model == "qwen3:8b"
+    assert chat.fallback.api == "ollama"
+    assert chat.fallback.num_ctx == 16384
+    assert chat.fallback.api_key is None
