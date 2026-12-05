@@ -418,6 +418,12 @@ llm:
     load_timeout_seconds: 15
     timeout_seconds: 30
     slow_timeout_seconds: 90
+    # Whether the chat may run its own filtered/grouped queries over library,
+    # EPG decisions and timers. The fields and operators are allow-listed and
+    # the schema travels in the tool description, so no SQL or code runs. Turn
+    # it off (LLM_CHAT_ALLOW_QUERIES=false) for a small model that writes worse
+    # filters than the fixed procedures; every instance decides for itself.
+    allow_queries: true
     fallback:
       base_url: "http://fallback-host:11434"
       model: "qwen3:8b-iq3_m"

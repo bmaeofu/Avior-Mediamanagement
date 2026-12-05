@@ -1,0 +1,278 @@
+from __future__ import annotations
+
+import pytest
+
+from avior_mediamanagement import dataquery
+
+LIBRARY = [
+    {
+        "title": "Babylon Berlin",
+        "path": "/media/tv/Babylon Berlin.mkv",
+        "year": 2017,
+        "genre": "Krimi",
+        "log_status": "ok",
+        "width": 1920,
+        "height": 1080,
+        "audio_channels": 6,
+        "duration_minutes": 45,
+        "recorded_at": "2026-11-01T20:15",
+        "modified": "2026-11-01T21:00",
+    },
+    {
+        "title": "Der Bozen-Krimi",
+        "path": "/media/tv/Der Bozen-Krimi.mkv",
+        "year": 2021,
+        "genre": "Krimi",
+        "log_status": "ok",
+        "width": 1280,
+        "height": 720,
+        "audio_channels": 2,
+        "duration_minutes": 89,
+        "recorded_at": "2026-10-20T20:15",
+        "modified": "2026-10-20T21:30",
+    },
+    {
+        "title": "Irlands Kuesten",
+        "path": "/media/tv/Irlands Kuesten.mkv",
+        "year": None,
+        "genre": "Doku",
+        "log_status": "ok",
+        "width": 1920,
+        "height": 1080,
+        "audio_channels": 2,
+        "duration_minutes": 30,
+        "recorded_at": None,
+        "modified": "2026-09-01T10:00",
+    },
+]
+
+EPG = [
+    {
+        "title": "Tatort",
+        "subtitle": "Der Herr des Waldes",
+        "channel": "Das Erste HD",
+        "start": "2026-12-06T20:15",
+        "stop": "2026-12-06T21:45",
+        "action": "include",
+        "reason": "rule matched",
+        "timer_action": "add",
+        "timer_reason": "new matching movie",
+        "is_series": True,
+    },
+    {
+        "title": "Tatort",
+        "subtitle": "Der Herr des Waldes",
+        "channel": "Das Erste HD",
+        "start": "2026-12-06T20:15",
+        "stop": "2026-12-06T21:45",
+        "action": "exclude",
+        "reason": "",
+        "timer_action": "skip",
+        "timer_reason": "an existing copy already matches",
+        "is_series": True,
+    },
+]
+
+TIMERS = [
+    {
+        "title": "Tatort",
+        "subtitle": "Der Herr des Waldes",
+        "channel": "Das Erste HD",
+        "start": "2026-12-06T20:15",
+        "stop": "2026-12-06T21:45",
+        "runtime_minutes": 90,
+        "reason": "new matching movie",
+        "status": "managed",
+        "in_library": False,
+    }
+]
+
+
+def test_filter_combines_conditions_and_counts_before_the_limit() -> None:
+    result = dataquery.run_query(
+        LIBRARY,
+        source="library",
+        filters='[{"field": "year", "op": ">=", "value": 2015},'
+        ' {"field": "genre", "op": "contains", "value": "krimi"}]',
+        limit=1,
+    )
+    assert result["total"] == 2
+    assert result["returned"] == 1
+    assert result["truncated"] is True
+    assert result["rows"][0]["title"] == "Babylon Berlin"
+
+
+def test_numbers_compare_numerically() -> None:
+    result = dataquery.run_query(
+        LIBRARY,
+        source="library",
+        filters='[{"field": "duration_minutes", "op": "<", "value": "50"}]',
+    )
+    assert [row["title"] for row in result["rows"]] == [
+        "Babylon Berlin",
+        "Irlands Kuesten",
+    ]
+
+
+def test_missing_values_never_match_a_comparison() -> None:
+    result = dataquery.run_query(
+        LIBRARY, source="library", filters='[{"field": "year", "op": "!=", "value": 2017}]'
+    )
+    assert [row["title"] for row in result["rows"]] == ["Der Bozen-Krimi"]
+
+
+def test_exists_tests_for_missing_values() -> None:
+    absent = dataquery.run_query(
+        LIBRARY,
+        source="library",
+        filters='[{"field": "recorded_at", "op": "exists", "value": false}]',
+    )
+    assert [row["title"] for row in absent["rows"]] == ["Irlands Kuesten"]
+    present = dataquery.run_query(
+        LIBRARY, source="library", filters='[{"field": "recorded_at", "op": "exists"}]'
+    )
+    assert present["total"] == 2
+
+
+def test_contains_and_text_equality_ignore_case() -> None:
+    result = dataquery.run_query(
+        LIBRARY, source="library", filters='[{"field": "genre", "op": "=", "value": "KRIMI"}]'
+    )
+    assert result["total"] == 2
+
+
+def test_date_equality_compares_the_day() -> None:
+    result = dataquery.run_query(
+        LIBRARY,
+        source="library",
+        filters='[{"field": "recorded_at", "op": "=", "value": "2026-11-01"}]',
+    )
+    assert [row["title"] for row in result["rows"]] == ["Babylon Berlin"]
+
+
+def test_group_counts_and_averages_per_field() -> None:
+    result = dataquery.run_query(
+        LIBRARY,
+        source="library",
+        group_by="genre",
+        aggregate='[{"fn": "count"}, {"fn": "avg", "field": "year"}]',
+    )
+    assert result["total"] == 2
+    assert result["rows"][0]["genre"] == "Krimi"
+    assert result["rows"][0]["count"] == 2
+    # The missing year is skipped, not counted as zero.
+    assert result["rows"][0]["avg_year"] == 2019.0
+    assert result["rows"][1] == {"genre": "Doku", "count": 1, "avg_year": None}
+
+
+def test_group_merges_text_case_insensitively_and_sorts_by_count() -> None:
+    rows = [
+        {"genre": "Krimi"},
+        {"genre": "krimi"},
+        {"genre": "Doku"},
+    ]
+    result = dataquery.run_query(rows, source="library", group_by="genre")
+    assert result["rows"] == [
+        {"genre": "Krimi", "count": 2},
+        {"genre": "Doku", "count": 1},
+    ]
+
+
+def test_sort_is_numeric_and_puts_missing_last() -> None:
+    result = dataquery.run_query(
+        LIBRARY, source="library", sort="year", select="title,year"
+    )
+    assert [row["title"] for row in result["rows"]] == [
+        "Babylon Berlin",
+        "Der Bozen-Krimi",
+        "Irlands Kuesten",
+    ]
+    descending = dataquery.run_query(
+        LIBRARY, source="library", sort="year desc", select="title,year"
+    )
+    assert [row["title"] for row in descending["rows"]] == [
+        "Der Bozen-Krimi",
+        "Babylon Berlin",
+        "Irlands Kuesten",
+    ]
+
+
+def test_select_defaults_to_the_compact_set() -> None:
+    result = dataquery.run_query(LIBRARY, source="library", filters='[{"field": "genre", "op": "=", "value": "Doku"}]')
+    assert set(result["rows"][0]) == set(dataquery.DEFAULT_SELECT["library"])
+
+
+def test_limit_is_bounded() -> None:
+    assert dataquery.run_query(LIBRARY, source="library", limit=500)["limit"] == 200
+    assert dataquery.run_query(LIBRARY, source="library", limit=0)["limit"] == 1
+
+
+def test_unknown_field_lists_the_valid_ones() -> None:
+    with pytest.raises(dataquery.QueryError) as error:
+        dataquery.run_query(
+            LIBRARY, source="library", filters='[{"field": "imdb", "op": ">", "value": 7}]'
+        )
+    assert "unknown field 'imdb'" in str(error.value)
+    assert "title:text" in str(error.value)
+
+
+def test_unknown_source_and_operator_are_explained() -> None:
+    with pytest.raises(dataquery.QueryError, match="unknown source 'films'"):
+        dataquery.run_query(LIBRARY, source="films")
+    with pytest.raises(dataquery.QueryError, match="unknown operator 'like'"):
+        dataquery.run_query(
+            LIBRARY, source="library", filters='[{"field": "title", "op": "like", "value": "x"}]'
+        )
+
+
+def test_malformed_json_is_explained() -> None:
+    with pytest.raises(dataquery.QueryError, match="not valid JSON"):
+        dataquery.run_query(LIBRARY, source="library", filters="[year >= 2015")
+
+
+def test_unknown_column_and_sort_field_name_the_valid_list() -> None:
+    with pytest.raises(dataquery.QueryError, match="unknown column 'imdb'"):
+        dataquery.run_query(LIBRARY, source="library", select="title,imdb")
+    with pytest.raises(dataquery.QueryError, match="cannot sort by 'imdb'"):
+        dataquery.run_query(LIBRARY, source="library", sort="imdb")
+
+
+def test_bool_filter_on_series_flag() -> None:
+    result = dataquery.run_query(
+        EPG, source="epg", filters='[{"field": "is_series", "op": "=", "value": true}]'
+    )
+    assert result["total"] == 2
+
+
+def test_default_order_is_start_for_epg_and_title_for_the_library() -> None:
+    epg = dataquery.run_query(EPG, source="epg", select="title,start")
+    assert epg["rows"][0]["start"] == "2026-12-06T20:15"
+    library = dataquery.run_query(LIBRARY, source="library", select="title")
+    assert [row["title"] for row in library["rows"]] == [
+        "Babylon Berlin",
+        "Der Bozen-Krimi",
+        "Irlands Kuesten",
+    ]
+
+
+def test_aggregate_needs_a_number_field() -> None:
+    with pytest.raises(dataquery.QueryError, match="needs a number field"):
+        dataquery.run_query(
+            LIBRARY,
+            source="library",
+            group_by="genre",
+            aggregate='[{"fn": "avg", "field": "title"}]',
+        )
+
+
+def test_the_schema_paragraph_names_every_source_and_operator() -> None:
+    described = dataquery.describe()
+    for source in dataquery.FIELDS:
+        assert source in described
+    for operator in dataquery.OPS:
+        assert operator in described
+    assert dataquery.FIELDS == {
+        "library": dataquery.FIELDS["library"],
+        "epg": dataquery.FIELDS["epg"],
+        "timer": dataquery.FIELDS["timer"],
+    }

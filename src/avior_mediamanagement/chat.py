@@ -171,6 +171,9 @@ READ_PROCEDURES = (
     "service_status",
     "series_episodes",
     "include_broadcast",
+    # Only offered when llm.chat.allow_queries is on: a small model writes a
+    # worse filter than a fixed procedure, and every instance decides for itself.
+    "query",
 )
 
 WEEKDAYS = ("Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag")
@@ -816,6 +819,16 @@ die unbelegte Zeile oder korrigiere die Zahl, statt die Antwort zu senden.
     aber nicht geplant. `only_missing` beantwortet die Gegenfrage "was fehlt denn":
     ein leeres Ergebnis heißt dann "nichts fehlt, alles ist vorhanden oder
     geplant" - nicht "keine Daten".
+15. Wird `query` angeboten, beantwortest du damit Fragen, die kein festes
+    Werkzeug abdeckt - Kombinationen aus Jahr, Genre, Länge, Auflösung, Zeitraum
+    oder Gruppierungen ("wie viele Krimis ab 2015", "welche Genres haben die
+    meisten Aufnahmen", "welche Timer liegen vor 20 Uhr"). Felder, Operatoren und
+    Grenzen stehen in der Beschreibung des Werkzeugs; erfinde kein Feld. Antwortet
+    es mit einem Fehler, nennt die Meldung die gültigen Felder - korrigiere die
+    Abfrage und rufe es erneut auf, statt die Zahl zu raten. Zähle nie die Zeilen
+    selbst: die Gesamtzahl steht in `total`, `rows` ist durch `limit` gekappt.
+    Die festen Werkzeuge bleiben die erste Wahl, wo sie die Frage schon
+    beantworten.
 """
 
 
@@ -1050,6 +1063,20 @@ async def _preferred(
     return sorted(ordered, key=_recently_failed)
 
 
+def tools_for(allow_queries: bool = True) -> list[dict[str, object]]:
+    """The tool list of one turn. `query` is optional per instance: a small
+    model writes worse filters than the fixed procedures and gets it only when
+    the operator turns it on."""
+    entries = [
+        _tool_spec(procedure)
+        for procedure in PROCEDURES
+        if procedure["name"] in READ_PROCEDURES
+        and (allow_queries or procedure["name"] != "query")
+    ]
+    entries.append(OFFER_TOOL)
+    return entries
+
+
 async def chat(
     *,
     endpoints: Sequence[Mapping[str, object]],
@@ -1063,6 +1090,7 @@ async def chat(
     client: httpx.AsyncClient | None = None,
     result_chars: int = 6000,
     history: int = 30,
+    allow_queries: bool = True,
     now: datetime | None = None,
     path_exists: Callable[[str], bool] | None = None,
 ) -> dict[str, object]:
@@ -1075,8 +1103,7 @@ async def chat(
 
     A tool result is trimmed to `result_chars` for the same reason.
     """
-    tools = [_tool_spec(procedure) for procedure in PROCEDURES if procedure["name"] in READ_PROCEDURES]
-    tools.append(OFFER_TOOL)
+    tools = tools_for(allow_queries)
 
     conversation: list[dict[str, object]] = [
         {"role": "system", "content": system_prompt(now)}

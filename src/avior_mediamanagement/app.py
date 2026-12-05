@@ -245,6 +245,7 @@ from .maintenance import (
     video_file,
     scan_short,
 )
+from . import dataquery
 from . import procedures as procedures_module
 from .pending import PendingCache, pending_movies
 from .planner import (
@@ -4760,6 +4761,58 @@ def create_app(
             if ignored:
                 result["ignored_arguments"] = ignored
             return result
+        if name == "query":
+            # A capable model may filter and group the service's own rows; a
+            # small one writes worse filters than the fixed procedures, so the
+            # operator switches this per instance.
+            chat_config = service.config.llm.chat
+            if chat_config is None or not chat_config.allow_queries:
+                return {
+                    "error": (
+                        "Die freie Abfrage ist für diese Instanz abgeschaltet "
+                        "(LLM_CHAT_ALLOW_QUERIES). Nutze die festen Werkzeuge."
+                    )
+                }
+            source = str(arguments.get("source") or "").strip()
+            if source == "library":
+                metadata_worker = service.library_metadata_worker
+                with metadata_worker.lock:
+                    rows = procedures_module.library_query_rows(
+                        movies, metadata_worker.rows
+                    )
+            elif source == "epg":
+                rows = procedures_module.epg_query_rows(service.last_decisions)
+            elif source == "timer":
+                rows = procedures_module.timer_query_rows(
+                    await all_timer_rows(),
+                    movies,
+                    service.config.media.quality_tier_pattern,
+                )
+            else:
+                return {
+                    "error": (
+                        f"unknown source '{source}'; valid: library, epg, timer"
+                    )
+                }
+            try:
+                result = dataquery.run_query(
+                    rows,
+                    source=source,
+                    filters=arguments.get("filter"),
+                    select=arguments.get("select"),
+                    group_by=arguments.get("group_by"),
+                    aggregate=arguments.get("aggregate"),
+                    sort=arguments.get("sort"),
+                    limit=arguments.get("limit"),
+                )
+            except dataquery.QueryError as exc:
+                # The message names the valid fields; the model corrects the
+                # query in the same turn instead of guessing an answer.
+                return {"error": str(exc)}
+            result["freshness"] = service.freshness()
+            if ignored:
+                result["ignored_arguments"] = ignored
+            return result
         if name == "lookup":
             result = procedures_module.lookup(
                 str(arguments.get("q") or ""),
@@ -4856,6 +4909,9 @@ def create_app(
                 ),
                 result_chars=config.llm.result_chars,
                 history=config.llm.history_messages,
+                allow_queries=(
+                    chat_config.allow_queries if chat_config is not None else True
+                ),
                 now=datetime.now(ZoneInfo(config.timer.timezone)),
                 timeout=(
                     config.llm.chat.timeout_seconds

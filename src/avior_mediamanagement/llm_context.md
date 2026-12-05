@@ -110,8 +110,13 @@ Ein Genre wird in dieser Reihenfolge bestimmt:
 | `series_episodes` | welche Episoden einer Serie es gibt: in der Library, geplant, noch zu senden | `library-index.json`, Timer, EPG-Snapshot |
 | `include_broadcast` | "bitte aufnehmen": merkt eine Sendung zum Aufnehmen vor | Include-Liste |
 | `reconcile` | der volle Zyklus; nur mit Bestätigung des Bedieners (`POST /api/chat/reconcile?confirmed=true`) | DVBMS + Library |
+| `query` | freie, gefilterte oder gruppierte Abfrage über Bibliothek, EPG-Entscheidungen und Timer; Felder und Operatoren sind fest erlaubt (siehe Werkzeugbeschreibung) | `library-index.json`, `decisions.json`, Timer |
 
-Nur `reconcile` ändert Timer; alle anderen Werkzeuge lesen Daten.
+Nur `reconcile` ändert Timer; alle anderen Werkzeuge lesen Daten. `query` wird
+nur angeboten, wenn die Instanz es erlaubt (`llm.chat.allow_queries`, env
+`LLM_CHAT_ALLOW_QUERIES`). Es führt weder SQL noch Code aus: die erlaubten
+Felder, Operatoren, Aggregate und die Zeilengrenze (200) stehen im Dienst, und
+eine unbekannte Angabe wird mit der Liste der gültigen beantwortet.
 
 Nur `recommend_films` nennt IMDb-Bewertungen, und zwar ausschließlich wenn die
 Filmdatenbank einen Wert liefert. Fehlt eine Bewertung, wird das offen gesagt

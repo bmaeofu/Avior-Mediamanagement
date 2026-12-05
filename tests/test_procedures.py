@@ -218,6 +218,7 @@ def test_the_catalogue_documents_parameters_and_results() -> None:
         "include_broadcast",
         "service_status",
         "reconcile",
+        "query",
     }
     for procedure in catalogue():
         assert procedure["path"].startswith("/api/")
@@ -265,7 +266,7 @@ def test_the_api_serves_the_catalogue_and_the_library(tmp_path: Path) -> None:
     procedures_response, library_response, lookup_response, planned_response = asyncio.run(run())
 
     assert procedures_response.status_code == 200
-    assert len(procedures_response.json()["procedures"]) == 9
+    assert len(procedures_response.json()["procedures"]) == 10
     assert library_response.status_code == 200
     assert library_response.json()["total"] == 1
     assert library_response.json()["returned"] == 1

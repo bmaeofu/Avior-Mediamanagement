@@ -205,6 +205,7 @@ Environment variables (Komodo) override the YAML file, so a stack setting these 
 | `LLM_CHAT_FALLBACK_SLOW_TIMEOUT_SECONDS` | inherits the primary | retry budget of the fallback host | `120` for a slower local model |
 | `LLM_CHAT_RESULT_CHARS` | `4000` | maximum characters of one tool result sent to the model, shared by both | `4000`; requests are trimmed to `num_ctx` regardless |
 | `LLM_CHAT_HISTORY_MESSAGES` | `12` | maximum conversation messages sent with the next turn, shared by both | `12` |
+| `LLM_CHAT_ALLOW_QUERIES` | `true` | offer the free-form `query` procedure (allow-listed fields over library, EPG decisions and timers); off suits a small model | `false` for an 8B model, `true` for a hosted one |
 
 Measured on the live instance, the system prompt uses ~3,000 tokens and the tool schemas use ~1,500 tokens, leaving ~3,700 tokens in an 8k window for history and one tool result. Thirty messages plus 6,000 characters needed 9,211 tokens (112%), causing Ollama to truncate silently and mispair episode numbers with titles. Twelve messages plus 4,000 characters use 6,957 tokens (85%). Every request is trimmed to the endpoint's `num_ctx` before sending, so these limits act as upper bounds.
 
@@ -230,6 +231,8 @@ The model never starts a reconciliation directly: `offer_reconcile` displays a b
 ### Prepared procedures for a chat client
 
 `GET /api/procedures` serves the machine-readable catalogue of read-only procedures (`lookup`, `library_search`, `planned_recordings`, and `recommend_films`). Each entry includes its parameters and response schema so clients can read definitions from the running service and stay current. See `docs/procedures.md` for full examples and verdict rules (`planned`, `have_it`, `airing_not_planned`, `not_found`).
+
+With `llm.chat.allow_queries` (env `LLM_CHAT_ALLOW_QUERIES`) the chat is also offered `query`: a JSON filter/group/sort description over allow-listed fields of `library`, `epg` and `timer`, executed in the service (`src/avior_mediamanagement/dataquery.py`). There is no SQL and no code execution; operators, fields, aggregates and the row limit (200) are fixed, and an error names the valid choices so the model can correct itself. The fixed procedures stay the first choice where they answer the question.
 
 `recommend_films` answers "which films should I watch" by ranking library recordings using IMDb ratings scraped by the film database, excluding titles the signed-in account marked seen, wanted, or not interesting. Ratings come from the works list (`/api/collection/works`, stored in `state/works.sqlite`), so no `.nfo` file is read at query time. Unrated films are counted under `without_rating` and never guessed.
 

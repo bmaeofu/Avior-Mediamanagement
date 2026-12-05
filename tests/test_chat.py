@@ -17,6 +17,7 @@ from avior_mediamanagement.chat import (
     misplaced_episodes,
     system_prompt,
     tool_content,
+    tools_for,
     with_claim_check,
 )
 
@@ -867,3 +868,26 @@ def test_a_rejected_request_names_the_host_answer() -> None:
 
     reason = caught.value.attempts[0]["reason"]
     assert "Unknown name reason_effort" in reason
+
+
+def test_the_query_procedure_is_offered_only_when_enabled() -> None:
+    enabled = {entry["function"]["name"] for entry in tools_for(True)}
+    disabled = {entry["function"]["name"] for entry in tools_for(False)}
+    assert "query" in enabled
+    assert "query" not in disabled
+    # The fixed procedures are never gated.
+    assert "lookup" in enabled and "lookup" in disabled
+
+
+def test_the_query_tool_description_carries_the_schema() -> None:
+    spec = next(
+        entry for entry in tools_for(True) if entry["function"]["name"] == "query"
+    )
+    description = spec["function"]["description"]
+    assert "library" in description and "year:number" in description
+    assert "contains" in description
+    assert spec["function"]["parameters"]["properties"]["source"]["enum"] == [
+        "library",
+        "epg",
+        "timer",
+    ]

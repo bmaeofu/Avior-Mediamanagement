@@ -558,6 +558,12 @@ def test_the_chat_can_be_steered_entirely_from_the_environment(tmp_path) -> None
     assert chat.fallback.api == "ollama"
     assert chat.fallback.num_ctx == 16384
     assert chat.fallback.api_key is None
+    # The free-form query procedure is on by default; one env var switches it
+    # off for an instance whose model writes filters worse than the fixed tools.
+    assert chat.allow_queries is True
+    switched_off = load_config(config, {"LLM_CHAT_ALLOW_QUERIES": "false"})
+    assert switched_off.llm.chat is not None
+    assert switched_off.llm.chat.allow_queries is False
     # Each host keeps its own budget; a hosted model should not wait as long as
     # a local one on a long list query.
     assert chat.timeout_seconds == 20

@@ -236,6 +236,37 @@ buttons in the film dialog), keyed by the film's TMDB id. A film with multiple c
 library counts once. The service never guesses a missing rating; unrated films are counted
 under `without_rating`.
 
+## 5. `query`: the service's own rows, filtered and grouped
+
+Offered only when `llm.chat.allow_queries` is on (`LLM_CHAT_ALLOW_QUERIES`,
+default `true`). It is the escape hatch for questions no fixed procedure
+answers: combinations of year, genre, duration, resolution, recording date or
+groupings such as "which genres have the most recordings".
+
+```json
+{"source": "library",
+ "filter": [{"field": "genre", "op": "contains", "value": "krimi"},
+            {"field": "year", "op": ">=", "value": 2015}],
+ "group_by": "year",
+ "aggregate": [{"fn": "count"}, {"fn": "avg", "field": "duration_minutes"}],
+ "sort": "count desc",
+ "limit": 20}
+```
+
+The source is `library`, `epg` (the last plan's decisions) or `timer`; the
+fields and their types are published in the tool description and in
+`/api/procedures`. Operators are `= != < <= > >= contains in exists`; aggregates
+are `count sum avg min max`; `limit` is capped at 200 and `total` always counts
+every match. Missing values never match a comparison (`exists` tests for them),
+text compares case-insensitively, numbers numerically, dates on the day.
+
+Nothing is executed but this interpreter (`src/avior_mediamanagement/dataquery.py`):
+no SQL, no code, no file or network access. A wrong field or operator is answered
+with the valid list, so the model corrects the query in the same turn.
+
+Measured on the live index: 69,562 rows are built in ~0.5 s and a filtered,
+grouped query answers in 0.07-0.12 s.
+
 ## How a chat client uses this
 
 1. Translate the question into a procedure call, for example *"Welche Krimis aus der

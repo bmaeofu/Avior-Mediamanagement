@@ -21,6 +21,7 @@ from datetime import date, datetime
 from pathlib import Path, PurePosixPath
 from typing import Callable, Iterable, Mapping, Sequence
 
+from . import dataquery
 from .domain import SKIP_AIRING_ENDED, SKIP_TIMER_MISSING_ON_AIR, EpgEvent
 from .genres import classify, directory_genre, library_genre, matches
 from .rules import (
@@ -505,6 +506,70 @@ PROCEDURES: list[dict[str, object]] = [
         },
     },
 ]
+
+
+PROCEDURES.append(
+    {
+        "name": "query",
+        "path": "/api/query",
+        "summary": (
+            "A read-only query over the library, the EPG decisions and the timers "
+            "with allow-listed fields - for questions no fixed procedure answers "
+            "(years, genres, durations, combinations, counts)."
+        ),
+        "description": dataquery.describe(),
+        "returns": (
+            "total (every match before the limit), returned, limit, truncated "
+            "and rows; with group_by one row per value plus count/avg/min/max."
+        ),
+        "parameters": [
+            {
+                "name": "source",
+                "type": "string",
+                "required": True,
+                "values": list(dataquery.FIELDS),
+                "description": "Which rows to query: library, epg or timer.",
+            },
+            {
+                "name": "filter",
+                "type": "string",
+                "description": (
+                    'JSON array of conditions, ANDed: [{"field": "year", "op": ">=", '
+                    '"value": 2015}, {"field": "genre", "op": "contains", "value": "krimi"}]. '
+                    "Empty means every row of the source."
+                ),
+            },
+            {
+                "name": "select",
+                "type": "string",
+                "description": "Comma list of columns for each row. Empty means the compact default set.",
+            },
+            {
+                "name": "group_by",
+                "type": "string",
+                "description": "One field to group by; the result has one row per value.",
+            },
+            {
+                "name": "aggregate",
+                "type": "string",
+                "description": (
+                    'JSON array used with group_by: [{"fn": "count"}, '
+                    '{"fn": "avg", "field": "year"}]. Default: count.'
+                ),
+            },
+            {
+                "name": "sort",
+                "type": "string",
+                "description": "Comma list such as 'year desc' or '-year, title'. Empty keeps the default order.",
+            },
+            {
+                "name": "limit",
+                "type": "integer",
+                "description": "Rows to return, 1-200. total always counts every match.",
+            },
+        ],
+    }
+)
 
 
 def catalogue() -> list[dict[str, object]]:
@@ -2726,3 +2791,104 @@ def _planned_result(
             "dropped; the rows below match the other filters."
         )
     return result
+
+
+def library_query_rows(
+    movies: Iterable[MovieFile],
+    indexed_metadata: Mapping[str, Mapping[str, object]],
+) -> list[dict[str, object]]:
+    """The library as flat rows for the chat's query procedure.
+
+    Only fields the scan already carries are published: reading a file, a log
+    or a rating here would turn one chat question into a disk walk.
+    """
+    rows: list[dict[str, object]] = []
+    for movie in movies:
+        row = _library_metadata_for(movie, indexed_metadata)
+        value = row.get("duration_minutes") if row is not None else None
+        if isinstance(value, (int, float)):
+            minutes: int | None = round(value)
+        else:
+            minutes = (
+                round(movie.duration_seconds / 60)
+                if movie.duration_seconds
+                else movie.txt_duration_minutes
+            )
+        modified = (
+            datetime.fromtimestamp(movie.modified).isoformat(timespec="minutes")
+            if movie.modified
+            else None
+        )
+        rows.append(
+            {
+                "title": movie.search_name or movie.path.stem,
+                "path": movie.path.as_posix(),
+                "year": _library_year_for(movie, indexed_metadata),
+                "genre": _library_genre_for(movie, indexed_metadata, None),
+                "log_status": movie.log_status,
+                "width": movie.width,
+                "height": movie.height,
+                "audio_channels": max(movie.audio_channels) if movie.audio_channels else None,
+                "duration_minutes": minutes,
+                "recorded_at": _library_recorded_at_for(movie, indexed_metadata),
+                "modified": modified,
+            }
+        )
+    return rows
+
+
+def epg_query_rows(decisions: Iterable[Mapping[str, object]]) -> list[dict[str, object]]:
+    """The last plan's airings as flat rows: one per decision with an event."""
+    rows: list[dict[str, object]] = []
+    for entry in decisions:
+        event = entry.get("event")
+        if not isinstance(event, EpgEvent):
+            continue
+        rows.append(
+            {
+                "title": event.title or "",
+                "subtitle": event.subtitle or "",
+                "channel": event.channel_name or event.channel_id or "",
+                "start": event.start.isoformat(timespec="minutes"),
+                "stop": event.stop.isoformat(timespec="minutes") if event.stop else "",
+                "action": str(entry.get("action") or ""),
+                "reason": str(entry.get("reason") or ""),
+                "timer_action": str(entry.get("timer_action") or ""),
+                "timer_reason": str(entry.get("timer_reason") or ""),
+                "is_series": bool(entry.get("is_series")),
+            }
+        )
+    return rows
+
+
+def timer_query_rows(
+    timer_rows: Iterable[Mapping[str, object]],
+    library: Iterable[MovieFile],
+    tier_pattern: str | None,
+) -> list[dict[str, object]]:
+    """The timers as flat rows, each marked whether the library already has it."""
+    recorded: set[str] = set()
+    for movie in library:
+        key = _work_key(movie.path.stem, tier_pattern)
+        if key:
+            recorded.add(key)
+    rows: list[dict[str, object]] = []
+    for timer in timer_rows:
+        title = str(timer.get("title") or "")
+        key = _work_key(title, tier_pattern)
+        rows.append(
+            {
+                "title": title,
+                "subtitle": str(timer.get("subtitle") or ""),
+                "channel": str(
+                    timer.get("channel_name") or timer.get("channel_id") or ""
+                ),
+                "start": str(timer.get("start") or ""),
+                "stop": str(timer.get("stop") or ""),
+                "runtime_minutes": timer.get("runtime_minutes"),
+                "reason": str(timer.get("reason") or ""),
+                "status": str(timer.get("status") or ""),
+                "in_library": bool(key and key in recorded),
+            }
+        )
+    return rows

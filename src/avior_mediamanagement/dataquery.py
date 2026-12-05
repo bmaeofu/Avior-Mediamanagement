@@ -1,0 +1,420 @@
+"""The chat's small query language over the service's own rows.
+
+The model sends a JSON description - which source, which conditions, which
+columns - and this module answers it. There is no SQL and no code execution:
+every source, field, operator and aggregate is allow-listed, so a query can
+never reach a file, the network or an attribute the catalogue does not publish.
+
+The schema travels in the tool description, and every error names the valid
+choices. A model that guessed a field therefore corrects itself in the same
+turn instead of producing an answer from nothing.
+"""
+
+from __future__ import annotations
+
+import json
+from typing import Any, Iterable, Mapping, Sequence
+
+# name -> kind. "text" compares case-insensitively, "number" numerically,
+# "date" as ISO text (equality on the day), "bool" as true/false.
+FIELDS: dict[str, dict[str, str]] = {
+    "library": {
+        "title": "text",
+        "path": "text",
+        "year": "number",
+        "genre": "text",
+        "log_status": "text",
+        "width": "number",
+        "height": "number",
+        "audio_channels": "number",
+        "duration_minutes": "number",
+        "recorded_at": "date",
+        "modified": "date",
+    },
+    "epg": {
+        "title": "text",
+        "subtitle": "text",
+        "channel": "text",
+        "start": "date",
+        "stop": "date",
+        "action": "text",
+        "reason": "text",
+        "timer_action": "text",
+        "timer_reason": "text",
+        "is_series": "bool",
+    },
+    "timer": {
+        "title": "text",
+        "subtitle": "text",
+        "channel": "text",
+        "start": "date",
+        "stop": "date",
+        "runtime_minutes": "number",
+        "reason": "text",
+        "status": "text",
+        "in_library": "bool",
+    },
+}
+
+DEFAULT_SELECT: dict[str, tuple[str, ...]] = {
+    "library": (
+        "title",
+        "year",
+        "genre",
+        "duration_minutes",
+        "recorded_at",
+        "log_status",
+        "path",
+    ),
+    "epg": ("title", "subtitle", "channel", "start", "action", "timer_action", "timer_reason"),
+    "timer": ("title", "subtitle", "channel", "start", "runtime_minutes", "in_library", "reason"),
+}
+
+OPS = ("=", "!=", ">", ">=", "<", "<=", "contains", "in", "exists")
+AGGREGATES = ("count", "sum", "avg", "min", "max")
+MAX_LIMIT = 200
+DEFAULT_LIMIT = 50
+
+
+class QueryError(ValueError):
+    """A query the model can fix: the message names the valid choices."""
+
+
+def _fields_text(source: str) -> str:
+    return ", ".join(f"{name}:{kind}" for name, kind in FIELDS[source].items())
+
+
+def describe() -> str:
+    """The schema as one paragraph for the tool description."""
+    sources = "; ".join(
+        f"{source} - {_fields_text(source)}" for source in FIELDS
+    )
+    return (
+        f"Sources and fields (name:type): {sources}. "
+        f"Operators: {' '.join(OPS)}. "
+        'filter is a JSON array of {"field": "...", "op": "=", "value": ...} '
+        "entries, combined with AND. select is a comma list of fields "
+        "(default: a compact set per source). group_by takes one field and "
+        'aggregate a JSON array of {"fn": "count|sum|avg|min|max", "field": "..."} '
+        "(count alone needs no field). sort is a comma list such as "
+        "'year desc' or '-year, title'; without sort the library is ordered by "
+        "title and EPG/timers by start. limit is 1-200 (default 50); total "
+        "counts every match before the limit. Dates are ISO text and compare on "
+        "the day ('2026-11-01'). Missing values never match a comparison; "
+        "'exists' tests for them. A wrong field or operator is answered with the "
+        "valid list - correct the query and call again."
+    )
+
+
+def _json_arg(value: object, label: str) -> object:
+    """A JSON value the model sent, whether as text or already parsed."""
+    if value is None:
+        return None
+    if isinstance(value, (list, dict)):
+        return value
+    text = str(value).strip()
+    if not text:
+        return None
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError as exc:
+        raise QueryError(
+            f"{label} is not valid JSON ({exc.msg} at position {exc.pos}); "
+            "send a JSON value, for example [] or {\"field\": \"year\", \"op\": \">=\", \"value\": 2015}"
+        ) from exc
+
+
+def _as_list(value: object, label: str, *, split_commas: bool) -> list[object] | None:
+    if value is None:
+        return None
+    if isinstance(value, list):
+        return value
+    if isinstance(value, dict):
+        return [value]
+    text = str(value).strip()
+    if not text:
+        return None
+    # JSON only when the text is bracketed: "title, year" is a column list,
+    # not a broken document, and the error belongs to the caller's first word.
+    if text[0] in "[{":
+        parsed = _json_arg(text, label)
+        if isinstance(parsed, list):
+            return parsed
+        if isinstance(parsed, dict):
+            return [parsed]
+        return None
+    if split_commas:
+        return [part.strip() for part in text.split(",") if part.strip()]
+    raise QueryError(
+        f'{label} must be a JSON array, not "{text}" - '
+        'for example [{"field": "year", "op": ">=", "value": 2015}]'
+    )
+
+
+def _number(value: object, label: str) -> float | None:
+    if value is None or value == "":
+        return None
+    try:
+        return float(str(value).replace(",", "."))
+    except (TypeError, ValueError) as exc:
+        raise QueryError(f'{label} must be a number, not "{value}"') from exc
+
+
+def _equal(left: object, right: object, kind: str) -> bool:
+    if kind == "number":
+        left_number = _number(left, "value")
+        right_number = _number(right, "value")
+        return left_number is not None and right_number is not None and left_number == right_number
+    if kind == "bool":
+        return _bool(left) == _bool(right)
+    if kind == "date":
+        return str(left)[:10] == str(right)[:10]
+    return str(left).casefold() == str(right).casefold()
+
+
+def _bool(value: object) -> bool:
+    if isinstance(value, bool):
+        return value
+    return str(value).strip().casefold() in {"true", "1", "yes", "ja"}
+
+
+def _matches(row: Mapping[str, object], condition: Mapping[str, object], source: str) -> bool:
+    name = condition.get("field")
+    if not isinstance(name, str) or name not in FIELDS[source]:
+        raise QueryError(
+            f"unknown field '{name}' for source '{source}'; valid: {_fields_text(source)}"
+        )
+    kind = FIELDS[source][name]
+    op = str(condition.get("op") or "=").strip()
+    if op not in OPS:
+        raise QueryError(f"unknown operator '{op}'; valid: {' '.join(OPS)}")
+    value = condition.get("value")
+    current = row.get(name)
+    if op == "exists":
+        present = current is not None and current != "" and current != ()
+        return present == _bool(value) if value not in (None, "") else present
+    if op == "contains":
+        return current is not None and str(value or "").casefold() in str(current).casefold()
+    if op == "in":
+        entries = value if isinstance(value, (list, tuple)) else [value]
+        return any(_equal(current, entry, kind) for entry in entries)
+    if current is None or current == "":
+        return False
+    if kind == "number":
+        left = _number(current, name)
+        right = _number(value, name)
+        if left is None or right is None:
+            return False
+    elif kind == "bool":
+        left, right = _bool(current), _bool(value)  # type: ignore[assignment]
+    elif kind == "date":
+        left, right = str(current)[:10], str(value)[:10]  # type: ignore[assignment]
+    else:
+        left, right = str(current).casefold(), str(value or "").casefold()  # type: ignore[assignment]
+    if op == "=":
+        return left == right
+    if op == "!=":
+        return left != right
+    try:
+        return {"<": left < right, "<=": left <= right, ">": left > right, ">=": left >= right}[op]  # type: ignore[operator]
+    except TypeError:
+        return False
+
+
+def _select(value: object, source: str) -> list[str]:
+    parsed = _as_list(value, "select", split_commas=True)
+    if not parsed:
+        return list(DEFAULT_SELECT[source])
+    columns: list[str] = []
+    for entry in parsed:
+        name = str(entry).strip()
+        if name not in FIELDS[source]:
+            raise QueryError(
+                f"unknown column '{name}' for source '{source}'; valid: {_fields_text(source)}"
+            )
+        columns.append(name)
+    return columns
+
+
+def _sort(value: object, source: str, *, allowed: Sequence[str]) -> list[tuple[str, bool]]:
+    parsed = _as_list(value, "sort", split_commas=True)
+    if not parsed:
+        return []
+    entries: list[tuple[str, bool]] = []
+    for entry in parsed:
+        if isinstance(entry, Mapping):
+            name = str(entry.get("field") or "").strip()
+            descending = _bool(entry.get("desc")) if "desc" in entry else False
+        else:
+            text = str(entry).strip()
+            descending = False
+            if text.startswith("-"):
+                descending, text = True, text[1:].strip()
+            parts = text.split()
+            if len(parts) == 2 and parts[1].casefold() in {"desc", "asc"}:
+                descending, text = parts[1].casefold() == "desc", parts[0]
+            name = text
+        if name not in allowed:
+            raise QueryError(
+                f"cannot sort by '{name}'; valid: {', '.join(allowed)}"
+            )
+        entries.append((name, descending))
+    return entries
+
+
+def _label(value: object) -> object:
+    # null is honest: the group row then reads "no year" instead of an empty
+    # string the model would have to explain.
+    return None if value == "" else value
+
+
+def _group_key(value: object, kind: str) -> object:
+    if kind in {"text", "date"}:
+        return "" if value is None else str(value).casefold()
+    if kind == "number":
+        return _number(value, "group_by") if value not in (None, "") else None
+    if kind == "bool":
+        return _bool(value) if value not in (None, "") else None
+    return value
+
+
+def _sorted(
+    rows: list[dict[str, object]],
+    order: Sequence[tuple[str, bool]],
+    kinds: Mapping[str, str],
+) -> list[dict[str, object]]:
+    if not order:
+        return rows
+    result = list(rows)
+    # Applied from the last key to the first so the first key wins, which is
+    # how a reader of "year desc, title" expects it.
+    for name, descending in reversed(order):
+        kind = kinds.get(name, "text")
+
+        def key(
+            row: Mapping[str, object], field: str = name, field_kind: str = kind
+        ) -> tuple[int, object]:
+            value = row.get(field)
+            # Missing values last in ascending order, first in descending -
+            # the same rule the tables use.
+            if value is None or value == "":
+                return (1 if not descending else -1, "")
+            if field_kind == "number":
+                return (0, _number(value, field) or 0.0)
+            return (0, str(value).casefold())
+
+        result.sort(key=key, reverse=descending)
+    return result
+
+
+def run_query(
+    rows: Iterable[Mapping[str, object]],
+    *,
+    source: str,
+    filters: object = None,
+    select: object = None,
+    group_by: object = None,
+    aggregate: object = None,
+    sort: object = None,
+    limit: object = None,
+) -> dict[str, object]:
+    """Answer one query; raises QueryError with the valid choices."""
+    if source not in FIELDS:
+        raise QueryError(f"unknown source '{source}'; valid: {', '.join(FIELDS)}")
+    conditions = _as_list(filters, "filter", split_commas=False) or []
+    for condition in conditions:
+        if not isinstance(condition, Mapping):
+            raise QueryError(
+                'each filter entry must be an object like {"field": "year", "op": ">=", "value": 2015}'
+            )
+    matched = [
+        dict(row)
+        for row in rows
+        if all(_matches(row, condition, source) for condition in conditions)
+    ]
+    bounded = DEFAULT_LIMIT
+    if limit not in (None, ""):
+        number = _number(limit, "limit")
+        bounded = DEFAULT_LIMIT if number is None else max(1, min(MAX_LIMIT, int(number)))
+    if group_by not in (None, ""):
+        name = str(group_by).strip()
+        if name not in FIELDS[source]:
+            raise QueryError(
+                f"unknown group_by field '{name}' for source '{source}'; valid: {_fields_text(source)}"
+            )
+        kind = FIELDS[source][name]
+        specs = _as_list(aggregate, "aggregate", split_commas=False) or [{"fn": "count"}]
+        prepared: list[tuple[str, str, str]] = []
+        for spec in specs:
+            if not isinstance(spec, Mapping):
+                raise QueryError(
+                    'each aggregate must be an object like {"fn": "count"} or {"fn": "avg", "field": "year"}'
+                )
+            fn = str(spec.get("fn") or "").strip()
+            if fn not in AGGREGATES:
+                raise QueryError(f"unknown aggregate '{fn}'; valid: {' '.join(AGGREGATES)}")
+            field = str(spec.get("field") or "").strip()
+            if fn != "count" or field:
+                if field not in FIELDS[source]:
+                    raise QueryError(
+                        f"unknown aggregate field '{field}' for source '{source}'; valid: {_fields_text(source)}"
+                    )
+                if fn != "count" and FIELDS[source][field] not in {"number"}:
+                    raise QueryError(f"aggregate '{fn}' needs a number field, '{field}' is {FIELDS[source][field]}")
+            alias = "count" if fn == "count" and not field else f"{fn}_{field}"
+            prepared.append((alias, fn, field))
+        buckets: dict[object, list[dict[str, object]]] = {}
+        for row in matched:
+            buckets.setdefault(_group_key(row.get(name), kind), []).append(row)
+        groups: list[dict[str, object]] = []
+        for rows_in_group in buckets.values():
+            first = rows_in_group[0].get(name)
+            entry: dict[str, object] = {name: _label(first)}
+            for alias, fn, field in prepared:
+                values = [row.get(field) for row in rows_in_group] if field else []
+                numbers = [_number(value, alias) for value in values if value not in (None, "")]
+                numbers = [value for value in numbers if value is not None]
+                if fn == "count":
+                    entry[alias] = len(rows_in_group) if not field else len(numbers)
+                elif not numbers:
+                    entry[alias] = None
+                elif fn == "sum":
+                    entry[alias] = round(sum(numbers), 3)
+                elif fn == "avg":
+                    entry[alias] = round(sum(numbers) / len(numbers), 2)
+                elif fn == "min":
+                    entry[alias] = min(numbers)
+                else:
+                    entry[alias] = max(numbers)
+            groups.append(entry)
+        columns = [name] + [alias for alias, _fn, _field in prepared]
+        kinds = {name: kind, **{alias: "number" for alias, _fn, _field in prepared}}
+        order = _sort(sort, source, allowed=columns)
+        if not order:
+            order = [("count", True)] if "count" in columns else [(columns[1], False)]
+        ordered = _sorted(groups, order, kinds)
+        return {
+            "source": source,
+            "group_by": name,
+            "total": len(groups),
+            "returned": min(len(groups), bounded),
+            "limit": bounded,
+            "truncated": len(groups) > bounded,
+            "rows": ordered[:bounded],
+        }
+    columns = _select(select, source)
+    default_sort = [("start", False)] if source in {"epg", "timer"} else [("title", False)]
+    order = _sort(sort, source, allowed=list(FIELDS[source])) or default_sort
+    ordered = _sorted(
+        [{column: row.get(column) for column in columns} for row in matched],
+        order,
+        {column: FIELDS[source][column] for column in columns},
+    )
+    return {
+        "source": source,
+        "total": len(matched),
+        "returned": min(len(matched), bounded),
+        "limit": bounded,
+        "truncated": len(matched) > bounded,
+        "rows": ordered[:bounded],
+    }

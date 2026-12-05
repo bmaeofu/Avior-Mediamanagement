@@ -526,6 +526,11 @@ class ChatConfig(StrictModel):
     # "fastest" reorders by readiness, which suits two local instances but
     # starves a hosted primary in favour of a warm local one.
     preference: Literal["configured", "fastest"] = "configured"
+    # Whether the chat may run its own filtered/grouped queries over the
+    # library, the EPG decisions and the timers (fields are allow-listed). A
+    # capable model profits; a small one writes worse filters than a fixed
+    # procedure, so every instance decides via LLM_CHAT_ALLOW_QUERIES.
+    allow_queries: bool = True
     num_ctx: int | None = Field(default=None, ge=512, le=131072)
     reasoning: Literal["none", "minimal", "low", "medium", "high"] | None = None
     fallback: ChatEndpoint | None = None
@@ -873,6 +878,10 @@ def load_config(path: str | Path, environ: Mapping[str, str] | None = None) -> A
         chat["slow_timeout_seconds"] = value
     if value := chat_env("ORDER"):
         chat["preference"] = value
+    # Off switches the free-form query procedure off for this instance, so it
+    # is only offered to models that can write a structured filter.
+    if value := chat_env("ALLOW_QUERIES"):
+        chat["allow_queries"] = value
     # "think: false" is what Ollama calls it; both spellings set the same field.
     think = chat_env("THINK").lower()
     if think in {"false", "0", "no", "off"}:

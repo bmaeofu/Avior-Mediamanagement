@@ -77,6 +77,9 @@ services:
       # configured = primary first, fallback only on failure; fastest = reorder
       # by readiness (suits two local instances, starves a hosted primary).
       LLM_CHAT_ORDER: ${LLM_CHAT_ORDER:-configured}
+      # Free-form queries over the library/EPG/timers (allow-listed fields).
+      # Off suits a small model; a capable one gets more out of the chat.
+      LLM_CHAT_ALLOW_QUERIES: ${LLM_CHAT_ALLOW_QUERIES:-true}
       # Characters of one tool result the chat sends to the model.
       LLM_CHAT_RESULT_CHARS: ${LLM_CHAT_RESULT_CHARS:-6000}
       # Conversation messages sent with the next turn.
