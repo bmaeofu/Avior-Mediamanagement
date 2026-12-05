@@ -17,24 +17,57 @@ import {
   prettyResult,
 } from "../composables/useChatState";
 import { t, tn, tServer } from "../i18n";
-import { queryJumpFor } from "../queryJump";
+import { queryJumpFor, type QueryJump } from "../queryJump";
+import type { ChatMessage } from "../types";
 
 const { core, chat, overview, planning, library } = useAppState();
 
-// The last executed query of this turn, mapped onto the table that can act on
-// it: the Overview (library, timers) or the Planning tab (EPG decisions).
-const queryJump = computed(() => {
-  const calls = chat.chatToolCalls.value.filter(
-    (call) => call.name === "query" && call.ok,
-  );
-  const last = calls[calls.length - 1];
-  return last
-    ? queryJumpFor(last, { channels: planning.decisionChannels.value })
-    : null;
-});
+interface MessageActions {
+  label: string;
+  hint: string;
+  jump: QueryJump | null;
+  handoff: string | null;
+}
 
-function openQueryJump(): void {
-  const jump = queryJump.value;
+// Every answer keeps its own jump: the tool calls of one turn are not visible
+// under the next one, and an answer about a series must stay openable after the
+// operator asks something else. The buttons sit under their own answer.
+const messageActions = computed<MessageActions[]>(() =>
+  chat.chatMessages.value.map((message: ChatMessage) => {
+    const empty: MessageActions = { label: "", hint: "", jump: null, handoff: null };
+    if (message.role !== "assistant") return empty;
+    const calls = (message.tool_calls ?? []).filter((call) => call.ok);
+    const query = [...calls].reverse().find((call) => call.name === "query");
+    const jump = query
+      ? queryJumpFor(query, { channels: planning.decisionChannels.value })
+      : null;
+    const episodes = [...calls]
+      .reverse()
+      .find((call) => call.name === "series_episodes");
+    const handoff = episodes
+      ? String(episodes.arguments.name ?? "").trim() || null
+      : null;
+    let label = "";
+    let hint = "";
+    if (jump) {
+      if (jump.unsupported.length) {
+        hint = t("Not filterable there: {fields}", {
+          fields: jump.unsupported.join(", "),
+        });
+      } else {
+        label =
+          jump.target === "overview"
+            ? t("Open in the overview")
+            : jump.target === "series"
+              ? t("Open in the series area")
+              : t("Open in planning");
+      }
+    }
+    return { label, hint, jump, handoff };
+  }),
+);
+
+function openQueryJump(jump: QueryJump | null): void {
   if (!jump) return;
   if (jump.target === "overview") {
     core.activeTab.value = "overview";
@@ -50,21 +83,10 @@ function openQueryJump(): void {
   planning.openWithPreset(jump.preset);
 }
 
-// A named series from `series_episodes` hands over to the episodes view with
-// the name already filled in - the operator asked about exactly this one.
-const episodeHandoff = computed(() => {
-  const calls = chat.chatToolCalls.value.filter(
-    (call) => call.name === "series_episodes" && call.ok,
-  );
-  const last = calls[calls.length - 1];
-  const name = last ? String(last.arguments.name ?? "").trim() : "";
-  return name || null;
-});
-
-function openEpisodeHandoff(): void {
-  if (!episodeHandoff.value) return;
+function openEpisodeHandoff(name: string | null): void {
+  if (!name) return;
   core.activeTab.value = "library";
-  library.openSeriesEpisodes(episodeHandoff.value);
+  library.openSeriesEpisodes(name);
 }
 </script>
 
@@ -317,6 +339,40 @@ function openEpisodeHandoff(): void {
             </div>
           </div>
 
+          <div
+            v-if="
+              message.role === 'assistant' &&
+              (messageActions[index].label ||
+                messageActions[index].hint ||
+                messageActions[index].handoff)
+            "
+            class="chat-tools chat-jump"
+          >
+            <v-btn
+              v-if="messageActions[index].label"
+              size="small"
+              variant="outlined"
+              rounded="pill"
+              prepend-icon="mdi-table-large"
+              @click="openQueryJump(messageActions[index].jump)"
+            >
+              {{ messageActions[index].label }}
+            </v-btn>
+            <span v-else-if="messageActions[index].hint" class="chat-tools-label">
+              {{ messageActions[index].hint }}
+            </span>
+            <v-btn
+              v-if="messageActions[index].handoff"
+              size="small"
+              variant="outlined"
+              rounded="pill"
+              prepend-icon="mdi-television-classic"
+              @click="openEpisodeHandoff(messageActions[index].handoff)"
+            >
+              {{ t("Show episodes") }}
+            </v-btn>
+          </div>
+
           <div v-if="message.served_by?.model || message.took_seconds" class="chat-served-by">
             <span v-if="message.served_by?.model">
               {{ t("{model} on {url}", { model: message.served_by.model ?? "", url: message.served_by.base_url ?? "" }) }}
@@ -381,43 +437,7 @@ function openEpisodeHandoff(): void {
           </v-expansion-panel>
         </v-expansion-panels>
 
-        <div v-if="queryJump" class="chat-tools chat-jump">
-          <v-btn
-            v-if="!queryJump.unsupported.length"
-            size="small"
-            variant="outlined"
-            rounded="pill"
-            prepend-icon="mdi-table-large"
-            @click="openQueryJump"
-          >
-            {{
-              queryJump.target === "overview"
-                ? t("Open in the overview")
-                : queryJump.target === "series"
-                  ? t("Open in the series area")
-                  : t("Open in planning")
-            }}
-          </v-btn>
-          <span v-else class="chat-tools-label">
-            {{
-              t("Not filterable there: {fields}", {
-                fields: queryJump.unsupported.join(", "),
-              })
-            }}
-          </span>
-        </div>
 
-        <div v-if="episodeHandoff" class="chat-tools chat-jump">
-          <v-btn
-            size="small"
-            variant="outlined"
-            rounded="pill"
-            prepend-icon="mdi-television-classic"
-            @click="openEpisodeHandoff"
-          >
-            {{ t("Show episodes") }}
-          </v-btn>
-        </div>
       </div>
 
       <v-alert v-if="chat.chatError.value" type="error" variant="tonal" density="compact">

@@ -37,7 +37,8 @@ def test_the_prompt_names_the_tab_instead_of_a_json_key() -> None:
     """The operator was told to look "unter `newest`" - a field he cannot see."""
     prompt = system_prompt(datetime(2026, 10, 30, 21, 15, tzinfo=BERLIN))
 
-    assert "Tab **Series**" in prompt
+    assert "Tab **Media Library**" in prompt
+    assert "Umschalter **Series**" in prompt
     assert "Show episodes" in prompt
     assert "nennst du dem Operator nicht" in prompt
 
