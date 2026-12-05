@@ -43,39 +43,30 @@ services:
       OLLAMA_BASE_URL_FALLBACK: ${OLLAMA_BASE_URL_FALLBACK:-}
       OLLAMA_MODEL: ${OLLAMA_MODEL:-}
       OLLAMA_MODEL_FALLBACK: ${OLLAMA_MODEL_FALLBACK:-}
-      # Chat tab: a tool-calling model with its own fallback instance. Empty
-      # falls back to OLLAMA_BASE_URL and OLLAMA_MODEL.
-      OLLAMA_CHAT_BASE_URL: ${OLLAMA_CHAT_BASE_URL:-}
-      OLLAMA_CHAT_MODEL: ${OLLAMA_CHAT_MODEL:-}
-      # openai posts to /chat/completions, ollama to /api/chat. Only the native
-      # API honours NUM_CTX per request.
-      OLLAMA_CHAT_API: ${OLLAMA_CHAT_API:-openai}
-      OLLAMA_CHAT_NUM_CTX: ${OLLAMA_CHAT_NUM_CTX:-}
-      # A reasoning model needs 12-105 s to think; a tool call does not
-      # benefit. none|minimal|low|medium|high, or leave empty for the default.
-      OLLAMA_CHAT_REASONING_EFFORT: ${OLLAMA_CHAT_REASONING_EFFORT:-none}
-      OLLAMA_CHAT_FALLBACK_BASE_URL: ${OLLAMA_CHAT_FALLBACK_BASE_URL:-}
-      OLLAMA_CHAT_FALLBACK_MODEL: ${OLLAMA_CHAT_FALLBACK_MODEL:-}
-      OLLAMA_CHAT_FALLBACK_API: ${OLLAMA_CHAT_FALLBACK_API:-ollama}
-      OLLAMA_CHAT_FALLBACK_NUM_CTX: ${OLLAMA_CHAT_FALLBACK_NUM_CTX:-8192}
-      OLLAMA_CHAT_FALLBACK_REASONING_EFFORT: ${OLLAMA_CHAT_FALLBACK_REASONING_EFFORT:-none}
-      # Characters of one tool result the chat sends to the model.
-      OLLAMA_CHAT_RESULT_CHARS: ${OLLAMA_CHAT_RESULT_CHARS:-6000}
-      # Bearer token of an OpenAI-compatible chat host (Gemini AI Studio). The
-      # local Ollama needs none; leave both empty for a local-only stack.
-      LLM_CHAT_API_KEY: ${LLM_CHAT_API_KEY:-}
-      # The name AI Studio documents; used when LLM_CHAT_API_KEY is empty.
-      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
-      LLM_CHAT_FALLBACK_API_KEY: ${LLM_CHAT_FALLBACK_API_KEY:-}
-      # Provider-neutral chat settings; the OLLAMA_CHAT_* names above still work.
+      # Chat tab: one namespace for every host, hosted or local. Empty values
+      # keep the YAML. openai posts to /chat/completions, ollama to /api/chat
+      # (only the native API honours NUM_CTX per request).
       LLM_CHAT_BASE_URL: ${LLM_CHAT_BASE_URL:-}
       LLM_CHAT_MODEL: ${LLM_CHAT_MODEL:-}
       LLM_CHAT_API: ${LLM_CHAT_API:-}
       LLM_CHAT_NUM_CTX: ${LLM_CHAT_NUM_CTX:-}
+      # A reasoning model needs 12-105 s to think; a tool call does not
+      # benefit. none|minimal|low|medium|high, or leave empty for the default.
+      LLM_CHAT_REASONING_EFFORT: ${LLM_CHAT_REASONING_EFFORT:-none}
+      # Bearer token of an OpenAI-compatible host (Gemini AI Studio). The local
+      # Ollama needs none; GEMINI_API_KEY is the name AI Studio documents.
+      LLM_CHAT_API_KEY: ${LLM_CHAT_API_KEY:-}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      # Second host with the same variables; inherits the reasoning setting.
       LLM_CHAT_FALLBACK_BASE_URL: ${LLM_CHAT_FALLBACK_BASE_URL:-}
       LLM_CHAT_FALLBACK_MODEL: ${LLM_CHAT_FALLBACK_MODEL:-}
       LLM_CHAT_FALLBACK_API: ${LLM_CHAT_FALLBACK_API:-}
       LLM_CHAT_FALLBACK_NUM_CTX: ${LLM_CHAT_FALLBACK_NUM_CTX:-}
+      LLM_CHAT_FALLBACK_REASONING_EFFORT: ${LLM_CHAT_FALLBACK_REASONING_EFFORT:-none}
+      LLM_CHAT_FALLBACK_API_KEY: ${LLM_CHAT_FALLBACK_API_KEY:-}
+      # Characters of one tool result the chat sends to the model.
+      LLM_CHAT_RESULT_CHARS: ${LLM_CHAT_RESULT_CHARS:-6000}
+      LLM_CHAT_HISTORY_MESSAGES: ${LLM_CHAT_HISTORY_MESSAGES:-12}
       # The film database container; the proxy connects to it under this hostname.
       MOVIE_DB_URL: http://movie-db:3000
     depends_on:

@@ -4832,8 +4832,8 @@ def create_app(
             raise HTTPException(
                 status_code=400,
                 detail=(
-                    "no chat model configured: set llm.chat (or OLLAMA_CHAT_BASE_URL "
-                    "and OLLAMA_CHAT_MODEL)"
+                    "no chat model configured: set llm.chat (or LLM_CHAT_BASE_URL "
+                    "and LLM_CHAT_MODEL)"
                 ),
             )
         messages = [

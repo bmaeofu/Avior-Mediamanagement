@@ -833,14 +833,13 @@ def load_config(path: str | Path, environ: Mapping[str, str] | None = None) -> A
     chat = dict(llm.get("chat") or {})
 
     def chat_env(name: str) -> str:
-        """LLM_CHAT_<name>, with the stack's older OLLAMA_CHAT_<name> accepted.
+        """One namespace for every chat host, hosted or local.
 
-        The canonical names are provider-neutral: Gemini's OpenAI-compatible
-        endpoint is not an Ollama setting, and the operator sets these in the
-        stack environment, not in the YAML. The old names keep working so an
-        existing stack does not need a rewrite.
+        Provider-neutral because Gemini's OpenAI-compatible endpoint is not an
+        Ollama setting, and the operator sets these in the stack environment,
+        not in the YAML.
         """
-        return (env.get("LLM_CHAT_" + name) or env.get("OLLAMA_CHAT_" + name) or "").strip()
+        return (env.get("LLM_CHAT_" + name) or "").strip()
 
     if value := chat_env("BASE_URL"):
         chat["base_url"] = value
@@ -874,7 +873,7 @@ def load_config(path: str | Path, environ: Mapping[str, str] | None = None) -> A
         llm["history_messages"] = value
     # Same switch the shared library uses for its plot comparison: the chat has
     # its own value, and OLLAMA_REASONING_EFFORT applies to both.
-    effort = (chat_env("REASONING_EFFORT") or env.get("OLLAMA_REASONING_EFFORT") or "").lower()
+    effort = chat_env("REASONING_EFFORT").lower()
     if effort:
         chat["reasoning"] = effort
 

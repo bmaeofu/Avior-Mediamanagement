@@ -371,10 +371,10 @@ def test_the_stack_environment_sets_the_chat_limits(tmp_path) -> None:
     loaded = load_config(
         config,
         {
-            "OLLAMA_CHAT_MODEL": "qwen3:8b",
-            "OLLAMA_CHAT_RESULT_CHARS": "4000",
-            "OLLAMA_CHAT_HISTORY_MESSAGES": "12",
-            "OLLAMA_CHAT_THINK": "false",
+            "LLM_CHAT_MODEL": "qwen3:8b",
+            "LLM_CHAT_RESULT_CHARS": "4000",
+            "LLM_CHAT_HISTORY_MESSAGES": "12",
+            "LLM_CHAT_THINK": "false",
         },
     )
 
@@ -397,13 +397,13 @@ def test_the_fallback_inherits_the_reasoning_switch(tmp_path) -> None:
     loaded = load_config(
         config,
         {
-            "OLLAMA_CHAT_BASE_URL": "http://a:11434",
-            "OLLAMA_CHAT_MODEL": "qwen3:8b",
-            "OLLAMA_CHAT_API": "ollama",
-            "OLLAMA_CHAT_REASONING_EFFORT": "none",
-            "OLLAMA_CHAT_FALLBACK_BASE_URL": "http://b:11434",
-            "OLLAMA_CHAT_FALLBACK_MODEL": "qwen3:8b-iq3_m",
-            "OLLAMA_CHAT_FALLBACK_API": "ollama",
+            "LLM_CHAT_BASE_URL": "http://a:11434",
+            "LLM_CHAT_MODEL": "qwen3:8b",
+            "LLM_CHAT_API": "ollama",
+            "LLM_CHAT_REASONING_EFFORT": "none",
+            "LLM_CHAT_FALLBACK_BASE_URL": "http://b:11434",
+            "LLM_CHAT_FALLBACK_MODEL": "qwen3:8b-iq3_m",
+            "LLM_CHAT_FALLBACK_API": "ollama",
         },
     )
 
@@ -424,12 +424,12 @@ def test_an_explicit_fallback_setting_wins(tmp_path) -> None:
     loaded = load_config(
         config,
         {
-            "OLLAMA_CHAT_BASE_URL": "http://a:11434",
-            "OLLAMA_CHAT_MODEL": "qwen3:8b",
-            "OLLAMA_CHAT_REASONING_EFFORT": "none",
-            "OLLAMA_CHAT_FALLBACK_BASE_URL": "http://b:11434",
-            "OLLAMA_CHAT_FALLBACK_MODEL": "m",
-            "OLLAMA_CHAT_FALLBACK_REASONING_EFFORT": "low",
+            "LLM_CHAT_BASE_URL": "http://a:11434",
+            "LLM_CHAT_MODEL": "qwen3:8b",
+            "LLM_CHAT_REASONING_EFFORT": "none",
+            "LLM_CHAT_FALLBACK_BASE_URL": "http://b:11434",
+            "LLM_CHAT_FALLBACK_MODEL": "m",
+            "LLM_CHAT_FALLBACK_REASONING_EFFORT": "low",
         },
     )
 
@@ -447,11 +447,11 @@ def test_the_fallback_honours_a_think_switch_of_its_own(tmp_path) -> None:
     loaded = load_config(
         config,
         {
-            "OLLAMA_CHAT_BASE_URL": "http://a:11434",
-            "OLLAMA_CHAT_MODEL": "qwen3:8b",
-            "OLLAMA_CHAT_FALLBACK_BASE_URL": "http://b:11434",
-            "OLLAMA_CHAT_FALLBACK_MODEL": "m",
-            "OLLAMA_CHAT_FALLBACK_THINK": "false",
+            "LLM_CHAT_BASE_URL": "http://a:11434",
+            "LLM_CHAT_MODEL": "qwen3:8b",
+            "LLM_CHAT_FALLBACK_BASE_URL": "http://b:11434",
+            "LLM_CHAT_FALLBACK_MODEL": "m",
+            "LLM_CHAT_FALLBACK_THINK": "false",
         },
     )
 
