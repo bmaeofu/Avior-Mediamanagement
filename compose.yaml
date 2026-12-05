@@ -61,6 +61,10 @@ services:
       OLLAMA_CHAT_FALLBACK_REASONING_EFFORT: ${OLLAMA_CHAT_FALLBACK_REASONING_EFFORT:-none}
       # Characters of one tool result the chat sends to the model.
       OLLAMA_CHAT_RESULT_CHARS: ${OLLAMA_CHAT_RESULT_CHARS:-6000}
+      # Bearer token of an OpenAI-compatible chat host (Gemini AI Studio). The
+      # local Ollama needs none; leave both empty for a local-only stack.
+      LLM_CHAT_API_KEY: ${LLM_CHAT_API_KEY:-}
+      LLM_CHAT_FALLBACK_API_KEY: ${LLM_CHAT_FALLBACK_API_KEY:-}
       # The film database container; the proxy connects to it under this hostname.
       MOVIE_DB_URL: http://movie-db:3000
     depends_on:
