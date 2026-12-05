@@ -178,12 +178,31 @@ def episode_marker(title: str, patterns: Sequence[EpisodePattern]) -> str | None
     return None
 
 
+# Avior-Go writes a series episode as "(7_8)" when the configured patterns do
+# not name that form. Without this fallback the marker stays part of the name,
+# the file becomes a series of its own and the season it sits in (a "Staffel 5"
+# folder) never appears in the catalogue.
+# A year suffix may follow the marker ("Babylon Berlin (7_8) (2026)").
+_EPISODE_OF_TOTAL = re.compile(
+    r"\s*\(\s*\d{1,6}\s*_\s*\d{1,6}\s*\)\s*(?:\(\s*(?:19|20)\d{2}\s*\))?\s*$"
+)
+
+
+_YEAR_ONLY = re.compile(r"\s*\(\s*(?:19|20)\d{2}\s*\)\s*$")
+
+
 def _marker_match(title: str, patterns: Sequence[EpisodePattern]):
+    n_of_m = _EPISODE_OF_TOTAL.search(title)
     for entry in patterns:
         match = re.search(entry.pattern, title, flags=re.IGNORECASE)
-        if match is not None:
-            return match
-    return None
+        if match is None:
+            continue
+        # "Babylon Berlin (7_8) (2026)": the generic counter pattern would read
+        # the year suffix as the episode. The n-of-m marker is the episode.
+        if n_of_m is not None and _YEAR_ONLY.fullmatch(match.group(0)):
+            continue
+        return match
+    return n_of_m
 
 
 _PART_OF_TOTAL = re.compile(r"\(\s*(\d{1,2})\s*/\s*(\d{1,2})\s*\)\s*$")

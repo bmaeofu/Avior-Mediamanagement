@@ -1848,3 +1848,17 @@ def test_recommend_counts_one_row_per_film_and_names_unrated_copies() -> None:
     assert len(result["films"]) == 1
     assert result["films"][0]["path"] == "/a/720p.mkv"
     assert result["without_rating"] == 2
+
+
+def test_an_avior_n_of_m_marker_belongs_to_its_series() -> None:
+    """A "(7_8)" name is an episode, not a series; the year suffix is not one."""
+    from avior_mediamanagement.config import load_config
+    from avior_mediamanagement.rules import episode_number, series_key, season_number
+
+    patterns = load_config("config.example.yaml", {}).series.episode_patterns
+
+    assert series_key("Babylon Berlin (7_8) (2026)", patterns) == series_key(
+        "Babylon Berlin", patterns
+    )
+    assert episode_number("Babylon Berlin (7_8) (2026)", patterns) == "7"
+    assert season_number("Babylon Berlin (7_8) (2026)", patterns) is None
