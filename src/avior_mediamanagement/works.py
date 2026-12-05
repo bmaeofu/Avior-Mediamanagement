@@ -62,6 +62,19 @@ class Works:
             return None
         return float(row["imdb_rating"])
 
+    def path_ratings(self) -> dict[str, dict[str, object]]:
+        """TMDB id and IMDb rating per path, for the chat's query rows."""
+        rows = self._db.execute(
+            "SELECT path, tmdb_id, imdb_rating FROM work_files"
+        ).fetchall()
+        return {
+            str(row["path"]): {
+                "tmdb_id": int(row["tmdb_id"]),
+                "imdb_rating": row["imdb_rating"],
+            }
+            for row in rows
+        }
+
     def imdb_ratings(self) -> dict[str, float]:
         """Every rated path in one read.
 

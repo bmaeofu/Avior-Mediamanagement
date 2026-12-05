@@ -3011,11 +3011,16 @@ def _planned_result(
 def library_query_rows(
     movies: Iterable[MovieFile],
     indexed_metadata: Mapping[str, Mapping[str, object]],
+    *,
+    works_by_path: Mapping[str, Mapping[str, object]] | None = None,
+    marks_by_tmdb: Mapping[int, Mapping[str, object]] | None = None,
 ) -> list[dict[str, object]]:
     """The library as flat rows for the chat's query procedure.
 
     Only fields the scan already carries are published: reading a file, a log
-    or a rating here would turn one chat question into a disk walk.
+    or a rating here would turn one chat question into a disk walk. The ratings
+    come as prebuilt maps: the film database's works copy (one read) and the
+    account's marks (one read), never a query per recording.
     """
     rows: list[dict[str, object]] = []
     for movie in movies:
@@ -3040,6 +3045,9 @@ def library_query_rows(
             if recorded_at and recorded_at[:4].isdigit()
             else None
         )
+        work = (works_by_path or {}).get(movie.path.as_posix()) or {}
+        tmdb_id = work.get("tmdb_id")
+        own = (marks_by_tmdb or {}).get(int(tmdb_id)) if isinstance(tmdb_id, int) else None
         rows.append(
             {
                 "title": movie.search_name or movie.path.stem,
@@ -3054,6 +3062,8 @@ def library_query_rows(
                 "recorded_at": recorded_at,
                 "recorded_year": recorded_year,
                 "modified": modified,
+                "imdb_rating": work.get("imdb_rating"),
+                "rating": (own or {}).get("rating"),
             }
         )
     return rows

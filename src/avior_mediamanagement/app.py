@@ -4848,9 +4848,16 @@ def create_app(
             source = str(arguments.get("source") or "").strip()
             if source == "library":
                 metadata_worker = service.library_metadata_worker
+                works_by_path = service.works.path_ratings()
+                marks_by_tmdb = (
+                    service.media_marks.mine(username) if username else {}
+                )
                 with metadata_worker.lock:
                     rows = procedures_module.library_query_rows(
-                        movies, metadata_worker.rows
+                        movies,
+                        metadata_worker.rows,
+                        works_by_path=works_by_path,
+                        marks_by_tmdb=marks_by_tmdb,
                     )
             elif source == "epg":
                 rows = procedures_module.epg_query_rows(service.last_decisions)

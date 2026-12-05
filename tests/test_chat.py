@@ -42,6 +42,7 @@ def test_the_prompt_names_the_tab_instead_of_a_json_key() -> None:
     assert "Show episodes" in prompt
     assert "newest_recorded" in prompt
     assert "`limit: N`" in prompt
+    assert "imdb_rating" in prompt
     assert "nennst du dem Operator nicht" in prompt
 
 

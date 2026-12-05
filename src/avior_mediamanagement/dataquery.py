@@ -35,6 +35,8 @@ FIELDS: dict[str, dict[str, str]] = {
         # the 1,753 recordings that actually carry a 2026 date.
         "recorded_year": "number",
         "modified": "date",
+        "imdb_rating": "number",
+        "rating": "number",
     },
     "epg": {
         "title": "text",
@@ -79,6 +81,8 @@ DEFAULT_SELECT: dict[str, tuple[str, ...]] = {
         "duration_minutes",
         "recorded_at",
         "log_status",
+        "imdb_rating",
+        "rating",
         "path",
     ),
     "epg": ("title", "subtitle", "channel", "start", "action", "timer_action", "timer_reason"),
@@ -115,6 +119,8 @@ HINTS: dict[str, dict[str, str]] = {
         "modified": "file modification time, not the recording date",
         "log_status": "quality verdict from the Avior log",
         "audio_channels": "highest track count",
+        "imdb_rating": "IMDb rating 0-10 from the film database",
+        "rating": "the account's own 1-5 star rating",
     },
     "epg": {
         "action": "decision of the rules: include, exclude, unresolved",

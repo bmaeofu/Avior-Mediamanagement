@@ -25,6 +25,10 @@ export interface OverviewPreset {
   maxMinutes: string;
   yearFrom: string;
   yearTo: string;
+  minRating: string;
+  maxRating: string;
+  minOwnRating: string;
+  maxOwnRating: string;
   sortField: GlobalSortField | null;
   sortDescending: boolean;
 }
@@ -79,6 +83,7 @@ const OVERVIEW_SORTS: Record<string, GlobalSortField> = {
   genre: "genre",
   year: "year",
   duration_minutes: "length",
+  rating: "rating",
   audio_channels: "audio",
   recorded_at: "recorded",
   recorded_year: "recorded",
@@ -192,6 +197,10 @@ function overviewJump(
     maxMinutes: "",
     yearFrom: "",
     yearTo: "",
+    minRating: "",
+    maxRating: "",
+    minOwnRating: "",
+    maxOwnRating: "",
     sortField: null,
     sortDescending: false,
   };
@@ -200,6 +209,10 @@ function overviewJump(
   let maxYear: number | null = null;
   let minMinutes: number | null = null;
   let maxMinutes: number | null = null;
+  let minRating: number | null = null;
+  let maxRating: number | null = null;
+  let minOwnRating: number | null = null;
+  let maxOwnRating: number | null = null;
 
   for (const raw of conditions) {
     if (!raw || typeof raw !== "object") {
@@ -295,6 +308,39 @@ function overviewJump(
           unsupported.push(`duration_minutes ${op}`);
         }
         break;
+      case "rating": {
+        // The account's own 1-5 stars; the Overview input accepts exactly that.
+        let low: number | null = minOwnRating;
+        let high: number | null = maxOwnRating;
+        if (
+          !bounded(op, value, (v) => (low = v), (v) => (high = v)) ||
+          (low !== null && (low < 1 || low > 5)) ||
+          (high !== null && (high < 1 || high > 5))
+        ) {
+          unsupported.push(`rating ${op}`);
+        } else {
+          minOwnRating = low;
+          maxOwnRating = high;
+        }
+        break;
+      }
+      case "imdb_rating": {
+        let low: number | null = minRating;
+        let high: number | null = maxRating;
+        const number = Number(value);
+        if (
+          !bounded(op, value, (v) => (low = v), (v) => (high = v)) ||
+          !Number.isFinite(number) ||
+          number < 0 ||
+          number > 10
+        ) {
+          unsupported.push(`imdb_rating ${op}`);
+        } else {
+          minRating = low;
+          maxRating = high;
+        }
+        break;
+      }
       default:
         unsupported.push(field || "filter");
     }
@@ -304,6 +350,10 @@ function overviewJump(
   if (maxYear !== null) preset.yearTo = String(maxYear);
   if (minMinutes !== null) preset.minMinutes = String(minMinutes);
   if (maxMinutes !== null) preset.maxMinutes = String(maxMinutes);
+  if (minRating !== null) preset.minRating = String(minRating);
+  if (maxRating !== null) preset.maxRating = String(maxRating);
+  if (minOwnRating !== null) preset.minOwnRating = String(minOwnRating);
+  if (maxOwnRating !== null) preset.maxOwnRating = String(maxOwnRating);
   if (preset.yearFrom && preset.yearTo && Number(preset.yearFrom) > Number(preset.yearTo)) {
     unsupported.push("year (empty range)");
   }

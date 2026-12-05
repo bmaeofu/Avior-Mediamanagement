@@ -54,6 +54,8 @@ def test_library_rows_publish_the_scanned_fields(tmp_path: Path) -> None:
             "recorded_at": "2026-11-20T19:38:00",
             "recorded_year": 2026,
             "modified": datetime.fromtimestamp(movie.modified).isoformat(timespec="minutes"),
+            "imdb_rating": None,
+            "rating": None,
         }
     ]
 
@@ -227,3 +229,18 @@ def test_the_series_source_matches_the_catalog_rows() -> None:
     assert sorted(row["name"] for row in rows) == sorted(
         row["name"] for row in catalog["series"]
     )
+
+
+def test_library_rows_carry_both_ratings() -> None:
+    movie = _movie("Mit Bewertung")
+    works = {
+        movie.path.as_posix(): {"tmdb_id": 7, "imdb_rating": 8.4},
+    }
+    marks = {7: {"rating": 5}}
+
+    row = procedures.library_query_rows(
+        [movie], {}, works_by_path=works, marks_by_tmdb=marks
+    )[0]
+
+    assert row["imdb_rating"] == 8.4
+    assert row["rating"] == 5

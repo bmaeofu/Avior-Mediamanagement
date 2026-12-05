@@ -318,10 +318,10 @@ export function useOverviewState(deps: UseOverviewStateDeps) {
     globalMaxMinutes.value = preset.maxMinutes;
     globalYearFrom.value = preset.yearFrom;
     globalYearTo.value = preset.yearTo;
-    globalMinRating.value = "";
-    globalMaxRating.value = "";
-    globalMinOwnRating.value = "";
-    globalMaxOwnRating.value = "";
+    globalMinRating.value = preset.minRating;
+    globalMaxRating.value = preset.maxRating;
+    globalMinOwnRating.value = preset.minOwnRating;
+    globalMaxOwnRating.value = preset.maxOwnRating;
     globalMarkStatus.value = null;
     globalPage.value = 0;
     if (preset.sortField) {

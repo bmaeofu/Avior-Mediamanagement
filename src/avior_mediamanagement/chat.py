@@ -857,6 +857,10 @@ die unbelegte Zeile oder korrigiere die Zahl, statt die Antwort zu senden.
     Filter. Ein `series`-Ergebnis ist bereits eine Zeile je Serie: für "die
     meisten Folgen" sortierst du `episodes` ohne `group_by`; mit `group_by`
     heißt das Feld `sum_episodes`.
+    "Bewertung" ohne Zusatz ist die eigene 1–5-Sterne-Bewertung (`rating`);
+    "IMDb-Bewertung" ist `imdb_rating` (0–10). "4 oder 5" schreibst du als
+    `in` mit [4, 5]. Der `series`-Katalog hat keine Bewertung - Fragen zu
+    bewerteten Folgen beantwortest du über `library` (eine Zeile je Aufnahme).
     `year` ist das Erscheinungsjahr des Werks, `recorded_at` das Aufnahmedatum
     und `recorded_year` dessen Jahr. "Aufnahmejahr", "aufgenommen 2026" oder
     "Folgen aus 2026" filtern `recorded_year` (oder `recorded_at` von 2026-01-01
