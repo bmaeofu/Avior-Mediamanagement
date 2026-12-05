@@ -20,6 +20,7 @@ import {
   resolutionScore,
   TYPING_PAUSE_MS,
 } from "./formatters";
+import type { SeriesPreset } from "../queryJump";
 import type { MarksState } from "./useMarks";
 
 export type LibrarySection = "all" | "series" | "series-episodes";
@@ -552,6 +553,10 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
   const seriesCatalogMarkStatus = ref<string | null>(null);
   const seriesCatalogFrom = ref("");
   const seriesCatalogTo = ref("");
+  const seriesCatalogMinEpisodes = ref("");
+  const seriesCatalogMaxEpisodes = ref("");
+  const seriesCatalogMinSeasons = ref("");
+  const seriesCatalogMaxSeasons = ref("");
   const seriesCatalogLimit = ref(100);
   const seriesCatalogOffset = ref(0);
   const seriesCatalogFilterActive = computed(() =>
@@ -562,7 +567,11 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
         seriesCatalogYearTo.value ||
         seriesCatalogMarkStatus.value ||
         seriesCatalogFrom.value ||
-        seriesCatalogTo.value,
+        seriesCatalogTo.value ||
+        seriesCatalogMinEpisodes.value ||
+        seriesCatalogMaxEpisodes.value ||
+        seriesCatalogMinSeasons.value ||
+        seriesCatalogMaxSeasons.value,
     ),
   );
   const seriesCatalogSortField = ref<SeriesCatalogSortField>("name");
@@ -627,6 +636,18 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
         markStatus: seriesCatalogMarkStatus.value,
         fromDate: seriesCatalogFrom.value || null,
         toDate: seriesCatalogTo.value || null,
+        minEpisodes: seriesCatalogMinEpisodes.value
+          ? Number.parseInt(seriesCatalogMinEpisodes.value, 10)
+          : null,
+        maxEpisodes: seriesCatalogMaxEpisodes.value
+          ? Number.parseInt(seriesCatalogMaxEpisodes.value, 10)
+          : null,
+        minSeasons: seriesCatalogMinSeasons.value
+          ? Number.parseInt(seriesCatalogMinSeasons.value, 10)
+          : null,
+        maxSeasons: seriesCatalogMaxSeasons.value
+          ? Number.parseInt(seriesCatalogMaxSeasons.value, 10)
+          : null,
         sort: seriesCatalogSortKey(),
         limit: seriesCatalogLimit.value,
         offset: seriesCatalogOffset.value,
@@ -660,6 +681,10 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
     seriesCatalogMarkStatus.value = null;
     seriesCatalogFrom.value = "";
     seriesCatalogTo.value = "";
+    seriesCatalogMinEpisodes.value = "";
+    seriesCatalogMaxEpisodes.value = "";
+    seriesCatalogMinSeasons.value = "";
+    seriesCatalogMaxSeasons.value = "";
     void loadSeriesCatalog(true);
   }
 
@@ -668,6 +693,27 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
     const next = seriesCatalogOffset.value + step * seriesCatalogLimit.value;
     seriesCatalogOffset.value = Math.max(0, Math.min(next, Math.max(0, total - 1)));
     void loadSeriesCatalog();
+  }
+
+  function openSeriesWith(preset: SeriesPreset): void {
+    librarySection.value = "series";
+    seriesCatalogQuery.value = preset.query;
+    seriesCatalogGenre.value = null;
+    seriesCatalogYearFrom.value = "";
+    seriesCatalogYearTo.value = "";
+    seriesCatalogMarkStatus.value = null;
+    seriesCatalogFrom.value = "";
+    seriesCatalogTo.value = "";
+    seriesCatalogMinEpisodes.value = preset.minEpisodes;
+    seriesCatalogMaxEpisodes.value = preset.maxEpisodes;
+    seriesCatalogMinSeasons.value = preset.minSeasons;
+    seriesCatalogMaxSeasons.value = preset.maxSeasons;
+    seriesCatalogOffset.value = 0;
+    if (preset.sortField) {
+      seriesCatalogSortField.value = preset.sortField;
+      seriesCatalogSortDescending.value = preset.sortDescending;
+    }
+    void loadSeriesCatalog(true);
   }
 
   function openSeriesEpisodes(name: string): void {
@@ -931,6 +977,10 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
     seriesCatalogMarkStatus,
     seriesCatalogFrom,
     seriesCatalogTo,
+    seriesCatalogMinEpisodes,
+    seriesCatalogMaxEpisodes,
+    seriesCatalogMinSeasons,
+    seriesCatalogMaxSeasons,
     seriesCatalogLimit,
     seriesCatalogOffset,
     seriesCatalogFilterActive,
@@ -949,6 +999,7 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
     onSeriesCatalogFilterChange,
     onSeriesCatalogQuery,
     clearSeriesCatalogFilters,
+    openSeriesWith,
     seriesCatalogPage,
     openSeriesEpisodes,
 

@@ -285,11 +285,8 @@ def test_the_schema_paragraph_names_every_source_and_operator() -> None:
         assert source in described
     for operator in dataquery.OPS:
         assert operator in described
-    assert dataquery.FIELDS == {
-        "library": dataquery.FIELDS["library"],
-        "epg": dataquery.FIELDS["epg"],
-        "timer": dataquery.FIELDS["timer"],
-    }
+    assert set(dataquery.FIELDS) == {"library", "epg", "timer", "series"}
+    assert "episodes" in dataquery.FIELDS["series"]
 
 
 def test_an_unknown_field_is_refused_even_when_the_source_is_empty() -> None:

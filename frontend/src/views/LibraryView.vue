@@ -1097,6 +1097,50 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
             clearable
             @update:model-value="library.onSeriesCatalogFilterChange"
           />
+          <v-text-field
+            v-model="library.seriesCatalogMinEpisodes.value"
+            class="filter-narrow"
+            type="number"
+            min="1"
+            :label="t('Episodes from')"
+            density="compact"
+            hide-details
+            clearable
+            @update:model-value="library.onSeriesCatalogFilterChange"
+          />
+          <v-text-field
+            v-model="library.seriesCatalogMaxEpisodes.value"
+            class="filter-narrow"
+            type="number"
+            min="1"
+            :label="t('Episodes to')"
+            density="compact"
+            hide-details
+            clearable
+            @update:model-value="library.onSeriesCatalogFilterChange"
+          />
+          <v-text-field
+            v-model="library.seriesCatalogMinSeasons.value"
+            class="filter-narrow"
+            type="number"
+            min="1"
+            :label="t('Seasons from')"
+            density="compact"
+            hide-details
+            clearable
+            @update:model-value="library.onSeriesCatalogFilterChange"
+          />
+          <v-text-field
+            v-model="library.seriesCatalogMaxSeasons.value"
+            class="filter-narrow"
+            type="number"
+            min="1"
+            :label="t('Seasons to')"
+            density="compact"
+            hide-details
+            clearable
+            @update:model-value="library.onSeriesCatalogFilterChange"
+          />
           <v-select
             v-model="library.seriesCatalogMarkStatus.value"
             class="filter-status"

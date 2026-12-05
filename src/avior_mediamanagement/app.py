@@ -4007,6 +4007,10 @@ def create_app(
         mark_status: str | None = None,
         from_date: str | None = None,
         to_date: str | None = None,
+        min_episodes: int | None = None,
+        max_episodes: int | None = None,
+        min_seasons: int | None = None,
+        max_seasons: int | None = None,
         q: str | None = None,
         sort: str = "name",
         limit: int = 100,
@@ -4050,6 +4054,10 @@ def create_app(
                     year_to=year_to,
                     from_date=from_date,
                     to_date=to_date,
+                    min_episodes=min_episodes,
+                    max_episodes=max_episodes,
+                    min_seasons=min_seasons,
+                    max_seasons=max_seasons,
                     sort=sort,
                     limit=limit,
                     offset=offset,
@@ -4791,10 +4799,18 @@ def create_app(
                     movies,
                     service.config.media.quality_tier_pattern,
                 )
+            elif source == "series":
+                metadata_worker = service.library_metadata_worker
+                with metadata_worker.lock:
+                    rows = procedures_module.series_query_rows(
+                        movies,
+                        metadata_worker.rows,
+                        service.config.series.episode_patterns,
+                    )
             else:
                 return {
                     "error": (
-                        f"unknown source '{source}'; valid: library, epg, timer"
+                        f"unknown source '{source}'; valid: library, epg, timer, series"
                     )
                 }
             try:

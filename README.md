@@ -248,6 +248,14 @@ status, resolution) are named instead of silently dropped; a grouped answer
 offers no jump at all. `library` rows in the query result carry their play
 links, so the fifteen rows shown under the answer are playable directly.
 
+Series questions use the same `query` tool with `source: series`: one row per
+work from the Series tab's catalogue (`name`, `episodes`, `seasons`, `genre`,
+`first_year`, `last_year`, `recorded_from`, `recorded_to`). Such an answer
+offers **"Open in the series area"** with the name and the episode/season
+bounds applied - the catalogue now filters by those counts too. A
+`series_episodes` answer offers **"Show episodes"**, which opens the episodes
+view with the series name already filled in.
+
 `recommend_films` answers "which films should I watch" by ranking library recordings using IMDb ratings scraped by the film database, excluding titles the signed-in account marked seen, wanted, or not interesting. Ratings come from the works list (`/api/collection/works`, stored in `state/works.sqlite`), so no `.nfo` file is read at query time. Unrated films are counted under `without_rating` and never guessed.
 
 ### Duplicate handling mirrors Avior-Go

@@ -13,6 +13,7 @@
  * cannot express is dropped; the table headers sort anyway.
  */
 
+import type { SeriesCatalogSortField } from "./composables/useLibraryState";
 import type { GlobalSortField } from "./composables/useOverviewState";
 
 export interface OverviewPreset {
@@ -38,9 +39,20 @@ export interface PlanningPreset {
   type: "all" | "series" | "films";
 }
 
+export interface SeriesPreset {
+  query: string;
+  minEpisodes: string;
+  maxEpisodes: string;
+  minSeasons: string;
+  maxSeasons: string;
+  sortField: SeriesCatalogSortField | null;
+  sortDescending: boolean;
+}
+
 export type QueryJump =
   | { target: "overview"; preset: OverviewPreset; unsupported: string[] }
-  | { target: "planning"; preset: PlanningPreset; unsupported: string[] };
+  | { target: "planning"; preset: PlanningPreset; unsupported: string[] }
+  | { target: "series"; preset: SeriesPreset; unsupported: string[] };
 
 export interface QueryCallLike {
   name: string;
@@ -310,6 +322,86 @@ function overviewJump(
   return { target: "overview", preset, unsupported };
 }
 
+function seriesJump(args: Record<string, unknown>, conditions: unknown[]): QueryJump {
+  const preset: SeriesPreset = {
+    query: "",
+    minEpisodes: "",
+    maxEpisodes: "",
+    minSeasons: "",
+    maxSeasons: "",
+    sortField: null,
+    sortDescending: false,
+  };
+  const unsupported: string[] = [];
+  let minEpisodes: number | null = null;
+  let maxEpisodes: number | null = null;
+  let minSeasons: number | null = null;
+  let maxSeasons: number | null = null;
+
+  for (const raw of conditions) {
+    if (!raw || typeof raw !== "object") {
+      unsupported.push("filter");
+      continue;
+    }
+    const condition = raw as Record<string, unknown>;
+    const field = String(condition.field ?? "").trim();
+    const op = String(condition.op ?? "=").trim();
+    const value = condition.value;
+    switch (field) {
+      case "name":
+        if (op === "contains" || op === "=") {
+          preset.query = String(value ?? "").trim();
+        } else {
+          unsupported.push(`name ${op}`);
+        }
+        break;
+      case "episodes":
+        if (!bounded(op, value, (v) => (minEpisodes = v), (v) => (maxEpisodes = v))) {
+          unsupported.push(`episodes ${op}`);
+        }
+        break;
+      case "seasons":
+        if (!bounded(op, value, (v) => (minSeasons = v), (v) => (maxSeasons = v))) {
+          unsupported.push(`seasons ${op}`);
+        }
+        break;
+      default:
+        // genre, first_year/last_year and the recorded range are per-episode
+        // filters in the catalogue (a record matches), while the query row is
+        // the whole series - mapping them would show a different set.
+        unsupported.push(field || "filter");
+    }
+  }
+
+  if (minEpisodes !== null) preset.minEpisodes = String(minEpisodes);
+  if (maxEpisodes !== null) preset.maxEpisodes = String(maxEpisodes);
+  if (minSeasons !== null) preset.minSeasons = String(minSeasons);
+  if (maxSeasons !== null) preset.maxSeasons = String(maxSeasons);
+  if (
+    preset.minEpisodes &&
+    preset.maxEpisodes &&
+    Number(preset.minEpisodes) > Number(preset.maxEpisodes)
+  ) {
+    unsupported.push("episodes (empty range)");
+  }
+  if (
+    preset.minSeasons &&
+    preset.maxSeasons &&
+    Number(preset.minSeasons) > Number(preset.maxSeasons)
+  ) {
+    unsupported.push("seasons (empty range)");
+  }
+
+  const sort = firstSort(args);
+  if (sort) {
+    if (sort.field === "name" || sort.field === "episodes" || sort.field === "seasons") {
+      preset.sortField = sort.field;
+      preset.sortDescending = sort.descending;
+    }
+  }
+  return { target: "series", preset, unsupported };
+}
+
 function planningJump(
   args: Record<string, unknown>,
   conditions: unknown[],
@@ -419,6 +511,9 @@ export function queryJumpFor(
   }
   if (source === "epg") {
     return planningJump(args, conditions, options);
+  }
+  if (source === "series") {
+    return seriesJump(args, conditions);
   }
   return null;
 }

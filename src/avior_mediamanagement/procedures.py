@@ -2110,33 +2110,37 @@ def _common_directory(directories: set[str]) -> str | None:
     return str(PurePosixPath(*shared)) if shared else None
 
 
-def library_series(
+def _series_catalog(
     movies: Iterable[MovieFile],
+    episode_patterns: Sequence[object],
+    indexed_metadata: Mapping[str, Mapping[str, object]],
     *,
-    episode_patterns: Sequence[object] = (),
-    indexed_metadata: Mapping[str, Mapping[str, object]] | None = None,
-    mark_status_ids: frozenset[int] | None = None,
-    tmdb_of: Callable[[str], int | None] | None = None,
-    genre_filter: str | None = None,
-    name_filter: str | None = None,
+    genre_needle: str = "",
     year_from: int | None = None,
     year_to: int | None = None,
-    from_date: str | None = None,
-    to_date: str | None = None,
-    sort: str = "name",
-    limit: int = 100,
-    offset: int = 0,
-) -> dict[str, object]:
-    """Catalog recognized series with full counts and per-record filters."""
+    date_from: str = "",
+    date_to: str = "",
+    mark_status_ids: frozenset[int] | None = None,
+    tmdb_of: Callable[[str], int | None] | None = None,
+) -> tuple[
+    list[dict[str, object]],
+    dict[str, tuple[str, set[str], set[str], bool]],
+    dict[str, set[str]],
+]:
+    """One pass over the library: which works are series, and their facts.
+
+    A work is a series from two distinct episodes on; copies of one episode
+    collapse into one key, so a film cannot become a series. The row carries the
+    series-level fields a question needs (predominant genre, first/last
+    production year, recorded range) plus the per-record membership the caller's
+    filters decide (`matched`). Both the Series tab and the chat's query source
+    start here, so their counts cannot drift apart.
+    """
     library_movies = tuple(movies)
     metadata_rows = indexed_metadata or {}
     known_series_keys = _recognized_series_keys(
         library_movies, episode_patterns, metadata_rows
     )
-    genre_needle = (genre_filter or "").strip().casefold()
-    # "der bozen" finds "Der Bozen-Krimi"; runs of spaces collapse like everywhere
-    # else, so a pasted name with two spaces still matches.
-    name_needle = " ".join((name_filter or "").split()).casefold()
     heads = _series_heads(library_movies)
     # This list names a work from two episodes on; the recognition used by the
     # filters and the planner waits for three airings. The extra keys widen only
@@ -2150,8 +2154,6 @@ def library_series(
         )
         if key
     )
-    date_from = (from_date or "").strip()
-    date_to = (to_date or "").strip()
 
     # Keep full-library counts separate from the per-record filter membership.
     aggregates: dict[str, tuple[str, set[str], set[str], bool]] = {}
@@ -2163,6 +2165,10 @@ def library_series(
     # The genres the catalog actually holds - the GUI offers these in the
     # filter, independent of which page of the media library is loaded.
     record_genres: dict[str, set[str]] = {}
+    genre_counts: dict[str, collections.Counter[str]] = {}
+    genre_labels: dict[str, dict[str, str]] = {}
+    year_bounds: dict[str, list[int | None]] = {}
+    date_bounds: dict[str, list[str | None]] = {}
     for movie in library_movies:
         key, name, episode = _series_parts_for_movie(
             movie, episode_patterns, catalog_keys, metadata_rows
@@ -2186,16 +2192,32 @@ def library_series(
         if season is not None:
             season_keys.add(season)
 
-        record_genres.setdefault(key, set()).add(
-            _library_genre_for(movie, metadata_rows, heads)
-        )
+        genre = _library_genre_for(movie, metadata_rows, heads)
+        record_genres.setdefault(key, set()).add(genre)
+        if genre:
+            folded = genre.casefold()
+            genre_labels.setdefault(key, {}).setdefault(folded, genre)
+            genre_counts.setdefault(key, collections.Counter())[folded] += 1
+        year = _library_year_for(movie, metadata_rows)
+        if year is not None:
+            low, high = year_bounds.get(key, [None, None])
+            year_bounds[key] = [
+                year if low is None or year < low else low,
+                year if high is None or year > high else high,
+            ]
+        recorded_at = _library_recorded_at_for(movie, metadata_rows)
+        if recorded_at:
+            stamp = recorded_at[:10]
+            low, high = date_bounds.get(key, [None, None])
+            date_bounds[key] = [
+                stamp if low is None or stamp < low else low,
+                stamp if high is None or stamp > high else high,
+            ]
+
         record_matches = True
-        if genre_needle and genre_needle not in _library_genre_for(
-            movie, metadata_rows, heads
-        ).casefold():
+        if genre_needle and genre_needle not in genre.casefold():
             record_matches = False
         if year_from is not None or year_to is not None:
-            year = _library_year_for(movie, metadata_rows)
             if year is None or (year_from is not None and year < year_from):
                 record_matches = False
             if year is None or (year_to is not None and year > year_to):
@@ -2205,7 +2227,6 @@ def library_series(
         ):
             record_matches = False
         if date_from or date_to:
-            recorded_at = _library_recorded_at_for(movie, metadata_rows)
             recorded_date = recorded_at[:10] if recorded_at is not None else None
             if date_from and (recorded_date is None or recorded_date < date_from):
                 record_matches = False
@@ -2215,9 +2236,15 @@ def library_series(
         first_paths.setdefault(key, movie.path.as_posix())
         directories.setdefault(key, set()).add(movie.path.parent.as_posix())
 
-    # One recording is a film, not a series: the catalog lists a work only when
-    # at least two distinct episodes exist. Copies of one episode collapse into
-    # one key, so they cannot make a "series" out of a film.
+    def predominant_genre(key: str) -> str:
+        counts = genre_counts.get(key)
+        if not counts:
+            return ""
+        labels = genre_labels.get(key, {})
+        # Count first, then the name: a tie must not depend on insertion order.
+        folded = sorted(counts.items(), key=lambda item: (-item[1], item[0]))[0][0]
+        return labels.get(folded, folded)
+
     all_rows = [
         {
             "key": key,
@@ -2227,10 +2254,70 @@ def library_series(
             "directory": _common_directory(directories.get(key, set())),
             "seasons": len(seasons) if seasons else None,
             "episodes": len(episodes),
+            "genre": predominant_genre(key),
+            "first_year": year_bounds.get(key, [None, None])[0],
+            "last_year": year_bounds.get(key, [None, None])[1],
+            "recorded_from": date_bounds.get(key, [None, None])[0],
+            "recorded_to": date_bounds.get(key, [None, None])[1],
         }
         for key, (name, episodes, seasons, matched) in aggregates.items()
         if len(episodes) >= 2
     ]
+    return all_rows, aggregates, record_genres
+
+
+def library_series(
+    movies: Iterable[MovieFile],
+    *,
+    episode_patterns: Sequence[object] = (),
+    indexed_metadata: Mapping[str, Mapping[str, object]] | None = None,
+    mark_status_ids: frozenset[int] | None = None,
+    tmdb_of: Callable[[str], int | None] | None = None,
+    genre_filter: str | None = None,
+    name_filter: str | None = None,
+    year_from: int | None = None,
+    year_to: int | None = None,
+    from_date: str | None = None,
+    to_date: str | None = None,
+    min_episodes: int | None = None,
+    max_episodes: int | None = None,
+    min_seasons: int | None = None,
+    max_seasons: int | None = None,
+    sort: str = "name",
+    limit: int = 100,
+    offset: int = 0,
+) -> dict[str, object]:
+    """Catalog recognized series with full counts and per-record filters."""
+    # "der bozen" finds "Der Bozen-Krimi"; runs of spaces collapse like everywhere
+    # else, so a pasted name with two spaces still matches.
+    name_needle = " ".join((name_filter or "").split()).casefold()
+    genre_needle = (genre_filter or "").strip().casefold()
+    all_rows, aggregates, record_genres = _series_catalog(
+        movies,
+        episode_patterns,
+        indexed_metadata or {},
+        genre_needle=genre_needle,
+        year_from=year_from,
+        year_to=year_to,
+        date_from=(from_date or "").strip(),
+        date_to=(to_date or "").strip(),
+        mark_status_ids=mark_status_ids,
+        tmdb_of=tmdb_of,
+    )
+
+    def within_counts(row: Mapping[str, object]) -> bool:
+        episodes = int(row["episodes"])
+        seasons = row["seasons"]
+        if min_episodes is not None and episodes < min_episodes:
+            return False
+        if max_episodes is not None and episodes > max_episodes:
+            return False
+        if min_seasons is not None and (seasons is None or int(seasons) < min_seasons):
+            return False
+        if max_seasons is not None and (seasons is None or int(seasons) > max_seasons):
+            return False
+        return True
+
     # The filter picks which of those rows match; the full number stays visible
     # so "12 of 623 series" is answerable without clearing the filters.
     rows = [
@@ -2238,6 +2325,7 @@ def library_series(
         for row in all_rows
         if aggregates[row["key"]][3]
         and (not name_needle or name_needle in str(row["name"]).casefold())
+        and within_counts(row)
     ]
     valid_sorts = {
         "name",
@@ -2248,6 +2336,12 @@ def library_series(
         "seasons-desc",
         "episodes",
         "episodes-desc",
+        "year",
+        "year-desc",
+        "genre",
+        "genre-desc",
+        "recorded",
+        "recorded-desc",
     }
     sort_value = sort if sort in valid_sorts else "name"
     field = sort_value.removesuffix("-desc")
@@ -2258,6 +2352,17 @@ def library_series(
         present = [row for row in rows if row["directory"]]
         missing = [row for row in rows if not row["directory"]]
         present.sort(key=lambda row: str(row["directory"]).casefold(), reverse=descending)
+        missing.sort(key=lambda row: name_sort_key(str(row["name"])))
+        rows = present + missing
+    elif field in {"year", "genre", "recorded"}:
+        key_field = "first_year" if field == "year" else "genre" if field == "genre" else "recorded_from"
+        present = [row for row in rows if row[key_field] is not None]
+        missing = [row for row in rows if row[key_field] is None]
+        if field == "genre":
+            present.sort(key=lambda row: str(row[key_field]).casefold(), reverse=descending)
+        else:
+            present.sort(key=lambda row: str(row[key_field]), reverse=descending)
+        present.sort(key=lambda row: name_sort_key(str(row["name"])))
         missing.sort(key=lambda row: name_sort_key(str(row["name"])))
         rows = present + missing
     else:
@@ -2289,6 +2394,35 @@ def library_series(
         "offset": start,
         "sort": sort_value,
     }
+
+
+def series_query_rows(
+    movies: Iterable[MovieFile],
+    indexed_metadata: Mapping[str, Mapping[str, object]],
+    episode_patterns: Sequence[object] = (),
+) -> list[dict[str, object]]:
+    """The Series tab's catalogue as flat rows for the chat's query procedure.
+
+    Series-level facts only: one row per work, not per episode. Marks are not
+    included - an account's mark is per work and the catalogue filters it per
+    record, so a series-level status would be a different answer.
+    """
+    all_rows, _aggregates, _genres = _series_catalog(
+        movies, episode_patterns, indexed_metadata
+    )
+    return [
+        {
+            "name": row["name"],
+            "episodes": row["episodes"],
+            "seasons": row["seasons"],
+            "genre": row["genre"],
+            "first_year": row["first_year"],
+            "last_year": row["last_year"],
+            "recorded_from": row["recorded_from"],
+            "recorded_to": row["recorded_to"],
+        }
+        for row in all_rows
+    ]
 
 
 _DAY_WINDOW = re.compile(r"^(\d{1,4})\s*(?:d|days?|tage?n?)$", re.IGNORECASE)

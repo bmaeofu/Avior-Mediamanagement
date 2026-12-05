@@ -19,7 +19,7 @@ import {
 import { t, tn, tServer } from "../i18n";
 import { queryJumpFor } from "../queryJump";
 
-const { core, chat, overview, planning } = useAppState();
+const { core, chat, overview, planning, library } = useAppState();
 
 // The last executed query of this turn, mapped onto the table that can act on
 // it: the Overview (library, timers) or the Planning tab (EPG decisions).
@@ -41,8 +41,30 @@ function openQueryJump(): void {
     overview.openWithPreset(jump.preset);
     return;
   }
+  if (jump.target === "series") {
+    core.activeTab.value = "library";
+    library.openSeriesWith(jump.preset);
+    return;
+  }
   core.activeTab.value = "decisions";
   planning.openWithPreset(jump.preset);
+}
+
+// A named series from `series_episodes` hands over to the episodes view with
+// the name already filled in - the operator asked about exactly this one.
+const episodeHandoff = computed(() => {
+  const calls = chat.chatToolCalls.value.filter(
+    (call) => call.name === "series_episodes" && call.ok,
+  );
+  const last = calls[calls.length - 1];
+  const name = last ? String(last.arguments.name ?? "").trim() : "";
+  return name || null;
+});
+
+function openEpisodeHandoff(): void {
+  if (!episodeHandoff.value) return;
+  core.activeTab.value = "library";
+  library.openSeriesEpisodes(episodeHandoff.value);
 }
 </script>
 
@@ -371,7 +393,9 @@ function openQueryJump(): void {
             {{
               queryJump.target === "overview"
                 ? t("Open in the overview")
-                : t("Open in planning")
+                : queryJump.target === "series"
+                  ? t("Open in the series area")
+                  : t("Open in planning")
             }}
           </v-btn>
           <span v-else class="chat-tools-label">
@@ -381,6 +405,18 @@ function openQueryJump(): void {
               })
             }}
           </span>
+        </div>
+
+        <div v-if="episodeHandoff" class="chat-tools chat-jump">
+          <v-btn
+            size="small"
+            variant="outlined"
+            rounded="pill"
+            prepend-icon="mdi-television-classic"
+            @click="openEpisodeHandoff"
+          >
+            {{ t("Show episodes") }}
+          </v-btn>
         </div>
       </div>
 

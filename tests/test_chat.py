@@ -892,6 +892,7 @@ def test_the_query_tool_description_carries_the_schema() -> None:
         "library",
         "epg",
         "timer",
+        "series",
     ]
 
 

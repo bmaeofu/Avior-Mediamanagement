@@ -59,6 +59,16 @@ FIELDS: dict[str, dict[str, str]] = {
         "status": "text",
         "in_library": "bool",
     },
+    "series": {
+        "name": "text",
+        "episodes": "number",
+        "seasons": "number",
+        "genre": "text",
+        "first_year": "number",
+        "last_year": "number",
+        "recorded_from": "date",
+        "recorded_to": "date",
+    },
 }
 
 DEFAULT_SELECT: dict[str, tuple[str, ...]] = {
@@ -73,6 +83,16 @@ DEFAULT_SELECT: dict[str, tuple[str, ...]] = {
     ),
     "epg": ("title", "subtitle", "channel", "start", "action", "timer_action", "timer_reason"),
     "timer": ("title", "subtitle", "channel", "start", "runtime_minutes", "in_library", "reason"),
+    "series": (
+        "name",
+        "episodes",
+        "seasons",
+        "genre",
+        "first_year",
+        "last_year",
+        "recorded_from",
+        "recorded_to",
+    ),
 }
 
 OPS = ("=", "!=", ">", ">=", "<", "<=", "contains", "in", "exists")
@@ -105,6 +125,15 @@ HINTS: dict[str, dict[str, str]] = {
         "in_library": "a library copy of the work already exists",
         "runtime_minutes": "planned length, not measured",
         "status": "managed (created here) or external (never modified)",
+    },
+    "series": {
+        "episodes": "distinct episodes in the library (a work counts as a series from two)",
+        "seasons": "season numbers seen; null when no rule could name one",
+        "genre": "predominant genre of its episodes",
+        "first_year": "earliest production year among its episodes",
+        "last_year": "latest production year among its episodes",
+        "recorded_from": "earliest recording date among its episodes",
+        "recorded_to": "latest recording date among its episodes",
     },
 }
 

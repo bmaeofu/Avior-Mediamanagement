@@ -4,8 +4,11 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 from avior_mediamanagement import procedures
+from avior_mediamanagement.config import load_config
 from avior_mediamanagement.domain import EpgEvent
 from avior_mediamanagement.library import MovieFile
+
+PATTERNS = load_config("config.example.yaml", {}).series.episode_patterns
 
 
 def _movie(stem: str, *, modified: float = 1_700_000_000.0) -> MovieFile:
@@ -126,3 +129,101 @@ def test_timer_rows_mark_the_library_copy() -> None:
     assert rows[1]["in_library"] is False
     assert rows[1]["channel"] == "channel-2"
     assert rows[1]["stop"] == ""
+
+
+def _series_movie(stem: str, modified: float, metadata: dict) -> tuple[MovieFile, dict]:
+    movie = MovieFile(
+        path=Path(f"/media/tv/Serien/{stem}.mkv"),
+        canonical_key=stem.casefold(),
+        aliases=(),
+        year=None,
+        log_status="ok",
+        metadata=None,
+        duration_seconds=2700.0,
+        width=1280,
+        height=720,
+        audio_codecs=("ac3",),
+        audio_channels=(2,),
+        modified=modified,
+    )
+    return movie, movie.path.as_posix()
+
+
+def test_series_rows_carry_the_series_level_facts() -> None:
+    first, first_path = _series_movie(
+        "SOKO (1)", 1_700_000_000.0, {"year": 2000, "genre": "krimi"}
+    )
+    second, second_path = _series_movie(
+        "SOKO (2)", 1_700_100_000.0, {"year": 2001, "genre": "krimi"}
+    )
+    single, single_path = _series_movie(
+        "Einzelfilm", 1_700_200_000.0, {"year": 2010, "genre": "spielfilm"}
+    )
+    metadata = {
+        first_path: {
+            "video_mtime": first.modified,
+            "year": 2000,
+            "genre": "krimi",
+            "recorded_at": "2020-05-01T20:15:00",
+        },
+        second_path: {
+            "video_mtime": second.modified,
+            "year": 2001,
+            "genre": "krimi",
+            "recorded_at": "2022-06-02T20:15:00",
+        },
+        single_path: {
+            "video_mtime": single.modified,
+            "year": 2010,
+            "genre": "spielfilm",
+            "recorded_at": "2023-01-01T20:15:00",
+        },
+    }
+    rows = procedures.series_query_rows([first, second, single], metadata, PATTERNS)
+    assert [row["name"] for row in rows] == ["SOKO"]
+    assert rows[0]["episodes"] == 2
+    assert rows[0]["genre"] == "krimi"
+    assert rows[0]["first_year"] == 2000
+    assert rows[0]["last_year"] == 2001
+    assert rows[0]["recorded_from"] == "2020-05-01"
+    assert rows[0]["recorded_to"] == "2022-06-02"
+
+
+def test_series_catalog_filters_by_episode_count() -> None:
+    movies = []
+    metadata = {}
+    for series, episodes in (("SOKO", 3), ("Kurz", 2)):
+        for number in range(1, episodes + 1):
+            movie, path = _series_movie(
+                f"{series} ({number})", 1_700_000_000.0 + len(movies), {}
+            )
+            movies.append(movie)
+            metadata[path] = {"video_mtime": movie.modified, "genre": "krimi"}
+    at_least_three = procedures.library_series(
+        movies, episode_patterns=PATTERNS, indexed_metadata=metadata, min_episodes=3
+    )
+    assert [row["name"] for row in at_least_three["series"]] == ["SOKO"]
+    assert at_least_three["total_all"] == 2
+    at_most_two = procedures.library_series(
+        movies, episode_patterns=PATTERNS, indexed_metadata=metadata, max_episodes=2
+    )
+    assert [row["name"] for row in at_most_two["series"]] == ["Kurz"]
+
+
+def test_the_series_source_matches_the_catalog_rows() -> None:
+    movies = []
+    metadata = {}
+    for series in ("SOKO", "Tatort"):
+        for number in range(1, 3):
+            movie, path = _series_movie(
+                f"{series} ({number})", 1_700_000_000.0 + len(movies), {}
+            )
+            movies.append(movie)
+            metadata[path] = {"video_mtime": movie.modified}
+    catalog = procedures.library_series(
+        movies, episode_patterns=PATTERNS, indexed_metadata=metadata, limit=500
+    )
+    rows = procedures.series_query_rows(movies, metadata, PATTERNS)
+    assert sorted(row["name"] for row in rows) == sorted(
+        row["name"] for row in catalog["series"]
+    )

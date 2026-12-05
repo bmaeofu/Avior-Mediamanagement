@@ -256,7 +256,10 @@ groupings such as "which genres have the most recordings".
  "limit": 20}
 ```
 
-The source is `library`, `epg` (the last plan's decisions) or `timer`; the
+The source is `library`, `epg` (the last plan's decisions), `timer` or
+`series` (the Series tab's catalogue: one row per work with episodes, seasons,
+predominant genre, first/last production year and the recorded range; 4,415
+series on the live index cost ~5 s per call, so it is the expensive source); the
 fields and their types are published in the tool description and in
 `/api/procedures`. Operators are `= != < <= > >= contains in exists`; aggregates
 are `count sum avg min max`; `limit` is capped at 200 and `total` always counts
@@ -276,7 +279,9 @@ grouped query answers in 0.07-0.12 s.
 
 The chat maps the executed query back onto the working tables
 (`frontend/src/queryJump.ts`): `library` and `timer` onto the Overview's global
-filters, `epg` onto the Planning tab's filters. Only conditions those tabs can
+filters, `epg` onto the Planning tab's filters, `series` onto the Series
+catalogue (`q` plus the episode/season bounds `min_episodes`, `max_episodes`,
+`min_seasons`, `max_seasons`). Only conditions those tabs can
 express are mapped; the rest are listed, and the link is withheld rather than
 showing a superset. `library` rows also carry `play` links.
 

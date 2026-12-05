@@ -429,6 +429,10 @@ export interface LibrarySeriesQuery {
   markStatus?: string | null;
   fromDate?: string | null;
   toDate?: string | null;
+  minEpisodes?: number | null;
+  maxEpisodes?: number | null;
+  minSeasons?: number | null;
+  maxSeasons?: number | null;
   sort?: string;
   limit?: number;
   offset?: number;
@@ -467,6 +471,10 @@ export function getLibrarySeries(
   if (query.markStatus) params.set("mark_status", query.markStatus);
   if (query.fromDate) params.set("from_date", query.fromDate);
   if (query.toDate) params.set("to_date", query.toDate);
+  if (query.minEpisodes != null) params.set("min_episodes", String(query.minEpisodes));
+  if (query.maxEpisodes != null) params.set("max_episodes", String(query.maxEpisodes));
+  if (query.minSeasons != null) params.set("min_seasons", String(query.minSeasons));
+  if (query.maxSeasons != null) params.set("max_seasons", String(query.maxSeasons));
   if (query.sort) params.set("sort", query.sort);
   params.set("limit", String(query.limit ?? 100));
   params.set("offset", String(query.offset ?? 0));

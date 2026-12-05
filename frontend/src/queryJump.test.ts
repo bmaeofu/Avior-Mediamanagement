@@ -153,6 +153,39 @@ describe("queryJumpFor", () => {
     expect(dropped.unsupported).toEqual([]);
   });
 
+  it("maps a series question onto the series area", () => {
+    const jump = queryJumpFor(
+      call({
+        source: "series",
+        filter: [
+          { field: "episodes", op: ">=", value: 20 },
+          { field: "seasons", op: "<=", value: 2 },
+        ],
+        sort: "episodes desc",
+      }),
+    );
+    if (jump?.target !== "series") throw new Error("expected the series area");
+    expect(jump.unsupported).toEqual([]);
+    expect(jump.preset.minEpisodes).toBe("20");
+    expect(jump.preset.maxSeasons).toBe("2");
+    expect(jump.preset.sortField).toBe("episodes");
+    expect(jump.preset.sortDescending).toBe(true);
+  });
+
+  it("reports series fields the catalogue filters per episode, not per series", () => {
+    const jump = queryJumpFor(
+      call({
+        source: "series",
+        filter: [
+          { field: "genre", op: "contains", value: "krimi" },
+          { field: "first_year", op: ">=", value: 2020 },
+        ],
+      }),
+    );
+    if (jump?.target !== "series") throw new Error("expected the series area");
+    expect(jump.unsupported).toEqual(["genre", "first_year"]);
+  });
+
   it("offers nothing for grouped answers or foreign tools", () => {
     expect(
       queryJumpFor(call({ source: "library", group_by: "genre" })),

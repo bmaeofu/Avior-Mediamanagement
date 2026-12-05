@@ -110,7 +110,7 @@ Ein Genre wird in dieser Reihenfolge bestimmt:
 | `series_episodes` | welche Episoden einer Serie es gibt: in der Library, geplant, noch zu senden | `library-index.json`, Timer, EPG-Snapshot |
 | `include_broadcast` | "bitte aufnehmen": merkt eine Sendung zum Aufnehmen vor | Include-Liste |
 | `reconcile` | der volle Zyklus; nur mit Bestätigung des Bedieners (`POST /api/chat/reconcile?confirmed=true`) | DVBMS + Library |
-| `query` | freie, gefilterte oder gruppierte Abfrage über Bibliothek, EPG-Entscheidungen und Timer; Felder und Operatoren sind fest erlaubt (siehe Werkzeugbeschreibung) | `library-index.json`, `decisions.json`, Timer |
+| `query` | freie, gefilterte oder gruppierte Abfrage über Bibliothek, EPG-Entscheidungen, Timer und den Serienkatalog; Felder und Operatoren sind fest erlaubt (siehe Werkzeugbeschreibung) | `library-index.json`, `decisions.json`, Timer, Serienkatalog |
 
 Nur `reconcile` ändert Timer; alle anderen Werkzeuge lesen Daten. `query` wird
 nur angeboten, wenn die Instanz es erlaubt (`llm.chat.allow_queries`, env
