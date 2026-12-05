@@ -658,6 +658,55 @@ def test_a_scraped_nfo_identifies_the_work_and_joins_the_name(tmp_path: Path) ->
 
 
 @pytest.mark.slow
+def test_a_series_or_season_mark_writes_every_episode(tmp_path) -> None:
+    """A scope mark is a write over the current episodes, not an inherited default."""
+    client = _quality_app(
+        tmp_path,
+        [
+            "Morden im Norden S01E01 - Erste Folge",
+            "Morden im Norden S01E02 - Zweite Folge",
+            "Morden im Norden S02E01 - Dritte Folge",
+        ],
+    )
+    client.post("/api/auth/login", json={"username": "admin", "password": "admin"})
+    paths = {
+        row["name"]: row["path"] for row in client.get("/api/library").json()["recordings"]
+    }
+
+    season = client.post(
+        "/api/library/marks/scope",
+        json={
+            "scope": "season",
+            "series": "Morden im Norden",
+            "season": 1,
+            "status": "gesehen",
+            "rating": 4,
+        },
+    )
+    assert season.status_code == 200, season.text
+    assert season.json()["updated"] == 2
+
+    def detail(name: str) -> dict:
+        return client.get(
+            "/api/library/marks/detail", params={"path": paths[name]}
+        ).json()
+
+    assert detail("Morden im Norden S01E01 - Erste Folge")["status"] == "gesehen"
+    assert detail("Morden im Norden S01E01 - Erste Folge")["rating"] == 4
+    assert detail("Morden im Norden S02E01 - Dritte Folge")["status"] is None
+
+    whole = client.post(
+        "/api/library/marks/scope",
+        json={"scope": "series", "series": "Morden im Norden", "status": "schauen"},
+    )
+    assert whole.status_code == 200, whole.text
+    assert whole.json()["updated"] == 3
+    assert detail("Morden im Norden S02E01 - Dritte Folge")["status"] == "schauen"
+    # The scope call states rating and status together; the omitted rating clears.
+    assert detail("Morden im Norden S01E01 - Erste Folge")["rating"] is None
+
+
+@pytest.mark.slow
 def test_an_unmarked_recent_recording_is_new_until_the_window_passes(tmp_path) -> None:
     """\"New" is a fact of the collection: arrived within the window, no verdict."""
     client = _quality_app(tmp_path, ["Frisch", "Alt"], ages_days={"Alt": 400})

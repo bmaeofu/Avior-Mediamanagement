@@ -1239,6 +1239,26 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
                 </RowActionBtn>
                 <RowActionBtn
                   tone="neutral"
+                  icon="mdi-star-outline"
+                  :disabled="!selectedSeriesCatalogRow"
+                  :title="
+                    selectedSeriesCatalogRow
+                      ? t('Rating and status for the whole series')
+                      : t('Select a row first')
+                  "
+                  @click="
+                    selectedSeriesCatalogRow &&
+                    marks.openScopeEditor({
+                      series: selectedSeriesCatalogRow.name,
+                      season: null,
+                      label: selectedSeriesCatalogRow.name,
+                    })
+                  "
+                >
+                  {{ t("Mark series") }}
+                </RowActionBtn>
+                <RowActionBtn
+                  tone="neutral"
                   icon="mdi-folder-move-outline"
                   :disabled="!isAdmin || !selectedSeriesCatalogRow?.path"
                   :title="
@@ -1574,6 +1594,50 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
                     "
                   >
                     {{ t("Marks") }}
+                  </RowActionBtn>
+                  <RowActionBtn
+                    tone="neutral"
+                    icon="mdi-star-plus-outline"
+                    :disabled="!selectedSeriesEpisodeRow || selectedSeriesEpisodeRow.season == null"
+                    :title="
+                      selectedSeriesEpisodeRow && selectedSeriesEpisodeRow.season != null
+                        ? t('Rating and status for season {season}', {
+                            season: selectedSeriesEpisodeRow.season,
+                          })
+                        : t('This episode names no season')
+                    "
+                    @click="
+                      selectedSeriesEpisodeRow &&
+                      selectedSeriesEpisodeRow.season != null &&
+                      library.seriesResult.value &&
+                      marks.openScopeEditor({
+                        series: library.seriesResult.value.series,
+                        season: selectedSeriesEpisodeRow.season,
+                        label:
+                          library.seriesResult.value.series +
+                          ' · ' +
+                          t('Season {season}', { season: selectedSeriesEpisodeRow.season }),
+                      })
+                    "
+                  >
+                    {{ t("Mark season") }}
+                  </RowActionBtn>
+                  <RowActionBtn
+                    tone="neutral"
+                    icon="mdi-star-box-multiple-outline"
+                    :disabled="!selectedSeriesEpisodeRow || !library.seriesResult.value"
+                    :title="t('Rating and status for the whole series')"
+                    @click="
+                      selectedSeriesEpisodeRow &&
+                      library.seriesResult.value &&
+                      marks.openScopeEditor({
+                        series: library.seriesResult.value.series,
+                        season: null,
+                        label: library.seriesResult.value.series,
+                      })
+                    "
+                  >
+                    {{ t("Mark series") }}
                   </RowActionBtn>
                 </div>
                 <StatusPill tone="neutral">

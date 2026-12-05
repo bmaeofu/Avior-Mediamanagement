@@ -205,6 +205,20 @@ export function setLibraryMarkDetail(
   });
 }
 
+/// Rating and watch status for every episode of a series or of one season.
+export function setLibraryMarkScope(
+  scope: "series" | "season",
+  series: string,
+  season: number | null,
+  fields: { rating: number | null; status: string | null },
+): Promise<{ updated: number; episodes: number }> {
+  return request("/api/library/marks/scope", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ scope, series, season, ...fields }),
+  });
+}
+
 export async function loadConfig(): Promise<LoadedConfig> {
   const response = await fetch("/api/config", { headers: { Accept: "application/json" } });
   if (!response.ok) throw new Error(`Request failed (${response.status})`);

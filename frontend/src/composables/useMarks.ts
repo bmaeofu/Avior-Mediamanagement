@@ -1,5 +1,10 @@
 import { computed, ref, shallowRef } from "vue";
-import { getLibraryMarkDetail, setLibraryMark, setLibraryMarkDetail } from "../api";
+import {
+  getLibraryMarkDetail,
+  setLibraryMark,
+  setLibraryMarkDetail,
+  setLibraryMarkScope,
+} from "../api";
 import { t } from "../i18n";
 import type { LibraryMark } from "../types";
 import { errorMessage } from "./formatters";
@@ -25,6 +30,19 @@ export const MARK_EDITOR_STATUSES = MARK_STATUSES.filter((option) => option.valu
 export function statusLabel(value?: string | null): string {
   const option = MARK_STATUSES.find((entry) => entry.value === value);
   return option ? t(option.label) : "—";
+}
+
+export interface ScopeEditorState {
+  /** The series the mark applies to. */
+  series: string;
+  /** null marks the whole series; a number marks that season. */
+  season: number | null;
+  /** What the dialog names in its title. */
+  label: string;
+  rating: number | null;
+  status: string | null;
+  busy: boolean;
+  error: string;
 }
 
 export interface MarkEditorState {
@@ -124,6 +142,52 @@ export function useMarks(options: UseMarksOptions = {}) {
     }
   }
 
+  const scopeEditor = ref<ScopeEditorState | null>(null);
+
+  function openScopeEditor(target: {
+    series: string;
+    season?: number | null;
+    label?: string;
+  }): void {
+    if (!target.series) return;
+    scopeEditor.value = {
+      series: target.series,
+      season: target.season ?? null,
+      label: target.label ?? target.series,
+      rating: null,
+      status: null,
+      busy: false,
+      error: "",
+    };
+  }
+
+  /** Write the stated rating and status to every episode of the scope. */
+  async function saveScopeEditor(): Promise<boolean> {
+    const editor = scopeEditor.value;
+    if (!editor) return false;
+    editor.busy = true;
+    editor.error = "";
+    try {
+      await setLibraryMarkScope(
+        editor.season === null ? "series" : "season",
+        editor.series,
+        editor.season,
+        { rating: editor.rating, status: editor.status },
+      );
+      scopeEditor.value = null;
+      return true;
+    } catch (error) {
+      editor.error = errorMessage(error);
+      return false;
+    } finally {
+      editor.busy = false;
+    }
+  }
+
+  function closeScopeEditor(): void {
+    scopeEditor.value = null;
+  }
+
   async function saveMarkEditor(): Promise<void> {
     const editor = markEditor.value;
     if (!editor) return;
@@ -162,6 +226,10 @@ export function useMarks(options: UseMarksOptions = {}) {
     openMarkEditor,
     saveMarkEditor,
     closeMarkEditor,
+    scopeEditor,
+    openScopeEditor,
+    saveScopeEditor,
+    closeScopeEditor,
   };
 }
 

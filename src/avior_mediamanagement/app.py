@@ -394,6 +394,16 @@ class LibraryMarkEditRequest(BaseModel):
     note: str | None = None
 
 
+class LibraryMarkScopeRequest(BaseModel):
+    """Rating and watch status for every episode of a series or one season."""
+
+    scope: str
+    series: str
+    season: int | None = None
+    rating: int | None = None
+    status: str | None = None
+
+
 class MovieRatingRequest(BaseModel):
     sterne: int
 
@@ -4246,6 +4256,67 @@ def create_app(
             },
         )
         return {"key": work_key, **service.media_marks.detail(user.username, work_key)}
+
+    @app.post("/api/library/marks/scope")
+    async def post_library_mark_scope(payload: LibraryMarkScopeRequest, request: Request):
+        """Mark every episode of a series or of one season at once.
+
+        A mark belongs to a work, so one series mark is a write over the current
+        episodes, never an inherited default: an episode recorded later stays
+        unmarked (usually "new") until the account says otherwise.
+        """
+        user = auth.current_user(request)
+        if user is None:
+            raise HTTPException(status_code=401, detail="Anmeldung erforderlich")
+        if payload.scope not in {"series", "season"} or not payload.series.strip():
+            raise HTTPException(status_code=422, detail="scope and series are required")
+        if payload.scope == "season" and payload.season is None:
+            raise HTTPException(status_code=422, detail="season is required for a season scope")
+        if payload.rating is not None and not 1 <= payload.rating <= 5:
+            raise HTTPException(
+                status_code=400, detail="Die Bewertung liegt zwischen 1 und 5 Sternen"
+            )
+        if payload.status is not None and payload.status not in SETTABLE_STATUSES:
+            raise HTTPException(status_code=400, detail="Unbekannter Status")
+        library = service.last_library
+        if library is None:
+            raise HTTPException(
+                status_code=409, detail="Die Medienbibliothek wurde noch nicht eingelesen"
+            )
+        today = datetime.now(ZoneInfo(service.config.timer.timezone)).date()
+        episode_detail = await asyncio.to_thread(
+            procedures_module.series_episodes,
+            payload.series,
+            decisions=[],
+            timer_rows=[],
+            library=library.movies,
+            patterns=service.config.series.episode_patterns,
+            today=today,
+        )
+        episodes = [
+            row
+            for row in (episode_detail.get("library") or [])
+            if isinstance(row, dict) and row.get("path")
+        ]
+        if payload.scope == "season":
+            episodes = [row for row in episodes if row.get("season") == payload.season]
+        if not episodes:
+            raise HTTPException(status_code=404, detail="Keine Folge für diesen Bereich gefunden")
+        fields = {"rating": payload.rating, "status": payload.status}
+
+        def apply_scope() -> int:
+            updated = 0
+            for row in episodes:
+                candidates = service.mark_keys(str(row["path"]))
+                if not candidates:
+                    continue
+                work_key = service.media_marks.resolve(user.username, candidates)
+                service.media_marks.edit(user.username, work_key, fields)
+                updated += 1
+            return updated
+
+        updated = await asyncio.to_thread(apply_scope)
+        return {"updated": updated, "episodes": len(episodes)}
 
     @app.get("/api/library/sidecars")
     async def get_library_sidecars(path: str):

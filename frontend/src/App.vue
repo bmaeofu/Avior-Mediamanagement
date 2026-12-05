@@ -10,6 +10,7 @@ import {
   ValueListDialog,
 } from "./components/dialogs";
 import MarkEditorDialog from "./components/dialogs/MarkEditorDialog.vue";
+import SeriesMarkDialog from "./components/dialogs/SeriesMarkDialog.vue";
 import AppTopbar from "./components/layout/AppTopbar.vue";
 import RunBand from "./components/layout/RunBand.vue";
 import { ConfirmDialog } from "./components/ui";
@@ -226,6 +227,7 @@ function onSuggestValues(payload: {
       </div>
 
       <MarkEditorDialog />
+      <SeriesMarkDialog />
 
       <SidecarDialog
         v-model="dialogs.sidecarOpen.value"
