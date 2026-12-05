@@ -58,6 +58,9 @@ services:
       LLM_CHAT_REASONING_EFFORT: ${LLM_CHAT_REASONING_EFFORT:-none}
       # "think": false is the same switch; leave empty when the effort is set.
       LLM_CHAT_THINK: ${LLM_CHAT_THINK:-}
+      # First attempt and retry budget of this host, in seconds.
+      LLM_CHAT_TIMEOUT_SECONDS: ${LLM_CHAT_TIMEOUT_SECONDS:-}
+      LLM_CHAT_SLOW_TIMEOUT_SECONDS: ${LLM_CHAT_SLOW_TIMEOUT_SECONDS:-}
       # --- Chat: fallback host ------------------------------------------------
       LLM_CHAT_FALLBACK_BASE_URL: ${LLM_CHAT_FALLBACK_BASE_URL:-}
       LLM_CHAT_FALLBACK_MODEL: ${LLM_CHAT_FALLBACK_MODEL:-}
@@ -66,10 +69,10 @@ services:
       LLM_CHAT_FALLBACK_API_KEY: ${LLM_CHAT_FALLBACK_API_KEY:-}
       LLM_CHAT_FALLBACK_REASONING_EFFORT: ${LLM_CHAT_FALLBACK_REASONING_EFFORT:-none}
       LLM_CHAT_FALLBACK_THINK: ${LLM_CHAT_FALLBACK_THINK:-}
+      # First attempt and retry budget of this host, in seconds.
+      LLM_CHAT_FALLBACK_TIMEOUT_SECONDS: ${LLM_CHAT_FALLBACK_TIMEOUT_SECONDS:-}
+      LLM_CHAT_FALLBACK_SLOW_TIMEOUT_SECONDS: ${LLM_CHAT_FALLBACK_SLOW_TIMEOUT_SECONDS:-}
       # --- Chat: behaviour shared by both hosts -------------------------------
-      # First attempt and retry budget per endpoint, in seconds.
-      LLM_CHAT_TIMEOUT_SECONDS: ${LLM_CHAT_TIMEOUT_SECONDS:-}
-      LLM_CHAT_SLOW_TIMEOUT_SECONDS: ${LLM_CHAT_SLOW_TIMEOUT_SECONDS:-}
       # Characters of one tool result the chat sends to the model.
       LLM_CHAT_RESULT_CHARS: ${LLM_CHAT_RESULT_CHARS:-6000}
       # Conversation messages sent with the next turn.

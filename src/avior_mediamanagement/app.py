@@ -4798,6 +4798,8 @@ def create_app(
                     "api_key": primary.api_key,
                     "num_ctx": primary.num_ctx,
                     "reasoning": primary.reasoning,
+                    "timeout_seconds": primary.timeout_seconds,
+                    "slow_timeout_seconds": primary.slow_timeout_seconds,
                 }
             )
         elif config.llm.base_url and config.llm.model:
@@ -4818,6 +4820,8 @@ def create_app(
                     "api_key": chat_config.fallback.api_key,
                     "num_ctx": chat_config.fallback.num_ctx,
                     "reasoning": chat_config.fallback.reasoning,
+                    "timeout_seconds": chat_config.fallback.timeout_seconds,
+                    "slow_timeout_seconds": chat_config.fallback.slow_timeout_seconds,
                 }
             )
         elif config.llm.fallback_base_url and config.llm.fallback_model:

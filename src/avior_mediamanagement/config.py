@@ -499,6 +499,10 @@ class ChatEndpoint(StrictModel):
     # Bearer token for an OpenAI-compatible host (Gemini's compatibility API,
     # a hosted gateway). A local Ollama needs none.
     api_key: str | None = None
+    # Budgets of this host; None inherits the chat's. A hosted model answers in
+    # seconds, a local one on a long list query may need the full minute.
+    timeout_seconds: float | None = Field(default=None, gt=0, le=600)
+    slow_timeout_seconds: float | None = Field(default=None, gt=0, le=900)
     # Context window for this request; None keeps the model's own default.
     # Only used with api: ollama.
     num_ctx: int | None = Field(default=None, ge=512, le=131072)
@@ -515,6 +519,9 @@ class ChatConfig(StrictModel):
     api: Literal["openai", "ollama"] = "openai"
     # Bearer token of the primary host; the fallback carries its own.
     api_key: str | None = None
+    # Default budgets for a host that names none of its own.
+    timeout_seconds: float | None = Field(default=None, gt=0, le=600)
+    slow_timeout_seconds: float | None = Field(default=None, gt=0, le=900)
     num_ctx: int | None = Field(default=None, ge=512, le=131072)
     reasoning: Literal["none", "minimal", "low", "medium", "high"] | None = None
     fallback: ChatEndpoint | None = None
@@ -562,6 +569,8 @@ class ChatConfig(StrictModel):
             api_key=self.api_key,
             num_ctx=self.num_ctx,
             reasoning=self.reasoning,
+            timeout_seconds=self.timeout_seconds,
+            slow_timeout_seconds=self.slow_timeout_seconds,
         )
 
 
@@ -886,6 +895,10 @@ def load_config(path: str | Path, environ: Mapping[str, str] | None = None) -> A
         fallback["api_key"] = value
     if value := chat_env("FALLBACK_NUM_CTX"):
         fallback["num_ctx"] = value
+    if value := chat_env("FALLBACK_TIMEOUT_SECONDS"):
+        fallback["timeout_seconds"] = value
+    if value := chat_env("FALLBACK_SLOW_TIMEOUT_SECONDS"):
+        fallback["slow_timeout_seconds"] = value
     # The fallback inherits the chat's setting: an operator who switches reasoning
     # off means it for every host that answers, and a fallback that silently
     # thinks for 12-105 s is the slowest possible surprise.

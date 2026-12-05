@@ -192,6 +192,8 @@ Environment variables (Komodo) override the YAML file, so a stack setting these 
 | `LLM_CHAT_API_KEY` | unset | bearer token of an OpenAI-compatible primary host | the key from aistudio.google.com |
 | `LLM_CHAT_REASONING_EFFORT` | model default | reasoning budget; `none` maps to `think: false` (Ollama) or `reasoning_effort: none` (OpenAI-compatible) | `none` (same answer in 1.2-3.4 s vs 12-37 s) |
 | `LLM_CHAT_THINK` | unset | alias for the reasoning switch on the primary host; `false` maps to `none` | leave empty when `..._REASONING_EFFORT` is set |
+| `LLM_CHAT_TIMEOUT_SECONDS` | 30 | first-attempt budget of the primary host, in seconds | a hosted model answers in seconds; raise only for a slow host |
+| `LLM_CHAT_SLOW_TIMEOUT_SECONDS` | 90 | retry budget of the primary host | raise for very long list queries |
 | `LLM_CHAT_FALLBACK_BASE_URL` | unset | address of the second host | `http://host2:11434` |
 | `LLM_CHAT_FALLBACK_MODEL` | unset | model of the second host | `qwen3:8b-iq3_m` |
 | `LLM_CHAT_FALLBACK_API` | unset | protocol of the second host, same values as the primary | `ollama` |
@@ -199,8 +201,8 @@ Environment variables (Komodo) override the YAML file, so a stack setting these 
 | `LLM_CHAT_FALLBACK_API_KEY` | unset | bearer token of the second host, when it needs one | leave empty for a local Ollama |
 | `LLM_CHAT_FALLBACK_REASONING_EFFORT` | inherits the primary | reasoning budget of the second host | `none` |
 | `LLM_CHAT_FALLBACK_THINK` | unset | alias for the fallback's reasoning switch | leave empty when the fallback effort is set |
-| `LLM_CHAT_TIMEOUT_SECONDS` | 30 | first-attempt budget per endpoint, shared by both | raise for a slow host |
-| `LLM_CHAT_SLOW_TIMEOUT_SECONDS` | 90 | retry budget per endpoint, shared by both | raise for very long list queries |
+| `LLM_CHAT_FALLBACK_TIMEOUT_SECONDS` | inherits the primary | first-attempt budget of the fallback host | `60` for a slower local model |
+| `LLM_CHAT_FALLBACK_SLOW_TIMEOUT_SECONDS` | inherits the primary | retry budget of the fallback host | `120` for a slower local model |
 | `LLM_CHAT_RESULT_CHARS` | `4000` | maximum characters of one tool result sent to the model, shared by both | `4000`; requests are trimmed to `num_ctx` regardless |
 | `LLM_CHAT_HISTORY_MESSAGES` | `12` | maximum conversation messages sent with the next turn, shared by both | `12` |
 

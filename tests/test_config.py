@@ -541,6 +541,8 @@ def test_the_chat_can_be_steered_entirely_from_the_environment(tmp_path) -> None
             "LLM_CHAT_FALLBACK_MODEL": "qwen3:8b",
             "LLM_CHAT_FALLBACK_API": "ollama",
             "LLM_CHAT_FALLBACK_NUM_CTX": "16384",
+            "LLM_CHAT_TIMEOUT_SECONDS": "20",
+            "LLM_CHAT_FALLBACK_TIMEOUT_SECONDS": "120",
         },
     )
 
@@ -556,3 +558,7 @@ def test_the_chat_can_be_steered_entirely_from_the_environment(tmp_path) -> None
     assert chat.fallback.api == "ollama"
     assert chat.fallback.num_ctx == 16384
     assert chat.fallback.api_key is None
+    # Each host keeps its own budget; a hosted model should not wait as long as
+    # a local one on a long list query.
+    assert chat.timeout_seconds == 20
+    assert chat.fallback.timeout_seconds == 120

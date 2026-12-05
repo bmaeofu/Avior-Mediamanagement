@@ -1090,8 +1090,12 @@ async def chat(
             # films legitimately needs a minute.
             for long_pass in (False, True):
                 for index, endpoint in enumerate(ordered):
+                    # A hosted model answers in seconds; a local one on a long
+                    # list query may need the full minute. Each host can name
+                    # its own budgets; the chat's values apply when it does not.
+                    host_slow = float(endpoint.get("slow_timeout_seconds") or slow_timeout)
                     if long_pass:
-                        budget = slow_timeout
+                        budget = host_slow
                     else:
                         # Only a host we know nothing about gets the configured
                         # budget. Once one has answered, its own duration decides:
@@ -1100,9 +1104,9 @@ async def chat(
                         # like, and the answer that was about to come is lost.
                         measured = _latency(endpoint)
                         budget = (
-                            timeout
+                            float(endpoint.get("timeout_seconds") or timeout)
                             if measured <= 0
-                            else min(slow_timeout, max(5.0, 2.5 * measured))
+                            else min(host_slow, max(5.0, 2.5 * measured))
                         )
                     started = time.monotonic()
                     try:
