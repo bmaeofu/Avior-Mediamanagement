@@ -750,6 +750,14 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
   const seriesLoading = ref(false);
   const seriesError = ref("");
   const seriesLimit = ref(500);
+  const seriesOffset = ref(0);
+  const seriesPageNumber = computed(
+    () => Math.floor(seriesOffset.value / seriesLimit.value) + 1,
+  );
+  const seriesPageCount = computed(() => {
+    const total = seriesResult.value?.library_count ?? 0;
+    return Math.max(1, Math.ceil(total / Math.max(1, seriesLimit.value)));
+  });
   const seriesNameSuggestions = ref<string[]>([]);
   let seriesSuggestTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -773,13 +781,18 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
     }, TYPING_PAUSE_MS);
   }
 
-  async function onLoadSeries(): Promise<void> {
+  async function onLoadSeries(resetOffset = true): Promise<void> {
     const name = seriesName.value.trim();
     if (!name) return;
+    if (resetOffset) seriesOffset.value = 0;
     seriesLoading.value = true;
     seriesError.value = "";
     try {
-      const result = await getSeriesEpisodes(name, seriesLimit.value);
+      const result = await getSeriesEpisodes(
+        name,
+        seriesLimit.value,
+        seriesOffset.value,
+      );
       seriesResult.value = result;
       if (typeof result.series === "string" && result.series.trim()) {
         seriesName.value = result.series;
@@ -872,7 +885,7 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
             loadLibrary(),
             loadSeriesCatalog(true),
           ]);
-          if (move.series) await onLoadSeries();
+          if (move.series) await onLoadSeries(false);
         }
         return;
       }
@@ -883,7 +896,7 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
         loadLibrary(),
         loadSeriesCatalog(true),
       ]);
-      if (move.series) await onLoadSeries();
+      if (move.series) await onLoadSeries(false);
     } catch (error) {
       libraryMoveError.value = errorMessage(error);
     } finally {
@@ -904,7 +917,7 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
         loadLibrary(),
         seriesCatalogResult.value ? loadSeriesCatalog() : Promise.resolve(),
       ]);
-      if (seriesResult.value) await onLoadSeries();
+      if (seriesResult.value) await onLoadSeries(false);
     } catch (error) {
       libraryUndoError.value = errorMessage(error);
     } finally {
@@ -1033,6 +1046,9 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
     seriesLoading,
     seriesError,
     seriesLimit,
+    seriesOffset,
+    seriesPageNumber,
+    seriesPageCount,
     seriesNameSuggestions,
     refreshSeriesSuggestions,
     onLoadSeries,

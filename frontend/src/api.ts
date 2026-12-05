@@ -392,8 +392,14 @@ export function previewRules(rules: unknown[]): Promise<{ events: number; rules:
   });
 }
 
-export function getSeriesEpisodes(name: string, limit = 300): Promise<SeriesResponse> {
-  return request(`/api/series-episodes?name=${encodeURIComponent(name)}&limit=${limit}`);
+export function getSeriesEpisodes(
+  name: string,
+  limit = 300,
+  offset = 0,
+): Promise<SeriesResponse> {
+  return request(
+    `/api/series-episodes?name=${encodeURIComponent(name)}&limit=${limit}&offset=${offset}`,
+  );
 }
 
 export interface LibraryQuery {

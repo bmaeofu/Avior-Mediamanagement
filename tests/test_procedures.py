@@ -2101,3 +2101,26 @@ def test_a_shared_folder_does_not_merge_distinct_series_from_their_sidecars() ->
         today=date(2026, 11, 1),
     )
     assert soko_result["library_count"] == 0
+
+
+def test_series_episodes_pages_through_the_library() -> None:
+    """1691 episodes do not fit one page; the offset selects the page."""
+    library = [recording(f"SOKO - Folge {number}") for number in range(1, 6)]
+
+    page = series_episodes(
+        "SOKO",
+        decisions=[],
+        timer_rows=[],
+        library=library,
+        patterns=(),
+        limit=2,
+        offset=2,
+        today=date(2026, 11, 1),
+    )
+
+    assert [row["episode"] for row in page["library"]] == ["Folge 3", "Folge 4"]
+    assert page["library_count"] == 5
+    assert page["returned"] == 2
+    assert page["offset"] == 2
+    assert page["truncated"] is True
+    assert "3–4" in str(page["hint"])

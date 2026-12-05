@@ -1176,6 +1176,7 @@ def series_episodes(
     patterns: Sequence[object] = (),
     indexed_metadata: Mapping[str, Mapping[str, object]] | None = None,
     limit: int = 500,
+    offset: int = 0,
     today: date | None = None,
 ) -> dict[str, object]:
     """Every episode of one series: what the library has, what is planned, what airs.
@@ -1378,7 +1379,8 @@ def series_episodes(
     )
 
     cap = max(1, min(limit, 500))
-    library_page = library_rows[:cap]
+    start = max(0, offset)
+    library_page = library_rows[start : start + cap]
     planned_page = ordered(planned, "start")
     airing_page = ordered(airing, "start")
     # The newest *recordings*, not the highest episode numbers. The episode
@@ -1410,15 +1412,20 @@ def series_episodes(
     # A count that is larger than the list is the trap that produced "the newest
     # episode is 937": the list had been cut at 100 rows, and its last row was
     # reported as the end of the series.
-    if len(library_page) < len(library_rows) or len(planned_page) < len(planned) or len(
-        airing_page
-    ) < len(airing):
+    if (
+        start
+        or len(library_page) < len(library_rows)
+        or len(planned_page) < len(planned)
+        or len(airing_page) < len(airing)
+    ):
         result["truncated"] = True
         result["returned"] = len(library_page)
+        result["offset"] = start
         result["hint"] = (
-            f"Die Listen sind auf {cap} Zeilen begrenzt: library zeigt "
-            f"{len(library_page)} von {len(library_rows)}. Die Zahl im Zählfeld ist "
-            "die vollständige; die letzte gezeigte Zeile ist nicht das Ende."
+            f"Die Bibliotheksliste zeigt Folgen {start + 1}–"
+            f"{start + len(library_page)} von {len(library_rows)}; die Zahl im "
+            "Zählfeld ist die vollständige. Weitere Seiten sind abrufbar, die "
+            "letzte gezeigte Zeile ist nicht das Ende."
         )
     if matched_from:
         result["matched_from"] = matched_from

@@ -245,6 +245,17 @@ function onSeriesCatalogPageSizeChange(size: number): void {
   void library.loadSeriesCatalog(true);
 }
 
+// Series episodes: the list is paged server-side, one page of the series.
+function onSeriesEpisodePageChange(page: number): void {
+  library.seriesOffset.value = Math.max(0, (page - 1) * library.seriesLimit.value);
+  void library.onLoadSeries(false);
+}
+
+function onSeriesEpisodePageSizeChange(size: number): void {
+  library.seriesLimit.value = size;
+  void library.onLoadSeries();
+}
+
 // Series episodes sub-tab tables (each has independent client-side sort state)
 const seriesLibraryColumns = computed<DataTableColumn<SeriesLibraryRow>[]>(() => [
   {
@@ -1505,7 +1516,7 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
             no-filter
             class="filter-wide"
             @update:search="(value) => library.refreshSeriesSuggestions(value ?? '')"
-            @keyup.enter="library.onLoadSeries"
+            @keyup.enter="library.onLoadSeries()"
           />
           <v-text-field
             v-model.number="library.seriesLimit.value"
@@ -1522,7 +1533,7 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
               color="primary"
               :loading="library.seriesLoading.value"
               :disabled="!library.seriesName.value?.trim()"
-              @click="library.onLoadSeries"
+              @click="library.onLoadSeries()"
             >
               {{ t("Show episodes") }}
             </v-btn>
@@ -1775,6 +1786,16 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
               <span v-else class="dt-empty-val">-</span>
             </template>
           </DataTable>
+
+          <TablePager
+            v-if="(library.seriesResult.value?.library_count ?? 0) > 0"
+            :page="library.seriesPageNumber.value"
+            :page-size="library.seriesLimit.value"
+            :total="library.seriesResult.value?.library_count ?? 0"
+            :page-size-options="LIBRARY_PAGE_SIZES"
+            @update:page="onSeriesEpisodePageChange"
+            @update:page-size="onSeriesEpisodePageSizeChange"
+          />
         </v-card>
 
         <v-card class="content-card table-card" elevation="0">

@@ -4556,7 +4556,9 @@ def create_app(
         return service.with_play_links(result)
 
     @app.get("/api/series-episodes")
-    async def get_series_episodes(request: Request, name: str, limit: int = 500):
+    async def get_series_episodes(
+        request: Request, name: str, limit: int = 500, offset: int = 0
+    ):
         """Every episode of one series: in the library, planned, upcoming."""
         user = auth.current_user(request)
         mark_user = user.username if user is not None else None
@@ -4578,6 +4580,7 @@ def create_app(
                     patterns=patterns,
                     indexed_metadata=metadata_worker.rows,
                     limit=limit,
+                    offset=offset,
                     # The container runs in UTC; "ahead" has to mean ahead of the
                     # operator's day, not ahead of Greenwich.
                     today=today,
