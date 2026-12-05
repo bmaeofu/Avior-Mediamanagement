@@ -3764,6 +3764,8 @@ def create_app(
         to_date: str | None = None,
         min_minutes: int | None = None,
         max_minutes: int | None = None,
+        min_rating: float | None = None,
+        max_rating: float | None = None,
         mark_status: str | None = None,
     ):
         """Search and page the recording index the last cycle built.
@@ -3778,6 +3780,21 @@ def create_app(
         mark_user = user.username if user is not None else None
         if mark_status is not None and mark_status not in MOVIE_STATUSES:
             raise HTTPException(status_code=400, detail="Unbekannter Status")
+        # The rating is IMDb's 0-10 scale; a range outside it can only be a
+        # mistake, and an inverted range would silently return nothing.
+        for bound in (min_rating, max_rating):
+            if bound is not None and not 0 <= bound <= 10:
+                raise HTTPException(
+                    status_code=400, detail="Bewertung liegt zwischen 0 und 10"
+                )
+        if (
+            min_rating is not None
+            and max_rating is not None
+            and min_rating > max_rating
+        ):
+            raise HTTPException(
+                status_code=400, detail="Bewertung von ist größer als bis"
+            )
         new_days: int | None = None
         if mark_user is None or mark_status is None:
             mark_status_ids = None
@@ -3849,6 +3866,13 @@ def create_app(
                     to_date=to_date,
                     min_minutes=min_minutes,
                     max_minutes=max_minutes,
+                    ratings=(
+                        service.works.imdb_ratings()
+                        if min_rating is not None or max_rating is not None
+                        else None
+                    ),
+                    min_rating=min_rating,
+                    max_rating=max_rating,
                 )
 
         result = await asyncio.to_thread(search, limit, offset, sort)

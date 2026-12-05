@@ -1775,6 +1775,9 @@ def library_search(
     to_date: str | None = None,
     min_minutes: int | None = None,
     max_minutes: int | None = None,
+    ratings: Mapping[str, float] | None = None,
+    min_rating: float | None = None,
+    max_rating: float | None = None,
 ) -> dict[str, object]:
     """The recordings in the index that match a title fragment or a genre.
 
@@ -1895,6 +1898,10 @@ def library_search(
     def recorded_at_for(movie: MovieFile) -> str | None:
         return _library_recorded_at_for(movie, metadata_rows)
 
+    def rating_for(movie: MovieFile) -> float | None:
+        # The film database owns the rating; this map is read once per request.
+        return ratings.get(movie.path.as_posix()) if ratings is not None else None
+
     def resolution_for(movie: MovieFile) -> str | None:
         row = metadata_for(movie)
         value = row.get("resolution") if row is not None else None
@@ -1962,6 +1969,14 @@ def library_search(
         )
         and (min_minutes is None or (duration_minutes_for(movie) is not None and duration_minutes_for(movie) >= min_minutes))
         and (max_minutes is None or (duration_minutes_for(movie) is not None and duration_minutes_for(movie) <= max_minutes))
+        and (
+            (min_rating is None and max_rating is None)
+            or (
+                rating_for(movie) is not None
+                and (min_rating is None or rating_for(movie) >= min_rating)
+                and (max_rating is None or rating_for(movie) <= max_rating)
+            )
+        )
     ]
     if sort == "duration":
         sort_by_value(duration_seconds_for, descending=True)

@@ -62,6 +62,18 @@ class Works:
             return None
         return float(row["imdb_rating"])
 
+    def imdb_ratings(self) -> dict[str, float]:
+        """Every rated path in one read.
+
+        The rating filter needs the rating of every recording; one query per
+        path would run 69,000 statements per request. One scan of the small
+        works table answers the whole filter.
+        """
+        rows = self._db.execute(
+            "SELECT path, imdb_rating FROM work_files WHERE imdb_rating IS NOT NULL"
+        ).fetchall()
+        return {str(row["path"]): float(row["imdb_rating"]) for row in rows}
+
     def all_ids(self) -> set[int]:
         """Every TMDB id the film database knows - the complement of "new"."""
         rows = self._db.execute("SELECT DISTINCT tmdb_id FROM work_files").fetchall()

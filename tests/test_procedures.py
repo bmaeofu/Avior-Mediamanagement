@@ -1934,3 +1934,52 @@ def test_the_chat_runs_a_query_over_the_service_rows(tmp_path: Path, monkeypatch
     # have to retype the path.
     play = reply["rows"][0]["play"]
     assert play and play[0]["url"].startswith("dvbplay://")
+
+
+@pytest.mark.slow
+def test_the_library_filters_by_rating_from_the_works_copy(tmp_path: Path) -> None:
+    """The rating comes from the film database's copy, not from the sidecar."""
+    from avior_mediamanagement.app import create_app as factory
+    from avior_mediamanagement.works import Works
+
+    config_path = tmp_path / "config.yaml"
+    write_config(config_path)
+    movie = recording("Stralsund - Tote Träume")
+    library = LibraryIndex(
+        movies=(movie,),
+        by_canonical_key={movie.canonical_key: (movie,)},
+        scan_errors=(),
+        by_name_key={movie.canonical_key: (movie,)},
+        scanned_at=datetime(2026, 10, 29, 22, 30),
+    )
+    works = Works(tmp_path / "state" / "works.sqlite")
+    works.replace([(movie.path.as_posix(), 1, "Stralsund - Tote Träume", 8.4)])
+    works.close()
+    app = factory(
+        config_path,
+        tmp_path / "state",
+        client=FakeDvbms(),
+        avior_db=None,
+        library_scanner=lambda roots, **_kwargs: library,
+        environment={},
+        start_scheduler=False,
+        require_auth=False,
+    )
+
+    async def run():
+        async with app.router.lifespan_context(app):
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app), base_url="http://test"
+            ) as web:
+                await web.post("/api/reconcile")
+                return (
+                    await web.get("/api/library?min_rating=8"),
+                    await web.get("/api/library?min_rating=9"),
+                    await web.get("/api/library?min_rating=11"),
+                )
+
+    at_eight, at_nine, invalid = asyncio.run(run())
+    assert at_eight.status_code == 200
+    assert at_eight.json()["total"] == 1
+    assert at_nine.json()["total"] == 0
+    assert invalid.status_code == 400

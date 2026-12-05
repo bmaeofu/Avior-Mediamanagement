@@ -43,6 +43,21 @@ def test_both_spellings_of_a_path_find_their_film(tmp_path: Path) -> None:
     works.close()
 
 
+def test_all_ratings_come_from_one_read(tmp_path: Path) -> None:
+    """The rating filter needs every path at once, not one query per path."""
+    works = store(tmp_path)
+    works.replace(
+        [
+            ("/media/tv/A.mkv", 1, "A", 8.3),
+            ("/media/tv/B.mkv", 2, "B", None),
+            ("/media/tv/C.mkv", 3, "C", 6.5),
+        ]
+    )
+
+    assert works.imdb_ratings() == {"/media/tv/A.mkv": 8.3, "/media/tv/C.mkv": 6.5}
+    works.close()
+
+
 def test_an_unrated_film_stays_unrated(tmp_path: Path) -> None:
     """The film database has no rating for some films; guessing one is worse."""
     works = store(tmp_path)

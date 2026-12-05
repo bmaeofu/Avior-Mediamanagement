@@ -390,6 +390,32 @@ function onGlobalLimitChange(value: number): void {
           hide-details
           @update:model-value="overview.onGlobalFilter"
         />
+        <v-text-field
+          v-model="overview.globalMinRating.value"
+          type="number"
+          min="0"
+          max="10"
+          step="0.1"
+          :label="t('Rating from')"
+          class="filter-narrow"
+          density="compact"
+          hide-details
+          clearable
+          @update:model-value="overview.onGlobalFilter"
+        />
+        <v-text-field
+          v-model="overview.globalMaxRating.value"
+          type="number"
+          min="0"
+          max="10"
+          step="0.1"
+          :label="t('Rating to')"
+          class="filter-narrow"
+          density="compact"
+          hide-details
+          clearable
+          @update:model-value="overview.onGlobalFilter"
+        />
         <v-select
           v-model="overview.globalMarkStatus.value"
           class="filter-status"

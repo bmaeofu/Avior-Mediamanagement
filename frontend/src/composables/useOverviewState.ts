@@ -72,6 +72,8 @@ export function useOverviewState(deps: UseOverviewStateDeps) {
   const globalMaxMinutes = ref("");
   const globalYearFrom = ref("");
   const globalYearTo = ref("");
+  const globalMinRating = ref("");
+  const globalMaxRating = ref("");
   const globalMarkStatus = ref<string | null>(null);
 
   // Sorting & pagination
@@ -99,6 +101,7 @@ export function useOverviewState(deps: UseOverviewStateDeps) {
       Boolean(globalFrom.value || globalTo.value || globalGenre.value) ||
       Boolean(globalMinMinutes.value.trim() || globalMaxMinutes.value.trim()) ||
       Boolean(globalYearFrom.value.trim() || globalYearTo.value.trim()) ||
+      Boolean(globalMinRating.value.trim() || globalMaxRating.value.trim()) ||
       Boolean(globalMarkStatus.value),
   );
 
@@ -275,6 +278,8 @@ export function useOverviewState(deps: UseOverviewStateDeps) {
           maxMinutes: globalMaxMinutes.value.trim() ? Number(globalMaxMinutes.value) : null,
           yearFrom: globalYearFrom.value.trim() ? Number(globalYearFrom.value) : null,
           yearTo: globalYearTo.value.trim() ? Number(globalYearTo.value) : null,
+          minRating: globalMinRating.value.trim() ? Number(globalMinRating.value) : null,
+          maxRating: globalMaxRating.value.trim() ? Number(globalMaxRating.value) : null,
           markStatus: globalMarkStatus.value,
           pending: true,
         });
@@ -304,6 +309,8 @@ export function useOverviewState(deps: UseOverviewStateDeps) {
     globalMaxMinutes.value = preset.maxMinutes;
     globalYearFrom.value = preset.yearFrom;
     globalYearTo.value = preset.yearTo;
+    globalMinRating.value = "";
+    globalMaxRating.value = "";
     globalMarkStatus.value = null;
     globalPage.value = 0;
     if (preset.sortField) {
@@ -330,6 +337,8 @@ export function useOverviewState(deps: UseOverviewStateDeps) {
     globalMaxMinutes.value = "";
     globalYearFrom.value = "";
     globalYearTo.value = "";
+    globalMinRating.value = "";
+    globalMaxRating.value = "";
     globalMarkStatus.value = null;
     void runGlobalSearch(true);
   }
@@ -413,6 +422,8 @@ export function useOverviewState(deps: UseOverviewStateDeps) {
     globalMaxMinutes,
     globalYearFrom,
     globalYearTo,
+    globalMinRating,
+    globalMaxRating,
     globalMarkStatus,
     globalLimit,
     GLOBAL_PAGE_SIZES,

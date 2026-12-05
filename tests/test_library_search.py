@@ -484,3 +484,28 @@ def test_indexed_metadata_filters_and_global_sort_apply_before_paging() -> None:
     assert result["recordings"][0]["name"] == "Short"
     assert result["recordings"][0]["recorded_at"] == "2026-11-12T20:00:00"
     assert result["recordings"][0]["duration_minutes"] == 60
+
+
+def test_the_rating_filter_counts_only_rated_recordings_inside_the_range() -> None:
+    ratings = {
+        LIBRARY[0].path.as_posix(): 8.4,
+        LIBRARY[1].path.as_posix(): 6.1,
+        LIBRARY[2].path.as_posix(): 7.5,
+        # Planet Erde is unrated: a range never matches an unknown rating.
+    }
+    at_least_seven = library_search(
+        LIBRARY, ratings=ratings, min_rating=7.0
+    )
+    assert at_least_seven["total"] == 2
+    assert {row["name"] for row in at_least_seven["recordings"]} == {
+        "Stralsund - Tote Träume",
+        "SOKO Wismar - Geklaut",
+    }
+    between = library_search(
+        LIBRARY, ratings=ratings, min_rating=6.0, max_rating=7.6
+    )
+    assert {row["name"] for row in between["recordings"]} == {
+        "Tatort - Der Tod ist einsam",
+        "SOKO Wismar - Geklaut",
+    }
+    assert library_search(LIBRARY, ratings=ratings, min_rating=9.5)["total"] == 0

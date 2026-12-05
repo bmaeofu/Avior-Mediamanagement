@@ -961,6 +961,8 @@ export const de: Record<string, string> = {
   "Episodes to": "Folgen bis",
   "Seasons from": "Staffeln ab",
   "Seasons to": "Staffeln bis",
+  "Rating from": "Bewertung ab",
+  "Rating to": "Bewertung bis",
   "Not filterable there: {fields}": "Dort nicht filterbar: {fields}",
   unreadable: "nicht lesbar",
   ", first {rows} of them": ", erste {rows} davon",
