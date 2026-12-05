@@ -277,6 +277,19 @@ const { core, chat } = useAppState();
               {{ message.served_by?.model ? " · " : "" }}{{ formatSeconds(message.took_seconds) }}
             </span>
           </div>
+
+          <div
+            v-for="entry in message.skipped ?? []"
+            :key="`${entry.model ?? ''}-${entry.reason ?? ''}`"
+            class="chat-skipped"
+          >
+            {{
+              t("Not used: {model} ({reason})", {
+                model: entry.model || entry.base_url || "",
+                reason: entry.reason || "",
+              })
+            }}
+          </div>
         </div>
 
         <div v-if="chat.chatToolCalls.value.length" class="chat-tools">
@@ -419,6 +432,14 @@ const { core, chat } = useAppState();
   color: var(--text-muted);
   margin: 0 0 2px 4px;
   line-height: 1.4;
+}
+
+.chat-skipped {
+  font-size: var(--text-xs);
+  color: var(--text-muted);
+  margin: 0 0 2px 4px;
+  line-height: 1.4;
+  opacity: 0.85;
 }
 
 .chat-recordings {

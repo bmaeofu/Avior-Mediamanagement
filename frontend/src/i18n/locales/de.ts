@@ -169,6 +169,7 @@ export const de: Record<string, string> = {
   Episode: "Folge",
   Errors: "Fehler",
   "Copy errors": "Fehler der Kopie",
+  "Not used: {model} ({reason})": "Nicht verwendet: {model} ({reason})",
   "Season": "Staffel",
   "Mark series": "Serie markieren",
   "Mark season": "Staffel markieren",

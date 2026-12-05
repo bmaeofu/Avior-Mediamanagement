@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import time
 from datetime import datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -785,3 +786,50 @@ def test_an_openai_host_gets_the_configured_bearer_token() -> None:
     assert all(
         request.headers.get("authorization") == "Bearer test-key" for request in seen
     )
+
+
+def test_a_host_that_failed_is_named_in_the_answer() -> None:
+    """A silent fallback leaves the operator wondering why Gemini never answered."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        if "broken" in url:
+            return httpx.Response(500, text="boom")
+        # The fallback answers readiness slower, so the broken host is preferred
+        # and its failure is what the answer has to name.
+        time.sleep(0.05)
+        if url.endswith("/api/ps"):
+            return httpx.Response(200, json={"models": [{"name": "qwen3:8b"}]})
+        return httpx.Response(
+            200, json={"message": {"content": "ok", "tool_calls": []}}
+        )
+
+    async def run() -> dict[str, object]:
+        transport = httpx.MockTransport(handler)
+        async with httpx.AsyncClient(transport=transport) as client:
+            return await chat(
+                endpoints=[
+                    {
+                        "base_url": "http://broken/v1",
+                        "model": "gemini-2.5-flash",
+                        "api": "openai",
+                        "api_key": "key",
+                    },
+                    {
+                        "base_url": "http://local:11434",
+                        "model": "qwen3:8b",
+                        "api": "ollama",
+                    },
+                ],
+                messages=[{"role": "user", "content": "Hallo"}],
+                run_tool=lambda name, arguments: _no_tool(name, arguments),
+                client=client,
+                now=datetime(2026, 10, 30, 21, 15, tzinfo=BERLIN),
+            )
+
+    result = asyncio.run(run())
+
+    assert result["served_by"]["model"] == "qwen3:8b"
+    skipped = result["skipped"]
+    assert any(entry["model"] == "gemini-2.5-flash" for entry in skipped)
+    assert any("500" in str(entry["reason"]) for entry in skipped)

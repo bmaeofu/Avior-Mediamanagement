@@ -184,11 +184,20 @@ export interface ServedBy {
   api?: string;
 }
 
+/** A configured host that could not answer this turn. */
+export interface SkippedHost {
+  base_url?: string;
+  model?: string;
+  reason?: string;
+}
+
 export interface ChatMessage {
   role: "user" | "assistant";
   content: string;
   /** Which instance and model wrote this answer. */
   served_by?: ServedBy;
+  /** Hosts that were tried first and failed, with the reason. */
+  skipped?: SkippedHost[];
   /** Seconds the model needed for this answer. */
   took_seconds?: number;
   /** What the tools returned for this answer, so its links stay with it. */
@@ -215,6 +224,8 @@ export interface ChatResponse {
   reconcile_offer: ChatOffer | null;
   /** The instance and model that produced this answer. */
   served_by?: ServedBy;
+  /** Hosts tried before this one that failed, with the reason. */
+  skipped?: SkippedHost[];
   /** Seconds the model needed for this answer. */
   took_seconds?: number;
   /** Paths the answer named that no tool result delivered. */

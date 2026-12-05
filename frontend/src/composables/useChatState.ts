@@ -149,6 +149,7 @@ export function useChatState(deps: UseChatStateDeps) {
           role: "assistant",
           content: result.reply || t("(empty reply)"),
           served_by: result.served_by,
+          skipped: result.skipped,
           took_seconds: result.took_seconds,
           tool_calls: result.tool_calls,
         },

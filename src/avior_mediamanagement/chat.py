@@ -1067,6 +1067,19 @@ async def chat(
     # same wait as one that did not.
     started = time.perf_counter()
     retried = False
+    # A host that failed is named in the answer: a silent fallback leaves the
+    # operator wondering why the configured primary never answered.
+    skipped: list[dict[str, object]] = []
+
+    def remember_skip(endpoint: Mapping[str, object], error: Exception) -> None:
+        entry = {
+            "base_url": endpoint.get("base_url"),
+            "model": endpoint.get("model"),
+            "reason": f"{type(error).__name__}: {error}",
+        }
+        if entry not in skipped:
+            skipped.append(entry)
+
     own_client = client is None
     http = client or httpx.AsyncClient(timeout=slow_timeout)
     if not endpoints:
@@ -1113,6 +1126,7 @@ async def chat(
                         choice = await _turn(http, endpoint, conversation, tools, budget)
                     except httpx.HTTPError as exc:
                         last_error = exc
+                        remember_skip(endpoint, exc)
                         if isinstance(exc, httpx.TimeoutException):
                             _failed(endpoint)
                         continue
@@ -1176,6 +1190,7 @@ async def chat(
                         "model": ordered[active].get("model"),
                         "api": ordered[active].get("api", "openai"),
                     },
+                    "skipped": skipped,
                 }
             conversation.append(
                 {"role": "assistant", "content": choice.get("content") or "", "tool_calls": calls}
