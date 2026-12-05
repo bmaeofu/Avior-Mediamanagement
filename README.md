@@ -190,7 +190,7 @@ Environment variables (Komodo) override the YAML file, so a stack setting these 
 | `LLM_CHAT_API` | `openai` | `ollama` posts to `/api/chat` (the only path honoring `num_ctx`), `openai` to `/chat/completions` | `ollama` for a local host, `openai` for Gemini |
 | `LLM_CHAT_NUM_CTX` | model default | context window of the request, in tokens | `8192` (qwen3:8b VRAM: 4k 5.30 GB, 8k 5.63 GB, 16k 6.28 GB) |
 | `LLM_CHAT_API_KEY` | unset | bearer token of an OpenAI-compatible primary host | the key from aistudio.google.com |
-| `LLM_CHAT_REASONING_EFFORT` | model default | reasoning budget; `none` maps to `think: false` (Ollama) or `reasoning_effort: none` (OpenAI-compatible) | `none` (same answer in 1.2-3.4 s vs 12-37 s) |
+| `LLM_CHAT_REASONING_EFFORT` | model default | reasoning budget; `none` maps to `think: false` (Ollama); for an OpenAI-compatible host the value is passed as `reasoning_effort` and dropped again if the host rejects it | `none` for a local reasoning model, empty for a hosted one |
 | `LLM_CHAT_THINK` | unset | alias for the reasoning switch on the primary host; `false` maps to `none` | leave empty when `..._REASONING_EFFORT` is set |
 | `LLM_CHAT_TIMEOUT_SECONDS` | 30 | first-attempt budget of the primary host, in seconds | a hosted model answers in seconds; raise only for a slow host |
 | `LLM_CHAT_SLOW_TIMEOUT_SECONDS` | 90 | retry budget of the primary host | raise for very long list queries |

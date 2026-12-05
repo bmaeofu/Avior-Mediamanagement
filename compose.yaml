@@ -53,9 +53,10 @@ services:
       # Bearer token of an OpenAI-compatible host (Gemini AI Studio). A local
       # Ollama needs none.
       LLM_CHAT_API_KEY: ${LLM_CHAT_API_KEY:-}
-      # none|minimal|low|medium|high; none stops a reasoning model from thinking
-      # for 12-105 s before a tool call.
-      LLM_CHAT_REASONING_EFFORT: ${LLM_CHAT_REASONING_EFFORT:-none}
+      # none|minimal|low|medium|high; empty keeps the YAML or the model default.
+      # none is an Ollama-sized switch (qwen3 thinks 12-105 s); a hosted model
+      # may not know that spelling and keeps its own default when this is empty.
+      LLM_CHAT_REASONING_EFFORT: ${LLM_CHAT_REASONING_EFFORT:-}
       # "think": false is the same switch; leave empty when the effort is set.
       LLM_CHAT_THINK: ${LLM_CHAT_THINK:-}
       # First attempt and retry budget of this host, in seconds.
@@ -67,7 +68,7 @@ services:
       LLM_CHAT_FALLBACK_API: ${LLM_CHAT_FALLBACK_API:-}
       LLM_CHAT_FALLBACK_NUM_CTX: ${LLM_CHAT_FALLBACK_NUM_CTX:-}
       LLM_CHAT_FALLBACK_API_KEY: ${LLM_CHAT_FALLBACK_API_KEY:-}
-      LLM_CHAT_FALLBACK_REASONING_EFFORT: ${LLM_CHAT_FALLBACK_REASONING_EFFORT:-none}
+      LLM_CHAT_FALLBACK_REASONING_EFFORT: ${LLM_CHAT_FALLBACK_REASONING_EFFORT:-}
       LLM_CHAT_FALLBACK_THINK: ${LLM_CHAT_FALLBACK_THINK:-}
       # First attempt and retry budget of this host, in seconds.
       LLM_CHAT_FALLBACK_TIMEOUT_SECONDS: ${LLM_CHAT_FALLBACK_TIMEOUT_SECONDS:-}
