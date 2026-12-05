@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from pathlib import Path
 
 import json
 import math
@@ -233,6 +234,33 @@ def season_number(title: str, patterns: Sequence[EpisodePattern]) -> str | None:
         return None
     season = _SEASON_IN_MARKER.search(match.group(0))
     return str(int(season.group(1))) if season is not None else None
+
+
+_SEASON_FOLDER_WORD = re.compile(r"(?i)\b(?:staffel|season)\s*(\d{1,3})\b")
+_SEASON_FOLDER_SHORT = re.compile(r"(?i)^s(\d{1,2})$")
+
+
+def season_from_path(path: str | Path) -> str | None:
+    """The season a folder names, for files whose name carries only a counter.
+
+    Avior-Go writes "Babylon Berlin (29)" and files the copy under
+    "Staffel 4"; the episode marker says nothing about the season. The folder
+    is then the only witness: "Staffel 4", "Season 2" or a bare "S04". The
+    deepest matching folder wins, so a "Staffel 2" inside a "Staffel 1"
+    archive still names its own season.
+    """
+    parents = list(Path(path).parents)[:6]
+    for folder in parents:
+        name = folder.name
+        if not name:
+            continue
+        match = _SEASON_FOLDER_WORD.search(name)
+        if match is not None:
+            return str(int(match.group(1)))
+        match = _SEASON_FOLDER_SHORT.match(name)
+        if match is not None:
+            return str(int(match.group(1)))
+    return None
 
 
 def series_key(title: str, patterns: Sequence[EpisodePattern]) -> str:

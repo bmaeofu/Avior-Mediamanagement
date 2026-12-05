@@ -994,7 +994,7 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
         :eyebrow="t('Recorded series')"
         :help-text="
           t(
-            'Each recognized series appears once. Episode counts deduplicate year variants; seasons appear only when the recording marker identifies them.',
+            'Each recognized series appears once. Episode counts deduplicate year variants; seasons come from the episode marker, or from a folder named Staffel/Season/S01 when the marker is a bare counter.',
           )
         "
       >

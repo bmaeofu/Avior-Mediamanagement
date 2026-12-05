@@ -1625,6 +1625,43 @@ def test_library_series_preserves_marker_based_spinoffs() -> None:
     assert result["series"][0]["episodes"] == 2
 
 
+def test_a_season_folder_names_the_season_when_the_marker_cannot() -> None:
+    """Babylon Berlin's files carry counters; the folder says which season."""
+    from dataclasses import replace
+
+    import avior_mediamanagement.procedures as procedures_module
+    from avior_mediamanagement.config import load_config
+    from avior_mediamanagement.rules import season_from_path
+
+    assert season_from_path("/media/tv/SerienHD/Babylon Berlin/Staffel 4/Babylon Berlin (29).mkv") == "4"
+    assert season_from_path("/media/tv/SerienHD/Show/Season 2/episode.mkv") == "2"
+    assert season_from_path("/media/tv/SerienHD/Show/S03/episode.mkv") == "3"
+    assert season_from_path("/media/tv/SerienHD/Babylon Berlin/Babylon Berlin (29).mkv") is None
+    assert season_from_path("/media/tv/FilmeHD1/Film.mkv") is None
+
+    patterns = load_config("config.example.yaml", {}).series.episode_patterns
+    library = [
+        replace(
+            recording("Babylon Berlin (29)"),
+            path=Path("/media/tv/SerienHD/Babylon Berlin/Staffel 4/Babylon Berlin (29).mkv"),
+        ),
+        replace(
+            recording("Babylon Berlin (30)"),
+            path=Path("/media/tv/SerienHD/Babylon Berlin/Staffel 4/Babylon Berlin (30).mkv"),
+        ),
+        replace(
+            recording("Babylon Berlin (1)"),
+            path=Path("/media/tv/SerienHD/Babylon Berlin/Staffel 1/Babylon Berlin (1).mkv"),
+        ),
+    ]
+
+    result = procedures_module.library_series(library, episode_patterns=patterns)
+    [row] = result["series"]
+
+    assert row["seasons"] == 2
+    assert row["episodes"] == 3
+
+
 def test_library_series_counts_known_seasons_and_leaves_unknown_missing() -> None:
     import avior_mediamanagement.procedures as procedures_module
     from avior_mediamanagement.config import load_config

@@ -23,7 +23,13 @@ from typing import Callable, Iterable, Mapping, Sequence
 
 from .domain import SKIP_AIRING_ENDED, SKIP_TIMER_MISSING_ON_AIR, EpgEvent
 from .genres import classify, directory_genre, library_genre, matches
-from .rules import episode_marker, season_number, series_key, series_label
+from .rules import (
+    episode_marker,
+    season_from_path,
+    season_number,
+    series_key,
+    series_label,
+)
 from .library import MovieFile, normalize_title
 
 # The three sources a question can draw on.
@@ -2101,7 +2107,11 @@ def library_series(
         episode_key = normalize_title(episode or movie.path.stem)
         if episode_key:
             episode_keys.add(episode_key)
-        season = season_number(movie.path.stem, episode_patterns)
+        # The episode marker first; a folder named "Staffel 4" answers for the
+        # many recordings whose names carry only a counter ("Babylon Berlin (29)").
+        season = season_number(movie.path.stem, episode_patterns) or season_from_path(
+            movie.path
+        )
         if season is not None:
             season_keys.add(season)
 
