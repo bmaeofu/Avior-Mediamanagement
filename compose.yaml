@@ -80,6 +80,10 @@ services:
       # Free-form queries over the library/EPG/timers (allow-listed fields).
       # Off suits a small model; a capable one gets more out of the chat.
       LLM_CHAT_ALLOW_QUERIES: ${LLM_CHAT_ALLOW_QUERIES:-true}
+      # The local fallback must not start a query of its own (measured: broken
+      # tool JSON, then prose instead of a correction). It can still finish a
+      # turn whose query already ran on the primary.
+      LLM_CHAT_FALLBACK_ALLOW_QUERIES: ${LLM_CHAT_FALLBACK_ALLOW_QUERIES:-false}
       # Characters of one tool result the chat sends to the model.
       LLM_CHAT_RESULT_CHARS: ${LLM_CHAT_RESULT_CHARS:-6000}
       # Conversation messages sent with the next turn.

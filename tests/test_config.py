@@ -564,6 +564,14 @@ def test_the_chat_can_be_steered_entirely_from_the_environment(tmp_path) -> None
     switched_off = load_config(config, {"LLM_CHAT_ALLOW_QUERIES": "false"})
     assert switched_off.llm.chat is not None
     assert switched_off.llm.chat.allow_queries is False
+    # The fallback has its own gate: it may take over a turn, but it must not
+    # start a query of its own when the small model cannot write one.
+    fallback_off = load_config(
+        config, {"LLM_CHAT_FALLBACK_ALLOW_QUERIES": "false"}
+    )
+    assert fallback_off.llm.chat is not None
+    assert fallback_off.llm.chat.fallback is not None
+    assert fallback_off.llm.chat.fallback.allow_queries is False
     # Each host keeps its own budget; a hosted model should not wait as long as
     # a local one on a long list query.
     assert chat.timeout_seconds == 20

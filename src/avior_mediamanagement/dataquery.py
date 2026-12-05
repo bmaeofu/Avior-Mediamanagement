@@ -178,16 +178,27 @@ def _bool(value: object) -> bool:
     return str(value).strip().casefold() in {"true", "1", "yes", "ja"}
 
 
-def _matches(row: Mapping[str, object], condition: Mapping[str, object], source: str) -> bool:
+def _check_condition(condition: Mapping[str, object], source: str) -> None:
+    """Refuse a wrong field or operator before any row is looked at.
+
+    A source can be empty (no timers, no EPG snapshot). Validating per row made
+    an unknown field pass silently there and return "0 results" - the model
+    would report that as the answer instead of correcting the query.
+    """
     name = condition.get("field")
     if not isinstance(name, str) or name not in FIELDS[source]:
         raise QueryError(
             f"unknown field '{name}' for source '{source}'; valid: {_fields_text(source)}"
         )
-    kind = FIELDS[source][name]
     op = str(condition.get("op") or "=").strip()
     if op not in OPS:
         raise QueryError(f"unknown operator '{op}'; valid: {' '.join(OPS)}")
+
+
+def _matches(row: Mapping[str, object], condition: Mapping[str, object], source: str) -> bool:
+    name = condition.get("field")
+    kind = FIELDS[source][str(name)]
+    op = str(condition.get("op") or "=").strip()
     value = condition.get("value")
     current = row.get(name)
     if op == "exists":
@@ -327,6 +338,7 @@ def run_query(
             raise QueryError(
                 'each filter entry must be an object like {"field": "year", "op": ">=", "value": 2015}'
             )
+        _check_condition(condition, source)
     matched = [
         dict(row)
         for row in rows

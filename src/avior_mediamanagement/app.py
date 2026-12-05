@@ -4875,6 +4875,7 @@ def create_app(
                     "reasoning": chat_config.fallback.reasoning,
                     "timeout_seconds": chat_config.fallback.timeout_seconds,
                     "slow_timeout_seconds": chat_config.fallback.slow_timeout_seconds,
+                    "allow_queries": chat_config.fallback.allow_queries,
                 }
             )
         elif config.llm.fallback_base_url and config.llm.fallback_model:

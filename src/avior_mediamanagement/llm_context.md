@@ -114,7 +114,9 @@ Ein Genre wird in dieser Reihenfolge bestimmt:
 
 Nur `reconcile` ändert Timer; alle anderen Werkzeuge lesen Daten. `query` wird
 nur angeboten, wenn die Instanz es erlaubt (`llm.chat.allow_queries`, env
-`LLM_CHAT_ALLOW_QUERIES`). Es führt weder SQL noch Code aus: die erlaubten
+`LLM_CHAT_ALLOW_QUERIES`); je Host kann es zusätzlich abgeschaltet werden
+(`llm.chat.fallback.allow_queries`, env `LLM_CHAT_FALLBACK_ALLOW_QUERIES`), damit
+ein kleines Fallback-Modell keine eigene Abfrage beginnt. Es führt weder SQL noch Code aus: die erlaubten
 Felder, Operatoren, Aggregate und die Zeilengrenze (200) stehen im Dienst, und
 eine unbekannte Angabe wird mit der Liste der gültigen beantwortet.
 

@@ -276,3 +276,12 @@ def test_the_schema_paragraph_names_every_source_and_operator() -> None:
         "epg": dataquery.FIELDS["epg"],
         "timer": dataquery.FIELDS["timer"],
     }
+
+
+def test_an_unknown_field_is_refused_even_when_the_source_is_empty() -> None:
+    with pytest.raises(dataquery.QueryError, match="unknown field 'kind'"):
+        dataquery.run_query(
+            [],
+            source="library",
+            filters='[{"field": "kind", "op": "contains", "value": "krimi"}]',
+        )

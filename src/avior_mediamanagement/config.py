@@ -511,6 +511,11 @@ class ChatEndpoint(StrictModel):
     # OpenAI-compatible one - the shared library does the same for its plot
     # comparison. None keeps the model's default.
     reasoning: Literal["none", "minimal", "low", "medium", "high"] | None = None
+    # Whether this host may start a free-form `query`. None inherits the
+    # chat's flag. A fallback that did not start the turn must not begin a
+    # query: the measured small model wrote broken JSON and answered the
+    # correction with prose. Set via LLM_CHAT_FALLBACK_ALLOW_QUERIES.
+    allow_queries: bool | None = None
 
 
 class ChatConfig(StrictModel):
@@ -914,6 +919,10 @@ def load_config(path: str | Path, environ: Mapping[str, str] | None = None) -> A
         fallback["timeout_seconds"] = value
     if value := chat_env("FALLBACK_SLOW_TIMEOUT_SECONDS"):
         fallback["slow_timeout_seconds"] = value
+    # The fallback may take over any turn, but it must not initiate a query of
+    # its own: set this to false for a small model, leave the primary alone.
+    if value := chat_env("FALLBACK_ALLOW_QUERIES"):
+        fallback["allow_queries"] = value
     # The fallback inherits the chat's setting: an operator who switches reasoning
     # off means it for every host that answers, and a fallback that silently
     # thinks for 12-105 s is the slowest possible surprise.

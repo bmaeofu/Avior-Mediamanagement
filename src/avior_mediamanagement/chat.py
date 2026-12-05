@@ -1088,6 +1088,26 @@ def tools_for(allow_queries: bool = True) -> list[dict[str, object]]:
     return entries
 
 
+def _attempt_tools(
+    base: Sequence[dict[str, object]],
+    endpoint: Mapping[str, object],
+    allow_queries: bool,
+    query_used: bool,
+) -> list[dict[str, object]]:
+    """The tools one host may see in this attempt.
+
+    A fallback that did not start the turn must not begin a free-form query: the
+    measured `qwen3:8b-iq3_m` wrote broken JSON for one question and answered the
+    correction with prose instead of a tool call. If the turn already ran a
+    query, the definition stays for every host so the tool call in the
+    conversation remains valid and can still be corrected.
+    """
+    allowed = bool(endpoint.get("allow_queries", allow_queries))
+    if allowed or query_used:
+        return list(base)
+    return [entry for entry in base if entry["function"]["name"] != "query"]
+
+
 async def chat(
     *,
     endpoints: Sequence[Mapping[str, object]],
@@ -1115,6 +1135,8 @@ async def chat(
     A tool result is trimmed to `result_chars` for the same reason.
     """
     tools = tools_for(allow_queries)
+    # Set once the turn executes a query; a later failover keeps the tool.
+    query_used = False
 
     conversation: list[dict[str, object]] = [
         {"role": "system", "content": system_prompt(now)}
@@ -1172,6 +1194,7 @@ async def chat(
             # newest turns, which is what a follow-up refers to.
             fit_conversation(conversation, tools, ordered[active].get("num_ctx") if ordered else None)
             choice: dict[str, object] | None = None
+            chosen_tools = tools
             last_error: Exception | None = None
             # First try the short budget against every endpoint: an average answer
             # finishes in under ten seconds, so a host that is silent after that
@@ -1199,8 +1222,11 @@ async def chat(
                             else min(host_slow, max(5.0, 2.5 * measured))
                         )
                     started = time.monotonic()
+                    trial = _attempt_tools(
+                        tools, endpoint, allow_queries, query_used
+                    )
                     try:
-                        choice = await _turn(http, endpoint, conversation, tools, budget)
+                        choice = await _turn(http, endpoint, conversation, trial, budget)
                     except httpx.HTTPError as exc:
                         last_error = exc
                         remember_skip(endpoint, exc)
@@ -1209,6 +1235,7 @@ async def chat(
                         continue
                     _remember(endpoint, time.monotonic() - started)
                     active = index
+                    chosen_tools = trial
                     break
                 if choice is not None:
                     break
@@ -1274,6 +1301,8 @@ async def chat(
             )
             for call in calls:
                 name = call["function"]["name"]
+                if name == "query":
+                    query_used = True
                 raw_arguments = call["function"].get("arguments")
                 if isinstance(raw_arguments, dict):
                     arguments = raw_arguments
@@ -1309,7 +1338,7 @@ async def chat(
                         tool_budget(
                             result_chars,
                             conversation,
-                            tools,
+                            chosen_tools,
                             ordered[active].get("num_ctx"),
                         ),
                     ),

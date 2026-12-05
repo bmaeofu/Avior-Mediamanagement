@@ -911,3 +911,129 @@ def test_a_large_query_result_keeps_its_rows_when_trimmed() -> None:
     assert parsed["rows_shown"] > 0
     assert parsed["rows"], "a trimmed query result must still carry rows"
     assert parsed["total"] == 500
+
+
+def _endpoint_tools(monkeypatch, primary_answers, fallback_records):
+    """Drive one turn with a failing primary and a recording fallback."""
+    import avior_mediamanagement.chat as module
+
+    async def fake_preferred(_http, endpoints, *_args, **_kwargs):
+        return list(endpoints)
+
+    monkeypatch.setattr(module, "_preferred", fake_preferred)
+    state = {"primary_calls": 0}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "primary":
+            index = state["primary_calls"]
+            state["primary_calls"] += 1
+            if index < len(primary_answers):
+                return primary_answers[index]
+            return httpx.Response(503, text="down")
+        fallback_records.append(json.loads(request.content))
+        return httpx.Response(
+            200,
+            json={"choices": [{"message": {"content": "Antwort vom kleinen Modell"}}]},
+        )
+
+    return httpx.MockTransport(handler), state
+
+
+def test_a_fallback_without_query_never_sees_the_tool(monkeypatch) -> None:
+    records: list[dict] = []
+    transport, _state = _endpoint_tools(monkeypatch, [], records)
+
+    async def run_tool(_name, _arguments):
+        return {"total": 1}
+
+    async def run():
+        async with httpx.AsyncClient(transport=transport) as client:
+            return await chat(
+                endpoints=[
+                    {
+                        "base_url": "http://primary/v1",
+                        "model": "strong",
+                        "api": "openai",
+                        "allow_queries": True,
+                    },
+                    {
+                        "base_url": "http://fallback/v1",
+                        "model": "small",
+                        "api": "openai",
+                        "allow_queries": False,
+                    },
+                ],
+                messages=[{"role": "user", "content": "Wie viele Krimis ab 2015?"}],
+                run_tool=run_tool,
+                client=client,
+            )
+
+    result = asyncio.run(run())
+
+    assert result["reply"] == "Antwort vom kleinen Modell"
+    assert records, "the fallback must have been asked"
+    names = {entry["function"]["name"] for entry in records[0]["tools"]}
+    assert "query" not in names
+    assert "lookup" in names
+
+
+def test_a_fallback_keeps_query_when_the_turn_already_used_it(monkeypatch) -> None:
+    tool_call = httpx.Response(
+        200,
+        json={
+            "choices": [
+                {
+                    "message": {
+                        "content": "",
+                        "tool_calls": [
+                            {
+                                "id": "call-1",
+                                "type": "function",
+                                "function": {
+                                    "name": "query",
+                                    "arguments": '{"source": "library"}',
+                                },
+                            }
+                        ],
+                    }
+                }
+            ]
+        },
+    )
+    records: list[dict] = []
+    transport, state = _endpoint_tools(monkeypatch, [tool_call], records)
+    calls: list[tuple[str, dict]] = []
+
+    async def run_tool(name, arguments):
+        calls.append((name, arguments))
+        return {"source": "library", "total": 2, "returned": 2, "rows": []}
+
+    async def run():
+        async with httpx.AsyncClient(transport=transport) as client:
+            return await chat(
+                endpoints=[
+                    {
+                        "base_url": "http://primary/v1",
+                        "model": "strong",
+                        "api": "openai",
+                        "allow_queries": True,
+                    },
+                    {
+                        "base_url": "http://fallback/v1",
+                        "model": "small",
+                        "api": "openai",
+                        "allow_queries": False,
+                    },
+                ],
+                messages=[{"role": "user", "content": "Wie viele?"}],
+                run_tool=run_tool,
+                client=client,
+            )
+
+    result = asyncio.run(run())
+
+    assert state["primary_calls"] == 2
+    assert [name for name, _arguments in calls] == ["query"]
+    assert result["reply"] == "Antwort vom kleinen Modell"
+    names = {entry["function"]["name"] for entry in records[0]["tools"]}
+    assert "query" in names, "the conversation already contains a query call"

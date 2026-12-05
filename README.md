@@ -202,6 +202,7 @@ Environment variables (Komodo) override the YAML file, so a stack setting these 
 | `LLM_CHAT_FALLBACK_REASONING_EFFORT` | inherits the primary | reasoning budget of the second host | `none` |
 | `LLM_CHAT_FALLBACK_THINK` | unset | alias for the fallback's reasoning switch | leave empty when the fallback effort is set |
 | `LLM_CHAT_FALLBACK_TIMEOUT_SECONDS` | inherits the primary | first-attempt budget of the fallback host | `60` for a slower local model |
+| `LLM_CHAT_FALLBACK_ALLOW_QUERIES` | inherits the chat | may the fallback host start a free-form `query`; a turn it only takes over keeps the tool if the primary already ran a query | `false` for a small local model |
 | `LLM_CHAT_FALLBACK_SLOW_TIMEOUT_SECONDS` | inherits the primary | retry budget of the fallback host | `120` for a slower local model |
 | `LLM_CHAT_RESULT_CHARS` | `4000` | maximum characters of one tool result sent to the model, shared by both | `4000`; requests are trimmed to `num_ctx` regardless |
 | `LLM_CHAT_HISTORY_MESSAGES` | `12` | maximum conversation messages sent with the next turn, shared by both | `12` |
@@ -232,7 +233,12 @@ The model never starts a reconciliation directly: `offer_reconcile` displays a b
 
 `GET /api/procedures` serves the machine-readable catalogue of read-only procedures (`lookup`, `library_search`, `planned_recordings`, and `recommend_films`). Each entry includes its parameters and response schema so clients can read definitions from the running service and stay current. See `docs/procedures.md` for full examples and verdict rules (`planned`, `have_it`, `airing_not_planned`, `not_found`).
 
-With `llm.chat.allow_queries` (env `LLM_CHAT_ALLOW_QUERIES`) the chat is also offered `query`: a JSON filter/group/sort description over allow-listed fields of `library`, `epg` and `timer`, executed in the service (`src/avior_mediamanagement/dataquery.py`). There is no SQL and no code execution; operators, fields, aggregates and the row limit (200) are fixed, and an error names the valid choices so the model can correct itself. The fixed procedures stay the first choice where they answer the question.
+With `llm.chat.allow_queries` (env `LLM_CHAT_ALLOW_QUERIES`) the chat is also offered `query`: a JSON filter/group/sort description over allow-listed fields of `library`, `epg` and `timer`, executed in the service (`src/avior_mediamanagement/dataquery.py`). There is no SQL and no code execution; operators, fields, aggregates and the row limit (200) are fixed, and an error names the valid choices so the model can correct itself. The fixed procedures stay the first choice where they answer the question. The
+flag exists per host: `llm.chat.fallback.allow_queries`
+(`LLM_CHAT_FALLBACK_ALLOW_QUERIES`) keeps the tool away from a small model that
+only takes over a failed turn - measured on `qwen3:8b-iq3_m`: one question
+produced broken tool JSON, the correction was answered with prose instead of a
+tool call.
 
 `recommend_films` answers "which films should I watch" by ranking library recordings using IMDb ratings scraped by the film database, excluding titles the signed-in account marked seen, wanted, or not interesting. Ratings come from the works list (`/api/collection/works`, stored in `state/works.sqlite`), so no `.nfo` file is read at query time. Unrated films are counted under `without_rating` and never guessed.
 

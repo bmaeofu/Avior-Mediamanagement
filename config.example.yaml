@@ -431,6 +431,11 @@ llm:
       # The smaller host runs out of VRAM above 8192 (see the table above).
       num_ctx: 8192
       reasoning: none
+      # The fallback may take over a turn, but it must not start a free-form
+      # query: measured with this model, one question produced broken tool JSON
+      # and the correction came back as prose instead of a tool call. A turn
+      # that already ran `query` on the primary keeps the tool for the fallback.
+      allow_queries: false
   # Characters of one tool result the chat may send.
   # Tool results are truncated at this length before being sent to the model.
   # German averages 3.5 characters per token, so 6000 characters are ~1700 tokens,
