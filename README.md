@@ -185,15 +185,24 @@ Environment variables (Komodo) override the YAML file, so a stack setting these 
 
 | Variable | Default | What it does | Set it to |
 |---|---|---|---|
-| `LLM_CHAT_BASE_URL`, `LLM_CHAT_MODEL`, `LLM_CHAT_API` | from YAML | the primary chat host; `ollama` posts to `/api/chat` (only that path honours `num_ctx`), `openai` to `/chat/completions` | `https://generativelanguage.googleapis.com/v1beta/openai`, `gemini-2.5-flash`, `openai` |
-| `LLM_CHAT_API_KEY` | unset | bearer token of an OpenAI-compatible primary host | the key from aistudio.google.com |
+| `LLM_CHAT_BASE_URL` | from YAML | address of the primary chat host | `http://host:11434` or `https://generativelanguage.googleapis.com/v1beta/openai` |
+| `LLM_CHAT_MODEL` | from YAML | model that calls tools and writes German prose | `qwen3:8b`, `gemini-2.5-flash` |
+| `LLM_CHAT_API` | `openai` | `ollama` posts to `/api/chat` (the only path honoring `num_ctx`), `openai` to `/chat/completions` | `ollama` for a local host, `openai` for Gemini |
 | `LLM_CHAT_NUM_CTX` | model default | context window of the request, in tokens | `8192` (qwen3:8b VRAM: 4k 5.30 GB, 8k 5.63 GB, 16k 6.28 GB) |
+| `LLM_CHAT_API_KEY` | unset | bearer token of an OpenAI-compatible primary host | the key from aistudio.google.com |
 | `LLM_CHAT_REASONING_EFFORT` | model default | reasoning budget; `none` maps to `think: false` (Ollama) or `reasoning_effort: none` (OpenAI-compatible) | `none` (same answer in 1.2-3.4 s vs 12-37 s) |
-| `LLM_CHAT_THINK` | unset | alias for the reasoning switch; `false` maps to `none` | leave unset when `..._REASONING_EFFORT` is set |
-| `LLM_CHAT_RESULT_CHARS` | `4000` | maximum characters of one tool result sent to the model | `4000`; requests are trimmed to `num_ctx` regardless |
-| `LLM_CHAT_HISTORY_MESSAGES` | `12` | maximum conversation messages sent with the next turn | `12` |
-| `LLM_CHAT_FALLBACK_BASE_URL`, `..._MODEL`, `..._API`, `..._NUM_CTX`, `..._API_KEY` | unset | second host with the same variables; inherits the reasoning setting if unset | `http://host:11434`, `qwen3:8b`, `ollama`, `16384` |
-| `LLM_CHAT_TIMEOUT_SECONDS` / `..._SLOW_TIMEOUT_SECONDS` | 30 / 90 | first-attempt and retry budgets per endpoint | raise for a slow host |
+| `LLM_CHAT_THINK` | unset | alias for the reasoning switch on the primary host; `false` maps to `none` | leave empty when `..._REASONING_EFFORT` is set |
+| `LLM_CHAT_FALLBACK_BASE_URL` | unset | address of the second host | `http://host2:11434` |
+| `LLM_CHAT_FALLBACK_MODEL` | unset | model of the second host | `qwen3:8b-iq3_m` |
+| `LLM_CHAT_FALLBACK_API` | unset | protocol of the second host, same values as the primary | `ollama` |
+| `LLM_CHAT_FALLBACK_NUM_CTX` | unset | context window of the second host | `8192` |
+| `LLM_CHAT_FALLBACK_API_KEY` | unset | bearer token of the second host, when it needs one | leave empty for a local Ollama |
+| `LLM_CHAT_FALLBACK_REASONING_EFFORT` | inherits the primary | reasoning budget of the second host | `none` |
+| `LLM_CHAT_FALLBACK_THINK` | unset | alias for the fallback's reasoning switch | leave empty when the fallback effort is set |
+| `LLM_CHAT_TIMEOUT_SECONDS` | 30 | first-attempt budget per endpoint, shared by both | raise for a slow host |
+| `LLM_CHAT_SLOW_TIMEOUT_SECONDS` | 90 | retry budget per endpoint, shared by both | raise for very long list queries |
+| `LLM_CHAT_RESULT_CHARS` | `4000` | maximum characters of one tool result sent to the model, shared by both | `4000`; requests are trimmed to `num_ctx` regardless |
+| `LLM_CHAT_HISTORY_MESSAGES` | `12` | maximum conversation messages sent with the next turn, shared by both | `12` |
 
 Measured on the live instance, the system prompt uses ~3,000 tokens and the tool schemas use ~1,500 tokens, leaving ~3,700 tokens in an 8k window for history and one tool result. Thirty messages plus 6,000 characters needed 9,211 tokens (112%), causing Ollama to truncate silently and mispair episode numbers with titles. Twelve messages plus 4,000 characters use 6,957 tokens (85%). Every request is trimmed to the endpoint's `num_ctx` before sending, so these limits act as upper bounds.
 

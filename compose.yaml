@@ -43,36 +43,37 @@ services:
       OLLAMA_BASE_URL_FALLBACK: ${OLLAMA_BASE_URL_FALLBACK:-}
       OLLAMA_MODEL: ${OLLAMA_MODEL:-}
       OLLAMA_MODEL_FALLBACK: ${OLLAMA_MODEL_FALLBACK:-}
-      # Chat tab: one namespace for every host, hosted or local. Empty values
-      # keep the YAML. openai posts to /chat/completions, ollama to /api/chat
-      # (only the native API honours NUM_CTX per request).
+      # --- Chat: primary host -------------------------------------------------
+      # Empty values keep the YAML. openai posts to /chat/completions, ollama to
+      # /api/chat (only the native API honours NUM_CTX per request).
       LLM_CHAT_BASE_URL: ${LLM_CHAT_BASE_URL:-}
       LLM_CHAT_MODEL: ${LLM_CHAT_MODEL:-}
       LLM_CHAT_API: ${LLM_CHAT_API:-}
       LLM_CHAT_NUM_CTX: ${LLM_CHAT_NUM_CTX:-}
-      # A reasoning model needs 12-105 s to think; a tool call does not
-      # benefit. none|minimal|low|medium|high, or leave empty for the default.
-      LLM_CHAT_REASONING_EFFORT: ${LLM_CHAT_REASONING_EFFORT:-none}
-      # Bearer token of an OpenAI-compatible host (Gemini AI Studio). The local
+      # Bearer token of an OpenAI-compatible host (Gemini AI Studio). A local
       # Ollama needs none.
       LLM_CHAT_API_KEY: ${LLM_CHAT_API_KEY:-}
-      # Second host with the same variables; inherits the reasoning setting.
+      # none|minimal|low|medium|high; none stops a reasoning model from thinking
+      # for 12-105 s before a tool call.
+      LLM_CHAT_REASONING_EFFORT: ${LLM_CHAT_REASONING_EFFORT:-none}
+      # "think": false is the same switch; leave empty when the effort is set.
+      LLM_CHAT_THINK: ${LLM_CHAT_THINK:-}
+      # --- Chat: fallback host ------------------------------------------------
       LLM_CHAT_FALLBACK_BASE_URL: ${LLM_CHAT_FALLBACK_BASE_URL:-}
       LLM_CHAT_FALLBACK_MODEL: ${LLM_CHAT_FALLBACK_MODEL:-}
       LLM_CHAT_FALLBACK_API: ${LLM_CHAT_FALLBACK_API:-}
       LLM_CHAT_FALLBACK_NUM_CTX: ${LLM_CHAT_FALLBACK_NUM_CTX:-}
-      LLM_CHAT_FALLBACK_REASONING_EFFORT: ${LLM_CHAT_FALLBACK_REASONING_EFFORT:-none}
       LLM_CHAT_FALLBACK_API_KEY: ${LLM_CHAT_FALLBACK_API_KEY:-}
-      # Characters of one tool result the chat sends to the model.
-      LLM_CHAT_RESULT_CHARS: ${LLM_CHAT_RESULT_CHARS:-6000}
-      LLM_CHAT_HISTORY_MESSAGES: ${LLM_CHAT_HISTORY_MESSAGES:-12}
-      # "think": false is the same switch as REASONING_EFFORT=none; leave empty
-      # when the effort variable is set.
-      LLM_CHAT_THINK: ${LLM_CHAT_THINK:-}
+      LLM_CHAT_FALLBACK_REASONING_EFFORT: ${LLM_CHAT_FALLBACK_REASONING_EFFORT:-none}
+      LLM_CHAT_FALLBACK_THINK: ${LLM_CHAT_FALLBACK_THINK:-}
+      # --- Chat: behaviour shared by both hosts -------------------------------
       # First attempt and retry budget per endpoint, in seconds.
       LLM_CHAT_TIMEOUT_SECONDS: ${LLM_CHAT_TIMEOUT_SECONDS:-}
       LLM_CHAT_SLOW_TIMEOUT_SECONDS: ${LLM_CHAT_SLOW_TIMEOUT_SECONDS:-}
-      LLM_CHAT_FALLBACK_THINK: ${LLM_CHAT_FALLBACK_THINK:-}
+      # Characters of one tool result the chat sends to the model.
+      LLM_CHAT_RESULT_CHARS: ${LLM_CHAT_RESULT_CHARS:-6000}
+      # Conversation messages sent with the next turn.
+      LLM_CHAT_HISTORY_MESSAGES: ${LLM_CHAT_HISTORY_MESSAGES:-12}
       # The film database container; the proxy connects to it under this hostname.
       MOVIE_DB_URL: http://movie-db:3000
     depends_on:
