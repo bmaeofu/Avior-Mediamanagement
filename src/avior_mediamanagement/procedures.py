@@ -956,9 +956,18 @@ def _folder_series_name(movie: MovieFile) -> str | None:
         return None
     key = normalize_title(folder)
     stem = normalize_title(movie.path.stem)
-    if key and len(key) < len(stem) and stem.startswith(key):
-        return folder
-    return None
+    if not key or len(key) >= len(stem) or not stem.startswith(key):
+        return None
+    # The folder must be a whole word sequence in the name: "SOKO Köln" and
+    # "Der Bozen-Krimi - Blutrache" qualify, "Agatha Christies Poirot" does not
+    # ("Christie" continues into "Christies"), so a bucket folder called
+    # "Agatha Christie" cannot swallow Poirot and Marple.
+    stem_folded = movie.path.stem.casefold()
+    folder_folded = folder.casefold()
+    if not stem_folded.startswith(folder_folded):
+        return None
+    rest = stem_folded[len(folder_folded):]
+    return folder if rest[:1].isspace() else None
 
 
 def _indexed_series_name(
@@ -1194,27 +1203,14 @@ def series_episodes(
     metadata_rows = indexed_metadata or {}
     known_series_keys = _recognized_series_keys(library_movies, patterns, metadata_rows)
     def head_matches(head: str) -> bool:
-        """The series key, or a multi-word phrase the library knows.
+        """The series key, exactly.
 
-        "in aller" as two terms finds the series whose name includes both words;
-        the key comparison alone would answer "kein Treffer" because no series is
-        called that. A single word must match the key exactly: the former
-        substring fallback let "SOKO" pull in "SOKO Köln" and "SOKO Leipzig" as
-        well as a concert with a violinist called Sokolov, and those rows then
-        sat in the SOKO episode list.
+        A phrase like "in aller" is resolved once, before the loop, and only
+        when it names a single series - see below. Matching it per row pulled
+        "SOKO Köln" and a concert with a violinist called Sokolov into "SOKO",
+        and "Agatha Christie" into Poirot, Marple and two documentaries.
         """
-        if series_key(head, patterns) == wanted:
-            return True
-        if any(character in name for character in '"!|:'):
-            return False
-        terms = [term for term in re.split(r"\s+", name.strip().casefold()) if term]
-        if len(terms) < 2:
-            return False
-        words = head.casefold()
-        return all(
-            re.search(rf"(?<!\w){re.escape(term)}(?!\w)", words) is not None
-            for term in terms
-        )
+        return series_key(head, patterns) == wanted
 
     # "Bitte In aller Freundschaft episode 334 abspielen" is a request, not a
     # series name. Before giving up, look for a series the library knows inside
@@ -1225,22 +1221,37 @@ def series_episodes(
     # must not run when the phrase uses the search syntax: "!wilsberg in aller"
     # would otherwise lose its exclusion to the first name it contains.
     uses_syntax = any(character in requested for character in '"!|:')
-    if not uses_syntax and not any(
-        wanted
-        == series_key(
-            _indexed_series_name(movie, metadata_rows)
-            or str(movie.path.stem).partition(" - ")[0].strip(),
-            patterns,
+    labels: list[str] = []
+    for movie in library_movies:
+        _key, label, _episode = _series_parts_for_movie(
+            movie, patterns, known_series_keys, metadata_rows
         )
-        for movie in library_movies
+        labels.append(label)
+    distinct_labels = list(dict.fromkeys(labels))
+    if not uses_syntax and not any(
+        series_key(label, patterns) == wanted for label in distinct_labels
     ):
-        for movie in library_movies:
-            metadata_name = _indexed_series_name(movie, metadata_rows)
-            head = metadata_name or str(movie.path.stem).partition(" - ")[0].strip()
-            key = series_key(head, patterns)
-            if len(key) >= 6 and key in wanted:
-                wanted, matched_from = key, series_label(head, patterns)
-                break
+        # The phrase must be a *prefix* of exactly one series key: "in aller"
+        # resolves, "Agatha Christie" does not (it prefixes Poirot, Marple and
+        # a documentary), and a possessive like "Christie's" cannot make one of
+        # them look like the only match.
+        candidates = [
+            label
+            for label in distinct_labels
+            if series_key(label, patterns).startswith(wanted)
+        ]
+        if len(candidates) == 1:
+            wanted, matched_from = series_key(candidates[0], patterns), candidates[0]
+        elif not candidates:
+            inside = {
+                series_key(label, patterns): label
+                for label in distinct_labels
+                if len(series_key(label, patterns)) >= 6
+                and series_key(label, patterns) in wanted
+            }
+            if len(inside) == 1:
+                wanted = next(iter(inside))
+                matched_from = inside[wanted]
 
     def parts_of(title: str) -> tuple[str, str]:
         _key, label, episode = _series_parts(title, patterns, known_series_keys)

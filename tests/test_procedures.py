@@ -2124,3 +2124,46 @@ def test_series_episodes_pages_through_the_library() -> None:
     assert page["offset"] == 2
     assert page["truncated"] is True
     assert "3–4" in str(page["hint"])
+
+
+def test_a_phrase_that_matches_several_series_is_not_merged() -> None:
+    """Agatha Christie is Poirot, Marple and two documentaries - not one series."""
+    poirot = replace(
+        recording("Agatha Christies Poirot - Die blaue Geranie"),
+        path=Path("/media/tv/KrimiHD/Agatha Christie/Agatha Christies Poirot - Die blaue Geranie.mkv"),
+    )
+    marple = replace(
+        recording("Agatha Christie's Marple - Ruhe unsanft"),
+        path=Path("/media/tv/KrimiHD/Agatha Christie/Agatha Christie's Marple - Ruhe unsanft.mkv"),
+    )
+    metadata = {
+        poirot.path.as_posix(): {"series_name": "Agatha Christies Poirot"},
+        marple.path.as_posix(): {"series_name": "Agatha Christie's Marple"},
+    }
+
+    merged = series_episodes(
+        "Agatha Christie",
+        decisions=[],
+        timer_rows=[],
+        library=[poirot, marple],
+        patterns=(),
+        indexed_metadata=metadata,
+        today=date(2026, 11, 1),
+    )
+    assert merged["library_count"] == 0
+    assert set(merged["suggestions"] or []) == {
+        "Agatha Christies Poirot",
+        "Agatha Christie's Marple",
+    }
+
+    exact = series_episodes(
+        "Agatha Christies Poirot",
+        decisions=[],
+        timer_rows=[],
+        library=[poirot, marple],
+        patterns=(),
+        indexed_metadata=metadata,
+        today=date(2026, 11, 1),
+    )
+    assert exact["library_count"] == 1
+    assert exact["library"][0]["episode"] == "Die blaue Geranie"
