@@ -660,7 +660,7 @@ Chat:
 
 ## Media Library tab
 
-This tab browses the recording index built by the last scan with filters for title fragment, genre, root, log status, length, arrival window, release year (`Jahr von` / `Jahr bis`), page size, and pagination.
+This tab browses the recording index built by the last scan. Its filter bar uses the Overview's order: title fragment, recorded from/to, genre, duration from/to, release year from/to, own rating, IMDb, TMDB, log status, mark status, and page size. The root and the old length dropdown are gone - duration is entered as two numeric bounds like in the Overview; log status remains a Media Library-only filter.
 
 It contains three subviews: All shows the recording index, Series shows the series catalog, and Series Episodes shows the per-series view of library episodes, planned recordings, and upcoming airings.
 

@@ -69,7 +69,6 @@ interface LibraryCache {
   page: LibraryResponse;
   query?: string;
   genre?: string | null;
-  root?: string | null;
   status?: string | null;
   markStatus?: string | null;
   from?: string;
@@ -104,8 +103,8 @@ export interface UseLibraryStateDeps {
  * Media Library tab state:
  * - "All" view: server-backed search/filter/sort/pagination, pending pool
  *   recordings, metadata index progress, rescan actions, IndexedDB page cache.
- *   BUG FIX: `libraryStatus` and `libraryLengthRange` filters run before
- *   sorting, even when `librarySortField` is active.
+ *   BUG FIX: `libraryStatus` and the duration bounds run before sorting, even
+ *   when `librarySortField` is active.
  * - "Series" catalog view: filtered series catalog with folder column, search
  *   by series name, filtered count, and whole-series directory moves.
  * - "Series episodes" view: individual series episode index, planned timers,
@@ -118,12 +117,12 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
   // --- All Library filters & paging ---
   const libraryQuery = ref("");
   const libraryGenre = ref<string | null>(null);
-  const libraryRoot = ref<string | null>(null);
   const libraryStatus = ref<string | null>(null);
   const libraryMarkStatus = ref<string | null>(null);
   const libraryFrom = ref("");
   const libraryTo = ref("");
-  const libraryLengthRange = ref<string | null>(null);
+  const libraryMinMinutes = ref("");
+  const libraryMaxMinutes = ref("");
   const libraryYearFrom = ref("");
   const libraryYearTo = ref("");
   const libraryMinRating = ref("");
@@ -146,15 +145,6 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
 
   const librarySortField = ref<LibrarySortField | null>(null);
   const librarySortDescending = ref(false);
-
-  const libraryLengthRanges = computed(() => [
-    { title: t("Any length"), value: "" },
-    { title: t("up to 30 min"), value: "0-30" },
-    { title: t("30 – 60 min"), value: "30-60" },
-    { title: t("60 – 90 min"), value: "60-90" },
-    { title: t("90 – 120 min"), value: "90-120" },
-    { title: t("over 120 min"), value: "120-100000" },
-  ]);
 
   const libraryLogStatuses = computed(() => [
     { title: t("current"), value: "current" },
@@ -187,9 +177,8 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
   }
 
   function parsedLengthBounds(): { minMinutes: number | null; maxMinutes: number | null } {
-    const [minText, maxText] = (libraryLengthRange.value ?? "").split("-");
-    const minMinutes = minText ? Number.parseInt(minText, 10) : null;
-    const maxMinutes = maxText ? Number.parseInt(maxText, 10) : null;
+    const minMinutes = trimmed(libraryMinMinutes.value) ? Number(libraryMinMinutes.value) : null;
+    const maxMinutes = trimmed(libraryMaxMinutes.value) ? Number(libraryMaxMinutes.value) : null;
     return {
       minMinutes: minMinutes !== null && Number.isFinite(minMinutes) ? minMinutes : null,
       maxMinutes: maxMinutes !== null && Number.isFinite(maxMinutes) ? maxMinutes : null,
@@ -224,7 +213,7 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
   async function rescanWhenEmpty(sequence: number): Promise<void> {
     const result = libraryResult.value;
     if (!result || result.total > 0 || (result.pending ?? []).length) return;
-    const key = `${libraryQuery.value}|${libraryGenre.value}|${libraryRoot.value}|${libraryStatus.value}|${libraryMarkStatus.value}|${libraryMinRating.value}|${libraryMaxRating.value}`;
+    const key = `${libraryQuery.value}|${libraryGenre.value}|${libraryStatus.value}|${libraryMarkStatus.value}|${libraryMinRating.value}|${libraryMaxRating.value}`;
     if (libraryAutoScanned.value === key) return;
     libraryAutoScanned.value = key;
     if ((await rescanLibraryRoots(TRANSCODED_ROOTS, true)) && sequence === librarySequence) {
@@ -232,7 +221,6 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
       libraryResult.value = await getLibrary({
         q: trimmed(libraryQuery.value),
         kind: libraryGenre.value,
-        root: libraryRoot.value,
         logStatus: libraryStatus.value,
         markStatus: libraryMarkStatus.value,
         sort: librarySortKey(),
@@ -276,7 +264,6 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
       const result = await getLibrary({
         q: trimmed(libraryQuery.value),
         kind: libraryGenre.value,
-        root: libraryRoot.value,
         logStatus: libraryStatus.value,
         markStatus: libraryMarkStatus.value,
         sort: librarySortKey(),
@@ -314,7 +301,6 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
         page: result,
         query: libraryQuery.value,
         genre: libraryGenre.value,
-        root: libraryRoot.value,
         status: libraryStatus.value,
         markStatus: libraryMarkStatus.value,
         from: libraryFrom.value,
@@ -381,15 +367,12 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
   }
 
   /**
-   * Filters loaded rows by `libraryStatus` and `libraryLengthRange` first, then
+   * Filters loaded rows by `libraryStatus` and the duration bounds first, then
    * applies local sort when the server did not already sort globally.
    */
   const visibleLibraryRows = computed(() => {
     const source = libraryResult.value?.recordings ?? [];
-    const range = libraryLengthRange.value ?? "";
-    const [minText, maxText] = range.split("-");
-    const min = minText ? Number.parseInt(minText, 10) : null;
-    const max = maxText ? Number.parseInt(maxText, 10) : null;
+    const { minMinutes: min, maxMinutes: max } = parsedLengthBounds();
 
     const rows = source.filter((row) => {
       if (libraryStatus.value && row.log_status !== libraryStatus.value) return false;
@@ -539,12 +522,12 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
   function clearLibraryFilters(): void {
     libraryQuery.value = "";
     libraryGenre.value = null;
-    libraryRoot.value = null;
     libraryStatus.value = null;
     libraryMarkStatus.value = null;
     libraryFrom.value = "";
     libraryTo.value = "";
-    libraryLengthRange.value = null;
+    libraryMinMinutes.value = "";
+    libraryMaxMinutes.value = "";
     libraryYearFrom.value = "";
     libraryYearTo.value = "";
     libraryMinRating.value = "";
@@ -589,7 +572,6 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
     suppressSortWatch = true;
     libraryQuery.value = cached.query ?? "";
     libraryGenre.value = cached.genre ?? null;
-    libraryRoot.value = cached.root ?? null;
     libraryStatus.value = cached.status ?? null;
     libraryMarkStatus.value = cached.markStatus ?? null;
     libraryFrom.value = cached.from ?? "";
@@ -1004,12 +986,12 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
     // All library
     libraryQuery,
     libraryGenre,
-    libraryRoot,
     libraryStatus,
     libraryMarkStatus,
     libraryFrom,
     libraryTo,
-    libraryLengthRange,
+    libraryMinMinutes,
+    libraryMaxMinutes,
     libraryYearFrom,
     libraryYearTo,
     libraryMinRating,
@@ -1018,7 +1000,6 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
     libraryMaxOwnRating,
     libraryMinTmdbRating,
     libraryMaxTmdbRating,
-    libraryLengthRanges,
     libraryLogStatuses,
     libraryLimit,
     libraryOffset,

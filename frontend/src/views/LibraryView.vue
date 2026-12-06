@@ -505,48 +505,6 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
             @update:search="(value) => library.refreshLibrarySuggestions(value ?? '')"
             @keyup.enter="library.loadLibrary(true)"
           />
-          <v-combobox
-            v-model="library.libraryGenre.value"
-            :items="library.libraryGenres.value"
-            :label="t('Genre')"
-            class="filter-genre"
-            density="compact"
-            hide-details
-            clearable
-            @update:model-value="library.loadLibrary(true)"
-          />
-          <v-select
-            v-model="library.libraryRoot.value"
-            :items="library.libraryResult.value?.roots ?? []"
-            :label="t('Root')"
-            class="filter-select"
-            density="compact"
-            hide-details
-            clearable
-            @update:model-value="library.loadLibrary(true)"
-          />
-          <v-select
-            v-model="library.libraryStatus.value"
-            :items="library.libraryLogStatuses.value"
-            :label="t('Log status')"
-            class="filter-select"
-            density="compact"
-            hide-details
-            clearable
-            @update:model-value="library.loadLibrary(true)"
-          />
-          <v-select
-            v-model="library.libraryMarkStatus.value"
-            class="filter-status"
-            :items="marks.markStatusFilters.value"
-            item-title="title"
-            item-value="value"
-            :label="t('Mark status')"
-            density="compact"
-            hide-details
-            clearable
-            @update:model-value="library.loadLibrary(true)"
-          />
           <DateField
             :model-value="library.libraryFrom.value"
             :label="t('Recorded from')"
@@ -568,6 +526,40 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
                 library.loadLibrary(true);
               }
             "
+          />
+          <v-combobox
+            v-model="library.libraryGenre.value"
+            :items="library.libraryGenres.value"
+            :label="t('Genre')"
+            class="filter-genre"
+            density="compact"
+            hide-details
+            clearable
+            @update:model-value="library.loadLibrary(true)"
+          />
+          <v-text-field
+            v-model="library.libraryMinMinutes.value"
+            class="filter-narrow"
+            type="number"
+            min="0"
+            step="1"
+            :label="t('Duration from')"
+            density="compact"
+            hide-details
+            clearable
+            @update:model-value="library.loadLibrary(true)"
+          />
+          <v-text-field
+            v-model="library.libraryMaxMinutes.value"
+            class="filter-narrow"
+            type="number"
+            min="0"
+            step="1"
+            :label="t('Duration to')"
+            density="compact"
+            hide-details
+            clearable
+            @update:model-value="library.loadLibrary(true)"
           />
           <v-text-field
             v-model="library.libraryYearFrom.value"
@@ -670,12 +662,25 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
             @update:model-value="library.loadLibrary(true)"
           />
           <v-select
-            v-model="library.libraryLengthRange.value"
-            :items="library.libraryLengthRanges.value"
-            :label="t('Length')"
+            v-model="library.libraryStatus.value"
+            :items="library.libraryLogStatuses.value"
+            :label="t('Log status')"
             class="filter-select"
             density="compact"
             hide-details
+            clearable
+            @update:model-value="library.loadLibrary(true)"
+          />
+          <v-select
+            v-model="library.libraryMarkStatus.value"
+            class="filter-status"
+            :items="marks.markStatusFilters.value"
+            item-title="title"
+            item-value="value"
+            :label="t('Mark status')"
+            density="compact"
+            hide-details
+            clearable
             @update:model-value="library.loadLibrary(true)"
           />
           <v-select
@@ -716,7 +721,7 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
           <template v-if="library.librarySortLabel.value">{{ library.librarySortLabel.value }} </template>
           {{
             t(
-              "{shown} matching rows on this page. Genre, root, log status, mark status, date, year and length filters apply before pagination.",
+              "{shown} matching rows on this page. Genre, log status, mark status, date, year and duration filters apply before pagination.",
               { shown: library.visibleLibraryRows.value.length },
             )
           }}

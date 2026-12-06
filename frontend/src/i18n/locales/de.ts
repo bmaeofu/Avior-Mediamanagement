@@ -700,12 +700,6 @@ export const de: Record<string, string> = {
   "last 7 days": "letzte 7 Tage",
   "last 30 days": "letzte 30 Tage",
   "last 90 days": "letzte 90 Tage",
-  "Any length": "Jede Länge",
-  "up to 30 min": "bis 30 Min.",
-  "30 – 60 min": "30 – 60 Min.",
-  "60 – 90 min": "60 – 90 Min.",
-  "90 – 120 min": "90 – 120 Min.",
-  "over 120 min": "über 120 Min.",
   "Application owned": "Von der App verwaltet",
   "Read only": "Schreibgeschützt",
   "Per-movie cap and date coverage": "Limit pro Film und Datumsabdeckung",
@@ -824,8 +818,8 @@ export const de: Record<string, string> = {
     'Der Ordnername ist die Logzeile des Moduls: Avior-Go lehnt eine Neuaufnahme mit "new file too short for replacement" ab, wenn sie mehr als die Toleranz für ihre Länge kürzer lief als geplant. Verglichen wird ausschließlich mit dem Sendeplatz, nie mit einer anderen Kopie. Diese Karte misst jede Datei erneut gegen die geplante Dauer in ihrer .txt und fragt die Bibliothek getrennt ab: Ob der Film schon da ist, ist eine zweite Frage, und eine zu kurze Aufnahme ohne Kopie bleibt einzigartig. Eine Datei, die unter der alten Prozentregel hereinkam, kann diese Prüfung heute bestehen; deshalb stehen beide Gruppen in einer Tabelle.',
   "Unsaved changes": "Ungespeicherte Änderungen",
   When: "Wann",
-  "{shown} matching rows on this page. Genre, root, log status, mark status, date, year and length filters apply before pagination.":
-    "{shown} passende Zeilen auf dieser Seite. Filter für Genre, Wurzel, Log-Status, Markierungsstatus, Datum, Jahr und Länge greifen vor der Seitenaufteilung.",
+  "{shown} matching rows on this page. Genre, log status, mark status, date, year and duration filters apply before pagination.":
+    "{shown} passende Zeilen auf dieser Seite. Filter für Genre, Log-Status, Markierungsstatus, Datum, Jahr und Dauer greifen vor der Seitenaufteilung.",
 
   // Navigation, appearance & topbar
   "Film database": "Filmdatenbank",
