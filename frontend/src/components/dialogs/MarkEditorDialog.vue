@@ -2,7 +2,28 @@
 import { useAppState } from "../../composables/useAppState";
 import { t, tServer } from "../../i18n";
 
-const { core, marks } = useAppState();
+const { marks } = useAppState();
+
+/** The local calendar day, the value of the manual status-date field. */
+function today(): string {
+  const now = new Date();
+  const month = String(now.getMonth() + 1).padStart(2, "0");
+  const day = String(now.getDate()).padStart(2, "0");
+  return `${now.getFullYear()}-${month}-${day}`;
+}
+
+/** Choosing a status stamps today; the field below stays editable. */
+function chooseStatus(value: string): void {
+  const editor = marks.markEditor.value;
+  if (!editor) return;
+  if (editor.status === value) {
+    editor.status = null;
+    editor.status_at = null;
+    return;
+  }
+  editor.status = value;
+  editor.status_at = today();
+}
 </script>
 
 <template>
@@ -70,22 +91,22 @@ const { core, marks } = useAppState();
                 rounded="pill"
                 :variant="marks.markEditor.value.status === option.value ? 'flat' : 'outlined'"
                 :color="marks.markEditor.value.status === option.value ? 'primary' : undefined"
-                @click="
-                  marks.markEditor.value.status =
-                    marks.markEditor.value.status === option.value ? null : option.value
-                "
+                @click="chooseStatus(option.value)"
               >
                 {{ t(option.label) }}
               </v-btn>
             </div>
           </div>
 
-          <p
-            v-if="marks.markEditor.value.status && marks.markEditor.value.status_at"
+          <v-text-field
+            v-if="marks.markEditor.value.status"
+            v-model="marks.markEditor.value.status_at"
+            type="date"
+            :label="t('Status date')"
             class="mark-status-date"
-          >
-            {{ t("Marked on") }} {{ core.formatDate(marks.markEditor.value.status_at) }}
-          </p>
+            density="compact"
+            hide-details
+          />
 
           <v-textarea
             v-model="marks.markEditor.value.note"
@@ -188,8 +209,7 @@ const { core, marks } = useAppState();
 }
 
 .mark-status-date {
-  margin: 0 0 8px 104px;
-  color: var(--text-secondary);
-  font-size: var(--text-sm);
+  margin-left: 104px;
+  max-width: 220px;
 }
 </style>

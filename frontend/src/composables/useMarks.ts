@@ -200,6 +200,7 @@ export function useMarks(options: UseMarksOptions = {}) {
       const saved = await setLibraryMarkDetail(editor.path, {
         rating: editor.rating,
         status: editor.status,
+        status_at: editor.status_at,
         note: editor.note.trim() || null,
       });
       options.onWorkFieldsSaved?.(saved.key, { rating: saved.rating, status: saved.status });

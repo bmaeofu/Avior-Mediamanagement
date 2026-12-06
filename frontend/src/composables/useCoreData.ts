@@ -32,6 +32,7 @@ import {
   libraryPlayUrlForTarget,
   playUrlForTarget,
 } from "./formatters";
+import { formatCalendarDate } from "../time";
 import type { AppNotifications } from "./useAppNotifications";
 import { useAuth } from "./useAuth";
 import type { MarksState } from "./useMarks";
@@ -492,6 +493,10 @@ export function useCoreData(deps: UseCoreDataDeps) {
     return formatDateWithTz(value, config.value?.timer.timezone ?? "Europe/Berlin");
   }
 
+  function formatDay(value: string | null | undefined): string {
+    return value ? formatCalendarDate(value) : "—";
+  }
+
   // --- Polling lifecycle (zero leaked intervals) ---
   let refreshTimer: ReturnType<typeof setInterval> | undefined;
   let statusTimer: ReturnType<typeof setInterval> | undefined;
@@ -621,6 +626,7 @@ export function useCoreData(deps: UseCoreDataDeps) {
     triggerRun: runReconciliation,
     runRulePlan,
     formatDate,
+    formatDay,
     startPolling,
     stopPolling,
   };

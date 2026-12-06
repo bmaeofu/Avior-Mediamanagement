@@ -56,3 +56,15 @@ export function formatServiceTimeOnly(value: string, timezone: string): string {
   const zone = hasTimezone ? timezone : "UTC";
   return getFormatter(localeTag(), zone, "time").format(date);
 }
+
+/** A calendar day (`YYYY-MM-DD`) as "6 Dec 2026"; a pure date has no timezone. */
+export function formatCalendarDate(value: string): string {
+  const date = new Date(`${value}T00:00:00Z`);
+  if (Number.isNaN(date.getTime())) return value;
+  return new Intl.DateTimeFormat(localeTag(), {
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+    timeZone: "UTC",
+  }).format(date);
+}

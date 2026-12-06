@@ -441,6 +441,8 @@ class LibraryMarkEditRequest(BaseModel):
     rating: int | None = None
     status: str | None = None
     note: str | None = None
+    # The calendar day of the status decision; omitted means "today".
+    status_at: str | None = None
 
 
 class LibraryMarkScopeRequest(BaseModel):
@@ -850,7 +852,10 @@ class TimerApplication:
         # One row per account and work stores every field a person can set:
         # seen, wanted, own rating, watch status and note. Legacy stores are
         # migrated into this table once.
-        self.media_marks = MediaMarks(self.state_dir / "media-marks.sqlite")
+        self.media_marks = MediaMarks(
+            self.state_dir / "media-marks.sqlite",
+            timezone=self.config.timer.timezone,
+        )
         self.media_marks.import_legacy(
             self.state_dir / "library-marks.sqlite",
             self.state_dir / "movie-user-data.sqlite",
@@ -4386,6 +4391,13 @@ def create_app(
         # account states one of the three decisions instead.
         if payload.status is not None and payload.status not in SETTABLE_STATUSES:
             raise HTTPException(status_code=400, detail="Unbekannter Status")
+        if payload.status_at:
+            try:
+                datetime.strptime(payload.status_at, "%Y-%m-%d")
+            except ValueError as exc:
+                raise HTTPException(
+                    status_code=400, detail="Das Statusdatum ist kein gültiges Datum"
+                ) from exc
         candidates = service.mark_keys(payload.path)
         if not candidates:
             raise HTTPException(status_code=422, detail="path has no usable identity")
@@ -4396,6 +4408,7 @@ def create_app(
             {
                 "rating": payload.rating,
                 "status": payload.status,
+                "status_at": payload.status_at,
                 "note": (payload.note or "").strip() or None,
             },
         )

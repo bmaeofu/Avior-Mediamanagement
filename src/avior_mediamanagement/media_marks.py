@@ -20,6 +20,7 @@ import threading
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Mapping, Sequence
+from zoneinfo import ZoneInfo
 
 # "neu" is a state the collection computes from a film's arrival, not a fact
 # an account states - so it stays valid in filters and answers, but it is no
@@ -37,6 +38,11 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+def _date_in(timezone_name: str) -> str:
+    """Today's calendar date where the operator lives, as ISO YYYY-MM-DD."""
+    return datetime.now(ZoneInfo(timezone_name)).date().isoformat()
+
+
 def work_key_for_tmdb(tmdb_id: int) -> str:
     """The key a film database row uses, so both halves meet on it."""
     return f"tmdb:{int(tmdb_id)}"
@@ -45,8 +51,9 @@ def work_key_for_tmdb(tmdb_id: int) -> str:
 class MediaMarks:
     """SQLite store for everything an account says about a work."""
 
-    def __init__(self, path: str | Path) -> None:
+    def __init__(self, path: str | Path, timezone: str = "Europe/Berlin") -> None:
         self.path = Path(path)
+        self.timezone = timezone
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.Lock()
         self._db = sqlite3.connect(self.path, check_same_thread=False)
@@ -285,7 +292,7 @@ class MediaMarks:
 
     def edit(self, username: str, work_key: str, fields: Mapping[str, object]) -> None:
         """Write the fields a caller names; a value of `None` clears it."""
-        unknown = set(fields) - {"rating", "status", "note"}
+        unknown = set(fields) - {"rating", "status", "note", "status_at"}
         if unknown:
             raise ValueError(f"unknown field(s): {', '.join(sorted(unknown))}")
         self._update(username, work_key, **fields)
@@ -394,6 +401,7 @@ class MediaMarks:
         rating: object = _KEEP,
         status: object = _KEEP,
         note: object = _KEEP,
+        status_at: object = _KEEP,
     ) -> dict[str, object]:
         """Write the fields a caller names; everything else keeps its value."""
         with self._lock:
@@ -417,13 +425,15 @@ class MediaMarks:
             if rating is not _KEEP:
                 current["rating"] = rating
             if status is not _KEEP:
-                # The date belongs to the decision: it is set when a status is
-                # chosen, kept when the same status is written again, and
-                # cleared when the status is cleared.
+                # The date belongs to the decision: choosing a status always
+                # stamps the current day, an explicit date (the dialog field)
+                # wins, and clearing the status clears the date.
                 if status is None:
                     current["status_at"] = None
-                elif status != current["status"] or not current["status_at"]:
-                    current["status_at"] = _now()
+                elif status_at is not _KEEP and status_at:
+                    current["status_at"] = status_at
+                else:
+                    current["status_at"] = _date_in(self.timezone)
                 current["status"] = status
             if note is not _KEEP:
                 current["note"] = note

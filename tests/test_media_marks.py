@@ -214,32 +214,29 @@ def test_ids_with_rating_selects_the_account_and_the_range(tmp_path: Path) -> No
     assert marks.ids_with_rating("anna", 5, 5) == frozenset({1})
 
 
-def test_the_status_date_follows_the_status_decision(tmp_path: Path, monkeypatch) -> None:
-    import itertools
-
+def test_choosing_a_status_stamps_today_and_a_manual_day_wins(
+    tmp_path: Path, monkeypatch
+) -> None:
     import avior_mediamanagement.media_marks as module
 
-    # Every write stamps updated_at too, so the second value repeats.
-    stamps = itertools.chain(
-        ["2026-12-01T10:00:00+00:00", "2026-12-02T10:00:00+00:00"],
-        itertools.repeat("2026-12-02T10:00:00+00:00"),
-    )
-    monkeypatch.setattr(module, "_now", lambda: next(stamps))
+    days = iter(["2026-12-01", "2026-12-02", "2026-12-03"])
+    monkeypatch.setattr(module, "_date_in", lambda _zone: next(days))
 
     marks = store(tmp_path)
-    marks.set_status("anna", 27205, "gesehen")
     work = "tmdb:27205"
-    first = marks.detail("anna", work)
-    assert first["status_at"] == "2026-12-01T10:00:00+00:00"
-    assert marks.summaries("anna", [work])[work]["status_at"] == "2026-12-01T10:00:00+00:00"
-
-    # Writing the same status again keeps the date: the decision did not change.
     marks.set_status("anna", 27205, "gesehen")
-    assert marks.detail("anna", work)["status_at"] == "2026-12-01T10:00:00+00:00"
+    assert marks.detail("anna", work)["status_at"] == "2026-12-01"
+    assert marks.summaries("anna", [work])[work]["status_at"] == "2026-12-01"
 
-    # A new decision overwrites it; clearing the status clears the date.
-    marks.set_status("anna", 27205, "schauen")
-    assert marks.detail("anna", work)["status_at"] == "2026-12-02T10:00:00+00:00"
+    # Choosing a status always stamps the current day, even for the same value.
+    marks.set_status("anna", 27205, "gesehen")
+    assert marks.detail("anna", work)["status_at"] == "2026-12-02"
+
+    # The dialog field overrides the automatic day.
+    marks.edit("anna", work, {"status": "schauen", "status_at": "2025-03-04"})
+    assert marks.detail("anna", work)["status_at"] == "2025-03-04"
+
+    # Clearing the status clears the date too.
     marks.set_status("anna", 27205, None)
     assert marks.detail("anna", work)["status_at"] is None
     marks.close()

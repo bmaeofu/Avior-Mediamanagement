@@ -965,6 +965,7 @@ export const de: Record<string, string> = {
   "IMDb from": "IMDb ab",
   "IMDb to": "IMDb bis",
   "Marked on": "Markiert am",
+  "Status date": "Statusdatum",
   "TMDB from": "TMDB ab",
   "TMDB to": "TMDB bis",
   "Own rating from": "Eigene Bewertung ab",

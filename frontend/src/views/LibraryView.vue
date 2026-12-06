@@ -995,7 +995,7 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
             <template #cell-status="{ row }">
               <span
                 v-if="row.status"
-                :title="row.status_at ? `${t('Marked on')} ${core.formatDate(row.status_at)}` : undefined"
+                :title="row.status_at ? `${t('Marked on')} ${core.formatDay(row.status_at)}` : undefined"
               >
                 <StatusPill :tone="markStatusTone(row.status)">
                   {{ marks.statusLabel(row.status) }}
@@ -1082,7 +1082,7 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
             <template #cell-status="{ row }">
               <span
                 v-if="row.status"
-                :title="row.status_at ? `${t('Marked on')} ${core.formatDate(row.status_at)}` : undefined"
+                :title="row.status_at ? `${t('Marked on')} ${core.formatDay(row.status_at)}` : undefined"
               >
                 <StatusPill :tone="markStatusTone(row.status)">
                   {{ marks.statusLabel(row.status) }}
@@ -1844,7 +1844,7 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
             <template #cell-status="{ row }">
               <span
                 v-if="row.status"
-                :title="row.status_at ? `${t('Marked on')} ${core.formatDate(row.status_at)}` : undefined"
+                :title="row.status_at ? `${t('Marked on')} ${core.formatDay(row.status_at)}` : undefined"
               >
                 <StatusPill :tone="markStatusTone(row.status)">
                   {{ marks.statusLabel(row.status) }}

@@ -196,7 +196,12 @@ export function getLibraryMarkDetail(path: string): Promise<LibraryMarkDetail> {
 
 export function setLibraryMarkDetail(
   path: string,
-  fields: { rating: number | null; status: string | null; note: string | null },
+  fields: {
+    rating: number | null;
+    status: string | null;
+    note: string | null;
+    status_at: string | null;
+  },
 ): Promise<LibraryMarkDetail> {
   return request("/api/library/marks/detail", {
     method: "POST",
