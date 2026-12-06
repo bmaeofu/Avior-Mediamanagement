@@ -391,32 +391,6 @@ function onGlobalLimitChange(value: number): void {
           @update:model-value="overview.onGlobalFilter"
         />
         <v-text-field
-          v-model="overview.globalMinRating.value"
-          type="number"
-          min="0"
-          max="10"
-          step="0.1"
-          :label="t('IMDb from')"
-          class="filter-narrow"
-          density="compact"
-          hide-details
-          clearable
-          @update:model-value="overview.onGlobalFilter"
-        />
-        <v-text-field
-          v-model="overview.globalMaxRating.value"
-          type="number"
-          min="0"
-          max="10"
-          step="0.1"
-          :label="t('IMDb to')"
-          class="filter-narrow"
-          density="compact"
-          hide-details
-          clearable
-          @update:model-value="overview.onGlobalFilter"
-        />
-        <v-text-field
           v-model="overview.globalMinOwnRating.value"
           type="number"
           min="1"
@@ -436,6 +410,32 @@ function onGlobalLimitChange(value: number): void {
           max="5"
           step="1"
           :label="t('Own rating to')"
+          class="filter-narrow"
+          density="compact"
+          hide-details
+          clearable
+          @update:model-value="overview.onGlobalFilter"
+        />
+        <v-text-field
+          v-model="overview.globalMinRating.value"
+          type="number"
+          min="0"
+          max="10"
+          step="0.1"
+          :label="t('IMDb from')"
+          class="filter-narrow"
+          density="compact"
+          hide-details
+          clearable
+          @update:model-value="overview.onGlobalFilter"
+        />
+        <v-text-field
+          v-model="overview.globalMaxRating.value"
+          type="number"
+          min="0"
+          max="10"
+          step="0.1"
+          :label="t('IMDb to')"
           class="filter-narrow"
           density="compact"
           hide-details

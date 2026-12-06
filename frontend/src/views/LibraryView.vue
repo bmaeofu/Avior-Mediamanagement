@@ -592,32 +592,6 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
             @update:model-value="library.loadLibrary(true)"
           />
           <v-text-field
-            v-model="library.libraryMinRating.value"
-            class="filter-narrow"
-            type="number"
-            min="0"
-            max="10"
-            step="0.1"
-            :label="t('IMDb from')"
-            density="compact"
-            hide-details
-            clearable
-            @update:model-value="library.loadLibrary(true)"
-          />
-          <v-text-field
-            v-model="library.libraryMaxRating.value"
-            class="filter-narrow"
-            type="number"
-            min="0"
-            max="10"
-            step="0.1"
-            :label="t('IMDb to')"
-            density="compact"
-            hide-details
-            clearable
-            @update:model-value="library.loadLibrary(true)"
-          />
-          <v-text-field
             v-model="library.libraryMinOwnRating.value"
             class="filter-narrow"
             type="number"
@@ -638,6 +612,32 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
             max="5"
             step="1"
             :label="t('Own rating to')"
+            density="compact"
+            hide-details
+            clearable
+            @update:model-value="library.loadLibrary(true)"
+          />
+          <v-text-field
+            v-model="library.libraryMinRating.value"
+            class="filter-narrow"
+            type="number"
+            min="0"
+            max="10"
+            step="0.1"
+            :label="t('IMDb from')"
+            density="compact"
+            hide-details
+            clearable
+            @update:model-value="library.loadLibrary(true)"
+          />
+          <v-text-field
+            v-model="library.libraryMaxRating.value"
+            class="filter-narrow"
+            type="number"
+            min="0"
+            max="10"
+            step="0.1"
+            :label="t('IMDb to')"
             density="compact"
             hide-details
             clearable
