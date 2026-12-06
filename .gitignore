@@ -29,3 +29,10 @@ Dockerfile.local
 .env
 tests/test_consolidate_series_dirs.py
 tools/consolidate_series_dirs.py
+
+# Library split plans and rollback logs (docs/library-series-split.md)
+agatha-poirot-marple-done.csv
+library-series-split.csv
+library-series-split-done.csv
+soko-split.csv
+soko-split-done.csv
