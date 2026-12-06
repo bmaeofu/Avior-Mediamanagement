@@ -10,6 +10,12 @@ Marple 23, Hjerson 4 and one one-off into `Agatha Christie - Poirot`, `- Marple`
 `- Einzelfilme` (521 files including sidecars; rollback in `agatha-poirot-marple-done.csv`). The
 old `Agatha Christie` folder now holds only `.actors` and `log.txt`.
 
+Follow-up on 2026-12-06: the `SOKO` shelf was split by the same method - 1,681 recordings and
+their sidecars (5,869 files) into twelve series folders plus one one-off folder, 0 errors and no
+collisions (rollback in `soko-split-done.csv`). The old `SOKO` folder now holds only the global
+`log.txt`; four orphaned `.batch.log` files without a recording moved to `SOKO Wismar`. Details
+and counts below.
+
 Still in the source folders: `Heiter bis tödlich` 20 mkv (Fuchs und Gans, München 7),
 `The Killing` 56, `Ägypten` 6 "Ägyptens ..." recordings; `Miss Fishers` and `Es war einmal` are
 empty except for a stray `log.txt`. A library rescan is required before the app sees the new
@@ -76,11 +82,48 @@ Hjerson 6. Move them into their own folders only if you want the layout tidy.
 
 | Folder | Why |
 |---|---|
-| `/media/tv/KrimiHD/SOKO` (1,681 files) | The sidecars name 11 series; the folder name labels **0** files. Optional tidiness: one folder per series via the app's "Serie verschieben" — no correctness gain. |
+| `/media/tv/KrimiHD/SOKO` (1,681 files) | The sidecars name 12 series plus one crossover special; the folder name labels **0** files. The optional tidiness was applied on 2026-12-06 (see the SOKO section below) — no correctness gain, done for the layout. |
 | `/media/tv/SerienHD/Löwenzahn` (491 files) | Already three labels: Löwenzahn 273, Löwenzahn Classics 127, Löwenzähnchen 91. The folder name labels only the main series. |
 | `/media/tv/KrimiHD/Kommissar Wisting` (106) | The sidecars name seasons/novels ("Der Atem der Angst", "Der Nachtmann"), not series. The folder is the series — splitting would break it. |
 | `/media/tv/DokHD/Gernstl`, `/media/tv/DokHD/Berlin`, most `DokHD` folders | The sidecars are episode titles of one show; a shelf split would create one folder per episode. |
 | `/media/tv/KrimiHD/Tatort` (1,043) | One series; "Tatort Antike" and similar are specials. |
+
+
+## SOKO split (applied 2026-12-06)
+
+The folder was flat: 1,681 recordings (`.mkv`) and 3 sidecar/log files each on average. The
+sidecar `Title` names the series; the folder name `SOKO` begins no recording's name. Every
+recording moved with its `.mkv`, `.log`, `.txt` and `.batch.log`; target names are the sidecar
+titles, so the folder and the app's series label agree.
+
+| Target folder | Recordings | Files |
+|---|---:|---:|
+| `SOKO Wismar` | 451 | 1,596 |
+| `SOKO Stuttgart` | 388 | 1,394 |
+| `SOKO Köln` | 178 | 610 |
+| `SOKO Wien` | 162 | 546 |
+| `SOKO Leipzig` | 142 | 471 |
+| `SOKO Potsdam` | 84 | 275 |
+| `SOKO München` | 82 | 281 |
+| `SOKO Kitzbühel` | 79 | 302 |
+| `SOKO Hamburg` | 61 | 203 |
+| `SOKO Linz` | 39 | 132 |
+| `SOKO 5113` | 13 | 51 |
+| `SOKO - Einzelfilme` (the "Der vierte Mann" crossover) | 1 | 4 |
+| `SOKOplus Wismar` | 1 | 4 |
+| **Total** | **1,681** | **5,869** |
+
+Notes:
+
+- `SOKO 5113` and `SOKO München` stay separate: the sidecars use the old and the new title of the
+  same series. Merging them is a naming decision, not a split.
+- The crossover special leaves the series catalogue by living in `SOKO - Einzelfilme`, the same
+  convention as `Agatha Christie - Einzelfilme`.
+- Four `.batch.log` files without a recording (their `.mkv` was removed earlier) moved to
+  `SOKO Wismar`; the global `log.txt` stays in the shelf folder.
+- Rollback: `soko-split-done.csv` (`source;target`), not committed; the plan is `soko-split.csv`.
+- A **library rescan** is required before the app sees the new paths; new recordings written by
+  Avior-Go into `SOKO` would recreate the shelf for those files only.
 
 ## Execution
 
