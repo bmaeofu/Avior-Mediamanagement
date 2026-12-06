@@ -271,6 +271,18 @@ def test_an_old_store_gains_the_status_date_column(tmp_path: Path) -> None:
     marks = MediaMarks(path)
     detail = marks.detail("anna", "tmdb:1")
     assert detail["status"] == "gesehen"
-    # Made before the column existed: the date is unknown, not invented.
-    assert detail["status_at"] is None
+    # Made before the column existed: the row's last change is the only witness.
+    assert detail["status_at"] == "2026-11-01"
+    # A rating-only row has no status, so it gets no status date.
+    legacy = sqlite3.connect(path)
+    legacy.execute(
+        "INSERT INTO media_marks (username, work_key, rating, updated_at)"
+        " VALUES ('anna', 'tmdb:2', 4, '2026-11-02T10:00:00+00:00')"
+    )
+    legacy.commit()
+    legacy.close()
     marks.close()
+
+    reopened = MediaMarks(path)
+    assert reopened.detail("anna", "tmdb:2")["status_at"] is None
+    reopened.close()

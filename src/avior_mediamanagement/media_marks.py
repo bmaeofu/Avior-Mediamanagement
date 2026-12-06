@@ -43,6 +43,17 @@ def _date_in(timezone_name: str) -> str:
     return datetime.now(ZoneInfo(timezone_name)).date().isoformat()
 
 
+def _day_of(value: str, timezone_name: str) -> str | None:
+    """The local calendar day of a stored ISO timestamp, for the backfill."""
+    try:
+        moment = datetime.fromisoformat(value)
+    except (TypeError, ValueError):
+        return None
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=timezone.utc)
+    return moment.astimezone(ZoneInfo(timezone_name)).date().isoformat()
+
+
 def work_key_for_tmdb(tmdb_id: int) -> str:
     """The key a film database row uses, so both halves meet on it."""
     return f"tmdb:{int(tmdb_id)}"
@@ -84,6 +95,7 @@ class MediaMarks:
         }
         if "status_at" not in columns:
             self._db.execute("ALTER TABLE media_marks ADD COLUMN status_at TEXT")
+        self._backfill_status_dates()
         self._db.execute(
             """
             CREATE TABLE IF NOT EXISTS mark_aliases (
@@ -108,6 +120,26 @@ class MediaMarks:
                 " AND watched = 0 AND wanted = 0"
             )
         self._db.commit()
+
+    def _backfill_status_dates(self) -> None:
+        """Give pre-existing status rows the day of their last change.
+
+        The column arrived after the statuses, so rows marked earlier carry no
+        date. `updated_at` is the only witness; it may also be a later rating
+        or note edit, so the date is an approximation, never a second
+        timestamp. Rows with a date, and rows without a status, keep theirs.
+        """
+        rows = self._db.execute(
+            "SELECT rowid, updated_at FROM media_marks"
+            " WHERE status IS NOT NULL AND status_at IS NULL"
+        ).fetchall()
+        for rowid, updated_at in rows:
+            day = _day_of(str(updated_at), self.timezone)
+            if day:
+                self._db.execute(
+                    "UPDATE media_marks SET status_at = ? WHERE rowid = ?",
+                    (day, rowid),
+                )
 
     def close(self) -> None:
         with self._lock:
@@ -502,6 +534,9 @@ class MediaMarks:
             imported = 0
             imported += _import_library_marks(self._db, library_marks)
             imported += _import_film_marks(self._db, film_marks)
+            # Imported statuses have no date either; their row's updated_at is
+            # the old store's witness.
+            self._backfill_status_dates()
             self._db.commit()
             return imported
 
