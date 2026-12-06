@@ -212,3 +212,68 @@ def test_ids_with_rating_selects_the_account_and_the_range(tmp_path: Path) -> No
     assert marks.ids_with_rating("anna", 1, 3) == frozenset({2})
     assert marks.ids_with_rating("bert", 4, 5) == frozenset({1})
     assert marks.ids_with_rating("anna", 5, 5) == frozenset({1})
+
+
+def test_the_status_date_follows_the_status_decision(tmp_path: Path, monkeypatch) -> None:
+    import itertools
+
+    import avior_mediamanagement.media_marks as module
+
+    # Every write stamps updated_at too, so the second value repeats.
+    stamps = itertools.chain(
+        ["2026-12-01T10:00:00+00:00", "2026-12-02T10:00:00+00:00"],
+        itertools.repeat("2026-12-02T10:00:00+00:00"),
+    )
+    monkeypatch.setattr(module, "_now", lambda: next(stamps))
+
+    marks = store(tmp_path)
+    marks.set_status("anna", 27205, "gesehen")
+    work = "tmdb:27205"
+    first = marks.detail("anna", work)
+    assert first["status_at"] == "2026-12-01T10:00:00+00:00"
+    assert marks.summaries("anna", [work])[work]["status_at"] == "2026-12-01T10:00:00+00:00"
+
+    # Writing the same status again keeps the date: the decision did not change.
+    marks.set_status("anna", 27205, "gesehen")
+    assert marks.detail("anna", work)["status_at"] == "2026-12-01T10:00:00+00:00"
+
+    # A new decision overwrites it; clearing the status clears the date.
+    marks.set_status("anna", 27205, "schauen")
+    assert marks.detail("anna", work)["status_at"] == "2026-12-02T10:00:00+00:00"
+    marks.set_status("anna", 27205, None)
+    assert marks.detail("anna", work)["status_at"] is None
+    marks.close()
+
+
+def test_an_old_store_gains_the_status_date_column(tmp_path: Path) -> None:
+    path = tmp_path / "media-marks.sqlite"
+    legacy = sqlite3.connect(path)
+    legacy.execute(
+        """
+        CREATE TABLE media_marks (
+            username TEXT NOT NULL,
+            work_key TEXT NOT NULL,
+            tmdb_id INTEGER,
+            rating INTEGER,
+            status TEXT,
+            note TEXT,
+            watched INTEGER NOT NULL DEFAULT 0,
+            wanted INTEGER NOT NULL DEFAULT 0,
+            updated_at TEXT NOT NULL,
+            PRIMARY KEY (username, work_key)
+        )
+        """
+    )
+    legacy.execute(
+        "INSERT INTO media_marks (username, work_key, status, updated_at)"
+        " VALUES ('anna', 'tmdb:1', 'gesehen', '2026-11-01T10:00:00+00:00')"
+    )
+    legacy.commit()
+    legacy.close()
+
+    marks = MediaMarks(path)
+    detail = marks.detail("anna", "tmdb:1")
+    assert detail["status"] == "gesehen"
+    # Made before the column existed: the date is unknown, not invented.
+    assert detail["status_at"] is None
+    marks.close()

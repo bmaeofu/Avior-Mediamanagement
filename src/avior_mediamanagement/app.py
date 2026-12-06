@@ -2601,6 +2601,7 @@ class TimerApplication:
                 entry = summary.get(str(row.get("mark_key") or "")) or {}
                 row["rating"] = entry.get("rating")
                 row["status"] = entry.get("status")
+                row["status_at"] = entry.get("status_at")
                 # "New" is a fact of the collection, not of the account: a work
                 # recorded within the window and without a stated status is new,
                 # and it stops being new on its own.

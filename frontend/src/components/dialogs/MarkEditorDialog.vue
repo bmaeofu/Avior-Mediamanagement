@@ -2,7 +2,7 @@
 import { useAppState } from "../../composables/useAppState";
 import { t, tServer } from "../../i18n";
 
-const { marks } = useAppState();
+const { core, marks } = useAppState();
 </script>
 
 <template>
@@ -79,6 +79,13 @@ const { marks } = useAppState();
               </v-btn>
             </div>
           </div>
+
+          <p
+            v-if="marks.markEditor.value.status && marks.markEditor.value.status_at"
+            class="mark-status-date"
+          >
+            {{ t("Marked on") }} {{ core.formatDate(marks.markEditor.value.status_at) }}
+          </p>
 
           <v-textarea
             v-model="marks.markEditor.value.note"
@@ -178,5 +185,11 @@ const { marks } = useAppState();
   color: var(--text-secondary);
   font-size: var(--text-sm);
   font-weight: 500;
+}
+
+.mark-status-date {
+  margin: 0 0 8px 104px;
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
 }
 </style>

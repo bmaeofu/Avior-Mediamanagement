@@ -51,6 +51,7 @@ export interface MarkEditorState {
   key: string;
   rating: number | null;
   status: string | null;
+  status_at: string | null;
   note: string;
   loading: boolean;
   busy: boolean;
@@ -120,6 +121,7 @@ export function useMarks(options: UseMarksOptions = {}) {
       key: "",
       rating: null,
       status: null,
+      status_at: null,
       note: "",
       loading: true,
       busy: false,
@@ -133,6 +135,7 @@ export function useMarks(options: UseMarksOptions = {}) {
         key: detail.key,
         rating: detail.rating,
         status: detail.status,
+        status_at: detail.status_at,
         note: detail.note ?? "",
         loading: false,
       };

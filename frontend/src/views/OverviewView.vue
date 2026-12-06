@@ -683,9 +683,14 @@ function onGlobalLimitChange(value: number): void {
               <span v-else class="dt-empty-val">-</span>
             </template>
             <template #cell-status="{ row }">
-              <StatusPill v-if="row.status" :tone="markStatusTone(row.status)">
-                {{ marks.statusLabel(row.status) }}
-              </StatusPill>
+              <span
+                v-if="row.status"
+                :title="row.status_at ? `${t('Marked on')} ${core.formatDate(row.status_at)}` : undefined"
+              >
+                <StatusPill :tone="markStatusTone(row.status)">
+                  {{ marks.statusLabel(row.status) }}
+                </StatusPill>
+              </span>
               <span v-else class="dt-empty-val">-</span>
             </template>
           </DataTable>
@@ -799,9 +804,14 @@ function onGlobalLimitChange(value: number): void {
               <span v-else class="dt-empty-val">-</span>
             </template>
             <template #cell-status="{ row }">
-              <StatusPill v-if="row.status" :tone="markStatusTone(row.status)">
-                {{ marks.statusLabel(row.status) }}
-              </StatusPill>
+              <span
+                v-if="row.status"
+                :title="row.status_at ? `${t('Marked on')} ${core.formatDate(row.status_at)}` : undefined"
+              >
+                <StatusPill :tone="markStatusTone(row.status)">
+                  {{ marks.statusLabel(row.status) }}
+                </StatusPill>
+              </span>
               <span v-else class="dt-empty-val">-</span>
             </template>
           </DataTable>

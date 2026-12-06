@@ -65,10 +65,18 @@ class MediaMarks:
                 watched INTEGER NOT NULL DEFAULT 0,
                 wanted INTEGER NOT NULL DEFAULT 0,
                 updated_at TEXT NOT NULL,
+                status_at TEXT,
                 PRIMARY KEY (username, work_key)
             )
             """
         )
+        # The mark status date arrived later; an existing database gains the
+        # column, and rows marked before it keep NULL ("unknown").
+        columns = {
+            row[1] for row in self._db.execute("PRAGMA table_info(media_marks)")
+        }
+        if "status_at" not in columns:
+            self._db.execute("ALTER TABLE media_marks ADD COLUMN status_at TEXT")
         self._db.execute(
             """
             CREATE TABLE IF NOT EXISTS mark_aliases (
@@ -188,7 +196,8 @@ class MediaMarks:
                 chunk = wanted[start : start + 500]
                 placeholders = ",".join("?" for _ in chunk)
                 rows = self._db.execute(
-                    "SELECT work_key, rating, status FROM media_marks WHERE username = ?"
+                    "SELECT work_key, rating, status, status_at FROM media_marks"
+                    " WHERE username = ?"
                     f" AND (rating IS NOT NULL OR status IS NOT NULL)"
                     f" AND work_key IN ({placeholders})",
                     (username, *chunk),
@@ -197,6 +206,7 @@ class MediaMarks:
                     found[str(row["work_key"])] = {
                         "rating": row["rating"],
                         "status": row["status"],
+                        "status_at": row["status_at"] if row["status"] else None,
                     }
         return found
 
@@ -251,18 +261,26 @@ class MediaMarks:
         """Everything one account said about one work, for the editor."""
         with self._lock:
             row = self._db.execute(
-                "SELECT watched, wanted, rating, status, note FROM media_marks"
-                " WHERE username = ? AND work_key = ?",
+                "SELECT watched, wanted, rating, status, note, status_at"
+                " FROM media_marks WHERE username = ? AND work_key = ?",
                 (username, work_key),
             ).fetchone()
         if row is None:
-            return {"watched": False, "wanted": False, "rating": None, "status": None, "note": None}
+            return {
+                "watched": False,
+                "wanted": False,
+                "rating": None,
+                "status": None,
+                "note": None,
+                "status_at": None,
+            }
         return {
             "watched": bool(row["watched"]),
             "wanted": bool(row["wanted"]),
             "rating": row["rating"],
             "status": row["status"],
             "note": row["note"],
+            "status_at": row["status_at"] if row["status"] else None,
         }
 
     def edit(self, username: str, work_key: str, fields: Mapping[str, object]) -> None:
@@ -380,7 +398,7 @@ class MediaMarks:
         """Write the fields a caller names; everything else keeps its value."""
         with self._lock:
             row = self._db.execute(
-                "SELECT watched, wanted, rating, status, note FROM media_marks"
+                "SELECT watched, wanted, rating, status, note, status_at FROM media_marks"
                 " WHERE username = ? AND work_key = ?",
                 (username, work_key),
             ).fetchone()
@@ -390,6 +408,7 @@ class MediaMarks:
                 "rating": row["rating"] if row is not None else None,
                 "status": row["status"] if row is not None else None,
                 "note": row["note"] if row is not None else None,
+                "status_at": row["status_at"] if row is not None else None,
             }
             if watched is not None:
                 current["watched"] = watched
@@ -398,6 +417,13 @@ class MediaMarks:
             if rating is not _KEEP:
                 current["rating"] = rating
             if status is not _KEEP:
+                # The date belongs to the decision: it is set when a status is
+                # chosen, kept when the same status is written again, and
+                # cleared when the status is cleared.
+                if status is None:
+                    current["status_at"] = None
+                elif status != current["status"] or not current["status_at"]:
+                    current["status_at"] = _now()
                 current["status"] = status
             if note is not _KEEP:
                 current["note"] = note
@@ -423,8 +449,9 @@ class MediaMarks:
             self._db.execute(
                 """
                 INSERT INTO media_marks
-                    (username, work_key, tmdb_id, rating, status, note, watched, wanted, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    (username, work_key, tmdb_id, rating, status, note,
+                     watched, wanted, updated_at, status_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(username, work_key) DO UPDATE SET
                     tmdb_id = excluded.tmdb_id,
                     rating = excluded.rating,
@@ -432,7 +459,8 @@ class MediaMarks:
                     note = excluded.note,
                     watched = excluded.watched,
                     wanted = excluded.wanted,
-                    updated_at = excluded.updated_at
+                    updated_at = excluded.updated_at,
+                    status_at = excluded.status_at
                 """,
                 (
                     username,
@@ -444,6 +472,7 @@ class MediaMarks:
                     int(bool(current["watched"])),
                     int(bool(current["wanted"])),
                     _now(),
+                    current["status_at"],
                 ),
             )
             self._db.commit()

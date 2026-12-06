@@ -284,6 +284,8 @@ export interface SeriesLibraryRow {
   rating?: number | null;
   /** The account's watch status of this work; null when it has none. */
   status?: string | null;
+  /** When the account set that status; null for marks made before the field. */
+  status_at?: string | null;
   play?: SeriesPlayLink[];
 }
 
@@ -320,6 +322,8 @@ export interface LibraryRow {
   rating?: number | null;
   /** The account's watch status of this work; null when it has none. */
   status?: string | null;
+  /** When the account set that status; null for marks made before the field. */
+  status_at?: string | null;
   /** Release year from the file name or the sidecar. */
   year?: number | null;
   /** True when the file is still in the pool, not in the library. */
@@ -428,6 +432,7 @@ export interface LibraryMarkDetail extends LibraryMark {
   key: string;
   rating: number | null;
   status: string | null;
+  status_at: string | null;
   note: string | null;
 }
 
