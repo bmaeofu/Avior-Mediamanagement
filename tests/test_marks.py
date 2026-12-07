@@ -47,3 +47,23 @@ def test_sidecar_title_holds_the_key_when_the_filename_changes(tmp_path: Path) -
     assert mark_candidates(original)[0] == (
         "name:hildegardknefichwillallesfilmvonluziaschmid"
     )
+
+
+def test_a_semantic_prefix_removed_by_deduplication_keeps_the_key(tmp_path: Path) -> None:
+    """Heiter bis tödlich is a prefix, not part of the work's identity."""
+    names = (
+        "Heiter bis tödlich Morden im Norden (15) - Ein Sarg für zwei.mkv",
+        "Morden im Norden (15) - Ein Sarg für zwei.mkv",
+    )
+    titles = ("Heiter bis tödlich: Morden im Norden (15)", "Morden im Norden (15)")
+    patterns = (r"^heiter\s+bis\s+t[oö]dlich",)
+    keys = []
+    for name, title in zip(names, titles):
+        path = tmp_path / name
+        path.write_bytes(b"")
+        path.with_suffix(".txt").write_text(
+            f"[General]\nVersion=1.1\n\n[0]\nTitle={title}\nInfo=Ein Sarg für zwei\n",
+            encoding="utf-8",
+        )
+        keys.append(mark_candidates(path, patterns)[0])
+    assert keys == ["name:mordenimnorden15einsargfürzwei"] * 2

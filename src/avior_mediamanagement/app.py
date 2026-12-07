@@ -2456,7 +2456,11 @@ class TimerApplication:
                 info_line = str(row.get("info_line") or "") or None
             candidates = mark_candidates(
                 Path(path),
-                self.duplicate_policy.strip_patterns,
+                (
+                    *self.duplicate_policy.strip_patterns,
+                    *self.config.media.series_prefixes,
+                    *self.config.media.series_banners,
+                ),
                 sidecar_title=sidecar_title,
                 info_line=info_line,
             )
