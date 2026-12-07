@@ -749,7 +749,7 @@ The backend generates playback links directly from known file paths (`existing` 
 
 ## Local development and verification
 
-Local runs require Python 3.12+, Node 24+, npm, and ffprobe. Because the pinned shared library is private, local installation requires GitHub credentials configured for its clone URL. Docker/Compose passes `GIT_TOKEN` only as a build argument scoped to the install step.
+Local runs require Python 3.12+, Node 24+, npm, and ffprobe. Because the pinned shared library is private, local installation requires GitHub credentials configured for its clone URL. Docker/Compose passes `GIT_TOKEN` only as a build argument scoped to the install step. The audit of the ported modules, their external dependencies, shared-library boundaries and carried-over original tests and fixtures is in `docs/module-conformance.md`.
 
 From the repository root:
 

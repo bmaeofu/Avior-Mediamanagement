@@ -833,6 +833,7 @@ def test_rating_status_and_note_are_editable_beside_the_two_checkboxes(
         "rating": None,
         "status": None,
         "note": None,
+        "status_at": None,
     }
 
     saved = client.post(
