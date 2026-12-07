@@ -8,8 +8,7 @@ Date: 2026-12-07. Status: approved by operator; implementation plan follows.
   naming/identity routine, lives in `movie_nfo_lib` (`movie_metadata`). The
   `avior-mediamanagement` service contains **no** second implementation of these functions.
 - There is **one** `normalize_title` and **one** `strip_quality_tags` in the shared library.
-  `normalize_title` gets the Avior-Go semantics; `strip_quality_tags` keeps its existing
-  coverage and is extended by the missing numeric-audio case. No `avior_*` aliases, no local copies.
+  Both get the Avior-Go semantics; no `avior_*` alias functions and no local copies.
 - Only caching, index/API assembly and injected configuration stay in the consumer.
 - Tests and example media/sibling fixtures stay in `avior-mediamanagement/tests` (operator
   decision); they import the shared functions directly.
@@ -38,10 +37,9 @@ Date: 2026-12-07. Status: approved by operator; implementation plan follows.
    - Own the production-year override currently in `library._sidecar_fields`: when
      `description_meta_line` ends in `(19|20)\d{2}`, that year wins over a year inside the
      episode title. `extract_txt_metadata` returns the resolved `year`.
-   - Add `description_paragraphs(recording_path)` returning the DVBMS `Description=` value split
-     on `|` into stripped paragraphs, and `recording_date(recording_path)` returning the ISO date
-     from `.txt` (`Created=`) or the old `.log` header. Both derive the base path with
-     `os.path.splitext`, as the library's other sidecar readers do.
+   - Add `description_paragraphs(path)` returning the DVBMS `Description=` value split on
+     `|` into stripped paragraphs, and `recording_date(path)` returning the ISO date from
+     `.txt` (`Created=`) or the old `.log` header.
 3. `movie_metadata/nfo_xml.py`
    - Add `ratings_map(path)` returning `{"imdb_rating", "imdb_votes", "tmdb_rating",
      "tmdb_votes"}`; absent ratings stay `None`, never `0.0/0`. Use existing `get_rating`
@@ -51,9 +49,8 @@ Date: 2026-12-07. Status: approved by operator; implementation plan follows.
      `RecordingMetadata`, `is_current_log_format`, `is_complete_log`, `count_log_errors`,
      `parse_current_log`, `parse_log_facts`, `log_video_resolution`, `audio_state_from_line`,
      `multichannel_state`, `is_multichannel_log`, `recording_start_window`, and the private
-     duration/format helpers. The matching is generic and moves with the module;
-     `include_terms`/`exclude_terms` stay caller parameters; `LogFacts.include_hits` and
-     `exclude_hits` remain their derived results.
+     duration/format helpers. `include_hits`/`exclude_hits` remain parameters passed by the
+     caller; matching logic is generic and moves with the module.
 5. `movie_metadata/avior_naming.py` (new)
    - Move `duplicate_key`, `clean_avior_name`, `clean_avior_subtitle`,
      `build_avior_output_name`, `name_without_tier` and the quality-suffix regex used by
@@ -103,8 +100,7 @@ Date: 2026-12-07. Status: approved by operator; implementation plan follows.
 
 ## Acceptance criteria
 
-- No extraction or naming **logic** remains in `avior-mediamanagement/src`; thin cache and
-  index/API assembly wrappers that only call `movie_metadata` are allowed.
+- No extraction or naming function definition remains in `avior-mediamanagement/src`.
 - All 35 Go vectors, 6 fixture tests, 8 shared-boundary tests and 3 avior-dedup conformance
   tests pass against `movie_metadata` v1.1.0.
 - `(720p, 5.1)` is recognised as a quality tag by the shared library; `(HD)`, `(SD)`,
