@@ -85,10 +85,10 @@ def test_the_series_field_wins_over_an_episode_marker_in_the_title(tmp_path: Pat
     assert keys == ["name:seasidehoteldieseemine"] * 2
 
 
-def test_old_and_new_episode_marker_notations_normalize(tmp_path: Path) -> None:
-    titles = ("Kommissar Freytag (18_39)", "Kommissar Freytag (S18_E39)")
+def test_absolute_episode_of_total_keeps_its_own_identity(tmp_path: Path) -> None:
+    """(18_39) is episode 18 of 39, not season 18 episode 39."""
     keys = []
-    for index, title in enumerate(titles):
+    for index, title in enumerate(("Kommissar Freytag (18_39)", "Kommissar Freytag (18/39)")):
         path = tmp_path / f"Kommissar Freytag {index}.mkv"
         path.write_bytes(b"")
         path.with_suffix(".txt").write_text(
@@ -96,4 +96,17 @@ def test_old_and_new_episode_marker_notations_normalize(tmp_path: Path) -> None:
             encoding="utf-8",
         )
         keys.append(mark_candidates(path)[0])
-    assert keys == ["name:kommissarfreytags18e39achtungreifenstecher"] * 2
+    assert keys == ["name:kommissarfreytage1839achtungreifenstecher"] * 2
+
+
+def test_season_episode_is_not_the_absolute_episode_of_total(tmp_path: Path) -> None:
+    path = tmp_path / "Kommissar Freytag (S18_E39).mkv"
+    path.write_bytes(b"")
+    path.with_suffix(".txt").write_text(
+        "[General]\nVersion=1.1\n\n[0]\n"
+        "Title=Kommissar Freytag (S18_E39)\nInfo=Achtung Reifenstecher!\n",
+        encoding="utf-8",
+    )
+    assert mark_candidates(path)[0] == (
+        "name:kommissarfreytags18e39achtungreifenstecher"
+    )

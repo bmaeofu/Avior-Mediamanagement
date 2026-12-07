@@ -21,8 +21,8 @@ _RECORDING_SUFFIX = re.compile(
 )
 _EPISODE_MARKER = re.compile(
     r"\(?(?:[Ss](?P<s1>\d{1,2})\s*[_/\- ]?\s*[Ee](?P<e1>\d{1,3})"
-    r"|(?P<s2>\d{1,2})_(?P<e2>\d{1,3})"
-    r"|(?P<s3>\d{1,2})x(?P<e3>\d{1,3))\)?",
+    r"|(?P<abs1>\d{1,4})[_/](?P<abs2>\d{1,4})"
+    r"|(?P<s3>\d{1,2})x(?P<e3>\d{1,3}))\)?",
     re.IGNORECASE,
 )
 
@@ -39,11 +39,18 @@ def nfo_tmdb_id(recording: Path) -> str | None:
 
 
 def _normalize_markers(value: str) -> str:
-    """One spelling for (3_32), 3x32 and (S03_E32): S03E32."""
+    """Two different identities: (3_32) is E03/32, (S03_E32) is S03E32.
+
+    A large part of the library numbers episodes absolutely across the whole
+    series; treating that as a season number invents a season that does not
+    exist. Normalize notation inside each meaning, never across meanings.
+    """
 
     def replace(match: re.Match[str]) -> str:
-        season = next(match.group(name) for name in ("s1", "s2", "s3") if match.group(name))
-        episode = next(match.group(name) for name in ("e1", "e2", "e3") if match.group(name))
+        if match.group("abs1"):
+            return f"E{int(match.group('abs1'))}/{int(match.group('abs2'))}"
+        season = match.group("s1") or match.group("s3")
+        episode = match.group("e1") or match.group("e3")
         return f"S{int(season):02d}E{int(episode):02d}"
 
     return _EPISODE_MARKER.sub(replace, value)
