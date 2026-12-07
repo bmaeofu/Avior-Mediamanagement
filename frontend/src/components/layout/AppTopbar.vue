@@ -1,12 +1,18 @@
 <script setup lang="ts">
+import { computed } from "vue";
 import { roleLabel } from "../../auth";
 import { useAppState } from "../../composables/useAppState";
 import { useTheme, type ThemePreference } from "../../composables/useTheme";
 import { LOCALES, locale, setLocale, t, type Locale } from "../../i18n";
+import { commitShort, commitUrl } from "../../deploy";
 import PlaybackTarget from "../PlaybackTarget.vue";
 import { StatusPill, type StatusTone } from "../ui";
 
 const { core } = useAppState();
+const deployShort = computed(() => commitShort(core.deployHash.value, core.deployFullHash.value));
+const deployLink = computed(() =>
+  commitUrl(core.deployFullHash.value, core.deploySource.value),
+);
 const { preference: themePreference, setPreference: setThemePreference } = useTheme();
 
 const THEME_OPTIONS: { value: ThemePreference; label: string; title: string }[] = [
@@ -35,7 +41,7 @@ function onLocaleChange(value: Locale): void {
               class="build-pill"
               :title="core.deployFullHash.value || `${t('Deploy')} · ${t('Library version')}`"
             >
-              <template v-if="core.deployHash.value">{{ t("Commit") }} {{ core.deployHash.value }}</template>
+              <template v-if="core.deployHash.value">{{ t("Commit") }} <a v-if="deployLink" class="build-link" :href="deployLink" target="_blank" rel="noopener noreferrer">{{ deployShort }}</a><template v-else>{{ deployShort }}</template></template>
               <template v-if="core.deployHash.value && core.libraryVersion.value"> · </template>
               <template v-if="core.libraryVersion.value">{{ t("Library") }} {{ core.libraryVersion.value }}</template>
             </span>
@@ -270,6 +276,15 @@ function onLocaleChange(value: Locale): void {
   font-variant-numeric: tabular-nums;
   line-height: 1.3;
   white-space: nowrap;
+}
+.build-link {
+  color: inherit;
+  text-decoration: none;
+  border-bottom: 1px dotted currentColor;
+}
+.build-link:hover,
+.build-link:focus-visible {
+  color: var(--accent, currentColor);
 }
 
 .divider {

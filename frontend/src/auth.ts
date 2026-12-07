@@ -19,6 +19,8 @@ export interface SessionUser {
   /** The deployed code's id, e.g. "8bdf0baebc"; empty when unknown. */
   deploy?: string;
   /** The same commit untruncated; what GitHub and git show accept. */
+  /** "git", "file" or "env" when the marker is a commit; "content" otherwise. */
+  deploy_source?: string;
   deploy_full?: string;
   /** The scan the library views show, e.g. "2026-11-30 13:44". */
   library?: string;
@@ -67,6 +69,7 @@ export async function fetchSession(): Promise<SessionUser | null> {
     source: body.source,
     deploy: body.deploy,
     deploy_full: body.deploy_full,
+    deploy_source: body.deploy_source,
     library: body.library,
   };
 }
@@ -83,6 +86,7 @@ export async function login(username: string, password: string): Promise<Session
     source: body.source,
     deploy: body.deploy,
     deploy_full: body.deploy_full,
+    deploy_source: body.deploy_source,
     library: body.library,
   };
 }
@@ -99,6 +103,7 @@ export async function loginWithToken(token: string): Promise<SessionUser> {
     source: body.source,
     deploy: body.deploy,
     deploy_full: body.deploy_full,
+    deploy_source: body.deploy_source,
     library: body.library,
   };
 }
@@ -149,6 +154,7 @@ export async function resetPassword(username: string, password: string): Promise
 export interface AuthConfig {
   deploy?: string;
   deploy_full?: string;
+  deploy_source?: string;
   library?: string;
   local_login: boolean;
   token_login?: boolean;

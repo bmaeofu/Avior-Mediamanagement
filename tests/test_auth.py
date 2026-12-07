@@ -768,6 +768,8 @@ def test_the_served_build_is_reported(tmp_path: Path) -> None:
     assert full.startswith(marker) or marker == full
     assert len(marker) == 10
     assert anonymous.json()["deploy"] == marker
+    assert config.json()["deploy_source"] == signed_in.json()["deploy_source"]
+    assert config.json()["deploy_source"] in {"git", "file", "env", "content"}
     assert signed_in.json()["deploy"] == marker
     # The library marker is the installed movie library package version, so it
     # is present even before this state directory has seen a scan.

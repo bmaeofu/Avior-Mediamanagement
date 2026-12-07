@@ -3375,6 +3375,7 @@ def create_app(
         password_policy_getter=lambda: service.config.auth.password,
         deploy_marker=lambda: deploy_hash(environment),
         deploy_full_marker=lambda: deploy_full_hash(environment),
+        deploy_source_marker=lambda: str(deploy_info(environment)["deploy_source"]),
         library_marker=lambda: library_version(service.library_path),
     )
     auth.bootstrap_admin(environment_values)

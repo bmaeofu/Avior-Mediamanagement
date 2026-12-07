@@ -296,6 +296,7 @@ class AuthService:
         password_policy_getter: Callable[[], PasswordPolicy] | None = None,
         deploy_marker: Callable[[], str] | None = None,
         deploy_full_marker: Callable[[], str] | None = None,
+        deploy_source_marker: Callable[[], str] | None = None,
         library_marker: Callable[[], str] | None = None,
     ) -> None:
         self.users = users
@@ -330,6 +331,7 @@ class AuthService:
         self._password_policy_getter = password_policy_getter or PasswordPolicy
         self._deploy_marker = deploy_marker or (lambda: "")
         self._deploy_full_marker = deploy_full_marker or self._deploy_marker
+        self._deploy_source_marker = deploy_source_marker or (lambda: "")
         self._library_marker = library_marker or (lambda: "")
 
     def bootstrap_admin(self, environment: Mapping[str, str]) -> None:
@@ -527,6 +529,7 @@ class AuthService:
         return {
             "deploy": self._deploy_marker(),
             "deploy_full": self._deploy_full_marker(),
+            "deploy_source": self._deploy_source_marker(),
             "library": self._library_marker(),
         }
 

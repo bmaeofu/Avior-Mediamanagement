@@ -12,11 +12,16 @@ import {
   type PasswordPolicy,
   type SessionUser,
 } from "../auth";
+import { commitShort, commitUrl } from "../deploy";
 import { useAuth } from "../composables/useAuth";
 import { t, tServer } from "../i18n";
 
 const emit = defineEmits<{ signedIn: [user: SessionUser] }>();
 const { authConfig: config, loadAuthConfig } = useAuth();
+const deployShort = computed(() => commitShort(config.value.deploy ?? "", config.value.deploy_full));
+const deployLink = computed(() =>
+  commitUrl(config.value.deploy_full, config.value.deploy_source),
+);
 
 const username = ref("");
 const password = ref("");
@@ -260,7 +265,7 @@ async function submitNewPassword(): Promise<void> {
           <!-- Which code and library the page answers with: a stale tab is
                recognisable against the running container. -->
           <p v-if="config.deploy" class="build-note" :title="config.deploy_full || config.deploy">
-            {{ t("Commit") }} {{ config.deploy }}<template v-if="config.library"> · {{ t("Library") }} {{ config.library }}</template>
+            {{ t("Commit") }} <a v-if="deployLink" class="build-link" :href="deployLink" target="_blank" rel="noopener noreferrer">{{ deployShort }}</a><template v-else>{{ deployShort }}</template><template v-if="config.library"> · {{ t("Library") }} {{ config.library }}</template>
           </p>
         </v-card>
       </div>
@@ -304,6 +309,11 @@ async function submitNewPassword(): Promise<void> {
   color: var(--text-muted, var(--muted));
   text-align: center;
   font-variant-numeric: tabular-nums;
+}
+.build-link {
+  color: inherit;
+  text-decoration: none;
+  border-bottom: 1px dotted currentColor;
 }
 .auth-provider {
   display: grid;
