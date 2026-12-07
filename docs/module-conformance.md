@@ -11,7 +11,7 @@ vendored `vendor/movie-db`.
 | `avior.py` (`AviorMongoRepository`) | `avior-go` Mongo-backed exclusion/duplicate configuration | `test_avior.py` |
 | `avior_filename.py` | `avior-go/media/media.go` (`trimName`, `OutName`), `tools/tools.go` (`RemoveIllegalChars`) | `test_avior_filename.py`, `test_avior_go_conformance.py` |
 | `library.py` (`duplicate_key`, `normalize_title`, sidecar/year helpers) | `avior-go/media/media.go` + shared library for `.txt` parsing | `test_library.py`, `test_avior_go_conformance.py`, `test_avior_go_fixtures.py` |
-| `log_metadata.py` | `avior-go/media` log parsing + `avior-dedup/dedup/scanner.py` | `test_log_metadata.py`, `test_avior_conformance.py` |
+| `log_metadata.py` (format detection and assembly only) | `avior-go/media` log format; error/audio facts come from `movie_metadata.recording_log` (shared since v1.1.0) | `test_log_metadata.py`, `test_avior_conformance.py` |
 | `maintenance.py`, `probe.py`, `media_moves.py` | `avior-go/worker`, `avior-go/tools` | `test_maintenance.py`, `test_media_moves.py` |
 | `planner.py` (audio/resolution/length verdicts) | `avior-go/comparator` | `test_planner.py` |
 | `rules.py`, `pending.py`, `library_metadata*` | `movie_nfo_lib` (`movie_metadata`) | `test_rules.py`, `test_pending.py`, `test_library_metadata*` |
