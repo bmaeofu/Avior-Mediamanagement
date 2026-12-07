@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import asyncio
 import threading
-import xml.etree.ElementTree
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
+
+from movie_metadata.nfo_xml import ratings_map
 
 from .genres import library_genre
 from .library import (
@@ -24,40 +25,6 @@ MetadataRow = Mapping[str, object]
 MetadataExtractor = Callable[[MovieFile], MetadataRow]
 
 
-def nfo_ratings(path: Path) -> dict[str, object]:
-    """IMDb and TheMovieDB ratings from the film database's `.nfo`.
-
-    The works copy keeps only IMDb; the NFO beside the recording carries both,
-    and a rating question has to be able to tell them apart. Missing files,
-    text NFOs (a URL instead of XML) and absent entries yield None.
-    """
-    result: dict[str, object] = {
-        "imdb_rating": None,
-        "imdb_votes": None,
-        "tmdb_rating": None,
-        "tmdb_votes": None,
-    }
-    nfo = path.with_suffix(".nfo")
-    try:
-        root = xml.etree.ElementTree.parse(nfo).getroot()
-    except (OSError, xml.etree.ElementTree.ParseError):
-        return result
-    for entry in root.findall("./ratings/rating"):
-        name = str(entry.get("name") or "").casefold()
-        if name not in {"imdb", "themoviedb"}:
-            continue
-        prefix = "imdb" if name == "imdb" else "tmdb"
-        value = (entry.findtext("value") or "").strip()
-        votes = (entry.findtext("votes") or "").strip()
-        try:
-            result[f"{prefix}_rating"] = float(value) if value else None
-        except ValueError:
-            pass
-        try:
-            result[f"{prefix}_votes"] = int(votes) if votes else None
-        except ValueError:
-            pass
-    return result
 
 
 def read_movie_metadata(
@@ -88,7 +55,7 @@ def read_movie_metadata(
         else None
     )
     multichannel = facts.multichannel if facts is not None else None
-    ratings = nfo_ratings(movie.path)
+    ratings = ratings_map(movie.path.with_suffix(".nfo"))
     return {
         "path": movie.path.as_posix(),
         "video_mtime": movie.modified,
@@ -239,7 +206,7 @@ class LibraryMetadataWorker:
                 {
                     "path": movie.path.as_posix(),
                     "video_mtime": expected_mtime,
-                    **nfo_ratings(movie.path),
+                    **ratings_map(movie.path.with_suffix(".nfo")),
                     "nfo_scanned": 1,
                 }
             )

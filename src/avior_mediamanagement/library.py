@@ -11,6 +11,10 @@ from pathlib import Path
 from typing import Sequence
 
 from movie_metadata.metadata import extract_txt_metadata
+from movie_metadata.avior_naming import (
+    avior_name_key as normalize_title,
+    duplicate_key,
+)
 
 # What the index stores. Both are searchable and playable; only .mkv counts as an
 # existing acceptable copy when the planner decides whether an airing is recorded
@@ -124,41 +128,8 @@ def library_fingerprint(movies: Sequence[MovieFile]) -> str:
     return digest.hexdigest()[:10]
 
 
-def normalize_title(value: str) -> str:
-    """Avior-Go's DuplicateNameKey: Unicode letters/digits, each lowercased.
-
-    `str.lower` is deliberate: Go uses unicode.ToLower per rune, not Unicode
-    case folding, so "ß" stays "ß" instead of becoming "ss".
-    """
-    return "".join(character for character in value.lower() if character.isalnum())
-
-
-# The same suffix Avior-Go removes in media.DuplicateKeyFor. A year in
-# parentheses is deliberately absent, so "Film (2026)" keeps its identity.
-_QUALITY_SUFFIX_KEY = re.compile(
-    r"\s+\((?:\d+p|stereo|5\.1)(?:,\s*(?:\d+p|stereo|5\.1))*\)$",
-    re.IGNORECASE,
-)
-
-
-def duplicate_key(name: str, patterns: Sequence[str] = ()) -> str:
-    """Avior-Go's comparison key for a file name.
-
-    Mirrors ``media.DuplicateKeyFor``: the extension and a trailing quality
-    suffix are dropped, every configured strip pattern is removed, and what
-    remains is reduced to lowercase letters and digits. "Terra X - Mars" and
-    "Mars" therefore count as the same work.
-    """
-    stem = name.rsplit(".", 1)[0] if "." in name else name
-    stem = _QUALITY_SUFFIX_KEY.sub("", stem)
-    for pattern in patterns:
-        try:
-            stem = re.sub(pattern, "", stem, flags=re.IGNORECASE)
-        except re.error:
-            # Avior-Go compiles the configured list; an invalid entry there is a
-            # configuration bug, and skipping it keeps the scan usable.
-            continue
-    return normalize_title(stem)
+# Avior-Go naming is owned by movie_metadata.avior_naming; the aliases above
+# keep every existing caller in this service on the same symbols.
 
 
 _YEAR_SUFFIX = re.compile(r"\(((?:19|20)\d{2})\)")

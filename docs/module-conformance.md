@@ -9,12 +9,12 @@ vendored `vendor/movie-db`.
 | Local module | Origin | Local tests |
 |---|---|---|
 | `avior.py` (`AviorMongoRepository`) | `avior-go` Mongo-backed exclusion/duplicate configuration | `test_avior.py` |
-| `avior_filename.py` | `avior-go/media/media.go` (`trimName`, `OutName`), `tools/tools.go` (`RemoveIllegalChars`) | `test_avior_filename.py`, `test_avior_go_conformance.py` |
-| `library.py` (`duplicate_key`, `normalize_title`, sidecar/year helpers) | `avior-go/media/media.go` + shared library for `.txt` parsing | `test_library.py`, `test_avior_go_conformance.py`, `test_avior_go_fixtures.py` |
-| `log_metadata.py` (format detection and assembly only) | `avior-go/media` log format; error/audio facts come from `movie_metadata.recording_log` (shared since v1.1.0) | `test_log_metadata.py`, `test_avior_conformance.py` |
+| `avior_filename.py` | `movie_metadata.avior_naming` (shared Go name formation since v1.2.0); origin `avior-go/media/media.go` | `test_avior_filename.py`, `test_avior_go_conformance.py` |
+| `library.py` (`duplicate_key`, `normalize_title`, sidecar/year helpers) | Go key from `movie_metadata.avior_naming` (shared since v1.2.0), `.txt` parsing from `movie_metadata.metadata` | `test_library.py`, `test_avior_go_conformance.py`, `test_shared_library_conformance.py` |
+| `log_metadata.py` (format detection and assembly only) | `avior-go/media` log format; error/audio facts from `movie_metadata.recording_log` (shared since v1.1.0) | `test_log_metadata.py`, `test_avior_conformance.py` |
 | `maintenance.py`, `probe.py`, `media_moves.py` | `avior-go/worker`, `avior-go/tools` | `test_maintenance.py`, `test_media_moves.py` |
 | `planner.py` (audio/resolution/length verdicts) | `avior-go/comparator` | `test_planner.py` |
-| `rules.py`, `pending.py`, `library_metadata*` | `movie_nfo_lib` (`movie_metadata`) | `test_rules.py`, `test_pending.py`, `test_library_metadata*` |
+| `rules.py`, `pending.py`, `library_metadata*` | `movie_nfo_lib`: `.txt` parsing, raw text and NFO ratings (`ratings_map`, shared since v1.2.0) | `test_rules.py`, `test_pending.py`, `test_library_metadata*` |
 | `works.py`, `media_marks.py`, proxy in `app.py` | `movie-db` (`collection/works`, user data, trusted headers) | `test_works.py`, `test_media_marks.py`, `test_app.py` |
 | `vendor/movie-db` | plain copy of `movie-db` | 18 original server test files |
 

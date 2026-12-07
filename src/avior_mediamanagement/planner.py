@@ -6,6 +6,10 @@ from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Callable, Iterable, Mapping, Sequence
 
+from movie_metadata.avior_naming import (
+    QUALITY_TIER_PATTERN,
+    name_without_tier,
+)
 from .config import LogQualityConfig, QualityConfig, TimerConfig
 from .domain import (
     SKIP_AIRING_ENDED,
@@ -750,25 +754,6 @@ def _duplicate_index(
     return {key: tuple(values) for key, values in index.items()}
 
 
-# A quality tier appended to a recording name: "Little Big Man (720p)". Avior-Go
-# writes that suffix itself when a kept recording would collide with a better
-# copy, and it names the audio layout after it: "(720p, STEREO)", "(720p, 5.1)",
-# "(1080p, 2.0)". The dot belongs in the character class for the layout.
-# A year in parentheses is not a tier - it distinguishes two films - so only the
-# known short markers are stripped, and only at the very end.
-_QUALITY_TIER = re.compile(
-    r"\s*\((?:sd|hd|uhd|4k|\d{3,4}[pi])(?:\s*,\s*[a-z0-9. ]+)?\)\s*$", re.IGNORECASE
-)
-
-
-def name_without_tier(name: str) -> str:
-    """The recording name without Avior-Go's quality suffix.
-
-    "(720p)", "(1080p, 5.1)" and "(720p, STEREO)" name the same work as the bare
-    name; a mark set on one copy has to apply to the others.
-    """
-    return _QUALITY_TIER.sub("", name).strip()
-
 
 def quality_tier_index(
     movies: Sequence[MovieFile], pattern: str | None = None
@@ -780,7 +765,7 @@ def quality_tier_index(
     whose only copy sits in a tier folder looks like a new film and is recorded
     again.
     """
-    tier = re.compile(pattern or _QUALITY_TIER.pattern, re.IGNORECASE)
+    tier = re.compile(pattern or QUALITY_TIER_PATTERN, re.IGNORECASE)
     index: dict[str, list[MovieFile]] = defaultdict(list)
     for movie in movies:
         stem = movie.path.stem

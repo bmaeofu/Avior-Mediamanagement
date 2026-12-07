@@ -14,7 +14,7 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 import pytest
-from movie_metadata.nfo_xml import get_rating
+from movie_metadata.nfo_xml import get_rating, ratings_map
 from movie_metadata.text_utils import extract_description, normalize_title as shared_normalize_title, read_text as shared_read_text
 
 from avior_mediamanagement.library import (
@@ -23,19 +23,15 @@ from avior_mediamanagement.library import (
     normalize_title,
     sidecar_fields,
 )
-from avior_mediamanagement.library_metadata_worker import nfo_ratings
+
 from avior_mediamanagement.rules import txt_info_line_and_year
 
 FIXTURES = Path(__file__).parent / "fixtures" / "avior-go"
 POOL_STEM = "Die Löwin_2026-08-03-22-58-00-arte HD (deu)"
 
 
-def test_duplicate_key_normalization_is_not_the_shared_title_normalizer() -> None:
-    """The local key mirrors Go's DuplicateNameKey: no separators, no spaces.
-
-    Delegating to movie_metadata.text_utils.normalize_title would turn
-    'terraxmars' into 'terra x mars' and break Avior-Go duplicate matching.
-    """
+def test_avior_key_is_the_shared_duplicate_name_key() -> None:
+    """The app uses the Go key; the similarity normalizer keeps its spaces."""
     assert normalize_title("Terra X - Mars") == "terraxmars"
     assert shared_normalize_title("Terra X - Mars") == "terra x mars"
     assert normalize_title("Ä Ö Ü ß 2024") == "äöüß2024"
@@ -84,7 +80,7 @@ def test_nfo_ratings_agree_with_the_shared_reader_on_present_entries(
     )
     node = ET.parse(nfo).getroot().find("ratings")
     assert node is not None
-    local = nfo_ratings(nfo)
+    local = ratings_map(nfo)
     assert local == {
         "imdb_rating": 8.2,
         "imdb_votes": 100,
@@ -99,7 +95,7 @@ def test_missing_nfo_measurement_stays_null_not_zero(tmp_path: Path) -> None:
     """A missing value is unknown, never 0 - filters must not match it."""
     nfo = tmp_path / "film.nfo"
     nfo.write_text("<movie><ratings/></movie>", encoding="utf-8")
-    assert nfo_ratings(nfo) == {
+    assert ratings_map(nfo) == {
         "imdb_rating": None,
         "imdb_votes": None,
         "tmdb_rating": None,
