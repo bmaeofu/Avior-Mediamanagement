@@ -2444,8 +2444,21 @@ class TimerApplication:
         film it belongs to.
         """
         if path not in self._mark_keys:
+            sidecar_title: str | None = None
+            info_line: str | None = None
+            try:
+                row = self.library_metadata.get(path, Path(path).stat().st_mtime)
+            except OSError:
+                row = None
+            if row is not None:
+                if row.get("series_name_source") == "title":
+                    sidecar_title = str(row.get("series_name") or "") or None
+                info_line = str(row.get("info_line") or "") or None
             candidates = mark_candidates(
-                Path(path), self.duplicate_policy.strip_patterns
+                Path(path),
+                self.duplicate_policy.strip_patterns,
+                sidecar_title=sidecar_title,
+                info_line=info_line,
             )
             works_tmdb = self.works.tmdb_for(path)
             if works_tmdb is not None:
@@ -4374,6 +4387,7 @@ def create_app(
         if not candidates:
             raise HTTPException(status_code=422, detail="path has no usable identity")
         work_key = service.media_marks.resolve(user.username, candidates)
+        service.media_marks.bind(user.username, work_key, candidates)
         return {"key": work_key, **service.media_marks.detail(user.username, work_key)}
 
     @app.post("/api/library/marks/detail")

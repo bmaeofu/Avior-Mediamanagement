@@ -286,3 +286,48 @@ def test_an_old_store_gains_the_status_date_column(tmp_path: Path) -> None:
     reopened = MediaMarks(path)
     assert reopened.detail("anna", "tmdb:2")["status_at"] is None
     reopened.close()
+
+
+def test_a_recording_stamped_key_merges_into_the_library_work(tmp_path: Path) -> None:
+    path = tmp_path / "media-marks.sqlite"
+    legacy = sqlite3.connect(path)
+    legacy.executescript(
+        """
+        CREATE TABLE media_marks (
+            username TEXT NOT NULL, work_key TEXT NOT NULL, tmdb_id INTEGER,
+            rating INTEGER, status TEXT, note TEXT,
+            watched INTEGER NOT NULL DEFAULT 0, wanted INTEGER NOT NULL DEFAULT 0,
+            updated_at TEXT NOT NULL, status_at TEXT,
+            PRIMARY KEY (username, work_key)
+        );
+        CREATE TABLE mark_aliases (
+            username TEXT NOT NULL, alias_key TEXT NOT NULL, work_key TEXT NOT NULL,
+            PRIMARY KEY (username, alias_key)
+        );
+        INSERT INTO media_marks
+            (username, work_key, status, note, updated_at, status_at)
+        VALUES ('anna', 'name:hildegardknefichwillalles202612061054003sathdac3deu',
+                'schauen', '1:18 gehts weiter', '2026-12-06T21:42:08+00:00', '2026-12-06');
+        INSERT INTO media_marks
+            (username, work_key, rating, status, updated_at, status_at)
+        VALUES ('anna', 'name:hildegardknefichwillalles',
+                4, 'gesehen', '2026-12-07T21:01:11+00:00', '2026-12-07');
+        INSERT INTO mark_aliases VALUES
+            ('anna', 'name:hildegardknefichwillalles202612061054003sathdac3deu',
+             'name:hildegardknefichwillalles202612061054003sathdac3deu');
+        """
+    )
+    legacy.commit()
+    legacy.close()
+
+    marks = MediaMarks(path)
+
+    detail = marks.detail("anna", "name:hildegardknefichwillalles")
+    assert detail["note"] == "1:18 gehts weiter"
+    assert detail["rating"] == 4
+    assert detail["status"] == "gesehen"
+    rows = sqlite3.connect(path).execute(
+        "SELECT work_key FROM media_marks WHERE username = 'anna'"
+    ).fetchall()
+    assert rows == [("name:hildegardknefichwillalles",)]
+    marks.close()

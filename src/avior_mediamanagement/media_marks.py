@@ -15,6 +15,7 @@ and account.
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 import threading
 from datetime import datetime, timezone
@@ -52,6 +53,16 @@ def _day_of(value: str, timezone_name: str) -> str | None:
     if moment.tzinfo is None:
         moment = moment.replace(tzinfo=timezone.utc)
     return moment.astimezone(ZoneInfo(timezone_name)).date().isoformat()
+
+
+_RECORDING_STAMP = re.compile(r"\d{14}.*$")
+
+
+def _unify_key(work_key: str) -> str:
+    """The old key of a DVBViewer `.ts` recording, without its date/channel stamp."""
+    if work_key.startswith("name:"):
+        return "name:" + _RECORDING_STAMP.sub("", work_key[5:])
+    return work_key
 
 
 def work_key_for_tmdb(tmdb_id: int) -> str:
@@ -120,6 +131,7 @@ class MediaMarks:
                 " AND watched = 0 AND wanted = 0"
             )
         self._db.commit()
+        self._unify_recording_keys()
 
     def _backfill_status_dates(self) -> None:
         """Give pre-existing status rows the day of their last change.
@@ -140,6 +152,82 @@ class MediaMarks:
                     "UPDATE media_marks SET status_at = ? WHERE rowid = ?",
                     (day, rowid),
                 )
+
+    def _unify_recording_keys(self) -> None:
+        """Merge the two spellings a work had before its identity was unified.
+
+        A recording used to be keyed by its whole `.ts` name, including the
+        DVBViewer date/time/channel stamp; the encoded copy in the library had
+        no stamp. Rows with the same underlying work are merged field by field,
+        newest non-null value wins, and every old spelling becomes an alias of
+        one row. Nothing is deleted: a note in an older row survives beside a
+        newer rating.
+        """
+        rows = self._db.execute(
+            "SELECT username, work_key, tmdb_id, rating, status, note,"
+            " watched, wanted, updated_at, status_at FROM media_marks"
+        ).fetchall()
+        groups: dict[tuple[str, str], list[sqlite3.Row]] = {}
+        for row in rows:
+            groups.setdefault(
+                (str(row["username"]), _unify_key(str(row["work_key"]))), []
+            ).append(row)
+
+        changed = False
+        for (username, canonical), group in groups.items():
+            if len(group) == 1 and group[0]["work_key"] == canonical:
+                continue
+            ordered = sorted(
+                group, key=lambda row: str(row["updated_at"] or ""), reverse=True
+            )
+
+            def newest(field: str):
+                for row in ordered:
+                    if row[field] is not None:
+                        return row[field]
+                return None
+
+            old_keys = [str(row["work_key"]) for row in group]
+            self._db.executemany(
+                "DELETE FROM media_marks WHERE username = ? AND work_key = ?",
+                [(username, key) for key in old_keys],
+            )
+            self._db.execute(
+                "INSERT INTO media_marks"
+                " (username, work_key, tmdb_id, rating, status, note,"
+                "  watched, wanted, updated_at, status_at)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    username,
+                    canonical,
+                    newest("tmdb_id"),
+                    newest("rating"),
+                    newest("status"),
+                    newest("note"),
+                    int(any(row["watched"] for row in group)),
+                    int(any(row["wanted"] for row in group)),
+                    max(str(row["updated_at"] or "") for row in group),
+                    newest("status_at"),
+                ),
+            )
+            for old_key in old_keys:
+                if old_key != canonical:
+                    self._db.execute(
+                        "UPDATE mark_aliases SET work_key = ?"
+                        " WHERE username = ? AND work_key = ?",
+                        (canonical, username, old_key),
+                    )
+            for key in dict.fromkeys([*old_keys, canonical]):
+                self._db.execute(
+                    "INSERT INTO mark_aliases (username, alias_key, work_key)"
+                    " VALUES (?, ?, ?)"
+                    " ON CONFLICT(username, alias_key) DO UPDATE SET"
+                    " work_key = excluded.work_key",
+                    (username, key, canonical),
+                )
+            changed = True
+        if changed:
+            self._db.commit()
 
     def close(self) -> None:
         with self._lock:

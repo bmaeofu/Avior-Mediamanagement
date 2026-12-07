@@ -1,0 +1,49 @@
+"""A work has one mark key, whatever the file was called."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from avior_mediamanagement.marks import mark_candidates
+
+
+def test_pool_recording_and_library_copy_share_the_first_key(tmp_path: Path) -> None:
+    pool = tmp_path / (
+        "Hildegard Knef - Ich will alles_2026-12-06-10-54-00-3Sat HD (AC3,deu).ts"
+    )
+    library = tmp_path / "Hildegard Knef - Ich will alles.mkv"
+
+    pool_keys = mark_candidates(pool)
+    library_keys = mark_candidates(library)
+
+    assert pool_keys[0] == library_keys[0] == "name:hildegardknefichwillalles"
+    # The old spelling stays as a secondary key so existing rows are found.
+    assert "name:hildegardknefichwillalles202612061054003sathdac3deu" in pool_keys
+
+
+def test_quality_suffix_and_strip_patterns_do_not_split_the_key(tmp_path: Path) -> None:
+    plain = tmp_path / "Watzmann ermittelt (52) - Tödliche Familien.mkv"
+    tier = tmp_path / "Watzmann ermittelt (52) - Tödliche Familien (720p, 5.1).mkv"
+
+    assert mark_candidates(plain) == mark_candidates(tier)
+    assert mark_candidates(plain, [r"watzmann\s*ermittelt\s*"])[0] == (
+        "name:52tödlichefamilien"
+    )
+
+
+def test_sidecar_title_holds_the_key_when_the_filename_changes(tmp_path: Path) -> None:
+    sidecar = (
+        "[General]\nVersion=1.1\n\n[0]\n"
+        "Title=Hildegard Knef - Ich will alles\n"
+        "Info=Film von Luzia Schmid\n"
+    )
+    original = tmp_path / "Hildegard Knef - Ich will alles.mkv"
+    renamed = tmp_path / "Hildegard Knef - Ich will alles (Neu).mkv"
+    for path in (original, renamed):
+        path.write_bytes(b"")
+        path.with_suffix(".txt").write_text(sidecar, encoding="utf-8")
+
+    assert mark_candidates(original)[0] == mark_candidates(renamed)[0]
+    assert mark_candidates(original)[0] == (
+        "name:hildegardknefichwillallesfilmvonluziaschmid"
+    )
