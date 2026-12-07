@@ -13,17 +13,12 @@ from typing import Sequence
 
 from .library import duplicate_key, sidecar_fields, sidecar_series_fields
 from movie_metadata.avior_naming import name_without_tier
+from movie_metadata.episode_identity import work_identity
 
 # "<uniqueid type=\"tmdb\" default=\"true\">852148</uniqueid>" - the scraped id,
 # the one identity that survives a remake with the same name.
 _RECORDING_SUFFIX = re.compile(
     r"_(?:\d{4}-)?\d{2}-\d{2}-\d{2}-\d{2}-\d{2}(?:-.+)?$"
-)
-_EPISODE_MARKER = re.compile(
-    r"\(?(?:[Ss](?P<s1>\d{1,2})\s*[_/\- ]?\s*[Ee](?P<e1>\d{1,3})"
-    r"|(?P<abs1>\d{1,4})[_/](?P<abs2>\d{1,4})"
-    r"|(?P<s3>\d{1,2})x(?P<e3>\d{1,3}))\)?",
-    re.IGNORECASE,
 )
 
 
@@ -38,26 +33,8 @@ def nfo_tmdb_id(recording: Path) -> str | None:
     return match.group(1) if match else None
 
 
-def _normalize_markers(value: str) -> str:
-    """Two different identities: (3_32) is E03/32, (S03_E32) is S03E32.
-
-    A large part of the library numbers episodes absolutely across the whole
-    series; treating that as a season number invents a season that does not
-    exist. Normalize notation inside each meaning, never across meanings.
-    """
-
-    def replace(match: re.Match[str]) -> str:
-        if match.group("abs1"):
-            return f"E{int(match.group('abs1'))}/{int(match.group('abs2'))}"
-        season = match.group("s1") or match.group("s3")
-        episode = match.group("e1") or match.group("e3")
-        return f"S{int(season):02d}E{int(episode):02d}"
-
-    return _EPISODE_MARKER.sub(replace, value)
-
-
 def _name_key(value: str, strip_patterns: Sequence[str]) -> str:
-    return duplicate_key(name_without_tier(_normalize_markers(value)), strip_patterns)
+    return duplicate_key(name_without_tier(value), strip_patterns)
 
 
 def mark_candidates(
@@ -70,11 +47,11 @@ def mark_candidates(
 ) -> list[str]:
     """Every key this file answers to, best first.
 
-    The scraped TMDB id wins. Next comes the sidecar's Series field - the
-    episode title lives in Info, so a marker change in Title cannot split the
-    work - else Title. Episode marker spellings are normalized to SxxExx.
-    Then the current stem (recording stamp removed), and finally the stem as
-    it is, so older rows are still found. The alias table joins them all.
+    The scraped TMDB id wins. Otherwise the sidecar's Series field (or Title)
+    plus Info is the identity: episode numbers are removed by the shared
+    avior-dedup rule, with its keep lists for generic episode names. Then the
+    current stem (recording stamp removed) and the raw stem remain as aliases
+    for older rows.
     """
     keys: list[str] = []
     tmdb = nfo_tmdb_id(recording)
@@ -91,14 +68,14 @@ def mark_candidates(
         _year, sidecar_info, _duration = sidecar_fields(recording)
         info_line = sidecar_info
     if work_name := sidecar_series or sidecar_title:
-        source = f"{work_name} {info_line or ''}".strip()
+        source = work_identity(work_name, info_line or "")
         if key := _name_key(source, strip_patterns):
             keys.append(f"name:{key}")
 
     stem = recording.stem
-    if key := _name_key(_RECORDING_SUFFIX.sub("", stem), strip_patterns):
+    if key := _name_key(work_identity(_RECORDING_SUFFIX.sub("", stem)), strip_patterns):
         keys.append(f"name:{key}")
-    if key := _name_key(stem, strip_patterns):
+    if key := _name_key(work_identity(stem), strip_patterns):
         candidate = f"name:{key}"
         if candidate not in keys:
             keys.append(candidate)

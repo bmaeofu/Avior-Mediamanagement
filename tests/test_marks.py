@@ -27,7 +27,7 @@ def test_quality_suffix_and_strip_patterns_do_not_split_the_key(tmp_path: Path) 
 
     assert mark_candidates(plain) == mark_candidates(tier)
     assert mark_candidates(plain, [r"watzmann\s*ermittelt\s*"])[0] == (
-        "name:52tödlichefamilien"
+        "name:tödlichefamilien"
     )
 
 
@@ -66,7 +66,7 @@ def test_a_semantic_prefix_removed_by_deduplication_keeps_the_key(tmp_path: Path
             encoding="utf-8",
         )
         keys.append(mark_candidates(path, patterns)[0])
-    assert keys == ["name:mordenimnorden15einsargfürzwei"] * 2
+    assert keys == ["name:mordenimnordeneinsargfürzwei"] * 2
 
 
 def test_the_series_field_wins_over_an_episode_marker_in_the_title(tmp_path: Path) -> None:
@@ -85,10 +85,14 @@ def test_the_series_field_wins_over_an_episode_marker_in_the_title(tmp_path: Pat
     assert keys == ["name:seasidehoteldieseemine"] * 2
 
 
-def test_absolute_episode_of_total_keeps_its_own_identity(tmp_path: Path) -> None:
-    """(18_39) is episode 18 of 39, not season 18 episode 39."""
+def test_episode_markers_are_removed_from_series_plus_episode_name(tmp_path: Path) -> None:
+    titles = (
+        "Kommissar Freytag (18_39)",
+        "Kommissar Freytag (18/39)",
+        "Kommissar Freytag (S18_E39)",
+    )
     keys = []
-    for index, title in enumerate(("Kommissar Freytag (18_39)", "Kommissar Freytag (18/39)")):
+    for index, title in enumerate(titles):
         path = tmp_path / f"Kommissar Freytag {index}.mkv"
         path.write_bytes(b"")
         path.with_suffix(".txt").write_text(
@@ -96,17 +100,18 @@ def test_absolute_episode_of_total_keeps_its_own_identity(tmp_path: Path) -> Non
             encoding="utf-8",
         )
         keys.append(mark_candidates(path)[0])
-    assert keys == ["name:kommissarfreytage1839achtungreifenstecher"] * 2
+    assert keys == ["name:kommissarfreytagachtungreifenstecher"] * 3
 
 
-def test_season_episode_is_not_the_absolute_episode_of_total(tmp_path: Path) -> None:
-    path = tmp_path / "Kommissar Freytag (S18_E39).mkv"
+def test_a_keep_list_series_keeps_its_episode_number(tmp_path: Path) -> None:
+    """Smeilingen's episode names repeat; its number is part of the identity."""
+    path = tmp_path / "Smeilingen (2_6) - Ein Dorf wie Du und ich.mkv"
     path.write_bytes(b"")
     path.with_suffix(".txt").write_text(
         "[General]\nVersion=1.1\n\n[0]\n"
-        "Title=Kommissar Freytag (S18_E39)\nInfo=Achtung Reifenstecher!\n",
+        "Title=Smeilingen (2_6)\nInfo=Ein Dorf wie Du und ich\n",
         encoding="utf-8",
     )
     assert mark_candidates(path)[0] == (
-        "name:kommissarfreytags18e39achtungreifenstecher"
+        "name:smeilingen26eindorfwieduundich"
     )
