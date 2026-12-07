@@ -1,15 +1,12 @@
-"""Guard the ported log logic against drift from avior-dedup.
+"""Guard that the timer service and avior-dedup use the same shared log rule.
 
-The timer service does not depend on avior-dedup at runtime: it needs a
-tri-state audio verdict, and the library's public helper collapses "no AC3
-information" to stereo. The port is therefore kept, and these tests compare it
-against the library whenever a checkout is available.
+Both now call movie_metadata.recording_log; the old MP2 divergence is gone.
+The tests still load an avior-dedup checkout when available so drift is caught.
 """
 
 from __future__ import annotations
 
 import os
-import re
 import sys
 from pathlib import Path
 
@@ -62,20 +59,12 @@ LINES = [
 FIXTURES = sorted((Path(__file__).parent / "fixtures").glob("*.log"))
 
 
-def test_audio_state_matches_the_library_except_for_mp2() -> None:
-    """MP2 is the one deliberate divergence: DVB defines it as two channels.
-
-    The library reports None for a bare MP2 line and collapses that to stereo
-    through bool(None); here the stereo verdict is explicit.
-    """
+def test_audio_state_matches_the_shared_library() -> None:
+    """One implementation: no MP2 special case remains."""
     library_state, _count_errors, _is_multi = LIBRARY
 
     for line in LINES:
-        expected = library_state(line)
-        if expected is None and re.search(r"\bmp[23]\b", line, re.IGNORECASE):
-            assert audio_state_from_line(line) is False, line
-        else:
-            assert audio_state_from_line(line) == expected, line
+        assert audio_state_from_line(line) is library_state(line), line
 
 
 def test_multichannel_verdict_matches_the_library() -> None:

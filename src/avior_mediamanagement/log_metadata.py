@@ -3,6 +3,11 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from movie_metadata.recording_log import (
+    ac3_audio_state_from_line as shared_audio_state,
+    count_errors_text,
+    is_multichannel_from_log as shared_multichannel,
+)
 
 
 _DURATION_RE = re.compile(r"Timer Duration:\s*(\d{2}):(\d{2}):(\d{2})")
@@ -35,8 +40,6 @@ LOG_FORMAT_MARKER = "Timer Name:"
 # encoding run, which is why it cannot mark the end of the file - only the end of
 # the recording section.
 LOG_COMPLETE_MARKER = "Total Size:"
-# Counted the way avior-dedup does: every "Errors: <n>" anywhere in the log.
-_ERRORS_ANY_RE = re.compile(r"Errors:\s*(\d+)")
 # Avior-Go appends its verdict to the log: "Module Results:" (the dupe report is
 # one section of it) up to "Encoder Info:". That block repeats the term that
 # decided the earlier comparison - "LogMatchModule: … include match (mode
@@ -59,14 +62,8 @@ def is_complete_log(text: str) -> bool:
 
 
 def count_log_errors(text: str) -> int:
-    """Sum of every "Errors: <n>" occurrence, as avior-dedup counts them."""
-    total = 0
-    for match in _ERRORS_ANY_RE.finditer(text):
-        try:
-            total += int(match.group(1))
-        except ValueError:
-            continue
-    return total
+    """Error sum from the shared recorder-log rule (one match per line)."""
+    return count_errors_text(text)
 
 
 def _broadcast_seconds(text: str) -> int | None:
@@ -250,17 +247,6 @@ def log_video_resolution(
 _SLASH_TIME_RE = re.compile(r"/\s*(\d+):(\d+):(\d+)")
 _PLAIN_TIME_RE = re.compile(r"^\s*(\d+):(\d+):(\d+)\b")
 
-# A line only counts when it names an audio format; channel and programme
-# headers mention "AC3" without describing the recording.
-_AUDIO_FORMAT = re.compile(r"\b(e-?ac3|ac3|aac|mp2|mp3|mpeg|dts|pcm)\b", re.IGNORECASE)
-_EXPLICIT_SURROUND = re.compile(r"\b(?:[5-9]\.[01]|atmos)\b", re.IGNORECASE)
-_EXPLICIT_STEREO = re.compile(r"\b(?:[12]\.[01]|stereo)\b", re.IGNORECASE)
-_CHANNEL_PAIR = re.compile(
-    r"\b(?:e-?ac3|ac3|aac|dts)(?:\s+audio)?\s+(\d)\s*/\s*(\d)\b",
-    re.IGNORECASE,
-)
-# DVB defines these as two-channel formats. "MPEG Audio" is MP2 written out.
-_ALWAYS_STEREO = frozenset({"mp2", "mp3", "mpeg"})
 
 
 def _elapsed_seconds_from_line(line: str, plain_start_seconds: int | None) -> int | None:
@@ -306,25 +292,8 @@ def recording_start_window(lines: Sequence[str], max_seconds: int = 25) -> list[
 
 
 def audio_state_from_line(line: str) -> bool | None:
-    """Layout of one log line: True surround, False stereo, None not decidable.
-
-    A named layout beats the format default, so "AC3 Audio 5.1" is surround even
-    if another marker suggests stereo. A format that never states a layout is
-    decided by the format itself.
-    """
-    if "audio" not in line.casefold() and not _CHANNEL_PAIR.search(line):
-        return None
-    format_match = _AUDIO_FORMAT.search(line)
-    if format_match is None:
-        return None
-    if _EXPLICIT_STEREO.search(line):
-        return False
-    if _EXPLICIT_SURROUND.search(line):
-        return True
-    pair = _CHANNEL_PAIR.search(line)
-    if pair is not None:
-        return int(pair.group(1)) + int(pair.group(2)) > 2
-    return False if format_match.group(1).casefold() in _ALWAYS_STEREO else None
+    """Audio layout of one log line, decided by the shared rule."""
+    return shared_audio_state(line)
 
 
 def multichannel_state(lines: Sequence[str], max_seconds: int = 25) -> bool | None:
@@ -352,5 +321,5 @@ def multichannel_state(lines: Sequence[str], max_seconds: int = 25) -> bool | No
 
 
 def is_multichannel_log(lines: Sequence[str], max_seconds: int = 25) -> bool:
-    """The plain yes/no verdict used where an unknown must count as stereo."""
-    return bool(multichannel_state(lines, max_seconds=max_seconds))
+    """Plain yes/no verdict; an unknown layout counts as stereo."""
+    return shared_multichannel(lines, max_seconds=max_seconds)
