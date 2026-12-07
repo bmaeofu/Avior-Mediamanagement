@@ -67,3 +67,33 @@ def test_a_semantic_prefix_removed_by_deduplication_keeps_the_key(tmp_path: Path
         )
         keys.append(mark_candidates(path, patterns)[0])
     assert keys == ["name:mordenimnorden15einsargfürzwei"] * 2
+
+
+def test_the_series_field_wins_over_an_episode_marker_in_the_title(tmp_path: Path) -> None:
+    sidecars = (
+        "[General]\nVersion=1.1\n\n[0]\n"
+        "Title=Seaside Hotel (S08/E05)\nSeries=Seaside Hotel\nInfo=Die See-Mine\n",
+        "[General]\nVersion=1.1\n\n[0]\n"
+        "Title=Seaside Hotel\nSeries=Seaside Hotel\nInfo=Die See-Mine\n",
+    )
+    keys = []
+    for index, sidecar in enumerate(sidecars):
+        path = tmp_path / f"Seaside Hotel {index}.mkv"
+        path.write_bytes(b"")
+        path.with_suffix(".txt").write_text(sidecar, encoding="utf-8")
+        keys.append(mark_candidates(path)[0])
+    assert keys == ["name:seasidehoteldieseemine"] * 2
+
+
+def test_old_and_new_episode_marker_notations_normalize(tmp_path: Path) -> None:
+    titles = ("Kommissar Freytag (18_39)", "Kommissar Freytag (S18_E39)")
+    keys = []
+    for index, title in enumerate(titles):
+        path = tmp_path / f"Kommissar Freytag {index}.mkv"
+        path.write_bytes(b"")
+        path.with_suffix(".txt").write_text(
+            f"[General]\nVersion=1.1\n\n[0]\nTitle={title}\nInfo=Achtung Reifenstecher!\n",
+            encoding="utf-8",
+        )
+        keys.append(mark_candidates(path)[0])
+    assert keys == ["name:kommissarfreytags18e39achtungreifenstecher"] * 2
