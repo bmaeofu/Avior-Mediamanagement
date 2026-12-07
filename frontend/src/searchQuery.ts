@@ -8,6 +8,20 @@ export interface SearchTerm {
   negate: boolean;
   alternatives: string[];
 }
+function searchForms(value: string): [string, string] {
+  const lowered = value.toLowerCase();
+  const short = lowered
+    .replace(/ä/g, "a")
+    .replace(/ö/g, "o")
+    .replace(/ü/g, "u")
+    .replace(/ß/g, "ss");
+  const long = lowered
+    .replace(/ä/g, "ae")
+    .replace(/ö/g, "oe")
+    .replace(/ü/g, "ue")
+    .replace(/ß/g, "ss");
+  return [short, long];
+}
 
 export function parseQuery(query: string): SearchTerm[] {
   const tokens: (string | null)[] = [];
@@ -104,12 +118,14 @@ function wildcardRegex(term: string): RegExp {
 
 export function matchesParsedQuery(text: string, terms: SearchTerm[]): boolean {
   if (!terms.length) return true;
-  const haystack = text.toLowerCase();
+  const haystackForms = searchForms(text);
   return terms.every((term) => {
     const hit = term.alternatives.some((alternative) =>
-      alternative.includes("*") || alternative.includes("?")
-        ? wildcardRegex(alternative).test(haystack)
-        : haystack.includes(alternative),
+      searchForms(alternative).some((form) =>
+        form.includes("*") || form.includes("?")
+          ? haystackForms.some((value) => wildcardRegex(form).test(value))
+          : haystackForms.some((value) => value.includes(form)),
+      ),
     );
     return hit !== term.negate;
   });

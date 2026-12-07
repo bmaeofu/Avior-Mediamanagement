@@ -2550,6 +2550,20 @@ def _dm_hit(value: str, modified: float | None, now: float) -> bool | None:
     return None
 
 
+def _search_forms(value: str) -> tuple[str, str]:
+    """A title or term in short and long keyboard spelling.
+
+    'Süßer' becomes ('susser', 'suesser'); 'susser' and 'suesser' both become
+    a form that matches it. Both variants are needed: collapsing 'ue' to 'u'
+    alone would corrupt unrelated words such as 'quer'. Identity and duplicate
+    keys never use this fold - it is only the keyboard layer of search.
+    """
+    folded = value.casefold()
+    short = folded.translate(str.maketrans({"ä": "a", "ö": "o", "ü": "u", "ß": "ss"}))
+    long = folded.translate(str.maketrans({"ä": "ae", "ö": "oe", "ü": "ue", "ß": "ss"}))
+    return short, long
+
+
 def _query_terms(query: str) -> list[str]:
     """Split a search into terms, keeping quoted phrases together.
 
@@ -2608,23 +2622,25 @@ def _term_matches(
         field, term = "ext", term[4:]
 
     if field == "name":
-        haystack = name.casefold()
+        haystack_forms = _search_forms(name)
     elif field == "path":
-        haystack = path.casefold()
+        haystack_forms = _search_forms(path)
     elif field == "ext":
         # The end of the file name, not a fragment anywhere in the path: a
         # recording called "...mp4-Trick" is no mp4.
         filename = path.rsplit("/", 1)[-1]
-        suffix = filename.rsplit(".", 1)[-1].casefold() if "." in filename else ""
+        suffix = filename.rsplit(".", 1)[-1] if "." in filename else ""
+        suffix_forms = _search_forms(suffix) if suffix else ("", "")
         # Everything accepts "jpg;png;gif" and the field already accepted "|".
         wanted = [
-            part.strip().casefold().lstrip(".")
+            form.lstrip(".")
             for part in re.split(r"[|;]", term)
             if part.strip()
+            for form in _search_forms(part.strip())
         ]
         if not wanted:
             return True
-        return (suffix in wanted) != negate
+        return any(suffix_form in wanted for suffix_form in suffix_forms) != negate
     else:
         # dm: windows are ranges, not text: "dm:7d", "dm:today", "dm:2026-10".
         hit = _dm_hit(term, modified, now)
@@ -2635,36 +2651,40 @@ def _term_matches(
         return hit != negate
 
     alternatives = [part for part in term.split("|") if part]
-    hit = any(_text_matches(alternative, haystack) for alternative in alternatives)
+    hit = any(_text_matches(alternative, haystack_forms) for alternative in alternatives)
     if not alternatives:
         return True
     return hit != negate
 
 
-def _text_matches(term: str, haystack: str) -> bool:
+def _text_matches(term: str, haystack_forms: tuple[str, str]) -> bool:
     """Match a fragment, or the whole name when the term contains a wildcard."""
-    folded = term.casefold()
-    if "*" not in folded and "?" not in folded:
-        return folded in haystack
+    term_forms = _search_forms(term)
+    if not any("*" in form or "?" in form for form in term_forms):
+        return any(t in h for t in term_forms for h in haystack_forms)
 
-    parts: list[str] = []
-    index = 0
-    while index < len(folded):
-        character = folded[index]
-        if character == "*":
-            if index + 1 < len(folded) and folded[index + 1] == "*":
-                parts.append(".*")
-                index += 2
-            else:
-                parts.append(r"[^/\\]*")
+    for folded in term_forms:
+        parts: list[str] = []
+        index = 0
+        while index < len(folded):
+            character = folded[index]
+            if character == "*":
+                if index + 1 < len(folded) and folded[index + 1] == "*":
+                    parts.append(".*")
+                    index += 2
+                else:
+                    parts.append(r"[^/\\]*")
+                    index += 1
+            elif character == "?":
+                parts.append(r"[^/\\]")
                 index += 1
-        elif character == "?":
-            parts.append(r"[^/\\]")
-            index += 1
-        else:
-            parts.append(re.escape(character))
-            index += 1
-    return re.fullmatch("".join(parts), haystack) is not None
+            else:
+                parts.append(re.escape(character))
+                index += 1
+        pattern = re.compile("".join(parts))
+        if any(pattern.fullmatch(haystack) for haystack in haystack_forms):
+            return True
+    return False
 
 
 def query_problems(query: str) -> list[str]:

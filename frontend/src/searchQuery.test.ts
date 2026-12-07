@@ -20,6 +20,14 @@ describe("search syntax", () => {
   });
 
 
+  it("matches umlauts written as their ASCII variants", () => {
+    expect(matchesQuery("Süßer", "susser")).toBe(true);
+    expect(matchesQuery("Straße", "strasse")).toBe(true);
+    expect(matchesQuery("München", "muenchen")).toBe(true);
+    expect(matchesQuery("Muenchen", "münchen")).toBe(true);
+    expect(matchesQuery("Süßer - Film", "süßer*")).toBe(true);
+  });
+
   it("matches wildcards against the whole name like Everything", () => {
     expect(matchesQuery("Zebra - Episode", "Z*")).toBe(true);
     expect(matchesQuery("Der Zebra - Episode", "Z*")).toBe(false);

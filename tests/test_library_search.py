@@ -384,6 +384,16 @@ def test_wildcards_match_the_whole_name_like_everything() -> None:
     assert library_search(library, query="Z* *missing*")["total"] == 0
 
 
+
+def test_umlauts_match_their_ascii_spellings_in_both_directions() -> None:
+    """Search is about finding a title, not about which keyboard wrote it."""
+    assert match_query("susser", name="Süßer")
+    assert match_query("süßer", name="Susser")
+    assert match_query("strasse", name="Straße")
+    assert match_query("muenchen", name="München")
+    assert match_query("MÜNCHEN", name="Muenchen")
+    assert match_query("süßer*", name="Süßer - Film")
+
 def test_a_bar_with_spaces_around_it_is_an_alternation() -> None:
     """`*.docx | *.xlsx` is one OR, not two terms that must both match."""
     assert library_search(LIBRARY, query="Planet | Stralsund")["total"] == 2

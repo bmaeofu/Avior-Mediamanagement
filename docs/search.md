@@ -6,6 +6,12 @@ accepts the same query string, so a search written in the UI works in chat as we
 
 Matching is case-insensitive: `wilsberg` and `WILSBERG` find the same rows.
 
+Umlauts match both common keyboard spellings: `ä`/`ae`, `ö`/`oe`, `ü`/`ue`,
+`ß`/`ss`. The title `Süßer` is found by `süßer`, `susser` and `suesser`;
+`München` by `münchen`, `munchen` and `muenchen`. The same applies to paths
+and wildcard terms. This is search only - file identity and duplicate keys
+keep their exact spelling.
+
 ## Search options
 
 | Syntax | Meaning | Example |
