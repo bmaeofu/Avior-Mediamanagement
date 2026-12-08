@@ -75,14 +75,14 @@ const columns = computed<DataTableColumn<MediathekRow>[]>(() => [
 ]);
 
 const sortOptions = computed(() => [
-  { value: "recorded-desc", label: t("Newest first") },
-  { value: "recorded", label: t("Oldest first") },
-  { value: "title", label: t("Title A-Z") },
-  { value: "title-desc", label: t("Title Z-A") },
-  { value: "channel", label: t("Channel A-Z") },
-  { value: "topic", label: t("Topic A-Z") },
-  { value: "length", label: t("Shortest first") },
-  { value: "length-desc", label: t("Longest first") },
+  { value: "recorded-desc", title: t("Newest first") },
+  { value: "recorded", title: t("Oldest first") },
+  { value: "title", title: t("Title A-Z") },
+  { value: "title-desc", title: t("Title Z-A") },
+  { value: "channel", title: t("Channel A-Z") },
+  { value: "topic", title: t("Topic A-Z") },
+  { value: "length", title: t("Shortest first") },
+  { value: "length-desc", title: t("Longest first") },
 ]);
 
 function effectiveQuery(): string {
