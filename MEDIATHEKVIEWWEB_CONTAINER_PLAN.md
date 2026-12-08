@@ -113,7 +113,6 @@ Add MediathekViewWeb (web UI + JSON API) to `C:/repos/DVBviewer_timer` as a thir
          OPENSEARCH_JAVA_OPTS: -Xms512m -Xmx512m
          DISABLE_INSTALL_DEMO_CONFIG: "true"
          DISABLE_SECURITY_PLUGIN: "true"
-         cluster.blocks.create_index: "false"
        ulimits:
          memlock:
            soft: -1
@@ -167,7 +166,7 @@ Run from `C:/repos/DVBviewer_timer` unless a step says UNRAID host:
 3. `docker compose up -d --build mediathekviewweb mediathekviewweb-opensearch mediathekviewweb-valkey` — image builds, all three containers start. Expect the build log to show `git apply` succeeding and `vite build` completing. A `git apply` failure means the upstream ref moved; follow the fallback in step 1 and rebuild.
 4. On the UNRAID host: `docker exec mediathekviewweb-opensearch id` — output includes `groups=...100(users)...`. If `100` is missing, the stack is still running the old compose: redeploy from the updated repo.
 5. On the UNRAID host: `docker exec mediathekviewweb-opensearch curl -sS http://localhost:9200` — JSON response with `"cluster_name": "docker-cluster"`. If it reports `AccessDeniedException` on `/usr/share/opensearch/data/nodes`, repeat the host ownership commands from step 4 and recreate the container.
-6. `docker logs mediathekviewweb` — after indexing (several minutes on a fresh volume) the log reaches `{ step: 'waiting' }`; `connect ECONNREFUSED` and `index_create_block_exception` must be gone. `503` during indexing is expected.
+6. `docker logs mediathekviewweb` — after indexing (several minutes on a fresh volume) the log reaches `{ step: 'waiting' }`; `connect ECONNREFUSED` must be gone. `503` during indexing is expected. An `IndexCreateBlockException` means an old compose still sets `cluster.blocks.create_index`; pull and deploy the stack again.
 7. `curl -sS -X POST http://<unraid-host>:10020/api/query -H 'Content-Type: application/json' -d '{"queries":[],"size":1}'` — HTTP 200 JSON with `result.results`, `result.queryInfo`, and `err: null`.
 8. Open the configured HTTPS proxy address for MediathekViewWeb in Chrome and check DevTools Console: no `crypto.randomUUID is not a function`; the search field accepts `#Tatort` and returns results. This is the observable proof that the proxy/secure-origin path works.
 9. `docker compose ps` — all three new containers are `Up`; `mediathekviewweb` is the only one with a host port.
