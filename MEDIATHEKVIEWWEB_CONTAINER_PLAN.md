@@ -6,7 +6,7 @@ Add MediathekViewWeb (web UI + JSON API) to `C:/repos/DVBviewer_timer` as a thir
 
 ## Approach
 
-1. **Create the build context** `vendor/mediathekviewweb/` in the Avior repo with three files, all new (no equivalents exist in the repo): the verified `Containerfile` and `browser-uuid.patch` from `C:/repos/mediathek`, plus `server-no-block.patch` so the web server starts while OpenSearch is still connecting.
+1. **Create the build context** `vendor/mediathekviewweb/` in the Avior repo with four files, all new (no equivalents exist in the repo): the verified `Containerfile` and `browser-uuid.patch` from `C:/repos/mediathek`, plus `server-no-block.patch` so the web server starts while OpenSearch is still connecting, and `toggle-uuid.patch` for the second `crypto.randomUUID()` call.
 
    `vendor/mediathekviewweb/Containerfile`:
 
@@ -155,6 +155,7 @@ Add MediathekViewWeb (web UI + JSON API) to `C:/repos/DVBviewer_timer` as a thir
 - `vendor/mediathekviewweb/Containerfile` — new; clones upstream and applies the patch before `npm run build`.
 - `vendor/mediathekviewweb/browser-uuid.patch` — new; two hunks in `client/src/lib/utils.ts`.
 - `vendor/mediathekviewweb/server-no-block.patch` — new; one hunk in `server/app.ts`, removes the await before `app.listen`.
+- `vendor/mediathekviewweb/toggle-uuid.patch` — new; one hunk in `client/src/lib/components/Toggle.svelte`, fallback for `crypto.randomUUID()` on HTTP.
 - `README.md` — *Deploy with Komodo on UNRAID*, paragraph ending `...considers only .mkv files for planning.` (line 33).
 - `tests/test_config.py::test_the_stack_passes_every_environment_variable_the_loader_reads` (line 270) — existing compose conformance test; must stay green.
 

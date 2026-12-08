@@ -6,7 +6,8 @@ ARG UPSTREAM_REF=master
 RUN git clone --depth 1 --branch "${UPSTREAM_REF}" https://github.com/mediathekview/mediathekviewweb.git .
 COPY browser-uuid.patch /tmp/browser-uuid.patch
 COPY server-no-block.patch /tmp/server-no-block.patch
-RUN git apply /tmp/browser-uuid.patch && git apply /tmp/server-no-block.patch
+COPY toggle-uuid.patch /tmp/toggle-uuid.patch
+RUN git apply /tmp/browser-uuid.patch && git apply /tmp/server-no-block.patch && git apply /tmp/toggle-uuid.patch
 
 RUN npm ci --prefix server
 RUN npm run build --prefix server
