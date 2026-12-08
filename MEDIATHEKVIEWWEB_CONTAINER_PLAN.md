@@ -6,7 +6,7 @@ Add MediathekViewWeb (web UI + JSON API) to `C:/repos/DVBviewer_timer` as a thir
 
 ## Approach
 
-1. **Create the build context** `vendor/mediathekviewweb/` in the Avior repo with exactly two files, both new (no equivalent exists in the repo). These are the locally built and verified files from `C:/repos/mediathek/Containerfile.local` and `C:/repos/mediathek/browser-uuid.patch`.
+1. **Create the build context** `vendor/mediathekviewweb/` in the Avior repo with three files, all new (no equivalents exist in the repo): the verified `Containerfile` and `browser-uuid.patch` from `C:/repos/mediathek`, plus `server-no-block.patch` so the web server starts while OpenSearch is still connecting.
 
    `vendor/mediathekviewweb/Containerfile`:
 
@@ -135,25 +135,25 @@ Add MediathekViewWeb (web UI + JSON API) to `C:/repos/DVBviewer_timer` as a thir
 
   `pull_policy: build` is required: without it, Komodo attempts to pull `mediathekviewweb` from a registry and fails with `pull access denied`. Do not publish ports `9200` or `6379`; only the app gets the dedicated host port. Do not add the service to `avior-mediamanagement`'s `MOVIE_DB_URL`/proxy code: the external reverse proxy handles public HTTPS and targets `http://<unraid-host>:10020`. OpenSearch keeps its upstream UID 1000 and only joins group 100: running it as `PUID`/`PGID` is not possible because `/usr/share/opensearch/config` is not readable for UID 99.
 
-3. **Document the deployment contract in `README.md`** in the *Deploy with Komodo on UNRAID* section, immediately after the paragraph beginning `Compose mounts the user share /mnt/user/media` (currently line 33). Add one short paragraph stating: the stack also provides MediathekViewWeb on host port `10020` (`MEDIATHEKVIEWWEB_PORT` overrides it), the reverse proxy should target that port for both `/` and `/api/...`, its data live under `/mnt/user/appdata/avior_mediamanagement/mediathekviewweb/`, and the UNRAID host needs `vm.max_map_count=262144`. Do not document implementation details of the patch.
+3. **Document the deployment contract in `README.md`** in the *Deploy with Komodo on UNRAID* section, immediately after the paragraph beginning `Compose mounts the user share /mnt/user/media` (currently line 33). Add one short paragraph stating: the stack also provides MediathekViewWeb on host port `10020` (`MEDIATHEKVIEWWEB_PORT` overrides it), the reverse proxy should target that port for both `/` and `/api/...`, its data live under `/mnt/user/appdata/avior_mediamanagement/mediathekviewweb/`, and OpenSearch runs with mmap disabled so no host kernel setting is needed. Do not document implementation details of the patches.
 
 4. **Prepare the UNRAID host before the first deploy** (commands for the README paragraph's operator, and for the verification below):
 
    ```sh
-   sysctl -w vm.max_map_count=262144
    mkdir -p /mnt/user/appdata/avior_mediamanagement/mediathekviewweb/{app-data,opensearch,valkey}
    chown -R nobody:users /mnt/user/appdata/avior_mediamanagement/mediathekviewweb
    chmod -R g+rwX /mnt/user/appdata/avior_mediamanagement/mediathekviewweb
    find /mnt/user/appdata/avior_mediamanagement/mediathekviewweb -type d -exec chmod g+s {} +
    ```
 
-   Persist the sysctl by adding `sysctl -w vm.max_map_count=262144` to `/boot/config/go`. Never mount or operate on `/mnt/disk*`. `group_add: "100"` gives each container UNRAID's `users` group; OpenSearch keeps its internal UID 1000 and writes through the group.
+   Never mount or operate on `/mnt/disk*`. `group_add: "100"` gives each container UNRAID's `users` group; OpenSearch keeps its internal UID 1000 and writes through the group.
 
 ## Critical files & anchors
 
 - `compose.yaml` — append after the `movie-db` service (ends at current line 144); `ports`, `environment`, and `volumes` keys must match step 2 exactly.
 - `vendor/mediathekviewweb/Containerfile` — new; clones upstream and applies the patch before `npm run build`.
 - `vendor/mediathekviewweb/browser-uuid.patch` — new; two hunks in `client/src/lib/utils.ts`.
+- `vendor/mediathekviewweb/server-no-block.patch` — new; one hunk in `server/app.ts`, removes the await before `app.listen`.
 - `README.md` — *Deploy with Komodo on UNRAID*, paragraph ending `...considers only .mkv files for planning.` (line 33).
 - `tests/test_config.py::test_the_stack_passes_every_environment_variable_the_loader_reads` (line 270) — existing compose conformance test; must stay green.
 

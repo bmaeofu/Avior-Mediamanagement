@@ -184,6 +184,8 @@ services:
       OPENSEARCH_JAVA_OPTS: -Xms512m -Xmx512m
       DISABLE_INSTALL_DEMO_CONFIG: "true"
       DISABLE_SECURITY_PLUGIN: "true"
+      # Avoids the vm.max_map_count bootstrap check; no host sysctl change.
+      node.store.allow_mmap: "false"
     ulimits:
       memlock:
         soft: -1
@@ -200,5 +202,8 @@ services:
     restart: unless-stopped
     user: "${PUID:-99}:${PGID:-100}"
     command: ["--save", "60", "1"]
+    # Namespaced kernel setting: avoids the host-wide vm.overcommit_memory change.
+    sysctls:
+      vm.overcommit_memory: "1"
     volumes:
       - /mnt/user/appdata/avior_mediamanagement/mediathekviewweb/valkey:/data:rw
