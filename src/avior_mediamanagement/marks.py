@@ -17,6 +17,8 @@ from movie_metadata.episode_identity import work_identity
 
 # "<uniqueid type=\"tmdb\" default=\"true\">852148</uniqueid>" - the scraped id,
 # the one identity that survives a remake with the same name.
+_TMDB_ID = re.compile(r'<uniqueid[^>]*type="tmdb"[^>]*>(\d+)<', re.IGNORECASE)
+_TMDB_TAG = re.compile(r"<tmdbid>(\d+)<", re.IGNORECASE)
 _RECORDING_SUFFIX = re.compile(
     r"_(?:\d{4}-)?\d{2}-\d{2}-\d{2}-\d{2}-\d{2}(?:-.+)?$"
 )
@@ -27,9 +29,10 @@ def nfo_tmdb_id(recording: Path) -> str | None:
     nfo = recording.with_suffix(".nfo")
     try:
         text = nfo.read_text(encoding="utf-8", errors="replace")
-    except OSError:
+        match = _TMDB_ID.search(text) or _TMDB_TAG.search(text)
+    except (OSError, UnicodeError, TypeError, ValueError, re.error):
+        # The id is optional metadata; a broken sidecar must not fail a search.
         return None
-    match = _TMDB_ID.search(text) or _TMDB_TAG.search(text)
     return match.group(1) if match else None
 
 

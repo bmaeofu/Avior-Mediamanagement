@@ -115,3 +115,26 @@ def test_a_keep_list_series_keeps_its_episode_number(tmp_path: Path) -> None:
     assert mark_candidates(path)[0] == (
         "name:smeilingen26eindorfwieduundich"
     )
+
+
+def test_a_broken_nfo_lookup_cannot_break_a_search(tmp_path: Path, monkeypatch) -> None:
+    """A sidecar is optional metadata; a bad one must not 500 the library list."""
+    from avior_mediamanagement import marks
+
+    class Broken:
+        def search(self, _text: str):
+            raise TypeError("bad sidecar")
+
+    monkeypatch.setattr(marks, "_TMDB_ID", Broken())
+    path = tmp_path / "Film.mkv"
+    path.write_bytes(b"")
+    assert marks.mark_candidates(path)[0] == "name:film"
+
+
+def test_a_scraped_nfo_id_is_the_first_key(tmp_path: Path) -> None:
+    path = tmp_path / "Film.mkv"
+    path.write_bytes(b"")
+    path.with_suffix(".nfo").write_text(
+        '<movie><uniqueid type="tmdb">852148</uniqueid></movie>', encoding="utf-8"
+    )
+    assert mark_candidates(path)[0] == "tmdb:852148"
