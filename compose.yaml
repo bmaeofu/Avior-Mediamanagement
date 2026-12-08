@@ -144,3 +144,60 @@ services:
       - /mnt/user/media:/media:ro
     expose:
       - "3000"
+
+  mediathekviewweb:
+    build:
+      context: ./vendor/mediathekviewweb
+      dockerfile: Containerfile
+      args:
+        UPSTREAM_REF: ${MEDIATHEKVIEWWEB_REF:-master}
+    image: mediathekviewweb:local
+    pull_policy: build
+    container_name: mediathekviewweb
+    restart: unless-stopped
+    user: "${PUID:-99}:${PGID:-100}"
+    depends_on:
+      - mediathekviewweb-opensearch
+      - mediathekviewweb-valkey
+    environment:
+      OPENSEARCH_HOST: mediathekviewweb-opensearch
+      VALKEY_HOST: mediathekviewweb-valkey
+      DATA_DIRECTORY: /mediathekviewweb/data/
+    ports:
+      - "${MEDIATHEKVIEWWEB_PORT:-10020}:8000"
+    volumes:
+      - /mnt/user/appdata/avior_mediamanagement/mediathekviewweb/app-data:/mediathekviewweb/data:rw
+
+  # OpenSearch keeps its image user: /usr/share/opensearch/config is not
+  # readable for PUID 99, so it only joins the UNRAID users group.
+  mediathekviewweb-opensearch:
+    image: opensearchproject/opensearch:3
+    container_name: mediathekviewweb-opensearch
+    restart: unless-stopped
+    group_add:
+      - "100"
+    environment:
+      discovery.type: single-node
+      bootstrap.memory_lock: "true"
+      OPENSEARCH_JAVA_OPTS: -Xms512m -Xmx512m
+      DISABLE_INSTALL_DEMO_CONFIG: "true"
+      DISABLE_SECURITY_PLUGIN: "true"
+      cluster.blocks.create_index: "false"
+    ulimits:
+      memlock:
+        soft: -1
+        hard: -1
+      nofile:
+        soft: 65536
+        hard: 65536
+    volumes:
+      - /mnt/user/appdata/avior_mediamanagement/mediathekviewweb/opensearch:/usr/share/opensearch/data:rw
+
+  mediathekviewweb-valkey:
+    image: valkey/valkey:9-alpine
+    container_name: mediathekviewweb-valkey
+    restart: unless-stopped
+    user: "${PUID:-99}:${PGID:-100}"
+    command: ["--save", "60", "1"]
+    volumes:
+      - /mnt/user/appdata/avior_mediamanagement/mediathekviewweb/valkey:/data:rw
