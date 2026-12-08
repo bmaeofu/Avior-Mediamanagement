@@ -1,0 +1,14 @@
+diff --git a/server/app.ts b/server/app.ts
+--- a/server/app.ts
++++ b/server/app.ts
+@@ -38,7 +38,9 @@ try {
+   app.set('trust proxy', ['loopback', 'linklocal', 'uniquelocal']);
+ 
+   const searchEngine = new SearchEngine(config.opensearch);
+-  await searchEngine.waitForConnection();
++  // Serve the UI even while OpenSearch is still starting or restarting. Query
++  // requests report the unavailable index; a restart loop must not close 8000.
++  void searchEngine.waitForConnection();
+ 
+   const mediathekManager = new MediathekManager();
+   const rssFeedGenerator = new RSSFeedGenerator(searchEngine);
