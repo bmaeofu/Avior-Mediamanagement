@@ -162,7 +162,7 @@ Add MediathekViewWeb (web UI + JSON API) to `C:/repos/DVBviewer_timer` as a thir
 
 Run from `C:/repos/DVBviewer_timer` unless a step says UNRAID host:
 
-1. `docker compose config --quiet` — exits 0; `docker compose config` shows `mediathekviewweb` published as `10020:8000` and no published `9200`/`6379`. The command needs `GIT_TOKEN` and `TMDB_API_KEY` set, because the existing services declare them as required.
+1. `docker compose config --quiet` — exits 0; `docker compose config` shows `mediathekviewweb` published as `10020:8000` and no published `9200`/`6379`. `TMDB_API_KEY` remains a required variable of the existing film-database service; `GIT_TOKEN` is optional.
 2. `python -m pytest tests/test_config.py -q` — existing compose test passes; the new services do not alter Avior environment forwarding.
 3. `docker compose up -d --build mediathekviewweb mediathekviewweb-opensearch mediathekviewweb-valkey` — image builds, all three containers start. Expect the build log to show `git apply` succeeding and `vite build` completing. A `git apply` failure means the upstream ref moved; follow the fallback in step 1 and rebuild.
 4. On the UNRAID host: `docker exec mediathekviewweb-opensearch id` — output includes `groups=...100(users)...`. If `100` is missing, the stack is still running the old compose: redeploy from the updated repo.

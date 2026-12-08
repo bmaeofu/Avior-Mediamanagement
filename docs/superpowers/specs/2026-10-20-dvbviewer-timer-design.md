@@ -42,7 +42,7 @@ The whole `tv` tree and transcode roots are scanned recursively, so nested genre
 
 ## Deployment
 
-The web application and GUI run as a Docker service deployed through Komodo to the local UNRAID server. Mount the media share through the user-share layer (`/mnt/user/media:/media`); never mount or access `/mnt/disk*`. The application uses `/media/tv` and configured paths under `/media/transcoded`. Persist configuration, the managed-timer registry, and state separately from media files; provide server credentials through protected configuration or environment secrets. The build installs `movie-metadata` from private `movie_nfo_lib` tag `v1.0.77` using a build-only secret. The container needs network access to the configured Avior MongoDB for read-only filename-filter reads.
+The web application and GUI run as a Docker service deployed through Komodo to the local UNRAID server. Mount the media share through the user-share layer (`/mnt/user/media:/media`); never mount or access `/mnt/disk*`. The application uses `/media/tv` and configured paths under `/media/transcoded`. Persist configuration, the managed-timer registry, and state separately from media files; provide server credentials through protected configuration or environment secrets. The build installs `movie-metadata` from the public `movie_nfo_lib` tag pinned in `pyproject.toml`; a build token is optional for private forks. The container needs network access to the configured Avior MongoDB for read-only filename-filter reads.
 
 ## EPG scan and candidate generation
 

@@ -26,7 +26,7 @@ dependencies are real and must be stated plainly:
 
 | Dependency | Where | Category | Notes |
 |---|---|---|---|
-| `movie_nfo_lib` (shared library) | `library.py`, `pending.py`, `rules.py`, `library_metadata_worker.py`, `app.py` | allowed exception | Installed from a private Git tag at image build; metadata parsing is delegated, not reimplemented. |
+| `movie_nfo_lib` (shared library) | `library.py`, `pending.py`, `rules.py`, `library_metadata_worker.py`, `app.py` | allowed exception | Installed from a public Git tag at image build; metadata parsing is delegated, not reimplemented. `GIT_TOKEN` is optional for private forks. |
 | DVBMS HTTP/XML | `dvbms.py` | app orchestration | Core timer service integration, mocked in tests. |
 | Ollama / OpenAI-compatible HTTP | `chat.py`, `rules.py` | app orchestration | Optional classifier; chat requires an endpoint. |
 | Authentik OIDC (Authlib) | `oidc.py`, `auth_service.py` | app orchestration | Optional, disabled without issuer configuration. |

@@ -24,7 +24,7 @@ Timer creation and reconciliation run automatically. The GUI handles configurati
 
    The container runs as UID/GID `99:100` by default. Set `PUID` and `PGID` in the stack if the appdata share uses different ownership. Never access or mount `/mnt/disk*`.
 
-2. Set `GIT_TOKEN` in the Komodo stack environment. Compose passes it as a build argument to fetch the private `movie_nfo_lib` package (`movie-metadata` tag `v1.0.77`); without it, variable interpolation fails immediately. Set `DVBMS_USER` and `DVBMS_PASS` if the Media Server requires authentication, and `LLM_API_KEY` only if the optional classifier is enabled. Keep DVBMS and LLM credentials in the runtime environment. Set `DVBVIEWER_TIMER_PORT` to change the host port (default `10015`).
+2. `TMDB_API_KEY` is required for the film database. `GIT_TOKEN` is optional: the pinned `movie_nfo_lib` repository is public; set a token only for a private fork or to avoid GitHub rate limits during the build. Set `DVBMS_USER` and `DVBMS_PASS` if the Media Server requires authentication, and `LLM_API_KEY` only if the optional classifier is enabled. Keep credentials in the runtime environment. Set `DVBVIEWER_TIMER_PORT` to change the host port (default `10015`).
 
 3. Edit `/mnt/user/appdata/avior_mediamanagement/config/config.yaml` or configure the service in the GUI after the first start. Set `server.base_url` to a DVBMS URL accessible from inside the container. Set `avior_go.mongo_url` to `mongodb://192.168.178.75:27017`, keep `database: "Avior"`, and verify the container can connect to port `27017`. On every reconciliation, the service reads the `name_exclude` and `sub_exclude` collections directly (field `Name`). Add exact DVBMS channel IDs to `channels`, populate `film_rules`, confirm `/media/tv` and `/media/transcoded`, and review the quality, timer-cap, padding, recording, timezone, and reconciliation settings. Empty channel or rule lists, or an unset Mongo URL, disable automatic scheduling.
 
@@ -749,7 +749,7 @@ The backend generates playback links directly from known file paths (`existing` 
 
 ## Local development and verification
 
-Local runs require Python 3.12+, Node 24+, npm, and ffprobe. Because the pinned shared library is private, local installation requires GitHub credentials configured for its clone URL. Docker/Compose passes `GIT_TOKEN` only as a build argument scoped to the install step. The audit of the ported modules, their external dependencies, shared-library boundaries and carried-over original tests and fixtures is in `docs/module-conformance.md`.
+Local runs require Python 3.12+, Node 24+, npm, and ffprobe. The pinned shared library is public, so `python -m pip install -e ".[test]"` works without credentials. `GIT_TOKEN` is optional in Docker builds: the Dockerfile uses it only for private forks or higher GitHub rate limits. The audit of the ported modules, their external dependencies, shared-library boundaries and carried-over original tests and fixtures is in `docs/module-conformance.md`.
 
 From the repository root:
 
@@ -766,15 +766,17 @@ npm run build
 
 `npm run build` compiles the production UI into `src/avior_mediamanagement/static/` (ignored by Git). The Docker build compiles the UI and bundles it into the Python package automatically.
 
-Build the deployment image with `GIT_TOKEN` set for the private shared library:
+Build the deployment image; no token is needed for the public shared library:
 
 ```sh
+docker compose build
+# Optional, for a private fork or a higher rate limit:
 GIT_TOKEN=<github-pat> docker compose build
 # or, without Compose:
-docker build --build-arg GIT_TOKEN=<github-pat> -t avior-mediamanagement .
+docker build -t avior-mediamanagement .
 ```
 
-The token exists only during the `pip install` layer, and the git credential helper entry is removed before the layer commits. Because build arguments remain visible in `docker history` for that layer, use a dedicated `repo`-scoped PAT.
+When a token is supplied it exists only during the `pip install` layer, and the git credential helper entry is removed before the layer commits. Because build arguments remain visible in `docker history` for that layer, use a dedicated `repo`-scoped PAT.
 
 The container includes `ffprobe` from the `ffmpeg` package and listens on port `8080` internally (mapped to host port `10015` by default in Compose).
 
