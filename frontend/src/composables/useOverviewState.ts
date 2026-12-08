@@ -1,8 +1,8 @@
 import { computed, ref, shallowRef, watch, type ShallowRef } from "vue";
-import { getLibrary, getMediathek } from "../api";
+import { getLibrary } from "../api";
 import { t } from "../i18n";
 import { metadataIndexPresentation } from "../metadataIndexPresentation";
-import type { LibraryResponse, LibraryRow, MediathekRow, TimerRecord, TimerResponse } from "../types";
+import type { LibraryResponse, LibraryRow, TimerRecord, TimerResponse } from "../types";
 import {
   episodeNumberInName,
   errorMessage,
@@ -51,7 +51,6 @@ const GLOBAL_SERVER_SORTED: readonly GlobalSortField[] = [
   "audio",
 ];
 
-export type MediathekSortField = "channel" | "topic" | "title" | "recorded" | "length";
 
 export interface UseOverviewStateDeps {
   timers: ShallowRef<TimerResponse>;
@@ -69,13 +68,6 @@ export function useOverviewState(deps: UseOverviewStateDeps) {
   const globalLoading = ref(false);
   const globalLibrary = shallowRef<LibraryRow[]>([]);
   const globalRecordings = shallowRef<LibraryRow[]>([]);
-  const globalMediathek = shallowRef<MediathekRow[]>([]);
-  const globalMediathekError = ref("");
-  const globalMediathekWarnings = ref<string[]>([]);
-  const globalMediathekTotal = ref(0);
-  const mediathekSortField = ref<MediathekSortField>("recorded");
-  const mediathekSortDescending = ref(true);
-  const mediathekPage = ref(0);
   const globalError = ref("");
 
   // Filters
@@ -110,31 +102,6 @@ export function useOverviewState(deps: UseOverviewStateDeps) {
 
   const globalOffset = computed(() => globalPage.value * globalLimit.value);
 
-  function mediathekServerSort(): string {
-    return mediathekSortDescending.value
-      ? `${mediathekSortField.value}-desc`
-      : mediathekSortField.value;
-  }
-
-  const mediathekPageCount = computed(() =>
-    Math.max(1, Math.ceil(globalMediathekTotal.value / globalLimit.value)),
-  );
-
-  function toggleMediathekSort(field: MediathekSortField): void {
-    if (mediathekSortField.value === field) {
-      mediathekSortDescending.value = !mediathekSortDescending.value;
-    } else {
-      mediathekSortField.value = field;
-      mediathekSortDescending.value = field === "recorded";
-    }
-    mediathekPage.value = 0;
-    void runGlobalSearch(true);
-  }
-
-  function mediathekGoToPage(page: number): void {
-    mediathekPage.value = Math.max(0, Math.min(page, mediathekPageCount.value - 1));
-    void runGlobalSearch();
-  }
 
   // Canonical backend genres so the filter is populated before the first search
   // and on pages that do not contain every genre.
@@ -304,11 +271,6 @@ export function useOverviewState(deps: UseOverviewStateDeps) {
       globalTotal.value = 0;
       globalMetadataIndex.value = undefined;
       globalTotalExact.value = true;
-      globalMediathek.value = [];
-      globalMediathekError.value = "";
-      globalMediathekWarnings.value = [];
-      globalMediathekTotal.value = 0;
-      mediathekPage.value = 0;
       return;
     }
     if (globalTimer) clearTimeout(globalTimer);
@@ -318,8 +280,8 @@ export function useOverviewState(deps: UseOverviewStateDeps) {
       globalLoading.value = true;
       const minMinutes = trimmed(globalMinMinutes.value) ? Number(globalMinMinutes.value) : null;
       const maxMinutes = trimmed(globalMaxMinutes.value) ? Number(globalMaxMinutes.value) : null;
-      const [libraryOutcome, mediathekOutcome] = await Promise.allSettled([
-        getLibrary({
+      try {
+        const result = await getLibrary({
           q: needle,
           sort: globalServerSort(),
           limit: globalLimit.value,
@@ -347,21 +309,8 @@ export function useOverviewState(deps: UseOverviewStateDeps) {
             : null,
           markStatus: globalMarkStatus.value,
           pending: true,
-        }),
-        needle
-          ? getMediathek({
-              q: needle,
-              sort: mediathekServerSort(),
-              limit: globalLimit.value,
-              offset: mediathekPage.value * globalLimit.value,
-              minMinutes,
-              maxMinutes,
-            })
-          : Promise.resolve(null),
-      ]);
-      if (sequence !== globalSequence) return;
-      if (libraryOutcome.status === "fulfilled") {
-        const result = libraryOutcome.value;
+        });
+        if (sequence !== globalSequence) return;
         globalLibrary.value = result.recordings;
         globalRecordings.value = result.pending ?? [];
         globalTotal.value = result.total;
@@ -369,24 +318,12 @@ export function useOverviewState(deps: UseOverviewStateDeps) {
         globalTotalExact.value = result.total_exact ?? true;
         globalSortApplied.value = result.sort_applied ?? true;
         globalSortLimited.value = result.sort_limited ?? false;
-      } else {
-        globalError.value = errorMessage(libraryOutcome.reason);
+      } catch (error) {
+        if (sequence !== globalSequence) return;
+        globalError.value = errorMessage(error);
+      } finally {
+        if (sequence === globalSequence) globalLoading.value = false;
       }
-      if (mediathekOutcome.status === "fulfilled" && mediathekOutcome.value) {
-        globalMediathek.value = mediathekOutcome.value.rows;
-        globalMediathekTotal.value = mediathekOutcome.value.total;
-        globalMediathekWarnings.value = mediathekOutcome.value.warnings ?? [];
-        globalMediathekError.value = "";
-      } else {
-        globalMediathek.value = [];
-        globalMediathekTotal.value = 0;
-        globalMediathekWarnings.value = [];
-        globalMediathekError.value =
-          needle && mediathekOutcome.status === "rejected"
-            ? errorMessage(mediathekOutcome.reason)
-            : "";
-      }
-      if (sequence === globalSequence) globalLoading.value = false;
     }, TYPING_PAUSE_MS);
   }
 
@@ -511,17 +448,6 @@ export function useOverviewState(deps: UseOverviewStateDeps) {
     globalLoading,
     globalLibrary,
     globalRecordings,
-    globalMediathek,
-    globalMediathekError,
-    globalMediathekWarnings,
-    globalMediathekTotal,
-    mediathekSortField,
-    mediathekSortDescending,
-    mediathekPage,
-    mediathekPageCount,
-    mediathekServerSort,
-    toggleMediathekSort,
-    mediathekGoToPage,
     globalError,
     globalFrom,
     globalTo,

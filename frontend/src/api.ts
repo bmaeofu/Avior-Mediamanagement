@@ -498,6 +498,7 @@ export function getMediathek(query: {
   offset?: number;
   minMinutes?: number | null;
   maxMinutes?: number | null;
+  future?: boolean;
 }): Promise<MediathekResponse> {
   const params = new URLSearchParams();
   params.set("q", query.q);
@@ -506,7 +507,18 @@ export function getMediathek(query: {
   params.set("offset", String(query.offset ?? 0));
   if (query.minMinutes != null) params.set("min_minutes", String(query.minMinutes));
   if (query.maxMinutes != null) params.set("max_minutes", String(query.maxMinutes));
+  if (query.future !== undefined) params.set("future", String(query.future));
   return request(`/api/mediathek?${params.toString()}`);
+}
+
+export function getMediathekChannels(): Promise<{ channels: string[] }> {
+  return request("/api/mediathek/channels");
+}
+
+export function getMediathekTopics(channel?: string | null): Promise<{ topics: string[] }> {
+  const params = new URLSearchParams();
+  if (channel) params.set("channel", channel);
+  return request(`/api/mediathek/topics?${params.toString()}`);
 }
 
 

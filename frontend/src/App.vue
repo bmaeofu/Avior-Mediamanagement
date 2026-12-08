@@ -25,6 +25,7 @@ import HousekeepingView from "./views/HousekeepingView.vue";
 import LibraryView from "./views/LibraryView.vue";
 import LogView from "./views/LogView.vue";
 import MovieDbView from "./views/MovieDbView.vue";
+import MediathekView from "./views/MediathekView.vue";
 import OverviewView from "./views/OverviewView.vue";
 import PlanningView from "./views/PlanningView.vue";
 import TimersView from "./views/TimersView.vue";
@@ -46,6 +47,7 @@ const TAB_COMPONENTS: Record<string, Component> = {
   configuration: ConfigView,
   library: LibraryView,
   "movie-db": MovieDbView,
+  mediathek: MediathekView,
   clean: HousekeepingView,
   decisions: PlanningView,
   timers: TimersView,

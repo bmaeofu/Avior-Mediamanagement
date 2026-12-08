@@ -138,6 +138,28 @@ def normalize_result(payload: dict[str, Any], excludes: Sequence[str] = ()) -> d
     }
 
 
+
+async def fetch_mediathek_options(
+    base_url: str,
+    kind: str,
+    *,
+    channel: str | None = None,
+    transport: httpx.AsyncTransport | None = None,
+) -> list[str]:
+    """Return MVW channels or topics for the filter dropdowns."""
+    if kind not in {"channels", "topics"}:
+        raise ValueError(f"unsupported MVW option list: {kind}")
+    params = {"channel": channel} if channel and kind == "topics" else None
+    async with httpx.AsyncClient(
+        base_url=base_url, timeout=10.0, trust_env=False, transport=transport
+    ) as client:
+        response = await client.get(f"/api/{kind}", params=params)
+    response.raise_for_status()
+    payload = response.json()
+    if payload.get("error"):
+        raise MediathekError(str(payload["error"]))
+    return [str(value) for value in payload.get(kind) or [] if str(value).strip()]
+
 async def search_mediathek(
     base_url: str,
     query: str,
@@ -147,6 +169,7 @@ async def search_mediathek(
     offset: int = 0,
     min_minutes: float | None = None,
     max_minutes: float | None = None,
+    future: bool = False,
     transport: httpx.AsyncTransport | None = None,
 ) -> dict[str, Any]:
     """Query MVW with only allow-listed fields and bounded pagination."""
@@ -156,7 +179,7 @@ async def search_mediathek(
         "queries": queries,
         "sortBy": sort_by,
         "sortOrder": sort_order,
-        "future": False,
+        "future": future,
         "size": max(1, min(200, int(limit))),
         "offset": max(0, min(100_000, int(offset))),
     }

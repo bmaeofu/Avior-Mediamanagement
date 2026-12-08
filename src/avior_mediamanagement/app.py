@@ -316,7 +316,7 @@ from .reconcile import (
     reconcile_timers,
 )
 from .applog import ApplicationLog
-from .mediathek import MediathekError, search_mediathek
+from .mediathek import MediathekError, fetch_mediathek_options, search_mediathek
 from .auth import ROLE_ADMIN, ROLE_RO, User, UserStore
 from .auth_service import (
     ACCESS as ACCESS,
@@ -3438,6 +3438,11 @@ def create_app(
         # without one. No other data is exposed here.
         return {"status": "ok", **deploy_info()}
 
+    def mediathek_base_url() -> str:
+        return (
+            environment_values.get("MEDIATHEKVIEWWEB_URL") or "http://mediathekviewweb:8000"
+        ).strip()
+
     @app.get("/api/mediathek")
     async def get_mediathek(
         request: Request,
@@ -3447,13 +3452,12 @@ def create_app(
         offset: int = 0,
         min_minutes: float | None = None,
         max_minutes: float | None = None,
+        future: bool = False,
     ):
         """Search MediathekViewWeb through the server, never from the browser."""
         if auth.current_user(request) is None:
             raise HTTPException(status_code=401, detail="Anmeldung erforderlich")
-        base_url = (
-            environment_values.get("MEDIATHEKVIEWWEB_URL") or "http://mediathekviewweb:8000"
-        ).strip()
+        base_url = mediathek_base_url()
         try:
             return await search_mediathek(
                 base_url,
@@ -3463,6 +3467,7 @@ def create_app(
                 offset=offset,
                 min_minutes=min_minutes,
                 max_minutes=max_minutes,
+                future=future,
             )
         except MediathekError as exc:
             raise HTTPException(status_code=503, detail=str(exc)) from exc
@@ -3471,6 +3476,31 @@ def create_app(
             raise HTTPException(status_code=status, detail=f"MediathekViewWeb: {exc.response.status_code}") from exc
         except httpx.HTTPError as exc:
             raise HTTPException(status_code=502, detail=f"MediathekViewWeb nicht erreichbar: {exc}") from exc
+
+    @app.get("/api/mediathek/channels")
+    async def get_mediathek_channels(request: Request):
+        """Channel list for the dedicated Mediathek filter."""
+        if auth.current_user(request) is None:
+            raise HTTPException(status_code=401, detail="Anmeldung erforderlich")
+        try:
+            return {"channels": await fetch_mediathek_options(mediathek_base_url(), "channels")}
+        except (MediathekError, httpx.HTTPError) as exc:
+            raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+    @app.get("/api/mediathek/topics")
+    async def get_mediathek_topics(request: Request, channel: str | None = None):
+        """Topic list for the dedicated Mediathek filter."""
+        if auth.current_user(request) is None:
+            raise HTTPException(status_code=401, detail="Anmeldung erforderlich")
+        try:
+            return {
+                "topics": await fetch_mediathek_options(
+                    mediathek_base_url(), "topics", channel=channel
+                )
+            }
+        except (MediathekError, httpx.HTTPError) as exc:
+            raise HTTPException(status_code=502, detail=str(exc)) from exc
+
 
     @app.get("/api/status")
     async def get_status():

@@ -21,7 +21,7 @@ import { useRowSelection } from "../composables/useRowSelection";
 import { t, tServer } from "../i18n";
 import { formatServiceTimeOnly } from "../time";
 import { timerDurationMinutes } from "../timerPolicy";
-import type { LibraryRow, MediathekRow, TimerRecord } from "../types";
+import type { LibraryRow, TimerRecord } from "../types";
 import LibraryMoveDialog from "./LibraryMoveDialog.vue";
 
 const { core, overview, library, marks, dialogs, timers, config } = useAppState();
@@ -44,10 +44,6 @@ const recordingSelection = useRowSelection<LibraryRow>(
   () => overview.globalRecordings.value,
   (row) => row.path,
 );
-const mediathekSelection = useRowSelection<MediathekRow>(
-  () => overview.globalMediathek.value,
-  (row) => row.id,
-);
 const timerSelection = useRowSelection<TimerRecord>(
   () => overview.globalTimerRows.value,
   timerRowKey,
@@ -55,7 +51,6 @@ const timerSelection = useRowSelection<TimerRecord>(
 
 const selectedLibraryRow = librarySelection.selectedRow;
 const selectedRecordingRow = recordingSelection.selectedRow;
-const selectedMediathekRow = mediathekSelection.selectedRow;
 const selectedTimerRow = timerSelection.selectedRow;
 
 watch(
@@ -175,35 +170,6 @@ const recordingColumns = computed<DataTableColumn<LibraryRow>[]>(() => [
   },
 ]);
 
-// MediathekViewWeb table (server-side sort with its own state per AGENTS.md)
-const mediathekColumns = computed<DataTableColumn<MediathekRow>[]>(() => [
-  { key: "channel", label: t("Channel"), sortBy: (row) => row.channel || null, minWidth: "90px" },
-  { key: "topic", label: t("Topic"), sortBy: (row) => row.topic || null, minWidth: "140px" },
-  { key: "title", label: t("Title"), sortBy: (row) => row.title || null, minWidth: "240px" },
-  {
-    key: "recorded",
-    label: t("Recorded"),
-    sortBy: (row) => row.recorded_at || null,
-    nowrap: true,
-  },
-  {
-    key: "length",
-    label: t("Length"),
-    sortBy: (row) => row.duration_minutes ?? null,
-    numeric: true,
-    align: "right",
-    nowrap: true,
-  },
-]);
-
-function onMediathekSort(key: string): void {
-  overview.toggleMediathekSort(key as Parameters<typeof overview.toggleMediathekSort>[0]);
-}
-
-function openMediathekFilm(row: MediathekRow | null): void {
-  if (!row) return;
-  window.open(row.url_website || row.url, "_blank", "noopener,noreferrer");
-}
 
 // Overview Timers table (independent client-side sort state)
 const timerColumns = computed<DataTableColumn<TimerRecord>[]>(() => [
@@ -852,89 +818,6 @@ function onGlobalLimitChange(value: number): void {
           </DataTable>
         </v-card>
 
-        <v-card class="table-card" elevation="0">
-          <div class="table-card-header">
-            <SectionHeader
-              :level="3"
-              :title="t('MediathekViewWeb')"
-              :subtitle="t('External search')"
-            >
-              <template #actions>
-                <div class="table-header-actions">
-                  <RowActionBtn
-                    tone="primary"
-                    icon="mdi-open-in-new"
-                    :disabled="!selectedMediathekRow"
-                    :title="
-                      selectedMediathekRow
-                        ? t('Open the film page')
-                        : t('Select a row first')
-                    "
-                    @click="openMediathekFilm(selectedMediathekRow)"
-                  >
-                    {{ t("Play") }}
-                  </RowActionBtn>
-                  <StatusPill tone="neutral">
-                    {{ overview.globalMediathekTotal.value }}
-                  </StatusPill>
-                </div>
-              </template>
-            </SectionHeader>
-          </div>
-          <v-alert
-            v-if="overview.globalMediathekError.value"
-            type="warning"
-            density="compact"
-            class="ma-3"
-          >
-            {{ t("MediathekViewWeb is indexing; retry shortly.") }}
-            {{ overview.globalMediathekError.value }}
-          </v-alert>
-          <v-alert
-            v-if="overview.globalMediathekWarnings.value.length"
-            type="info"
-            density="compact"
-            class="ma-3"
-          >
-            {{
-              t("Some search terms are not available in MediathekViewWeb: {terms}", {
-                terms: overview.globalMediathekWarnings.value.join(", "),
-              })
-            }}
-          </v-alert>
-          <DataTable
-            :rows="overview.globalMediathek.value"
-            :columns="mediathekColumns"
-            row-key="id"
-            server-sort
-            :sort-key="overview.mediathekSortField.value"
-            :sort-desc="overview.mediathekSortDescending.value"
-            :loading="overview.globalLoading.value"
-            row-clickable
-            :active-key="mediathekSelection.selectedKey.value"
-            :empty-text="t('No MediathekViewWeb results.')"
-            @update:sort="onMediathekSort"
-            @row-click="mediathekSelection.toggle"
-          >
-            <template #cell-recorded="{ row }">
-              <template v-if="row.recorded_at">{{ core.formatDate(row.recorded_at) }}</template>
-              <span v-else class="dt-empty-val">-</span>
-            </template>
-            <template #cell-length="{ row }">
-              <template v-if="row.duration_minutes">{{ `${row.duration_minutes} min` }}</template>
-              <span v-else class="dt-empty-val">-</span>
-            </template>
-          </DataTable>
-          <TablePager
-            v-if="overview.mediathekPageCount.value > 1"
-            :page="overview.mediathekPage.value + 1"
-            :page-size="overview.globalLimit.value"
-            :total="overview.globalMediathekTotal.value"
-            :page-size-options="[...overview.GLOBAL_PAGE_SIZES]"
-            @update:page="(page) => overview.mediathekGoToPage(page - 1)"
-            @update:page-size="onGlobalLimitChange"
-          />
-        </v-card>
 
         <v-card class="table-card" elevation="0">
           <div class="table-card-header">

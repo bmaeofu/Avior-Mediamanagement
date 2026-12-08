@@ -65,6 +65,8 @@ ACCESS: dict[str, dict[str, frozenset[str]]] = {
         "/api/chats": frozenset({"GET", "DELETE"}),
         "/api/play-helper.cmd": frozenset({"GET"}),
         "/api/mediathek": frozenset({"GET"}),
+        "/api/mediathek/channels": frozenset({"GET"}),
+        "/api/mediathek/topics": frozenset({"GET"}),
     },
     ROLE_TI: {
         "/api/status": frozenset({"GET"}),
@@ -79,6 +81,8 @@ ACCESS: dict[str, dict[str, frozenset[str]]] = {
         "/api/chats": frozenset({"GET", "DELETE"}),
         "/api/play-helper.cmd": frozenset({"GET"}),
         "/api/mediathek": frozenset({"GET"}),
+        "/api/mediathek/channels": frozenset({"GET"}),
+        "/api/mediathek/topics": frozenset({"GET"}),
         "/api/decisions": frozenset({"GET"}),
         "/api/includes": frozenset({"GET", "POST", "DELETE"}),
         "/api/exclusions": frozenset({"GET", "POST", "DELETE"}),

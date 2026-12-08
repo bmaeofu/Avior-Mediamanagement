@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 import httpx
 
 from avior_mediamanagement.mediathek import (
+    fetch_mediathek_options,
     normalize_result,
     search_mediathek,
     translate_query,
@@ -157,12 +158,19 @@ def test_the_endpoint_requires_a_session_and_uses_the_compose_url(tmp_path, monk
 
     monkeypatch.setattr("avior_mediamanagement.app.search_mediathek", fake_search)
 
+    async def fake_options(base_url: str, kind: str, **kwargs):
+        assert base_url == "http://mediathekviewweb:8000"
+        return {"channels": ["ARD"], "topics": ["Film"]}[kind]
+
+    monkeypatch.setattr("avior_mediamanagement.app.fetch_mediathek_options", fake_options)
+
     async def scenario() -> None:
         async with app.router.lifespan_context(app):
             async with httpx.AsyncClient(
                 transport=httpx.ASGITransport(app=app), base_url="http://test"
             ) as web:
                 assert (await web.get("/api/mediathek?q=Tatort")).status_code == 401
+                assert (await web.get("/api/mediathek/channels")).status_code == 401
                 login = await web.post(
                     "/api/auth/login",
                     json={"username": "admin", "password": "testpass-1"},
@@ -173,6 +181,56 @@ def test_the_endpoint_requires_a_session_and_uses_the_compose_url(tmp_path, monk
                 assert captured["base_url"] == "http://mediathekviewweb:8000"
                 assert captured["query"] == "Tatort"
                 assert captured["sort"] == "title"
+                assert captured["future"] is False
                 assert captured["limit"] == 5
+                channels = await web.get("/api/mediathek/channels")
+                assert channels.json() == {"channels": ["ARD"]}
+                topics = await web.get("/api/mediathek/topics?channel=ARD")
+                assert topics.json() == {"topics": ["Film"]}
+                await web.get("/api/mediathek?q=Tatort&future=true")
+                assert captured["future"] is True
 
     asyncio.run(scenario())
+
+
+def test_metadata_lists_are_proxied() -> None:
+    seen: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request.url.path)
+        if request.url.path.endswith("channels"):
+            return httpx.Response(200, json={"error": None, "channels": ["ARD", "ZDF"]})
+        return httpx.Response(200, json={"error": None, "topics": ["Tatort", "Film"]})
+
+    transport = httpx.MockTransport(handler)
+    channels = asyncio.run(fetch_mediathek_options("http://mvw:8000", "channels", transport=transport))
+    topics = asyncio.run(
+        fetch_mediathek_options("http://mvw:8000", "topics", channel="ARD", transport=transport)
+    )
+
+    assert channels == ["ARD", "ZDF"]
+    assert topics == ["Tatort", "Film"]
+    assert seen == ["/api/channels", "/api/topics"]
+
+
+def test_future_filter_is_forwarded() -> None:
+    seen: dict[str, object] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        import json
+
+        seen.update(json.loads(request.content))
+        return httpx.Response(
+            200,
+            json={"result": {"results": [], "queryInfo": {}}, "err": None},
+        )
+
+    asyncio.run(
+        search_mediathek(
+            "http://mvw:8000",
+            "Tatort",
+            future=True,
+            transport=httpx.MockTransport(handler),
+        )
+    )
+    assert seen["future"] is True
