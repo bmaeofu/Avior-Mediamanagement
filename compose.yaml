@@ -201,9 +201,8 @@ services:
     container_name: mediathekviewweb-valkey
     restart: unless-stopped
     user: "${PUID:-99}:${PGID:-100}"
-    command: ["--save", "60", "1"]
-    # Namespaced kernel setting: avoids the host-wide vm.overcommit_memory change.
-    sysctls:
-      vm.overcommit_memory: "1"
+    # No background saves: the index is rebuilt from the filmliste, and this
+    # avoids the host-wide overcommit setting UNRAID does not namespace.
+    command: ["--save", "", "--appendonly", "no"]
     volumes:
       - /mnt/user/appdata/avior_mediamanagement/mediathekviewweb/valkey:/data:rw

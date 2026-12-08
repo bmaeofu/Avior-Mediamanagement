@@ -128,7 +128,8 @@ Add MediathekViewWeb (web UI + JSON API) to `C:/repos/DVBviewer_timer` as a thir
        container_name: mediathekviewweb-valkey
        restart: unless-stopped
       user: "${PUID:-99}:${PGID:-100}"
-       command: ["--save", "60", "1"]
+      # No save/AOF: the index is rebuilt and no host sysctl is needed.
+      command: ["--save", "", "--appendonly", "no"]
        volumes:
          - /mnt/user/appdata/avior_mediamanagement/mediathekviewweb/valkey:/data:rw
    ```
