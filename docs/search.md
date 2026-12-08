@@ -49,13 +49,13 @@ and do not share a title head with two other entries.
 | List | Fields it can evaluate |
 | --- | --- |
 | Media library, overview cross-search | name, path, extension, file time, `series:yes` |
-| Mediathek tab (dedicated search) | channel, topic, title, description, duration; no file paths, ratings, marks or `series:yes` |
+| Overview cross-search and the Mediathek tab | channel, topic, title, description, duration; no file paths, ratings, marks or `series:yes` |
 | Timer list, timer plan | name only (timers do not have a path or a file time) |
 
 A list ignores any field term it cannot evaluate. On the timer lists, `path:`, `ext:`, and
 `dm:` have no effect.
 
-The dedicated Mediathek tab uses its own query grammar, documented in the tab's Help dialog. The Avior proxy maps plain terms, `|`, `!`, `channel:`, `topic:`, `title:` and `description:` into MVW queries and reports `path:`, `dm:`, `ext:` and `series:` as unavailable. Terms are combined with AND; `|` means OR; quoted phrases keep spaces. Negations are applied locally to the returned rows; a `*` is forwarded as text and is not the Everything wildcard here. A `503` means the external index is still building. Each result offers `HD`, `SD` and `LQ` browser streams plus `CC` for subtitles when those URLs exist; the Play button opens the best available stream.
+The dedicated Mediathek tab uses its own query grammar, documented in the tab's Help dialog. The Overview cross-search sends its text query to the same proxy and shows the matches in a separate, independently sortable group with identical stream buttons. The Avior proxy maps plain terms, `|`, `!`, `channel:`, `topic:`, `title:` and `description:` into MVW queries and reports `path:`, `dm:`, `ext:` and `series:` as unavailable. Terms are combined with AND; `|` means OR; quoted phrases keep spaces. Negations are applied locally to the returned rows; a `*` is forwarded as text and is not the Everything wildcard here. A `503` means the external index is still building. Each result offers `HD`, `SD` and `LQ` browser streams plus `CC` for subtitles when those URLs exist; the Play button opens the best available stream.
 
 ## Examples
 

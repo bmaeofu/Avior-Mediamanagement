@@ -1,0 +1,133 @@
+<script setup lang="ts">
+import { computed } from "vue";
+import { DataTable, type DataTableColumn } from "./ui";
+import { useAppState } from "../composables/useAppState";
+import { t } from "../i18n";
+import type { MediathekRow, MediathekSortField } from "../types";
+
+const props = withDefaults(
+  defineProps<{
+    rows: MediathekRow[];
+    sortField: MediathekSortField;
+    sortDescending: boolean;
+    loading?: boolean;
+    activeKey?: string | null;
+    emptyText?: string;
+  }>(),
+  { loading: false, activeKey: null, emptyText: undefined },
+);
+
+const emit = defineEmits<{
+  (event: "update:sort", field: string): void;
+  (event: "row-click", row: MediathekRow): void;
+}>();
+
+const { core } = useAppState();
+
+const columns = computed<DataTableColumn<MediathekRow>[]>(() => [
+  {
+    key: "channel",
+    label: t("Channel"),
+    sortBy: (row) => row.channel || null,
+    minWidth: "100px",
+  },
+  { key: "topic", label: t("Topic"), sortBy: (row) => row.topic || null, minWidth: "160px" },
+  { key: "title", label: t("Title"), sortBy: (row) => row.title || null, minWidth: "260px" },
+  {
+    key: "recorded",
+    label: t("Recorded"),
+    sortBy: (row) => row.recorded_at || null,
+    nowrap: true,
+  },
+  {
+    key: "length",
+    label: t("Length"),
+    sortBy: (row) => row.duration_minutes ?? null,
+    numeric: true,
+    align: "right",
+    nowrap: true,
+  },
+  { key: "stream", label: t("Play"), sortable: false, align: "right", nowrap: true },
+]);
+
+function openStream(url: string | null | undefined): void {
+  if (!url) return;
+  window.open(url, "_blank", "noopener,noreferrer");
+}
+</script>
+
+<template>
+  <DataTable
+    :rows="props.rows"
+    :columns="columns"
+    row-key="id"
+    server-sort
+    :sort-key="props.sortField"
+    :sort-desc="props.sortDescending"
+    :loading="props.loading"
+    row-clickable
+    :active-key="props.activeKey"
+    :empty-text="props.emptyText ?? t('No MediathekViewWeb results.')"
+    @update:sort="(field: string) => emit('update:sort', field)"
+    @row-click="(row: MediathekRow) => emit('row-click', row)"
+  >
+    <template #cell-recorded="{ row }">
+      <template v-if="row.recorded_at">{{ core.formatDate(row.recorded_at) }}</template>
+      <span v-else class="dt-empty-val">-</span>
+    </template>
+    <template #cell-length="{ row }">
+      <template v-if="row.duration_minutes">{{ `${row.duration_minutes} min` }}</template>
+      <span v-else class="dt-empty-val">-</span>
+    </template>
+    <template #cell-stream="{ row }">
+      <div class="stream-actions">
+        <v-btn
+          v-if="row.url_hd"
+          class="stream-btn"
+          size="x-small"
+          variant="tonal"
+          :title="t('HD stream')"
+          @click.stop="openStream(row.url_hd)"
+        >HD</v-btn>
+        <v-btn
+          v-if="row.url_sd"
+          class="stream-btn"
+          size="x-small"
+          variant="tonal"
+          :title="t('SD stream')"
+          @click.stop="openStream(row.url_sd)"
+        >SD</v-btn>
+        <v-btn
+          v-if="row.url_lq"
+          class="stream-btn"
+          size="x-small"
+          variant="tonal"
+          :title="t('Low quality stream')"
+          @click.stop="openStream(row.url_lq)"
+        >LQ</v-btn>
+        <v-btn
+          v-if="row.url_cc"
+          class="stream-btn"
+          size="x-small"
+          variant="tonal"
+          :title="t('Subtitles')"
+          @click.stop="openStream(row.url_cc)"
+        >CC</v-btn>
+      </div>
+    </template>
+  </DataTable>
+</template>
+
+<style scoped>
+.stream-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 4px;
+}
+.stream-btn {
+  min-width: 34px;
+  padding: 0 6px;
+  font-size: 11px;
+  letter-spacing: 0.02em;
+}
+</style>

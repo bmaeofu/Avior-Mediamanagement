@@ -1,24 +1,20 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from "vue";
 import {
-  DataTable,
   FilterBar,
   RowActionBtn,
   SectionHeader,
   StatusPill,
   TablePager,
-  type DataTableColumn,
 } from "../components/ui";
+import MediathekResultsTable from "../components/MediathekResultsTable.vue";
 import { getMediathek, getMediathekChannels, getMediathekTopics } from "../api";
 import { errorMessage } from "../composables/formatters";
-import { useAppState } from "../composables/useAppState";
 import { useRowSelection } from "../composables/useRowSelection";
 import { t } from "../i18n";
-import type { MediathekRow } from "../types";
+import type { MediathekRow, MediathekSortField } from "../types";
 
-type SortField = "channel" | "topic" | "title" | "recorded" | "length";
 
-const { core } = useAppState();
 const PAGE_SIZES = [25, 50, 100, 200];
 const TYPING_PAUSE_MS = 500;
 
@@ -28,7 +24,7 @@ const topic = ref<string | null>(null);
 const minMinutes = ref("");
 const maxMinutes = ref("");
 const future = ref(false);
-const sortField = ref<SortField>("recorded");
+const sortField = ref<MediathekSortField>("recorded");
 const sortDescending = ref(true);
 const page = ref(0);
 const limit = ref(100);
@@ -49,31 +45,6 @@ const selection = useRowSelection<MediathekRow>(() => rows.value, (row) => row.i
 const selected = selection.selectedRow;
 const pageCount = computed(() => Math.max(1, Math.ceil(total.value / limit.value)));
 
-const columns = computed<DataTableColumn<MediathekRow>[]>(() => [
-  {
-    key: "channel",
-    label: t("Channel"),
-    sortBy: (row) => row.channel || null,
-    minWidth: "100px",
-  },
-  { key: "topic", label: t("Topic"), sortBy: (row) => row.topic || null, minWidth: "160px" },
-  { key: "title", label: t("Title"), sortBy: (row) => row.title || null, minWidth: "260px" },
-  {
-    key: "recorded",
-    label: t("Recorded"),
-    sortBy: (row) => row.recorded_at || null,
-    nowrap: true,
-  },
-  {
-    key: "length",
-    label: t("Length"),
-    sortBy: (row) => row.duration_minutes ?? null,
-    numeric: true,
-    align: "right",
-    nowrap: true,
-  },
-  { key: "stream", label: t("Play"), sortable: false, align: "right", nowrap: true },
-]);
 
 const sortOptions = computed(() => [
   { value: "recorded-desc", title: t("Newest first") },
@@ -146,7 +117,7 @@ function search(resetPage = false): void {
 }
 
 function onSort(key: string): void {
-  const field = key as SortField;
+  const field = key as MediathekSortField;
   if (sortField.value === field) {
     sortDescending.value = !sortDescending.value;
   } else {
@@ -158,7 +129,7 @@ function onSort(key: string): void {
 
 function onSortPreset(value: string): void {
   const [field, direction] = value.split("-");
-  sortField.value = field as SortField;
+  sortField.value = field as MediathekSortField;
   sortDescending.value = direction === "desc";
   search(true);
 }
@@ -320,65 +291,15 @@ onMounted(loadOptions);
           })
         }}
       </v-alert>
-      <DataTable
+      <MediathekResultsTable
         :rows="rows"
-        :columns="columns"
-        row-key="id"
-        server-sort
-        :sort-key="sortField"
-        :sort-desc="sortDescending"
+        :sort-field="sortField"
+        :sort-descending="sortDescending"
         :loading="loading"
-        row-clickable
         :active-key="selection.selectedKey.value"
-        :empty-text="t('No MediathekViewWeb results.')"
         @update:sort="onSort"
         @row-click="selection.toggle"
-      >
-        <template #cell-recorded="{ row }">
-          <template v-if="row.recorded_at">{{ core.formatDate(row.recorded_at) }}</template>
-          <span v-else class="dt-empty-val">-</span>
-        </template>
-        <template #cell-length="{ row }">
-          <template v-if="row.duration_minutes">{{ `${row.duration_minutes} min` }}</template>
-          <span v-else class="dt-empty-val">-</span>
-        </template>
-        <template #cell-stream="{ row }">
-          <div class="stream-actions">
-            <v-btn
-              v-if="row.url_hd"
-              class="stream-btn"
-              size="x-small"
-              variant="tonal"
-              :title="t('HD stream')"
-              @click.stop="openStream(row.url_hd)"
-            >HD</v-btn>
-            <v-btn
-              v-if="row.url_sd"
-              class="stream-btn"
-              size="x-small"
-              variant="tonal"
-              :title="t('SD stream')"
-              @click.stop="openStream(row.url_sd)"
-            >SD</v-btn>
-            <v-btn
-              v-if="row.url_lq"
-              class="stream-btn"
-              size="x-small"
-              variant="tonal"
-              :title="t('Low quality stream')"
-              @click.stop="openStream(row.url_lq)"
-            >LQ</v-btn>
-            <v-btn
-              v-if="row.url_cc"
-              class="stream-btn"
-              size="x-small"
-              variant="tonal"
-              :title="t('Subtitles')"
-              @click.stop="openStream(row.url_cc)"
-            >CC</v-btn>
-          </div>
-        </template>
-      </DataTable>
+      />
       <TablePager
         v-if="pageCount > 1"
         :page="page + 1"
@@ -456,17 +377,6 @@ onMounted(loadOptions);
 .help-table th {
   white-space: nowrap;
   font-family: monospace;
-}
-.stream-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 4px;
-}
-.stream-btn {
-  min-width: 34px;
-  padding: 0 6px;
-  font-size: 11px;
-  letter-spacing: 0.02em;
 }
 </style>
 

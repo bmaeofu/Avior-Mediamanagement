@@ -2,6 +2,7 @@
 import { computed, watch } from "vue";
 import DateField from "../components/DateField.vue";
 import SearchHelp from "../components/SearchHelp.vue";
+import MediathekResultsTable from "../components/MediathekResultsTable.vue";
 import {
   DataTable,
   EmptyState,
@@ -21,7 +22,7 @@ import { useRowSelection } from "../composables/useRowSelection";
 import { t, tServer } from "../i18n";
 import { formatServiceTimeOnly } from "../time";
 import { timerDurationMinutes } from "../timerPolicy";
-import type { LibraryRow, TimerRecord } from "../types";
+import type { LibraryRow, MediathekRow, MediathekSortField, TimerRecord } from "../types";
 import LibraryMoveDialog from "./LibraryMoveDialog.vue";
 
 const { core, overview, library, marks, dialogs, timers, config } = useAppState();
@@ -44,6 +45,10 @@ const recordingSelection = useRowSelection<LibraryRow>(
   () => overview.globalRecordings.value,
   (row) => row.path,
 );
+const mediathekSelection = useRowSelection<MediathekRow>(
+  () => overview.globalMediathek.value,
+  (row) => row.id,
+);
 const timerSelection = useRowSelection<TimerRecord>(
   () => overview.globalTimerRows.value,
   timerRowKey,
@@ -52,6 +57,10 @@ const timerSelection = useRowSelection<TimerRecord>(
 const selectedLibraryRow = librarySelection.selectedRow;
 const selectedRecordingRow = recordingSelection.selectedRow;
 const selectedTimerRow = timerSelection.selectedRow;
+watch(
+  [() => overview.mediathekPage.value, () => overview.globalLimit.value],
+  () => mediathekSelection.clear(),
+);
 
 watch(
   [() => overview.globalPage.value, () => overview.globalLimit.value],
@@ -230,6 +239,10 @@ const globalGenres: string[] = [...overview.globalGenres];
 function onGlobalLimitChange(value: number): void {
   overview.globalLimit.value = value;
   void overview.runGlobalSearch(true);
+}
+
+function onMediathekSort(field: string): void {
+  overview.toggleMediathekSort(field as MediathekSortField);
 }
 </script>
 
@@ -816,6 +829,59 @@ function onGlobalLimitChange(value: number): void {
               <span v-else class="dt-empty-val">-</span>
             </template>
           </DataTable>
+        </v-card>
+
+
+        <v-card v-if="overview.globalQuery.value.trim()" class="table-card" elevation="0">
+          <div class="table-card-header">
+            <SectionHeader
+              :level="3"
+              :title="t('MediathekViewWeb')"
+              :subtitle="t('Matching broadcasts in the Mediathek')"
+            >
+              <template #actions>
+                <StatusPill tone="neutral">{{ overview.globalMediathekTotal.value }}</StatusPill>
+              </template>
+            </SectionHeader>
+          </div>
+          <v-alert
+            v-if="overview.globalMediathekError.value"
+            type="warning"
+            density="compact"
+            class="ma-3"
+          >
+            {{ overview.globalMediathekError.value }}
+          </v-alert>
+          <v-alert
+            v-if="overview.globalMediathekWarnings.value.length"
+            type="info"
+            density="compact"
+            class="ma-3"
+          >
+            {{
+              t("Some search terms are not available in MediathekViewWeb: {terms}", {
+                terms: overview.globalMediathekWarnings.value.join(", "),
+              })
+            }}
+          </v-alert>
+          <MediathekResultsTable
+            :rows="overview.globalMediathek.value"
+            :sort-field="overview.mediathekSortField.value"
+            :sort-descending="overview.mediathekSortDescending.value"
+            :loading="overview.globalLoading.value"
+            :active-key="mediathekSelection.selectedKey.value"
+            @update:sort="onMediathekSort"
+            @row-click="mediathekSelection.toggle"
+          />
+          <TablePager
+            v-if="overview.mediathekPageCount.value > 1"
+            :page="overview.mediathekPage.value + 1"
+            :page-size="overview.globalLimit.value"
+            :total="overview.globalMediathekTotal.value"
+            :page-size-options="[...globalPageSizes]"
+            @update:page="(page: number) => overview.mediathekGoToPage(page - 1)"
+            @update:page-size="onGlobalLimitChange"
+          />
         </v-card>
 
 

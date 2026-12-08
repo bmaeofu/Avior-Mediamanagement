@@ -532,6 +532,8 @@ export interface MediathekRow {
   url_cc: string;
 }
 
+export type MediathekSortField = "channel" | "topic" | "title" | "recorded" | "length";
+
 export interface MediathekResponse {
   rows: MediathekRow[];
   total: number;
