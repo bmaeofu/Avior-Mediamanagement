@@ -40,7 +40,7 @@ RUN set -eu; \
     printf '%s' "$(git -C /app rev-parse HEAD)" > /app/.deploy-sha; \
     rm -rf /app/.git
 ARG GIT_TOKEN
-RUN set -eu; \
+RUN --mount=type=cache,target=/root/.cache/pip set -eu; \
     git_config_key=""; \
     if [ -n "$GIT_TOKEN" ]; then \
         token_urlenc="$(printf '%s' "$GIT_TOKEN" | sed 's/%/%25/g; s/@/%40/g; s/:/%3A/g; s/\//%2F/g')"; \
@@ -48,7 +48,7 @@ RUN set -eu; \
         git config --global "$git_config_key" "https://github.com/"; \
         unset token_urlenc; \
     fi; \
-    pip install --no-cache-dir .; \
+    pip install .; \
     if [ -n "$git_config_key" ]; then git config --global --unset-all "$git_config_key"; fi; \
     rm -f /root/.gitconfig
 EXPOSE 8080
