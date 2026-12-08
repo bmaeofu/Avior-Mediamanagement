@@ -242,13 +242,14 @@ onMounted(loadOptions);
           clearable
           class="filter-medium"
         />
-        <v-select
+        <v-combobox
           v-model="topic"
           :items="topics"
           :label="t('Topic')"
           density="compact"
           hide-details
           clearable
+          hide-no-data
           class="filter-medium"
         />
         <v-text-field
