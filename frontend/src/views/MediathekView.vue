@@ -72,6 +72,7 @@ const columns = computed<DataTableColumn<MediathekRow>[]>(() => [
     align: "right",
     nowrap: true,
   },
+  { key: "stream", label: t("Play"), sortable: false, align: "right", nowrap: true },
 ]);
 
 const sortOptions = computed(() => [
@@ -189,10 +190,15 @@ function reset(): void {
   void loadTopics(null);
 }
 
-function openFilm(): void {
+function openStream(url: string | null | undefined): void {
+  if (!url) return;
+  window.open(url, "_blank", "noopener,noreferrer");
+}
+
+function openBestStream(): void {
   const row = selected.value;
   if (!row) return;
-  window.open(row.url_website || row.url, "_blank", "noopener,noreferrer");
+  openStream(row.url_hd || row.url_sd || row.url_lq || row.url_website);
 }
 
 watch(channel, async (value) => {
@@ -296,8 +302,8 @@ onMounted(loadOptions);
                 tone="primary"
                 icon="mdi-open-in-new"
                 :disabled="!selected"
-                :title="selected ? t('Open the film page') : t('Select a row first')"
-                @click="openFilm"
+                :title="selected ? t('Open the best available stream') : t('Select a row first')"
+                @click="openBestStream"
               >
                 {{ t("Play") }}
               </RowActionBtn>
@@ -335,6 +341,42 @@ onMounted(loadOptions);
         <template #cell-length="{ row }">
           <template v-if="row.duration_minutes">{{ `${row.duration_minutes} min` }}</template>
           <span v-else class="dt-empty-val">-</span>
+        </template>
+        <template #cell-stream="{ row }">
+          <div class="stream-actions">
+            <v-btn
+              v-if="row.url_hd"
+              class="stream-btn"
+              size="x-small"
+              variant="tonal"
+              :title="t('HD stream')"
+              @click.stop="openStream(row.url_hd)"
+            >HD</v-btn>
+            <v-btn
+              v-if="row.url_sd"
+              class="stream-btn"
+              size="x-small"
+              variant="tonal"
+              :title="t('SD stream')"
+              @click.stop="openStream(row.url_sd)"
+            >SD</v-btn>
+            <v-btn
+              v-if="row.url_lq"
+              class="stream-btn"
+              size="x-small"
+              variant="tonal"
+              :title="t('Low quality stream')"
+              @click.stop="openStream(row.url_lq)"
+            >LQ</v-btn>
+            <v-btn
+              v-if="row.url_cc"
+              class="stream-btn"
+              size="x-small"
+              variant="tonal"
+              :title="t('Subtitles')"
+              @click.stop="openStream(row.url_cc)"
+            >CC</v-btn>
+          </div>
         </template>
       </DataTable>
       <TablePager
@@ -415,4 +457,16 @@ onMounted(loadOptions);
   white-space: nowrap;
   font-family: monospace;
 }
+.stream-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 4px;
+}
+.stream-btn {
+  min-width: 34px;
+  padding: 0 6px;
+  font-size: 11px;
+  letter-spacing: 0.02em;
+}
 </style>
+
