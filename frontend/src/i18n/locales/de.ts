@@ -1010,4 +1010,9 @@ export const de: Record<string, string> = {
   "Not supported by MediathekViewWeb": "Von MediathekViewWeb nicht unterstützt",
   "Duration fields are minutes. Upcoming broadcasts are excluded unless enabled.":
     "Die Dauerfelder sind Minuten. Künftige Sendungen sind ausgeschlossen, solange dies nicht aktiviert ist.",
+  "Open the best available stream": "Best verfügbaren Stream öffnen",
+  "HD stream": "HD-Stream",
+  "SD stream": "SD-Stream",
+  "Low quality stream": "Stream in niedriger Qualität",
+  Subtitles: "Untertitel",
 };

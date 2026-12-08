@@ -57,6 +57,7 @@ def test_result_rows_are_normalized_for_the_overview_table() -> None:
                     "url_video": "https://example.org/video.mp4",
                     "url_video_hd": "https://example.org/hd.mp4",
                     "url_video_low": "https://example.org/sd.mp4",
+                    "url_subtitle": "https://example.org/subtitle.vtt",
                 }
             ],
             "queryInfo": {"totalResults": 17},
@@ -76,6 +77,10 @@ def test_result_rows_are_normalized_for_the_overview_table() -> None:
     assert row["duration_minutes"] == 90
     assert row["quality"] == "HD"
     assert row["url"] == "https://example.org/hd.mp4"
+    assert row["url_hd"] == "https://example.org/hd.mp4"
+    assert row["url_sd"] == "https://example.org/video.mp4"
+    assert row["url_lq"] == "https://example.org/sd.mp4"
+    assert row["url_cc"] == "https://example.org/subtitle.vtt"
 
 
 def test_proxy_sends_an_allow_listed_payload_and_maps_errors() -> None:

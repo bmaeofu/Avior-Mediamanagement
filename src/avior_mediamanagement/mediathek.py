@@ -127,6 +127,10 @@ def normalize_result(payload: dict[str, Any], excludes: Sequence[str] = ()) -> d
                 "quality": "HD" if hd else "SD" if sd else "",
                 "url": str(hd or item.get("url_video") or sd or item.get("url_website") or ""),
                 "url_website": str(item.get("url_website") or ""),
+                "url_hd": str(item.get("url_video_hd") or ""),
+                "url_sd": str(item.get("url_video") or ""),
+                "url_lq": str(item.get("url_video_low") or ""),
+                "url_cc": str(item.get("url_subtitle") or ""),
             }
         )
     info = result.get("queryInfo") or {}

@@ -526,6 +526,10 @@ export interface MediathekRow {
   quality: string;
   url: string;
   url_website: string;
+  url_hd: string;
+  url_sd: string;
+  url_lq: string;
+  url_cc: string;
 }
 
 export interface MediathekResponse {
