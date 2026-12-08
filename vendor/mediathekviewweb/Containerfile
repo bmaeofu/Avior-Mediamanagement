@@ -7,7 +7,8 @@ RUN git clone --depth 1 --branch "${UPSTREAM_REF}" https://github.com/mediathekv
 COPY browser-uuid.patch /tmp/browser-uuid.patch
 COPY server-no-block.patch /tmp/server-no-block.patch
 COPY toggle-uuid.patch /tmp/toggle-uuid.patch
-RUN git apply /tmp/browser-uuid.patch && git apply /tmp/server-no-block.patch && git apply /tmp/toggle-uuid.patch
+COPY cookie-no-prompt.patch /tmp/cookie-no-prompt.patch
+RUN git apply /tmp/browser-uuid.patch && git apply /tmp/server-no-block.patch && git apply /tmp/toggle-uuid.patch && git apply /tmp/cookie-no-prompt.patch
 
 RUN npm ci --prefix server
 RUN npm run build --prefix server
