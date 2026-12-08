@@ -1,0 +1,178 @@
+"""The Avior search speaks to MediathekViewWeb through one allow-listed proxy."""
+
+from __future__ import annotations
+
+import asyncio
+from datetime import datetime, timezone
+
+import httpx
+
+from avior_mediamanagement.mediathek import (
+    normalize_result,
+    search_mediathek,
+    translate_query,
+)
+
+
+def test_everything_terms_become_mvw_queries_and_exclusions() -> None:
+    queries, excludes, warnings = translate_query("Tatort !Trailer | Lindenstraße", 200)
+
+    assert queries == [
+        {"fields": ["channel", "topic", "title", "description"], "query": "Tatort"},
+        {"fields": ["channel", "topic", "title", "description"], "query": "Lindenstraße"},
+    ]
+    assert excludes == ["trailer"]
+    assert warnings == []
+
+
+def test_unsupported_field_terms_are_reported_not_sent(tmp_path=None) -> None:
+    queries, _excludes, warnings = translate_query("Tatort path:transcoded dm:7d", 200)
+
+    assert queries[0]["query"] == "Tatort"
+    assert "path:transcoded" in warnings
+    assert "dm:7d" in warnings
+
+
+def test_channel_field_uses_the_mvw_channel_field() -> None:
+    queries, _excludes, warnings = translate_query("channel:ZDF Tatort", 200)
+
+    assert {"fields": ["channel"], "query": "ZDF"} in queries
+    assert warnings == []
+
+
+def test_result_rows_are_normalized_for_the_overview_table() -> None:
+    payload = {
+        "result": {
+            "results": [
+                {
+                    "id": "abc",
+                    "channel": "Das Erste",
+                    "topic": "Tatort",
+                    "title": "Ein Fall",
+                    "description": "Beschreibung",
+                    "timestamp": 1735689600,
+                    "duration": 5400,
+                    "url_website": "https://example.org/film",
+                    "url_video": "https://example.org/video.mp4",
+                    "url_video_hd": "https://example.org/hd.mp4",
+                    "url_video_low": "https://example.org/sd.mp4",
+                }
+            ],
+            "queryInfo": {"totalResults": 17},
+        },
+        "err": None,
+    }
+
+    result = normalize_result(payload, ["trailer"])
+
+    assert result["total"] == 17
+    assert result["returned"] == 1
+    row = result["rows"][0]
+    assert row["name"] == "Ein Fall"
+    assert row["recorded_at"] == datetime.fromtimestamp(
+        1735689600, tz=timezone.utc
+    ).isoformat()
+    assert row["duration_minutes"] == 90
+    assert row["quality"] == "HD"
+    assert row["url"] == "https://example.org/hd.mp4"
+
+
+def test_proxy_sends_an_allow_listed_payload_and_maps_errors() -> None:
+    seen: dict[str, object] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        import json
+
+        seen["payload"] = json.loads(request.content)
+        return httpx.Response(
+            200,
+            json={
+                "result": {"results": [], "queryInfo": {"totalResults": 0}},
+                "err": None,
+            },
+        )
+
+    transport = httpx.MockTransport(handler)
+    result = asyncio.run(
+        search_mediathek(
+            "http://mediathekviewweb:8000",
+            "Tatort",
+            sort="recorded-desc",
+            limit=25,
+            offset=50,
+            min_minutes=30,
+            max_minutes=120,
+            transport=transport,
+        )
+    )
+
+    payload = seen["payload"]
+    assert payload["queries"][0]["query"] == "Tatort"
+    assert payload["sortBy"] == "timestamp"
+    assert payload["sortOrder"] == "desc"
+    assert payload["duration_min"] == 1800
+    assert payload["duration_max"] == 7200
+    assert payload["size"] == 25
+    assert payload["offset"] == 50
+    assert result["rows"] == []
+
+
+def test_the_endpoint_requires_a_session_and_uses_the_compose_url(tmp_path, monkeypatch) -> None:
+    import asyncio
+
+    import httpx
+
+    from avior_mediamanagement.app import create_app
+    from test_app import FakeAviorDb, FakeDvbms, empty_library, write_config
+
+    config = tmp_path / "config.yaml"
+    write_config(config)
+    app = create_app(
+        config,
+        tmp_path / "state",
+        client=FakeDvbms(),
+        avior_db=FakeAviorDb(),
+        library_scanner=empty_library,
+        start_scheduler=False,
+        require_auth=True,
+        environment={
+            "ADMIN_PASSWORD": "testpass-1",
+            "MEDIATHEKVIEWWEB_URL": "http://mediathekviewweb:8000",
+        },
+    )
+    app.state.users.set_password("admin", "testpass-1", must_change_password=False)
+    captured: dict[str, object] = {}
+
+    async def fake_search(base_url: str, query: str, **kwargs):
+        captured.update(base_url=base_url, query=query, **kwargs)
+        return {
+            "rows": [],
+            "total": 0,
+            "returned": 0,
+            "warnings": [],
+            "sort": kwargs["sort"],
+            "limit": kwargs["limit"],
+            "offset": kwargs["offset"],
+        }
+
+    monkeypatch.setattr("avior_mediamanagement.app.search_mediathek", fake_search)
+
+    async def scenario() -> None:
+        async with app.router.lifespan_context(app):
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app), base_url="http://test"
+            ) as web:
+                assert (await web.get("/api/mediathek?q=Tatort")).status_code == 401
+                login = await web.post(
+                    "/api/auth/login",
+                    json={"username": "admin", "password": "testpass-1"},
+                )
+                assert login.status_code == 200
+                response = await web.get("/api/mediathek?q=Tatort&limit=5&sort=title")
+                assert response.status_code == 200
+                assert captured["base_url"] == "http://mediathekviewweb:8000"
+                assert captured["query"] == "Tatort"
+                assert captured["sort"] == "title"
+                assert captured["limit"] == 5
+
+    asyncio.run(scenario())

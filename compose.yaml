@@ -92,6 +92,8 @@ services:
       LLM_CHAT_HISTORY_MESSAGES: ${LLM_CHAT_HISTORY_MESSAGES:-12}
       # The film database container; the proxy connects to it under this hostname.
       MOVIE_DB_URL: http://movie-db:3000
+      # MediathekViewWeb search proxy; reached through the compose network.
+      MEDIATHEKVIEWWEB_URL: http://mediathekviewweb:8000
     depends_on:
       - movie-db
     ports:

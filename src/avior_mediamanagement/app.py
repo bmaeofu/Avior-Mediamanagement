@@ -316,6 +316,7 @@ from .reconcile import (
     reconcile_timers,
 )
 from .applog import ApplicationLog
+from .mediathek import MediathekError, search_mediathek
 from .auth import ROLE_ADMIN, ROLE_RO, User, UserStore
 from .auth_service import (
     ACCESS as ACCESS,
@@ -3436,6 +3437,40 @@ def create_app(
         # a session, and the deploy check must be able to read the running code
         # without one. No other data is exposed here.
         return {"status": "ok", **deploy_info()}
+
+    @app.get("/api/mediathek")
+    async def get_mediathek(
+        request: Request,
+        q: str = "",
+        sort: str = "recorded-desc",
+        limit: int = 100,
+        offset: int = 0,
+        min_minutes: float | None = None,
+        max_minutes: float | None = None,
+    ):
+        """Search MediathekViewWeb through the server, never from the browser."""
+        if auth.current_user(request) is None:
+            raise HTTPException(status_code=401, detail="Anmeldung erforderlich")
+        base_url = (
+            environment_values.get("MEDIATHEKVIEWWEB_URL") or "http://mediathekviewweb:8000"
+        ).strip()
+        try:
+            return await search_mediathek(
+                base_url,
+                q,
+                sort=sort,
+                limit=limit,
+                offset=offset,
+                min_minutes=min_minutes,
+                max_minutes=max_minutes,
+            )
+        except MediathekError as exc:
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
+        except httpx.HTTPStatusError as exc:
+            status = 503 if exc.response.status_code == 503 else 502
+            raise HTTPException(status_code=status, detail=f"MediathekViewWeb: {exc.response.status_code}") from exc
+        except httpx.HTTPError as exc:
+            raise HTTPException(status_code=502, detail=f"MediathekViewWeb nicht erreichbar: {exc}") from exc
 
     @app.get("/api/status")
     async def get_status():

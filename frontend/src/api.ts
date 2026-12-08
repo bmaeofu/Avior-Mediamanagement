@@ -14,6 +14,7 @@ import type {
   RunSummary,
   LibraryResponse,
   PoolMoveResult,
+  MediathekResponse,
   PoolTask,
   PoolTasks,
   SeriesResponse,
@@ -490,6 +491,24 @@ export function getLibrary(query: LibraryQuery = {}): Promise<LibraryResponse> {
   params.set("offset", String(query.offset ?? 0));
   return request(`/api/library?${params.toString()}`);
 }
+export function getMediathek(query: {
+  q: string;
+  sort?: string;
+  limit?: number;
+  offset?: number;
+  minMinutes?: number | null;
+  maxMinutes?: number | null;
+}): Promise<MediathekResponse> {
+  const params = new URLSearchParams();
+  params.set("q", query.q);
+  params.set("sort", query.sort ?? "recorded-desc");
+  params.set("limit", String(query.limit ?? 100));
+  params.set("offset", String(query.offset ?? 0));
+  if (query.minMinutes != null) params.set("min_minutes", String(query.minMinutes));
+  if (query.maxMinutes != null) params.set("max_minutes", String(query.maxMinutes));
+  return request(`/api/mediathek?${params.toString()}`);
+}
+
 
 export function getLibrarySeries(
   query: LibrarySeriesQuery = {},

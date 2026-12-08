@@ -514,3 +514,27 @@ export interface PoolMoveResult {
   errors: { stem: string; error: string }[];
   freed: number;
 }
+export interface MediathekRow {
+  id: string;
+  name: string;
+  channel: string;
+  topic: string;
+  title: string;
+  description: string;
+  recorded_at: string | null;
+  duration_minutes: number | null;
+  quality: string;
+  url: string;
+  url_website: string;
+}
+
+export interface MediathekResponse {
+  rows: MediathekRow[];
+  total: number;
+  returned: number;
+  warnings: string[];
+  sort: string;
+  limit: number;
+  offset: number;
+  query_info?: Record<string, unknown>;
+}

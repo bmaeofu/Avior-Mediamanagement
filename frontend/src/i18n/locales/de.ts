@@ -974,5 +974,13 @@ export const de: Record<string, string> = {
   "(empty reply)": "(leere Antwort)",
   "Run completed in {seconds} seconds.": "Lauf abgeschlossen in {seconds} Sekunden.",
   "{count} message": "{count} Nachricht",
+  MediathekViewWeb: "MediathekViewWeb-Suche",
+  Topic: "Thema",
+  "External search": "Externe Suche",
+  "No MediathekViewWeb results.": "Keine MediathekViewWeb-Ergebnisse.",
+  "Open the film page": "Filmseite öffnen",
+  "Search in MediathekViewWeb": "In MediathekViewWeb suchen",
+  "MediathekViewWeb is indexing; retry shortly.": "MediathekViewWeb indexiert gerade; bitte kurz erneut versuchen.",
+  "Some search terms are not available in MediathekViewWeb: {terms}": "Einige Suchbegriffe sind in MediathekViewWeb nicht verfügbar: {terms}",
   "{count} messages": "{count} Nachrichten",
 };
