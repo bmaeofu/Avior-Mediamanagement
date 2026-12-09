@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { setLocale } from "./i18n";
-import { formatServiceTime, formatServiceTimeOnly } from "./time";
+import { formatServiceTime, formatServiceTimeOnly, todayInZone } from "./time";
 
 describe("service time formatting", () => {
   beforeEach(() => setLocale("en"));
@@ -34,4 +34,10 @@ describe("service time formatting", () => {
     expect(spy).toHaveBeenCalledTimes(1);
     spy.mockRestore();
   });
+
+it("uses the service timezone for the calendar day", () => {
+  const now = new Date("2026-12-08T23:30:00Z");
+  expect(todayInZone("Europe/Berlin", now)).toBe("2026-12-09");
+  expect(todayInZone("UTC", now)).toBe("2026-12-08");
+});
 });

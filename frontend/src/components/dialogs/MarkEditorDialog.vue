@@ -1,15 +1,14 @@
 <script setup lang="ts">
 import { useAppState } from "../../composables/useAppState";
 import { t, tServer } from "../../i18n";
+import DateField from "../DateField.vue";
+import { todayInZone } from "../../time";
 
-const { marks } = useAppState();
+const { config, marks } = useAppState();
 
 /** The local calendar day, the value of the manual status-date field. */
 function today(): string {
-  const now = new Date();
-  const month = String(now.getMonth() + 1).padStart(2, "0");
-  const day = String(now.getDate()).padStart(2, "0");
-  return `${now.getFullYear()}-${month}-${day}`;
+  return todayInZone(config.config.value?.timer.timezone ?? "Europe/Berlin");
 }
 
 /** Choosing a status stamps today; the field below stays editable. */
@@ -98,14 +97,15 @@ function chooseStatus(value: string): void {
             </div>
           </div>
 
-          <v-text-field
+          <DateField
             v-if="marks.markEditor.value.status"
-            v-model="marks.markEditor.value.status_at"
-            type="date"
+            :model-value="marks.markEditor.value.status_at ?? ''"
             :label="t('Status date')"
-            class="mark-status-date"
-            density="compact"
-            hide-details
+            @update:model-value="
+              (value) => {
+                if (marks.markEditor.value) marks.markEditor.value.status_at = value || null;
+              }
+            "
           />
 
           <v-textarea

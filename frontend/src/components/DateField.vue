@@ -8,6 +8,8 @@
 import { computed, ref } from "vue";
 
 import { locale, t } from "../i18n";
+import { useAppState } from "../composables/useAppState";
+import { todayInZone } from "../time";
 
 const props = defineProps<{
   modelValue: string;
@@ -19,16 +21,15 @@ const props = defineProps<{
 defineOptions({ inheritAttrs: false });
 const emit = defineEmits<{ "update:modelValue": [value: string] }>();
 
+const { config } = useAppState();
+
+function today(): string {
+  return todayInZone(config.config.value?.timer.timezone ?? "Europe/Berlin");
+}
+
 const open = ref(false);
 const focused = ref(false);
 const draft = ref(props.modelValue || today());
-
-function today(): string {
-  const now = new Date();
-  const month = String(now.getMonth() + 1).padStart(2, "0");
-  const day = String(now.getDate()).padStart(2, "0");
-  return `${now.getFullYear()}-${month}-${day}`;
-}
 
 const display = computed(() => {
   if (!props.modelValue) return "";

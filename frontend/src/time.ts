@@ -68,3 +68,15 @@ export function formatCalendarDate(value: string): string {
     timeZone: "UTC",
   }).format(date);
 }
+
+/** The calendar day in the configured service timezone, as `YYYY-MM-DD`. */
+export function todayInZone(timeZone: string, now: Date = new Date()): string {
+  const parts = new Intl.DateTimeFormat("en-GB", {
+    timeZone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(now);
+  const part = (kind: string) => parts.find((item) => item.type === kind)?.value ?? "";
+  return `${part("year")}-${part("month")}-${part("day")}`;
+}

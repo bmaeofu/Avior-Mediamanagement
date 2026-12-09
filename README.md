@@ -574,7 +574,7 @@ The Overview global search also lists `.ts` files from `media.pending_paths` und
 
 The dedicated **Mediathek** tab searches the MediathekViewWeb container through the server-side proxy at `/api/mediathek`; the browser never calls the HTTP container directly. It offers a text query, channel and topic dropdowns, duration bounds, an upcoming-broadcast toggle, sort presets, pagination and a Help button listing the supported syntax. Results show channel, topic, title, recorded date, length, and browser-stream buttons `HD`, `SD`, `LQ` and `CC` (subtitles) whenever MediathekViewWeb supplies those URLs; the main Play button opens the best available stream. The same Mediathek search also runs from the Overview global search once a text query is entered, with its own independently sortable result group using the identical stream buttons. The proxy translates plain terms, `|`, `!`, `channel:`, `topic:`, `title:` and `description:` into MVW queries; `path:`, `dm:`, `ext:` and `series:` are reported as unavailable.
 
-Personal ratings, watch status, and notes apply only to persistent Media Library entries, never to temporary recording-drive files.
+Personal ratings, watch status, and notes apply only to persistent Media Library entries, never to temporary recording-drive files. Their Status date is a real calendar picker shown as `DD.MM.YYYY`; choosing a status stamps today in `timer.timezone` (the container's configured local time, currently `Europe/Berlin`), and the field stays editable. Service timestamps use the same timezone and 24-hour time.
 
 Recording Drive rows display the audio layout from the recording log (`5.1` or `2.0`), showing a dash when unavailable or undecidable.
 
