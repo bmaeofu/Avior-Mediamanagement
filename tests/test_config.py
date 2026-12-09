@@ -300,7 +300,7 @@ def test_each_platform_gets_its_own_link() -> None:
             },
             {
                 "name": "android",
-                "template": "intent://{{path}}#Intent;scheme=smb;package=org.videolan.vlc;end",
+                "template": "intent://{{path}}#Intent;scheme=smb;type=video/x-matroska;package=org.videolan.vlc;end",
                 "path_map": {"/media": "192.168.178.75/media"},
             },
         ]
@@ -316,7 +316,7 @@ def test_each_platform_gets_its_own_link() -> None:
         {
             "name": "android",
             "url": "intent://192.168.178.75/media/tv/FilmeHD7/Film.mkv"
-            "#Intent;scheme=smb;package=org.videolan.vlc;end",
+            "#Intent;scheme=smb;type=video/x-matroska;package=org.videolan.vlc;end",
         },
     ]
 
