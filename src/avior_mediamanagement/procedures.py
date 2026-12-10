@@ -1832,6 +1832,8 @@ def library_search(
     new_days: int | None = None,
     indexed_metadata: Mapping[str, Mapping[str, object]] | None = None,
     genre_filter: str | None = None,
+    resolution_filter: str | None = None,
+    audio_filter: str | None = None,
     from_date: str | None = None,
     to_date: str | None = None,
     min_minutes: int | None = None,
@@ -2005,6 +2007,8 @@ def library_search(
         found[:] = [movie for _value, movie in present_values] + missing
 
     genre_needle = (genre_filter or "").strip().casefold()
+    resolution_needle = (resolution_filter or "").strip().casefold()
+    audio_needle = (audio_filter or "").strip().casefold()
     date_from = (from_date or "").strip()
     date_to = (to_date or "").strip()
 
@@ -2016,6 +2020,11 @@ def library_search(
         and all(matches_series(movie) == expected for expected in series_filters)
         and matches_kind(movie)
         and (not genre_needle or genre_needle in genre_for(movie).casefold())
+        and (
+            not resolution_needle
+            or (resolution_for(movie) or "").casefold() == resolution_needle
+        )
+        and (not audio_needle or (audio_for(movie) or "").casefold() == audio_needle)
         and (
             not root_prefix
             or movie.path.as_posix().startswith(root_prefix + "/")

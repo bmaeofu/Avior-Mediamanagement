@@ -371,6 +371,26 @@ function onMediathekSort(field: string): void {
           clearable
           @update:model-value="overview.onGlobalFilter"
         />
+        <v-select
+          v-model="overview.globalResolution.value"
+          :items="overview.globalResolutions.value"
+          :label="t('Resolution')"
+          class="filter-genre"
+          density="compact"
+          hide-details
+          clearable
+          @update:model-value="overview.onGlobalFilter"
+        />
+        <v-select
+          v-model="overview.globalAudio.value"
+          :items="overview.globalAudios.value"
+          :label="t('Audio')"
+          class="filter-genre"
+          density="compact"
+          hide-details
+          clearable
+          @update:model-value="overview.onGlobalFilter"
+        />
         <v-text-field
           v-model="overview.globalMinMinutes.value"
           type="number"

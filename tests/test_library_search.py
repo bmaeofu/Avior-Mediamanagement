@@ -116,6 +116,32 @@ def test_a_real_title_fragment_is_kept() -> None:
     assert result["ignored_query"] == ""
 
 
+def test_resolution_and_audio_filters_use_indexed_quality() -> None:
+    movies = [
+        replace(LIBRARY[0], width=1280, height=720),
+        replace(LIBRARY[1], width=1920, height=1080),
+    ]
+    indexed = {
+        movies[0].path.as_posix(): {"audio": "5.1"},
+        movies[1].path.as_posix(): {"audio": "2.0"},
+    }
+
+    by_resolution = library_search(
+        movies, indexed_metadata=indexed, resolution_filter="1280x720"
+    )
+    by_audio = library_search(movies, indexed_metadata=indexed, audio_filter="5.1")
+    both = library_search(
+        movies,
+        indexed_metadata=indexed,
+        resolution_filter="1920x1080",
+        audio_filter="2.0",
+    )
+
+    assert [row["name"] for row in by_resolution["recordings"]] == ["Stralsund - Tote Träume"]
+    assert [row["name"] for row in by_audio["recordings"]] == ["Stralsund - Tote Träume"]
+    assert [row["name"] for row in both["recordings"]] == ["Tatort - Der Tod ist einsam"]
+
+
 def test_the_library_is_paged_and_the_count_stays_the_total() -> None:
     """The list is browsed, so a page must not hide how many recordings exist."""
     first = library_search(LIBRARY, limit=2, offset=0)

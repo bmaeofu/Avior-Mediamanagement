@@ -537,6 +537,26 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
             clearable
             @update:model-value="library.loadLibrary(true)"
           />
+          <v-select
+            v-model="library.libraryResolution.value"
+            :items="library.libraryResolutions.value"
+            :label="t('Resolution')"
+            class="filter-genre"
+            density="compact"
+            hide-details
+            clearable
+            @update:model-value="library.loadLibrary(true)"
+          />
+          <v-select
+            v-model="library.libraryAudio.value"
+            :items="library.libraryAudios.value"
+            :label="t('Audio')"
+            class="filter-genre"
+            density="compact"
+            hide-details
+            clearable
+            @update:model-value="library.loadLibrary(true)"
+          />
           <v-text-field
             v-model="library.libraryMinMinutes.value"
             class="filter-narrow"
@@ -721,7 +741,7 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
           <template v-if="library.librarySortLabel.value">{{ library.librarySortLabel.value }} </template>
           {{
             t(
-              "{shown} matching rows on this page. Genre, log status, mark status, date, year and duration filters apply before pagination.",
+              "{shown} matching rows on this page. Genre, resolution, audio, log status, mark status, date, year and duration filters apply before pagination.",
               { shown: library.visibleLibraryRows.value.length },
             )
           }}

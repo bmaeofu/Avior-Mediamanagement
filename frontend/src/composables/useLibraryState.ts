@@ -15,8 +15,10 @@ import { t } from "../i18n";
 import { metadataIndexPresentation } from "../metadataIndexPresentation";
 import type { LibraryResponse, SeriesCatalogResponse, SeriesResponse } from "../types";
 import {
+  AUDIO_FILTER_OPTIONS,
   episodeNumberInName,
   errorMessage,
+  RESOLUTION_FILTER_OPTIONS,
   resolutionScore,
   TYPING_PAUSE_MS,
 } from "./formatters";
@@ -117,6 +119,8 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
   // --- All Library filters & paging ---
   const libraryQuery = ref("");
   const libraryGenre = ref<string | null>(null);
+  const libraryResolution = ref<string | null>(null);
+  const libraryAudio = ref<string | null>(null);
   const libraryStatus = ref<string | null>(null);
   const libraryMarkStatus = ref<string | null>(null);
   const libraryFrom = ref("");
@@ -213,7 +217,7 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
   async function rescanWhenEmpty(sequence: number): Promise<void> {
     const result = libraryResult.value;
     if (!result || result.total > 0 || (result.pending ?? []).length) return;
-    const key = `${libraryQuery.value}|${libraryGenre.value}|${libraryStatus.value}|${libraryMarkStatus.value}|${libraryMinRating.value}|${libraryMaxRating.value}`;
+    const key = `${libraryQuery.value}|${libraryGenre.value}|${libraryResolution.value}|${libraryAudio.value}|${libraryStatus.value}|${libraryMarkStatus.value}|${libraryMinRating.value}|${libraryMaxRating.value}`;
     if (libraryAutoScanned.value === key) return;
     libraryAutoScanned.value = key;
     if ((await rescanLibraryRoots(TRANSCODED_ROOTS, true)) && sequence === librarySequence) {
@@ -221,6 +225,8 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
       libraryResult.value = await getLibrary({
         q: trimmed(libraryQuery.value),
         kind: libraryGenre.value,
+        resolution: libraryResolution.value,
+        audio: libraryAudio.value,
         logStatus: libraryStatus.value,
         markStatus: libraryMarkStatus.value,
         sort: librarySortKey(),
@@ -264,6 +270,8 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
       const result = await getLibrary({
         q: trimmed(libraryQuery.value),
         kind: libraryGenre.value,
+        resolution: libraryResolution.value,
+        audio: libraryAudio.value,
         logStatus: libraryStatus.value,
         markStatus: libraryMarkStatus.value,
         sort: librarySortKey(),
@@ -478,6 +486,16 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
     return [...new Set(rows.map((row) => row.genre).filter(Boolean))].sort();
   });
 
+  const libraryResolutions = computed(() => {
+    const fromServer = libraryResult.value?.resolutions ?? [];
+    return fromServer.length ? [...fromServer] : [...RESOLUTION_FILTER_OPTIONS];
+  });
+
+  const libraryAudios = computed(() => {
+    const fromServer = libraryResult.value?.audios ?? [];
+    return fromServer.length ? [...fromServer] : [...AUDIO_FILTER_OPTIONS];
+  });
+
   // Autocomplete suggestions (library all)
   const libraryTitleSuggestions = ref<string[]>([]);
   const librarySeriesSuggestions = ref<string[]>([]);
@@ -522,6 +540,8 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
   function clearLibraryFilters(): void {
     libraryQuery.value = "";
     libraryGenre.value = null;
+    libraryResolution.value = null;
+    libraryAudio.value = null;
     libraryStatus.value = null;
     libraryMarkStatus.value = null;
     libraryFrom.value = "";
@@ -986,6 +1006,8 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
     // All library
     libraryQuery,
     libraryGenre,
+    libraryResolution,
+    libraryAudio,
     libraryStatus,
     libraryMarkStatus,
     libraryFrom,
@@ -1014,6 +1036,8 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
     visibleLibraryRows,
     librarySortLabel,
     libraryGenres,
+    libraryResolutions,
+    libraryAudios,
     librarySuggestionItems,
     refreshLibrarySuggestions,
     libraryPageCount,

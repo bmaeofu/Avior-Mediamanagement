@@ -168,6 +168,20 @@ def test_missing_sidecars_fall_back_to_ffprobe_facts(tmp_path) -> None:
     assert saved["log_status"] == "missing"
 
 
+def test_quality_facets_offer_indexed_resolutions_and_audio(tmp_path) -> None:
+    store = LibraryMetadataIndex(tmp_path / "metadata.sqlite")
+    store.upsert_batch(
+        [
+            {"path": "/media/tv/a.mkv", "video_mtime": 1.0, "resolution": "1280x720", "audio": "2.0"},
+            {"path": "/media/tv/b.mkv", "video_mtime": 1.0, "resolution": "1920x1080", "audio": "5.1"},
+            {"path": "/media/tv/c.mkv", "video_mtime": 1.0, "resolution": "720x576", "audio": "2.0"},
+        ]
+    )
+
+    assert store.resolutions() == ["1920x1080", "1280x720", "720x576"]
+    assert store.audios() == ["5.1", "2.0"]
+
+
 def test_worker_commits_batches_without_blocking_and_resumes_after_shutdown(tmp_path) -> None:
     first = movie(tmp_path / "First.mkv")
     second = movie(tmp_path / "Second.mkv")

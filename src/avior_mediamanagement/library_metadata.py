@@ -144,6 +144,36 @@ class LibraryMetadataIndex:
             ).fetchall()
         return sorted(str(row[0]) for row in rows)
 
+    def resolutions(self) -> list[str]:
+        """Every parsed resolution - the filter's options, best picture first."""
+        with closing(sqlite3.connect(self.path)) as connection:
+            rows = connection.execute(
+                "SELECT DISTINCT resolution FROM library_metadata"
+                " WHERE resolution IS NOT NULL AND resolution <> ''"
+            ).fetchall()
+
+        def pixels(value: str) -> int:
+            try:
+                width, height = value.casefold().split("x", 1)
+                return int(width) * int(height)
+            except (TypeError, ValueError):
+                return 0
+
+        return sorted((str(row[0]) for row in rows), key=lambda value: (-pixels(value), value))
+
+    def audios(self) -> list[str]:
+        """Every parsed audio layout - the filter's options."""
+        with closing(sqlite3.connect(self.path)) as connection:
+            rows = connection.execute(
+                "SELECT DISTINCT audio FROM library_metadata"
+                " WHERE audio IS NOT NULL AND audio <> ''"
+            ).fetchall()
+        order = {"5.1": 0, "2.0": 1, "1.0": 2}
+        return sorted(
+            (str(row[0]) for row in rows),
+            key=lambda value: (order.get(value, 99), value),
+        )
+
     def audio_layouts(self) -> tuple[dict[str, str], dict[str, str]]:
         """The best-known audio layout per recording name and per series.
 

@@ -3920,6 +3920,8 @@ def create_app(
         year_from: int | None = None,
         year_to: int | None = None,
         genre: str | None = None,
+        resolution: str | None = None,
+        audio: str | None = None,
         from_date: str | None = None,
         to_date: str | None = None,
         min_minutes: int | None = None,
@@ -4012,7 +4014,9 @@ def create_app(
         metadata_worker = service.library_metadata_worker
         indexed_count, indexed_total = metadata_worker.progress
         metadata_complete = metadata_worker.complete
-        metadata_filter = bool(kind or genre or log_status or from_date or to_date) or any(
+        metadata_filter = bool(
+            kind or genre or log_status or from_date or to_date or resolution or audio
+        ) or any(
             value is not None
             for value in (
                 year_from,
@@ -4075,6 +4079,8 @@ def create_app(
                     new_days=new_days,
                     indexed_metadata=metadata_worker.rows,
                     genre_filter=genre,
+                    resolution_filter=resolution,
+                    audio_filter=audio,
                     from_date=from_date,
                     to_date=to_date,
                     min_minutes=min_minutes,
@@ -4236,6 +4242,8 @@ def create_app(
                 result["pending"] = await asyncio.to_thread(enrich_pending_rows)
         # The genre filter must offer the whole index, not the rows of this page.
         result["genres"] = service.library_metadata.genres()
+        result["resolutions"] = service.library_metadata.resolutions()
+        result["audios"] = service.library_metadata.audios()
         return result
 
     @app.get("/api/library/series")

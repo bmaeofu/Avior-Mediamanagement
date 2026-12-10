@@ -17,6 +17,8 @@ import {
   resolutionScore,
   parseQuery,
   TYPING_PAUSE_MS,
+  AUDIO_FILTER_OPTIONS,
+  RESOLUTION_FILTER_OPTIONS,
 } from "./formatters";
 import type { MarksState } from "./useMarks";
 import type { OverviewPreset } from "../queryJump";
@@ -91,6 +93,10 @@ export function useOverviewState(deps: UseOverviewStateDeps) {
   const globalFrom = ref("");
   const globalTo = ref("");
   const globalGenre = ref<string | null>(null);
+  const globalResolution = ref<string | null>(null);
+  const globalAudio = ref<string | null>(null);
+  const globalResolutions = ref<string[]>([...RESOLUTION_FILTER_OPTIONS]);
+  const globalAudios = ref<string[]>([...AUDIO_FILTER_OPTIONS]);
   const globalMinMinutes = ref("");
   const globalMaxMinutes = ref("");
   const globalYearFrom = ref("");
@@ -153,6 +159,7 @@ export function useOverviewState(deps: UseOverviewStateDeps) {
   const globalHasFilters = computed(
     () =>
       Boolean(globalFrom.value || globalTo.value || globalGenre.value) ||
+      Boolean(globalResolution.value || globalAudio.value) ||
       Boolean(trimmed(globalMinMinutes.value) || trimmed(globalMaxMinutes.value)) ||
       Boolean(trimmed(globalYearFrom.value) || trimmed(globalYearTo.value)) ||
       Boolean(trimmed(globalMinRating.value) || trimmed(globalMaxRating.value)) ||
@@ -340,6 +347,8 @@ export function useOverviewState(deps: UseOverviewStateDeps) {
           limit: globalLimit.value,
           offset: globalPage.value * globalLimit.value,
           genre: globalGenre.value?.trim() || null,
+          resolution: globalResolution.value,
+          audio: globalAudio.value,
           fromDate: globalFrom.value || null,
           toDate: globalTo.value || null,
           minMinutes,
@@ -383,6 +392,8 @@ export function useOverviewState(deps: UseOverviewStateDeps) {
         globalMetadataIndex.value = result.metadata_index;
         globalTotalExact.value = result.total_exact ?? true;
         globalSortApplied.value = result.sort_applied ?? true;
+        if (result.resolutions?.length) globalResolutions.value = [...result.resolutions];
+        if (result.audios?.length) globalAudios.value = [...result.audios];
         globalSortLimited.value = result.sort_limited ?? false;
       } else {
         globalError.value = errorMessage(libraryOutcome.reason);
@@ -410,6 +421,8 @@ export function useOverviewState(deps: UseOverviewStateDeps) {
     globalFrom.value = preset.from;
     globalTo.value = preset.to;
     globalGenre.value = preset.genre;
+    globalResolution.value = null;
+    globalAudio.value = null;
     globalMinMinutes.value = preset.minMinutes;
     globalMaxMinutes.value = preset.maxMinutes;
     globalYearFrom.value = preset.yearFrom;
@@ -442,6 +455,8 @@ export function useOverviewState(deps: UseOverviewStateDeps) {
     globalFrom.value = "";
     globalTo.value = "";
     globalGenre.value = null;
+    globalResolution.value = null;
+    globalAudio.value = null;
     globalMinMinutes.value = "";
     globalMaxMinutes.value = "";
     globalYearFrom.value = "";
@@ -541,6 +556,10 @@ export function useOverviewState(deps: UseOverviewStateDeps) {
     globalFrom,
     globalTo,
     globalGenre,
+    globalResolution,
+    globalAudio,
+    globalResolutions,
+    globalAudios,
     globalGenres,
     globalMinMinutes,
     globalMaxMinutes,

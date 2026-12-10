@@ -424,6 +424,8 @@ export interface LibraryQuery {
   // Derived metadata is indexed in the background, so filters run over the full
   // library before the server pages the matching rows.
   genre?: string | null;
+  resolution?: string | null;
+  audio?: string | null;
   fromDate?: string | null;
   toDate?: string | null;
   minMinutes?: number | null;
@@ -471,6 +473,8 @@ export function getLibrary(query: LibraryQuery = {}): Promise<LibraryResponse> {
   if (query.yearFrom) params.set("year_from", String(query.yearFrom));
   if (query.yearTo) params.set("year_to", String(query.yearTo));
   if (query.genre) params.set("genre", query.genre);
+  if (query.resolution) params.set("resolution", query.resolution);
+  if (query.audio) params.set("audio", query.audio);
   if (query.fromDate) params.set("from_date", query.fromDate);
   if (query.toDate) params.set("to_date", query.toDate);
   if (query.minMinutes) params.set("min_minutes", String(query.minMinutes));

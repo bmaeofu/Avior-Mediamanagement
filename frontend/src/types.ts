@@ -396,6 +396,10 @@ export interface LibraryResponse {
   log_status: string;
   /** Genres the index can name; the filter offers these. */
   genres?: string[];
+  /** Resolutions the index can name; the filter offers these. */
+  resolutions?: string[];
+  /** Audio layouts the index can name; the filter offers these. */
+  audios?: string[];
   sort: string;
   total: number;
   returned: number;
