@@ -381,6 +381,54 @@ PROCEDURES: list[dict[str, object]] = [
         },
     },
     {
+        "name": "mediathek_search",
+        "path": "/api/mediathek",
+        "summary": "Search the MediathekViewWeb catalogue (streaming offers, not recordings).",
+        "description": (
+            "Answers 'is this available in the Mediathek', 'which films are streaming "
+            "in the Mediathek right now' and similar availability questions. This is "
+            "the broadcasters' streaming catalogue, not the library: a hit here is "
+            "watchable online, not recorded. Rows carry the library's IMDb rating "
+            "where the title is already in the library."
+        ),
+        "parameters": [
+            {
+                "name": "q",
+                "type": "string",
+                "required": True,
+                "description": "Title fragment; a `channel:` prefix narrows to one sender.",
+            },
+            {
+                "name": "min_rating",
+                "type": "number",
+                "required": False,
+                "description": "Only offers whose library IMDb rating is at least this (omit for any).",
+            },
+            {
+                "name": "limit",
+                "type": "integer",
+                "required": False,
+                "default": 20,
+                "description": "Maximum offers returned, 1 to 100.",
+            },
+        ],
+        "returns": {
+            "total": "every offer that matches - answer counting questions with this",
+            "rows": [
+                {
+                    "title": "offer title as listed by the sender",
+                    "channel": "sender",
+                    "topic": "topic as listed",
+                    "recorded_at": "broadcast date/time, ISO",
+                    "duration_minutes": "runtime in minutes",
+                    "imdb_rating": "library IMDb rating or null",
+                    "imdb_votes": "votes or null",
+                    "url_website": "sender page for the offer",
+                }
+            ],
+        },
+    },
+    {
         "name": "planned_recordings",
         "path": "/api/planned",
         "summary": "Timers inside a date range, with their metadata.",

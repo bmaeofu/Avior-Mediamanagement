@@ -5157,6 +5157,43 @@ def create_app(
                 else None
             )
             return service.with_play_links(result)
+        if name == "mediathek_search":
+            limit = max(1, min(100, number(arguments.get("limit"), 20)))
+            min_rating = arguments.get("min_rating")
+            try:
+                result = await search_mediathek(
+                    mediathek_base_url(),
+                    str(arguments.get("q") or ""),
+                    limit=5000 if min_rating is not None else limit,
+                    offset=0,
+                )
+            except (MediathekError, httpx.HTTPError) as exc:
+                return {"error": f"Mediathek nicht erreichbar: {exc}", "rows": [], "total": 0}
+            ratings = await asyncio.to_thread(service.imdb_ratings_by_title)
+            rows = attach_imdb_ratings(result["rows"], ratings)
+            if min_rating is not None:
+                rows = [
+                    row
+                    for row in rows
+                    if row["imdb_rating"] is not None and row["imdb_rating"] >= float(min_rating)
+                ]
+            return {
+                "total": len(rows) if min_rating is not None else result["total"],
+                "rows": [
+                    {
+                        "title": row["title"],
+                        "channel": row["channel"],
+                        "topic": row["topic"],
+                        "recorded_at": row["recorded_at"],
+                        "duration_minutes": row["duration_minutes"],
+                        "imdb_rating": row["imdb_rating"],
+                        "imdb_votes": row["imdb_votes"],
+                        "url_website": row["url_website"],
+                    }
+                    for row in rows[:limit]
+                ],
+                "freshness": service.freshness(),
+            }
         if name == "planned_recordings":
             first = _iso_date(str(arguments.get("from") or "")) or today
             # A title question ("which episodes of X are planned") is not a date
