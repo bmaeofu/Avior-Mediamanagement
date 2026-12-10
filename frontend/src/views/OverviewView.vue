@@ -417,32 +417,29 @@ function onMediathekSort(field: string): void {
           hide-details
           @update:model-value="overview.onGlobalFilter"
         />
-        <v-text-field
+        <v-select
           v-model="overview.globalYearFrom.value"
-          type="number"
-          min="1888"
+          :items="overview.globalYears.value"
           :label="t('Year from')"
           class="filter-year"
           density="compact"
           hide-details
+          clearable
           @update:model-value="overview.onGlobalFilter"
         />
-        <v-text-field
+        <v-select
           v-model="overview.globalYearTo.value"
-          type="number"
-          min="1888"
+          :items="overview.globalYears.value"
           :label="t('Year to')"
           class="filter-year"
           density="compact"
           hide-details
+          clearable
           @update:model-value="overview.onGlobalFilter"
         />
-        <v-text-field
+        <v-select
           v-model="overview.globalMinOwnRating.value"
-          type="number"
-          min="1"
-          max="5"
-          step="1"
+          :items="overview.ownRatingOptions"
           :label="t('Own rating from')"
           class="filter-narrow"
           density="compact"
@@ -450,12 +447,9 @@ function onMediathekSort(field: string): void {
           clearable
           @update:model-value="overview.onGlobalFilter"
         />
-        <v-text-field
+        <v-select
           v-model="overview.globalMaxOwnRating.value"
-          type="number"
-          min="1"
-          max="5"
-          step="1"
+          :items="overview.ownRatingOptions"
           :label="t('Own rating to')"
           class="filter-narrow"
           density="compact"
@@ -463,12 +457,9 @@ function onMediathekSort(field: string): void {
           clearable
           @update:model-value="overview.onGlobalFilter"
         />
-        <v-text-field
+        <v-select
           v-model="overview.globalMinRating.value"
-          type="number"
-          min="0"
-          max="10"
-          step="0.1"
+          :items="overview.ratingOptions"
           :label="t('IMDb from')"
           class="filter-narrow"
           density="compact"
@@ -476,12 +467,9 @@ function onMediathekSort(field: string): void {
           clearable
           @update:model-value="overview.onGlobalFilter"
         />
-        <v-text-field
+        <v-select
           v-model="overview.globalMaxRating.value"
-          type="number"
-          min="0"
-          max="10"
-          step="0.1"
+          :items="overview.ratingOptions"
           :label="t('IMDb to')"
           class="filter-narrow"
           density="compact"
@@ -489,12 +477,9 @@ function onMediathekSort(field: string): void {
           clearable
           @update:model-value="overview.onGlobalFilter"
         />
-        <v-text-field
+        <v-select
           v-model="overview.globalMinTmdbRating.value"
-          type="number"
-          min="0"
-          max="10"
-          step="0.1"
+          :items="overview.ratingOptions"
           :label="t('TMDB from')"
           class="filter-narrow"
           density="compact"
@@ -502,12 +487,9 @@ function onMediathekSort(field: string): void {
           clearable
           @update:model-value="overview.onGlobalFilter"
         />
-        <v-text-field
+        <v-select
           v-model="overview.globalMaxTmdbRating.value"
-          type="number"
-          min="0"
-          max="10"
-          step="0.1"
+          :items="overview.ratingOptions"
           :label="t('TMDB to')"
           class="filter-narrow"
           density="compact"

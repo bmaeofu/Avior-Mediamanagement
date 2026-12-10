@@ -18,6 +18,8 @@ import {
   parseQuery,
   TYPING_PAUSE_MS,
   AUDIO_FILTER_OPTIONS,
+  OWN_RATING_FILTER_OPTIONS,
+  RATING_FILTER_OPTIONS,
 } from "./formatters";
 import type { MarksState } from "./useMarks";
 import type { OverviewPreset } from "../queryJump";
@@ -96,6 +98,7 @@ export function useOverviewState(deps: UseOverviewStateDeps) {
   const globalAudio = ref<string | null>(null);
   const globalResolutions = ref<string[]>([]);
   const globalAudios = ref<string[]>([...AUDIO_FILTER_OPTIONS]);
+  const globalYears = ref<string[]>([]);
   const globalMinMinutes = ref("");
   const globalMaxMinutes = ref("");
   const globalYearFrom = ref("");
@@ -160,6 +163,7 @@ export function useOverviewState(deps: UseOverviewStateDeps) {
       const result = await getLibrary({ limit: 1, offset: 0 });
       if (result.resolutions?.length) globalResolutions.value = [...result.resolutions];
       if (result.audios?.length) globalAudios.value = [...result.audios];
+      if (result.years?.length) globalYears.value = result.years.map((year) => String(year));
     } catch {
       // The dropdowns simply stay empty until a search populates them.
     }
@@ -403,6 +407,7 @@ export function useOverviewState(deps: UseOverviewStateDeps) {
         globalSortApplied.value = result.sort_applied ?? true;
         if (result.resolutions?.length) globalResolutions.value = [...result.resolutions];
         if (result.audios?.length) globalAudios.value = [...result.audios];
+        if (result.years?.length) globalYears.value = result.years.map((year) => String(year));
         globalSortLimited.value = result.sort_limited ?? false;
       } else {
         globalError.value = errorMessage(libraryOutcome.reason);
@@ -569,6 +574,9 @@ export function useOverviewState(deps: UseOverviewStateDeps) {
     globalAudio,
     globalResolutions,
     globalAudios,
+    globalYears,
+    ownRatingOptions: OWN_RATING_FILTER_OPTIONS,
+    ratingOptions: RATING_FILTER_OPTIONS,
     loadQualityFacets,
     globalGenres,
     globalMinMinutes,

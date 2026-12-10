@@ -16,6 +16,8 @@ import { metadataIndexPresentation } from "../metadataIndexPresentation";
 import type { LibraryResponse, SeriesCatalogResponse, SeriesResponse } from "../types";
 import {
   AUDIO_FILTER_OPTIONS,
+  OWN_RATING_FILTER_OPTIONS,
+  RATING_FILTER_OPTIONS,
   episodeNumberInName,
   errorMessage,
   resolutionScore,
@@ -491,6 +493,10 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
     const fromServer = libraryResult.value?.audios ?? [];
     return fromServer.length ? [...fromServer] : [...AUDIO_FILTER_OPTIONS];
   });
+
+  const libraryYears = computed(() =>
+    (libraryResult.value?.years ?? []).map((year) => String(year)),
+  );
 
   // Autocomplete suggestions (library all)
   const libraryTitleSuggestions = ref<string[]>([]);
@@ -1034,6 +1040,9 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
     libraryGenres,
     libraryResolutions,
     libraryAudios,
+    libraryYears,
+    ownRatingOptions: OWN_RATING_FILTER_OPTIONS,
+    ratingOptions: RATING_FILTER_OPTIONS,
     librarySuggestionItems,
     refreshLibrarySuggestions,
     libraryPageCount,

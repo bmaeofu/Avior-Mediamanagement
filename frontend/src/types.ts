@@ -400,6 +400,8 @@ export interface LibraryResponse {
   resolutions?: string[];
   /** Audio layouts the index can name; the filter offers these. */
   audios?: string[];
+  /** Release years the index can name; the filter offers these. */
+  years?: number[];
   sort: string;
   total: number;
   returned: number;

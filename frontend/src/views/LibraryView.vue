@@ -581,101 +581,81 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
             clearable
             @update:model-value="library.loadLibrary(true)"
           />
-          <v-text-field
+          <v-select
             v-model="library.libraryYearFrom.value"
-            class="filter-year"
-            type="number"
-            min="1888"
+            :items="library.libraryYears.value"
             :label="t('Year from')"
-            density="compact"
-            hide-details
-            clearable
-            @update:model-value="library.loadLibrary(true)"
-          />
-          <v-text-field
-            v-model="library.libraryYearTo.value"
             class="filter-year"
-            type="number"
-            min="1888"
+            density="compact"
+            hide-details
+            clearable
+            @update:model-value="library.loadLibrary(true)"
+          />
+          <v-select
+            v-model="library.libraryYearTo.value"
+            :items="library.libraryYears.value"
             :label="t('Year to')"
+            class="filter-year"
             density="compact"
             hide-details
             clearable
             @update:model-value="library.loadLibrary(true)"
           />
-          <v-text-field
+          <v-select
             v-model="library.libraryMinOwnRating.value"
-            class="filter-narrow"
-            type="number"
-            min="1"
-            max="5"
-            step="1"
+            :items="library.ownRatingOptions"
             :label="t('Own rating from')"
+            class="filter-narrow"
             density="compact"
             hide-details
             clearable
             @update:model-value="library.loadLibrary(true)"
           />
-          <v-text-field
+          <v-select
             v-model="library.libraryMaxOwnRating.value"
-            class="filter-narrow"
-            type="number"
-            min="1"
-            max="5"
-            step="1"
+            :items="library.ownRatingOptions"
             :label="t('Own rating to')"
+            class="filter-narrow"
             density="compact"
             hide-details
             clearable
             @update:model-value="library.loadLibrary(true)"
           />
-          <v-text-field
+          <v-select
             v-model="library.libraryMinRating.value"
-            class="filter-narrow"
-            type="number"
-            min="0"
-            max="10"
-            step="0.1"
+            :items="library.ratingOptions"
             :label="t('IMDb from')"
+            class="filter-narrow"
             density="compact"
             hide-details
             clearable
             @update:model-value="library.loadLibrary(true)"
           />
-          <v-text-field
+          <v-select
             v-model="library.libraryMaxRating.value"
-            class="filter-narrow"
-            type="number"
-            min="0"
-            max="10"
-            step="0.1"
+            :items="library.ratingOptions"
             :label="t('IMDb to')"
+            class="filter-narrow"
             density="compact"
             hide-details
             clearable
             @update:model-value="library.loadLibrary(true)"
           />
-          <v-text-field
+          <v-select
             v-model="library.libraryMinTmdbRating.value"
-            class="filter-narrow"
-            type="number"
-            min="0"
-            max="10"
-            step="0.1"
+            :items="library.ratingOptions"
             :label="t('TMDB from')"
+            class="filter-narrow"
             density="compact"
             hide-details
             clearable
             @update:model-value="library.loadLibrary(true)"
           />
-          <v-text-field
+          <v-select
             v-model="library.libraryMaxTmdbRating.value"
-            class="filter-narrow"
-            type="number"
-            min="0"
-            max="10"
-            step="0.1"
+            :items="library.ratingOptions"
             :label="t('TMDB to')"
+            class="filter-narrow"
             density="compact"
             hide-details
             clearable

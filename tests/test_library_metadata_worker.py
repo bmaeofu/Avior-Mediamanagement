@@ -219,14 +219,15 @@ def test_quality_facets_offer_indexed_resolutions_and_audio(tmp_path) -> None:
     store = LibraryMetadataIndex(tmp_path / "metadata.sqlite")
     store.upsert_batch(
         [
-            {"path": "/media/tv/a.mkv", "video_mtime": 1.0, "resolution": "1280x720", "audio": "2.0"},
-            {"path": "/media/tv/b.mkv", "video_mtime": 1.0, "resolution": "1920x1080", "audio": "5.1"},
-            {"path": "/media/tv/c.mkv", "video_mtime": 1.0, "resolution": "720x576", "audio": "2.0"},
+            {"path": "/media/tv/a.mkv", "video_mtime": 1.0, "year": 2010, "resolution": "1280x720", "audio": "2.0"},
+            {"path": "/media/tv/b.mkv", "video_mtime": 1.0, "year": 2024, "resolution": "1920x1080", "audio": "5.1"},
+            {"path": "/media/tv/c.mkv", "video_mtime": 1.0, "year": 2010, "resolution": "720x576", "audio": "2.0"},
         ]
     )
 
     assert store.resolutions() == ["1920x1080", "1280x720", "720x576"]
     assert store.audios() == ["5.1", "2.0"]
+    assert store.years() == [2010, 2024]
 
 
 def test_worker_commits_batches_without_blocking_and_resumes_after_shutdown(tmp_path) -> None:

@@ -103,6 +103,12 @@ export function resolutionScore(value?: string | null): number {
 
 export const AUDIO_FILTER_OPTIONS = ["5.1", "2.0", "1.0"] as const;
 
+export const OWN_RATING_FILTER_OPTIONS: string[] = ["1", "2", "3", "4", "5"];
+
+export const RATING_FILTER_OPTIONS: string[] = Array.from({ length: 101 }, (_, index) =>
+  (index / 10).toFixed(1),
+);
+
 export function matchesTypeFilter(isSeries: boolean, filter: "all" | "series" | "films"): boolean {
   if (filter === "all") return true;
   return filter === "series" ? isSeries : !isSeries;

@@ -4261,6 +4261,7 @@ def create_app(
         result["genres"] = service.library_metadata.genres()
         result["resolutions"] = service.library_metadata.resolutions()
         result["audios"] = service.library_metadata.audios()
+        result["years"] = service.library_metadata.years()
         return result
 
     @app.get("/api/library/series")

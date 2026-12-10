@@ -174,6 +174,14 @@ class LibraryMetadataIndex:
             key=lambda value: (order.get(value, 99), value),
         )
 
+    def years(self) -> list[int]:
+        """Every parsed release year - the filter's options."""
+        with closing(sqlite3.connect(self.path)) as connection:
+            rows = connection.execute(
+                "SELECT DISTINCT year FROM library_metadata WHERE year IS NOT NULL"
+            ).fetchall()
+        return sorted(int(row[0]) for row in rows)
+
     def audio_layouts(self) -> tuple[dict[str, str], dict[str, str]]:
         """The best-known audio layout per recording name and per series.
 
