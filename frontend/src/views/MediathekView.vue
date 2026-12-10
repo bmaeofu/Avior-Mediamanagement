@@ -15,7 +15,7 @@ import { t } from "../i18n";
 import type { MediathekRow, MediathekSortField } from "../types";
 
 
-const PAGE_SIZES = [25, 50, 100, 200];
+const PAGE_SIZES = [25, 50, 100, 200, 500];
 const TYPING_PAUSE_MS = 500;
 
 const query = ref("");
