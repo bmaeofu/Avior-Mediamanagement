@@ -41,6 +41,8 @@ export type GlobalSortField =
   | "length"
   | "audio"
   | "rating"
+  | "imdb"
+  | "errors"
   | "status";
 
 export const GLOBAL_PAGE_SIZES = [50, 100, 200, 500] as const;
@@ -63,6 +65,8 @@ const GLOBAL_SERVER_SORTED: readonly GlobalSortField[] = [
   "resolution",
   "length",
   "audio",
+  "imdb",
+  "errors",
 ];
 
 
@@ -248,6 +252,16 @@ export function useOverviewState(deps: UseOverviewStateDeps) {
       case "rating":
         return (
           row.rating ??
+          (globalSortDescending.value ? Number.MIN_SAFE_INTEGER : Number.MAX_SAFE_INTEGER)
+        );
+      case "imdb":
+        return (
+          row.imdb_rating ??
+          (globalSortDescending.value ? Number.MIN_SAFE_INTEGER : Number.MAX_SAFE_INTEGER)
+        );
+      case "errors":
+        return (
+          row.errors ??
           (globalSortDescending.value ? Number.MIN_SAFE_INTEGER : Number.MAX_SAFE_INTEGER)
         );
       case "status":

@@ -90,6 +90,8 @@ const OVERVIEW_SORTS: Record<string, GlobalSortField> = {
   recorded_at: "recorded",
   recorded_year: "recorded",
   modified: "recorded",
+  imdb_rating: "imdb",
+  errors: "errors",
 };
 
 function parseList(value: unknown): unknown[] | null {

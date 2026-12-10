@@ -340,6 +340,8 @@ export interface LibraryRow {
   recorded_at?: string | null;
   /** Errors the recording log reports; null when there is no log. */
   errors?: number | null;
+  imdb_rating?: number | null;
+  imdb_votes?: number | null;
   /** Existing MKV files with the same Avior name as this pending recording. */
   library_matches?: string[];
   /** "5.1" or "2.0" from the log; null when it does not say. */

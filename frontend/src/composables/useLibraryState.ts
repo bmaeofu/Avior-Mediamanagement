@@ -46,6 +46,7 @@ export type LibrarySortField =
   | "errors"
   | "rating"
   | "status"
+  | "imdb"
   | "year";
 
 export type SeriesCatalogSortField = "name" | "directory" | "seasons" | "episodes";
@@ -61,6 +62,7 @@ export const SERVER_SORTED_LIBRARY_FIELDS: readonly LibrarySortField[] = [
   "log",
   "errors",
   "recorded",
+  "imdb",
 ];
 
 const TRANSCODED_ROOTS = [

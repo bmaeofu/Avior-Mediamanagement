@@ -179,6 +179,7 @@ const libraryColumns = computed<DataTableColumn<LibraryRow>[]>(() => [
   { key: "recorded", label: t("Recorded"), nowrap: true },
   { key: "resolution", label: t("Resolution"), nowrap: true },
   { key: "audio", label: t("Audio") },
+  { key: "imdb", label: t("IMDb"), numeric: true, align: "right", nowrap: true },
   { key: "length", label: t("Length"), numeric: true, align: "right", nowrap: true },
   { key: "log", label: t("Log") },
   { key: "errors", label: t("Errors"), numeric: true, align: "right" },
@@ -1067,6 +1068,13 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
             </template>
             <template #cell-audio="{ row }">
               <template v-if="row.audio">{{ row.audio }}</template>
+              <span v-else class="dt-empty-val">-</span>
+            </template>
+            <template #cell-imdb="{ row }">
+              <template v-if="row.imdb_rating !== null && row.imdb_rating !== undefined">
+                {{ row.imdb_rating.toFixed(1) }}
+                <span v-if="row.imdb_votes" class="imdb-votes">({{ row.imdb_votes >= 1000 ? `${(row.imdb_votes / 1000).toFixed(1).replace(/\.0$/, "")}k` : row.imdb_votes }})</span>
+              </template>
               <span v-else class="dt-empty-val">-</span>
             </template>
             <template #cell-length="{ row }">
@@ -1972,6 +1980,11 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
   color: var(--muted, #6b7a74);
   white-space: nowrap;
   margin-right: 8px;
+}
+
+.imdb-votes {
+  opacity: 0.75;
+  font-size: 0.85em;
 }
 
 .filter-actions {

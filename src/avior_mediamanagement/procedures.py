@@ -1973,6 +1973,16 @@ def library_search(
         value = row.get("tmdb_rating") if row is not None else None
         return float(value) if isinstance(value, (int, float)) else None
 
+    def imdb_rating_for(movie: MovieFile) -> float | None:
+        row = metadata_for(movie)
+        value = row.get("imdb_rating") if row is not None else None
+        return float(value) if isinstance(value, (int, float)) else None
+
+    def imdb_votes_for(movie: MovieFile) -> int | None:
+        row = metadata_for(movie)
+        value = row.get("imdb_votes") if row is not None else None
+        return int(value) if isinstance(value, (int, float)) else None
+
     def resolution_for(movie: MovieFile) -> str | None:
         row = metadata_for(movie)
         value = row.get("resolution") if row is not None else None
@@ -2101,6 +2111,8 @@ def library_search(
         )
     elif sort in {"errors", "errors-desc"}:
         sort_by_value(errors_for, descending=sort.endswith("-desc"))
+    elif sort in {"imdb", "imdb-desc"}:
+        sort_by_value(imdb_rating_for, descending=sort.endswith("-desc"))
     elif sort in {"recorded", "recorded-desc"}:
         sort_by_value(recorded_at_for, descending=sort.endswith("-desc"))
     elif sort in {"episode", "episode-desc"}:
@@ -2145,6 +2157,8 @@ def library_search(
                 "audio_channels": list(movie.audio_channels),
                 "audio": audio_for(movie),
                 "errors": errors_for(movie),
+                "imdb_rating": imdb_rating_for(movie),
+                "imdb_votes": imdb_votes_for(movie),
                 "recorded_at": recorded_at_for(movie),
                 "log_status": status_for(movie),
                 "duration_minutes": duration_minutes_for(movie),

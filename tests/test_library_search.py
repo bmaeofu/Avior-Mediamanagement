@@ -141,6 +141,24 @@ def test_resolution_and_audio_filters_use_indexed_quality() -> None:
     assert [row["name"] for row in by_audio["recordings"]] == ["Stralsund - Tote Träume"]
     assert [row["name"] for row in both["recordings"]] == ["Tatort - Der Tod ist einsam"]
 
+def test_imdb_fields_and_sort_come_from_the_indexed_metadata() -> None:
+    movies = [LIBRARY[0], LIBRARY[1], LIBRARY[2]]
+    indexed = {
+        movies[0].path.as_posix(): {"imdb_rating": 6.5, "imdb_votes": 900},
+        movies[1].path.as_posix(): {"imdb_rating": 8.25, "imdb_votes": 120000},
+    }
+
+    descending = library_search(movies, indexed_metadata=indexed, sort="imdb-desc")
+    ascending = library_search(movies, indexed_metadata=indexed, sort="imdb")
+    rows = {row["name"]: row for row in descending["recordings"]}
+
+    assert rows[movies[1].path.stem]["imdb_rating"] == 8.25
+    assert rows[movies[1].path.stem]["imdb_votes"] == 120000
+    assert rows[movies[2].path.stem]["imdb_rating"] is None
+    assert descending["recordings"][0]["name"] == movies[1].path.stem
+    assert descending["recordings"][-1]["name"] == movies[2].path.stem
+    assert ascending["recordings"][0]["name"] == movies[0].path.stem
+
 
 def test_the_library_is_paged_and_the_count_stays_the_total() -> None:
     """The list is browsed, so a page must not hide how many recordings exist."""

@@ -115,6 +115,8 @@ const libraryColumns = computed<DataTableColumn<LibraryRow>[]>(() => [
   { key: "resolution", label: t("Resolution"), nowrap: true },
   { key: "length", label: t("Length"), numeric: true, align: "right", nowrap: true },
   { key: "audio", label: t("Audio") },
+  { key: "imdb", label: t("IMDb"), numeric: true, align: "right", nowrap: true },
+  { key: "errors", label: t("Errors"), numeric: true, align: "right", nowrap: true },
   { key: "rating", label: t("Rating"), numeric: true, align: "right", width: "86px" },
   { key: "status", label: t("Mark status"), nowrap: true, minWidth: "120px" },
 ]);
@@ -721,6 +723,17 @@ function onMediathekSort(field: string): void {
               <template v-if="row.audio">{{ row.audio }}</template>
               <span v-else class="dt-empty-val">-</span>
             </template>
+            <template #cell-imdb="{ row }">
+              <template v-if="row.imdb_rating !== null && row.imdb_rating !== undefined">
+                {{ row.imdb_rating.toFixed(1) }}
+                <span v-if="row.imdb_votes" class="imdb-votes">({{ row.imdb_votes >= 1000 ? `${(row.imdb_votes / 1000).toFixed(1).replace(/\.0$/, "")}k` : row.imdb_votes }})</span>
+              </template>
+              <span v-else class="dt-empty-val">-</span>
+            </template>
+            <template #cell-errors="{ row }">
+              <template v-if="row.errors !== null && row.errors !== undefined">{{ row.errors }}</template>
+              <span v-else class="dt-empty-val">-</span>
+            </template>
             <template #cell-rating="{ row }">
               <template v-if="row.rating !== null && row.rating !== undefined">{{ row.rating }}</template>
               <span v-else class="dt-empty-val">-</span>
@@ -1265,6 +1278,11 @@ function onMediathekSort(field: string): void {
   align-items: center;
   gap: 8px;
   flex: 0 0 auto;
+}
+
+.imdb-votes {
+  opacity: 0.75;
+  font-size: 0.85em;
 }
 
 .filter-alert {
