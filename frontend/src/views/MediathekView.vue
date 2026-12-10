@@ -9,7 +9,7 @@ import {
 } from "../components/ui";
 import MediathekResultsTable from "../components/MediathekResultsTable.vue";
 import { getMediathek, getMediathekChannels, getMediathekTopics } from "../api";
-import { errorMessage } from "../composables/formatters";
+import { errorMessage, RATING_FILTER_OPTIONS } from "../composables/formatters";
 import { useRowSelection } from "../composables/useRowSelection";
 import { t } from "../i18n";
 import type { MediathekRow, MediathekSortField } from "../types";
@@ -23,6 +23,8 @@ const channel = ref<string | null>(null);
 const topic = ref<string | null>(null);
 const minMinutes = ref("");
 const maxMinutes = ref("");
+const minRating = ref<string | null>(null);
+const maxRating = ref<string | null>(null);
 const future = ref(false);
 const sortField = ref<MediathekSortField>("recorded");
 const sortDescending = ref(true);
@@ -101,6 +103,8 @@ function search(resetPage = false): void {
         offset: page.value * limit.value,
         minMinutes: minMinutes.value ? Number(minMinutes.value) : null,
         maxMinutes: maxMinutes.value ? Number(maxMinutes.value) : null,
+        minRating: minRating.value ? Number(minRating.value) : null,
+        maxRating: maxRating.value ? Number(maxRating.value) : null,
         future: future.value,
       });
       if (current !== sequence) return;
@@ -152,6 +156,8 @@ function reset(): void {
   topic.value = null;
   minMinutes.value = "";
   maxMinutes.value = "";
+  minRating.value = null;
+  maxRating.value = null;
   future.value = false;
   sortField.value = "recorded";
   sortDescending.value = true;
@@ -248,6 +254,26 @@ onMounted(loadOptions);
           density="compact"
           hide-details
           class="filter-narrow"
+        />
+        <v-select
+          v-model="minRating"
+          :items="RATING_FILTER_OPTIONS"
+          :label="t('IMDb from')"
+          class="filter-narrow"
+          density="compact"
+          hide-details
+          clearable
+          @update:model-value="() => search(true)"
+        />
+        <v-select
+          v-model="maxRating"
+          :items="RATING_FILTER_OPTIONS"
+          :label="t('IMDb to')"
+          class="filter-narrow"
+          density="compact"
+          hide-details
+          clearable
+          @update:model-value="() => search(true)"
         />
         <v-select
           :model-value="sortDescending ? `${sortField}-desc` : sortField"
