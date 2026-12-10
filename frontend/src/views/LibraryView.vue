@@ -1047,6 +1047,7 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
             </template>
             <template #cell-title="{ row }">
               <div class="dt-title">{{ row.name }}</div>
+              <span class="dt-subtitle">{{ row.path }}</span>
             </template>
             <template #cell-genre="{ row }">
               <template v-if="row.genre">{{ row.genre }}</template>
