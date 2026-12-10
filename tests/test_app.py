@@ -4192,25 +4192,42 @@ def test_a_missing_log_falls_back_to_the_probe_for_quality(tmp_path) -> None:
 
     config_path = tmp_path / "config.yaml"
     write_config(config_path)
+    calls: list[Path] = []
+
+    def probe(path):
+        calls.append(path)
+        return MediaFacts(1280, 720, 6, duration_seconds=8400)
     app = create_app(
         config_path,
         tmp_path / "state",
         client=FakeDvbms(),
         library_scanner=empty_library,
         start_scheduler=False,
-        media_probe=lambda _path: MediaFacts(1280, 720, 6),
+        media_probe=probe,
     )
     video = tmp_path / "silent.mkv"
     video.write_bytes(b"")
+    video.with_suffix(".nfo").write_text(
+        "<movie><premiered>2010-07-16</premiered><runtime>148</runtime></movie>",
+        encoding="utf-8",
+    )
 
     async def run():
         async with app.router.lifespan_context(app):
             rows = [{"name": "silent", "path": str(video)}]
             enriched = app.state.timer_service.with_quality({"recordings": rows})
             row = enriched["recordings"][0]
-            return row["resolution"], row["audio"], row["log_status"], row["errors"]
+            return (
+                row["resolution"],
+                row["audio"],
+                row["log_status"],
+                row["errors"],
+                row["year"],
+                row["duration_minutes"],
+            )
 
-    assert asyncio.run(run()) == ("1280x720", "5.1", "missing", None)
+    assert asyncio.run(run()) == ("1280x720", "5.1", "missing", None, 2010, 148)
+    assert calls == [video]
 
 
 def test_a_managed_timer_carries_the_plot_of_its_airing(tmp_path) -> None:

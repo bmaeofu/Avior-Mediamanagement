@@ -168,6 +168,53 @@ def test_missing_sidecars_fall_back_to_ffprobe_facts(tmp_path) -> None:
     assert saved["log_status"] == "missing"
 
 
+def test_missing_length_and_year_prefer_nfo_over_probe(tmp_path) -> None:
+    recording = movie(tmp_path / "neutral" / "No sidecars.mkv")
+    recording.path.with_suffix(".nfo").write_text(
+        "<movie><premiered>2010-07-16</premiered><runtime>148</runtime></movie>",
+        encoding="utf-8",
+    )
+    calls: list[Path] = []
+
+    def probe(path):
+        calls.append(path)
+        return MediaFacts(1280, 720, 6, duration_seconds=8400)
+
+    saved = read_movie_metadata(
+        recording,
+        resolution_pattern=r"\b(\d{3,4}x\d{3,4})\b",
+        audio_window_seconds=25,
+        probe=probe,
+    )
+
+    assert saved["year"] == 2010
+    assert saved["duration_minutes"] == 148
+    assert saved["resolution"] == "1280x720"
+    assert saved["audio"] == "5.1"
+    assert calls == [recording.path]
+
+
+def test_missing_length_without_nfo_uses_the_same_single_probe(tmp_path) -> None:
+    recording = movie(tmp_path / "neutral" / "No sidecars or nfo.mkv")
+    calls: list[Path] = []
+
+    def probe(path):
+        calls.append(path)
+        return MediaFacts(1280, 720, 2, duration_seconds=5400)
+
+    saved = read_movie_metadata(
+        recording,
+        resolution_pattern=r"\b(\d{3,4}x\d{3,4})\b",
+        audio_window_seconds=25,
+        probe=probe,
+    )
+
+    assert saved["duration_minutes"] == 90
+    assert saved["resolution"] == "1280x720"
+    assert saved["audio"] == "2.0"
+    assert calls == [recording.path]
+
+
 def test_quality_facets_offer_indexed_resolutions_and_audio(tmp_path) -> None:
     store = LibraryMetadataIndex(tmp_path / "metadata.sqlite")
     store.upsert_batch(

@@ -9,6 +9,7 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
 from typing import Sequence
+import xml.etree.ElementTree as ET
 
 from movie_metadata.metadata import extract_txt_metadata
 from movie_metadata.avior_naming import (
@@ -465,6 +466,41 @@ def sidecar_fields(recording: Path) -> tuple[int | None, str | None, int | None]
             continue
         return _sidecar_fields(base, modified)
     return None, None, None
+
+
+def nfo_year_runtime(recording: Path) -> tuple[int | None, int | None]:
+    """Release year and runtime minutes from the `.nfo` beside a recording."""
+    nfo_path = recording.with_suffix(".nfo")
+    try:
+        modified = nfo_path.stat().st_mtime
+    except OSError:
+        return None, None
+    return _nfo_year_runtime(str(nfo_path), modified)
+
+
+@lru_cache(maxsize=8192)
+def _nfo_year_runtime(path: str, modified: float) -> tuple[int | None, int | None]:
+    try:
+        root = ET.parse(path).getroot()
+    except (OSError, ET.ParseError):
+        return None, None
+    year = None
+    for tag in ("premiered", "releasedate", "year"):
+        text = root.findtext(tag)
+        if text:
+            match = re.search(r"(?<!\d)((?:19|20)\d{2})(?!\d)", text)
+            if match:
+                year = int(match.group(1))
+                break
+    runtime = None
+    runtime_text = root.findtext("runtime")
+    if runtime_text:
+        try:
+            parsed = int(float(runtime_text.strip()))
+        except ValueError:
+            parsed = 0
+        runtime = parsed if parsed > 0 else None
+    return year, runtime
 
 
 @lru_cache(maxsize=8192)

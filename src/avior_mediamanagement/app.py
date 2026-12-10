@@ -268,6 +268,8 @@ from .library import (
     duplicate_key,
     log_facts_for,
     log_recorded_at,
+    nfo_year_runtime,
+    sidecar_fields,
     movie_year,
     read_sidecar,
     sidecar_kinds,
@@ -2491,8 +2493,19 @@ class TimerApplication:
     def _fill_missing_quality_from_probe(
         self, row: dict[str, object], path: Path
     ) -> None:
-        """Fill only the missing quality fields from the file itself."""
-        if row.get("resolution") and row.get("audio"):
+        """Fill missing year, length and quality; probe the file at most once."""
+        if not row.get("year") or not row.get("duration_minutes"):
+            sidecar_found_year, _info, txt_duration = sidecar_fields(path)
+            nfo_year, nfo_runtime = nfo_year_runtime(path)
+            if not row.get("year"):
+                year = sidecar_found_year or nfo_year
+                if year:
+                    row["year"] = year
+            if not row.get("duration_minutes"):
+                duration = txt_duration or nfo_runtime
+                if duration:
+                    row["duration_minutes"] = duration
+        if row.get("resolution") and row.get("audio") and row.get("duration_minutes"):
             return
         media = self.media_probe(path)
         if media is None:
@@ -2503,6 +2516,10 @@ class TimerApplication:
             layout = audio_layout(media.audio_channels)
             if layout:
                 row["audio"] = layout
+        if not row.get("duration_minutes") and media.duration_seconds:
+            probed_minutes = round(media.duration_seconds / 60)
+            if probed_minutes >= 1:
+                row["duration_minutes"] = probed_minutes
 
     def with_quality(
         self,

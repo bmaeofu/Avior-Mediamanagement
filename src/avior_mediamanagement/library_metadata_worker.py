@@ -16,6 +16,7 @@ from .library import (
     log_facts_for,
     log_recorded_at,
     sidecar_fields,
+    nfo_year_runtime,
     sidecar_recorded_at,
     sidecar_series_fields,
 )
@@ -36,7 +37,7 @@ def read_movie_metadata(
     probe: Callable[[Path], MediaFacts | None] | None = None,
 ) -> dict[str, object]:
     """Extract the existing sidecar and log facts for one scanned video."""
-    sidecar_year, sidecar_info, _txt_duration = sidecar_fields(movie.path)
+    sidecar_year, sidecar_info, txt_duration = sidecar_fields(movie.path)
     info_line = sidecar_info or movie.info_line
     title, series_field = sidecar_series_fields(movie.path)
     series_name = title or series_field or ""
@@ -58,19 +59,28 @@ def read_movie_metadata(
     )
     multichannel = facts.multichannel if facts is not None else None
     audio = None if multichannel is None else ("5.1" if multichannel else "2.0")
-    if probe is not None and (resolution is None or audio is None):
+    nfo_year, nfo_runtime = nfo_year_runtime(movie.path)
+    if duration_minutes is None:
+        duration_minutes = txt_duration or nfo_runtime
+    if probe is not None and (
+        resolution is None or audio is None or duration_minutes is None
+    ):
         media = probe(movie.path)
         if media is not None:
             if resolution is None and media.width and media.height:
                 resolution = f"{media.width}x{media.height}"
             if audio is None:
                 audio = audio_layout(media.audio_channels)
+            if duration_minutes is None and media.duration_seconds:
+                probed_minutes = round(media.duration_seconds / 60)
+                if probed_minutes >= 1:
+                    duration_minutes = probed_minutes
     ratings = ratings_map(movie.path.with_suffix(".nfo"))
     return {
         "path": movie.path.as_posix(),
         "video_mtime": movie.modified,
         "recorded_at": sidecar_recorded_at(movie.path) or log_recorded_at(movie.path),
-        "year": movie.year if movie.year is not None else sidecar_year,
+        "year": sidecar_year or nfo_year or movie.year,
         "genre": library_genre(movie.path, movie.path.stem, info_line=info_line or "") or None,
         "info_line": info_line,
         "series_name": series_name,
@@ -297,7 +307,11 @@ class LibraryMetadataWorker:
                     path
                     for path, row in saved.items()
                     if row.get("log_status") == "missing"
-                    and (row.get("resolution") is None or row.get("audio") is None)
+                    and (
+                        row.get("resolution") is None
+                        or row.get("audio") is None
+                        or row.get("duration_minutes") is None
+                    )
                 }
                 needs_read = (
                     missing_series
