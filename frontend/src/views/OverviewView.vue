@@ -737,6 +737,13 @@ function onMediathekSort(field: string): void {
                 <span v-if="row.imdb_votes" class="imdb-votes">({{ row.imdb_votes >= 1000 ? `${(row.imdb_votes / 1000).toFixed(1).replace(/\.0$/, "")}k` : row.imdb_votes }})</span>
               </template>
               <span v-else class="dt-empty-val">-</span>
+              <a
+                :href="`https://www.imdb.com/find/?q=${encodeURIComponent(row.name)}`"
+                target="_blank"
+                rel="noopener noreferrer"
+                :title="t('Open on IMDb')"
+                @click.stop
+              ><v-icon size="16">mdi-open-in-new</v-icon></a>
             </template>
             <template #cell-log="{ row }">
               <StatusPill v-if="row.log_status" :tone="logStatusTone(row.log_status)">

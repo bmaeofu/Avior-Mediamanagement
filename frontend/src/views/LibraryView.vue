@@ -1076,6 +1076,13 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
                 <span v-if="row.imdb_votes" class="imdb-votes">({{ row.imdb_votes >= 1000 ? `${(row.imdb_votes / 1000).toFixed(1).replace(/\.0$/, "")}k` : row.imdb_votes }})</span>
               </template>
               <span v-else class="dt-empty-val">-</span>
+              <a
+                :href="`https://www.imdb.com/find/?q=${encodeURIComponent(row.name)}`"
+                target="_blank"
+                rel="noopener noreferrer"
+                :title="t('Open on IMDb')"
+                @click.stop
+              ><v-icon size="16">mdi-open-in-new</v-icon></a>
             </template>
             <template #cell-length="{ row }">
               <template v-if="row.duration_minutes">{{ `${row.duration_minutes} min` }}</template>
