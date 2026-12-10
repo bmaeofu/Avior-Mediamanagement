@@ -12,6 +12,7 @@ from typing import Sequence
 import xml.etree.ElementTree as ET
 
 from movie_metadata.metadata import extract_txt_metadata
+from movie_metadata.nfo_xml import ratings_map
 from movie_metadata.avior_naming import (
     avior_name_key as normalize_title,
     duplicate_key,
@@ -362,15 +363,22 @@ def _iso_recorded_at(
 
 
 @lru_cache(maxsize=8192)
+def _read_text_cached(path: str, modified: float) -> str | None:
+    """One read of a sidecar text, shared by the readers that parse it."""
+    try:
+        return read_text_file(Path(path))
+    except OSError:
+        return None
+
+@lru_cache(maxsize=8192)
 def _sidecar_recorded_at(base: str, modified: float) -> str | None:
     """The recording timestamp from .txt, as an ISO date or local datetime.
 
     Date= plus Time= is the broadcast timestamp; Date= remains authoritative over
     Created=. Created= (including its clock time) is the fallback when Date= is absent.
     """
-    try:
-        text = Path(base + ".txt").read_text(encoding="utf-8", errors="replace")
-    except OSError:
+    text = _read_text_cached(base + ".txt", modified)
+    if text is None:
         return None
     date = _DATE_FIELD.search(text)
     if date is not None:
@@ -409,9 +417,11 @@ def _log_recorded_at(path: str, modified: float) -> str | None:
     clock time, which this pattern cannot confuse with a date.
     """
     try:
-        text = read_text_file(Path(path))
+        with Path(path).open("rb") as handle:
+            raw = handle.read(8192)
     except OSError:
         return None
+    text = decode_sidecar(raw)
     head = text.split("Start", 1)[0]
     match = _LOG_DATE.search(head)
     if match is None:
@@ -477,6 +487,20 @@ def nfo_year_runtime(recording: Path) -> tuple[int | None, int | None]:
         return None, None
     return _nfo_year_runtime(str(nfo_path), modified)
 
+@lru_cache(maxsize=8192)
+def _nfo_ratings(path: str, modified: float) -> dict[str, float | int | None]:
+    return dict(ratings_map(path))
+
+
+def nfo_ratings(recording: Path) -> dict[str, float | int | None]:
+    """IMDb/TMDB ratings of the `.nfo`, cached per file version."""
+    nfo_path = recording.with_suffix(".nfo")
+    try:
+        modified = nfo_path.stat().st_mtime
+    except OSError:
+        return ratings_map(nfo_path)
+    return _nfo_ratings(str(nfo_path), modified)
+
 
 @lru_cache(maxsize=8192)
 def _nfo_year_runtime(path: str, modified: float) -> tuple[int | None, int | None]:
@@ -507,9 +531,8 @@ def _nfo_year_runtime(path: str, modified: float) -> tuple[int | None, int | Non
 def _sidecar_series_fields(
     path: str, modified: float
 ) -> tuple[str | None, str | None]:
-    try:
-        text = read_text_file(Path(path))
-    except OSError:
+    text = _read_text_cached(path, modified)
+    if text is None:
         return None, None
     title = series = None
     for line in text.splitlines():

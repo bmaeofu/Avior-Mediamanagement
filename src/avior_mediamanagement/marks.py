@@ -11,6 +11,7 @@ import re
 from pathlib import Path
 from typing import Sequence
 
+from functools import lru_cache
 from .library import duplicate_key, sidecar_fields, sidecar_series_fields
 from movie_metadata.avior_naming import name_without_tier
 from movie_metadata.episode_identity import work_identity
@@ -24,16 +25,25 @@ _RECORDING_SUFFIX = re.compile(
 )
 
 
-def nfo_tmdb_id(recording: Path) -> str | None:
-    """The TMDB id stored in the scraped `.nfo` beside a recording, if any."""
-    nfo = recording.with_suffix(".nfo")
+@lru_cache(maxsize=8192)
+def _nfo_tmdb_id(path: str, modified: float) -> str | None:
     try:
-        text = nfo.read_text(encoding="utf-8", errors="replace")
+        text = Path(path).read_text(encoding="utf-8", errors="replace")
         match = _TMDB_ID.search(text) or _TMDB_TAG.search(text)
     except (OSError, UnicodeError, TypeError, ValueError, re.error):
         # The id is optional metadata; a broken sidecar must not fail a search.
         return None
     return match.group(1) if match else None
+
+
+def nfo_tmdb_id(recording: Path) -> str | None:
+    """The TMDB id stored in the scraped `.nfo` beside a recording, if any."""
+    nfo = recording.with_suffix(".nfo")
+    try:
+        modified = nfo.stat().st_mtime
+    except OSError:
+        return None
+    return _nfo_tmdb_id(str(nfo), modified)
 
 
 def _name_key(value: str, strip_patterns: Sequence[str]) -> str:

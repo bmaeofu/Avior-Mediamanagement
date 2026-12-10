@@ -138,3 +138,21 @@ def test_a_scraped_nfo_id_is_the_first_key(tmp_path: Path) -> None:
         '<movie><uniqueid type="tmdb">852148</uniqueid></movie>', encoding="utf-8"
     )
     assert mark_candidates(path)[0] == "tmdb:852148"
+
+def test_a_rewritten_nfo_invalidates_the_cached_tmdb_id(tmp_path: Path) -> None:
+    import os
+
+    path = tmp_path / "Film.mkv"
+    path.write_bytes(b"")
+    nfo = path.with_suffix(".nfo")
+    nfo.write_text(
+        '<movie><uniqueid type="tmdb">852148</uniqueid></movie>', encoding="utf-8"
+    )
+    assert mark_candidates(path)[0] == "tmdb:852148"
+
+    nfo.write_text(
+        '<movie><uniqueid type="tmdb">603692</uniqueid></movie>', encoding="utf-8"
+    )
+    stamp = nfo.stat().st_mtime + 2
+    os.utime(nfo, (stamp, stamp))
+    assert mark_candidates(path)[0] == "tmdb:603692"

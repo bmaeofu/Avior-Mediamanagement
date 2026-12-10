@@ -8,7 +8,6 @@ import threading
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 
-from movie_metadata.nfo_xml import ratings_map
 
 from .genres import library_genre
 from .library import (
@@ -18,6 +17,7 @@ from .library import (
     log_recorded_at,
     sidecar_fields,
     nfo_year_runtime,
+    nfo_ratings,
     sidecar_recorded_at,
     sidecar_series_fields,
 )
@@ -78,7 +78,7 @@ def read_movie_metadata(
                 probed_minutes = round(media.duration_seconds / 60)
                 if probed_minutes >= 1:
                     duration_minutes = probed_minutes
-    ratings = ratings_map(movie.path.with_suffix(".nfo"))
+    ratings = nfo_ratings(movie.path)
     return {
         "path": movie.path.as_posix(),
         "video_mtime": movie.modified,
@@ -231,7 +231,7 @@ class LibraryMetadataWorker:
                 {
                     "path": movie.path.as_posix(),
                     "video_mtime": expected_mtime,
-                    **ratings_map(movie.path.with_suffix(".nfo")),
+                    **nfo_ratings(movie.path),
                     "nfo_scanned": 1,
                 }
             )

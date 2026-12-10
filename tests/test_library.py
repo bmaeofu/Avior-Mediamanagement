@@ -383,6 +383,19 @@ def test_recording_timestamp_prefers_date_time_to_created(tmp_path) -> None:
     assert sidecar_recorded_at(neither) is None
     assert sidecar_recorded_at(without_txt) is None
 
+def test_the_log_recording_day_is_read_from_the_header_chunk(tmp_path) -> None:
+    """Only the log head is read; the day stands in its first line."""
+    from avior_mediamanagement.library import log_recorded_at
+
+    video = tmp_path / "Alter Film.mkv"
+    video.write_bytes(b"")
+    filler = "x" * 20000
+    video.with_suffix(".log").write_text(
+        f"arte HD 30.01.2010\n{filler}\nStart Recording\n", encoding="utf-8"
+    )
+
+    assert log_recorded_at(video) == "2010-01-30"
+
 
 
 def test_the_sidecars_of_a_recording_are_found_and_read(tmp_path: Path) -> None:
