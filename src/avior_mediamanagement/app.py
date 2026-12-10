@@ -374,7 +374,6 @@ if exist "%dir%\dvbplay.ps1" goto web
 >> "%dir%\dvbplay.ps1" echo if ($rest -match '^\\\\') { $path = $rest } else { $path = '\\' + ($rest -replace '/', '\') }
 >> "%dir%\dvbplay.ps1" echo Start-Process -FilePath $path
 :web
-if exist "%dir%\dvbplayweb.ps1" goto register
 > "%dir%\dvbplayweb.ps1" echo param([Parameter(Mandatory = $true)][string]$Url)
 >> "%dir%\dvbplayweb.ps1" echo $log = Join-Path $env:LOCALAPPDATA 'dvbplay\dvbplayweb.log'
 >> "%dir%\dvbplayweb.ps1" echo function Write-Log($text) { Add-Content -Path $log -Value ((Get-Date -Format 'yyyy-MM-dd HH:mm:ss') + '  ' + $text) -Encoding utf8 }
@@ -403,6 +402,7 @@ if exist "%dir%\dvbplayweb.ps1" goto register
 >> "%dir%\dvbplayweb.ps1" echo $null = New-Item -ItemType Directory -Path $dir -Force
 >> "%dir%\dvbplayweb.ps1" echo $subFile = Join-Path $dir ('sub' + $ext)
 >> "%dir%\dvbplayweb.ps1" echo Invoke-WebRequest -UseBasicParsing -Uri $sub -OutFile $subFile
+>> "%dir%\dvbplayweb.ps1" echo if ($ext -eq '.vtt') { $raw = Get-Content -LiteralPath $subFile -Encoding utf8; $out = @(); $n = 0; foreach ($line in $raw) { if ($line -match '^WEBVTT') { continue }; if ($line -match '^(\d{2}:\d{2}:\d{2}\.\d{3})\s+--^>\s+(\d{2}:\d{2}:\d{2}\.\d{3})') { $n++; $out += $n; $out += ($matches[1].Replace('.', ',') + ' --^> ' + $matches[2].Replace('.', ',')); continue }; if ($n -eq 0 -or $line -match '^\d+$') { continue }; $out += $line }; $subFile = Join-Path $dir 'sub.srt'; $out ^| Set-Content -LiteralPath $subFile -Encoding utf8 }
 >> "%dir%\dvbplayweb.ps1" echo $playerArgs += '/sub'
 >> "%dir%\dvbplayweb.ps1" echo $playerArgs += $subFile
 >> "%dir%\dvbplayweb.ps1" echo Write-Log ('SUBFILE=' + $subFile)
