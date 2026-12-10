@@ -239,3 +239,22 @@ def test_future_filter_is_forwarded() -> None:
         )
     )
     assert seen["future"] is True
+
+
+def test_imdb_rating_attaches_by_cleaned_title() -> None:
+    from avior_mediamanagement.mediathek import attach_imdb_ratings, imdb_title_candidates
+
+    ratings = {}
+    for candidate in imdb_title_candidates("Swiss Army Man"):
+        ratings[candidate] = (7.0, 123456)
+    rows = [
+        {"title": "Swiss Army Man - Spielfilm, USA 2016 (Audiodeskription)", "name": "x"},
+        {"title": "Unbekannt - Fernsehfilm, Deutschland 2025", "name": "y"},
+    ]
+
+    attach_imdb_ratings(rows, ratings)
+
+    assert rows[0]["imdb_rating"] == 7.0
+    assert rows[0]["imdb_votes"] == 123456
+    assert rows[1]["imdb_rating"] is None
+    assert rows[1]["imdb_votes"] is None

@@ -644,6 +644,9 @@ export const de: Record<string, string> = {
   "Play window saved for {name}.": "Wiedergabezeitraum für {name} gespeichert.",
   "Playback from the Media Library is only possible between {start} and {end}.":
     "Wiedergabe aus der Media Library ist nur zwischen {start} und {end} möglich.",
+  "IMDb best first": "IMDb beste zuerst",
+  "IMDb worst first": "IMDb schlechteste zuerst",
+  "Open on IMDb": "Auf IMDb öffnen",
   "Filtered counts are approximate until metadata indexing completes.":
     "Gefilterte Trefferzahlen sind erst exakt, wenn die Metadatenindizierung abgeschlossen ist.",
   "Sidecar metadata will be updated on the next full run or Media Library rescan.":

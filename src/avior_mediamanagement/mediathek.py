@@ -9,6 +9,9 @@ grammar, and post-filters exclusions MVW cannot express.
 from __future__ import annotations
 from collections.abc import Sequence
 from datetime import datetime, timezone
+import re
+
+from movie_metadata.avior_naming import duplicate_key, name_without_tier
 from typing import Any
 
 import httpx
@@ -91,6 +94,50 @@ def _sort_parts(sort: str) -> tuple[str, str]:
     return SORT_FIELDS.get(field, "timestamp"), "desc" if direction == "desc" else "asc"
 
 
+_GENRE_SUFFIX = re.compile(
+    r"\s+-\s+[^-\n]*?(?:spielfilm|fernsehfilm|thriller|krimi|komödie|komoedie|"
+    r"drama|liebesfilm|abenteuerfilm|animation|dokumentation|doku|horror|"
+    r"western|musical|biografie)\b[^-\n]*$",
+    re.IGNORECASE,
+)
+
+
+def imdb_title_candidates(title: str) -> list[str]:
+    """Duplicate keys a Mediathek title may answer to in the library index.
+
+    Mediathek names carry suffixes the Avior file name drops: a trailing
+    variant in parentheses ("(Audiodeskription)") and " - Spielfilm, USA
+    2016". Each cleaned form is a candidate; the caller tries them in order.
+    """
+    cleaned = (title or "").strip()
+    for _ in range(2):
+        cleaned = re.sub(r"\s*\([^)]*\)\s*$", "", cleaned).strip()
+    without_genre = _GENRE_SUFFIX.sub("", cleaned).strip()
+    keys: list[str] = []
+    for variant in (title or "", cleaned, without_genre):
+        if not variant:
+            continue
+        key = duplicate_key(name_without_tier(variant), ())
+        if key and key not in keys:
+            keys.append(key)
+    return keys
+
+
+def attach_imdb_ratings(
+    rows: list[dict[str, Any]], ratings_by_key: dict[str, tuple[float, int | None]]
+) -> list[dict[str, Any]]:
+    """Fill imdb_rating/imdb_votes from the library index where a title matches."""
+    for row in rows:
+        hit: tuple[float, int | None] | None = None
+        for candidate in imdb_title_candidates(str(row.get("title") or row.get("name") or "")):
+            if candidate in ratings_by_key:
+                hit = ratings_by_key[candidate]
+                break
+        row["imdb_rating"] = hit[0] if hit else None
+        row["imdb_votes"] = hit[1] if hit else None
+    return rows
+
+
 def normalize_result(payload: dict[str, Any], excludes: Sequence[str] = ()) -> dict[str, Any]:
     """Map an MVW response to the fields the overview table already understands."""
     error = payload.get("err")
@@ -131,6 +178,8 @@ def normalize_result(payload: dict[str, Any], excludes: Sequence[str] = ()) -> d
                 "url_sd": str(item.get("url_video") or ""),
                 "url_lq": str(item.get("url_video_low") or ""),
                 "url_cc": str(item.get("url_subtitle") or ""),
+                "imdb_rating": None,
+                "imdb_votes": None,
             }
         )
     info = result.get("queryInfo") or {}
@@ -184,8 +233,8 @@ async def search_mediathek(
         "sortBy": sort_by,
         "sortOrder": sort_order,
         "future": future,
-        "size": max(1, min(200, int(limit))),
         "offset": max(0, min(100_000, int(offset))),
+        "size": max(1, min(5000, int(limit))),
     }
     if min_minutes is not None:
         payload["duration_min"] = max(0, int(min_minutes)) * 60

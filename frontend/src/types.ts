@@ -539,9 +539,11 @@ export interface MediathekRow {
   url_sd: string;
   url_lq: string;
   url_cc: string;
+  imdb_rating: number | null;
+  imdb_votes: number | null;
 }
 
-export type MediathekSortField = "channel" | "topic" | "title" | "recorded" | "length";
+export type MediathekSortField = "channel" | "topic" | "title" | "recorded" | "length" | "imdb";
 
 export interface MediathekResponse {
   rows: MediathekRow[];

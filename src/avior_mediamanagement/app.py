@@ -321,7 +321,7 @@ from .reconcile import (
     reconcile_timers,
 )
 from .applog import ApplicationLog
-from .mediathek import MediathekError, fetch_mediathek_options, search_mediathek
+from .mediathek import MediathekError, attach_imdb_ratings, fetch_mediathek_options, imdb_title_candidates, search_mediathek
 from .auth import ROLE_ADMIN, ROLE_RO, User, UserStore
 from .auth_service import (
     ACCESS as ACCESS,
@@ -2542,6 +2542,32 @@ class TimerApplication:
             self._mark_keys[path] = candidates
         return self._mark_keys[path]
 
+    def imdb_ratings_by_title(self) -> dict[str, tuple[float, int | None]]:
+        """IMDb rating/votes by duplicate key, from the enriched index rows.
+
+        Built from the metadata worker's rows (already cached in the DB),
+        so Mediathek results gain ratings without touching the media array.
+        """
+        now = time.monotonic()
+        cached = getattr(self, "_imdb_title_map", None)
+        if cached is not None and cached[0] > now:
+            return cached[1]
+        ratings: dict[str, tuple[float, int | None]] = {}
+        for path, row in self.library_metadata_worker.rows.items():
+            rating = row.get("imdb_rating")
+            if rating is None:
+                continue
+            votes = row.get("imdb_votes")
+            value = (float(rating), int(votes) if votes else None)
+            names = [Path(path).stem]
+            if row.get("txt_title"):
+                names.append(str(row["txt_title"]))
+            for name in names:
+                for candidate in imdb_title_candidates(name):
+                    ratings.setdefault(candidate, value)
+        self._imdb_title_map = (now + 300.0, ratings)
+        return ratings
+
     def log_facts(self, recording: Path):
         """The log facts of one recording, read once per library generation."""
         key = str(recording)
@@ -3570,17 +3596,33 @@ def create_app(
         if auth.current_user(request) is None:
             raise HTTPException(status_code=401, detail="Anmeldung erforderlich")
         base_url = mediathek_base_url()
+        imdb_sort = sort.partition("-")[0] == "imdb"
         try:
-            return await search_mediathek(
+            result = await search_mediathek(
                 base_url,
                 q,
-                sort=sort,
-                limit=limit,
-                offset=offset,
+                sort="recorded-desc" if imdb_sort else sort,
+                limit=5000 if imdb_sort else limit,
+                offset=0 if imdb_sort else offset,
                 min_minutes=min_minutes,
                 max_minutes=max_minutes,
                 future=future,
             )
+            ratings = await asyncio.to_thread(service.imdb_ratings_by_title)
+            attach_imdb_ratings(result["rows"], ratings)
+            if imdb_sort:
+                descending = sort.endswith("-desc")
+                result["rows"] = sorted(
+                    result["rows"],
+                    key=lambda row: (
+                        row["imdb_rating"] is None,
+                        -(row["imdb_rating"] or 0.0) if descending else (row["imdb_rating"] or 0.0),
+                    ),
+                )[offset : offset + limit]
+                result["returned"] = len(result["rows"])
+                result["limit"] = limit
+                result["offset"] = offset
+            return result
         except MediathekError as exc:
             raise HTTPException(status_code=503, detail=str(exc)) from exc
         except httpx.HTTPStatusError as exc:
