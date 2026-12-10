@@ -61,8 +61,10 @@ def read_movie_metadata(
     multichannel = facts.multichannel if facts is not None else None
     audio = None if multichannel is None else ("5.1" if multichannel else "2.0")
     nfo_year, nfo_runtime = nfo_year_runtime(movie.path)
-    if duration_minutes is None:
-        duration_minutes = txt_duration or nfo_runtime
+    if nfo_runtime is not None:
+        duration_minutes = nfo_runtime
+    elif duration_minutes is None:
+        duration_minutes = txt_duration
     if probe is not None and (
         resolution is None or audio is None or duration_minutes is None
     ):
@@ -76,14 +78,12 @@ def read_movie_metadata(
                 probed_minutes = round(media.duration_seconds / 60)
                 if probed_minutes >= 1:
                     duration_minutes = probed_minutes
-    has_txt_sidecar = movie.path.with_suffix(".txt").exists()
-    year = sidecar_year or movie.year or (None if has_txt_sidecar else nfo_year)
     ratings = ratings_map(movie.path.with_suffix(".nfo"))
     return {
         "path": movie.path.as_posix(),
         "video_mtime": movie.modified,
         "recorded_at": sidecar_recorded_at(movie.path) or log_recorded_at(movie.path),
-        "year": year,
+        "year": nfo_year or sidecar_year or movie.year,
         "genre": library_genre(movie.path, movie.path.stem, info_line=info_line or "") or None,
         "info_line": info_line,
         "series_name": series_name,

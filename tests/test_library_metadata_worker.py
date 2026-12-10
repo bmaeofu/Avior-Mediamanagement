@@ -174,6 +174,15 @@ def test_missing_length_and_year_prefer_nfo_over_probe(tmp_path) -> None:
         "<movie><premiered>2010-07-16</premiered><runtime>148</runtime></movie>",
         encoding="utf-8",
     )
+    recording.path.with_suffix(".txt").write_text(
+        "[0]\nTitle=Film\nDuration=00:50:00\n", encoding="utf-8"
+    )
+    recording.path.with_suffix(".log").write_text(
+        "Device: DVB\nEventID: 42\nTimer Name: Film\n"
+        "PID 1: H.264 Video, 1920x1080\nPID 2: AC3 Audio Stereo\n"
+        "21:30:00 / 01:30:00 (~ 100 MB) Stop\nErrors: 0\nTotal Size: 1 MB (1,000 Bytes)\n",
+        encoding="utf-8",
+    )
     calls: list[Path] = []
 
     def probe(path):
@@ -189,9 +198,9 @@ def test_missing_length_and_year_prefer_nfo_over_probe(tmp_path) -> None:
 
     assert saved["year"] == 2010
     assert saved["duration_minutes"] == 148
-    assert saved["resolution"] == "1280x720"
-    assert saved["audio"] == "5.1"
-    assert calls == [recording.path]
+    assert saved["resolution"] == "1920x1080"
+    assert saved["audio"] == "2.0"
+    assert calls == []
 
 
 def test_missing_length_without_nfo_uses_the_same_single_probe(tmp_path) -> None:
@@ -230,7 +239,7 @@ def test_quality_facets_offer_indexed_resolutions_and_audio(tmp_path) -> None:
     assert store.years() == [2010, 2024]
 
 
-def test_txt_without_meta_year_does_not_take_nfo_year(tmp_path) -> None:
+def test_nfo_year_takes_precedence_over_txt_without_meta_year(tmp_path) -> None:
     recording = movie(tmp_path / "Oktoberfest 1900.mkv")
     recording.path.with_suffix(".txt").write_text(
         "[0]\nTitle=Oktoberfest 1900 (1/6)\nInfo=Die Vision\n"
@@ -249,7 +258,7 @@ def test_txt_without_meta_year_does_not_take_nfo_year(tmp_path) -> None:
         probe=lambda _path: MediaFacts(1280, 720, 6, duration_seconds=8400),
     )
 
-    assert saved["year"] is None
+    assert saved["year"] == 2005
     assert saved["duration_minutes"] == 47
 
 

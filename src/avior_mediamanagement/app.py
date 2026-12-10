@@ -2494,19 +2494,16 @@ class TimerApplication:
         self, row: dict[str, object], path: Path
     ) -> None:
         """Fill missing year, length and quality; probe the file at most once."""
-        if not row.get("year") or not row.get("duration_minutes"):
-            sidecar_found_year, _info, txt_duration = sidecar_fields(path)
-            nfo_year, nfo_runtime = nfo_year_runtime(path)
-            if not row.get("year"):
-                year = sidecar_found_year or (
-                    None if path.with_suffix(".txt").exists() else nfo_year
-                )
-                if year:
-                    row["year"] = year
-            if not row.get("duration_minutes"):
-                duration = txt_duration or nfo_runtime
-                if duration:
-                    row["duration_minutes"] = duration
+        sidecar_found_year, _info, txt_duration = sidecar_fields(path)
+        nfo_year, nfo_runtime = nfo_year_runtime(path)
+        if nfo_year:
+            row["year"] = nfo_year
+        elif not row.get("year") and sidecar_found_year:
+            row["year"] = sidecar_found_year
+        if nfo_runtime:
+            row["duration_minutes"] = nfo_runtime
+        elif not row.get("duration_minutes") and txt_duration:
+            row["duration_minutes"] = txt_duration
         if row.get("resolution") and row.get("audio") and row.get("duration_minutes"):
             return
         media = self.media_probe(path)
