@@ -4187,6 +4187,53 @@ def test_the_library_row_reports_the_errors_of_its_log(tmp_path) -> None:
     assert asyncio.run(run()) == [0, 3, None]
 
 
+def test_pending_view_filters_apply_resolution_audio_and_length() -> None:
+    from avior_mediamanagement.app import _apply_library_view_filters
+
+    rows = [
+        {
+            "name": "hd",
+            "resolution": "1280x720",
+            "audio": "2.0",
+            "duration_minutes": 48,
+            "recorded_at": "2026-12-01T22:30:00",
+        },
+        {
+            "name": "film",
+            "resolution": "1916x1076",
+            "audio": "5.1",
+            "duration_minutes": 112,
+            "recorded_at": "2026-12-02T20:00:00",
+        },
+    ]
+
+    by_resolution = _apply_library_view_filters(
+        {"recordings": [dict(row) for row in rows]},
+        genre=None,
+        from_date=None,
+        to_date=None,
+        min_minutes=None,
+        max_minutes=None,
+        resolution="1916x1076",
+        limit=100,
+        offset=0,
+    )
+    by_audio_and_length = _apply_library_view_filters(
+        {"recordings": [dict(row) for row in rows]},
+        genre=None,
+        from_date=None,
+        to_date=None,
+        min_minutes=100,
+        max_minutes=None,
+        audio="5.1",
+        limit=100,
+        offset=0,
+    )
+
+    assert [row["name"] for row in by_resolution["recordings"]] == ["film"]
+    assert [row["name"] for row in by_audio_and_length["recordings"]] == ["film"]
+
+
 def test_a_missing_log_falls_back_to_the_probe_for_quality(tmp_path) -> None:
     from avior_mediamanagement.probe import MediaFacts
 

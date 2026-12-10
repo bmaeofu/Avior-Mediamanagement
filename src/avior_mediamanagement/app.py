@@ -3256,6 +3256,8 @@ def _apply_library_view_filters(
     to_date: str | None,
     min_minutes: int | None,
     max_minutes: int | None,
+    resolution: str | None = None,
+    audio: str | None = None,
     limit: int,
     offset: int,
 ) -> dict[str, object]:
@@ -3266,12 +3268,20 @@ def _apply_library_view_filters(
     applied while it filtered the loaded page itself.
     """
     genre_needle = (genre or "").strip().casefold()
+    resolution_needle = (resolution or "").strip().casefold()
+    audio_needle = (audio or "").strip().casefold()
     rows = [row for row in result.get("recordings", []) if isinstance(row, dict)]
     kept: list[dict[str, object]] = []
     for row in rows:
         if genre_needle:
             row_genre = str(row.get("genre") or "").casefold()
             if genre_needle not in row_genre:
+                continue
+        if resolution_needle:
+            if str(row.get("resolution") or "").casefold() != resolution_needle:
+                continue
+        if audio_needle:
+            if str(row.get("audio") or "").casefold() != audio_needle:
                 continue
         if from_date or to_date:
             day = str(row.get("recorded_at") or "")[:10]
@@ -3299,8 +3309,8 @@ def _apply_library_view_filters(
         # The window contained 500 candidates; a broader question than that is answered
         # from the first 500 and the caller says so.
         result["hint"] = (
-            "Die Liste nennt die Jahre, die der Index kennt. Aufgenommen-Datum und "
-            "Länge stammen aus dem Log; deshalb prüft der Dienst dafür höchstens 500 "
+            "Die Liste nennt die Jahre, die der Index kennt. Aufgenommen-Datum, "
+            "Länge, Auflösung und Audio stammen aus dem Log; deshalb prüft der Dienst dafür höchstens 500 "
             "Treffer. Grenze die Suche ein, um mehr zu sehen."
         )
     return result
@@ -4152,14 +4162,22 @@ def create_app(
             series_context = (
                 (*movies, *pending_movies) if "series:" in q.casefold() else None
             )
-            pending_date_filter = bool(from_date or to_date)
+            pending_view_filter = bool(
+                from_date
+                or to_date
+                or resolution
+                or audio
+                or min_minutes is not None
+                or max_minutes is not None
+            )
             pending_result = await asyncio.to_thread(
                 procedures_module.library_search,
                 pending_movies,
                 query=q,
                 kind=kind,
-                limit=500 if pending_date_filter else limit,
-                offset=0 if pending_date_filter else offset,
+                genre_filter=genre,
+                limit=500 if pending_view_filter else limit,
+                offset=0 if pending_view_filter else offset,
                 root=root,
                 log_status=log_status,
                 sort=sort,
@@ -4237,14 +4255,16 @@ def create_app(
                                 if movie.path.suffix.casefold() == ".mkv":
                                     matches[path] = movie
                         row["library_matches"] = sorted(matches)
-                    if pending_date_filter:
+                    if pending_view_filter:
                         filtered_pending = _apply_library_view_filters(
                             {"recordings": pending_rows},
                             genre=None,
                             from_date=from_date,
                             to_date=to_date,
-                            min_minutes=None,
-                            max_minutes=None,
+                            min_minutes=min_minutes,
+                            max_minutes=max_minutes,
+                            resolution=resolution,
+                            audio=audio,
                             limit=limit,
                             offset=offset,
                         )

@@ -599,6 +599,7 @@ When a `.nfo` exists beside the video, its data are authoritative: `premiered`/`
 Year and rating bounds are dropdowns too — years present in the index, own rating 1–5 and IMDb/TMDB in 0.1 steps — with no free-text numeric entry.
 A year that is only part of the title itself (for example "Oktoberfest 1900") is not treated as the production year.
 The metadata progress bar polls the lightweight progress endpoint while indexing runs and reloads the view once it completes.
+Resolution, audio and duration bounds also apply to enriched recording-drive rows in the Overview.
 
 | Input | Meaning |
 |---|---|
