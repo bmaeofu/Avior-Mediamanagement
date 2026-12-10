@@ -4176,6 +4176,8 @@ def create_app(
             "audio-desc",
             "errors",
             "errors-desc",
+            "imdb",
+            "imdb-desc",
             "recorded",
             "recorded-desc",
             "year",

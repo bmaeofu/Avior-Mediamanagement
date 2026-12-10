@@ -181,7 +181,7 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
       const field = librarySortField.value;
       return librarySortDescending.value ? `${field}-desc` : field;
     }
-    const quality = ["length", "resolution", "audio", "errors", "recorded"] as const;
+    const quality = ["length", "resolution", "audio", "errors", "recorded", "imdb"] as const;
     const field = librarySortField.value as string | null;
     if (field && (quality as readonly string[]).includes(field)) {
       return librarySortDescending.value ? `${field}-desc` : field;
