@@ -55,9 +55,7 @@ function openStream(url: string | null | undefined): void {
   window.open(url, "_blank", "noopener,noreferrer");
 }
 
-function openInMpc(row: MediathekRow): void {
-  const url = row.url_hd || row.url_sd || row.url_lq;
-  if (!url) return;
+function openInMpc(row: MediathekRow, url: string): void {
   const params = new URLSearchParams({ url });
   if (row.url_cc) params.set("sub", row.url_cc);
   window.location.href = `dvbplayweb://play?${params.toString()}`;
@@ -121,14 +119,35 @@ function openInMpc(row: MediathekRow): void {
           :title="t('Subtitles')"
           @click.stop="openStream(row.url_cc)"
         >CC</v-btn>
-        <v-btn
-          v-if="row.url_hd || row.url_sd || row.url_lq"
-          class="stream-btn"
-          size="x-small"
-          variant="tonal"
-          :title="t('Play in MPC-HC')"
-          @click.stop="openInMpc(row)"
-        >MPC</v-btn>
+        <v-menu v-if="row.url_hd || row.url_sd || row.url_lq">
+          <template #activator="{ props: menuProps }">
+            <v-btn
+              v-bind="menuProps"
+              class="stream-btn"
+              size="x-small"
+              variant="tonal"
+              :title="t('Play in MPC-HC')"
+              @click.stop
+            >MPC</v-btn>
+          </template>
+          <v-list density="compact">
+            <v-list-item
+              v-if="row.url_hd"
+              :title="t('HD stream')"
+              @click.stop="openInMpc(row, row.url_hd!)"
+            />
+            <v-list-item
+              v-if="row.url_sd"
+              :title="t('SD stream')"
+              @click.stop="openInMpc(row, row.url_sd!)"
+            />
+            <v-list-item
+              v-if="row.url_lq"
+              :title="t('Low quality stream')"
+              @click.stop="openInMpc(row, row.url_lq!)"
+            />
+          </v-list>
+        </v-menu>
       </div>
     </template>
   </DataTable>
