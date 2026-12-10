@@ -14,6 +14,7 @@ import {
   roleLabel,
   savePasswordPolicy,
   setRole,
+  setPlayWindow,
   type PasswordPolicy,
   type Role,
   type SessionUser,
@@ -57,6 +58,7 @@ const policy = ref<PasswordPolicy>({
 const policySaving = ref(false);
 const policyNotice = ref("");
 const neverExpires = ref(true);
+const playWindowDrafts = ref<Record<string, { start: string; end: string }>>({});
 
 const roles = computed(() =>
   (["admin", "user_ti", "user_ro"] as Role[]).map((value) => ({
@@ -97,6 +99,12 @@ const accountColumns = computed<DataTableColumn<SessionUser>[]>(() => [
     nowrap: true,
     sortBy: (user) => user.password_expires_in_days ?? null,
   },
+  {
+    key: "play_window",
+    label: t("Play window"),
+    nowrap: true,
+    sortBy: (user) => user.play_window_start ?? null,
+  },
 ]);
 
 async function load(): Promise<void> {
@@ -104,8 +112,33 @@ async function load(): Promise<void> {
   busy.value = true;
   try {
     users.value = await listUsers();
+    playWindowDrafts.value = Object.fromEntries(
+      users.value.map((user) => [
+        user.username,
+        { start: user.play_window_start ?? "19:00", end: user.play_window_end ?? "22:30" },
+      ]),
+    );
     policy.value = await fetchPasswordPolicy();
     neverExpires.value = policy.value.max_age_days <= 0;
+  } catch (caught) {
+    error.value = caught instanceof Error ? caught.message : String(caught);
+  } finally {
+    busy.value = false;
+  }
+}
+
+async function savePlayWindow(user: SessionUser): Promise<void> {
+  const draft = playWindowDrafts.value[user.username];
+  if (!draft) return;
+  error.value = "";
+  notice.value = "";
+  busy.value = true;
+  try {
+    const updated = await setPlayWindow(user.username, draft.start, draft.end);
+    users.value = users.value.map((entry) =>
+      entry.username === updated.username ? { ...entry, ...updated } : entry,
+    );
+    notice.value = t("Play window saved for {name}.", { name: user.username });
   } catch (caught) {
     error.value = caught instanceof Error ? caught.message : String(caught);
   } finally {
@@ -319,6 +352,27 @@ onMounted(load);
           {{ expiryLabel(row) }}
         </template>
 
+        <template #cell-play_window="{ row }">
+          <span class="play-window-cell">
+            <input
+              v-if="playWindowDrafts[row.username]"
+              v-model="playWindowDrafts[row.username].start"
+              type="time"
+              :aria-label="t('Play window start')"
+            />
+            <span aria-hidden="true">–</span>
+            <input
+              v-if="playWindowDrafts[row.username]"
+              v-model="playWindowDrafts[row.username].end"
+              type="time"
+              :aria-label="t('Play window end')"
+            />
+            <RowActionBtn icon="mdi-content-save-outline" :title="t('Save')" @click="savePlayWindow(row)">
+              {{ t("Save") }}
+            </RowActionBtn>
+          </span>
+        </template>
+
         <template #actions="{ row }">
           <RowActionBtn
             icon="mdi-key-variant"
@@ -496,6 +550,16 @@ onMounted(load);
   padding-bottom: 0;
   min-height: 28px;
   align-items: center;
+}
+
+.play-window-cell {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.play-window-cell input[type="time"] {
+  width: 104px;
 }
 
 .policy-alert {

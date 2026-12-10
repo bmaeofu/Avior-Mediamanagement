@@ -34,6 +34,7 @@ import {
   libraryPlayUrlForTarget,
   playUrlForTarget,
 } from "./formatters";
+import { withinPlayWindow } from "../playWindow";
 import { formatCalendarDate } from "../time";
 import type { AppNotifications } from "./useAppNotifications";
 import { useAuth } from "./useAuth";
@@ -188,6 +189,22 @@ export function useCoreData(deps: UseCoreDataDeps) {
   function play(row: { play?: { name: string; url: string }[] }): void {
     const url = playUrl(row);
     if (url && typeof window !== "undefined") window.location.href = url;
+  }
+
+  function playLibraryGuarded(row: { play?: { name: string; url: string }[] }): void {
+    const start = session.value?.play_window_start;
+    const end = session.value?.play_window_end;
+    if (!withinPlayWindow(new Date(), start, end)) {
+      notifications.showNotice(
+        t("Playback from the Media Library is only possible between {start} and {end}.", {
+          start: start ?? "19:00",
+          end: end ?? "22:30",
+        }),
+        "warning",
+      );
+      return;
+    }
+    play(row);
   }
 
   function playLibrary(row: { library_play?: { name: string; url: string }[] }): void {
@@ -631,6 +648,7 @@ export function useCoreData(deps: UseCoreDataDeps) {
     libraryPlayUrl,
     play,
     playLibrary,
+    playLibraryGuarded,
     lastUpdated,
     pendingAreas,
     pendingLabel,

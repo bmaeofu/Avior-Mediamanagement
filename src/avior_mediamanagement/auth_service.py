@@ -134,6 +134,11 @@ class RoleUpdate(BaseModel):
     role: str
 
 
+
+class PlayWindowUpdate(BaseModel):
+    play_window_start: str
+    play_window_end: str
+
 class UserCreate(BaseModel):
     username: str
     role: str
@@ -530,6 +535,8 @@ class AuthService:
             "must_change_password": user.must_change_password or self.is_password_expired(user),
             "password_changed_at": user.password_changed_at or None,
             "password_expires_in_days": expires_in_days,
+            "play_window_start": user.play_window_start,
+            "play_window_end": user.play_window_end,
         }
 
     def build_auth_marker(self) -> dict[str, str]:
@@ -801,6 +808,16 @@ def create_auth_router(
     async def post_user_role(username: str, payload: RoleUpdate):
         try:
             updated = auth.users.set_role(username, payload.role)
+        except AuthError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        return {"user": auth.user_payload(updated) | {"created_at": updated.created_at}}
+
+    @router.post("/api/users/{username}/play-window")
+    async def post_user_play_window(username: str, payload: PlayWindowUpdate):
+        try:
+            updated = auth.users.set_play_window(
+                username, payload.play_window_start, payload.play_window_end
+            )
         except AuthError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         return {"user": auth.user_payload(updated) | {"created_at": updated.created_at}}

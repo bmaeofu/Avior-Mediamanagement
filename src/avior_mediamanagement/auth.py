@@ -17,6 +17,7 @@ import hmac
 import json
 import os
 import secrets
+import re
 import sqlite3
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -60,6 +61,9 @@ class User:
     subject: str = ""
     email: str = ""
     groups: tuple[str, ...] = ()
+    # Daily window in which this account may start a Media Library film.
+    play_window_start: str = "19:00"
+    play_window_end: str = "22:30"
 
     def identity(self) -> str:
         """Stable key for services behind this app: the provider subject, else the account."""
@@ -177,7 +181,9 @@ class UserStore:
                     password TEXT NOT NULL,
                     role TEXT NOT NULL,
                     must_change_password INTEGER NOT NULL DEFAULT 1,
-                    created_at TEXT NOT NULL
+                    created_at TEXT NOT NULL,
+                    play_window_start TEXT NOT NULL DEFAULT '19:00',
+                    play_window_end TEXT NOT NULL DEFAULT '22:30'
                 );
                 CREATE TABLE IF NOT EXISTS sessions (
                     token TEXT PRIMARY KEY,
@@ -210,6 +216,14 @@ class UserStore:
                 connection.execute(
                     "UPDATE users SET password_changed_at = ? WHERE password_changed_at IS NULL",
                     (datetime.now(timezone.utc).isoformat(),),
+                )
+            if "play_window_start" not in columns:
+                connection.execute(
+                    "ALTER TABLE users ADD COLUMN play_window_start TEXT NOT NULL DEFAULT '19:00'"
+                )
+            if "play_window_end" not in columns:
+                connection.execute(
+                    "ALTER TABLE users ADD COLUMN play_window_end TEXT NOT NULL DEFAULT '22:30'"
                 )
 
     def _connect(self) -> sqlite3.Connection:
@@ -256,7 +270,8 @@ class UserStore:
         with self._connect() as connection:
             row = connection.execute(
                 "SELECT username, role, must_change_password, created_at, source,"
-                " password_changed_at, subject, email, groups FROM users WHERE username = ?",
+                " password_changed_at, subject, email, groups, play_window_start,"
+                " play_window_end FROM users WHERE username = ?",
                 (username,),
             ).fetchone()
         return self._user(row) if row else None
@@ -265,9 +280,29 @@ class UserStore:
         with self._connect() as connection:
             rows = connection.execute(
                 "SELECT username, role, must_change_password, created_at, source,"
-                " password_changed_at, subject, email, groups FROM users ORDER BY username"
+                " password_changed_at, subject, email, groups, play_window_start,"
+                " play_window_end FROM users ORDER BY username"
             ).fetchall()
         return [self._user(row) for row in rows]
+
+    def set_play_window(self, username: str, start: str, end: str) -> User:
+        """Set the daily Media Library play window (HH:MM, start before end)."""
+        pattern = r"([01]\d|2[0-3]):[0-5]\d"
+        if not re.fullmatch(pattern, start or "") or not re.fullmatch(pattern, end or ""):
+            raise AuthError("Die Zeit muss im Format HH:MM vorliegen.")
+        if not start < end:
+            raise AuthError("Der Start des Zeitfensters muss vor dem Ende liegen.")
+        with self._connect() as connection:
+            cursor = connection.execute(
+                "UPDATE users SET play_window_start = ?, play_window_end = ?"
+                " WHERE username = ?",
+                (start, end, username),
+            )
+            if cursor.rowcount == 0:
+                raise AuthError(f"Den Benutzer {username} gibt es nicht.")
+        user = self.get(username)
+        assert user is not None
+        return user
 
     def apply_provider_role(
         self,
@@ -466,6 +501,14 @@ class UserStore:
             subject=(row["subject"] if "subject" in keys else "") or "",
             email=(row["email"] if "email" in keys else "") or "",
             groups=_stored_groups(row["groups"] if "groups" in keys else None),
+            play_window_start=(
+                row["play_window_start"] if "play_window_start" in keys else ""
+            )
+            or "19:00",
+            play_window_end=(
+                row["play_window_end"] if "play_window_end" in keys else ""
+            )
+            or "22:30",
         )
 
     # --- sessions -----------------------------------------------------------

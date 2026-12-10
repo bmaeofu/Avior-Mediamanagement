@@ -508,6 +508,49 @@ def test_only_an_admin_manages_accounts(tmp_path: Path) -> None:
 
 
 @pytest.mark.slow
+def test_an_admin_sets_the_per_user_play_window(tmp_path: Path) -> None:
+    app = make_app(tmp_path)
+    app.state.users.create("leser", "leser-passwort-1", ROLE_RO, must_change_password=False)
+
+    async def scenario(web):
+        await web.post(
+            "/api/auth/login", json={"username": "leser", "password": "leser-passwort-1"}
+        )
+        refused = await web.post(
+            "/api/users/leser/play-window",
+            json={"play_window_start": "08:00", "play_window_end": "10:00"},
+        )
+        await web.post("/api/auth/logout")
+        await web.post("/api/auth/login", json={"username": "admin", "password": ADMIN_PASSWORD})
+        invalid = await web.post(
+            "/api/users/leser/play-window",
+            json={"play_window_start": "10:00", "play_window_end": "08:00"},
+        )
+        updated = await web.post(
+            "/api/users/leser/play-window",
+            json={"play_window_start": "08:00", "play_window_end": "10:00"},
+        )
+        me_after = await web.post(
+            "/api/auth/logout",
+        )
+        await web.post(
+            "/api/auth/login", json={"username": "leser", "password": "leser-passwort-1"}
+        )
+        me = await web.get("/api/auth/me")
+        return refused, invalid, updated, me
+
+    refused, invalid, updated, me = run(app, scenario)
+
+    assert refused.status_code == 403
+    assert invalid.status_code == 422
+    assert updated.status_code == 200
+    assert updated.json()["user"]["play_window_start"] == "08:00"
+    assert updated.json()["user"]["play_window_end"] == "10:00"
+    assert me.json()["play_window_start"] == "08:00"
+    assert me.json()["play_window_end"] == "10:00"
+
+
+@pytest.mark.slow
 def test_the_last_admin_cannot_be_deleted(tmp_path: Path) -> None:
     app = make_app(tmp_path)
 

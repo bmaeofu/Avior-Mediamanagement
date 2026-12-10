@@ -849,7 +849,7 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
                   icon="mdi-play"
                   :disabled="!selectedLibraryRow || !core.playUrl(selectedLibraryRow)"
                   :title="playTooltip(selectedLibraryRow)"
-                  @click="selectedLibraryRow && core.play(selectedLibraryRow)"
+                  @click="selectedLibraryRow && core.playLibraryGuarded(selectedLibraryRow)"
                 >
                   {{ t("Play") }}
                 </RowActionBtn>
@@ -1712,7 +1712,7 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
                     icon="mdi-play"
                     :disabled="!selectedSeriesEpisodeRow || !core.playUrl(selectedSeriesEpisodeRow)"
                     :title="playTooltip(selectedSeriesEpisodeRow)"
-                    @click="selectedSeriesEpisodeRow && core.play(selectedSeriesEpisodeRow)"
+                    @click="selectedSeriesEpisodeRow && core.playLibraryGuarded(selectedSeriesEpisodeRow)"
                   >
                     {{ t("Play") }}
                   </RowActionBtn>

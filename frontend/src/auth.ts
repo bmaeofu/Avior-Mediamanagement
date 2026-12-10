@@ -31,6 +31,8 @@ export interface SessionUser {
   password_changed_at?: string | null;
   /// Days until the password expires; null means it never expires.
   password_expires_in_days?: number | null;
+  play_window_start?: string;
+  play_window_end?: string;
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
@@ -182,6 +184,18 @@ export async function setRole(username: string, role: Role): Promise<SessionUser
   const body = await request<{ user: SessionUser }>(
     `/api/users/${encodeURIComponent(username)}/role`,
     { method: "POST", body: JSON.stringify({ role }) },
+  );
+  return body.user;
+}
+
+export async function setPlayWindow(
+  username: string,
+  start: string,
+  end: string,
+): Promise<SessionUser> {
+  const body = await request<{ user: SessionUser }>(
+    `/api/users/${encodeURIComponent(username)}/play-window`,
+    { method: "POST", body: JSON.stringify({ play_window_start: start, play_window_end: end }) },
   );
   return body.user;
 }

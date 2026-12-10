@@ -607,7 +607,7 @@ function onMediathekSort(field: string): void {
                     icon="mdi-play"
                     :disabled="!selectedLibraryRow || !core.playUrl(selectedLibraryRow)"
                     :title="playTooltip(selectedLibraryRow)"
-                    @click="selectedLibraryRow && core.play(selectedLibraryRow)"
+                    @click="selectedLibraryRow && core.playLibraryGuarded(selectedLibraryRow)"
                   >
                     {{ t("Play") }}
                   </RowActionBtn>
