@@ -636,6 +636,8 @@ export const de: Record<string, string> = {
     "Metadatenindex: {processed} von {total} Aufnahmen verarbeitet.",
   "Sidecar cache is being filled: {processed} of {total} recordings.":
     "Sidecar-Cache wird gefüllt: {processed} von {total} Aufnahmen.",
+  "Sidecar cache complete": "Sidecar-Cache vollständig",
+  "Sidecar cache pending": "Sidecar-Cache ausstehend",
   "Filtered counts are approximate until metadata indexing completes.":
     "Gefilterte Trefferzahlen sind erst exakt, wenn die Metadatenindizierung abgeschlossen ist.",
   "Sidecar metadata will be updated on the next full run or Media Library rescan.":

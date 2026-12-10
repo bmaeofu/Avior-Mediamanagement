@@ -4,6 +4,7 @@ import {
   getExclusions,
   getHistory,
   getIncludes,
+  getLibraryMetadataProgress,
   getRuns,
   getStatus,
   getTimers,
@@ -24,6 +25,7 @@ import type {
   RunSummary,
   StatusResponse,
   TimerResponse,
+  MetadataIndexProgress,
 } from "../types";
 import {
   detectedTarget,
@@ -255,6 +257,33 @@ export function useCoreData(deps: UseCoreDataDeps) {
     }
   });
 
+  const metadataProgress = ref<MetadataIndexProgress | undefined>(undefined);
+
+  const cacheLabel = computed(() => {
+    const progress = metadataProgress.value;
+    if (progress?.sidecar_cache_warmed) return t("Sidecar cache complete");
+    const warmProcessed = progress?.warm_processed ?? 0;
+    const warmTotal = progress?.warm_total ?? 0;
+    if (warmTotal > 0 && warmProcessed < warmTotal) {
+      return t("Sidecar cache is being filled: {processed} of {total} recordings.", {
+        processed: warmProcessed,
+        total: warmTotal,
+      });
+    }
+    return t("Sidecar cache pending");
+  });
+
+  const cacheColor = computed(() => {
+    const progress = metadataProgress.value;
+    if (progress?.sidecar_cache_warmed) return "success";
+    const warmProcessed = progress?.warm_processed ?? 0;
+    const warmTotal = progress?.warm_total ?? 0;
+    if (warmTotal > 0 && warmProcessed < warmTotal) {
+      return "warning";
+    }
+    return "secondary";
+  });
+
   // --- Managed 1s clock for phaseElapsed (only ticks when running) ---
   const nowTick = ref(Date.now());
   const phaseElapsed = computed(() => {
@@ -341,6 +370,11 @@ export function useCoreData(deps: UseCoreDataDeps) {
       }
     } catch (error) {
       notifications.setError("status", errorMessage(error));
+    }
+    try {
+      metadataProgress.value = await getLibraryMetadataProgress();
+    } catch {
+      // A failed header poll only leaves the previous cache state visible.
     }
   }
 
@@ -614,6 +648,8 @@ export function useCoreData(deps: UseCoreDataDeps) {
     aviorLabel,
     aviorColor,
     statusColor,
+    cacheLabel,
+    cacheColor,
     nowTick,
     phaseElapsed,
     rulePlan,

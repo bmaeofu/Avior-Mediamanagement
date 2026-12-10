@@ -69,6 +69,12 @@ function onLocaleChange(value: Locale): void {
         >
           {{ t(core.status.value?.status ?? "not-run") }}
         </StatusPill>
+        <StatusPill
+          :tone="core.cacheColor.value as StatusTone"
+          icon="mdi-database-outline"
+        >
+          {{ core.cacheLabel.value }}
+        </StatusPill>
       </div>
 
       <div class="header-tools">
