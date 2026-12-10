@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, watch } from "vue";
+import { computed, onMounted, watch } from "vue";
 import DateField from "../components/DateField.vue";
 import SearchHelp from "../components/SearchHelp.vue";
 import MediathekResultsTable from "../components/MediathekResultsTable.vue";
@@ -244,6 +244,10 @@ function timerRuntime(timer: TimerRecord): string {
 
 const globalPageSizes: number[] = [...overview.GLOBAL_PAGE_SIZES];
 const globalGenres: string[] = [...overview.globalGenres];
+
+onMounted(() => {
+  void overview.loadQualityFacets();
+});
 
 function onGlobalLimitChange(value: number): void {
   overview.globalLimit.value = value;

@@ -18,7 +18,6 @@ import {
   AUDIO_FILTER_OPTIONS,
   episodeNumberInName,
   errorMessage,
-  RESOLUTION_FILTER_OPTIONS,
   resolutionScore,
   TYPING_PAUSE_MS,
 } from "./formatters";
@@ -486,10 +485,7 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
     return [...new Set(rows.map((row) => row.genre).filter(Boolean))].sort();
   });
 
-  const libraryResolutions = computed(() => {
-    const fromServer = libraryResult.value?.resolutions ?? [];
-    return fromServer.length ? [...fromServer] : [...RESOLUTION_FILTER_OPTIONS];
-  });
+  const libraryResolutions = computed(() => [...(libraryResult.value?.resolutions ?? [])]);
 
   const libraryAudios = computed(() => {
     const fromServer = libraryResult.value?.audios ?? [];

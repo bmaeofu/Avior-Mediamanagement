@@ -100,16 +100,6 @@ export function resolutionScore(value?: string | null): number {
   return match ? Number(match[1]) * Number(match[2]) : 0;
 }
 
-/** Canonical quality values offered before the server facets are known. */
-export const RESOLUTION_FILTER_OPTIONS = [
-  "3840x2160",
-  "1920x1080",
-  "1440x1080",
-  "1280x720",
-  "1024x576",
-  "854x480",
-  "720x576",
-] as const;
 
 export const AUDIO_FILTER_OPTIONS = ["5.1", "2.0", "1.0"] as const;
 

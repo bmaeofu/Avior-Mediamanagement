@@ -18,7 +18,6 @@ import {
   parseQuery,
   TYPING_PAUSE_MS,
   AUDIO_FILTER_OPTIONS,
-  RESOLUTION_FILTER_OPTIONS,
 } from "./formatters";
 import type { MarksState } from "./useMarks";
 import type { OverviewPreset } from "../queryJump";
@@ -95,7 +94,7 @@ export function useOverviewState(deps: UseOverviewStateDeps) {
   const globalGenre = ref<string | null>(null);
   const globalResolution = ref<string | null>(null);
   const globalAudio = ref<string | null>(null);
-  const globalResolutions = ref<string[]>([...RESOLUTION_FILTER_OPTIONS]);
+  const globalResolutions = ref<string[]>([]);
   const globalAudios = ref<string[]>([...AUDIO_FILTER_OPTIONS]);
   const globalMinMinutes = ref("");
   const globalMaxMinutes = ref("");
@@ -155,6 +154,16 @@ export function useOverviewState(deps: UseOverviewStateDeps) {
   // Canonical backend genres so the filter is populated before the first search
   // and on pages that do not contain every genre.
   const globalGenres = [...GLOBAL_GENRES];
+
+  async function loadQualityFacets(): Promise<void> {
+    try {
+      const result = await getLibrary({ limit: 1, offset: 0 });
+      if (result.resolutions?.length) globalResolutions.value = [...result.resolutions];
+      if (result.audios?.length) globalAudios.value = [...result.audios];
+    } catch {
+      // The dropdowns simply stay empty until a search populates them.
+    }
+  }
 
   const globalHasFilters = computed(
     () =>
@@ -560,6 +569,7 @@ export function useOverviewState(deps: UseOverviewStateDeps) {
     globalAudio,
     globalResolutions,
     globalAudios,
+    loadQualityFacets,
     globalGenres,
     globalMinMinutes,
     globalMaxMinutes,
