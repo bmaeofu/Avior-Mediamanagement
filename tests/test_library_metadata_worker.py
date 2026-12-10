@@ -10,6 +10,7 @@ from avior_mediamanagement.library_metadata_worker import (
     LibraryMetadataWorker,
     read_movie_metadata,
 )
+from avior_mediamanagement.probe import MediaFacts
 
 
 def movie(path: Path):
@@ -147,6 +148,22 @@ def test_missing_sidecars_are_completed_as_null_metadata(tmp_path) -> None:
     assert saved["duration_minutes"] is None
     assert saved["resolution"] is None
     assert saved["audio"] is None
+    assert saved["errors"] is None
+    assert saved["log_status"] == "missing"
+
+
+def test_missing_sidecars_fall_back_to_ffprobe_facts(tmp_path) -> None:
+    recording = movie(tmp_path / "neutral" / "No sidecars.mkv")
+
+    saved = read_movie_metadata(
+        recording,
+        resolution_pattern=r"\b(\d{3,4}x\d{3,4})\b",
+        audio_window_seconds=25,
+        probe=lambda _path: MediaFacts(1280, 720, 6),
+    )
+
+    assert saved["resolution"] == "1280x720"
+    assert saved["audio"] == "5.1"
     assert saved["errors"] is None
     assert saved["log_status"] == "missing"
 
@@ -348,6 +365,60 @@ def test_restoring_library_waits_for_scan_before_extracting(tmp_path) -> None:
     asyncio.run(run())
     assert extracted == ["Film"]
 
+
+
+def test_full_scan_reprocesses_cached_rows_missing_quality(tmp_path) -> None:
+    recording = movie(tmp_path / "Film.mkv")
+    library = build_index((recording,))
+    store = LibraryMetadataIndex(tmp_path / "metadata.sqlite")
+    store.upsert_batch(
+        [
+            {
+                "path": recording.path.as_posix(),
+                "video_mtime": recording.modified,
+                "series_name": "Film",
+                "series_name_source": "title",
+                "nfo_scanned": 1,
+                "resolution": None,
+                "audio": None,
+                "log_status": "missing",
+            }
+        ]
+    )
+    extracted: list[str] = []
+
+    def extract(item):
+        extracted.append(item.path.stem)
+        return {
+            "path": item.path.as_posix(),
+            "series_name": "Film",
+            "series_name_source": "title",
+            "resolution": "1280x720",
+            "audio": "5.1",
+            "nfo_scanned": 1,
+        }
+
+    worker = LibraryMetadataWorker(store, extractor=extract)
+    worker.set_library(library)
+
+    async def run() -> None:
+        worker.start()
+        try:
+            for _ in range(500):
+                if worker.complete:
+                    return
+                await asyncio.sleep(0.01)
+            raise AssertionError(f"metadata indexing stalled at {worker.progress}")
+        finally:
+            await worker.stop()
+
+    asyncio.run(run())
+
+    assert extracted == ["Film"]
+    saved = store.get(recording.path.as_posix(), recording.modified)
+    assert saved is not None
+    assert saved["resolution"] == "1280x720"
+    assert saved["audio"] == "5.1"
 
 def test_nfo_ratings_reads_imdb_and_tmdb(tmp_path: Path) -> None:
     from movie_metadata.nfo_xml import ratings_map

@@ -28,6 +28,17 @@ class MediaFacts:
         return (self.width or 0) * (self.height or 0)
 
 
+def audio_layout(channels: int) -> str | None:
+    """The display layout for a probed channel count."""
+    if channels <= 0:
+        return None
+    if channels == 1:
+        return "1.0"
+    if channels == 2:
+        return "2.0"
+    return "5.1"
+
+
 def probe_media(path: Path, *, timeout: float = 30.0) -> MediaFacts | None:
     """Ask ffprobe about one file; `None` when it cannot be read."""
     try:

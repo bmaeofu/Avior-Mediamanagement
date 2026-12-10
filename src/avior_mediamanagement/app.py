@@ -333,7 +333,7 @@ from .media_marks import (
     MediaMarks,
 )
 from .works import Works, work_entries
-from .probe import MediaFacts, ProbeCache, probe_media
+from .probe import MediaFacts, ProbeCache, audio_layout, probe_media
 from .registry import ManagedTimer, TimerRegistry, timer_signature
 from .runs import RunHistory
 from .rules import (
@@ -941,6 +941,7 @@ class TimerApplication:
             self.library_metadata,
             resolution_pattern=self.config.media.log_quality.resolution_pattern,
             audio_window_seconds=self.config.media.log_quality.audio_start_window_seconds,
+            probe=self.media_probe,
         )
         if self.last_library is not None:
             self.library_metadata_worker.restore_library(self.last_library)
@@ -2487,6 +2488,22 @@ class TimerApplication:
         self._log_facts[key] = facts
         return facts
 
+    def _fill_missing_quality_from_probe(
+        self, row: dict[str, object], path: Path
+    ) -> None:
+        """Fill only the missing quality fields from the file itself."""
+        if row.get("resolution") and row.get("audio"):
+            return
+        media = self.media_probe(path)
+        if media is None:
+            return
+        if not row.get("resolution") and media.width and media.height:
+            row["resolution"] = f"{media.width}x{media.height}"
+        if not row.get("audio"):
+            layout = audio_layout(media.audio_channels)
+            if layout:
+                row["audio"] = layout
+
     def with_quality(
         self,
         result: dict[str, object],
@@ -2576,6 +2593,7 @@ class TimerApplication:
                     ) or log_recorded_at(Path(path_value))
                     if recorded_at:
                         row["recorded_at"] = recorded_at
+                self._fill_missing_quality_from_probe(row, Path(path_value))
                 continue
             if facts.width and facts.height and not row.get("resolution"):
                 row["resolution"] = f"{facts.width}x{facts.height}"
@@ -2602,6 +2620,7 @@ class TimerApplication:
                 if facts.multichannel is None
                 else ("5.1" if facts.multichannel else "2.0")
             )
+            self._fill_missing_quality_from_probe(row, Path(path_value))
             if not row.get("year"):
                 year = sidecar_year(Path(path_value))
                 if year:

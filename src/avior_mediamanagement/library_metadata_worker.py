@@ -20,6 +20,7 @@ from .library import (
     sidecar_series_fields,
 )
 from .library_metadata import LibraryMetadataIndex
+from .probe import MediaFacts, audio_layout
 
 MetadataRow = Mapping[str, object]
 MetadataExtractor = Callable[[MovieFile], MetadataRow]
@@ -32,6 +33,7 @@ def read_movie_metadata(
     *,
     resolution_pattern: str,
     audio_window_seconds: int,
+    probe: Callable[[Path], MediaFacts | None] | None = None,
 ) -> dict[str, object]:
     """Extract the existing sidecar and log facts for one scanned video."""
     sidecar_year, sidecar_info, _txt_duration = sidecar_fields(movie.path)
@@ -55,6 +57,14 @@ def read_movie_metadata(
         else None
     )
     multichannel = facts.multichannel if facts is not None else None
+    audio = None if multichannel is None else ("5.1" if multichannel else "2.0")
+    if probe is not None and (resolution is None or audio is None):
+        media = probe(movie.path)
+        if media is not None:
+            if resolution is None and media.width and media.height:
+                resolution = f"{media.width}x{media.height}"
+            if audio is None:
+                audio = audio_layout(media.audio_channels)
     ratings = ratings_map(movie.path.with_suffix(".nfo"))
     return {
         "path": movie.path.as_posix(),
@@ -67,7 +77,7 @@ def read_movie_metadata(
         "series_name_source": series_name_source,
         "duration_minutes": duration_minutes,
         "resolution": resolution,
-        "audio": None if multichannel is None else ("5.1" if multichannel else "2.0"),
+        "audio": audio,
         "errors": facts.errors if facts is not None else None,
         "imdb_rating": ratings["imdb_rating"],
         "imdb_votes": ratings["imdb_votes"],
@@ -93,6 +103,7 @@ class LibraryMetadataWorker:
         extractor: MetadataExtractor | None = None,
         resolution_pattern: str = r"(\d{3,4})x(\d{3,4})",
         audio_window_seconds: int = 25,
+        probe: Callable[[Path], MediaFacts | None] | None = None,
     ) -> None:
         self.index = index
         self.batch_size = max(1, batch_size)
@@ -101,6 +112,7 @@ class LibraryMetadataWorker:
                 movie,
                 resolution_pattern=resolution_pattern,
                 audio_window_seconds=audio_window_seconds,
+                probe=probe,
             )
         )
         self.rows: dict[str, dict[str, object]] = {}
@@ -281,7 +293,17 @@ class LibraryMetadataWorker:
                     if row.get("series_name_source") is not None
                     and not row.get("nfo_scanned")
                 }
-                needs_read = missing_series | ratings_only
+                probe_missing = {
+                    path
+                    for path, row in saved.items()
+                    if row.get("log_status") == "missing"
+                    and (row.get("resolution") is None or row.get("audio") is None)
+                }
+                needs_read = (
+                    missing_series
+                    | ratings_only
+                    | (probe_missing if self._enrichment_requested else set())
+                )
                 await asyncio.to_thread(self._replace_rows, saved)
                 self._processed = len(saved) - len(needs_read)
                 self._ready = True
@@ -293,6 +315,7 @@ class LibraryMetadataWorker:
                         and (
                             movie.path.as_posix() not in saved
                             or movie.path.as_posix() in missing_series
+                            or movie.path.as_posix() in probe_missing
                         )
                     ]
                 elif missing_series:
@@ -305,11 +328,13 @@ class LibraryMetadataWorker:
                     ]
                 else:
                     pending = []
+                pending_paths = {movie.path.as_posix() for movie in pending}
                 ratings_pending = [
                     movie
                     for movie in movies
                     if movie.modified is not None
                     and movie.path.as_posix() in ratings_only
+                    and movie.path.as_posix() not in pending_paths
                 ]
                 if not pending and not ratings_pending:
                     break

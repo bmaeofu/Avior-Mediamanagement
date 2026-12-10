@@ -4187,6 +4187,32 @@ def test_the_library_row_reports_the_errors_of_its_log(tmp_path) -> None:
     assert asyncio.run(run()) == [0, 3, None]
 
 
+def test_a_missing_log_falls_back_to_the_probe_for_quality(tmp_path) -> None:
+    from avior_mediamanagement.probe import MediaFacts
+
+    config_path = tmp_path / "config.yaml"
+    write_config(config_path)
+    app = create_app(
+        config_path,
+        tmp_path / "state",
+        client=FakeDvbms(),
+        library_scanner=empty_library,
+        start_scheduler=False,
+        media_probe=lambda _path: MediaFacts(1280, 720, 6),
+    )
+    video = tmp_path / "silent.mkv"
+    video.write_bytes(b"")
+
+    async def run():
+        async with app.router.lifespan_context(app):
+            rows = [{"name": "silent", "path": str(video)}]
+            enriched = app.state.timer_service.with_quality({"recordings": rows})
+            row = enriched["recordings"][0]
+            return row["resolution"], row["audio"], row["log_status"], row["errors"]
+
+    assert asyncio.run(run()) == ("1280x720", "5.1", "missing", None)
+
+
 def test_a_managed_timer_carries_the_plot_of_its_airing(tmp_path) -> None:
     """The overview shows the plot while the airing is in the snapshot."""
     config_path = tmp_path / "config.yaml"
