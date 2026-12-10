@@ -588,6 +588,28 @@ def test_nfo_ratings_reads_imdb_and_tmdb(tmp_path: Path) -> None:
         "tmdb_votes": 4,
     }
 
+def test_metadata_carries_tmdb_id_and_txt_title_series(tmp_path) -> None:
+    recording = movie(tmp_path / "Film.mkv")
+    recording.path.with_suffix(".txt").write_text(
+        "[0]\nTitle=Die Serie - Der Fall\nSeries=Die Serie\nInfo=Krimi\n",
+        encoding="utf-8",
+    )
+    recording.path.with_suffix(".nfo").write_text(
+        '<movie><uniqueid type="tmdb">852148</uniqueid></movie>', encoding="utf-8"
+    )
+
+    saved = read_movie_metadata(
+        recording,
+        resolution_pattern=r"\b(\d{3,4}x\d{3,4})\b",
+        audio_window_seconds=25,
+    )
+
+    assert saved["tmdb_id"] == "852148"
+    assert saved["tmdb_scanned"] == 1
+    assert saved["txt_title"] == "Die Serie - Der Fall"
+    assert saved["txt_series"] == "Die Serie"
+    assert saved["txt_scanned"] == 1
+
 
 def test_a_video_without_an_nfo_has_no_ratings(tmp_path: Path) -> None:
     from movie_metadata.nfo_xml import ratings_map

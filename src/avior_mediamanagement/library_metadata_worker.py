@@ -10,6 +10,7 @@ from pathlib import Path
 
 
 from .genres import library_genre
+from .marks import nfo_tmdb_id
 from .library import (
     LibraryIndex,
     MovieFile,
@@ -96,6 +97,11 @@ def read_movie_metadata(
         "imdb_votes": ratings["imdb_votes"],
         "tmdb_rating": ratings["tmdb_rating"],
         "tmdb_votes": ratings["tmdb_votes"],
+        "tmdb_id": nfo_tmdb_id(movie.path),
+        "tmdb_scanned": 1,
+        "txt_title": title,
+        "txt_series": series_field,
+        "txt_scanned": 1,
         # Set even when the file has no NFO: the check happened, re-reading
         # would find nothing new.
         "nfo_scanned": 1,
@@ -239,6 +245,58 @@ class LibraryMetadataWorker:
             self.index.update_ratings_batch(rows)
         return rows
 
+    def _read_tmdb_batch(
+        self, movies: Sequence[MovieFile]
+    ) -> list[dict[str, object]]:
+        """Read only the TMDB id of a batch and update its column."""
+        rows: list[dict[str, object]] = []
+        for movie in movies:
+            expected_mtime = movie.modified
+            if expected_mtime is None:
+                continue
+            try:
+                if movie.path.stat().st_mtime != expected_mtime:
+                    continue
+            except OSError:
+                continue
+            rows.append(
+                {
+                    "path": movie.path.as_posix(),
+                    "video_mtime": expected_mtime,
+                    "tmdb_id": nfo_tmdb_id(movie.path),
+                }
+            )
+        if rows:
+            self.index.update_tmdb_batch(rows)
+        return rows
+
+    def _read_txt_batch(
+        self, movies: Sequence[MovieFile]
+    ) -> list[dict[str, object]]:
+        """Read only the .txt Title/Series of a batch and update their columns."""
+        rows: list[dict[str, object]] = []
+        for movie in movies:
+            expected_mtime = movie.modified
+            if expected_mtime is None:
+                continue
+            try:
+                if movie.path.stat().st_mtime != expected_mtime:
+                    continue
+            except OSError:
+                continue
+            title, series = sidecar_series_fields(movie.path)
+            rows.append(
+                {
+                    "path": movie.path.as_posix(),
+                    "video_mtime": expected_mtime,
+                    "txt_title": title,
+                    "txt_series": series,
+                }
+            )
+        if rows:
+            self.index.update_txt_batch(rows)
+        return rows
+
     def _read_and_store_batch(
         self, movies: Sequence[MovieFile]
     ) -> list[dict[str, object]]:
@@ -306,6 +364,20 @@ class LibraryMetadataWorker:
                     if row.get("series_name_source") is not None
                     and not row.get("nfo_scanned")
                 }
+                # The TMDB id column arrived after the first cache: rows that
+                # are otherwise current need only that one `.nfo` read, once.
+                tmdb_only = {
+                    path
+                    for path, row in saved.items()
+                    if row.get("series_name_source") is not None
+                    and not row.get("tmdb_scanned")
+                }
+                txt_only = {
+                    path
+                    for path, row in saved.items()
+                    if row.get("series_name_source") is not None
+                    and not row.get("txt_scanned")
+                }
                 probe_missing = {
                     path
                     for path, row in saved.items()
@@ -329,6 +401,8 @@ class LibraryMetadataWorker:
                 needs_read = (
                     missing_series
                     | ratings_only
+                    | tmdb_only
+                    | txt_only
                     | (probe_missing if self._enrichment_requested else set())
                     | (title_year_suspect if self._enrichment_requested else set())
                 )
@@ -365,10 +439,24 @@ class LibraryMetadataWorker:
                     and movie.path.as_posix() in ratings_only
                     and movie.path.as_posix() not in pending_paths
                 ]
-                if not pending and not ratings_pending:
+                tmdb_pending = [
+                    movie
+                    for movie in movies
+                    if movie.modified is not None
+                    and movie.path.as_posix() in tmdb_only
+                    and movie.path.as_posix() not in pending_paths
+                ]
+                txt_pending = [
+                    movie
+                    for movie in movies
+                    if movie.modified is not None
+                    and movie.path.as_posix() in txt_only
+                    and movie.path.as_posix() not in pending_paths
+                ]
+                if not pending and not ratings_pending and not tmdb_pending and not txt_pending:
                     break
                 progressed = False
-                self._running = bool(pending or ratings_pending)
+                self._running = bool(pending or ratings_pending or tmdb_pending or txt_pending)
                 try:
                     for start in range(0, len(pending), self.batch_size):
                         if self._stopping or revision != self._revision:
@@ -391,6 +479,35 @@ class LibraryMetadataWorker:
                         if rows:
                             await asyncio.to_thread(self._merge_rows, rows)
                             self._processed += len(rows)
+                            progressed = True
+                    for start in range(0, len(tmdb_pending), self.batch_size):
+                        if self._stopping or revision != self._revision:
+                            break
+                        batch = tmdb_pending[start : start + self.batch_size]
+                        rows = await asyncio.to_thread(self._read_tmdb_batch, batch)
+                        if revision != self._revision:
+                            break
+                        if rows:
+                            await asyncio.to_thread(self._merge_rows, rows)
+                            self._processed += sum(
+                                1 for row in rows if row["path"] not in ratings_only
+                            )
+                            progressed = True
+                    for start in range(0, len(txt_pending), self.batch_size):
+                        if self._stopping or revision != self._revision:
+                            break
+                        batch = txt_pending[start : start + self.batch_size]
+                        rows = await asyncio.to_thread(self._read_txt_batch, batch)
+                        if revision != self._revision:
+                            break
+                        if rows:
+                            await asyncio.to_thread(self._merge_rows, rows)
+                            self._processed += sum(
+                                1
+                                for row in rows
+                                if row["path"] not in ratings_only
+                                and row["path"] not in tmdb_only
+                            )
                             progressed = True
                 finally:
                     self._running = False

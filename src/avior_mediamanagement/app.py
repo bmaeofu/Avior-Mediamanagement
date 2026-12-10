@@ -2497,15 +2497,24 @@ class TimerApplication:
         """
         if path not in self._mark_keys:
             sidecar_title: str | None = None
+            sidecar_series: str | None = None
             info_line: str | None = None
+            tmdb_id: str | None = None
+            tmdb_known = False
+            sidecar_known = False
             try:
                 row = self.library_metadata.get(path, Path(path).stat().st_mtime)
             except OSError:
                 row = None
             if row is not None:
-                if row.get("series_name_source") == "title":
-                    sidecar_title = str(row.get("series_name") or "") or None
+                # The metadata index already holds what the sidecars said, so
+                # the page never wakes the media array to re-read them.
+                sidecar_title = str(row.get("txt_title") or "") or None
+                sidecar_series = str(row.get("txt_series") or "") or None
+                sidecar_known = bool(row.get("txt_scanned"))
                 info_line = str(row.get("info_line") or "") or None
+                tmdb_known = bool(row.get("tmdb_scanned"))
+                tmdb_id = str(row.get("tmdb_id") or "") or None
             candidates = mark_candidates(
                 Path(path),
                 (
@@ -2514,7 +2523,11 @@ class TimerApplication:
                     *self.config.media.series_banners,
                 ),
                 sidecar_title=sidecar_title,
+                sidecar_series=sidecar_series,
                 info_line=info_line,
+                tmdb_id=tmdb_id,
+                tmdb_known=tmdb_known,
+                sidecar_known=sidecar_known,
             )
             works_tmdb = self.works.tmdb_for(path)
             if works_tmdb is not None:

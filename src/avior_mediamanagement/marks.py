@@ -57,6 +57,9 @@ def mark_candidates(
     sidecar_title: str | None = None,
     sidecar_series: str | None = None,
     info_line: str | None = None,
+    tmdb_id: str | None = None,
+    tmdb_known: bool = False,
+    sidecar_known: bool = False,
 ) -> list[str]:
     """Every key this file answers to, best first.
 
@@ -67,17 +70,17 @@ def mark_candidates(
     for older rows.
     """
     keys: list[str] = []
-    tmdb = nfo_tmdb_id(recording)
+    tmdb = tmdb_id if tmdb_known else nfo_tmdb_id(recording)
     if tmdb:
         keys.append(f"tmdb:{tmdb}")
 
-    if sidecar_title is None or sidecar_series is None:
+    if not sidecar_known and (sidecar_title is None or sidecar_series is None):
         title_from_sidecar, series_from_sidecar = sidecar_series_fields(recording)
         if sidecar_title is None:
             sidecar_title = title_from_sidecar
         if sidecar_series is None:
             sidecar_series = series_from_sidecar
-    if info_line is None:
+    if info_line is None and not sidecar_known:
         _year, sidecar_info, _duration = sidecar_fields(recording)
         info_line = sidecar_info
     if work_name := sidecar_series or sidecar_title:

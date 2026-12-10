@@ -156,3 +156,20 @@ def test_a_rewritten_nfo_invalidates_the_cached_tmdb_id(tmp_path: Path) -> None:
     stamp = nfo.stat().st_mtime + 2
     os.utime(nfo, (stamp, stamp))
     assert mark_candidates(path)[0] == "tmdb:603692"
+
+def test_known_sidecar_values_need_no_file_reads(tmp_path: Path) -> None:
+    path = tmp_path / "Film.mkv"
+    path.write_bytes(b"")
+
+    keys = mark_candidates(
+        path,
+        tmdb_id="852148",
+        tmdb_known=True,
+        sidecar_title="Der Film",
+        sidecar_series="Die Serie",
+        sidecar_known=True,
+        info_line="Krimi",
+    )
+
+    assert keys[0] == "tmdb:852148"
+    assert any(key.startswith("name:") for key in keys)

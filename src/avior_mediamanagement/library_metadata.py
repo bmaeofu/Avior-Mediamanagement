@@ -27,6 +27,11 @@ _FIELDS = (
     "imdb_votes",
     "tmdb_rating",
     "tmdb_votes",
+    "tmdb_id",
+    "tmdb_scanned",
+    "txt_title",
+    "txt_series",
+    "txt_scanned",
     "nfo_scanned",
 )
 _COLUMNS = ", ".join(_FIELDS)
@@ -69,6 +74,11 @@ class LibraryMetadataIndex:
                     imdb_votes INTEGER,
                     tmdb_rating REAL,
                     tmdb_votes INTEGER,
+                    tmdb_id TEXT,
+                    tmdb_scanned INTEGER DEFAULT 0,
+                    txt_title TEXT,
+                    txt_series TEXT,
+                    txt_scanned INTEGER DEFAULT 0,
                     nfo_scanned INTEGER DEFAULT 0
                 )
                 """
@@ -84,6 +94,11 @@ class LibraryMetadataIndex:
                 ("imdb_votes", "INTEGER"),
                 ("tmdb_rating", "REAL"),
                 ("tmdb_votes", "INTEGER"),
+                ("tmdb_id", "TEXT"),
+                ("tmdb_scanned", "INTEGER DEFAULT 0"),
+                ("txt_title", "TEXT"),
+                ("txt_series", "TEXT"),
+                ("txt_scanned", "INTEGER DEFAULT 0"),
                 ("nfo_scanned", "INTEGER DEFAULT 0"),
             ):
                 if name not in columns:
@@ -246,6 +261,38 @@ class LibraryMetadataIndex:
                     "UPDATE library_metadata SET imdb_rating = ?, imdb_votes = ?,"
                     " tmdb_rating = ?, tmdb_votes = ?, nfo_scanned = 1"
                     " WHERE path = ? AND video_mtime = ?",
+                    values,
+                )
+
+    def update_tmdb_batch(self, rows: Sequence[Mapping[str, object]]) -> None:
+        """Fill only the TMDB id of rows whose other fields are current.
+
+        The GUI resolves marks from this column instead of reading the `.nfo`
+        beside every displayed recording, so the media array stays asleep.
+        """
+        values = (
+            (row.get("tmdb_id"), row.get("path"), row.get("video_mtime"))
+            for row in rows
+        )
+        with closing(sqlite3.connect(self.path)) as connection:
+            with connection:
+                connection.executemany(
+                    "UPDATE library_metadata SET tmdb_id = ?, tmdb_scanned = 1"
+                    " WHERE path = ? AND video_mtime = ?",
+                    values,
+                )
+
+    def update_txt_batch(self, rows: Sequence[Mapping[str, object]]) -> None:
+        """Fill only the .txt Title/Series of rows whose other fields are current."""
+        values = (
+            (row.get("txt_title"), row.get("txt_series"), row.get("path"), row.get("video_mtime"))
+            for row in rows
+        )
+        with closing(sqlite3.connect(self.path)) as connection:
+            with connection:
+                connection.executemany(
+                    "UPDATE library_metadata SET txt_title = ?, txt_series = ?,"
+                    " txt_scanned = 1 WHERE path = ? AND video_mtime = ?",
                     values,
                 )
 
