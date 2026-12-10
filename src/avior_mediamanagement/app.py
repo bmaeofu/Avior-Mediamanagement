@@ -2498,7 +2498,9 @@ class TimerApplication:
             sidecar_found_year, _info, txt_duration = sidecar_fields(path)
             nfo_year, nfo_runtime = nfo_year_runtime(path)
             if not row.get("year"):
-                year = sidecar_found_year or nfo_year
+                year = sidecar_found_year or (
+                    None if path.with_suffix(".txt").exists() else nfo_year
+                )
                 if year:
                     row["year"] = year
             if not row.get("duration_minutes"):

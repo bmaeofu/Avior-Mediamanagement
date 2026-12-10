@@ -230,6 +230,80 @@ def test_quality_facets_offer_indexed_resolutions_and_audio(tmp_path) -> None:
     assert store.years() == [2010, 2024]
 
 
+def test_txt_without_meta_year_does_not_take_nfo_year(tmp_path) -> None:
+    recording = movie(tmp_path / "Oktoberfest 1900.mkv")
+    recording.path.with_suffix(".txt").write_text(
+        "[0]\nTitle=Oktoberfest 1900 (1/6)\nInfo=Die Vision\n"
+        "Description=Opulent erzählt \"Oktoberfest 1900\" den Kampf zweier Bierdynastien.\n",
+        encoding="utf-8",
+    )
+    recording.path.with_suffix(".nfo").write_text(
+        "<movie><premiered>2005-09-01</premiered><runtime>47</runtime></movie>",
+        encoding="utf-8",
+    )
+
+    saved = read_movie_metadata(
+        recording,
+        resolution_pattern=r"\b(\d{3,4}x\d{3,4})\b",
+        audio_window_seconds=25,
+        probe=lambda _path: MediaFacts(1280, 720, 6, duration_seconds=8400),
+    )
+
+    assert saved["year"] is None
+    assert saved["duration_minutes"] == 47
+
+
+def test_full_scan_reprocesses_rows_whose_year_is_only_a_title_year(tmp_path) -> None:
+    recording = movie(tmp_path / "Oktoberfest 1900.mkv")
+    library = build_index((recording,))
+    store = LibraryMetadataIndex(tmp_path / "metadata.sqlite")
+    store.upsert_batch(
+        [
+            {
+                "path": recording.path.as_posix(),
+                "video_mtime": recording.modified,
+                "series_name": "Oktoberfest 1900",
+                "series_name_source": "title",
+                "nfo_scanned": 1,
+                "year": 1900,
+                "log_status": "current",
+            }
+        ]
+    )
+    extracted: list[str] = []
+
+    def extract(item):
+        extracted.append(item.path.stem)
+        return {
+            "path": item.path.as_posix(),
+            "series_name": "Oktoberfest 1900",
+            "series_name_source": "title",
+            "year": None,
+            "nfo_scanned": 1,
+        }
+
+    worker = LibraryMetadataWorker(store, extractor=extract)
+    worker.set_library(library)
+
+    async def run() -> None:
+        worker.start()
+        try:
+            for _ in range(500):
+                if worker.complete:
+                    return
+                await asyncio.sleep(0.01)
+            raise AssertionError(f"metadata indexing stalled at {worker.progress}")
+        finally:
+            await worker.stop()
+
+    asyncio.run(run())
+
+    assert extracted == ["Oktoberfest 1900"]
+    saved = store.get(recording.path.as_posix(), recording.modified)
+    assert saved is not None
+    assert saved["year"] is None
+
+
 def test_worker_commits_batches_without_blocking_and_resumes_after_shutdown(tmp_path) -> None:
     first = movie(tmp_path / "First.mkv")
     second = movie(tmp_path / "Second.mkv")

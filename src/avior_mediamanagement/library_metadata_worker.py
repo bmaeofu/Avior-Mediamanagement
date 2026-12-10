@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import asyncio
 import threading
 from collections.abc import Callable, Mapping, Sequence
@@ -75,12 +76,14 @@ def read_movie_metadata(
                 probed_minutes = round(media.duration_seconds / 60)
                 if probed_minutes >= 1:
                     duration_minutes = probed_minutes
+    has_txt_sidecar = movie.path.with_suffix(".txt").exists()
+    year = sidecar_year or movie.year or (None if has_txt_sidecar else nfo_year)
     ratings = ratings_map(movie.path.with_suffix(".nfo"))
     return {
         "path": movie.path.as_posix(),
         "video_mtime": movie.modified,
         "recorded_at": sidecar_recorded_at(movie.path) or log_recorded_at(movie.path),
-        "year": sidecar_year or nfo_year or movie.year,
+        "year": year,
         "genre": library_genre(movie.path, movie.path.stem, info_line=info_line or "") or None,
         "info_line": info_line,
         "series_name": series_name,
@@ -313,10 +316,21 @@ class LibraryMetadataWorker:
                         or row.get("duration_minutes") is None
                     )
                 }
+                title_year_suspect = set()
+                for path, row in saved.items():
+                    stored_year = row.get("year")
+                    if not isinstance(stored_year, int):
+                        continue
+                    stem = Path(path).stem
+                    if f"({stored_year})" in stem:
+                        continue
+                    if re.search(rf"(?<!\d){stored_year}(?!\d)", stem):
+                        title_year_suspect.add(path)
                 needs_read = (
                     missing_series
                     | ratings_only
                     | (probe_missing if self._enrichment_requested else set())
+                    | (title_year_suspect if self._enrichment_requested else set())
                 )
                 await asyncio.to_thread(self._replace_rows, saved)
                 self._processed = len(saved) - len(needs_read)
@@ -330,6 +344,7 @@ class LibraryMetadataWorker:
                             movie.path.as_posix() not in saved
                             or movie.path.as_posix() in missing_series
                             or movie.path.as_posix() in probe_missing
+                            or movie.path.as_posix() in title_year_suspect
                         )
                     ]
                 elif missing_series:

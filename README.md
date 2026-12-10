@@ -597,6 +597,7 @@ The Overview cross-search tables show the same sortable resolution column as the
 Both filter bars also offer Resolution and Audio dropdowns with the values present in the metadata index; they filter before pagination.
 For missing year/length, an existing `.nfo` (`premiered`/`year` and `runtime`) is used first; otherwise length comes from the same single `ffprobe` call that fills any missing resolution/audio.
 Year and rating bounds are dropdowns too — years present in the index, own rating 1–5 and IMDb/TMDB in 0.1 steps — with no free-text numeric entry.
+A year that is only part of the title itself (for example "Oktoberfest 1900") is not treated as the production year.
 
 | Input | Meaning |
 |---|---|
