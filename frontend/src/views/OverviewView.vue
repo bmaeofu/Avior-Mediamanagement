@@ -101,6 +101,13 @@ function markStatusTone(status: string | null | undefined): StatusTone {
   }
 }
 
+function logStatusTone(status: string | null | undefined): StatusTone {
+  if (status === "current") return "success";
+  if (status === "outdated") return "warning";
+  if (status === "missing") return "error";
+  return "neutral";
+}
+
 // Media Library table (server-backed sort via overview.toggleGlobalSort)
 const libraryColumns = computed<DataTableColumn<LibraryRow>[]>(() => [
   {
@@ -116,6 +123,7 @@ const libraryColumns = computed<DataTableColumn<LibraryRow>[]>(() => [
   { key: "length", label: t("Length"), numeric: true, align: "right", nowrap: true },
   { key: "audio", label: t("Audio") },
   { key: "imdb", label: t("IMDb"), numeric: true, align: "right", nowrap: true },
+  { key: "log", label: t("Log") },
   { key: "errors", label: t("Errors"), numeric: true, align: "right", nowrap: true },
   { key: "rating", label: t("Rating"), numeric: true, align: "right", width: "86px" },
   { key: "status", label: t("Mark status"), nowrap: true, minWidth: "120px" },
@@ -728,6 +736,12 @@ function onMediathekSort(field: string): void {
                 {{ row.imdb_rating.toFixed(1) }}
                 <span v-if="row.imdb_votes" class="imdb-votes">({{ row.imdb_votes >= 1000 ? `${(row.imdb_votes / 1000).toFixed(1).replace(/\.0$/, "")}k` : row.imdb_votes }})</span>
               </template>
+              <span v-else class="dt-empty-val">-</span>
+            </template>
+            <template #cell-log="{ row }">
+              <StatusPill v-if="row.log_status" :tone="logStatusTone(row.log_status)">
+                {{ tServer(row.log_status) }}
+              </StatusPill>
               <span v-else class="dt-empty-val">-</span>
             </template>
             <template #cell-errors="{ row }">
