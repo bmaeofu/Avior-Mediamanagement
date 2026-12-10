@@ -14,6 +14,7 @@ import {
   episodeNumberInName,
   errorMessage,
   matchesParsedTerms,
+  resolutionScore,
   parseQuery,
   TYPING_PAUSE_MS,
 } from "./formatters";
@@ -32,6 +33,7 @@ export type GlobalSortField =
   | "genre"
   | "year"
   | "recorded"
+  | "resolution"
   | "length"
   | "audio"
   | "rating"
@@ -54,6 +56,7 @@ const GLOBAL_SERVER_SORTED: readonly GlobalSortField[] = [
   "genre",
   "year",
   "recorded",
+  "resolution",
   "length",
   "audio",
 ];
@@ -184,6 +187,11 @@ export function useOverviewState(deps: UseOverviewStateDeps) {
         return row.genre ? row.genre.toLowerCase() : "\uffff";
       case "recorded":
         return row.recorded_at ?? "";
+      case "resolution": {
+        const score = resolutionScore(row.resolution);
+        if (score > 0) return score;
+        return globalSortDescending.value ? Number.MIN_SAFE_INTEGER : Number.MAX_SAFE_INTEGER;
+      }
       case "length":
         return row.duration_minutes ?? -1;
       case "audio":

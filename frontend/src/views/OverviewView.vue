@@ -15,7 +15,7 @@ import {
   type DataTableColumn,
   type StatusTone,
 } from "../components/ui";
-import { dateLocaleTag, formatBytes } from "../composables/formatters";
+import { dateLocaleTag, formatBytes, resolutionScore } from "../composables/formatters";
 import { useAppState } from "../composables/useAppState";
 import type { GlobalSortField } from "../composables/useOverviewState";
 import { useRowSelection } from "../composables/useRowSelection";
@@ -112,6 +112,7 @@ const libraryColumns = computed<DataTableColumn<LibraryRow>[]>(() => [
   { key: "genre", label: t("Genre") },
   { key: "year", label: t("Year"), numeric: true, align: "right" },
   { key: "recorded", label: t("Recorded"), nowrap: true },
+  { key: "resolution", label: t("Resolution"), nowrap: true },
   { key: "length", label: t("Length"), numeric: true, align: "right", nowrap: true },
   { key: "audio", label: t("Audio") },
   { key: "rating", label: t("Rating"), numeric: true, align: "right", width: "86px" },
@@ -148,6 +149,14 @@ const recordingColumns = computed<DataTableColumn<LibraryRow>[]>(() => [
     label: t("Recorded"),
     nowrap: true,
     sortBy: (row) => row.recorded_at || null,
+  },
+  {
+    key: "resolution",
+    label: t("Resolution"),
+    nowrap: true,
+    sortBy: (row) =>
+      resolutionScore(row.resolution) ||
+      (row.width && row.height ? row.width * row.height : null),
   },
   {
     key: "length",
@@ -684,6 +693,12 @@ function onMediathekSort(field: string): void {
               <template v-if="row.recorded_at">{{ core.formatDate(row.recorded_at) }}</template>
               <span v-else class="dt-empty-val">-</span>
             </template>
+            <template #cell-resolution="{ row }">
+              <template v-if="row.resolution || (row.width && row.height)">
+                {{ row.resolution || `${row.width}x${row.height}` }}
+              </template>
+              <span v-else class="dt-empty-val">-</span>
+            </template>
             <template #cell-length="{ row }">
               <template v-if="row.duration_minutes">{{ `${row.duration_minutes} min` }}</template>
               <span v-else class="dt-empty-val">-</span>
@@ -803,6 +818,12 @@ function onMediathekSort(field: string): void {
             </template>
             <template #cell-recorded="{ row }">
               <template v-if="row.recorded_at">{{ core.formatDate(row.recorded_at) }}</template>
+              <span v-else class="dt-empty-val">-</span>
+            </template>
+            <template #cell-resolution="{ row }">
+              <template v-if="row.resolution || (row.width && row.height)">
+                {{ row.resolution || `${row.width}x${row.height}` }}
+              </template>
               <span v-else class="dt-empty-val">-</span>
             </template>
             <template #cell-length="{ row }">
