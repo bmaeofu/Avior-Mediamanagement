@@ -42,6 +42,11 @@ def audio_layout(channels: int) -> str | None:
 def probe_media(path: Path, *, timeout: float = 30.0) -> MediaFacts | None:
     """Ask ffprobe about one file; `None` when it cannot be read."""
     try:
+        if path.stat().st_size == 0:
+            return None
+    except OSError:
+        return None
+    try:
         result = subprocess.run(
             [
                 "ffprobe",

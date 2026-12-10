@@ -53,7 +53,15 @@ def decode_as_written(raw: bytes) -> str:
 
 
 def read_text_file(path: Path) -> str:
-    """Read a sidecar or log, however the writer encoded it."""
+    """Read a sidecar or log, however the writer encoded it.
+
+    With the persistent cache configured, a file whose mtime is unchanged is
+    served from the state volume instead of waking the media array to re-read.
+    """
+    if _SIDECAR_CACHE is not None:
+        raw = _SIDECAR_CACHE.get_or_read(path)
+        if raw is not None:
+            return decode_sidecar(raw)
     return decode_sidecar(path.read_bytes())
 
 
@@ -64,6 +72,24 @@ def read_text_as_written(path: Path) -> str:
 from .log_metadata import RecordingMetadata
 
 from .log_metadata import LogFacts, RecordingMetadata, parse_log_facts
+from .sidecar_cache import SidecarCache
+
+_SIDECAR_CACHE: SidecarCache | None = None
+
+
+def configure_sidecar_cache(cache: SidecarCache | None) -> None:
+    """Point every sidecar read at the persistent cache (None disables it)."""
+    global _SIDECAR_CACHE
+    _SIDECAR_CACHE = cache
+
+
+def warm_sidecar_cache(recording: Path) -> None:
+    """Cache the sidecars beside a recording that has just been enriched."""
+    if _SIDECAR_CACHE is None:
+        return
+    base = str(recording.with_suffix(""))
+    for suffix in (".txt", ".log"):
+        _SIDECAR_CACHE.get_or_read(Path(base + suffix))
 
 
 @dataclass(frozen=True)
@@ -362,13 +388,6 @@ def _iso_recorded_at(
     return parsed.isoformat(timespec="seconds") if has_time else parsed.date().isoformat()
 
 
-@lru_cache(maxsize=8192)
-def _read_text_cached(path: str, modified: float) -> str | None:
-    """One read of a sidecar text, shared by the readers that parse it."""
-    try:
-        return read_text_file(Path(path))
-    except OSError:
-        return None
 
 @lru_cache(maxsize=8192)
 def _sidecar_recorded_at(base: str, modified: float) -> str | None:
@@ -377,8 +396,9 @@ def _sidecar_recorded_at(base: str, modified: float) -> str | None:
     Date= plus Time= is the broadcast timestamp; Date= remains authoritative over
     Created=. Created= (including its clock time) is the fallback when Date= is absent.
     """
-    text = _read_text_cached(base + ".txt", modified)
-    if text is None:
+    try:
+        text = read_text_file(Path(base + ".txt"))
+    except OSError:
         return None
     date = _DATE_FIELD.search(text)
     if date is not None:
@@ -531,8 +551,9 @@ def _nfo_year_runtime(path: str, modified: float) -> tuple[int | None, int | Non
 def _sidecar_series_fields(
     path: str, modified: float
 ) -> tuple[str | None, str | None]:
-    text = _read_text_cached(path, modified)
-    if text is None:
+    try:
+        text = read_text_file(Path(path))
+    except OSError:
         return None, None
     title = series = None
     for line in text.splitlines():

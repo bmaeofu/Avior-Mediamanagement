@@ -280,8 +280,10 @@ from .library import (
     log_facts,
     normalize_title,
     scan_library,
+    configure_sidecar_cache,
 )
 from .library_metadata import LibraryMetadataIndex
+from .sidecar_cache import SidecarCache
 from .library_metadata_worker import LibraryMetadataWorker
 from . import chat as chat_module
 from .maintenance import (
@@ -985,6 +987,9 @@ class TimerApplication:
         self.last_library: LibraryIndex | None = self._load_library()
         self.library_metadata = LibraryMetadataIndex(
             self.state_dir / "library-metadata.sqlite"
+        )
+        configure_sidecar_cache(
+            SidecarCache(self.state_dir / "library-metadata.sqlite")
         )
         self.library_metadata_worker = LibraryMetadataWorker(
             self.library_metadata,

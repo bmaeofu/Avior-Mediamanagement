@@ -1,0 +1,72 @@
+"""The persistent sidecar cache: contents survive, mtime invalidates."""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+
+import pytest
+
+from avior_mediamanagement.library import (
+    configure_sidecar_cache,
+    read_text_file,
+    warm_sidecar_cache,
+)
+from avior_mediamanagement.sidecar_cache import SidecarCache
+
+
+@pytest.fixture()
+def cache(tmp_path: Path):
+    store = SidecarCache(tmp_path / "meta.sqlite")
+    configure_sidecar_cache(store)
+    yield store
+    configure_sidecar_cache(None)
+
+
+def _bump(path: Path) -> None:
+    stamp = path.stat().st_mtime + 2
+    os.utime(path, (stamp, stamp))
+
+
+def test_get_or_read_caches_until_the_mtime_changes(tmp_path: Path, cache) -> None:
+    target = tmp_path / "Film.txt"
+    target.write_text("Version eins", encoding="utf-8")
+    stamp = target.stat().st_mtime
+
+    assert cache.get_or_read(target) == b"Version eins"
+
+    target.write_text("Version zwei", encoding="utf-8")
+    os.utime(target, (stamp, stamp))
+    assert cache.get_or_read(target) == b"Version eins"  # same mtime: cached
+
+    _bump(target)
+    assert cache.get_or_read(target) == b"Version zwei"
+
+
+def test_a_missing_file_has_no_cache_entry(tmp_path: Path, cache) -> None:
+    assert cache.get_or_read(tmp_path / "Gibt es nicht.txt") is None
+
+
+def test_read_text_file_is_served_from_the_cache(tmp_path: Path, cache) -> None:
+    target = tmp_path / "Film.log"
+    target.write_text("arte HD 30.01.2010\n", encoding="utf-8")
+    stamp = target.stat().st_mtime
+    assert read_text_file(target).startswith("arte HD")
+
+    target.write_text("geaendert\n", encoding="utf-8")
+    os.utime(target, (stamp, stamp))
+    assert read_text_file(target).startswith("arte HD")
+
+    _bump(target)
+    assert read_text_file(target).startswith("geaendert")
+
+
+def test_warm_sidecar_cache_stores_the_siblings(tmp_path: Path, cache) -> None:
+    video = tmp_path / "Film.mkv"
+    video.write_bytes(b"")
+    (tmp_path / "Film.txt").write_text("Titel", encoding="utf-8")
+
+    warm_sidecar_cache(video)
+
+    assert cache.get_or_read(tmp_path / "Film.txt") == b"Titel"
+    assert cache.get_or_read(tmp_path / "Film.log") is None

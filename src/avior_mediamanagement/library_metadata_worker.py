@@ -19,6 +19,7 @@ from .library import (
     sidecar_fields,
     nfo_year_runtime,
     nfo_ratings,
+    warm_sidecar_cache,
     sidecar_recorded_at,
     sidecar_series_fields,
 )
@@ -80,6 +81,7 @@ def read_movie_metadata(
                 if probed_minutes >= 1:
                     duration_minutes = probed_minutes
     ratings = nfo_ratings(movie.path)
+    warm_sidecar_cache(movie.path)
     return {
         "path": movie.path.as_posix(),
         "video_mtime": movie.modified,
