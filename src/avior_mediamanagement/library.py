@@ -92,6 +92,16 @@ def warm_sidecar_cache(recording: Path) -> None:
         _SIDECAR_CACHE.get_or_read(Path(base + suffix))
 
 
+def sidecar_cache_warmed() -> bool:
+    """Whether the one-time sidecar warm pass is done (or no cache is set)."""
+    return _SIDECAR_CACHE is None or _SIDECAR_CACHE.warmed()
+
+
+def mark_sidecar_cache_warmed() -> None:
+    if _SIDECAR_CACHE is not None:
+        _SIDECAR_CACHE.mark_warmed()
+
+
 @dataclass(frozen=True)
 class MovieFile:
     path: Path

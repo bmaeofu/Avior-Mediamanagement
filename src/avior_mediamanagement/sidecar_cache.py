@@ -42,6 +42,14 @@ class SidecarCache:
                 """
             )
             self._connection.commit()
+            self._connection.execute(
+                """
+                CREATE TABLE IF NOT EXISTS sidecar_cache_meta (
+                    key TEXT PRIMARY KEY NOT NULL,
+                    value TEXT NOT NULL
+                )
+                """
+            )
             self._connection.execute("PRAGMA synchronous = NORMAL")
 
     def get_or_read(self, file_path: Path) -> bytes | None:
@@ -75,6 +83,22 @@ class SidecarCache:
                 "INSERT OR REPLACE INTO sidecar_cache (path, modified, content)"
                 " VALUES (?, ?, ?)",
                 (key, modified, sqlite3.Binary(raw)),
+            )
+            self._connection.commit()
+
+    def warmed(self) -> bool:
+        """Whether the one-time pass over every sidecar has completed."""
+        with self._lock:
+            row = self._connection.execute(
+                "SELECT value FROM sidecar_cache_meta WHERE key = 'warm_pass_done'"
+            ).fetchone()
+        return row is not None and row[0] == "1"
+
+    def mark_warmed(self) -> None:
+        with self._lock:
+            self._connection.execute(
+                "INSERT OR REPLACE INTO sidecar_cache_meta (key, value)"
+                " VALUES ('warm_pass_done', '1')"
             )
             self._connection.commit()
 

@@ -70,3 +70,12 @@ def test_warm_sidecar_cache_stores_the_siblings(tmp_path: Path, cache) -> None:
 
     assert cache.get_or_read(tmp_path / "Film.txt") == b"Titel"
     assert cache.get_or_read(tmp_path / "Film.log") is None
+
+def test_the_warm_marker_survives_a_new_cache_instance(tmp_path: Path) -> None:
+    db = tmp_path / "meta.sqlite"
+    first = SidecarCache(db)
+    assert not first.warmed()
+
+    first.mark_warmed()
+
+    assert SidecarCache(db).warmed()

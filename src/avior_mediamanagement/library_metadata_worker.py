@@ -20,6 +20,8 @@ from .library import (
     nfo_year_runtime,
     nfo_ratings,
     warm_sidecar_cache,
+    mark_sidecar_cache_warmed,
+    sidecar_cache_warmed,
     sidecar_recorded_at,
     sidecar_series_fields,
 )
@@ -299,6 +301,14 @@ class LibraryMetadataWorker:
             self.index.update_txt_batch(rows)
         return rows
 
+    def _read_warm_batch(
+        self, movies: Sequence[MovieFile]
+    ) -> list[dict[str, object]]:
+        """Cache the .txt/.log beside a batch of movies (one-time warm pass)."""
+        for movie in movies:
+            warm_sidecar_cache(movie.path)
+        return [{"path": movie.path.as_posix()} for movie in movies]
+
     def _read_and_store_batch(
         self, movies: Sequence[MovieFile]
     ) -> list[dict[str, object]]:
@@ -455,10 +465,13 @@ class LibraryMetadataWorker:
                     and movie.path.as_posix() in txt_only
                     and movie.path.as_posix() not in pending_paths
                 ]
-                if not pending and not ratings_pending and not tmdb_pending and not txt_pending:
+                warm_pending: list[MovieFile] = (
+                    [] if sidecar_cache_warmed() else list(movies)
+                )
+                if not pending and not ratings_pending and not tmdb_pending and not txt_pending and not warm_pending:
                     break
                 progressed = False
-                self._running = bool(pending or ratings_pending or tmdb_pending or txt_pending)
+                self._running = bool(pending or ratings_pending or tmdb_pending or txt_pending or warm_pending)
                 try:
                     for start in range(0, len(pending), self.batch_size):
                         if self._stopping or revision != self._revision:
@@ -511,6 +524,25 @@ class LibraryMetadataWorker:
                                 and row["path"] not in tmdb_only
                             )
                             progressed = True
+                    warm_complete = True
+                    for start in range(0, len(warm_pending), self.batch_size):
+                        if self._stopping or revision != self._revision:
+                            warm_complete = False
+                            break
+                        batch = warm_pending[start : start + self.batch_size]
+                        rows = await asyncio.to_thread(self._read_warm_batch, batch)
+                        if revision != self._revision:
+                            warm_complete = False
+                            break
+                        if rows:
+                            progressed = True
+                    if (
+                        warm_pending
+                        and warm_complete
+                        and not self._stopping
+                        and revision == self._revision
+                    ):
+                        await asyncio.to_thread(mark_sidecar_cache_warmed)
                 finally:
                     self._running = False
                 if self._stopping:
