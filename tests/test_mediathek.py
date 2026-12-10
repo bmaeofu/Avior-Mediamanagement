@@ -258,3 +258,67 @@ def test_imdb_rating_attaches_by_cleaned_title() -> None:
     assert rows[0]["imdb_votes"] == 123456
     assert rows[1]["imdb_rating"] is None
     assert rows[1]["imdb_votes"] is None
+
+
+def test_the_endpoint_filters_by_the_library_imdb_rating(tmp_path, monkeypatch) -> None:
+    import asyncio
+
+    import httpx
+
+    from avior_mediamanagement.app import create_app
+    from test_app import FakeAviorDb, FakeDvbms, empty_library, write_config
+
+    config = tmp_path / "config.yaml"
+    write_config(config)
+    app = create_app(
+        config,
+        tmp_path / "state",
+        client=FakeDvbms(),
+        avior_db=FakeAviorDb(),
+        library_scanner=empty_library,
+        start_scheduler=False,
+        require_auth=True,
+        environment={"ADMIN_PASSWORD": "testpass-1"},
+    )
+    app.state.users.set_password("admin", "testpass-1", must_change_password=False)
+    app.state.timer_service.library_metadata_worker.rows = {
+        "/media/tv/FilmeHD/Swiss Army Man.mkv": {"imdb_rating": 7.0, "imdb_votes": 10},
+        "/media/tv/FilmeHD/Schlechter Film.mkv": {"imdb_rating": 3.0, "imdb_votes": 5},
+    }
+
+    async def fake_search(base_url: str, query: str, **kwargs):
+        return {
+            "rows": [
+                {"title": "Swiss Army Man - Spielfilm, USA 2016", "name": "Swiss Army Man"},
+                {"title": "Schlechter Film", "name": "Schlechter Film"},
+                {"title": "Unbekannt", "name": "Unbekannt"},
+            ],
+            "total": 3,
+            "returned": 3,
+            "warnings": [],
+            "sort": kwargs["sort"],
+            "limit": kwargs["limit"],
+            "offset": kwargs["offset"],
+        }
+
+    monkeypatch.setattr("avior_mediamanagement.app.search_mediathek", fake_search)
+
+    async def scenario() -> None:
+        async with app.router.lifespan_context(app):
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app), base_url="http://test"
+            ) as web:
+                await web.post(
+                    "/api/auth/login",
+                    json={"username": "admin", "password": "testpass-1"},
+                )
+                response = await web.get("/api/mediathek?min_rating=6&limit=10")
+                assert response.status_code == 200
+                body = response.json()
+                assert body["total"] == 1
+                assert [row["title"] for row in body["rows"]] == [
+                    "Swiss Army Man - Spielfilm, USA 2016"
+                ]
+                assert body["rows"][0]["imdb_rating"] == 7.0
+
+    asyncio.run(scenario())

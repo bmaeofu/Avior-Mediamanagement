@@ -3591,34 +3591,51 @@ def create_app(
         min_minutes: float | None = None,
         max_minutes: float | None = None,
         future: bool = False,
+        min_rating: float | None = None,
+        max_rating: float | None = None,
     ):
         """Search MediathekViewWeb through the server, never from the browser."""
         if auth.current_user(request) is None:
             raise HTTPException(status_code=401, detail="Anmeldung erforderlich")
         base_url = mediathek_base_url()
         imdb_sort = sort.partition("-")[0] == "imdb"
+        local_imdb = imdb_sort or min_rating is not None or max_rating is not None
         try:
             result = await search_mediathek(
                 base_url,
                 q,
-                sort="recorded-desc" if imdb_sort else sort,
-                limit=5000 if imdb_sort else limit,
-                offset=0 if imdb_sort else offset,
+                sort="recorded-desc" if local_imdb else sort,
+                limit=5000 if local_imdb else limit,
+                offset=0 if local_imdb else offset,
                 min_minutes=min_minutes,
                 max_minutes=max_minutes,
                 future=future,
             )
             ratings = await asyncio.to_thread(service.imdb_ratings_by_title)
             attach_imdb_ratings(result["rows"], ratings)
-            if imdb_sort:
-                descending = sort.endswith("-desc")
-                result["rows"] = sorted(
-                    result["rows"],
-                    key=lambda row: (
-                        row["imdb_rating"] is None,
-                        -(row["imdb_rating"] or 0.0) if descending else (row["imdb_rating"] or 0.0),
-                    ),
-                )[offset : offset + limit]
+            if local_imdb:
+                rows = result["rows"]
+                if min_rating is not None or max_rating is not None:
+                    rows = [
+                        row
+                        for row in rows
+                        if row["imdb_rating"] is not None
+                        and (min_rating is None or row["imdb_rating"] >= min_rating)
+                        and (max_rating is None or row["imdb_rating"] <= max_rating)
+                    ]
+                    result["total"] = len(rows)
+                if imdb_sort:
+                    descending = sort.endswith("-desc")
+                    rows = sorted(
+                        rows,
+                        key=lambda row: (
+                            row["imdb_rating"] is None,
+                            -(row["imdb_rating"] or 0.0)
+                            if descending
+                            else (row["imdb_rating"] or 0.0),
+                        ),
+                    )
+                result["rows"] = rows[offset : offset + limit]
                 result["returned"] = len(result["rows"])
                 result["limit"] = limit
                 result["offset"] = offset
