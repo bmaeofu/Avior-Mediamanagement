@@ -756,6 +756,14 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
               })
             }}
           </div>
+          <div v-if="library.libraryMetadataPresentation.value.warming">
+            {{
+              t("Sidecar cache is being filled: {processed} of {total} recordings.", {
+                processed: library.libraryMetadataPresentation.value.warmProcessed,
+                total: library.libraryMetadataPresentation.value.warmTotal,
+              })
+            }}
+          </div>
           <div v-if="library.libraryMetadataPresentation.value.pending">
             {{
               t("Sidecar metadata will be updated on the next full run or Media Library rescan.")

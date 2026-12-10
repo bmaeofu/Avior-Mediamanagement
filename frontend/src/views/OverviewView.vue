@@ -575,6 +575,14 @@ function onMediathekSort(field: string): void {
               })
             }}
           </div>
+          <div v-if="overview.globalMetadataPresentation.value.warming">
+            {{
+              t("Sidecar cache is being filled: {processed} of {total} recordings.", {
+                processed: overview.globalMetadataPresentation.value.warmProcessed,
+                total: overview.globalMetadataPresentation.value.warmTotal,
+              })
+            }}
+          </div>
           <div v-if="overview.globalMetadataPresentation.value.pending">
             {{
               t("Sidecar metadata will be updated on the next full run or Media Library rescan.")

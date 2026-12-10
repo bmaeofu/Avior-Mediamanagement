@@ -144,6 +144,8 @@ class LibraryMetadataWorker:
         self._revision = 0
         self._processed = 0
         self._total = 0
+        self._warm_processed = 0
+        self._warm_total = 0
         self._wake: asyncio.Event | None = None
         self._task: asyncio.Task[None] | None = None
         self._stopping = False
@@ -154,6 +156,10 @@ class LibraryMetadataWorker:
     @property
     def progress(self) -> tuple[int, int]:
         return self._processed, self._total
+
+    @property
+    def warm_progress(self) -> tuple[int, int]:
+        return self._warm_processed, self._warm_total
 
     @property
     def complete(self) -> bool:
@@ -468,6 +474,8 @@ class LibraryMetadataWorker:
                 warm_pending: list[MovieFile] = (
                     [] if sidecar_cache_warmed() else list(movies)
                 )
+                self._warm_total = len(warm_pending)
+                self._warm_processed = 0
                 if not pending and not ratings_pending and not tmdb_pending and not txt_pending and not warm_pending:
                     break
                 progressed = False
@@ -535,6 +543,7 @@ class LibraryMetadataWorker:
                             warm_complete = False
                             break
                         if rows:
+                            self._warm_processed += len(rows)
                             progressed = True
                     if (
                         warm_pending

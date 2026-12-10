@@ -15,6 +15,10 @@ describe("metadata index presentation", () => {
       percent: 20,
       processed: 120,
       total: 600,
+      warming: false,
+      warmPercent: 0,
+      warmProcessed: 0,
+      warmTotal: 0,
     });
   });
 
@@ -31,9 +35,12 @@ describe("metadata index presentation", () => {
       percent: 20,
       processed: 120,
       total: 600,
+      warming: false,
+      warmPercent: 0,
+      warmProcessed: 0,
+      warmTotal: 0,
     });
   });
-
 
   it("shows pending metadata without an active progress bar", () => {
     expect(
@@ -48,8 +55,13 @@ describe("metadata index presentation", () => {
       percent: 20,
       processed: 120,
       total: 600,
+      warming: false,
+      warmPercent: 0,
+      warmProcessed: 0,
+      warmTotal: 0,
     });
   });
+
   it("removes the progress and partial state when indexing completes", () => {
     expect(
       metadataIndexPresentation(
@@ -63,6 +75,39 @@ describe("metadata index presentation", () => {
       percent: 100,
       processed: 600,
       total: 600,
+      warming: false,
+      warmPercent: 0,
+      warmProcessed: 0,
+      warmTotal: 0,
+    });
+  });
+
+  it("reports the one-time sidecar cache warm pass separately", () => {
+    expect(
+      metadataIndexPresentation(
+        {
+          processed: 600,
+          total: 600,
+          complete: true,
+          running: true,
+          pending: false,
+          warm_processed: 150,
+          warm_total: 600,
+          sidecar_cache_warmed: false,
+        },
+        true,
+      ),
+    ).toEqual({
+      indexing: true,
+      pending: false,
+      countsPartial: false,
+      percent: 100,
+      processed: 600,
+      total: 600,
+      warming: true,
+      warmPercent: 25,
+      warmProcessed: 150,
+      warmTotal: 600,
     });
   });
 });

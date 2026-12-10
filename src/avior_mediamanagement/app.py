@@ -281,6 +281,7 @@ from .library import (
     normalize_title,
     scan_library,
     configure_sidecar_cache,
+    sidecar_cache_warmed,
 )
 from .library_metadata import LibraryMetadataIndex
 from .sidecar_cache import SidecarCache
@@ -4353,12 +4354,16 @@ def create_app(
         """Live background-index progress without running a library search."""
         worker = service.library_metadata_worker
         processed, total = worker.progress
+        warm_processed, warm_total = worker.warm_progress
         return {
             "processed": processed,
             "total": total,
             "complete": worker.complete,
             "running": worker.running,
             "pending": worker.pending,
+            "warm_processed": warm_processed,
+            "warm_total": warm_total,
+            "sidecar_cache_warmed": sidecar_cache_warmed(),
         }
 
     @app.get("/api/library/series")

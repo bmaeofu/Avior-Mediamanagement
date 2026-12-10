@@ -355,6 +355,9 @@ export interface MetadataIndexProgress {
   complete: boolean;
   running: boolean;
   pending: boolean;
+  warm_processed?: number;
+  warm_total?: number;
+  sidecar_cache_warmed?: boolean;
 }
 
 export interface SeriesCatalogRow {

@@ -4453,6 +4453,9 @@ def test_metadata_progress_endpoint_reports_worker_state(tmp_path: Path) -> None
         "complete": True,
         "running": False,
         "pending": False,
+        "warm_processed": 0,
+        "warm_total": 0,
+        "sidecar_cache_warmed": False,
     }
 
 
