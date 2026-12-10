@@ -358,24 +358,68 @@ from .rules import (
 LibraryScanner = Callable[..., LibraryIndex]
 
 PLAY_HELPER = r"""@echo off
-rem Installs the dvbplay:// scheme for the current user - no admin rights needed.
+rem Installs the dvbplay:// and dvbplayweb:// schemes for the current user - no admin rights needed.
 rem The service emits dvbplay://<host>/<path>; the handler turns that into a UNC
 rem path and hands the file to the program Windows associates with it.
+rem dvbplayweb://play?url=<stream>&sub=<subtitle> opens a web stream in MPC-HC,
+rem downloading the subtitle first so it can be passed with /sub.
 set "dir=%LOCALAPPDATA%\dvbplay"
 mkdir "%dir%" 2>nul
 rem A handler installed by movie-db is proven on this machine: do not replace it,
 rem both understand dvbplay://host/path.
-if exist "%dir%\dvbplay.ps1" goto register
+if exist "%dir%\dvbplay.ps1" goto web
 > "%dir%\dvbplay.ps1" echo param([Parameter(Mandatory = $true)][string]$Url)
 >> "%dir%\dvbplay.ps1" echo $rest = ($Url -replace '^dvbplay://', '').TrimEnd('/', '\')
 >> "%dir%\dvbplay.ps1" echo $rest = [System.Uri]::UnescapeDataString($rest)
 >> "%dir%\dvbplay.ps1" echo if ($rest -match '^\\\\') { $path = $rest } else { $path = '\\' + ($rest -replace '/', '\') }
 >> "%dir%\dvbplay.ps1" echo Start-Process -FilePath $path
+:web
+if exist "%dir%\dvbplayweb.ps1" goto register
+> "%dir%\dvbplayweb.ps1" echo param([Parameter(Mandatory = $true)][string]$Url)
+>> "%dir%\dvbplayweb.ps1" echo $log = Join-Path $env:LOCALAPPDATA 'dvbplay\dvbplayweb.log'
+>> "%dir%\dvbplayweb.ps1" echo function Write-Log($text) { Add-Content -Path $log -Value ((Get-Date -Format 'yyyy-MM-dd HH:mm:ss') + '  ' + $text) -Encoding utf8 }
+>> "%dir%\dvbplayweb.ps1" echo try {
+>> "%dir%\dvbplayweb.ps1" echo $query = $Url.Substring($Url.IndexOf('?') + 1)
+>> "%dir%\dvbplayweb.ps1" echo $pairs = @{}
+>> "%dir%\dvbplayweb.ps1" echo $amp = [char]38
+>> "%dir%\dvbplayweb.ps1" echo foreach ($part in $query.Split($amp)) {
+>> "%dir%\dvbplayweb.ps1" echo $eq = $part.IndexOf('=')
+>> "%dir%\dvbplayweb.ps1" echo if ($eq -gt 0) { $k = $part.Substring(0, $eq); $v = $part.Substring($eq + 1); $pairs[[System.Uri]::UnescapeDataString($k)] = [System.Uri]::UnescapeDataString($v) }
+>> "%dir%\dvbplayweb.ps1" echo }
+>> "%dir%\dvbplayweb.ps1" echo $video = $pairs['url']
+>> "%dir%\dvbplayweb.ps1" echo $sub = $pairs['sub']
+>> "%dir%\dvbplayweb.ps1" echo Write-Log ('URL=' + $video + ' SUB=' + $sub)
+>> "%dir%\dvbplayweb.ps1" echo $player = $null
+>> "%dir%\dvbplayweb.ps1" echo foreach ($candidate in @('C:\Program Files\MPC-HC\mpc-hc64.exe', 'C:\Program Files\MPC-HC64\mpc-hc64.exe', 'C:\Program Files\MPC-HC\mpc-hc.exe', 'C:\Program Files (x86)\MPC-HC\mpc-hc.exe')) {
+>> "%dir%\dvbplayweb.ps1" echo if (Test-Path -LiteralPath $candidate) { $player = $candidate; break }
+>> "%dir%\dvbplayweb.ps1" echo }
+>> "%dir%\dvbplayweb.ps1" echo if (-not $player) { Write-Log 'FEHLER: MPC-HC nicht gefunden'; exit 1 }
+>> "%dir%\dvbplayweb.ps1" echo $playerArgs = @()
+>> "%dir%\dvbplayweb.ps1" echo if ($sub) {
+>> "%dir%\dvbplayweb.ps1" echo try {
+>> "%dir%\dvbplayweb.ps1" echo $ext = [System.IO.Path]::GetExtension(([System.Uri]$sub).AbsolutePath)
+>> "%dir%\dvbplayweb.ps1" echo if (-not $ext) { $ext = '.srt' }
+>> "%dir%\dvbplayweb.ps1" echo $dir = Join-Path $env:TEMP 'dvbplayweb'
+>> "%dir%\dvbplayweb.ps1" echo $null = New-Item -ItemType Directory -Path $dir -Force
+>> "%dir%\dvbplayweb.ps1" echo $subFile = Join-Path $dir ('sub' + $ext)
+>> "%dir%\dvbplayweb.ps1" echo Invoke-WebRequest -UseBasicParsing -Uri $sub -OutFile $subFile
+>> "%dir%\dvbplayweb.ps1" echo $playerArgs += '/sub'
+>> "%dir%\dvbplayweb.ps1" echo $playerArgs += $subFile
+>> "%dir%\dvbplayweb.ps1" echo Write-Log ('SUBFILE=' + $subFile)
+>> "%dir%\dvbplayweb.ps1" echo } catch { Write-Log ('SUBFEHLER: ' + $_.Exception.Message) }
+>> "%dir%\dvbplayweb.ps1" echo }
+>> "%dir%\dvbplayweb.ps1" echo $playerArgs += $video
+>> "%dir%\dvbplayweb.ps1" echo Start-Process -FilePath $player -ArgumentList $playerArgs
+>> "%dir%\dvbplayweb.ps1" echo Write-Log 'MPC-HC gestartet'
+>> "%dir%\dvbplayweb.ps1" echo } catch { Write-Log ('AUSNAHME: ' + $_.Exception.Message); exit 3 }
 :register
 reg add "HKCU\Software\Classes\dvbplay" /ve /d "URL:dvbplay Protocol" /f >nul
 reg add "HKCU\Software\Classes\dvbplay" /v "URL Protocol" /d "" /f >nul
 reg add "HKCU\Software\Classes\dvbplay\shell\open\command" /ve /d "powershell.exe -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File \"%dir%\dvbplay.ps1\" \"%%1\"" /f >nul
-echo Fertig: dvbplay:// startet das Standardprogramm.
+reg add "HKCU\Software\Classes\dvbplayweb" /ve /d "URL:dvbplayweb Protocol" /f >nul
+reg add "HKCU\Software\Classes\dvbplayweb" /v "URL Protocol" /d "" /f >nul
+reg add "HKCU\Software\Classes\dvbplayweb\shell\open\command" /ve /d "powershell.exe -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File \"%dir%\dvbplayweb.ps1\" \"%%1\"" /f >nul
+echo Fertig: dvbplay:// und dvbplayweb:// sind registriert.
 pause
 """
 

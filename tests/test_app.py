@@ -4456,6 +4456,15 @@ def test_metadata_progress_endpoint_reports_worker_state(tmp_path: Path) -> None
     }
 
 
+def test_the_play_helper_registers_dvbplayweb_for_mpc_hc() -> None:
+    from avior_mediamanagement.app import PLAY_HELPER
+
+    assert "dvbplayweb.ps1" in PLAY_HELPER
+    assert "HKCU\\Software\\Classes\\dvbplayweb" in PLAY_HELPER
+    assert "'/sub'" in PLAY_HELPER
+    assert "Invoke-WebRequest" in PLAY_HELPER
+
+
 def test_the_proxy_passes_the_signed_in_account_and_drops_cookies(
     tmp_path: Path,
 ) -> None:

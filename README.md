@@ -757,6 +757,7 @@ playback:
 The desktop URL format is `dvbplay://<host>/<path>` with forward slashes, matching the format emitted by `movie-db` so one handler serves both apps. The handler strips the scheme, URL-decodes the path, converts `host/path` into `\\host\path`, and opens the file using `%LOCALAPPDATA%\dvbplay\dvbplay.ps1` (installed via `GET /api/play-helper.cmd`).
 
 The backend generates playback links directly from known file paths (`existing` on plan rows, `path` on library rows); the LLM never constructs playback URLs. Running `GET /api/play-helper.cmd` on Windows registers `dvbplay://` under `HKCU\Software\Classes` without administrator privileges so clicks open whatever application Windows associates with `.mkv`. Android opens the file through an `intent://` URL when a player such as VLC registers the scheme. VLC's `smb` intent filter also requires a MIME type, so the Android template must carry `type=video/x-matroska`; without it VLC starts at its library and shows the storage-permission warning instead of playing the network share. SMB credentials, if the share is not public, are entered once in VLC.
+The same helper also registers `dvbplayweb://` for Mediathek streams: the row's **MPC** button opens the best available stream in MPC-HC and passes the CC subtitle URL, which the handler downloads first and hands over with `/sub`. The browser HD/SD/LQ buttons remain unchanged. Existing `dvbplay.ps1` handlers are preserved; rerunning the helper only adds `dvbplayweb.ps1` and its scheme.
 
 ## Local development and verification
 

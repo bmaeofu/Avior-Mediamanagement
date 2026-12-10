@@ -1015,5 +1015,6 @@ export const de: Record<string, string> = {
   "SD stream": "SD-Stream",
   "Low quality stream": "Stream in niedriger Qualität",
   Subtitles: "Untertitel",
+  "Play in MPC-HC": "In MPC-HC abspielen",
   "Matching broadcasts in the Mediathek": "Passende Sendungen in der Mediathek",
 };

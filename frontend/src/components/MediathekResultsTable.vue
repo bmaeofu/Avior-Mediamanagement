@@ -54,6 +54,14 @@ function openStream(url: string | null | undefined): void {
   if (!url) return;
   window.open(url, "_blank", "noopener,noreferrer");
 }
+
+function openInMpc(row: MediathekRow): void {
+  const url = row.url_hd || row.url_sd || row.url_lq;
+  if (!url) return;
+  const params = new URLSearchParams({ url });
+  if (row.url_cc) params.set("sub", row.url_cc);
+  window.location.href = `dvbplayweb://play?${params.toString()}`;
+}
 </script>
 
 <template>
@@ -113,6 +121,14 @@ function openStream(url: string | null | undefined): void {
           :title="t('Subtitles')"
           @click.stop="openStream(row.url_cc)"
         >CC</v-btn>
+        <v-btn
+          v-if="row.url_hd || row.url_sd || row.url_lq"
+          class="stream-btn"
+          size="x-small"
+          variant="tonal"
+          :title="t('Play in MPC-HC')"
+          @click.stop="openInMpc(row)"
+        >MPC</v-btn>
       </div>
     </template>
   </DataTable>
