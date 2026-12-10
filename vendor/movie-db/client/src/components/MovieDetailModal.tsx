@@ -28,6 +28,25 @@ function formatNumber(value: number, fractionDigits = 0): string {
   }).format(value);
 }
 
+function formatIsoDate(value: string | null): string {
+  if (!value) return "";
+  const [year, month, day] = value.split("-");
+  return year && month && day ? `${day}.${month}.${year}` : value;
+}
+
+function parseEuropeanDate(value: string): string | null {
+  const match = /^(\d{2})\.(\d{2})\.(\d{4})$/.exec(value.trim());
+  if (!match) return null;
+  const [, day, month, year] = match;
+  const date = new Date(Date.UTC(Number(year), Number(month) - 1, Number(day)));
+  if (
+    date.getUTCDate() !== Number(day) ||
+    date.getUTCMonth() !== Number(month) - 1 ||
+    date.getUTCFullYear() !== Number(year)
+  ) return null;
+  return `${year}-${month}-${day}`;
+}
+
 
 export default function MovieDetailModal({
   movie,
@@ -49,6 +68,7 @@ export default function MovieDetailModal({
   const [lists, setLists] = useState<ListSummary[]>([]);
   const [inLists, setInLists] = useState<Set<number>>(new Set(movie.my_list_ids));
   const [note, setNote] = useState(movie.my_note ?? "");
+  const [statusDate, setStatusDate] = useState(formatIsoDate(movie.my_status_at ?? null));
   const [saved, setSaved] = useState("");
   const [savedIsError, setSavedIsError] = useState(false);
   const [showPictures, setShowPictures] = useState(false);
@@ -118,6 +138,10 @@ export default function MovieDetailModal({
   }, []);
 
   useEffect(() => {
+    setStatusDate(formatIsoDate(movie.my_status_at ?? null));
+  }, [movie.tmdb_id, movie.my_status_at]);
+
+  useEffect(() => {
     function onKey(e: KeyboardEvent) {
       const t = e.target as HTMLElement | null;
       if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA")) return;
@@ -140,6 +164,20 @@ export default function MovieDetailModal({
       setSavedIsError(true);
       return false;
     }
+  }
+
+  async function saveStatusDate() {
+    const iso = parseEuropeanDate(statusDate);
+    if (!iso) {
+      setSaved(t("Ungültiges Datum (TT.MM.JJJJ)."));
+      setSavedIsError(true);
+      return;
+    }
+    if (!movie.my_status) return;
+    await change(
+      () => api.setWatchStatus(movie.tmdb_id, movie.my_status ?? "gesehen", iso),
+      t("Statusdatum gespeichert.")
+    );
   }
 
   async function toggleList(listId: number) {
@@ -265,6 +303,21 @@ export default function MovieDetailModal({
             </button>
           ))}
         </div>
+
+        {movie.my_status && movie.my_status !== "neu" && (
+          <div className="status-date">
+            <span>{t("Statusdatum:")}</span>
+            <input
+              type="text"
+              inputMode="numeric"
+              placeholder="TT.MM.JJJJ"
+              value={statusDate}
+              onChange={(e) => setStatusDate(e.target.value)}
+              aria-label={t("Statusdatum:")}
+            />
+            <button onClick={() => void saveStatusDate()}>{t("Datum speichern")}</button>
+          </div>
+        )}
 
         <div className="enrich">
           <button className="primary" onClick={enrich} disabled={enrichBusy}>

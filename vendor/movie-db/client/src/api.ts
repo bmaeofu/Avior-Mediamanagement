@@ -49,6 +49,7 @@ export interface Movie extends SearchResult {
   rating_count: number;
   my_rating: number | null;
   my_status: "neu" | "schauen" | "gesehen" | "kein_interesse" | null;
+  my_status_at: string | null;
   my_note: string | null;
   my_list_ids: number[];
   land: string[];
@@ -82,7 +83,7 @@ export interface UserSummary extends User {
 
 /** Was die Hauptanwendung an Marken zu einem Film kennt, nach TMDB-Kennung. */
 export interface UserData {
-  mine: Record<string, { rating: number | null; status: string | null; note: string | null }>;
+  mine: Record<string, { rating: number | null; status: string | null; status_at: string | null; note: string | null }>;
   ratings: Record<string, { avg: number | null; count: number }>;
 }
 
@@ -280,8 +281,14 @@ export const api = {
   userData: () => request<UserData>("/api/me/user-data"),
   setRating: (tmdbId: number, sterne: number) =>
     request<void>(`/api/me/movies/${tmdbId}/rating`, { method: "PUT", body: JSON.stringify({ sterne }) }),
-  setWatchStatus: (tmdbId: number, status: string) =>
-    request<void>(`/api/me/movies/${tmdbId}/watch-status`, { method: "PUT", body: JSON.stringify({ status }) }),
+  setWatchStatus: (tmdbId: number, status: string, statusAt?: string | null) =>
+    request<void>(`/api/me/movies/${tmdbId}/watch-status`, {
+      method: "PUT",
+      body: JSON.stringify({
+        status,
+        ...(statusAt !== undefined ? { status_at: statusAt } : {}),
+      }),
+    }),
   setNote: (tmdbId: number, text: string) =>
     request<void>(`/api/me/movies/${tmdbId}/note`, { method: "PUT", body: JSON.stringify({ text }) }),
   deleteNote: (tmdbId: number) => request<void>(`/api/me/movies/${tmdbId}/note`, { method: "DELETE" }),

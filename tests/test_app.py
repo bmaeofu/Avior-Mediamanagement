@@ -4429,22 +4429,33 @@ def test_the_marks_of_the_signed_in_account(tmp_path: Path) -> None:
         written = await web.put(
             "/movie-db/api/me/movies/27205/rating", json={"sterne": 4}
         )
+        bad_date = await web.put(
+            "/movie-db/api/me/movies/27205/watch-status",
+            json={"status": "gesehen", "status_at": "06.05.2024"},
+        )
         status = await web.put(
-            "/movie-db/api/me/movies/27205/watch-status", json={"status": "gesehen"}
+            "/movie-db/api/me/movies/27205/watch-status",
+            json={"status": "gesehen", "status_at": "2024-05-06"},
         )
         note = await web.put(
             "/movie-db/api/me/movies/27205/note", json={"text": "  Traum im Traum  "}
         )
         data = await web.get("/movie-db/api/me/user-data")
-        return anonymous, too_many, written, status, note, data
+        return anonymous, too_many, written, bad_date, status, note, data
 
-    anonymous, too_many, written, status, note, data = asyncio.run(_run(app, scenario))
+    anonymous, too_many, written, bad_date, status, note, data = asyncio.run(_run(app, scenario))
 
     assert anonymous.status_code == 401
     assert too_many.status_code == 400
+    assert bad_date.status_code == 400
     assert (written.status_code, status.status_code, note.status_code) == (204, 204, 204)
     assert data.json()["mine"] == {
-        "27205": {"rating": 4, "status": "gesehen", "note": "Traum im Traum"}
+        "27205": {
+            "rating": 4,
+            "status": "gesehen",
+            "status_at": "2024-05-06",
+            "note": "Traum im Traum",
+        }
     }
     assert data.json()["ratings"] == {"27205": {"avg": 4.0, "count": 1}}
 

@@ -134,6 +134,14 @@ input, select, textarea {
 .rating, .status, .note, .lists { display: flex; gap: 0.4rem; align-items: center; margin: 0.7rem 0; flex-wrap: wrap; }
 .note textarea { flex: 1; min-width: 200px; }
 .lists label { display: flex; gap: 0.3rem; align-items: center; }
+.status-date input {
+  width: 8.5rem;
+  padding: 0.25rem 0.4rem;
+  background: #151c22;
+  border: 1px solid #33404b;
+  border-radius: 6px;
+  color: inherit;
+}
 
 .list-row {
   display: flex; align-items: center; justify-content: space-between;

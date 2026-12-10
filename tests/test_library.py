@@ -845,7 +845,9 @@ def test_rating_status_and_note_are_editable_beside_the_two_checkboxes(
 
     # The film database answers from the same row.
     mine = client.get("/movie-db/api/me/user-data").json()["mine"]
-    assert mine["852148"] == {"rating": 4, "status": "schauen", "note": "Tipp"}
+    entry = mine["852148"]
+    assert (entry["rating"], entry["status"], entry["note"]) == (4, "schauen", "Tipp")
+    assert len(entry["status_at"]) == 10 and entry["status_at"].count("-") == 2
 
     # The list itself carries both fields, so its columns need no extra request.
     row = client.get("/api/library").json()["recordings"][0]

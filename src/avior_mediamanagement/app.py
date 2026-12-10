@@ -462,6 +462,7 @@ class MovieRatingRequest(BaseModel):
 
 class MovieStatusRequest(BaseModel):
     status: str
+    status_at: str | None = None
 
 
 class MovieNoteRequest(BaseModel):
@@ -6000,10 +6001,17 @@ def create_app(
         user = movie_mark_user(request)
         if payload.status not in MOVIE_STATUSES:
             raise HTTPException(status_code=400, detail="Unbekannter Status")
-        # The film database's "New" button asks for the state the collection
-        # computes anyway; writing it back means clearing the verdict.
+        if payload.status_at:
+            try:
+                datetime.strptime(payload.status_at, "%Y-%m-%d")
+            except ValueError as exc:
+                raise HTTPException(
+                    status_code=400, detail="Das Statusdatum ist kein gültiges Datum"
+                ) from exc
         status = None if payload.status == "neu" else payload.status
-        service.media_marks.set_status(user.username, movie_tmdb_id(tmdb_id), status)
+        service.media_marks.set_status(
+            user.username, movie_tmdb_id(tmdb_id), status, payload.status_at
+        )
 
     @app.put("/movie-db/api/me/movies/{tmdb_id}/note", status_code=204)
     async def put_movie_note(

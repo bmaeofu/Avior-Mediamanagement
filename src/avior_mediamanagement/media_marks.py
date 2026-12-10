@@ -357,7 +357,7 @@ class MediaMarks:
         """Rating, status and note of one account, by TMDB id."""
         with self._lock:
             rows = self._db.execute(
-                "SELECT tmdb_id, rating, status, note FROM media_marks"
+                "SELECT tmdb_id, rating, status, note, status_at FROM media_marks"
                 " WHERE username = ? AND tmdb_id IS NOT NULL"
                 " AND (rating IS NOT NULL OR status IS NOT NULL OR note IS NOT NULL)",
                 (username,),
@@ -367,6 +367,7 @@ class MediaMarks:
                 "rating": row["rating"],
                 "status": row["status"],
                 "note": row["note"],
+                "status_at": row["status_at"],
             }
             for row in rows
         }
@@ -501,9 +502,13 @@ class MediaMarks:
     def set_rating(self, username: str, tmdb_id: int, sterne: int) -> None:
         self._update(username, work_key_for_tmdb(tmdb_id), rating=sterne)
 
-    def set_status(self, username: str, tmdb_id: int, status: str | None) -> None:
-        """Set the account's verdict; None clears it (the computed "new")."""
-        self._update(username, work_key_for_tmdb(tmdb_id), status=status)
+    def set_status(
+        self, username: str, tmdb_id: int, status: str | None, status_at: str | None = None
+    ) -> None:
+        """Set the verdict; an explicit day overrides the automatic stamp."""
+        self._update(
+            username, work_key_for_tmdb(tmdb_id), status=status, status_at=status_at
+        )
 
     def set_note(self, username: str, tmdb_id: int, text: str) -> None:
         self._update(username, work_key_for_tmdb(tmdb_id), note=text)
