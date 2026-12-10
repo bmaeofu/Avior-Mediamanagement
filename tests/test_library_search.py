@@ -159,6 +159,19 @@ def test_imdb_fields_and_sort_come_from_the_indexed_metadata() -> None:
     assert descending["recordings"][-1]["name"] == movies[2].path.stem
     assert ascending["recordings"][0]["name"] == movies[0].path.stem
 
+    # A rating only in the works copy fills the column and passes the filter;
+    # a recording rated nowhere is excluded by a set IMDb range.
+    works = {movies[2].path.as_posix(): 5.0}
+    from_works = library_search(movies, indexed_metadata=indexed, ratings=works, sort="imdb")
+    assert from_works["recordings"][0]["name"] == movies[2].path.stem
+    assert from_works["recordings"][0]["imdb_rating"] == 5.0
+    filtered = library_search(
+        movies, indexed_metadata=indexed, ratings=works, min_rating=6.0
+    )
+    assert filtered["total"] == 2
+    unrated = library_search(movies, indexed_metadata=indexed, min_rating=0.1)
+    assert unrated["total"] == 2
+
 
 def test_the_library_is_paged_and_the_count_stays_the_total() -> None:
     """The list is browsed, so a page must not hide how many recordings exist."""

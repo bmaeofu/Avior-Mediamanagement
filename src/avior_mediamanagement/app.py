@@ -4221,11 +4221,7 @@ def create_app(
                     to_date=to_date,
                     min_minutes=min_minutes,
                     max_minutes=max_minutes,
-                    ratings=(
-                        service.works.imdb_ratings()
-                        if min_rating is not None or max_rating is not None
-                        else None
-                    ),
+                    ratings=service.works.imdb_ratings(),
                     min_rating=min_rating,
                     max_rating=max_rating,
                     min_tmdb_rating=min_tmdb_rating,

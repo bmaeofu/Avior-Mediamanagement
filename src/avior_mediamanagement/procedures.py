@@ -1976,7 +1976,11 @@ def library_search(
     def imdb_rating_for(movie: MovieFile) -> float | None:
         row = metadata_for(movie)
         value = row.get("imdb_rating") if row is not None else None
-        return float(value) if isinstance(value, (int, float)) else None
+        if isinstance(value, (int, float)):
+            return float(value)
+        # The film database's works copy rates paths the .nfo never named;
+        # filter, sort and column must all read the same source.
+        return rating_for(movie)
 
     def imdb_votes_for(movie: MovieFile) -> int | None:
         row = metadata_for(movie)
@@ -2060,9 +2064,9 @@ def library_search(
         and (
             (min_rating is None and max_rating is None)
             or (
-                rating_for(movie) is not None
-                and (min_rating is None or rating_for(movie) >= min_rating)
-                and (max_rating is None or rating_for(movie) <= max_rating)
+                imdb_rating_for(movie) is not None
+                and (min_rating is None or imdb_rating_for(movie) >= min_rating)
+                and (max_rating is None or imdb_rating_for(movie) <= max_rating)
             )
         )
         and (
