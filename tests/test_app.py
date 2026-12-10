@@ -4464,6 +4464,19 @@ def test_the_play_helper_registers_dvbplayweb_for_mpc_hc() -> None:
     assert "'/sub'" in PLAY_HELPER
     assert "Invoke-WebRequest" in PLAY_HELPER
 
+def test_the_play_helper_downloads_as_an_attachment(tmp_path: Path) -> None:
+    app, _seen = _movie_db_app(tmp_path)
+
+    async def scenario(web):
+        await web.post(
+            "/api/auth/login", json={"username": "admin", "password": "startpasswort-1"}
+        )
+        response = await web.get("/api/play-helper.cmd")
+        assert response.headers["content-disposition"] == 'attachment; filename="play-helper.cmd"'
+        assert "dvbplayweb.ps1" in response.text
+
+    asyncio.run(_run(app, scenario))
+
 
 def test_the_proxy_passes_the_signed_in_account_and_drops_cookies(
     tmp_path: Path,

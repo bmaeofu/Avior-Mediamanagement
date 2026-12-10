@@ -4799,14 +4799,19 @@ def create_app(
 
         return await asyncio.to_thread(suggest)
 
-    @app.get("/api/play-helper.cmd", response_class=PlainTextResponse)
+    @app.get("/api/play-helper.cmd", response_class=Response)
     async def get_play_helper():
-        """The installer for the dvbplay:// scheme on a Windows client.
+        """Download the installer for the dvbplay:// scheme on a Windows client.
 
         A registry value cannot expand %LOCALAPPDATA%, so the script writes the
-        helper and registers the scheme with the resolved path in one go.
+        helper and registers the scheme with the resolved path in one go. The
+        attachment header makes the browser save it instead of showing text.
         """
-        return PLAY_HELPER
+        return Response(
+            content=PLAY_HELPER,
+            media_type="text/plain",
+            headers={"Content-Disposition": 'attachment; filename="play-helper.cmd"'},
+        )
 
     @app.get("/api/plan-summary")
     async def get_plan_summary():
