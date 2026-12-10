@@ -55,6 +55,8 @@ const sortOptions = computed(() => [
   { value: "topic", title: t("Topic A-Z") },
   { value: "length", title: t("Shortest first") },
   { value: "length-desc", title: t("Longest first") },
+  { value: "imdb-desc", title: t("IMDb best first") },
+  { value: "imdb", title: t("IMDb worst first") },
 ]);
 
 function effectiveQuery(): string {
