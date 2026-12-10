@@ -4388,6 +4388,27 @@ def test_the_film_database_api_needs_a_session_and_static_files_do_not(
     assert [str(request.url) for request in seen] == ["http://movie-db:3000/index.html"]
 
 
+def test_metadata_progress_endpoint_reports_worker_state(tmp_path: Path) -> None:
+    app, _seen = _movie_db_app(tmp_path)
+
+    async def scenario(web):
+        await web.post(
+            "/api/auth/login", json={"username": "admin", "password": "startpasswort-1"}
+        )
+        return await web.get("/api/library/metadata-progress")
+
+    progress = asyncio.run(_run(app, scenario))
+
+    assert progress.status_code == 200
+    assert progress.json() == {
+        "processed": 0,
+        "total": 0,
+        "complete": True,
+        "running": False,
+        "pending": False,
+    }
+
+
 def test_the_proxy_passes_the_signed_in_account_and_drops_cookies(
     tmp_path: Path,
 ) -> None:

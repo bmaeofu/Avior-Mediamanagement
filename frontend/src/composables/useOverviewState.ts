@@ -1,9 +1,10 @@
 import { computed, ref, shallowRef, watch, type ShallowRef } from "vue";
-import { getLibrary, getMediathek } from "../api";
+import { getLibrary, getLibraryMetadataProgress, getMediathek } from "../api";
 import { t } from "../i18n";
 import { metadataIndexPresentation } from "../metadataIndexPresentation";
 import type {
   LibraryResponse,
+  MetadataIndexProgress,
   LibraryRow,
   MediathekRow,
   MediathekSortField,
@@ -118,9 +119,10 @@ export function useOverviewState(deps: UseOverviewStateDeps) {
   const globalPage = ref(0);
   const globalTotal = ref(0);
   const globalMetadataIndex = shallowRef<LibraryResponse["metadata_index"]>(undefined);
+  const globalProgress = ref<MetadataIndexProgress | undefined>(undefined);
   const globalTotalExact = ref(true);
   const globalMetadataPresentation = computed(() =>
-    metadataIndexPresentation(globalMetadataIndex.value, globalTotalExact.value),
+    metadataIndexPresentation(globalProgress.value ?? globalMetadataIndex.value, globalTotalExact.value),
   );
   const globalSortApplied = ref(true);
   const globalSortLimited = ref(false);
@@ -164,9 +166,35 @@ export function useOverviewState(deps: UseOverviewStateDeps) {
       if (result.resolutions?.length) globalResolutions.value = [...result.resolutions];
       if (result.audios?.length) globalAudios.value = [...result.audios];
       if (result.years?.length) globalYears.value = result.years.map((year) => String(year));
+      globalProgress.value = result.metadata_index;
+      if (result.metadata_index && !result.metadata_index.complete) {
+        startGlobalProgressPoll();
+      }
     } catch {
       // The dropdowns simply stay empty until a search populates them.
     }
+  }
+
+  function stopGlobalProgressPoll(): void {
+    clearInterval(globalProgressTimer);
+    globalProgressTimer = undefined;
+  }
+
+  function startGlobalProgressPoll(): void {
+    stopGlobalProgressPoll();
+    globalProgressTimer = setInterval(async () => {
+      try {
+        const progress = await getLibraryMetadataProgress();
+        globalProgress.value = progress;
+        globalMetadataIndex.value = progress;
+        if (progress.complete) {
+          stopGlobalProgressPoll();
+          void runGlobalSearch(true);
+        }
+      } catch {
+        // Keep the last known progress; the next tick retries.
+      }
+    }, 3000);
   }
 
   const globalHasFilters = computed(
@@ -182,6 +210,7 @@ export function useOverviewState(deps: UseOverviewStateDeps) {
   );
 
   let globalTimer: ReturnType<typeof setTimeout> | undefined;
+  let globalProgressTimer: ReturnType<typeof setInterval> | undefined;
   let globalSequence = 0;
 
   function globalServerSort(): string | undefined {
@@ -408,6 +437,12 @@ export function useOverviewState(deps: UseOverviewStateDeps) {
         if (result.resolutions?.length) globalResolutions.value = [...result.resolutions];
         if (result.audios?.length) globalAudios.value = [...result.audios];
         if (result.years?.length) globalYears.value = result.years.map((year) => String(year));
+        globalProgress.value = result.metadata_index;
+        if (result.metadata_index && !result.metadata_index.complete) {
+          startGlobalProgressPoll();
+        } else {
+          stopGlobalProgressPoll();
+        }
         globalSortLimited.value = result.sort_limited ?? false;
       } else {
         globalError.value = errorMessage(libraryOutcome.reason);
@@ -544,6 +579,8 @@ export function useOverviewState(deps: UseOverviewStateDeps) {
   }
 
   function dispose(): void {
+    clearInterval(globalProgressTimer);
+    globalProgressTimer = undefined;
     if (globalTimer) {
       clearTimeout(globalTimer);
       globalTimer = undefined;

@@ -13,6 +13,7 @@ import type {
   RunDetail,
   RunSummary,
   LibraryResponse,
+  MetadataIndexProgress,
   PoolMoveResult,
   MediathekResponse,
   PoolTask,
@@ -494,6 +495,10 @@ export function getLibrary(query: LibraryQuery = {}): Promise<LibraryResponse> {
   params.set("limit", String(query.limit ?? 100));
   params.set("offset", String(query.offset ?? 0));
   return request(`/api/library?${params.toString()}`);
+}
+
+export function getLibraryMetadataProgress(): Promise<MetadataIndexProgress> {
+  return request("/api/library/metadata-progress");
 }
 export function getMediathek(query: {
   q: string;

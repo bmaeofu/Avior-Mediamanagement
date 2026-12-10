@@ -4263,6 +4263,19 @@ def create_app(
         result["years"] = service.library_metadata.years()
         return result
 
+    @app.get("/api/library/metadata-progress")
+    async def get_library_metadata_progress():
+        """Live background-index progress without running a library search."""
+        worker = service.library_metadata_worker
+        processed, total = worker.progress
+        return {
+            "processed": processed,
+            "total": total,
+            "complete": worker.complete,
+            "running": worker.running,
+            "pending": worker.pending,
+        }
+
     @app.get("/api/library/series")
     async def get_library_series(
         request: Request,

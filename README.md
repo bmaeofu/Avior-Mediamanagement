@@ -598,6 +598,7 @@ Both filter bars also offer Resolution and Audio dropdowns with the values prese
 When a `.nfo` exists beside the video, its data are authoritative: `premiered`/`year` and `runtime` take precedence over `.txt`/`.log` for year and length. Otherwise missing length comes from the same single `ffprobe` call that fills any missing resolution/audio.
 Year and rating bounds are dropdowns too — years present in the index, own rating 1–5 and IMDb/TMDB in 0.1 steps — with no free-text numeric entry.
 A year that is only part of the title itself (for example "Oktoberfest 1900") is not treated as the production year.
+The metadata progress bar polls the lightweight progress endpoint while indexing runs and reloads the view once it completes.
 
 | Input | Meaning |
 |---|---|

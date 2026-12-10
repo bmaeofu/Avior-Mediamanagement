@@ -73,6 +73,7 @@ ACCESS: dict[str, dict[str, frozenset[str]]] = {
         "/api/config": frozenset({"GET"}),
         "/api/channels": frozenset({"GET"}),
         "/api/library": frozenset({"GET"}),
+        "/api/library/metadata-progress": frozenset({"GET"}),
         # Marks belong to the account that set them, so planners write their own.
         "/api/library/marks": frozenset({"GET", "POST"}),
         "/api/timers": frozenset({"GET", "POST", "DELETE"}),

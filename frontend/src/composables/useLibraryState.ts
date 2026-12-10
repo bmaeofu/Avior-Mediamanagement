@@ -1,6 +1,7 @@
 import { computed, ref, shallowRef, watch } from "vue";
 import {
   getLibrary,
+  getLibraryMetadataProgress,
   getLibraryMoveTargets,
   getLibraryMoveUndo,
   getLibrarySeries,
@@ -13,7 +14,7 @@ import {
 import { loadLibraryCache, saveLibraryCache } from "../bootCache";
 import { t } from "../i18n";
 import { metadataIndexPresentation } from "../metadataIndexPresentation";
-import type { LibraryResponse, SeriesCatalogResponse, SeriesResponse } from "../types";
+import type { LibraryResponse, MetadataIndexProgress, SeriesCatalogResponse, SeriesResponse } from "../types";
 import {
   AUDIO_FILTER_OPTIONS,
   OWN_RATING_FILTER_OPTIONS,
@@ -139,8 +140,12 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
   const libraryLimit = ref(100);
   const libraryOffset = ref(0);
   const libraryResult = shallowRef<LibraryResponse | null>(null);
+  const libraryProgress = ref<MetadataIndexProgress | undefined>(undefined);
   const libraryMetadataPresentation = computed(() =>
-    metadataIndexPresentation(libraryResult.value?.metadata_index, libraryResult.value?.total_exact),
+    metadataIndexPresentation(
+      libraryProgress.value ?? libraryResult.value?.metadata_index,
+      libraryResult.value?.total_exact,
+    ),
   );
   const libraryLoading = ref(false);
   const libraryError = ref("");
@@ -158,6 +163,7 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
   ]);
 
   let librarySequence = 0;
+  let libraryProgressTimer: ReturnType<typeof setInterval> | undefined;
   let libraryLoadedAt = 0;
   let suppressSortWatch = false;
 
@@ -321,12 +327,41 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
         limit: libraryLimit.value,
       });
       await rescanWhenEmpty(sequence);
+      if (sequence === librarySequence) {
+        libraryProgress.value = libraryResult.value?.metadata_index;
+        if (libraryProgress.value && !libraryProgress.value.complete) {
+          startLibraryProgressPoll();
+        } else {
+          stopLibraryProgressPoll();
+        }
+      }
     } catch (error) {
       if (sequence !== librarySequence) return;
       libraryError.value = errorMessage(error);
     } finally {
       if (sequence === librarySequence) libraryLoading.value = false;
     }
+  }
+
+  function stopLibraryProgressPoll(): void {
+    clearInterval(libraryProgressTimer);
+    libraryProgressTimer = undefined;
+  }
+
+  function startLibraryProgressPoll(): void {
+    stopLibraryProgressPoll();
+    libraryProgressTimer = setInterval(async () => {
+      try {
+        const progress = await getLibraryMetadataProgress();
+        libraryProgress.value = progress;
+        if (progress.complete) {
+          stopLibraryProgressPoll();
+          void loadLibrary(false);
+        }
+      } catch {
+        // Keep the last known progress; the next tick retries.
+      }
+    }, 3000);
   }
 
   function ensureLibraryLoaded(): void {
@@ -988,6 +1023,8 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
   }
 
   function dispose(): void {
+    clearInterval(libraryProgressTimer);
+    libraryProgressTimer = undefined;
     if (librarySuggestTimer) {
       clearTimeout(librarySuggestTimer);
       librarySuggestTimer = undefined;
