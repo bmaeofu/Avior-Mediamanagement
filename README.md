@@ -378,6 +378,18 @@ curl -s -X POST "http://192.168.178.75:10015/api/replan" |
 
 Measured on the live installation, a full cycle takes 4 to 8 minutes, a replan takes about 2 minutes (classify ~26 s, plan ~40 s, commit ~50 s for ~600 writes), and a dry run takes about 1 minute. Commit time dominates because DVBMS rewrites its timer database per mutation. A lock serializes cycles so concurrent requests wait in turn. Every cycle, including dry runs, records a row in run history.
 
+### What reads the media array
+
+The array under `media.search_paths` should stay asleep. Only three operations touch it, and the rest runs from the library index, the metadata database, and the persistent sidecar cache (`library-metadata.sqlite`, keyed by path and mtime):
+
+| Operation | EPG | Media Library | Array reads |
+| --- | --- | --- | --- |
+| Full cycle (`POST /api/reconcile`, scheduled run, chat reconcile) | always refreshed first when `timer.schedule_at` is set - planning never uses yesterday's snapshot | full walk of the roots, then enrichment of pending rows only | the walk `stat`s every file (unavoidable to detect change; a cold inode cache wakes the disk - keep Folder Caching on for the share); sidecar contents come from the cache unless a file changed; ffprobe only for rows missing quality that were never probed (`probe_scanned`) |
+| Apply rule change (`POST /api/replan`, defaults) | stored snapshot | last index | none in practice: planning compares library copies through their cached log facts (content in the DB, only the mtime `stat` touches the share) |
+| Rescan Library (GUI button, full or per-root) | - | walk of the selected roots, index replaced/merged | the walk `stat`s; enrichment again only for new/changed/missing rows (sidecars from cache, ffprobe only for unmarked gaps) |
+
+Everything else reads no file content from the array: search, filters, sorting, marks and the chat procedures answer from the index and metadata database. The exceptions are explicit user actions - Play and RECINFO/DATEIEN open the file or sidecar directly - plus two bounded fallbacks: the Clean Recording Drive pool scan probes a library copy with ffprobe only when neither the index nor its (cached) log states resolution/channels (`ProbeCache`, once per process), and the GUI quality fallback probes a displayed row only when its indexed quality is incomplete and the row was never probed.
+
 ### Configuration and lists
 
 | Endpoint | Body | Effect |
