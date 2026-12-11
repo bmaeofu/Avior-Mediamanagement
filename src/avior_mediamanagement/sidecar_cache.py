@@ -87,10 +87,14 @@ class SidecarCache:
             self._connection.commit()
 
     def warmed(self) -> bool:
-        """Whether the one-time pass over every sidecar has completed."""
+        """Whether the current one-time warm pass over every sidecar is done.
+
+        The v2 key deliberately ignores the first pass (which cached only
+        `.txt`/`.log`): the new pass also prefills `.nfo` and `.plot.txt`.
+        """
         with self._lock:
             row = self._connection.execute(
-                "SELECT value FROM sidecar_cache_meta WHERE key = 'warm_pass_done'"
+                "SELECT value FROM sidecar_cache_meta WHERE key = 'warm_pass_done_v2'"
             ).fetchone()
         return row is not None and row[0] == "1"
 
@@ -98,7 +102,7 @@ class SidecarCache:
         with self._lock:
             self._connection.execute(
                 "INSERT OR REPLACE INTO sidecar_cache_meta (key, value)"
-                " VALUES ('warm_pass_done', '1')"
+                " VALUES ('warm_pass_done_v2', '1')"
             )
             self._connection.commit()
 

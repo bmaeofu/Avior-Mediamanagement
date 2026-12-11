@@ -65,10 +65,14 @@ def test_warm_sidecar_cache_stores_the_siblings(tmp_path: Path, cache) -> None:
     video = tmp_path / "Film.mkv"
     video.write_bytes(b"")
     (tmp_path / "Film.txt").write_text("Titel", encoding="utf-8")
+    (tmp_path / "Film.nfo").write_text("<movie/>", encoding="utf-8")
+    (tmp_path / "Film.plot.txt").write_text("Handlung", encoding="utf-8")
 
     warm_sidecar_cache(video)
 
     assert cache.get_or_read(tmp_path / "Film.txt") == b"Titel"
+    assert cache.get_or_read(tmp_path / "Film.nfo") == b"<movie/>"
+    assert cache.get_or_read(tmp_path / "Film.plot.txt") == b"Handlung"
     assert cache.get_or_read(tmp_path / "Film.log") is None
 
 def test_the_warm_marker_survives_a_new_cache_instance(tmp_path: Path) -> None:

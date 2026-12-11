@@ -107,7 +107,7 @@ def warm_sidecar_cache(recording: Path) -> None:
     if _SIDECAR_CACHE is None:
         return
     base = str(recording.with_suffix(""))
-    for suffix in (".txt", ".log"):
+    for suffix in (".txt", ".log", ".nfo", ".plot.txt"):
         _SIDECAR_CACHE.get_or_read(Path(base + suffix))
 
 
