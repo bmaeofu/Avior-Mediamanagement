@@ -13,7 +13,7 @@ import xml.etree.ElementTree as ET
 
 from movie_metadata.metadata import extract_txt_metadata
 import movie_metadata.metadata as _shared_metadata
-from movie_metadata.nfo_xml import ratings_map
+from movie_metadata.nfo_xml import get_rating, ratings_map
 from movie_metadata.avior_naming import (
     avior_name_key as normalize_title,
     duplicate_key,
@@ -536,7 +536,30 @@ def nfo_year_runtime(recording: Path) -> tuple[int | None, int | None]:
 
 @lru_cache(maxsize=8192)
 def _nfo_ratings(path: str, modified: float) -> dict[str, float | int | None]:
-    return dict(ratings_map(path))
+    empty: dict[str, float | int | None] = {
+        "imdb_rating": None,
+        "imdb_votes": None,
+        "tmdb_rating": None,
+        "tmdb_votes": None,
+    }
+    if _SIDECAR_CACHE is None:
+        return dict(ratings_map(path))
+    raw = _SIDECAR_CACHE.get_or_read(Path(path))
+    if raw is None:
+        return empty
+    try:
+        root = ET.fromstring(raw)
+    except ET.ParseError:
+        return empty
+    ratings_node = root.find("ratings")
+    if ratings_node is None:
+        return empty
+    result = dict(empty)
+    for key, name in (("imdb", "imdb"), ("tmdb", "themoviedb")):
+        _element, value, votes = get_rating(ratings_node, name)
+        result[f"{key}_rating"] = value or None
+        result[f"{key}_votes"] = votes or None
+    return result
 
 
 def nfo_ratings(recording: Path) -> dict[str, float | int | None]:

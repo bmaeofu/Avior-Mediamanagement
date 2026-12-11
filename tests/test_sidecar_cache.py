@@ -94,3 +94,29 @@ def test_the_shared_extractor_reads_through_the_cache(tmp_path: Path, cache) -> 
 
     _bump(base.with_suffix(".txt"))
     assert extract_txt_metadata(str(base))["title"] == "Neuer Titel"
+
+def test_nfo_ratings_are_parsed_from_the_cache(tmp_path: Path, cache) -> None:
+    from avior_mediamanagement.library import _nfo_ratings, nfo_ratings
+
+    video = tmp_path / "Film.mkv"
+    video.write_bytes(b"")
+    nfo = video.with_suffix(".nfo")
+    nfo.write_text(
+        '<movie><ratings><rating name="imdb"><value>7.5</value><votes>42</votes>'
+        "</rating></ratings></movie>",
+        encoding="utf-8",
+    )
+    stamp = nfo.stat().st_mtime
+    assert nfo_ratings(video)["imdb_rating"] == 7.5
+
+    nfo.write_text(
+        '<movie><ratings><rating name="imdb"><value>5.0</value><votes>9</votes>'
+        "</rating></ratings></movie>",
+        encoding="utf-8",
+    )
+    os.utime(nfo, (stamp, stamp))
+    _nfo_ratings.cache_clear()
+    assert nfo_ratings(video)["imdb_rating"] == 7.5
+
+    _bump(nfo)
+    assert nfo_ratings(video)["imdb_rating"] == 5.0
