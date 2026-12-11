@@ -12,6 +12,7 @@ from typing import Sequence
 import xml.etree.ElementTree as ET
 
 from movie_metadata.metadata import extract_txt_metadata
+import movie_metadata.metadata as _shared_metadata
 from movie_metadata.nfo_xml import ratings_map
 from movie_metadata.avior_naming import (
     avior_name_key as normalize_title,
@@ -77,10 +78,28 @@ from .sidecar_cache import SidecarCache
 _SIDECAR_CACHE: SidecarCache | None = None
 
 
+_SHARED_READ_TEXT = _shared_metadata.read_text
+
+
+def _read_text_lines(path: str | Path) -> list[str]:
+    """The shared library's line reader, served from the sidecar cache."""
+    if _SIDECAR_CACHE is not None:
+        raw = _SIDECAR_CACHE.get_or_read(Path(path))
+        if raw is not None:
+            return [line.strip() for line in decode_sidecar(raw).splitlines() if line.strip()]
+    return _SHARED_READ_TEXT(path)
+
+
 def configure_sidecar_cache(cache: SidecarCache | None) -> None:
-    """Point every sidecar read at the persistent cache (None disables it)."""
+    """Point every sidecar read at the persistent cache (None disables it).
+
+    The shared extractor reads `.txt`/`.log` through its own `read_text`;
+    swapping that one function for a cache-backed drop-in keeps its parsing
+    authoritative while unchanged files are served from the state volume.
+    """
     global _SIDECAR_CACHE
     _SIDECAR_CACHE = cache
+    _shared_metadata.read_text = _read_text_lines if cache is not None else _SHARED_READ_TEXT
 
 
 def warm_sidecar_cache(recording: Path) -> None:

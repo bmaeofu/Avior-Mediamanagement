@@ -117,6 +117,7 @@ def read_movie_metadata(
         # Set even when the file has no NFO: the check happened, re-reading
         # would find nothing new.
         "nfo_scanned": 1,
+        "year_checked": 1,
         "log_status": (
             "missing" if facts is None else "current" if facts.current_format else "outdated"
         ),
@@ -417,6 +418,8 @@ class LibraryMetadataWorker:
                 }
                 title_year_suspect = set()
                 for path, row in saved.items():
+                    if row.get("year_checked"):
+                        continue
                     stored_year = row.get("year")
                     if not isinstance(stored_year, int):
                         continue

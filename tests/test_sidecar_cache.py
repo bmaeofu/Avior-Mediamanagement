@@ -79,3 +79,18 @@ def test_the_warm_marker_survives_a_new_cache_instance(tmp_path: Path) -> None:
     first.mark_warmed()
 
     assert SidecarCache(db).warmed()
+
+def test_the_shared_extractor_reads_through_the_cache(tmp_path: Path, cache) -> None:
+    from movie_metadata.metadata import extract_txt_metadata
+
+    base = tmp_path / "Film"
+    base.with_suffix(".txt").write_text("[0]\nTitle=Alter Titel\n", encoding="utf-8")
+    stamp = base.with_suffix(".txt").stat().st_mtime
+    assert cache.get_or_read(base.with_suffix(".txt")) is not None
+
+    base.with_suffix(".txt").write_text("[0]\nTitle=Neuer Titel\n", encoding="utf-8")
+    os.utime(base.with_suffix(".txt"), (stamp, stamp))
+    assert extract_txt_metadata(str(base))["title"] == "Alter Titel"
+
+    _bump(base.with_suffix(".txt"))
+    assert extract_txt_metadata(str(base))["title"] == "Neuer Titel"

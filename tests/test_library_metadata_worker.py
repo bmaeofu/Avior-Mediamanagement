@@ -578,6 +578,7 @@ def test_extraction_marks_a_failed_probe_as_scanned(tmp_path) -> None:
 
     assert saved["probe_scanned"] == 1
     assert saved["resolution"] is None
+    assert saved["year_checked"] == 1
 
 
 def test_a_file_ffprobe_could_not_read_is_not_probed_again(tmp_path) -> None:
@@ -598,6 +599,55 @@ def test_a_file_ffprobe_could_not_read_is_not_probed_again(tmp_path) -> None:
                 "resolution": None,
                 "audio": None,
                 "log_status": "missing",
+            }
+        ]
+    )
+    extracted: list[str] = []
+
+    def extract(item):
+        extracted.append(item.path.stem)
+        return {}
+
+    worker = LibraryMetadataWorker(store, extractor=extract)
+    worker.set_library(library)
+
+    async def run() -> None:
+        worker.start()
+        try:
+            for _ in range(500):
+                if worker.complete:
+                    return
+                await asyncio.sleep(0.01)
+            raise AssertionError(f"metadata indexing stalled at {worker.progress}")
+        finally:
+            await worker.stop()
+
+    asyncio.run(run())
+
+    assert extracted == []
+
+
+def test_a_checked_title_year_is_not_reextracted(tmp_path) -> None:
+    recording = movie(tmp_path / "Film 2019.mkv")
+    library = build_index((recording,))
+    store = LibraryMetadataIndex(tmp_path / "metadata.sqlite")
+    store.upsert_batch(
+        [
+            {
+                "path": recording.path.as_posix(),
+                "video_mtime": recording.modified,
+                "series_name": "Film 2019",
+                "series_name_source": "title",
+                "nfo_scanned": 1,
+                "tmdb_scanned": 1,
+                "txt_scanned": 1,
+                "probe_scanned": 1,
+                "year_checked": 1,
+                "year": 2019,
+                "resolution": "1280x720",
+                "audio": "2.0",
+                "duration_minutes": 90,
+                "log_status": "current",
             }
         ]
     )
