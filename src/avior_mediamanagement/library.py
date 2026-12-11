@@ -466,11 +466,9 @@ def _log_recorded_at(path: str, modified: float) -> str | None:
     clock time, which this pattern cannot confuse with a date.
     """
     try:
-        with Path(path).open("rb") as handle:
-            raw = handle.read(8192)
+        text = read_text_file(Path(path))
     except OSError:
         return None
-    text = decode_sidecar(raw)
     head = text.split("Start", 1)[0]
     match = _LOG_DATE.search(head)
     if match is None:
@@ -554,7 +552,13 @@ def nfo_ratings(recording: Path) -> dict[str, float | int | None]:
 @lru_cache(maxsize=8192)
 def _nfo_year_runtime(path: str, modified: float) -> tuple[int | None, int | None]:
     try:
-        root = ET.parse(path).getroot()
+        if _SIDECAR_CACHE is not None:
+            raw = _SIDECAR_CACHE.get_or_read(Path(path))
+            if raw is None:
+                return None, None
+            root = ET.fromstring(raw)
+        else:
+            root = ET.parse(path).getroot()
     except (OSError, ET.ParseError):
         return None, None
     year = None
