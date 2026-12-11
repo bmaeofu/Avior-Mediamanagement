@@ -1748,16 +1748,16 @@ def test_the_log_filters_by_class_and_time(tmp_path: Path) -> None:
     log.record("error", "cycle", "erster", key="a")
     log.record("warning", "lists", "zweiter", key="b")
     log.record("info", "library", "dritter", key="c")
-    # Derselbe Schlüssel bleibt ein Eintrag und zählt mit.
+    # Dasselbe Ereignis bleibt eine eigene Zeile pro Auftreten.
     log.record("warning", "lists", "zweiter", key="b")
 
     everything = log.entries()
     warnings = log.entries(level="warning")
 
-    assert everything["total"] == 3
-    assert everything["counts"] == {"error": 1, "warning": 1, "info": 1}
-    assert warnings["total"] == 1
-    assert warnings["entries"][0]["occurrences"] == 2
+    assert everything["total"] == 4
+    assert everything["counts"] == {"error": 1, "warning": 2, "info": 1}
+    assert warnings["total"] == 2
+    assert all(entry["occurrences"] == 1 for entry in warnings["entries"])
     assert log.entries(since="2099-01-01")["total"] == 0
 
 

@@ -55,13 +55,6 @@ const logColumns = computed<DataTableColumn<LogEntry>[]>(() => [
     label: t("Message"),
     sortBy: (row) => row.message,
   },
-  {
-    key: "count",
-    label: t("Count"),
-    numeric: true,
-    defaultDesc: true,
-    sortBy: (row) => row.occurrences,
-  },
 ]);
 
 function onSinceChange(value: string): void {
@@ -175,7 +168,7 @@ function onPageChange(nextPage: number): void {
         </div>
       </FilterBar>
       <p class="filter-note muted small-note">
-        {{ t("The same lines are appended to state/application.log; a repeated problem keeps one row and counts its occurrences.") }}
+        {{ t("Every occurrence is listed as its own row with its timestamp; the same lines are appended to state/application.log.") }}
       </p>
     </v-card>
 
@@ -215,9 +208,6 @@ function onPageChange(nextPage: number): void {
         <template #cell-message="{ row }">
           <div>{{ tServer(row.message) }}</div>
           <span v-if="row.detail" class="table-subtitle">{{ tServer(row.detail) }}</span>
-        </template>
-        <template #cell-count="{ row }">
-          {{ row.occurrences }}
         </template>
         <template #actions="{ row }">
           <RowActionBtn

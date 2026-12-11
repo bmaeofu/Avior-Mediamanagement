@@ -12,9 +12,8 @@ Two copies of the same fact, on purpose:
 - `application-log.sqlite` is the same record with the indexes the Log view needs
   to filter by class and time.
 
-A repeated problem is one row: the same key (level, area, subject) updates its
-counter and its last-seen time so repeated problems do not flood the list. The text file keeps
-every occurrence, because that is what a log file is for.
+Every occurrence is its own row with its own timestamp - a repeated problem
+lists once per cycle it was noticed in, never aggregated into a counter.
 """
 
 from __future__ import annotations
@@ -57,7 +56,7 @@ class ApplicationLog:
                 """
                 CREATE TABLE IF NOT EXISTS app_log (
                     entry_id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    entry_key TEXT NOT NULL UNIQUE,
+                    entry_key TEXT NOT NULL,
                     level TEXT NOT NULL,
                     area TEXT NOT NULL,
                     message TEXT NOT NULL,
@@ -74,6 +73,36 @@ class ApplicationLog:
                 CREATE INDEX IF NOT EXISTS app_log_by_area ON app_log(area);
                 """
             )
+            # Older databases declared entry_key UNIQUE and aggregated repeated
+            # problems into one counted row. Rebuild without the constraint so
+            # every occurrence gets its own row from here on.
+            schema = connection.execute(
+                "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'app_log'"
+            ).fetchone()
+            if schema and "entry_key TEXT NOT NULL UNIQUE" in schema[0]:
+                connection.executescript(
+                    """
+                    ALTER TABLE app_log RENAME TO app_log_aggregated;
+                    CREATE TABLE app_log (
+                        entry_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        entry_key TEXT NOT NULL,
+                        level TEXT NOT NULL,
+                        area TEXT NOT NULL,
+                        message TEXT NOT NULL,
+                        detail TEXT,
+                        link TEXT,
+                        first_seen_at TEXT NOT NULL,
+                        last_seen_at TEXT NOT NULL,
+                        occurrences INTEGER NOT NULL DEFAULT 1
+                    );
+                    INSERT INTO app_log (entry_id, entry_key, level, area, message, detail, link, first_seen_at, last_seen_at, occurrences)
+                    SELECT entry_id, entry_key, level, area, message, detail, link, first_seen_at, last_seen_at, occurrences FROM app_log_aggregated;
+                    DROP TABLE app_log_aggregated;
+                    CREATE INDEX IF NOT EXISTS app_log_by_time ON app_log(last_seen_at DESC);
+                    CREATE INDEX IF NOT EXISTS app_log_by_level_time ON app_log(level, last_seen_at DESC);
+                    CREATE INDEX IF NOT EXISTS app_log_by_area ON app_log(area);
+                    """
+                )
 
     def _connect(self) -> sqlite3.Connection:
         connection = sqlite3.connect(self.path, timeout=30)
@@ -92,7 +121,7 @@ class ApplicationLog:
         detail: str | None = None,
         link: str | None = None,
     ) -> None:
-        """Store one problem; the same key stays one row with a counter."""
+        """Store one occurrence; repeated problems stay separate rows."""
         level = level if level in LEVELS else "info"
         now = datetime.now(timezone.utc).isoformat(timespec="seconds")
         entry_key = f"{level}|{area}|{key}"
@@ -100,11 +129,7 @@ class ApplicationLog:
             connection.execute(
                 "INSERT INTO app_log "
                 "(entry_key, level, area, message, detail, link, first_seen_at, last_seen_at, occurrences) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1) "
-                "ON CONFLICT(entry_key) DO UPDATE SET "
-                "last_seen_at = excluded.last_seen_at, "
-                "occurrences = occurrences + 1, "
-                "message = excluded.message, detail = excluded.detail, link = excluded.link",
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1)",
                 (entry_key, level, area, message, detail, link, now, now),
             )
         self._append_text(now, level, area, message, detail, link)

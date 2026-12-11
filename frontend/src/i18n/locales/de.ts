@@ -76,7 +76,7 @@ export const de: Record<string, string> = {
   "Remove from the include list": "Aus der Include-Liste entfernen",
   "Refresh": "Aktualisieren",
   "Problems the service classified as ERROR, WARNING or INFO. Every entry names the place it is about: the button jumps to that row. The same lines are written to state/application.log.": "Probleme, die der Dienst als ERROR, WARNING oder INFO einordnet. Jeder Eintrag nennt die Stelle, um die es geht; der Knopf springt dorthin. Dieselben Zeilen stehen in state/application.log.",
-  "The same lines are appended to state/application.log; a repeated problem keeps one row and counts its occurrences.": "Dieselben Zeilen stehen in state/application.log; ein wiederkehrendes Problem bleibt eine Zeile und zählt seine Häufigkeit.",
+  "Every occurrence is listed as its own row with its timestamp; the same lines are appended to state/application.log.": "Jedes Ereignis steht als eigene Zeile mit Zeitstempel; dieselben Zeilen stehen in state/application.log.",
   "Nothing logged for this filter.": "Für diesen Filter ist nichts protokolliert.",
   "{count} infos": "{count} Hinweise",
   "{count} warnings": "{count} Warnungen",
