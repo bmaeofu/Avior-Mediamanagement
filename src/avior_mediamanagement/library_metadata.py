@@ -32,6 +32,7 @@ _FIELDS = (
     "txt_title",
     "txt_series",
     "txt_scanned",
+    "probe_scanned",
     "nfo_scanned",
 )
 _COLUMNS = ", ".join(_FIELDS)
@@ -79,6 +80,7 @@ class LibraryMetadataIndex:
                     txt_title TEXT,
                     txt_series TEXT,
                     txt_scanned INTEGER DEFAULT 0,
+                    probe_scanned INTEGER DEFAULT 0,
                     nfo_scanned INTEGER DEFAULT 0
                 )
                 """
@@ -99,6 +101,7 @@ class LibraryMetadataIndex:
                 ("txt_title", "TEXT"),
                 ("txt_series", "TEXT"),
                 ("txt_scanned", "INTEGER DEFAULT 0"),
+                ("probe_scanned", "INTEGER DEFAULT 0"),
                 ("nfo_scanned", "INTEGER DEFAULT 0"),
             ):
                 if name not in columns:

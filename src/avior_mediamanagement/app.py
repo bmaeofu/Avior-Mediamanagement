@@ -2598,6 +2598,16 @@ class TimerApplication:
             row["duration_minutes"] = txt_duration
         if row.get("resolution") and row.get("audio") and row.get("duration_minutes"):
             return
+        try:
+            indexed = self.library_metadata.get(
+                path.as_posix(), path.stat().st_mtime
+            )
+        except OSError:
+            indexed = None
+        if indexed is not None and indexed.get("probe_scanned"):
+            # ffprobe already quoted this file version and found nothing
+            # more; do not wake the media array to ask again.
+            return
         media = self.media_probe(path)
         if media is None:
             return

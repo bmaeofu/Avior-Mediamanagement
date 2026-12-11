@@ -69,9 +69,11 @@ def read_movie_metadata(
         duration_minutes = nfo_runtime
     elif duration_minutes is None:
         duration_minutes = txt_duration
+    probed = False
     if probe is not None and (
         resolution is None or audio is None or duration_minutes is None
     ):
+        probed = True
         media = probe(movie.path)
         if media is not None:
             if resolution is None and media.width and media.height:
@@ -106,6 +108,12 @@ def read_movie_metadata(
         "txt_title": title,
         "txt_series": series_field,
         "txt_scanned": 1,
+        # Set when ffprobe was asked (even if it found nothing) or nothing is
+        # missing: a file ffprobe cannot read must not be re-probed - and the
+        # media array re-woken - on every following scan.
+        "probe_scanned": 1
+        if probed or (resolution and audio and duration_minutes)
+        else 0,
         # Set even when the file has no NFO: the check happened, re-reading
         # would find nothing new.
         "nfo_scanned": 1,
@@ -400,6 +408,7 @@ class LibraryMetadataWorker:
                     path
                     for path, row in saved.items()
                     if row.get("log_status") == "missing"
+                    and not row.get("probe_scanned")
                     and (
                         row.get("resolution") is None
                         or row.get("audio") is None

@@ -565,6 +565,66 @@ def test_full_scan_reprocesses_cached_rows_missing_quality(tmp_path) -> None:
     assert saved["resolution"] == "1280x720"
     assert saved["audio"] == "5.1"
 
+
+def test_extraction_marks_a_failed_probe_as_scanned(tmp_path) -> None:
+    recording = movie(tmp_path / "Film.mkv")
+
+    saved = read_movie_metadata(
+        recording,
+        resolution_pattern=r"\b(\d{3,4}x\d{3,4})\b",
+        audio_window_seconds=25,
+        probe=lambda _path: None,
+    )
+
+    assert saved["probe_scanned"] == 1
+    assert saved["resolution"] is None
+
+
+def test_a_file_ffprobe_could_not_read_is_not_probed_again(tmp_path) -> None:
+    recording = movie(tmp_path / "Film.mkv")
+    library = build_index((recording,))
+    store = LibraryMetadataIndex(tmp_path / "metadata.sqlite")
+    store.upsert_batch(
+        [
+            {
+                "path": recording.path.as_posix(),
+                "video_mtime": recording.modified,
+                "series_name": "Film",
+                "series_name_source": "title",
+                "nfo_scanned": 1,
+                "tmdb_scanned": 1,
+                "txt_scanned": 1,
+                "probe_scanned": 1,
+                "resolution": None,
+                "audio": None,
+                "log_status": "missing",
+            }
+        ]
+    )
+    extracted: list[str] = []
+
+    def extract(item):
+        extracted.append(item.path.stem)
+        return {}
+
+    worker = LibraryMetadataWorker(store, extractor=extract)
+    worker.set_library(library)
+
+    async def run() -> None:
+        worker.start()
+        try:
+            for _ in range(500):
+                if worker.complete:
+                    return
+                await asyncio.sleep(0.01)
+            raise AssertionError(f"metadata indexing stalled at {worker.progress}")
+        finally:
+            await worker.stop()
+
+    asyncio.run(run())
+
+    assert extracted == []
+
 def test_nfo_ratings_reads_imdb_and_tmdb(tmp_path: Path) -> None:
     from movie_metadata.nfo_xml import ratings_map
 
