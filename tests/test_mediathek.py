@@ -324,7 +324,7 @@ def test_the_endpoint_filters_by_the_library_imdb_rating(tmp_path, monkeypatch) 
     asyncio.run(scenario())
 
 
-def test_arte_rows_keep_only_the_website_link() -> None:
+def test_arte_rows_keep_their_stream_urls() -> None:
     payload = {
         "result": {
             "results": [
@@ -345,5 +345,8 @@ def test_arte_rows_keep_only_the_website_link() -> None:
         }
     }
     row = normalize_result(payload)["rows"][0]
-    assert row["url_hd"] == row["url_sd"] == row["url_lq"] == row["url_cc"] == ""
-    assert row["url"] == "https://www.arte.tv/de/videos/123/mum/"
+    assert row["url_hd"] == "https://example.org/arte-hd.mp4"
+    assert row["url_sd"] == "https://example.org/arte.mp4"
+    assert row["url_lq"] == "https://example.org/arte-low.mp4"
+    assert row["url_cc"] == "https://example.org/arte.vtt"
+    assert row["url"] == "https://example.org/arte-hd.mp4"

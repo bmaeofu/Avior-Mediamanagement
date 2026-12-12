@@ -154,15 +154,10 @@ def normalize_result(payload: dict[str, Any], excludes: Sequence[str] = ()) -> d
         timestamp = item.get("timestamp")
         duration = item.get("duration")
         channel = str(item.get("channel") or "")
-        # ARTE serves its files through Akamai with hotlink protection: a
-        # direct browser/MPC request for the MVW file URL is answered with
-        # an Akamai error page instead of the stream. Keep only the
-        # programme page link there; its player resolves a fresh stream URL.
-        arte = channel.casefold().startswith("arte")
-        hd = "" if arte else str(item.get("url_video_hd") or "")
-        std = "" if arte else str(item.get("url_video") or "")
-        low = "" if arte else str(item.get("url_video_low") or "")
-        cc = "" if arte else str(item.get("url_subtitle") or "")
+        hd = str(item.get("url_video_hd") or "")
+        std = str(item.get("url_video") or "")
+        low = str(item.get("url_video_low") or "")
+        cc = str(item.get("url_subtitle") or "")
         rows.append(
             {
                 "id": str(item.get("id") or item.get("url_website") or ""),
