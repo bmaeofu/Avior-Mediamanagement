@@ -153,13 +153,21 @@ def normalize_result(payload: dict[str, Any], excludes: Sequence[str] = ()) -> d
             continue
         timestamp = item.get("timestamp")
         duration = item.get("duration")
-        hd = item.get("url_video_hd")
-        sd = item.get("url_video_low")
+        channel = str(item.get("channel") or "")
+        # ARTE serves its files through Akamai with hotlink protection: a
+        # direct browser/MPC request for the MVW file URL is answered with
+        # an Akamai error page instead of the stream. Keep only the
+        # programme page link there; its player resolves a fresh stream URL.
+        arte = channel.casefold().startswith("arte")
+        hd = "" if arte else str(item.get("url_video_hd") or "")
+        std = "" if arte else str(item.get("url_video") or "")
+        low = "" if arte else str(item.get("url_video_low") or "")
+        cc = "" if arte else str(item.get("url_subtitle") or "")
         rows.append(
             {
                 "id": str(item.get("id") or item.get("url_website") or ""),
                 "name": str(item.get("title") or item.get("topic") or ""),
-                "channel": str(item.get("channel") or ""),
+                "channel": channel,
                 "topic": str(item.get("topic") or ""),
                 "title": str(item.get("title") or ""),
                 "description": str(item.get("description") or ""),
@@ -171,13 +179,13 @@ def normalize_result(payload: dict[str, Any], excludes: Sequence[str] = ()) -> d
                 "duration_minutes": (
                     max(1, round(float(duration) / 60)) if duration else None
                 ),
-                "quality": "HD" if hd else "SD" if sd else "",
-                "url": str(hd or item.get("url_video") or sd or item.get("url_website") or ""),
+                "quality": "HD" if hd else "SD" if (std or low) else "",
+                "url": str(hd or std or low or item.get("url_website") or ""),
                 "url_website": str(item.get("url_website") or ""),
-                "url_hd": str(item.get("url_video_hd") or ""),
-                "url_sd": str(item.get("url_video") or ""),
-                "url_lq": str(item.get("url_video_low") or ""),
-                "url_cc": str(item.get("url_subtitle") or ""),
+                "url_hd": hd,
+                "url_sd": std,
+                "url_lq": low,
+                "url_cc": cc,
                 "imdb_rating": None,
                 "imdb_votes": None,
             }

@@ -322,3 +322,28 @@ def test_the_endpoint_filters_by_the_library_imdb_rating(tmp_path, monkeypatch) 
                 assert body["rows"][0]["imdb_rating"] == 7.0
 
     asyncio.run(scenario())
+
+
+def test_arte_rows_keep_only_the_website_link() -> None:
+    payload = {
+        "result": {
+            "results": [
+                {
+                    "id": "1",
+                    "channel": "ARTE.DE",
+                    "topic": "Serien",
+                    "title": "Mum - Staffel 1 (1/6) - Januar",
+                    "timestamp": 1785362820,
+                    "duration": 1560,
+                    "url_video_hd": "https://example.org/arte-hd.mp4",
+                    "url_video": "https://example.org/arte.mp4",
+                    "url_video_low": "https://example.org/arte-low.mp4",
+                    "url_subtitle": "https://example.org/arte.vtt",
+                    "url_website": "https://www.arte.tv/de/videos/123/mum/",
+                }
+            ]
+        }
+    }
+    row = normalize_result(payload)["rows"][0]
+    assert row["url_hd"] == row["url_sd"] == row["url_lq"] == row["url_cc"] == ""
+    assert row["url"] == "https://www.arte.tv/de/videos/123/mum/"
