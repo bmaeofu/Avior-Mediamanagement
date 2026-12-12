@@ -9,13 +9,27 @@ files stay the source of truth; losing this cache only costs one re-read.
 
 from __future__ import annotations
 
+import os
 import sqlite3
 import threading
+from collections.abc import Mapping
 from pathlib import Path
 
 # Sidecars are text with a few exceptions; anything bigger is not a sidecar
 # we want to mirror (a stray binary would only bloat the cache).
 MAX_CACHED_BYTES = 2 * 1024 * 1024
+
+def sidecar_cache_enabled(env: Mapping[str, str] | None = None) -> bool:
+    """Whether the persistent sidecar cache is on: SIDECAR_CACHE_ENABLED, default on.
+
+    Turn it off when sidecars already live on a cache pool (host-side global
+    caching, e.g. Unraid cache pool plus Folder Caching): the shared extractor
+    then reads the files directly. The extracted metadata index is unaffected.
+    """
+    value = (os.environ if env is None else env).get("SIDECAR_CACHE_ENABLED")
+    if value is None:
+        return True
+    return value.strip().lower() not in {"0", "false", "no", "off", ""}
 
 
 class SidecarCache:

@@ -380,7 +380,7 @@ Measured on the live installation, a full cycle takes 4 to 8 minutes, a replan t
 
 ### What reads the media array
 
-The array under `media.search_paths` should stay asleep. Only three operations touch it, and the rest runs from the library index, the metadata database, and the persistent sidecar cache (`library-metadata.sqlite`, keyed by path and mtime):
+The array under `media.search_paths` should stay asleep. Only three operations touch it, and the rest runs from the library index, the metadata database, and the persistent sidecar cache (`library-metadata.sqlite`, keyed by path and mtime). The raw-content sidecar cache can be switched off with `SIDECAR_CACHE_ENABLED=false` when host-side global caching (cache pool plus Folder Caching) already keeps sidecars off the array; the extracted metadata index remains active either way:
 
 | Operation | EPG | Media Library | Array reads |
 | --- | --- | --- | --- |

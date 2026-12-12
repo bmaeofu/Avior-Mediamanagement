@@ -39,6 +39,10 @@ services:
       # Leave empty to disable token authentication.
       ADMIN_TOKEN: ${ADMIN_TOKEN:-}
       SESSION_SECRET: ${SESSION_SECRET:-}
+      # Persistent cache of raw sidecar contents in the metadata DB. Set to
+      # false when sidecars already live on a cache pool (host-side global
+      # caching); the extracted metadata index stays active either way.
+      SIDECAR_CACHE_ENABLED: ${SIDECAR_CACHE_ENABLED:-true}
       # The loader reads these from the process environment; any stack variable
       # omitted here is not passed into the container.
       OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-}

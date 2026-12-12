@@ -12,7 +12,7 @@ from avior_mediamanagement.library import (
     read_text_file,
     warm_sidecar_cache,
 )
-from avior_mediamanagement.sidecar_cache import SidecarCache
+from avior_mediamanagement.sidecar_cache import SidecarCache, sidecar_cache_enabled
 
 
 @pytest.fixture()
@@ -124,3 +124,23 @@ def test_nfo_ratings_are_parsed_from_the_cache(tmp_path: Path, cache) -> None:
 
     _bump(nfo)
     assert nfo_ratings(video)["imdb_rating"] == 5.0
+
+
+@pytest.mark.parametrize(
+    "value,expected",
+    [
+        (None, True),
+        ("true", True),
+        ("1", True),
+        ("yes", True),
+        ("garbage", True),
+        ("0", False),
+        ("false", False),
+        ("no", False),
+        ("off", False),
+        ("", False),
+    ],
+)
+def test_sidecar_cache_enabled_flag(value, expected) -> None:
+    env = {} if value is None else {"SIDECAR_CACHE_ENABLED": value}
+    assert sidecar_cache_enabled(env) is expected
