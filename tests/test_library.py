@@ -717,6 +717,7 @@ def test_a_series_or_season_mark_writes_every_episode(tmp_path) -> None:
             "series": "Morden im Norden",
             "season": 1,
             "status": "gesehen",
+            "status_at": "2026-01-15",
             "rating": 4,
         },
     )
@@ -729,8 +730,10 @@ def test_a_series_or_season_mark_writes_every_episode(tmp_path) -> None:
         ).json()
 
     assert detail("Morden im Norden S01E01 - Erste Folge")["status"] == "gesehen"
+    assert detail("Morden im Norden S01E01 - Erste Folge")["status_at"] == "2026-01-15"
     assert detail("Morden im Norden S01E01 - Erste Folge")["rating"] == 4
     assert detail("Morden im Norden S02E01 - Dritte Folge")["status"] is None
+    assert detail("Morden im Norden S02E01 - Dritte Folge")["status_at"] is None
 
     whole = client.post(
         "/api/library/marks/scope",
@@ -739,6 +742,8 @@ def test_a_series_or_season_mark_writes_every_episode(tmp_path) -> None:
     assert whole.status_code == 200, whole.text
     assert whole.json()["updated"] == 3
     assert detail("Morden im Norden S02E01 - Dritte Folge")["status"] == "schauen"
+    # Without an explicit date the store stamps today, replacing the stated one.
+    assert detail("Morden im Norden S01E01 - Erste Folge")["status_at"] != "2026-01-15"
     # The scope call states rating and status together; the omitted rating clears.
     assert detail("Morden im Norden S01E01 - Erste Folge")["rating"] is None
 

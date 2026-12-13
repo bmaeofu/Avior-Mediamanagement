@@ -217,7 +217,7 @@ export function setLibraryMarkScope(
   scope: "series" | "season",
   series: string,
   season: number | null,
-  fields: { rating: number | null; status: string | null },
+  fields: { rating: number | null; status: string | null; status_at: string | null },
 ): Promise<{ updated: number; episodes: number }> {
   return request("/api/library/marks/scope", {
     method: "POST",

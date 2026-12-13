@@ -41,6 +41,7 @@ export interface ScopeEditorState {
   label: string;
   rating: number | null;
   status: string | null;
+  status_at: string | null;
   busy: boolean;
   error: string;
 }
@@ -159,6 +160,7 @@ export function useMarks(options: UseMarksOptions = {}) {
       label: target.label ?? target.series,
       rating: null,
       status: null,
+      status_at: null,
       busy: false,
       error: "",
     };
@@ -175,7 +177,7 @@ export function useMarks(options: UseMarksOptions = {}) {
         editor.season === null ? "series" : "season",
         editor.series,
         editor.season,
-        { rating: editor.rating, status: editor.status },
+        { rating: editor.rating, status: editor.status, status_at: editor.status_at },
       );
       scopeEditor.value = null;
       return true;

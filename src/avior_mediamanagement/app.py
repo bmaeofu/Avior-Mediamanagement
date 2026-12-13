@@ -506,6 +506,9 @@ class LibraryMarkScopeRequest(BaseModel):
     season: int | None = None
     rating: int | None = None
     status: str | None = None
+    # The calendar day of the status decision for every episode; omitted
+    # means the store stamps today (same rule as the single-work editor).
+    status_at: str | None = None
 
 
 class MovieRatingRequest(BaseModel):
@@ -4747,6 +4750,13 @@ def create_app(
             )
         if payload.status is not None and payload.status not in SETTABLE_STATUSES:
             raise HTTPException(status_code=400, detail="Unbekannter Status")
+        if payload.status_at:
+            try:
+                datetime.strptime(payload.status_at, "%Y-%m-%d")
+            except ValueError as exc:
+                raise HTTPException(
+                    status_code=400, detail="Das Statusdatum ist kein gültiges Datum"
+                ) from exc
         library = service.last_library
         if library is None:
             raise HTTPException(
@@ -4771,7 +4781,7 @@ def create_app(
             episodes = [row for row in episodes if row.get("season") == payload.season]
         if not episodes:
             raise HTTPException(status_code=404, detail="Keine Folge für diesen Bereich gefunden")
-        fields = {"rating": payload.rating, "status": payload.status}
+        fields = {"rating": payload.rating, "status": payload.status, "status_at": payload.status_at}
 
         def apply_scope() -> int:
             updated = 0

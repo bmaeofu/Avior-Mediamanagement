@@ -1,8 +1,28 @@
 <script setup lang="ts">
 import { useAppState } from "../../composables/useAppState";
 import { t, tServer } from "../../i18n";
+import DateField from "../DateField.vue";
+import { todayInZone } from "../../time";
 
-const { marks, library } = useAppState();
+const { config, marks, library } = useAppState();
+
+/** The local calendar day, the value of the manual status-date field. */
+function today(): string {
+  return todayInZone(config.config.value?.timer.timezone ?? "Europe/Berlin");
+}
+
+/** Choosing a status stamps today; the field below stays editable. */
+function chooseStatus(value: string): void {
+  const editor = marks.scopeEditor.value;
+  if (!editor) return;
+  if (editor.status === value) {
+    editor.status = null;
+    editor.status_at = null;
+    return;
+  }
+  editor.status = value;
+  editor.status_at = today();
+}
 
 /**
  * Rating and status for a whole series or one season. The write covers the
@@ -90,15 +110,23 @@ async function save(): Promise<void> {
                 rounded="pill"
                 :variant="marks.scopeEditor.value.status === option.value ? 'flat' : 'outlined'"
                 :color="marks.scopeEditor.value.status === option.value ? 'primary' : undefined"
-                @click="
-                  marks.scopeEditor.value.status =
-                    marks.scopeEditor.value.status === option.value ? null : option.value
-                "
+                @click="chooseStatus(option.value)"
               >
                 {{ t(option.label) }}
               </v-btn>
             </div>
           </div>
+
+          <DateField class="mark-status-date"
+            v-if="marks.scopeEditor.value.status"
+            :model-value="marks.scopeEditor.value.status_at ?? ''"
+            :label="t('Status date')"
+            @update:model-value="
+              (value) => {
+                if (marks.scopeEditor.value) marks.scopeEditor.value.status_at = value || null;
+              }
+            "
+          />
 
           <v-alert
             v-if="marks.scopeEditor.value.error"
@@ -180,6 +208,11 @@ async function save(): Promise<void> {
   color: var(--text-secondary);
   font-size: var(--text-sm);
   font-weight: 500;
+}
+
+.mark-status-date {
+  margin-left: 104px;
+  max-width: 220px;
 }
 
 .scope-hint {
