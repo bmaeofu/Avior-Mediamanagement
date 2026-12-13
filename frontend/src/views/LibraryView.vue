@@ -889,6 +889,18 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
                 >
                   {{ t("Move") }}
                 </RowActionBtn>
+                <RowActionBtn
+                  v-if="selectedLibraryRow?.series_name"
+                  tone="neutral"
+                  icon="mdi-playlist-play"
+                  :title="selectedLibraryRow.series_name"
+                  @click="
+                    selectedLibraryRow?.series_name &&
+                    library.openSeriesEpisodes(selectedLibraryRow.series_name)
+                  "
+                >
+                  {{ t("Series info") }}
+                </RowActionBtn>
               </div>
               <StatusPill tone="neutral">
                 {{

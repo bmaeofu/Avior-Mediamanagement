@@ -310,6 +310,28 @@ def test_series_filter_matches_episode_markers_or_three_same_heads() -> None:
         "Einzelfilm ohne Marker"
     ]
 
+def test_rows_carry_series_name_only_for_series() -> None:
+    from avior_mediamanagement.config import EpisodePattern
+
+    movies = [
+        movie("Wilsberg - Folge eins", ""),
+        movie("Wilsberg - Folge zwei", ""),
+        movie("Wilsberg - Folge drei", ""),
+        movie("Einzelfilm (12) - Teil", ""),
+        movie("Einzelfilm ohne Marker", ""),
+        movie("Avatar - Der Aufbruch", ""),
+    ]
+    patterns = (EpisodePattern(name="number", pattern=r"\(\d+\)"),)
+
+    result = library_search(movies, episode_patterns=patterns)
+
+    by_name = {row["name"]: row["series_name"] for row in result["recordings"]}
+    assert by_name["Wilsberg - Folge eins"] == "Wilsberg"
+    assert by_name["Einzelfilm (12) - Teil"] == "Einzelfilm"
+    # A dash alone never promotes a one-off title to a series.
+    assert by_name["Avatar - Der Aufbruch"] is None
+    assert by_name["Einzelfilm ohne Marker"] is None
+
 
 def test_only_recent_files_match_a_day_window() -> None:
     """"Added this week" is a question about the file, not about the genre."""

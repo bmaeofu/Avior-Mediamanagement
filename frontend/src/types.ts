@@ -348,6 +348,8 @@ export interface LibraryRow {
   audio?: string | null;
   /** Avior's name key of the work, shared by every copy of it. */
   mark_key?: string;
+  /** Resolved series name when this recording is a series episode; null for films. */
+  series_name?: string | null;
   play?: SeriesPlayLink[];
 }
 

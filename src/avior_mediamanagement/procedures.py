@@ -2194,12 +2194,42 @@ def library_search(
             genres_known = sum(
                 1 for movie in movies if info_line_for(movie) or genre_for(movie)
             )
+    # Series label per returned row for the frontend's series jump: the same
+    # gate as the series:yes filter (episode marker or a head occurring at
+    # least RECURRING_SERIES times), plus a sidecar/folder name that parses
+    # into a non-empty episode. Only the returned page pays for the split.
+    row_series_heads = heads if heads is not None else _series_heads(movies)
+    known_row_series = frozenset(
+        series_key(head, episode_patterns)
+        for head, count in row_series_heads.items()
+        if count >= RECURRING_SERIES
+    )
+
+    def series_name_for(movie: MovieFile) -> str | None:
+        key, label, episode = _series_parts_for_movie(
+            movie, episode_patterns, known_row_series, metadata_rows
+        )
+        if not episode or not key:
+            return None
+        if episode_marker(movie.path.stem, episode_patterns) is not None:
+            return label
+        head = movie.path.stem.partition(" - ")[0].strip().casefold()
+        if row_series_heads.get(head, 0) >= RECURRING_SERIES:
+            return label
+        metadata_name = _indexed_series_name(movie, metadata_rows)
+        if metadata_name:
+            parsed = _series_parts_for_name(movie.path.stem, metadata_name, episode_patterns)
+            if parsed is not None and parsed[2]:
+                return label
+        return None
+
     rows = []
     for movie in found[start : start + bounded]:
         width, height = dimensions_for(movie)
         rows.append(
             {
                 "name": movie.search_name or movie.path.stem,
+                "series_name": series_name_for(movie),
                 "genre": genre_for(movie),
                 "year": year_for(movie),
                 "path": movie.path.as_posix(),

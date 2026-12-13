@@ -365,6 +365,7 @@ export const de: Record<string, string> = {
   Seconds: "Sekunden",
   Series: "Serien",
   "Series Episodes": "Serienfolgen",
+  "Series info": "Serieninfo",
   "Series name": "Serienname",
   "Recorded series": "Erfasste Serien",
   Seasons: "Staffeln",
