@@ -3342,10 +3342,21 @@ def _merge_library(previous: LibraryIndex, fresh: LibraryIndex, roots: Sequence[
         for movie in previous.movies
         if not movie.path.as_posix().startswith(prefixes)
     )
+    # Coverage follows the merged index, not only the fresh scan: a root this
+    # scan did not re-cover keeps the previous scan's verdict, because its
+    # recordings stay in the index via `outside`. Without this, a quick
+    # transcoded-only rescan made /media/tv look unscanned although every
+    # recording was still indexed and the fresh scan had no errors.
+    covered = [
+        root
+        for root in previous.scanned_roots
+        if root not in fresh.scanned_roots and str(Path(root)) not in fresh.root_counts
+    ]
+    covered.extend(root for root in fresh.scanned_roots if root not in covered)
     return build_index(
         outside + fresh.movies,
         scan_errors=fresh.scan_errors,
-        scanned_roots=fresh.scanned_roots,
+        scanned_roots=tuple(covered),
         root_counts={**previous.root_counts, **fresh.root_counts},
         root_bytes={**previous.root_bytes, **fresh.root_bytes},
         scanned_at=fresh.scanned_at,

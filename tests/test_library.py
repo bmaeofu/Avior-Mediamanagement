@@ -95,6 +95,30 @@ def test_scan_reports_a_count_per_root(tmp_path: Path) -> None:
     assert len(index.movies) == 3
     assert index.scanned_at is not None
 
+def test_partial_rescan_merge_keeps_other_roots_covered(tmp_path: Path) -> None:
+    """A transcoded-only rescan must not make /media/tv look unscanned.
+
+    The merged index keeps the tv recordings from the previous scan, so the
+    previous scan's coverage verdict for tv survives the merge; only the
+    fresh scan's own errors propagate.
+    """
+    from avior_mediamanagement.app import _merge_library
+
+    tv = tmp_path / "media" / "tv"
+    sd = tmp_path / "media" / "transcoded" / "SD"
+    hd = tmp_path / "media" / "transcoded" / "HD720"
+    make_recording(tv, "Ein Film")
+    make_recording(sd, "SD Film")
+    make_recording(hd, "HD Film")
+    previous = scan_library([tv, sd, hd])
+    fresh = scan_library([sd, hd])
+
+    merged = _merge_library(previous, fresh, [sd, hd])
+
+    assert set(merged.scanned_roots) == {str(tv), str(sd), str(hd)}
+    assert len(merged.movies) == 3
+    assert merged.scan_errors == ()
+
 
 def test_name_keys_are_exact_names_only() -> None:
     """Avior-Go and the EPG produce the same name, so the key is the name itself.
