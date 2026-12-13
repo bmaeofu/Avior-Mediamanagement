@@ -1407,6 +1407,38 @@ def test_part_markers_in_the_series_head_are_distinct_episodes() -> None:
     assert [row["name"] for row in result["series"]] == ["Advent in den Höfen"]
     assert result["series"][0]["episodes"] == 2
 
+def test_a_colon_in_the_txt_title_names_the_series() -> None:
+    """Flat files: the .txt Title "Series: Episode" carries the series name.
+
+    The colon never reaches the file name, so recognition has to read the
+    sidecar title (cached metadata) instead of looking for a marker.
+    """
+    import avior_mediamanagement.procedures as procedures_module
+    from avior_mediamanagement.config import load_config
+
+    patterns = load_config("config.example.yaml", {}).series.episode_patterns
+    library = [
+        recording("besseresser Die Tricks der Gastro-Industrie"),
+        recording("besseresser Die Wahrheit über Ferrero"),
+    ]
+    metadata = {
+        movie.path.as_posix(): {"series_name": title}
+        for movie, title in zip(
+            library,
+            [
+                "besseresser: Die Tricks der Gastro-Industrie",
+                "besseresser: Die Wahrheit über Ferrero",
+            ],
+        )
+    }
+
+    result = procedures_module.library_series(
+        library, episode_patterns=patterns, indexed_metadata=metadata
+    )
+
+    assert [row["name"] for row in result["series"]] == ["besseresser"]
+    assert result["series"][0]["episodes"] == 2
+
 
 def test_a_bare_number_in_the_sidecar_name_is_an_episode_marker() -> None:
     """The Title of a part carries "(2)"; the catalog shows the work's name."""

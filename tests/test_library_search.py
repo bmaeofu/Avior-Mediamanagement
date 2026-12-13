@@ -334,10 +334,20 @@ def test_rows_carry_series_name_only_for_series() -> None:
                 "besseresser Die Wahrheit über Haribo - Food Stories mit Sebastian Lege.mkv"
             ),
         ),
+        movie("besseresser Die Tricks der Gastro-Industrie", ""),
+        movie("besseresser Die Wahrheit über Ferrero", ""),
     ]
     patterns = (EpisodePattern(name="number", pattern=r"\(\d+\)"),)
 
-    result = library_search(movies, episode_patterns=patterns)
+    metadata = {
+        "/media/tv/besseresser Die Tricks der Gastro-Industrie.mkv": {
+            "series_name": "besseresser: Die Tricks der Gastro-Industrie"
+        },
+        "/media/tv/besseresser Die Wahrheit über Ferrero.mkv": {
+            "series_name": "besseresser: Die Wahrheit über Ferrero"
+        },
+    }
+    result = library_search(movies, episode_patterns=patterns, indexed_metadata=metadata)
 
     by_name = {row["name"]: row["series_name"] for row in result["recordings"]}
     assert by_name["Wilsberg - Folge eins"] == "Wilsberg"
@@ -352,6 +362,11 @@ def test_rows_carry_series_name_only_for_series() -> None:
         by_name["besseresser Die Wahrheit über Haribo - Food Stories mit Sebastian Lege"]
         == "besseresser"
     )
+    # Flat files whose .txt Title separates series and episode by a colon
+    # ("besseresser: Die Tricks ..."; the colon never reaches the file name)
+    # carry the colon head as their series name.
+    assert by_name["besseresser Die Tricks der Gastro-Industrie"] == "besseresser"
+    assert by_name["besseresser Die Wahrheit über Ferrero"] == "besseresser"
 
 
 def test_only_recent_files_match_a_day_window() -> None:

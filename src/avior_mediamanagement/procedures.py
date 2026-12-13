@@ -1044,6 +1044,16 @@ def _indexed_series_name(
         if rest and not rest.startswith(("-", ":", "\u2013", "\u2014")) and len(rest.split()) == 1:
             return name
         return _PART_MARKER.sub("", folder).strip() or folder
+    # Without a series folder, a colon in the sidecar Title separates the
+    # series from the episode ("besseresser: Die Tricks in Fanta"). The
+    # colon itself never reaches the file name (not allowed there), so the
+    # head must still begin the stem as a whole word.
+    if ": " in name:
+        head = name.split(": ", 1)[0].strip()
+        if head and movie.path.stem.casefold().startswith(head.casefold()):
+            rest = movie.path.stem[len(head):]
+            if rest[:1].isspace():
+                return _PART_MARKER.sub("", head).strip() or head
     return name or None
 
 
