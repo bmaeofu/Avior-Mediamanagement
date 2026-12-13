@@ -30,7 +30,7 @@ Timer creation and reconciliation run automatically. The GUI handles configurati
 
 4. Deploy the stack. The container is named `avior-mediamanagement`; inspect it with `docker logs avior-mediamanagement` and `docker exec -it avior-mediamanagement sh`, then open `http://<unraid-host>:10015`. On restart, the service waits one `timer.reconciliation_interval_seconds` if `state/last-run.json` records a prior run, or reconciles immediately if that file is absent. Only the Overview buttons or a `POST` to `/api/reconcile` or `/api/replan` trigger an immediate cycle; config saves, exclusions, and inclusions are stored and applied on the next scheduled cycle. See *Driving the service from the command line* for the HTTP endpoints and request bodies. Check Overview for connection, scanned-root, API, and timer-operation status.
 
-Compose mounts the user share `/mnt/user/media` at `/media` read-only, configuration at `/config`, and SQLite state at `/state`. Existing movies, logs, and sidecars are never modified. The application scans configured roots recursively and considers only `.mkv` files for planning.
+Compose mounts the user share `/mnt/user/media` at `/media` with a read-only base mount; the `tv`, `tv_sd`, and `transcoded` subtrees are mounted writable on top so admins can run library moves (the move endpoints are admin-only). Configuration lives at `/config`, SQLite state at `/state`. Outside those explicit admin moves, existing movies, logs, and sidecars are never modified. The application scans configured roots recursively and considers only `.mkv` files for planning.
 
 The stack also provides MediathekViewWeb on host port `10020`; set `MEDIATHEKVIEWWEB_PORT` to change it. The external HTTPS reverse proxy should target `http://<unraid-host>:10020` for both `/` and `/api/...` - the app emits absolute asset and API paths, so it is not mounted under an Avior path. Its data live under `/mnt/user/appdata/avior_mediamanagement/mediathekviewweb/` (`app-data`, `opensearch`, `valkey`). OpenSearch runs with mmap disabled and Valkey without background saves, so no host kernel settings are needed; the index is rebuilt from the filmliste after a restart. The service runs with the same `PUID`/`PGID` as the other app containers; OpenSearch keeps its image user and joins the `users` group. Small build patches keep the UI reachable while OpenSearch is connecting, provide a UUID fallback on plain HTTP, and suppress the upstream ad-cookie prompt.
 
@@ -511,7 +511,7 @@ Selected rows have two destinations: the configured `archive` (recycle bin) and 
 
 Each configured entry becomes its own task card with its own archive and scans independently of the others.
 
-Compose mounts the share as `/recording_pool:rw`, the only writable media mount besides `/config` and `/state`; `/media` stays read-only.
+Compose mounts the pool share as `/recording_pool:rw`; besides `/config` and `/state`, only the library-move subtrees of `/media` (`tv`, `tv_sd`, `transcoded`) are writable — the rest of `/media` stays read-only.
 
 Pool quality compares picture resolution and audio layout, separate from recording runtime. The short-pool length check runs independently: it compares actual recorded duration against the planned EPG slot and flags a file as too short only when the shortfall exceeds the configured tolerance (defaults: 2 minutes for slots up to 10 minutes, 3 up to 60, 4 up to 90, 5 up to 120, and 6 for longer slots).
 

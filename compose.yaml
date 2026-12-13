@@ -104,8 +104,13 @@ services:
       - "${DVBVIEWER_TIMER_PORT:-10015}:8080"
     volumes:
       - /mnt/user/media:/media:ro
-      # Housekeeping moves redundant recordings out of the DVBViewer pool; it
-      # needs write access, which the read-only media mount must never give.
+      # Admin library moves (Move button) write inside the share: the move
+      # subtrees are mounted rw on top of the read-only base mount. The rest
+      # of /media stays read-only; the move endpoints are admin-only.
+      - /mnt/user/media/tv:/media/tv:rw
+      - /mnt/user/media/tv_sd:/media/tv_sd:rw
+      - /mnt/user/media/transcoded:/media/transcoded:rw
+      # Housekeeping moves redundant recordings out of the DVBViewer pool.
       - /mnt/user/recording_pool:/recording_pool:rw
       - /mnt/user/appdata/avior_mediamanagement/config:/config:rw
       - /mnt/user/appdata/avior_mediamanagement/state:/state:rw
