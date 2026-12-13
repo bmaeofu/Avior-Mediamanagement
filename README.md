@@ -475,7 +475,7 @@ Every list uses the same control styles so actions are visually distinct from st
 | DESC | outlined, with a text icon | shows the plot from the `.txt`, the `.log` header, or the EPG |
 | RECINFO | outlined, with a document icon | shows the text files beside the recording, with the filename and full path at the top |
 | Files | outlined, with a document icon | shows the text files of the existing library copy compared by the planner (Timer plan only) |
-| Move | outlined, with a folder icon | moves the recording or series folder to a first-level genre folder under `/media/tv` (`FilmeHD`, `KrimiHD`, etc.); in the Series catalog, one click moves the series directory with all episodes |
+| Move | outlined, with a folder icon | moves the recording or series folder to a first-level genre folder under `/media/tv` (`FilmeHD`, `KrimiHD`, etc.); in the Series catalog, one click moves the series directory with all episodes. The dialog closes as soon as the files are moved; the index rescan then runs in the background, so moved rows can keep showing their old paths until it finishes |
 | Exclude | outlined, red | removes the timer and excludes its series (Timers only) |
 | Clear filters | icon only, with a tooltip | resets every field in its filter bar |
 | `Scheduled` · `Recording` · `Completed` | pill-shaped chip | status indicator |

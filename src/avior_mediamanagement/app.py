@@ -4539,6 +4539,25 @@ def create_app(
             raise HTTPException(status_code=409, detail="/media/tv ist nicht als Medienwurzel konfiguriert")
         return MEDIA_TV_ROOT
 
+    async def rescan_after_move(root: Path) -> None:
+        """Refresh the index after a move without holding the request open.
+
+        The move itself is already durable when this runs; the walk over
+        /media/tv can take minutes on a cold directory cache and must not
+        keep the dialog spinning. The scan lock serialises this with any
+        other rescan, and a failure is logged instead of vanishing.
+        """
+        try:
+            await service.rescan_library([str(root)])
+        except Exception as exc:  # noqa: BLE001 - background task has no caller to raise to
+            service.log.record(
+                "error",
+                "library",
+                f"Rescan after move failed: {exc}",
+                key=f"move-rescan:{root}:{exc}",
+                link="/?goto=library",
+            )
+
     @app.get("/api/library/move-targets")
     async def get_library_move_targets(request: Request):
         require_library_admin(request)
@@ -4617,7 +4636,7 @@ def create_app(
         )
         if result.moved:
             save_last_move(service.state_dir / "last-media-move.json", result)
-            await service.rescan_library([str(root)])
+            asyncio.create_task(rescan_after_move(root))
         return {"moved": list(result.moved), "skipped": list(result.skipped), "errors": list(result.errors)}
 
     @app.get("/api/library/move-undo")
@@ -4640,7 +4659,8 @@ def create_app(
         )
         if result.errors:
             raise HTTPException(status_code=409, detail=result.errors[0]["error"])
-        await service.rescan_library([str(root)])
+        if result.moved:
+            asyncio.create_task(rescan_after_move(root))
         return {"undone": list(result.moved)}
 
     @app.post("/api/library/rescan")
