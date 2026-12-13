@@ -320,6 +320,20 @@ def test_rows_carry_series_name_only_for_series() -> None:
         movie("Einzelfilm (12) - Teil", ""),
         movie("Einzelfilm ohne Marker", ""),
         movie("Avatar - Der Aufbruch", ""),
+        replace(
+            movie("besseresser Die Tricks in Fanta - Sebastian Lege deckt auf", ""),
+            path=Path(
+                "/media/tv/DokHD/besseresser/"
+                "besseresser Die Tricks in Fanta - Sebastian Lege deckt auf.mkv"
+            ),
+        ),
+        replace(
+            movie("besseresser Die Wahrheit über Haribo - Food Stories mit Sebastian Lege", ""),
+            path=Path(
+                "/media/tv/DokHD/besseresser/"
+                "besseresser Die Wahrheit über Haribo - Food Stories mit Sebastian Lege.mkv"
+            ),
+        ),
     ]
     patterns = (EpisodePattern(name="number", pattern=r"\(\d+\)"),)
 
@@ -331,6 +345,13 @@ def test_rows_carry_series_name_only_for_series() -> None:
     # A dash alone never promotes a one-off title to a series.
     assert by_name["Avatar - Der Aufbruch"] is None
     assert by_name["Einzelfilm ohne Marker"] is None
+    # A documentary series in its own folder, without marker or " - " after
+    # the series name, is a series via the folder/sidecar name.
+    assert by_name["besseresser Die Tricks in Fanta - Sebastian Lege deckt auf"] == "besseresser"
+    assert (
+        by_name["besseresser Die Wahrheit über Haribo - Food Stories mit Sebastian Lege"]
+        == "besseresser"
+    )
 
 
 def test_only_recent_files_match_a_day_window() -> None:

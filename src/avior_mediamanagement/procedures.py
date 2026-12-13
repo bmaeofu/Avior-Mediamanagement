@@ -25,6 +25,7 @@ from . import dataquery
 from .domain import SKIP_AIRING_ENDED, SKIP_TIMER_MISSING_ON_AIR, EpgEvent
 from .genres import classify, directory_genre, library_genre, matches
 from .rules import (
+    _marker_match,
     episode_marker,
     season_from_path,
     season_number,
@@ -2221,6 +2222,12 @@ def library_search(
             parsed = _series_parts_for_name(movie.path.stem, metadata_name, episode_patterns)
             if parsed is not None and parsed[2]:
                 return label
+            # A folder/sidecar name that begins the file name but is not
+            # followed by " - " (a documentary series in its own folder,
+            # "besseresser Die Tricks in Fanta ..."): the fallback split in
+            # _series_parts_for_movie already produced this episode from it.
+            if series_key(metadata_name, episode_patterns) == key:
+                return label
         return None
 
     rows = []
@@ -2383,6 +2390,19 @@ def _series_catalog(
             name, episode_keys, season_keys, matched = aggregate
 
         episode_key = normalize_title(episode or movie.path.stem)
+        # The marker distinguishes episodes under one title: "(1_4)" and
+        # "(2_4)" are two episodes even when both carry the same episode
+        # name, and a bare counter ("Babylon Berlin (29)") needs no title.
+        # A plain year suffix is not a marker and must not split copies.
+        segments = [segment.strip() for segment in movie.path.stem.split(" - ") if segment.strip()]
+        marker_text = ""
+        for segment in segments[:-1] if len(segments) > 1 else segments:
+            found = _marker_match(segment, episode_patterns)
+            if found is not None:
+                marker_text = found.group(0)
+                break
+        if marker_text and not re.fullmatch(r"\(\s*(?:19|20)\d{2}\s*\)", marker_text.strip()):
+            episode_key += "|" + normalize_title(marker_text)
         if episode_key:
             episode_keys.add(episode_key)
         # The episode marker first; a folder named "Staffel 4" answers for the

@@ -1377,6 +1377,36 @@ def test_a_part_marker_names_the_episode_not_the_series() -> None:
     ]
     assert result["series"][0]["episodes"] == 2
 
+def test_part_markers_in_the_series_head_are_distinct_episodes() -> None:
+    """(1_4) and (2_4) under one episode title are two episodes, not copies."""
+    import avior_mediamanagement.procedures as procedures_module
+    from dataclasses import replace
+
+    from avior_mediamanagement.config import load_config
+
+    patterns = load_config("config.example.yaml", {}).series.episode_patterns
+    library = [
+        replace(
+            recording("Advent in den Höfen (1_4) - Quedlinburg im Weihnachtsfieber"),
+            path=Path(
+                "/media/tv/SerienHD/Advent in den Höfen/"
+                "Advent in den Höfen (1_4) - Quedlinburg im Weihnachtsfieber.mkv"
+            ),
+        ),
+        replace(
+            recording("Advent in den Höfen (2_4) - Quedlinburg im Weihnachtsfieber"),
+            path=Path(
+                "/media/tv/SerienHD/Advent in den Höfen/"
+                "Advent in den Höfen (2_4) - Quedlinburg im Weihnachtsfieber.mkv"
+            ),
+        ),
+    ]
+
+    result = procedures_module.library_series(library, episode_patterns=patterns)
+
+    assert [row["name"] for row in result["series"]] == ["Advent in den Höfen"]
+    assert result["series"][0]["episodes"] == 2
+
 
 def test_a_bare_number_in_the_sidecar_name_is_an_episode_marker() -> None:
     """The Title of a part carries "(2)"; the catalog shows the work's name."""
