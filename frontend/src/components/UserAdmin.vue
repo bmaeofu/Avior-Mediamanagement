@@ -138,6 +138,11 @@ async function savePlayWindow(user: SessionUser): Promise<void> {
     users.value = users.value.map((entry) =>
       entry.username === updated.username ? { ...entry, ...updated } : entry,
     );
+    if (updated.username === currentUsername.value) {
+      // The guard reads the session snapshot; refresh it so the new
+      // window applies without a re-login.
+      void appState?.core.initSession();
+    }
     notice.value = t("Play window saved for {name}.", { name: user.username });
   } catch (caught) {
     error.value = caught instanceof Error ? caught.message : String(caught);

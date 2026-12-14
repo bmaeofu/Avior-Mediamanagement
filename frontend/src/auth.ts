@@ -73,6 +73,8 @@ export async function fetchSession(): Promise<SessionUser | null> {
     deploy_full: body.deploy_full,
     deploy_source: body.deploy_source,
     library: body.library,
+    play_window_start: body.play_window_start,
+    play_window_end: body.play_window_end,
   };
 }
 

@@ -191,20 +191,31 @@ export function useCoreData(deps: UseCoreDataDeps) {
     if (url && typeof window !== "undefined") window.location.href = url;
   }
 
-  function playLibraryGuarded(row: { play?: { name: string; url: string }[] }): void {
-    const start = session.value?.play_window_start;
-    const end = session.value?.play_window_end;
-    if (!withinPlayWindow(new Date(), start, end)) {
-      notifications.showNotice(
-        t("Playback from the Media Library is only possible between {start} and {end}.", {
-          start: start ?? "19:00",
-          end: end ?? "22:30",
-        }),
-        "warning",
-      );
+  async function playLibraryGuarded(row: { play?: { name: string; url: string }[] }): Promise<void> {
+    if (withinPlayWindow(new Date(), session.value?.play_window_start, session.value?.play_window_end)) {
+      play(row);
       return;
     }
-    play(row);
+    // The window may have been changed since this session was loaded (the
+    // Accounts tab writes it server-side); refresh once before refusing.
+    try {
+      await auth.initSession();
+    } catch {
+      // Keep the cached values when the refresh itself fails.
+    }
+    const start = session.value?.play_window_start;
+    const end = session.value?.play_window_end;
+    if (withinPlayWindow(new Date(), start, end)) {
+      play(row);
+      return;
+    }
+    notifications.showNotice(
+      t("Playback from the Media Library is only possible between {start} and {end}.", {
+        start: start ?? "19:00",
+        end: end ?? "22:30",
+      }),
+      "warning",
+    );
   }
 
   function playLibrary(row: { library_play?: { name: string; url: string }[] }): void {
