@@ -380,7 +380,19 @@ Measured on the live installation, a full cycle takes 4 to 8 minutes, a replan t
 
 ### What reads the media array
 
-The array under `media.search_paths` should stay asleep. Only three operations touch it, and the rest runs from the library index, the metadata database, and the persistent sidecar cache (`library-metadata.sqlite`, keyed by path and mtime). The raw-content sidecar cache can be switched off with `SIDECAR_CACHE_ENABLED=false` when host-side global caching (cache pool plus Folder Caching) already keeps sidecars off the array; the extracted metadata index remains active either way. Missing quality may be filled by `ffprobe`; set `metadata.probe_window.enabled: true` with `start`/`end` in `timer.timezone` to confine that video access to a maintenance window. With the window off (default), it stays as before; with it on, a view or manual rescan outside the window leaves the row pending instead of opening the `.mkv`.
+The array under `media.search_paths` should stay asleep. Only three operations touch it, and the rest runs from the library index, the metadata database, and the persistent sidecar cache (`library-metadata.sqlite`, keyed by path and mtime). The raw-content sidecar cache can be switched off with `SIDECAR_CACHE_ENABLED=false` when host-side global caching (cache pool plus Folder Caching) already keeps sidecars off the array; the extracted metadata index remains active either way. Missing quality may be filled by `ffprobe`; this is the only automatic path that opens a video file from the array.
+
+To confine that access to a maintenance window, add this to `config.yaml`:
+
+```yaml
+metadata:
+  probe_window:
+    enabled: true
+    start: "19:00"   # default when omitted
+    end: "22:30"     # exclusive: exactly 22:30 is outside
+```
+
+`enabled: false` is the default and keeps the previous behaviour (probe whenever needed). Times are interpreted in `timer.timezone`. `start == end` disables the restriction (whole day allowed); `start > end` means the window crosses midnight. Outside the window the library row stays pending (no `.mkv` read), and the next scan or view retries inside it. This gate covers automatic metadata enrichment and the GUI quality fallback; explicit Play/RECINFO/DATEIEN and the Clean Drive copy probe are user/one-off actions and are unaffected.
 
 | Operation | EPG | Media Library | Array reads |
 | --- | --- | --- | --- |
