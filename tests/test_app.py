@@ -4150,6 +4150,54 @@ def test_a_library_row_reads_its_facts_from_the_log(tmp_path) -> None:
     ]
 
 
+def test_cached_quality_prevents_a_probe_for_a_series_row(tmp_path, monkeypatch) -> None:
+    """A view with no log fields must reuse cached quality, not open the .mkv."""
+    import asyncio
+
+    config_path = tmp_path / "config.yaml"
+    write_config(config_path)
+    app = create_app(config_path, tmp_path / "state", client=FakeDvbms(), library_scanner=empty_library, start_scheduler=False)  # type: ignore[arg-type]
+    video = tmp_path / "Sturm kommt auf (2).mkv"
+    video.write_bytes(b"")
+    mtime = video.stat().st_mtime
+    cached = {
+        "path": str(video),
+        "video_mtime": mtime,
+        "year": 2025,
+        "duration_minutes": 89,
+        "resolution": "1280x720",
+        "audio": "5.1",
+        "errors": 0,
+        "log_status": "current",
+        "recorded_at": "2025-11-10T21:59:09",
+        "probe_scanned": 0,
+    }
+
+    async def run() -> dict[str, object]:
+        async with app.router.lifespan_context(app):
+            service = app.state.timer_service
+            service.library_metadata.upsert_batch([cached])
+            service.library_metadata_worker.rows[str(video)] = dict(cached)
+
+            def forbid_probe(*_args: object, **_kwargs: object) -> None:
+                raise AssertionError("ffprobe must not run for cached quality")
+
+            monkeypatch.setattr(service, "media_probe", forbid_probe)
+            result = service.with_quality(
+                {"library": [{"name": "Sturm kommt auf (2)", "path": str(video)}]}
+            )
+            return result["library"][0]
+
+    row = asyncio.run(run())
+    assert row["resolution"] == "1280x720"
+    assert row["audio"] == "5.1"
+    assert row["duration_minutes"] == 89
+    assert row["year"] == 2025
+    assert row["errors"] == 0
+    assert row["log_status"] == "current"
+    assert row["recorded_at"] == "2025-11-10T21:59:09"
+
+
 def test_the_library_row_reports_the_errors_of_its_log(tmp_path) -> None:
     """The planner repeats a recording because its log has errors; show the count."""
     import asyncio

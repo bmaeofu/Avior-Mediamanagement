@@ -2609,10 +2609,24 @@ class TimerApplication:
             )
         except OSError:
             indexed = None
-        if indexed is not None and indexed.get("probe_scanned"):
-            # ffprobe already quoted this file version and found nothing
-            # more; do not wake the media array to ask again.
-            return
+        if indexed is not None:
+            # The metadata cache already holds values parsed from the sidecars
+            # for this exact file version. Use them before ffprobe: a view of a
+            # series with only file names in the index used to open every .mkv
+            # on the array although the answer was in SQLite.
+            filled = False
+            for field in ("year", "duration_minutes", "resolution", "audio"):
+                if not row.get(field) and indexed.get(field) not in (None, "", 0):
+                    row[field] = indexed[field]
+                    filled = True
+            if filled and row.get("resolution") and row.get("audio") and row.get(
+                "duration_minutes"
+            ):
+                return
+            if indexed.get("probe_scanned"):
+                # ffprobe already quoted this file version and found nothing
+                # more; do not wake the media array to ask again.
+                return
         media = self.media_probe(path)
         if media is None:
             return
@@ -2626,6 +2640,37 @@ class TimerApplication:
             probed_minutes = round(media.duration_seconds / 60)
             if probed_minutes >= 1:
                 row["duration_minutes"] = probed_minutes
+
+    def _apply_cached_display_fields(
+        self, row: dict[str, object], path: str
+    ) -> None:
+        """Fill display fields from the metadata cache, not from the array."""
+        # The worker's rows were parsed from sidecars and are keyed by path and
+        # video mtime. Series and pool rows have no log fields, so without this
+        # they look incomplete and `with_quality` reopens the sidecars and even
+        # ffprobes the video on every view. Reusing cached values keeps those
+        # reads from waking an idle disk.
+        with self.library_metadata_worker.lock:
+            cached = self.library_metadata_worker.rows.get(path)
+            if cached is None:
+                return
+            cached = dict(cached)
+        for field in ("year", "duration_minutes", "resolution", "audio"):
+            if not row.get(field) and cached.get(field) not in (None, "", 0):
+                row[field] = cached[field]
+        recorded = cached.get("recorded_at")
+        if isinstance(recorded, str) and recorded:
+            current = row.get("recorded_at")
+            if not current or (
+                isinstance(current, str) and len(current) == 10 and len(recorded) > 10
+            ):
+                row["recorded_at"] = recorded
+        if "errors" not in row and cached.get("errors") is not None:
+            row["errors"] = cached["errors"]
+        if str(row.get("log_status") or "").casefold() in {"", "unknown"} and cached.get(
+            "log_status"
+        ):
+            row["log_status"] = cached["log_status"]
 
     def with_quality(
         self,
@@ -2679,6 +2724,7 @@ class TimerApplication:
             marked.append(row)
             if not read_metadata:
                 continue
+            self._apply_cached_display_fields(row, path_value)
             # Upgrade old indexed date-only values when the .txt now supplies a clock time.
             indexed_recorded_at = row.get("recorded_at")
             if isinstance(indexed_recorded_at, str) and len(indexed_recorded_at) == 10:
