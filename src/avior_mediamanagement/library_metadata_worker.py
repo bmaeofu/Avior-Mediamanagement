@@ -40,6 +40,7 @@ def read_movie_metadata(
     resolution_pattern: str,
     audio_window_seconds: int,
     probe: Callable[[Path], MediaFacts | None] | None = None,
+    probe_allowed: Callable[[], bool] | None = None,
 ) -> dict[str, object]:
     """Extract the existing sidecar and log facts for one scanned video."""
     sidecar_year, sidecar_info, txt_duration = sidecar_fields(movie.path)
@@ -70,8 +71,10 @@ def read_movie_metadata(
     elif duration_minutes is None:
         duration_minutes = txt_duration
     probed = False
-    if probe is not None and (
-        resolution is None or audio is None or duration_minutes is None
+    if (
+        probe is not None
+        and (probe_allowed is None or probe_allowed())
+        and (resolution is None or audio is None or duration_minutes is None)
     ):
         probed = True
         media = probe(movie.path)
@@ -136,6 +139,7 @@ class LibraryMetadataWorker:
         resolution_pattern: str = r"(\d{3,4})x(\d{3,4})",
         audio_window_seconds: int = 25,
         probe: Callable[[Path], MediaFacts | None] | None = None,
+        probe_allowed: Callable[[], bool] | None = None,
     ) -> None:
         self.index = index
         self.batch_size = max(1, batch_size)
@@ -145,6 +149,7 @@ class LibraryMetadataWorker:
                 resolution_pattern=resolution_pattern,
                 audio_window_seconds=audio_window_seconds,
                 probe=probe,
+                probe_allowed=probe_allowed,
             )
         )
         self.rows: dict[str, dict[str, object]] = {}

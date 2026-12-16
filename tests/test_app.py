@@ -282,7 +282,9 @@ def create_app(*args, **kwargs):
     return app_factory(*args, **kwargs)
 
 
-def write_config(path: Path, film_rules=None, schedule_at=None, search_paths=None) -> None:
+def write_config(
+    path: Path, film_rules=None, schedule_at=None, search_paths=None, metadata=None
+) -> None:
     data = {
         "server": {"base_url": "http://dvbms:8089"},
         "avior_go": {"mongo_url": "mongodb://192.168.178.75:27017", "database": "Avior"},
@@ -314,6 +316,7 @@ def write_config(path: Path, film_rules=None, schedule_at=None, search_paths=Non
             "schedule_at": schedule_at,
         },
         "llm": {"enabled": False},
+        "metadata": metadata or {"probe_window": {"enabled": False}},
     }
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(yaml.safe_dump(data, allow_unicode=True), encoding="utf-8")
@@ -4196,6 +4199,66 @@ def test_cached_quality_prevents_a_probe_for_a_series_row(tmp_path, monkeypatch)
     assert row["errors"] == 0
     assert row["log_status"] == "current"
     assert row["recorded_at"] == "2025-11-10T21:59:09"
+
+
+def test_probe_window_spans_midnight() -> None:
+    from types import SimpleNamespace
+
+    from avior_mediamanagement.app import TimerApplication
+
+    now = datetime.now(ZoneInfo("Europe/Berlin")).replace(tzinfo=None)
+    start = (now + timedelta(minutes=2)).time().replace(second=0, microsecond=0)
+    end = (now + timedelta(minutes=3)).time().replace(second=0, microsecond=0)
+    fake = SimpleNamespace(
+        config=SimpleNamespace(
+            metadata=SimpleNamespace(
+                probe_window=SimpleNamespace(enabled=True, start=start, end=end)
+            ),
+            timer=SimpleNamespace(timezone="Europe/Berlin"),
+        )
+    )
+    assert TimerApplication.probe_window_allows(fake) is False
+
+
+def test_probe_window_outside_hours_does_not_open_the_video(tmp_path, monkeypatch) -> None:
+    """A manual view outside the configured window must not wake the array."""
+    import asyncio
+
+    config_path = tmp_path / "config.yaml"
+    write_config(
+        config_path,
+        metadata={
+            "probe_window": {"enabled": True, "start": "19:00", "end": "22:30"}
+        },
+    )
+    app = create_app(
+        config_path,
+        tmp_path / "state",
+        client=FakeDvbms(),
+        library_scanner=empty_library,
+        start_scheduler=False,
+    )  # type: ignore[arg-type]
+    video = tmp_path / "Sturm kommt auf (3).mkv"
+    video.write_bytes(b"")
+
+    async def run() -> dict[str, object]:
+        async with app.router.lifespan_context(app):
+            service = app.state.timer_service
+            monkeypatch.setattr(service, "probe_window_allows", lambda: False)
+
+            def forbid_probe(*_args: object, **_kwargs: object) -> None:
+                raise AssertionError("ffprobe must not run outside the probe window")
+
+            monkeypatch.setattr(service, "media_probe", forbid_probe)
+            result = service.with_quality(
+                {"library": [{"name": "Sturm kommt auf (3)", "path": str(video)}]}
+            )
+            return result["library"][0]
+
+    row = asyncio.run(run())
+    assert row.get("resolution") is None
+    assert row.get("audio") is None
+    assert row.get("duration_minutes") is None
 
 
 def test_the_library_row_reports_the_errors_of_its_log(tmp_path) -> None:

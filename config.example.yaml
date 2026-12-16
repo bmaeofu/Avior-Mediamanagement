@@ -336,6 +336,16 @@ quality:
   resolution_min_improvement_percent: 20
   audio_accuracy: "medium"
 
+# Optional maintenance window for ffprobe fallbacks. Sidecar metadata is
+# cached, so normal views need no video access. With the window disabled,
+# missing metadata may still be probed at any time. Enable it to confine
+# ffprobe to these local times; outside the window the row stays pending.
+metadata:
+  probe_window:
+    enabled: false
+    start: "19:00"
+    end: "22:30"
+
 timer:
   max_open_timers_per_movie: 2
   pre_minutes: 2

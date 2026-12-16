@@ -247,6 +247,28 @@ def test_default_episode_patterns_present_without_series_block(tmp_path: Path) -
     ]
 
 
+def test_metadata_probe_window_is_off_by_default(tmp_path: Path) -> None:
+    config = load_config(write_config(tmp_path, valid_config()))
+    assert config.metadata.probe_window.enabled is False
+    assert config.metadata.probe_window.start is None
+    assert config.metadata.probe_window.end is None
+
+
+def test_metadata_probe_window_requires_both_times_when_enabled(tmp_path: Path) -> None:
+    data = valid_config()
+    data["metadata"] = {"probe_window": {"enabled": True, "start": "22:00"}}
+    path = tmp_path / "config.yaml"
+    path.write_text(yaml.safe_dump(data), encoding="utf-8")
+    with pytest.raises(ConfigError, match="needs start and end"):
+        load_config(path)
+
+    data["metadata"]["probe_window"]["end"] = "06:00"
+    path.write_text(yaml.safe_dump(data), encoding="utf-8")
+    config = load_config(path)
+    assert config.metadata.probe_window.start.strftime("%H:%M") == "22:00"
+    assert config.metadata.probe_window.end.strftime("%H:%M") == "06:00"
+
+
 def test_a_blank_condition_value_is_rejected() -> None:
     """An empty value matches every title, so the rule would include everything."""
     from avior_mediamanagement.config import RuleCondition

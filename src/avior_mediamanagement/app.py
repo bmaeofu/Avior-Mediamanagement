@@ -1002,6 +1002,7 @@ class TimerApplication:
             resolution_pattern=self.config.media.log_quality.resolution_pattern,
             audio_window_seconds=self.config.media.log_quality.audio_start_window_seconds,
             probe=self.media_probe,
+            probe_allowed=self.probe_window_allows,
         )
         if self.last_library is not None:
             self.library_metadata_worker.restore_library(self.last_library)
@@ -1045,6 +1046,28 @@ class TimerApplication:
         """Invalidate the rendered timer response cache."""
         self._timers_revision += 1
         self._timers_response_cache = None
+
+    def probe_window_allows(self) -> bool:
+        """Whether ffprobe may open a video now.
+
+        Disabled means the previous behaviour: any view or manual rescan may
+        probe missing fields. Enabled confines that video access to the
+        configured local window; outside it the row stays pending and is
+        picked up by the next full cycle or by the next view inside the
+        window. Equal start and end mean the whole day is allowed.
+        """
+        window = self.config.metadata.probe_window
+        if not window.enabled:
+            return True
+        start, end = window.start, window.end
+        if start is None or end is None:  # validator rejects this for YAML
+            return True
+        now = datetime.now(ZoneInfo(self.config.timer.timezone)).replace(tzinfo=None).time()
+        if start == end:
+            return True
+        if start < end:
+            return start <= now < end
+        return now >= start or now < end
 
     @staticmethod
     def _make_client(config: AppConfig) -> DvbmsClient:
@@ -2627,6 +2650,10 @@ class TimerApplication:
                 # ffprobe already quoted this file version and found nothing
                 # more; do not wake the media array to ask again.
                 return
+        if not self.probe_window_allows():
+            # A manual view outside the maintenance window must not wake the
+            # array; the row stays pending for the next cycle or allowed view.
+            return
         media = self.media_probe(path)
         if media is None:
             return

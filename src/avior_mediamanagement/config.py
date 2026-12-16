@@ -391,6 +391,45 @@ class QualityConfig(StrictModel):
     audio_accuracy: Literal["low", "medium", "high"]
 
 
+class MetadataProbeWindowConfig(StrictModel):
+    """When ffprobe may open a video to fill a missing metadata field.
+
+    Sidecar-derived metadata is cached and needs no video access. A missing
+    value used to make a view or a manual rescan open the .mkv with ffprobe at
+    any hour, waking the array. With `enabled`, that probe only runs between
+    start and end in the timer timezone; outside it the row stays pending.
+    """
+
+    enabled: bool = False
+    start: time | None = None
+    end: time | None = None
+
+    @field_validator("start", "end", mode="before")
+    @classmethod
+    def validate_window_time(cls, value: object) -> object:
+        if value is None or isinstance(value, time):
+            return value
+        if isinstance(value, str):
+            parsed = value.strip()
+            if not parsed:
+                return None
+            try:
+                return time.fromisoformat(parsed)
+            except ValueError as exc:
+                raise ValueError(f"metadata.probe_window must be HH:MM, not {value!r}") from exc
+        return value
+
+    @model_validator(mode="after")
+    def window_complete(self) -> "MetadataProbeWindowConfig":
+        if self.enabled and (self.start is None or self.end is None):
+            raise ValueError("metadata.probe_window needs start and end when enabled")
+        return self
+
+
+class MetadataConfig(StrictModel):
+    probe_window: MetadataProbeWindowConfig = MetadataProbeWindowConfig()
+
+
 class TimerConfig(StrictModel):
     max_open_timers_per_movie: int = Field(ge=1)
     pre_minutes: int = Field(ge=0, le=1000)
@@ -790,6 +829,7 @@ class AppConfig(StrictModel):
     )
     quality: QualityConfig
     timer: TimerConfig
+    metadata: MetadataConfig = MetadataConfig()
     llm: LlmConfig = LlmConfig()
     avior_go: AviorGoConfig = AviorGoConfig()
     maintenance: MaintenanceConfig = MaintenanceConfig()
