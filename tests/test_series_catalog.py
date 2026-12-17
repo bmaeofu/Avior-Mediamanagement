@@ -3,9 +3,11 @@ from __future__ import annotations
 from pathlib import Path
 
 from avior_mediamanagement.series_catalog import (
+    EpisodeGuide,
     SeriesEpisodeCatalog,
     find_series_url,
     parse_guide,
+    parse_serienjunkies,
     slugify,
 )
 
@@ -29,6 +31,38 @@ def test_parse_guide_assigns_running_numbers_and_titles() -> None:
         {"running": 3, "season": 2, "episode": 1, "title": "Unter der Haut"},
         {"running": 4, "season": 2, "episode": 4, "title": "Tot oder lebendig"},
     ]
+
+
+SAMPLE_SERIENJUNKIES = """
+<div class="sjf-show-seasons-episode">
+  <div class="sjf-show-seasons-code">1x01</div>
+  <div class="sjf-show-seasons-title-en"><a href="/suits/1x01-pilot.html">Pilot</a></div>
+  <div class="sjf-show-seasons-title-de"><a href="/suits/1x01-pilot.html">Doppeltes Spiel</a></div>
+</div>
+<div class="sjf-show-seasons-episode">
+  <div class="sjf-show-seasons-code">1x02</div>
+  <div class="sjf-show-seasons-title-en"><a href="/suits/1x02-errors.html">Errors and Omissions</a></div>
+  <div class="sjf-show-seasons-title-de"><a href="/suits/1x02-errors.html">Patente und andere Unwägbarkeiten</a></div>
+</div>
+"""
+
+
+def test_parse_serienjunkies_reads_german_titles() -> None:
+    assert parse_serienjunkies(SAMPLE_SERIENJUNKIES) == [
+        {"running": 1, "season": 1, "episode": 1, "title": "Doppeltes Spiel"},
+        {
+            "running": 2,
+            "season": 1,
+            "episode": 2,
+            "title": "Patente und andere Unwägbarkeiten",
+        },
+    ]
+    guide = EpisodeGuide.from_entries(
+        [
+            {"running": 1, "season": 1, "episode": 1, "title": "Doppeltes Spiel (1)"},
+        ]
+    )
+    assert guide.lookup(title="Doppeltes Spiel Teil 1 & 2") == (1, 1)
 
 
 def test_catalog_persists_and_reuses_the_mapping(tmp_path: Path) -> None:

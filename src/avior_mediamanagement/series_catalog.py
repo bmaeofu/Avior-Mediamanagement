@@ -11,16 +11,16 @@ running-number order, i.e. the cumulative season lengths of the guide.
 Sources are tried in order until one returns episodes:
 
 1. fernsehserien.de  - search + /episodenguide, implemented below
-2. serienjunkies.de  - same guide shape, fallback
+2. serienjunkies.de  - /{slug}/alle-serien-staffeln.html, fallback
 3. epguides.com      - texts like "S01E02" in a plain list
 4. episodecalendar.com - season/episode in JSON-LD or links
 5. seriesgraph.com   - season/episode in embedded data
 6. Google knowledge panel - [series] Episoden, not scrapeable reliably
 
-Only the first source is implemented so far; the registry makes adding the
-others a local change, and a failed source falls through to the next one.
-The result is stored once per series in library-metadata.sqlite, so the GUI
-never needs a network call after the first view.
+The first two sources are implemented; the registry makes adding the others
+a local change, and a failed source falls through to the next one. The result
+is stored once per series in library-metadata.sqlite, so the GUI never needs
+a network call after the first view.
 """
 
 from __future__ import annotations
@@ -103,6 +103,28 @@ def find_series_url(name: str, timeout: float = 8.0) -> str | None:
 _GENERIC_EPISODE = re.compile(
     r"\bS(?P<season>\d{1,3})\s*[Ee](?P<episode>\d{1,3})\b"
 )
+_SJ_SITE = "https://www.serienjunkies.de"
+_SJ_EPISODE = re.compile(
+    r'<div[^>]*class="[^"]*\bsjf-show-seasons-episode\b[^"]*"[^>]*>',
+    re.IGNORECASE,
+)
+_SJ_CODE = re.compile(
+    r'class="[^"]*\bsjf-show-seasons-code\b[^"]*"[^>]*>\s*'
+    r'(?P<season>\d+)x(?P<episode>\d+)\s*<',
+    re.IGNORECASE,
+)
+_SJ_TITLE_DE = re.compile(
+    r'class="[^"]*\bsjf-show-seasons-title-de\b[^"]*"[^>]*>(?P<body>.*?)</div>',
+    re.IGNORECASE | re.DOTALL,
+)
+_SJ_TITLE_EN = re.compile(
+    r'class="[^"]*\bsjf-show-seasons-title-en\b[^"]*"[^>]*>(?P<body>.*?)</div>',
+    re.IGNORECASE | re.DOTALL,
+)
+
+
+def _clean_text(value: str) -> str:
+    return " ".join(unescape(re.sub(r"<[^>]+>", " ", value)).split())
 
 
 def episode_title_key(title: str) -> str:
@@ -149,20 +171,56 @@ def fetch_fernsehserien(
     return (url, guide) if guide else None
 
 
+def parse_serienjunkies(html: str) -> list[dict[str, object]]:
+    """Episodes from a Serienjunkies season overview page."""
+    starts = [match.end() for match in _SJ_EPISODE.finditer(html)]
+    entries: list[dict[str, object]] = []
+    seen: set[tuple[int, int]] = set()
+    for index, start in enumerate(starts):
+        end = starts[index + 1] if index + 1 < len(starts) else len(html)
+        block = html[start:end]
+        code = _SJ_CODE.search(block)
+        if code is None:
+            continue
+        pair = (int(code.group("season")), int(code.group("episode")))
+        if pair in seen:
+            continue
+        seen.add(pair)
+        title = ""
+        for pattern in (_SJ_TITLE_DE, _SJ_TITLE_EN):
+            match = pattern.search(block)
+            if match is not None:
+                title = _clean_text(match.group("body"))
+                if title:
+                    break
+        entries.append(
+            {
+                "season": pair[0],
+                "episode": pair[1],
+                "running": len(entries) + 1,
+                "title": title,
+            }
+        )
+    return entries
+
+
+def fetch_serienjunkies(
+    name: str, timeout: float
+) -> tuple[str, list[dict[str, object]]] | None:
+    url = f"{_SJ_SITE}/{slugify(name)}/alle-serien-staffeln.html"
+    guide = parse_serienjunkies(_get(url, timeout))
+    return (url, guide) if guide else None
+
+
 # Sources are tried in order until one returns episodes. Each takes
 # (name, timeout) and returns (source_url, guide) or None. Adding another site
 # is one entry here plus its fetch function; the caller keeps probing.
 # Known candidates and their shapes (documented for the next implementation):
-#   serienjunkies.de   - /{slug}/episoden/, guide links with s{season}e{episode}
 #   epguides.com       - /{Name}/, plain "S01E02" text (parse_generic)
 #   episodecalendar.com - /en/tv-show/{slug}, JSON-LD, may block bots
 #   seriesgraph.com    - embedded data with season/episode fields
 #   Google knowledge panel - "[series] Episoden", not reliably scrapeable
-SOURCES = (("fernsehserien.de", fetch_fernsehserien),)
-
-
-def _clean_text(value: str) -> str:
-    return " ".join(unescape(re.sub(r"<[^>]+>", " ", value)).split())
+SOURCES = (("fernsehserien.de", fetch_fernsehserien), ("serienjunkies.de", fetch_serienjunkies))
 
 
 def _guide_title(tag: str, body: str) -> str:
@@ -265,6 +323,36 @@ class EpisodeGuide:
                     if running_pair in candidates:
                         return running_pair
                 return candidates[0]
+            combined = re.match(
+                r"^(?P<base>.+?)\s+teil\s+\d+\s*(?:&|und|bis|/|-)\s*\d+\s*$",
+                title.strip(),
+                re.IGNORECASE,
+            )
+            if combined is not None:
+                base = episode_title_key(combined.group("base"))
+                pairs: list[tuple[int, int]] = []
+                if base:
+                    for entry in self.entries:
+                        raw_title = entry.get("title")
+                        if not isinstance(raw_title, str):
+                            continue
+                        entry_key = episode_title_key(raw_title)
+                        if entry_key == base:
+                            pass
+                        elif entry_key.startswith(base + " "):
+                            rest = entry_key[len(base) + 1 :]
+                            if not re.fullmatch(r"(?:teil\s*)?\d+", rest):
+                                continue
+                        else:
+                            continue
+                        try:
+                            pair = (int(entry["season"]), int(entry["episode"]))
+                        except (KeyError, TypeError, ValueError):
+                            continue
+                        if pair not in pairs:
+                            pairs.append(pair)
+                if len(pairs) == 1:
+                    return pairs[0]
         if number is not None:
             return self.by_running.get(number)
         return None
