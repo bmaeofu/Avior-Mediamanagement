@@ -164,10 +164,32 @@ def episode_title_key(title: str) -> str:
 
 
 _LEADING_ARTICLE = re.compile(r"^(?:der|die|das|ein|eine|einen|einem|einer|eines)\s+")
+_DUPLICATE_SUFFIX = re.compile(r"_\d+$")
+_PART_SUFFIX = re.compile(r"\(\s*(?P<part>\d+)\s*_\s*\d+\s*\)\s*$")
 
 
 def _without_article(key: str) -> str:
     return _LEADING_ARTICLE.sub("", key)
+
+
+def _title_lookup_keys(title: str) -> list[str]:
+    """Normalized title keys, including copy and two-part filename variants."""
+    value = title.strip()
+    values = [value]
+    duplicate_free = _DUPLICATE_SUFFIX.sub("", value).strip()
+    if duplicate_free and duplicate_free != value:
+        values.append(duplicate_free)
+    part = _PART_SUFFIX.search(value)
+    if part is not None:
+        base = _PART_SUFFIX.sub("", value).strip(" -")
+        if base:
+            values.append(f"{base} Teil {part.group('part')}")
+    keys: list[str] = []
+    for candidate in values:
+        key = episode_title_key(candidate)
+        if key and key not in keys:
+            keys.append(key)
+    return keys
 
 
 def parse_generic(html: str) -> list[dict[str, object]]:
@@ -422,9 +444,11 @@ class EpisodeGuide:
         self, *, title: str | None = None, number: int | None = None
     ) -> tuple[int, int] | None:
         if title:
-            key = episode_title_key(title)
-            candidates = self.by_title.get(key) if key else None
-            if candidates:
+            keys = _title_lookup_keys(title)
+            for key in keys:
+                candidates = self.by_title.get(key)
+                if not candidates:
+                    continue
                 if len(candidates) == 1:
                     return candidates[0]
                 if number is not None:
@@ -462,8 +486,10 @@ class EpisodeGuide:
                             pairs.append(pair)
                 if len(pairs) == 1:
                     return pairs[0]
-            article_key = _without_article(key)
-            if article_key:
+            for key in keys:
+                article_key = _without_article(key)
+                if not article_key:
+                    continue
                 pairs = []
                 for entry in self.entries:
                     raw_title = entry.get("title")

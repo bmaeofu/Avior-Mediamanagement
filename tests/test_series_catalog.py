@@ -138,6 +138,21 @@ def test_catalog_prefers_guides_with_real_seasons(
     assert calls == ["seasonless", "seasoned"]
 
 
+def test_guide_lookup_handles_copy_suffix_and_part_markers() -> None:
+    guide = EpisodeGuide.from_entries(
+        [
+            {"running": 3, "season": 1, "episode": 3, "title": "Der schwarze Turm - Teil 1"},
+            {"running": 9, "season": 2, "episode": 3, "title": "Was gut und böse ist - Teil 1"},
+            {"running": 10, "season": 2, "episode": 4, "title": "Was gut und böse ist - Teil 2"},
+            {"running": 16, "season": 3, "episode": 4, "title": "Ein Spiel zuviel - Teil 2"},
+        ]
+    )
+    assert guide.lookup(title="Ein Spiel zuviel - Teil 2_2") == (3, 4)
+    assert guide.lookup(title="Was gut und böse ist (1_2)") == (2, 3)
+    assert guide.lookup(title="Was gut und böse ist (2_2)") == (2, 4)
+    assert guide.lookup(title="Der schwarze Turm (1_2)") == (1, 3)
+
+
 def test_catalog_persists_and_reuses_the_mapping(tmp_path: Path) -> None:
     catalog = SeriesEpisodeCatalog(tmp_path / "library-metadata.sqlite")
     assert catalog.get("die-heiland") is None
