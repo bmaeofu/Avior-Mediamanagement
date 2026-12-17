@@ -1287,6 +1287,52 @@ def test_series_episodes_keeps_year_suffix_on_known_episode() -> None:
     assert result["library_count"] == 3
     assert "Am Abgrund" in {row["episode"] for row in result["library"]}
 
+def test_series_episodes_skips_guide_lookup_for_complete_marker(
+    monkeypatch,
+) -> None:
+    from avior_mediamanagement.config import load_config
+    from avior_mediamanagement.series_catalog import EpisodeGuide
+
+    calls: list[tuple[str | None, int | None]] = []
+
+    def lookup(self, *, title=None, number=None):
+        calls.append((title, number))
+        return (1, 1)
+
+    monkeypatch.setattr(EpisodeGuide, "lookup", lookup)
+    patterns = load_config("config.example.yaml", {}).series.episode_patterns
+    series_name = "Die Heiland - Wir sind Anwalt"
+    library = [
+        recording(f"{series_name} (S03_E01) - Ausgeknockt!"),
+        recording(f"{series_name} - Ohne Markierung"),
+    ]
+    metadata = {
+        movie.path.as_posix(): {"series_name": series_name}
+        for movie in library
+    }
+    guide = EpisodeGuide.from_entries(
+        [{"running": 1, "season": 1, "episode": 1, "title": "Ohne Markierung"}]
+    )
+
+    result = series_episodes(
+        series_name,
+        decisions=[],
+        timer_rows=[],
+        library=library,
+        patterns=patterns,
+        indexed_metadata=metadata,
+        episode_guide=guide,
+        today=date(2026, 12, 17),
+    )
+
+    rows = {row["episode"]: row for row in result["library"]}
+    assert (
+        rows["Ausgeknockt!"]["season"],
+        rows["Ausgeknockt!"]["episode_in_season"],
+    ) == (3, 1)
+    assert calls == [("Ohne Markierung", None)]
+
+
 def test_series_episodes_marker_carries_season_and_episode() -> None:
     """S03_E01 etc. name both numbers, so no guide lookup is needed."""
     from avior_mediamanagement.config import load_config

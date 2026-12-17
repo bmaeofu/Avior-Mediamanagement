@@ -1403,11 +1403,14 @@ def series_episodes(
             season = season_number(movie.path.stem, patterns) or season_from_path(
                 movie.path
             )
-            # Episode titles are the reliable guide key; the running number
-            # ("Die Heiland (7)" -> S2E1 because season 1 has six episodes) is
-            # only the fallback when no title exists. The file name and folder
-            # take precedence when they already name a season.
-            if episode_guide is None:
+            marker_episode = episode_in_season_number(movie.path.stem, patterns)
+            # A complete marker ("S03_E01", "Staffel 3, Folge 12") needs no
+            # guide. Otherwise the episode title is the reliable guide key; the
+            # running number ("Die Heiland (7)" -> S2E1 because season 1 has six
+            # episodes) is only the fallback when no title exists.
+            if season is not None and marker_episode is not None:
+                guide_pair = None
+            elif episode_guide is None:
                 guide_pair = None
             elif isinstance(episode_guide, EpisodeGuide):
                 guide_pair = episode_guide.lookup(title=episode, number=number)
@@ -1415,7 +1418,6 @@ def series_episodes(
                 guide_pair = (
                     episode_guide.get(int(number)) if number is not None else None
                 )
-            marker_episode = episode_in_season_number(movie.path.stem, patterns)
             held[key] = {
                 "episode": episode,
                 "season": (
