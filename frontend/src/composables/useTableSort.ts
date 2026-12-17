@@ -1,6 +1,13 @@
 import { computed, ref, toValue, type ComputedRef, type MaybeRefOrGetter, type Ref } from "vue";
 
-export type SortValue = string | number | boolean | Date | null | undefined;
+export type SortValue =
+  | string
+  | number
+  | boolean
+  | Date
+  | null
+  | undefined
+  | readonly SortValue[];
 
 export interface SortColumnSpec<T> {
   key: string;
@@ -59,6 +66,15 @@ export function compareSortValues(a: SortValue, b: SortValue, desc = false): num
   if (aMissing && bMissing) return 0;
   if (aMissing) return 1;
   if (bMissing) return -1;
+
+  if (Array.isArray(a) && Array.isArray(b)) {
+    const length = Math.max(a.length, b.length);
+    for (let index = 0; index < length; index += 1) {
+      const cmp = compareSortValues(a[index], b[index], desc);
+      if (cmp !== 0) return cmp;
+    }
+    return 0;
+  }
 
   let cmp = 0;
   if (typeof a === "number" && typeof b === "number") {

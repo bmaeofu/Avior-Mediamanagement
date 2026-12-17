@@ -43,6 +43,13 @@ describe("compareSortValues", () => {
     expect(compareSortValues(early, late, false)).toBeLessThan(0);
     expect(compareSortValues(early, late, true)).toBeGreaterThan(0);
   });
+
+  it("sorts composite values lexicographically with missing values last", () => {
+    expect(compareSortValues([1, 2], [1, 10], false)).toBeLessThan(0);
+    expect(compareSortValues([1, 2], [2, 1], false)).toBeLessThan(0);
+    expect(compareSortValues([1, null], [1, 2], false)).toBeGreaterThan(0);
+    expect(compareSortValues([1, null], [1, 2], true)).toBeGreaterThan(0);
+  });
 });
 
 describe("useTableSort", () => {
@@ -80,6 +87,41 @@ describe("useTableSort", () => {
     expect(sorter.sortedRows.value.map((r) => r.id)).toEqual(["4", "2", "1", "3"]);
     sorter.toggleSort("errors");
     expect(sorter.sortedRows.value.map((r) => r.id)).toEqual(["1", "2", "4", "3"]);
+  });
+
+  it("sorts a season column by season and then episode in season", () => {
+    const rows = ref([
+      { id: "s1e2", season: 1, episode: 2 },
+      { id: "s2e1", season: 2, episode: 1 },
+      { id: "s1e1", season: 1, episode: 1 },
+      { id: "s1missing", season: 1, episode: null },
+      { id: "none", season: null, episode: null },
+    ]);
+    const sorter = useTableSort(rows, {
+      columns: [
+        {
+          key: "season",
+          sortBy: (row) =>
+            row.season == null ? null : [row.season, row.episode],
+        },
+      ],
+      initialKey: "season",
+    });
+    expect(sorter.sortedRows.value.map((r) => r.id)).toEqual([
+      "s1e1",
+      "s1e2",
+      "s1missing",
+      "s2e1",
+      "none",
+    ]);
+    sorter.toggleSort("season");
+    expect(sorter.sortedRows.value.map((r) => r.id)).toEqual([
+      "s2e1",
+      "s1e2",
+      "s1e1",
+      "s1missing",
+      "none",
+    ]);
   });
 
   it("keeps independent sort state per table instance", () => {

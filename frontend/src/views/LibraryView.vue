@@ -275,7 +275,10 @@ const seriesLibraryColumns = computed<DataTableColumn<SeriesLibraryRow>[]>(() =>
     align: "right",
     width: "84px",
     nowrap: true,
-    sortBy: (row) => row.season ?? null,
+    sortBy: (row) =>
+      row.season == null
+        ? null
+        : [row.season, row.episode_in_season ?? null],
   },
   {
     key: "episode_in_season",
