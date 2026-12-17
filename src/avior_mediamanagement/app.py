@@ -5183,7 +5183,7 @@ def create_app(
                 )
             result["freshness"] = service.freshness()
             enriched = service.with_quality(service.with_play_links(result), mark_user)
-            if guide is None:
+            if guide is None or guide.needs_refresh:
                 enriched["guide_pending"] = True
             return enriched
 

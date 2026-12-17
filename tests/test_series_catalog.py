@@ -215,6 +215,77 @@ def test_catalog_marks_old_rows_without_titles_for_refresh(tmp_path: Path) -> No
     assert guide.lookup(number=1) == (1, 1)
 
 
+def test_catalog_refreshes_cached_seasonless_guide_once(
+    tmp_path: Path, monkeypatch
+) -> None:
+    catalog = SeriesEpisodeCatalog(tmp_path / "library-metadata.sqlite")
+    with __import__("sqlite3").connect(catalog.path) as connection:
+        connection.execute(
+            """
+            INSERT INTO series_episode_guide
+                (series_key, name, source_url, episodes_json, fetched_at)
+            VALUES (?, ?, ?, ?, 1)
+            """,
+            (
+                "bloch",
+                "Bloch",
+                "https://www.fernsehserien.de/bloch/episodenguide",
+                __import__("json").dumps(
+                    [{"running": 1, "season": 0, "episode": 1, "title": "Schwarzer Staub"}]
+                ),
+            ),
+        )
+        connection.commit()
+
+    stale = catalog.get("bloch")
+    assert stale is not None and stale.needs_refresh is True
+
+    seasoned = ("https://www.imdb.com/title/tt0889263/episodes/", [
+        {"running": 1, "season": 1, "episode": 1, "title": "Schwarzer Staub"}
+    ])
+    monkeypatch.setattr(
+        "avior_mediamanagement.series_catalog.SOURCES",
+        (("imdb.com", lambda _name, _timeout: seasoned),),
+    )
+    assert catalog.ensure("bloch", "Bloch") is True
+    refreshed = catalog.get("bloch")
+    assert refreshed is not None
+    assert refreshed.needs_refresh is False
+    assert refreshed.by_running[1] == (1, 1)
+
+
+def test_catalog_does_not_retry_checked_seasonless_guide(
+    tmp_path: Path, monkeypatch
+) -> None:
+    catalog = SeriesEpisodeCatalog(tmp_path / "library-metadata.sqlite")
+    with __import__("sqlite3").connect(catalog.path) as connection:
+        connection.execute(
+            """
+            INSERT INTO series_episode_guide
+                (series_key, name, source_url, episodes_json, fetched_at, season_checked)
+            VALUES (?, ?, ?, ?, 1, 1)
+            """,
+            (
+                "seasonless",
+                "Seasonless",
+                "https://example.test/guide",
+                __import__("json").dumps(
+                    [{"running": 1, "season": 0, "episode": 1, "title": "Folge"}]
+                ),
+            ),
+        )
+        connection.commit()
+    called: list[str] = []
+    monkeypatch.setattr(
+        "avior_mediamanagement.series_catalog.SOURCES",
+        (("test", lambda name, _timeout: called.append(name)),),
+    )
+    guide = catalog.get("seasonless")
+    assert guide is not None and guide.needs_refresh is False
+    assert catalog.ensure("seasonless", "Seasonless") is False
+    assert called == []
+
+
 def test_find_series_url_prefers_exact_slug(monkeypatch) -> None:
     html = """
     <a href="/in-aller-freundschaft">In aller Freundschaft</a>

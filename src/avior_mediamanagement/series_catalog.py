@@ -527,16 +527,29 @@ class SeriesEpisodeCatalog:
                     name TEXT NOT NULL,
                     source_url TEXT,
                     episodes_json TEXT NOT NULL,
-                    fetched_at REAL NOT NULL
+                    fetched_at REAL NOT NULL,
+                    season_checked INTEGER NOT NULL DEFAULT 0
                 )
                 """
             )
+            columns = {
+                row[1]
+                for row in connection.execute(
+                    "PRAGMA table_info(series_episode_guide)"
+                ).fetchall()
+            }
+            if "season_checked" not in columns:
+                connection.execute(
+                    "ALTER TABLE series_episode_guide "
+                    "ADD COLUMN season_checked INTEGER NOT NULL DEFAULT 0"
+                )
             connection.commit()
 
     def get(self, series_key: str) -> EpisodeGuide | None:
         with sqlite3.connect(self.path) as connection:
             row = connection.execute(
-                "SELECT episodes_json FROM series_episode_guide WHERE series_key = ?",
+                "SELECT episodes_json, season_checked FROM series_episode_guide "
+                "WHERE series_key = ?",
                 (series_key,),
             ).fetchone()
         if row is None:
@@ -550,6 +563,8 @@ class SeriesEpisodeCatalog:
         needs_refresh = any(
             not isinstance(item, dict) or "title" not in item for item in raw
         )
+        if not needs_refresh and not _has_season_info(raw) and not bool(row[1]):
+            needs_refresh = True
         return EpisodeGuide.from_entries(raw, needs_refresh=needs_refresh)
 
     def is_pending(self, series_key: str) -> bool:
@@ -589,13 +604,14 @@ class SeriesEpisodeCatalog:
                 connection.execute(
                     """
                     INSERT INTO series_episode_guide
-                        (series_key, name, source_url, episodes_json, fetched_at)
-                    VALUES (?, ?, ?, ?, ?)
+                        (series_key, name, source_url, episodes_json, fetched_at, season_checked)
+                    VALUES (?, ?, ?, ?, ?, ?)
                     ON CONFLICT(series_key) DO UPDATE SET
                         name = excluded.name,
                         source_url = excluded.source_url,
                         episodes_json = excluded.episodes_json,
-                        fetched_at = excluded.fetched_at
+                        fetched_at = excluded.fetched_at,
+                        season_checked = excluded.season_checked
                     """,
                     (
                         series_key,
@@ -603,6 +619,7 @@ class SeriesEpisodeCatalog:
                         url,
                         json.dumps(guide, ensure_ascii=False),
                         time.time(),
+                        1,
                     ),
                 )
                 connection.commit()
