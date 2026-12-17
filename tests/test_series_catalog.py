@@ -5,6 +5,7 @@ from pathlib import Path
 from avior_mediamanagement.series_catalog import (
     EpisodeGuide,
     SeriesEpisodeCatalog,
+    fetch_imdb,
     find_series_url,
     parse_guide,
     parse_serienjunkies,
@@ -85,6 +86,56 @@ def test_parse_guide_reads_seasonless_episode_links() -> None:
         ]
     )
     assert guide.lookup(title="Ein Fleck auf der Haut") == (0, 5)
+
+
+def test_fetch_imdb_reads_season_pages(monkeypatch) -> None:
+    def fake_get(url: str, _timeout: float) -> str:
+        if "/find/" in url:
+            return "#### [Bloch](https://www.imdb.com/title/tt0889263/?ref_=fn_t_1)"
+        if "season=1" in url:
+            return """
+[1](https://www.imdb.com/title/tt0889263/episodes/?season=1&ref_=ttep)
+[2](https://www.imdb.com/title/tt0889263/episodes/?season=2&ref_=ttep)
+#### [S1.E1 ∙ Schwarzer Staub](https://www.imdb.com/title/tt0334955/?ref_=ttep_ep_1)
+#### [S1.E2 ∙ Ein begrabener Hund](https://www.imdb.com/title/tt0337883/?ref_=ttep_ep_2)
+"""
+        return "#### [S2.E1 ∙ Tausendschönchen](https://www.imdb.com/title/tt0337884/?ref_=ttep_ep_3)"
+
+    monkeypatch.setattr("avior_mediamanagement.series_catalog._get", fake_get)
+    url, guide = fetch_imdb("Bloch", 8.0)
+    assert url == "https://www.imdb.com/title/tt0889263/episodes/"
+    assert guide == [
+        {"running": 1, "season": 1, "episode": 1, "title": "Schwarzer Staub"},
+        {"running": 2, "season": 1, "episode": 2, "title": "Ein begrabener Hund"},
+        {"running": 3, "season": 2, "episode": 1, "title": "Tausendschönchen"},
+    ]
+
+
+def test_catalog_prefers_guides_with_real_seasons(
+    tmp_path: Path, monkeypatch
+) -> None:
+    seasonless = ("https://seasonless.example/", [{"running": 1, "season": 0, "episode": 1, "title": "Folge"}])
+    seasoned = ("https://seasoned.example/", [{"running": 1, "season": 1, "episode": 1, "title": "Folge"}])
+    calls: list[str] = []
+
+    def sourceless(_name: str, _timeout: float):
+        calls.append("seasonless")
+        return seasonless
+
+    def source_real(_name: str, _timeout: float):
+        calls.append("seasoned")
+        return seasoned
+
+    monkeypatch.setattr(
+        "avior_mediamanagement.series_catalog.SOURCES",
+        (("seasonless", sourceless), ("seasoned", source_real)),
+    )
+    catalog = SeriesEpisodeCatalog(tmp_path / "library-metadata.sqlite")
+    assert catalog.ensure("test", "Test") is True
+    guide = catalog.get("test")
+    assert guide is not None
+    assert guide.by_running[1] == (1, 1)
+    assert calls == ["seasonless", "seasoned"]
 
 
 def test_catalog_persists_and_reuses_the_mapping(tmp_path: Path) -> None:

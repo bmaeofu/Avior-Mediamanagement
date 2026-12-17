@@ -12,15 +12,18 @@ Sources are tried in order until one returns episodes:
 
 1. fernsehserien.de  - search + /episodenguide, implemented below
 2. serienjunkies.de  - /{slug}/alle-serien-staffeln.html, fallback
-3. epguides.com      - texts like "S01E02" in a plain list
-4. episodecalendar.com - season/episode in JSON-LD or links
-5. seriesgraph.com   - season/episode in embedded data
-6. Google knowledge panel - [series] Episoden, not scrapeable reliably
+3. imdb.com          - episode pages by season through the Jina reader
+4. epguides.com      - texts like "S01E02" in a plain list
+5. episodecalendar.com - season/episode in JSON-LD or links
+6. seriesgraph.com   - season/episode in embedded data
+7. Google knowledge panel - [series] Episoden, not scrapeable reliably
 
-The first two sources are implemented; the registry makes adding the others
-a local change, and a failed source falls through to the next one. The result
-is stored once per series in library-metadata.sqlite, so the GUI never needs
-a network call after the first view.
+The first three sources are implemented; the registry makes adding the others
+a local change, and a failed source falls through to the next one. A guide with
+only season 0 (no season grouping on the site) is kept as a fallback, but later
+sources are tried for real season information. The result is stored once per
+series in library-metadata.sqlite, so the GUI never needs a network call after
+the first view.
 """
 
 from __future__ import annotations
@@ -35,6 +38,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from collections.abc import Mapping
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from html import unescape
 from pathlib import Path
@@ -120,6 +124,24 @@ _SJ_TITLE_DE = re.compile(
 _SJ_TITLE_EN = re.compile(
     r'class="[^"]*\bsjf-show-seasons-title-en\b[^"]*"[^>]*>(?P<body>.*?)</div>',
     re.IGNORECASE | re.DOTALL,
+)
+_IMDB_FIND = (
+    "https://r.jina.ai/http://www.imdb.com/find/"
+    "?q={}&s=tt&ttype=tv"
+)
+_IMDB_TITLE_LINK = re.compile(
+    r'\[(?P<title>[^\]]+)\]\(https?://www\.imdb\.com/title/(?P<id>tt\d+)/',
+    re.IGNORECASE,
+)
+_IMDB_SEASON_LINK = re.compile(
+    r'\[(?P<season>\d+)\]\(https?://www\.imdb\.com/title/'
+    r'(?P<id>tt\d+)/episodes/\?season=(?P<number>\d+)',
+    re.IGNORECASE,
+)
+_IMDB_EPISODE = re.compile(
+    r'^\s*#{2,6}\s*\[S(?P<season>\d+)\.E(?P<episode>\d+)\s*[∙•·]\s*'
+    r'(?P<title>.+?)\]\(https?://www\.imdb\.com/title/tt\d+/[^)]*\)',
+    re.IGNORECASE | re.MULTILINE,
 )
 
 
@@ -219,6 +241,78 @@ def fetch_serienjunkies(
     return (url, guide) if guide else None
 
 
+def _markdown_text(value: str) -> str:
+    value = re.sub(r"\\([\\`*_{}\[\]()#+\-.!])", r"\1", value)
+    return _clean_text(value)
+
+
+def _imdb_series_id(markdown: str, name: str) -> str | None:
+    wanted = episode_title_key(name)
+    for match in _IMDB_TITLE_LINK.finditer(markdown):
+        if episode_title_key(match.group("title")) == wanted:
+            return match.group("id")
+    return None
+
+
+def fetch_imdb(
+    name: str, timeout: float
+) -> tuple[str, list[dict[str, object]]] | None:
+    search = _get(_IMDB_FIND.format(urllib.parse.quote(name)), timeout)
+    series_id = _imdb_series_id(search, name)
+    if series_id is None:
+        return None
+    season_base = (
+        f"https://r.jina.ai/http://www.imdb.com/title/{series_id}/episodes/?season="
+    )
+    first = _get(season_base + "1", timeout)
+    seasons = sorted(
+        {
+            int(match.group("number"))
+            for match in _IMDB_SEASON_LINK.finditer(first)
+            if match.group("id") == series_id
+        }
+    ) or [1]
+    pages: dict[int, str] = {1: first}
+    remaining = [season for season in seasons if season != 1]
+    if remaining:
+        with ThreadPoolExecutor(max_workers=min(6, len(remaining))) as executor:
+            for season, page in zip(
+                remaining, executor.map(lambda number: _get(season_base + str(number), timeout), remaining)
+            ):
+                pages[season] = page
+    entries: dict[tuple[int, int], str] = {}
+    for season in seasons:
+        page = pages[season]
+        for match in _IMDB_EPISODE.finditer(page):
+            if int(match.group("season")) != season:
+                continue
+            pair = (season, int(match.group("episode")))
+            if pair not in entries:
+                entries[pair] = _markdown_text(match.group("title"))
+    if not entries:
+        return None
+    guide = [
+        {
+            "season": season,
+            "episode": episode,
+            "running": index,
+            "title": entries[(season, episode)],
+        }
+        for index, (season, episode) in enumerate(sorted(entries), 1)
+    ]
+    return (f"https://www.imdb.com/title/{series_id}/episodes/", guide)
+
+
+def _has_season_info(entries: list[dict[str, object]]) -> bool:
+    for entry in entries:
+        try:
+            if int(entry["season"]) > 0:
+                return True
+        except (KeyError, TypeError, ValueError):
+            continue
+    return False
+
+
 # Sources are tried in order until one returns episodes. Each takes
 # (name, timeout) and returns (source_url, guide) or None. Adding another site
 # is one entry here plus its fetch function; the caller keeps probing.
@@ -227,7 +321,11 @@ def fetch_serienjunkies(
 #   episodecalendar.com - /en/tv-show/{slug}, JSON-LD, may block bots
 #   seriesgraph.com    - embedded data with season/episode fields
 #   Google knowledge panel - "[series] Episoden", not reliably scrapeable
-SOURCES = (("fernsehserien.de", fetch_fernsehserien), ("serienjunkies.de", fetch_serienjunkies))
+SOURCES = (
+    ("fernsehserien.de", fetch_fernsehserien),
+    ("serienjunkies.de", fetch_serienjunkies),
+    ("imdb.com", fetch_imdb),
+)
 
 
 def _guide_title(tag: str, body: str) -> str:
@@ -443,15 +541,21 @@ class SeriesEpisodeCatalog:
                 return False
             self._pending.add(series_key)
         try:
-            found: tuple[str, list[dict[str, object]]] | None = None
+            selected: tuple[str, list[dict[str, object]]] | None = None
+            fallback: tuple[str, list[dict[str, object]]] | None = None
             for _source_name, fetch in SOURCES:
                 try:
                     found = fetch(name, self.timeout)
                 except (urllib.error.URLError, OSError, TimeoutError, ValueError):
                     continue
-                if found and found[1]:
+                if not found or not found[1]:
+                    continue
+                if _has_season_info(found[1]):
+                    selected = found
                     break
-                found = None
+                if fallback is None:
+                    fallback = found
+            found = selected or fallback
             if found is None:
                 return False
             url, guide = found
