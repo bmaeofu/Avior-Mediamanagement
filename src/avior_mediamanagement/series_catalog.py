@@ -43,7 +43,7 @@ _SEARCH = "https://www.fernsehserien.de/suche?suchbegriff={}"
 _SITE = "https://www.fernsehserien.de"
 _EPISODE_ROW = re.compile(
     r'(?P<tag><a\b[^>]*?\bhref="(?P<href>/[^"]+?/folgen/'
-    r'(?P<season>\d+)x(?P<episode>\d+)-[^"]*)"[^>]*>)'
+    r'(?:(?P<season>\d+)x)?(?P<episode>\d+)-[^"]*)"[^>]*>)'
     r'(?P<body>.*?)</a>',
     re.IGNORECASE | re.DOTALL,
 )
@@ -139,6 +139,13 @@ def episode_title_key(title: str) -> str:
     value = unicodedata.normalize("NFKD", value)
     value = "".join(char for char in value if not unicodedata.combining(char))
     return " ".join(re.findall(r"[a-z0-9]+", value))
+
+
+_LEADING_ARTICLE = re.compile(r"^(?:der|die|das|ein|eine|einen|einem|einer|eines)\s+")
+
+
+def _without_article(key: str) -> str:
+    return _LEADING_ARTICLE.sub("", key)
 
 
 def parse_generic(html: str) -> list[dict[str, object]]:
@@ -242,7 +249,11 @@ def parse_guide(html: str) -> list[dict[str, object]]:
     entries: list[dict[str, object]] = []
     by_pair: dict[tuple[int, int], dict[str, object]] = {}
     for match in _EPISODE_ROW.finditer(html):
-        pair = (int(match.group("season")), int(match.group("episode")))
+        season = match.group("season")
+        pair = (
+            int(season) if season is not None else 0,
+            int(match.group("episode")),
+        )
         title = _guide_title(match.group("tag"), match.group("body"))
         if pair in by_pair:
             if not by_pair[pair]["title"] and title:
@@ -351,6 +362,23 @@ class EpisodeGuide:
                             continue
                         if pair not in pairs:
                             pairs.append(pair)
+                if len(pairs) == 1:
+                    return pairs[0]
+            article_key = _without_article(key)
+            if article_key:
+                pairs = []
+                for entry in self.entries:
+                    raw_title = entry.get("title")
+                    if not isinstance(raw_title, str):
+                        continue
+                    if _without_article(episode_title_key(raw_title)) != article_key:
+                        continue
+                    try:
+                        pair = (int(entry["season"]), int(entry["episode"]))
+                    except (KeyError, TypeError, ValueError):
+                        continue
+                    if pair not in pairs:
+                        pairs.append(pair)
                 if len(pairs) == 1:
                     return pairs[0]
         if number is not None:

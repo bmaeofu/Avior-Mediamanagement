@@ -65,6 +65,28 @@ def test_parse_serienjunkies_reads_german_titles() -> None:
     assert guide.lookup(title="Doppeltes Spiel Teil 1 & 2") == (1, 1)
 
 
+def test_parse_guide_reads_seasonless_episode_links() -> None:
+    html = (
+        '<a href="/bloch/folgen/01-schwarzer-staub-79151" '
+        'title="0.01 Schwarzer Staub">'
+        '<span itemprop="name">Schwarzer Staub</span></a>'
+    )
+    assert parse_guide(html) == [
+        {
+            "running": 1,
+            "season": 0,
+            "episode": 1,
+            "title": "Schwarzer Staub",
+        }
+    ]
+    guide = EpisodeGuide.from_entries(
+        [
+            {"running": 5, "season": 0, "episode": 5, "title": "Fleck auf der Haut"},
+        ]
+    )
+    assert guide.lookup(title="Ein Fleck auf der Haut") == (0, 5)
+
+
 def test_catalog_persists_and_reuses_the_mapping(tmp_path: Path) -> None:
     catalog = SeriesEpisodeCatalog(tmp_path / "library-metadata.sqlite")
     assert catalog.get("die-heiland") is None
