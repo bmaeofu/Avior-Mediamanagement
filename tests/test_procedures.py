@@ -1287,6 +1287,33 @@ def test_series_episodes_keeps_year_suffix_on_known_episode() -> None:
     assert result["library_count"] == 3
     assert "Am Abgrund" in {row["episode"] for row in result["library"]}
 
+def test_series_episodes_marker_carries_season_and_episode() -> None:
+    """S03_E01 etc. name both numbers, so no guide lookup is needed."""
+    from avior_mediamanagement.config import load_config
+
+    patterns = load_config("config.example.yaml", {}).series.episode_patterns
+    library = [
+        recording("Die Heiland - Wir sind Anwalt (S03_E01) - Ausgeknockt!"),
+        recording("Die Heiland - Wir sind Anwalt (S02_E02) - Ausgemustert"),
+        recording("Die Heiland - Wir sind Anwalt (S05_E07) - Ausgeschaltet"),
+    ]
+    result = series_episodes(
+        "Die Heiland - Wir sind Anwalt",
+        decisions=[],
+        timer_rows=[],
+        library=library,
+        patterns=patterns,
+        today=date(2026, 12, 17),
+    )
+
+    assert [(row["season"], row["episode_in_season"]) for row in result["library"]] == [
+        (3, 1),
+        (2, 2),
+        (5, 7),
+    ]
+    assert all(row["number"] is None for row in result["library"])
+
+
 def test_series_episodes_uses_sidecar_episode_number() -> None:
     """(1/2) and (2/2) are two episodes: the sidecar says Episode=1/2.
 

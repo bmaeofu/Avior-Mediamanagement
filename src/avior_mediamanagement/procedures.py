@@ -26,6 +26,7 @@ from .domain import SKIP_AIRING_ENDED, SKIP_TIMER_MISSING_ON_AIR, EpgEvent
 from .genres import classify, directory_genre, library_genre, matches
 from .rules import (
     _marker_match,
+    episode_in_season_number,
     episode_marker,
     season_from_path,
     season_number,
@@ -1406,6 +1407,7 @@ def series_episodes(
                 if episode_guide is not None and number is not None
                 else None
             )
+            marker_episode = episode_in_season_number(movie.path.stem, patterns)
             held[key] = {
                 "episode": episode,
                 "season": (
@@ -1413,8 +1415,12 @@ def series_episodes(
                     if season is not None
                     else (guide_pair[0] if guide_pair is not None else None)
                 ),
+                # "S03_E01" and "Staffel 3, Folge 12" carry both numbers;
+                # only a bare running number needs the cached guide.
                 "episode_in_season": (
-                    guide_pair[1] if guide_pair is not None else None
+                    int(marker_episode)
+                    if marker_episode is not None
+                    else (guide_pair[1] if guide_pair is not None else None)
                 ),
                 # The production number sits in the file name - "In aller
                 # Freundschaft (1000) - Ringtausch". Without it the answer can

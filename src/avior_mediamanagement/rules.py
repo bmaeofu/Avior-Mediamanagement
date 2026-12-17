@@ -255,6 +255,26 @@ def season_number(title: str, patterns: Sequence[EpisodePattern]) -> str | None:
     return str(int(season.group(1))) if season is not None else None
 
 
+_EPISODE_IN_SEASON = re.compile(
+    r"(?:[Ee]|[Ff]olge\s*|[Ee]pisode\s*)(\d{1,3})"
+)
+
+
+def episode_in_season_number(
+    title: str, patterns: Sequence[EpisodePattern]
+) -> str | None:
+    """The episode within its season from "S01E02" / "Staffel 3, Folge 12".
+
+    A bare counter ("(1042)") has no season and therefore no episode within
+    one; only a marker that explicitly names both yields a number here.
+    """
+    match = _marker_match(title, patterns)
+    if match is None:
+        return None
+    episode = _EPISODE_IN_SEASON.search(match.group(0))
+    return str(int(episode.group(1))) if episode is not None else None
+
+
 _SEASON_FOLDER_WORD = re.compile(r"(?i)\b(?:staffel|season)\s*(\d{1,3})\b")
 _SEASON_FOLDER_SHORT = re.compile(r"(?i)^s(\d{1,2})$")
 
