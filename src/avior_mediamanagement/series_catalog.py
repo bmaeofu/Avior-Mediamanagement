@@ -38,6 +38,10 @@ _EPISODE_LINK = re.compile(
     r'href="(?P<href>/[^"]+?/folgen/(?P<season>\d+)x(?P<episode>\d+)-[^"]*)"',
     re.IGNORECASE,
 )
+_OG_URL = re.compile(
+    r'<meta\b[^>]*\bproperty=["\']og:url["\'][^>]*>', re.IGNORECASE
+)
+_META_CONTENT = re.compile(r'\bcontent=["\']([^"\']+)["\']', re.IGNORECASE)
 
 
 def slugify(name: str) -> str:
@@ -70,9 +74,15 @@ def find_series_url(name: str, timeout: float = 8.0) -> str | None:
     for slug in slugs:
         if slug.lstrip("/") == wanted:
             return _SITE + slug
-    for slug in slugs:
-        if slug.lstrip("/").startswith(wanted + "-"):
-            continue
+    # A search for a season-split name can redirect to the parent series page
+    # ("Agatha Christie - Kleine Morde" -> "Agatha Christie: Mörderische Spiele").
+    tag = _OG_URL.search(body)
+    if tag is not None:
+        content = _META_CONTENT.search(tag.group(0))
+        if content is not None:
+            path = urllib.parse.urlparse(content.group(1)).path.strip("/")
+            if path and "/" not in path:
+                return _SITE + "/" + path
     return None
 
 

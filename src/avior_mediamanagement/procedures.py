@@ -1395,6 +1395,10 @@ def series_episodes(
                 series_id,
                 _indexed_series_name(movie, metadata_rows),
             )
+            if number is None and episode_number:
+                value = str(episode_number).strip()
+                if value.isdigit():
+                    number = int(value)
             season = season_number(movie.path.stem, patterns) or season_from_path(
                 movie.path
             )

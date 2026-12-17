@@ -75,3 +75,17 @@ def test_find_series_url_prefers_exact_slug(monkeypatch) -> None:
         find_series_url("In aller Freundschaft")
         == "https://www.fernsehserien.de/in-aller-freundschaft"
     )
+
+
+def test_find_series_url_follows_redirected_parent_page(monkeypatch) -> None:
+    html = (
+        '<meta property="og:url" '
+        'content="https://www.fernsehserien.de/agatha-christie-moerderische-spiele">'
+    )
+    monkeypatch.setattr(
+        "avior_mediamanagement.series_catalog._get", lambda _url, _timeout: html
+    )
+    assert (
+        find_series_url("Agatha Christie - Kleine Morde")
+        == "https://www.fernsehserien.de/agatha-christie-moerderische-spiele"
+    )

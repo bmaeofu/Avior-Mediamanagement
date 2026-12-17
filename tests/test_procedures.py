@@ -1314,6 +1314,68 @@ def test_series_episodes_marker_carries_season_and_episode() -> None:
     assert all(row["number"] is None for row in result["library"])
 
 
+def test_series_episodes_uses_sidecar_episode_number_for_guide() -> None:
+    """Die Kanzlei (83_91) carries Episode=83 in the sidecar, not as bare (83)."""
+    from avior_mediamanagement.config import load_config
+
+    patterns = load_config("config.example.yaml", {}).series.episode_patterns
+    library = [
+        recording("Die Kanzlei (S02_E01) - Schräge Vögel"),
+        recording("Die Kanzlei (83_91) - Spurwechsel"),
+        recording("Die Kanzlei (S01_E10) - Stolz und Vorurteil"),
+        recording("Die Kanzlei (86_91) - Strafstoß"),
+        recording("Die Kanzlei (80_91) - Verfolgt"),
+    ]
+    metadata = {
+        movie.path.as_posix(): {
+            "series_name": "Die Kanzlei",
+            "episode_number": number,
+        }
+        for movie, number in zip(
+            library,
+            (None, "83", None, "86", "80"),
+        )
+    }
+
+    result = series_episodes(
+        "Die Kanzlei",
+        decisions=[],
+        timer_rows=[],
+        library=library,
+        patterns=patterns,
+        indexed_metadata=metadata,
+        episode_guide={80: (7, 2), 83: (7, 5), 86: (7, 8)},
+        today=date(2026, 12, 17),
+    )
+
+    rows = {row["episode"]: row for row in result["library"]}
+    assert (
+        rows["Schräge Vögel"]["number"],
+        rows["Schräge Vögel"]["season"],
+        rows["Schräge Vögel"]["episode_in_season"],
+    ) == (None, 2, 1)
+    assert (
+        rows["Stolz und Vorurteil"]["number"],
+        rows["Stolz und Vorurteil"]["season"],
+        rows["Stolz und Vorurteil"]["episode_in_season"],
+    ) == (None, 1, 10)
+    assert (
+        rows["Spurwechsel"]["number"],
+        rows["Spurwechsel"]["season"],
+        rows["Spurwechsel"]["episode_in_season"],
+    ) == (83, 7, 5)
+    assert (
+        rows["Strafstoß"]["number"],
+        rows["Strafstoß"]["season"],
+        rows["Strafstoß"]["episode_in_season"],
+    ) == (86, 7, 8)
+    assert (
+        rows["Verfolgt"]["number"],
+        rows["Verfolgt"]["season"],
+        rows["Verfolgt"]["episode_in_season"],
+    ) == (80, 7, 2)
+
+
 def test_series_episodes_uses_sidecar_episode_number() -> None:
     """(1/2) and (2/2) are two episodes: the sidecar says Episode=1/2.
 
