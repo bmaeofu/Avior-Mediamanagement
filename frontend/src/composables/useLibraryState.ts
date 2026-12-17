@@ -837,6 +837,7 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
     return Math.max(1, Math.ceil(total / Math.max(1, seriesLimit.value)));
   });
   const seriesNameSuggestions = ref<string[]>([]);
+  let seriesGuidePolls = 0;
   let seriesSuggestTimer: ReturnType<typeof setTimeout> | undefined;
 
   function refreshSeriesSuggestions(value: string): void {
@@ -862,7 +863,10 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
   async function onLoadSeries(resetOffset = true): Promise<void> {
     const name = trimmed(seriesName.value);
     if (!name) return;
-    if (resetOffset) seriesOffset.value = 0;
+    if (resetOffset) {
+      seriesOffset.value = 0;
+      seriesGuidePolls = 0;
+    }
     seriesLoading.value = true;
     seriesError.value = "";
     try {
@@ -874,6 +878,14 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
       seriesResult.value = result;
       if (typeof result.series === "string" && result.series.trim()) {
         seriesName.value = result.series;
+      }
+      // The guide is fetched on first view. Poll a few times so the columns
+      // fill by themselves instead of asking the operator to reload.
+      if (result.guide_pending && seriesGuidePolls < 5) {
+        seriesGuidePolls += 1;
+        window.setTimeout(() => {
+          if (trimmed(seriesName.value) === name) void onLoadSeries(false);
+        }, 3000);
       }
     } catch (error) {
       seriesResult.value = null;

@@ -172,8 +172,8 @@ export const de: Record<string, string> = {
   "Not used: {model} ({reason})": "Nicht verwendet: {model} ({reason})",
   "Season": "Staffel",
   "Episode in season": "Folge in Staffel",
-  "Loading episode numbers from the series guide… reload to see them.":
-    "Episodennummern werden aus dem Serienverzeichnis geladen … zum Anzeigen neu laden.",
+  "Loading episode numbers from the series guide…":
+    "Episodennummern werden aus dem Serienverzeichnis geladen …",
   "Mark series": "Serie markieren",
   "Mark season": "Staffel markieren",
   "Season {season}": "Staffel {season}",

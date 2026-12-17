@@ -1851,7 +1851,7 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
             </SectionHeader>
             <p class="table-select-hint">
               <template v-if="library.seriesResult.value?.guide_pending">
-                {{ t("Loading episode numbers from the series guide… reload to see them.") }}
+                {{ t("Loading episode numbers from the series guide…") }}
               </template>
               <template v-else>{{ t("Click on row to select") }}</template>
             </p>
