@@ -284,6 +284,7 @@ from .library import (
     sidecar_cache_warmed,
 )
 from .library_metadata import LibraryMetadataIndex
+from .series_catalog import SeriesEpisodeCatalog
 from .sidecar_cache import SidecarCache, sidecar_cache_enabled
 from .library_metadata_worker import LibraryMetadataWorker
 from . import chat as chat_module
@@ -990,6 +991,11 @@ class TimerApplication:
         self._library_scan_lock = asyncio.Lock()
         self.last_library: LibraryIndex | None = self._load_library()
         self.library_metadata = LibraryMetadataIndex(
+            self.state_dir / "library-metadata.sqlite"
+        )
+        # Running numbers from the broadcaster are not season/episode pairs.
+        # The guide is fetched once per series on first view, then read here.
+        self.series_catalog = SeriesEpisodeCatalog(
             self.state_dir / "library-metadata.sqlite"
         )
         configure_sidecar_cache(
@@ -5108,6 +5114,16 @@ def create_app(
         patterns = service.config.series.episode_patterns
         today = datetime.now(ZoneInfo(service.config.timer.timezone)).date()
 
+        # The guide is fetched once per series when it is first viewed; the
+        # response must not wait for the network. A missing guide only means
+        # the running-number rows keep no season until a reload.
+        catalog_key = series_key(name, patterns)
+        guide = service.series_catalog.get(catalog_key)
+        if guide is None and not service.series_catalog.is_pending(catalog_key):
+            asyncio.create_task(
+                asyncio.to_thread(service.series_catalog.ensure, catalog_key, name)
+            )
+
         def series_detail() -> dict[str, object]:
             with metadata_worker.lock:
                 result = procedures_module.series_episodes(
@@ -5117,6 +5133,7 @@ def create_app(
                     library=movies,
                     patterns=patterns,
                     indexed_metadata=metadata_worker.rows,
+                    episode_guide=guide,
                     limit=limit,
                     offset=offset,
                     # The container runs in UTC; "ahead" has to mean ahead of the
@@ -5124,7 +5141,10 @@ def create_app(
                     today=today,
                 )
             result["freshness"] = service.freshness()
-            return service.with_quality(service.with_play_links(result), mark_user)
+            enriched = service.with_quality(service.with_play_links(result), mark_user)
+            if guide is None:
+                enriched["guide_pending"] = True
+            return enriched
 
         return await asyncio.to_thread(series_detail)
 

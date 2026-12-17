@@ -269,6 +269,8 @@ export interface SeriesLibraryRow {
   number: number | null;
   /** Season from the file name or its folder; null when neither names one. */
   season?: number | null;
+  /** Episode within that season, from the cached series guide. */
+  episode_in_season?: number | null;
   /** Recording date/time from the sidecar, as an ISO date or datetime. */
   recorded_at?: string | null;
   duration_minutes?: number | null;
@@ -304,6 +306,8 @@ export interface SeriesResponse {
   series: string;
   key?: string;
   reason?: string;
+  /** The episode guide is being fetched in the background; reload to see it. */
+  guide_pending?: boolean;
   truncated?: boolean;
   returned?: number;
   suggestions?: string[];

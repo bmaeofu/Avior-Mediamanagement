@@ -278,6 +278,15 @@ const seriesLibraryColumns = computed<DataTableColumn<SeriesLibraryRow>[]>(() =>
     sortBy: (row) => row.season ?? null,
   },
   {
+    key: "episode_in_season",
+    label: t("Episode in season"),
+    numeric: true,
+    align: "right",
+    width: "84px",
+    nowrap: true,
+    sortBy: (row) => row.episode_in_season ?? null,
+  },
+  {
     key: "episode",
     label: t("Episode"),
     minWidth: "220px",
@@ -1840,7 +1849,12 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
                 />
               </template>
             </SectionHeader>
-            <p class="table-select-hint">{{ t("Click on row to select") }}</p>
+            <p class="table-select-hint">
+              <template v-if="library.seriesResult.value?.guide_pending">
+                {{ t("Loading episode numbers from the series guide… reload to see them.") }}
+              </template>
+              <template v-else>{{ t("Click on row to select") }}</template>
+            </p>
           </div>
 
           <DataTable
@@ -1859,6 +1873,12 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
             </template>
             <template #cell-season="{ row }">
               <template v-if="row.season !== null && row.season !== undefined">{{ row.season }}</template>
+              <span v-else class="dt-empty-val">-</span>
+            </template>
+            <template #cell-episode_in_season="{ row }">
+              <template v-if="row.episode_in_season !== null && row.episode_in_season !== undefined">
+                {{ row.episode_in_season }}
+              </template>
               <span v-else class="dt-empty-val">-</span>
             </template>
             <template #cell-episode="{ row }">

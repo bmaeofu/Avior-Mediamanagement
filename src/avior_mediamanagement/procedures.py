@@ -1286,6 +1286,7 @@ def series_episodes(
     library: Iterable[MovieFile],
     patterns: Sequence[object] = (),
     indexed_metadata: Mapping[str, Mapping[str, object]] | None = None,
+    episode_guide: Mapping[int, tuple[int, int]] | None = None,
     limit: int = 500,
     offset: int = 0,
     today: date | None = None,
@@ -1396,11 +1397,25 @@ def series_episodes(
             season = season_number(movie.path.stem, patterns) or season_from_path(
                 movie.path
             )
+            # A running number is not a season/episode pair. "Die Heiland (7)"
+            # is S2E1 because season 1 has six episodes. Only the cached
+            # fernsehserien.de guide knows the season boundaries; the file and
+            # folder take precedence when they do name a season.
+            guide_pair = (
+                episode_guide.get(int(number))
+                if episode_guide is not None and number is not None
+                else None
+            )
             held[key] = {
                 "episode": episode,
-                # The season the file name or its folder names; null when
-                # neither does ("Babylon Berlin (29)" in a flat folder).
-                "season": int(season) if season is not None else None,
+                "season": (
+                    int(season)
+                    if season is not None
+                    else (guide_pair[0] if guide_pair is not None else None)
+                ),
+                "episode_in_season": (
+                    guide_pair[1] if guide_pair is not None else None
+                ),
                 # The production number sits in the file name - "In aller
                 # Freundschaft (1000) - Ringtausch". Without it the answer can
                 # only count rows, and a running index reads like an episode
