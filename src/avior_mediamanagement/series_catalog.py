@@ -4,6 +4,10 @@ Broadcasters often write only a running number into the sidecar ("Episode=6")
 and no "S01E02" marker. The running number is not a season/episode pair: for
 "Die Heiland" number 7 is S2E1, because season 1 has six episodes.
 
+Guide entries keep their episode title when the source publishes one. An
+episode title is the primary lookup key; a missing title falls back to the
+running-number order, i.e. the cumulative season lengths of the guide.
+
 Sources are tried in order until one returns episodes:
 
 1. fernsehserien.de  - search + /episodenguide, implemented below
@@ -26,18 +30,28 @@ import re
 import sqlite3
 import threading
 import time
+import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
 from collections.abc import Mapping
+from dataclasses import dataclass
+from html import unescape
 from pathlib import Path
 
 _SEARCH = "https://www.fernsehserien.de/suche?suchbegriff={}"
 _SITE = "https://www.fernsehserien.de"
-_EPISODE_LINK = re.compile(
-    r'href="(?P<href>/[^"]+?/folgen/(?P<season>\d+)x(?P<episode>\d+)-[^"]*)"',
-    re.IGNORECASE,
+_EPISODE_ROW = re.compile(
+    r'(?P<tag><a\b[^>]*?\bhref="(?P<href>/[^"]+?/folgen/'
+    r'(?P<season>\d+)x(?P<episode>\d+)-[^"]*)"[^>]*>)'
+    r'(?P<body>.*?)</a>',
+    re.IGNORECASE | re.DOTALL,
 )
+_ITEMPROP_NAME = re.compile(
+    r'<span\b[^>]*\bitemprop=["\']name["\'][^>]*>(?P<title>.*?)</span>',
+    re.IGNORECASE | re.DOTALL,
+)
+_TAG_TITLE = re.compile(r'\btitle=["\'](?P<title>[^"\']*)["\']', re.IGNORECASE)
 _OG_URL = re.compile(
     r'<meta\b[^>]*\bproperty=["\']og:url["\'][^>]*>', re.IGNORECASE
 )
@@ -91,20 +105,43 @@ _GENERIC_EPISODE = re.compile(
 )
 
 
-def parse_generic(html: str) -> list[dict[str, int]]:
+def episode_title_key(title: str) -> str:
+    """Normalized lookup key for an episode title from a file or a guide."""
+    value = (
+        title.casefold()
+        .replace("ä", "ae")
+        .replace("ö", "oe")
+        .replace("ü", "ue")
+        .replace("ß", "ss")
+    )
+    value = unicodedata.normalize("NFKD", value)
+    value = "".join(char for char in value if not unicodedata.combining(char))
+    return " ".join(re.findall(r"[a-z0-9]+", value))
+
+
+def parse_generic(html: str) -> list[dict[str, object]]:
     """Season/episode pairs from a plain list (epguides, episodecalendar)."""
-    entries: list[dict[str, int]] = []
+    entries: list[dict[str, object]] = []
     seen: set[tuple[int, int]] = set()
     for match in _GENERIC_EPISODE.finditer(html):
         item = (int(match.group("season")), int(match.group("episode")))
         if item in seen:
             continue
         seen.add(item)
-        entries.append({"season": item[0], "episode": item[1], "running": len(entries) + 1})
+        entries.append(
+            {
+                "season": item[0],
+                "episode": item[1],
+                "running": len(entries) + 1,
+                "title": "",
+            }
+        )
     return entries
 
 
-def fetch_fernsehserien(name: str, timeout: float) -> tuple[str, list[dict[str, int]]] | None:
+def fetch_fernsehserien(
+    name: str, timeout: float
+) -> tuple[str, list[dict[str, object]]] | None:
     url = find_series_url(name, timeout)
     if url is None:
         return None
@@ -124,21 +161,117 @@ def fetch_fernsehserien(name: str, timeout: float) -> tuple[str, list[dict[str, 
 SOURCES = (("fernsehserien.de", fetch_fernsehserien),)
 
 
-def parse_guide(html: str) -> list[dict[str, int]]:
-    """Running-number order of an episodenguide page."""
-    entries: list[dict[str, int]] = []
-    seen: set[tuple[int, int]] = set()
-    for match in _EPISODE_LINK.finditer(html):
-        item = (int(match.group("season")), int(match.group("episode")))
-        if item in seen:
+def _clean_text(value: str) -> str:
+    return " ".join(unescape(re.sub(r"<[^>]+>", " ", value)).split())
+
+
+def _guide_title(tag: str, body: str) -> str:
+    named = _ITEMPROP_NAME.search(body)
+    if named is not None:
+        title = _clean_text(named.group("title"))
+        if title:
+            return title
+    attribute = _TAG_TITLE.search(tag)
+    if attribute is None:
+        return ""
+    title = _clean_text(attribute.group("title"))
+    title = re.sub(r"^\d+(?:[.,]\d+)?(?:\s+|$)", "", title).strip()
+    return title
+
+
+def parse_guide(html: str) -> list[dict[str, object]]:
+    """Episodes in running-number order, with their titles when published."""
+    entries: list[dict[str, object]] = []
+    by_pair: dict[tuple[int, int], dict[str, object]] = {}
+    for match in _EPISODE_ROW.finditer(html):
+        pair = (int(match.group("season")), int(match.group("episode")))
+        title = _guide_title(match.group("tag"), match.group("body"))
+        if pair in by_pair:
+            if not by_pair[pair]["title"] and title:
+                by_pair[pair]["title"] = title
             continue
-        seen.add(item)
-        entries.append({"season": item[0], "episode": item[1], "running": len(entries) + 1})
+        entry = {
+            "season": pair[0],
+            "episode": pair[1],
+            "running": len(entries) + 1,
+            "title": title,
+        }
+        by_pair[pair] = entry
+        entries.append(entry)
     return entries
 
 
+@dataclass(frozen=True)
+class EpisodeGuide:
+    """A cached guide, resolved by episode title first and running number second."""
+
+    entries: tuple[dict[str, object], ...]
+    by_running: Mapping[int, tuple[int, int]]
+    by_title: Mapping[str, tuple[tuple[int, int], ...]]
+    needs_refresh: bool = False
+
+    @classmethod
+    def from_entries(
+        cls,
+        raw: object,
+        *,
+        needs_refresh: bool = False,
+    ) -> "EpisodeGuide | None":
+        if not isinstance(raw, list):
+            return None
+        entries: list[dict[str, object]] = []
+        by_running: dict[int, tuple[int, int]] = {}
+        titles: dict[str, list[tuple[int, int]]] = {}
+        for index, item in enumerate(raw, 1):
+            if not isinstance(item, dict):
+                continue
+            try:
+                season = int(item["season"])
+                episode = int(item["episode"])
+                running_value = item.get("running")
+                running = int(running_value) if running_value is not None else index
+            except (KeyError, TypeError, ValueError):
+                continue
+            entries.append(item)
+            pair = (season, episode)
+            by_running[running] = pair
+            title = item.get("title")
+            if isinstance(title, str):
+                key = episode_title_key(title)
+                if key:
+                    bucket = titles.setdefault(key, [])
+                    if pair not in bucket:
+                        bucket.append(pair)
+        if not entries:
+            return None
+        return cls(
+            entries=tuple(entries),
+            by_running=by_running,
+            by_title={key: tuple(pairs) for key, pairs in titles.items()},
+            needs_refresh=needs_refresh,
+        )
+
+    def lookup(
+        self, *, title: str | None = None, number: int | None = None
+    ) -> tuple[int, int] | None:
+        if title:
+            key = episode_title_key(title)
+            candidates = self.by_title.get(key) if key else None
+            if candidates:
+                if len(candidates) == 1:
+                    return candidates[0]
+                if number is not None:
+                    running_pair = self.by_running.get(number)
+                    if running_pair in candidates:
+                        return running_pair
+                return candidates[0]
+        if number is not None:
+            return self.by_running.get(number)
+        return None
+
+
 class SeriesEpisodeCatalog:
-    """Persistent running-number -> season/episode cache, one row per series."""
+    """Persistent episode-title and running-number guide cache, one row per series."""
 
     def __init__(self, db_path: Path, timeout: float = 8.0) -> None:
         self.path = Path(db_path)
@@ -160,7 +293,7 @@ class SeriesEpisodeCatalog:
             )
             connection.commit()
 
-    def get(self, series_key: str) -> dict[int, tuple[int, int]] | None:
+    def get(self, series_key: str) -> EpisodeGuide | None:
         with sqlite3.connect(self.path) as connection:
             row = connection.execute(
                 "SELECT episodes_json FROM series_episode_guide WHERE series_key = ?",
@@ -172,11 +305,12 @@ class SeriesEpisodeCatalog:
             raw = json.loads(row[0])
         except (TypeError, ValueError):
             return None
-        return {
-            int(item["running"]): (int(item["season"]), int(item["episode"]))
-            for item in raw
-            if isinstance(item, dict)
-        }
+        if not isinstance(raw, list):
+            return None
+        needs_refresh = any(
+            not isinstance(item, dict) or "title" not in item for item in raw
+        )
+        return EpisodeGuide.from_entries(raw, needs_refresh=needs_refresh)
 
     def is_pending(self, series_key: str) -> bool:
         return series_key in self._pending
@@ -185,14 +319,15 @@ class SeriesEpisodeCatalog:
         """Fetch and store once. Returns True if a fetch was started now."""
         if not series_key or not name:
             return False
-        if self.get(series_key) is not None:
+        existing = self.get(series_key)
+        if existing is not None and not existing.needs_refresh:
             return False
         with self._lock:
             if series_key in self._pending:
                 return False
             self._pending.add(series_key)
         try:
-            found: tuple[str, list[dict[str, int]]] | None = None
+            found: tuple[str, list[dict[str, object]]] | None = None
             for _source_name, fetch in SOURCES:
                 try:
                     found = fetch(name, self.timeout)

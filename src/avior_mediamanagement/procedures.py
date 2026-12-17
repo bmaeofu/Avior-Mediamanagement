@@ -34,6 +34,7 @@ from .rules import (
     series_label,
 )
 from .library import MovieFile, normalize_title, sidecar_series_fields
+from .series_catalog import EpisodeGuide
 
 # The three sources a question can draw on.
 SCOPES = ("all", "library", "epg", "timer")
@@ -1287,7 +1288,7 @@ def series_episodes(
     library: Iterable[MovieFile],
     patterns: Sequence[object] = (),
     indexed_metadata: Mapping[str, Mapping[str, object]] | None = None,
-    episode_guide: Mapping[int, tuple[int, int]] | None = None,
+    episode_guide: EpisodeGuide | Mapping[int, tuple[int, int]] | None = None,
     limit: int = 500,
     offset: int = 0,
     today: date | None = None,
@@ -1402,15 +1403,18 @@ def series_episodes(
             season = season_number(movie.path.stem, patterns) or season_from_path(
                 movie.path
             )
-            # A running number is not a season/episode pair. "Die Heiland (7)"
-            # is S2E1 because season 1 has six episodes. Only the cached
-            # fernsehserien.de guide knows the season boundaries; the file and
-            # folder take precedence when they do name a season.
-            guide_pair = (
-                episode_guide.get(int(number))
-                if episode_guide is not None and number is not None
-                else None
-            )
+            # Episode titles are the reliable guide key; the running number
+            # ("Die Heiland (7)" -> S2E1 because season 1 has six episodes) is
+            # only the fallback when no title exists. The file name and folder
+            # take precedence when they already name a season.
+            if episode_guide is None:
+                guide_pair = None
+            elif isinstance(episode_guide, EpisodeGuide):
+                guide_pair = episode_guide.lookup(title=episode, number=number)
+            else:
+                guide_pair = (
+                    episode_guide.get(int(number)) if number is not None else None
+                )
             marker_episode = episode_in_season_number(movie.path.stem, patterns)
             held[key] = {
                 "episode": episode,

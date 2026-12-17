@@ -1314,11 +1314,19 @@ def test_series_episodes_marker_carries_season_and_episode() -> None:
     assert all(row["number"] is None for row in result["library"])
 
 
-def test_series_episodes_uses_sidecar_episode_number_for_guide() -> None:
-    """Die Kanzlei (83_91) carries Episode=83 in the sidecar, not as bare (83)."""
+def test_series_episodes_uses_episode_title_before_running_number() -> None:
+    """Episode titles resolve guide rows even when (86_91) is misleading."""
     from avior_mediamanagement.config import load_config
+    from avior_mediamanagement.series_catalog import EpisodeGuide
 
     patterns = load_config("config.example.yaml", {}).series.episode_patterns
+    guide = EpisodeGuide.from_entries(
+        [
+            {"running": 80, "season": 7, "episode": 2, "title": "Verfolgt"},
+            {"running": 83, "season": 7, "episode": 5, "title": "Spurwechsel"},
+            {"running": 86, "season": 7, "episode": 8, "title": "Strafstoß"},
+        ]
+    )
     library = [
         recording("Die Kanzlei (S02_E01) - Schräge Vögel"),
         recording("Die Kanzlei (83_91) - Spurwechsel"),
@@ -1331,10 +1339,7 @@ def test_series_episodes_uses_sidecar_episode_number_for_guide() -> None:
             "series_name": "Die Kanzlei",
             "episode_number": number,
         }
-        for movie, number in zip(
-            library,
-            (None, "83", None, "86", "80"),
-        )
+        for movie, number in zip(library, (None, None, None, "12", None))
     }
 
     result = series_episodes(
@@ -1344,36 +1349,52 @@ def test_series_episodes_uses_sidecar_episode_number_for_guide() -> None:
         library=library,
         patterns=patterns,
         indexed_metadata=metadata,
-        episode_guide={80: (7, 2), 83: (7, 5), 86: (7, 8)},
+        episode_guide=guide,
         today=date(2026, 12, 17),
     )
 
     rows = {row["episode"]: row for row in result["library"]}
     assert (
-        rows["Schräge Vögel"]["number"],
         rows["Schräge Vögel"]["season"],
         rows["Schräge Vögel"]["episode_in_season"],
-    ) == (None, 2, 1)
+    ) == (2, 1)
     assert (
-        rows["Stolz und Vorurteil"]["number"],
         rows["Stolz und Vorurteil"]["season"],
         rows["Stolz und Vorurteil"]["episode_in_season"],
-    ) == (None, 1, 10)
+    ) == (1, 10)
     assert (
-        rows["Spurwechsel"]["number"],
         rows["Spurwechsel"]["season"],
         rows["Spurwechsel"]["episode_in_season"],
-    ) == (83, 7, 5)
+    ) == (7, 5)
     assert (
-        rows["Strafstoß"]["number"],
         rows["Strafstoß"]["season"],
         rows["Strafstoß"]["episode_in_season"],
-    ) == (86, 7, 8)
+    ) == (7, 8)
     assert (
-        rows["Verfolgt"]["number"],
         rows["Verfolgt"]["season"],
         rows["Verfolgt"]["episode_in_season"],
-    ) == (80, 7, 2)
+    ) == (7, 2)
+
+    # Without an episode title the cumulative guide order resolves running 83.
+    untitled = series_episodes(
+        "Die Kanzlei",
+        decisions=[],
+        timer_rows=[],
+        library=[recording("Die Kanzlei (83_91)")],
+        patterns=patterns,
+        indexed_metadata={
+            recording("Die Kanzlei (83_91)").path.as_posix(): {
+                "series_name": "Die Kanzlei",
+                "episode_number": "83",
+            }
+        },
+        episode_guide=guide,
+        today=date(2026, 12, 17),
+    )
+    assert (
+        untitled["library"][0]["season"],
+        untitled["library"][0]["episode_in_season"],
+    ) == (7, 5)
 
 
 def test_series_episodes_uses_sidecar_episode_number() -> None:

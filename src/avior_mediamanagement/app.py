@@ -5158,7 +5158,9 @@ def create_app(
         # the running-number rows keep no season until a reload.
         catalog_key = series_key(name, patterns)
         guide = service.series_catalog.get(catalog_key)
-        if guide is None and not service.series_catalog.is_pending(catalog_key):
+        if (guide is None or guide.needs_refresh) and not service.series_catalog.is_pending(
+            catalog_key
+        ):
             asyncio.create_task(
                 asyncio.to_thread(service.series_catalog.ensure, catalog_key, name)
             )
