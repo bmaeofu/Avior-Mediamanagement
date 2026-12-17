@@ -2396,31 +2396,34 @@ def _common_directory(directories: set[str]) -> str | None:
     return str(PurePosixPath(*shared)) if shared else None
 
 
-def _series_catalog(
+@dataclass(frozen=True, slots=True)
+class SeriesCatalogRecord:
+    genre: str
+    year: int | None
+    recorded_date: str | None
+    path: str
+
+
+@dataclass(frozen=True, slots=True)
+class SeriesCatalogBase:
+    rows: tuple[dict[str, object], ...]
+    members: dict[str, tuple[SeriesCatalogRecord, ...]]
+    genres: tuple[str, ...]
+
+
+def series_catalog_base(
     movies: Iterable[MovieFile],
     episode_patterns: Sequence[object],
     indexed_metadata: Mapping[str, Mapping[str, object]],
-    *,
-    genre_needle: str = "",
-    year_from: int | None = None,
-    year_to: int | None = None,
-    date_from: str = "",
-    date_to: str = "",
-    mark_status_ids: frozenset[int] | None = None,
-    tmdb_of: Callable[[str], int | None] | None = None,
-) -> tuple[
-    list[dict[str, object]],
-    dict[str, tuple[str, set[str], set[str], bool]],
-    dict[str, set[str]],
-]:
+) -> SeriesCatalogBase:
     """One pass over the library: which works are series, and their facts.
 
     A work is a series from two distinct episodes on; copies of one episode
     collapse into one key, so a film cannot become a series. The row carries the
     series-level fields a question needs (predominant genre, first/last
-    production year, recorded range) plus the per-record membership the caller's
-    filters decide (`matched`). Both the Series tab and the chat's query source
-    start here, so their counts cannot drift apart.
+    production year, recorded range) and the per-record membership the caller's
+    filters decide. Both the Series tab and the chat's query source start here,
+    so their counts cannot drift apart.
     """
     library_movies = tuple(movies)
     metadata_rows = indexed_metadata or {}
@@ -2441,8 +2444,8 @@ def _series_catalog(
         if key
     )
 
-    # Keep full-library counts separate from the per-record filter membership.
-    aggregates: dict[str, tuple[str, set[str], set[str], bool]] = {}
+    aggregates: dict[str, tuple[str, set[str], set[str]]] = {}
+    members: dict[str, list[SeriesCatalogRecord]] = {}
     # One indexed recording per series, so "move the whole series" has a source
     # the move route can validate before it expands to every episode.
     first_paths: dict[str, str] = {}
@@ -2463,9 +2466,9 @@ def _series_catalog(
             continue
         aggregate = aggregates.get(key)
         if aggregate is None:
-            name, episode_keys, season_keys, matched = name, set(), set(), False
+            name, episode_keys, season_keys = name, set(), set()
         else:
-            name, episode_keys, season_keys, matched = aggregate
+            name, episode_keys, season_keys = aggregate
 
         episode_number = _episode_number_for(movie, metadata_rows)
         episode_key = episode_identity_key(
@@ -2504,26 +2507,16 @@ def _series_catalog(
                 stamp if low is None or stamp < low else low,
                 stamp if high is None or stamp > high else high,
             ]
-
-        record_matches = True
-        if genre_needle and genre_needle not in genre.casefold():
-            record_matches = False
-        if year_from is not None or year_to is not None:
-            if year is None or (year_from is not None and year < year_from):
-                record_matches = False
-            if year is None or (year_to is not None and year > year_to):
-                record_matches = False
-        if mark_status_ids is not None and (
-            tmdb_of is None or tmdb_of(movie.path.as_posix()) not in mark_status_ids
-        ):
-            record_matches = False
-        if date_from or date_to:
-            recorded_date = recorded_at[:10] if recorded_at is not None else None
-            if date_from and (recorded_date is None or recorded_date < date_from):
-                record_matches = False
-            if date_to and (recorded_date is None or recorded_date > date_to):
-                record_matches = False
-        aggregates[key] = (name, episode_keys, season_keys, matched or record_matches)
+        recorded_date = recorded_at[:10] if recorded_at else None
+        members.setdefault(key, []).append(
+            SeriesCatalogRecord(
+                genre=genre,
+                year=year,
+                recorded_date=recorded_date,
+                path=movie.path.as_posix(),
+            )
+        )
+        aggregates[key] = (name, episode_keys, season_keys)
         first_paths.setdefault(key, movie.path.as_posix())
         directories.setdefault(key, set()).add(movie.path.parent.as_posix())
 
@@ -2536,7 +2529,7 @@ def _series_catalog(
         folded = sorted(counts.items(), key=lambda item: (-item[1], item[0]))[0][0]
         return labels.get(folded, folded)
 
-    all_rows = [
+    rows = [
         {
             "key": key,
             "name": name,
@@ -2551,17 +2544,30 @@ def _series_catalog(
             "recorded_from": date_bounds.get(key, [None, None])[0],
             "recorded_to": date_bounds.get(key, [None, None])[1],
         }
-        for key, (name, episodes, seasons, matched) in aggregates.items()
+        for key, (name, episodes, seasons) in aggregates.items()
         if len(episodes) >= 2
     ]
-    return all_rows, aggregates, record_genres
+    row_keys = [str(row["key"]) for row in rows]
+    genres = tuple(
+        sorted(
+            {
+                genre
+                for key in row_keys
+                for genre in record_genres.get(key, set())
+                if genre
+            }
+        )
+    )
+    return SeriesCatalogBase(
+        rows=tuple(rows),
+        members={key: tuple(members.get(key, ())) for key in row_keys},
+        genres=genres,
+    )
 
 
-def library_series(
-    movies: Iterable[MovieFile],
+def filter_series_catalog(
+    base: SeriesCatalogBase,
     *,
-    episode_patterns: Sequence[object] = (),
-    indexed_metadata: Mapping[str, Mapping[str, object]] | None = None,
     mark_status_ids: frozenset[int] | None = None,
     tmdb_of: Callable[[str], int | None] | None = None,
     genre_filter: str | None = None,
@@ -2578,23 +2584,38 @@ def library_series(
     limit: int = 100,
     offset: int = 0,
 ) -> dict[str, object]:
-    """Catalog recognized series with full counts and per-record filters."""
+    """Filter, sort and page a cached series catalog snapshot."""
     # "der bozen" finds "Der Bozen-Krimi"; runs of spaces collapse like everywhere
     # else, so a pasted name with two spaces still matches.
     name_needle = " ".join((name_filter or "").split()).casefold()
     genre_needle = (genre_filter or "").strip().casefold()
-    all_rows, aggregates, record_genres = _series_catalog(
-        movies,
-        episode_patterns,
-        indexed_metadata or {},
-        genre_needle=genre_needle,
-        year_from=year_from,
-        year_to=year_to,
-        date_from=(from_date or "").strip(),
-        date_to=(to_date or "").strip(),
-        mark_status_ids=mark_status_ids,
-        tmdb_of=tmdb_of,
-    )
+    date_from = (from_date or "").strip()
+    date_to = (to_date or "").strip()
+
+    def record_matches(record: SeriesCatalogRecord) -> bool:
+        if genre_needle and genre_needle not in record.genre.casefold():
+            return False
+        if year_from is not None or year_to is not None:
+            if record.year is None:
+                return False
+            if year_from is not None and record.year < year_from:
+                return False
+            if year_to is not None and record.year > year_to:
+                return False
+        if mark_status_ids is not None and (
+            tmdb_of is None or tmdb_of(record.path) not in mark_status_ids
+        ):
+            return False
+        if date_from or date_to:
+            if date_from and (
+                record.recorded_date is None or record.recorded_date < date_from
+            ):
+                return False
+            if date_to and (
+                record.recorded_date is None or record.recorded_date > date_to
+            ):
+                return False
+        return True
 
     def within_counts(row: Mapping[str, object]) -> bool:
         episodes = int(row["episodes"])
@@ -2609,14 +2630,28 @@ def library_series(
             return False
         return True
 
+    record_filters_active = (
+        bool(genre_needle)
+        or year_from is not None
+        or year_to is not None
+        or mark_status_ids is not None
+        or bool(date_from)
+        or bool(date_to)
+    )
     # The filter picks which of those rows match; the full number stays visible
     # so "12 of 623 series" is answerable without clearing the filters.
     rows = [
         row
-        for row in all_rows
-        if aggregates[row["key"]][3]
+        for row in base.rows
+        if within_counts(row)
         and (not name_needle or name_needle in str(row["name"]).casefold())
-        and within_counts(row)
+        and (
+            not record_filters_active
+            or any(
+                record_matches(record)
+                for record in base.members.get(str(row["key"]), ())
+            )
+        )
     ]
     valid_sorts = {
         "name",
@@ -2667,24 +2702,59 @@ def library_series(
     bounded = max(1, min(limit, 500))
     start = max(0, offset)
     page = rows[start : start + bounded]
-    catalog_genres = sorted(
-        {
-            genre
-            for row in all_rows
-            for genre in record_genres.get(str(row["key"]), set())
-            if genre
-        }
-    )
     return {
         "series": page,
         "total": len(rows),
-        "total_all": len(all_rows),
-        "genres": catalog_genres,
+        "total_all": len(base.rows),
+        "genres": list(base.genres),
         "returned": len(page),
         "limit": bounded,
         "offset": start,
         "sort": sort_value,
     }
+
+
+def library_series(
+    movies: Iterable[MovieFile],
+    *,
+    episode_patterns: Sequence[object] = (),
+    indexed_metadata: Mapping[str, Mapping[str, object]] | None = None,
+    mark_status_ids: frozenset[int] | None = None,
+    tmdb_of: Callable[[str], int | None] | None = None,
+    genre_filter: str | None = None,
+    name_filter: str | None = None,
+    year_from: int | None = None,
+    year_to: int | None = None,
+    from_date: str | None = None,
+    to_date: str | None = None,
+    min_episodes: int | None = None,
+    max_episodes: int | None = None,
+    min_seasons: int | None = None,
+    max_seasons: int | None = None,
+    sort: str = "name",
+    limit: int = 100,
+    offset: int = 0,
+) -> dict[str, object]:
+    """Catalog recognized series with full counts and per-record filters."""
+    base = series_catalog_base(movies, episode_patterns, indexed_metadata or {})
+    return filter_series_catalog(
+        base,
+        mark_status_ids=mark_status_ids,
+        tmdb_of=tmdb_of,
+        genre_filter=genre_filter,
+        name_filter=name_filter,
+        year_from=year_from,
+        year_to=year_to,
+        from_date=from_date,
+        to_date=to_date,
+        min_episodes=min_episodes,
+        max_episodes=max_episodes,
+        min_seasons=min_seasons,
+        max_seasons=max_seasons,
+        sort=sort,
+        limit=limit,
+        offset=offset,
+    )
 
 
 def series_query_rows(
@@ -2698,9 +2768,7 @@ def series_query_rows(
     included - an account's mark is per work and the catalogue filters it per
     record, so a series-level status would be a different answer.
     """
-    all_rows, _aggregates, _genres = _series_catalog(
-        movies, episode_patterns, indexed_metadata
-    )
+    base = series_catalog_base(movies, episode_patterns, indexed_metadata)
     return [
         {
             "name": row["name"],
@@ -2712,7 +2780,7 @@ def series_query_rows(
             "recorded_from": row["recorded_from"],
             "recorded_to": row["recorded_to"],
         }
-        for row in all_rows
+        for row in base.rows
     ]
 
 

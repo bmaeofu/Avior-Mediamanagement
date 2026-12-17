@@ -156,6 +156,7 @@ class LibraryMetadataWorker:
         self.lock = threading.RLock()
         self._snapshot: LibraryIndex | None = None
         self._revision = 0
+        self._rows_revision = 0
         self._processed = 0
         self._total = 0
         self._warm_processed = 0
@@ -170,6 +171,10 @@ class LibraryMetadataWorker:
     @property
     def progress(self) -> tuple[int, int]:
         return self._processed, self._total
+
+    @property
+    def rows_revision(self) -> int:
+        return self._rows_revision
 
     @property
     def warm_progress(self) -> tuple[int, int]:
@@ -232,6 +237,7 @@ class LibraryMetadataWorker:
     def _replace_rows(self, rows: dict[str, dict[str, object]]) -> None:
         with self.lock:
             self.rows = rows
+            self._rows_revision += 1
 
     def _merge_rows(self, rows: Sequence[Mapping[str, object]]) -> None:
         with self.lock:
@@ -242,6 +248,7 @@ class LibraryMetadataWorker:
                     self.rows[path] = dict(row)
                 else:
                     current.update(row)
+            self._rows_revision += 1
 
     def _read_ratings_batch(
         self, movies: Sequence[MovieFile]

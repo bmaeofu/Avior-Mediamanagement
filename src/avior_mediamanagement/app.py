@@ -1015,6 +1015,12 @@ class TimerApplication:
         # The genre count walks every recording once; it is kept beside the index
         # it describes so it is not recounted for every search.
         self._genres_known: tuple[LibraryIndex, int] | None = None
+        # The series catalog base walks every recording; cache it per library
+        # object, metadata row revision and configured episode patterns.
+        self._series_catalog_cache: procedures_module.SeriesCatalogBase | None = None
+        self._series_catalog_cache_library: LibraryIndex | None = None
+        self._series_catalog_cache_revision = -1
+        self._series_catalog_cache_patterns: tuple[tuple[str, str], ...] = ()
         # The restored index contains what the last scan saw. Starting from empty
         # counters made a complete library look like it covered no root at all.
         restored = self.last_library
@@ -3209,6 +3215,32 @@ class TimerApplication:
                 stops[_event_key(event)] = event.stop
         return stops
 
+    def series_catalog_base(self) -> procedures_module.SeriesCatalogBase | None:
+        """The filter-independent series catalog, reused until its inputs change."""
+        library = self.last_library
+        if library is None:
+            return None
+        worker = self.library_metadata_worker
+        patterns = self.config.series.episode_patterns
+        pattern_key = tuple((entry.name, entry.pattern) for entry in patterns)
+        with worker.lock:
+            revision = worker.rows_revision
+            if (
+                self._series_catalog_cache is not None
+                and self._series_catalog_cache_library is library
+                and self._series_catalog_cache_revision == revision
+                and self._series_catalog_cache_patterns == pattern_key
+            ):
+                return self._series_catalog_cache
+            base = procedures_module.series_catalog_base(
+                library.movies, patterns, worker.rows
+            )
+            self._series_catalog_cache = base
+            self._series_catalog_cache_library = library
+            self._series_catalog_cache_revision = revision
+            self._series_catalog_cache_patterns = pattern_key
+            return base
+
     def series_genres(self) -> dict[str, str]:
         """Genre per recorded series, rebuilt when the library changes."""
         library = self.last_library
@@ -4561,8 +4593,6 @@ def create_app(
                 service.media_marks.status_ids(mark_user, mark_status)
             )
 
-        library = service.last_library
-        movies = library.movies if library is not None else ()
         metadata_worker = service.library_metadata_worker
         indexed_count, indexed_total = metadata_worker.progress
         metadata_complete = metadata_worker.complete
@@ -4571,27 +4601,36 @@ def create_app(
         )
 
         def catalog() -> dict[str, object]:
-            with metadata_worker.lock:
-                return procedures_module.library_series(
-                    movies,
-                    episode_patterns=service.config.series.episode_patterns,
-                    indexed_metadata=metadata_worker.rows,
-                    mark_status_ids=mark_status_ids,
-                    tmdb_of=service.works.tmdb_for if mark_status_ids is not None else None,
-                    genre_filter=genre,
-                    name_filter=q,
-                    year_from=year_from,
-                    year_to=year_to,
-                    from_date=from_date,
-                    to_date=to_date,
-                    min_episodes=min_episodes,
-                    max_episodes=max_episodes,
-                    min_seasons=min_seasons,
-                    max_seasons=max_seasons,
-                    sort=sort,
-                    limit=limit,
-                    offset=offset,
+            base = service.series_catalog_base()
+            if base is None:
+                base = procedures_module.series_catalog_base(
+                    (), service.config.series.episode_patterns, {}
                 )
+            tmdb_of = None
+            if mark_status_ids is not None:
+                tmdb_by_path = {
+                    str(path): int(row["tmdb_id"])
+                    for path, row in service.works.path_ratings().items()
+                }
+                tmdb_of = tmdb_by_path.get
+            return procedures_module.filter_series_catalog(
+                base,
+                mark_status_ids=mark_status_ids,
+                tmdb_of=tmdb_of,
+                genre_filter=genre,
+                name_filter=q,
+                year_from=year_from,
+                year_to=year_to,
+                from_date=from_date,
+                to_date=to_date,
+                min_episodes=min_episodes,
+                max_episodes=max_episodes,
+                min_seasons=min_seasons,
+                max_seasons=max_seasons,
+                sort=sort,
+                limit=limit,
+                offset=offset,
+            )
 
         result = await asyncio.to_thread(catalog)
         result["metadata_index"] = {

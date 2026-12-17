@@ -626,6 +626,97 @@ def test_library_metadata_filters_and_sorts_across_the_full_index(tmp_path: Path
     assert by_recorded["recordings"][0]["recorded_at"] == "2026-11-20T19:38:00"
 
 
+
+def test_series_catalog_cache_reuses_base_and_invalidates(tmp_path: Path) -> None:
+    movies = tuple(
+        MovieFile(
+            path=Path(f"/media/tv/{name}.mkv"),
+            canonical_key=normalize_title(name),
+            aliases=(),
+            year=None,
+            log_status="unknown",
+            metadata=None,
+            duration_seconds=None,
+            width=None,
+            height=None,
+            audio_codecs=(),
+            audio_channels=(),
+            modified=float(index + 1),
+        )
+        for index, name in enumerate(
+            (
+                "Alpha - First episode",
+                "Alpha - Second episode",
+                "Beta - First episode",
+                "Beta - Second episode",
+            )
+        )
+    )
+    library = build_index(
+        movies,
+        scanned_roots=("/media/tv",),
+        root_counts={"/media/tv": len(movies)},
+    )
+    config_path = tmp_path / "config.yaml"
+    write_config(config_path)
+    app = create_app(
+        config_path,
+        tmp_path / "state",
+        client=FakeDvbms(),
+        library_scanner=lambda _roots, **_kwargs: library,
+        start_scheduler=False,
+    )
+    service = app.state.timer_service
+    service.last_library = library
+    service.library_metadata_worker._replace_rows(
+        {
+            movie.path.as_posix(): {
+                "path": movie.path.as_posix(),
+                "video_mtime": movie.modified,
+                "genre": "crime" if movie.path.stem.startswith("Alpha") else "doku",
+                "year": 2024,
+                "series_name": "",
+                "series_name_source": "",
+                "recorded_at": "",
+            }
+            for movie in movies
+        }
+    )
+
+    first = service.series_catalog_base()
+    second = service.series_catalog_base()
+
+    assert first is not None
+    assert second is first
+
+    alpha_paths = [
+        movie.path.as_posix()
+        for movie in movies
+        if movie.path.stem.startswith("Alpha")
+    ]
+    service.library_metadata_worker._merge_rows(
+        [{"path": path, "genre": "doku"} for path in alpha_paths]
+    )
+    changed = service.series_catalog_base()
+
+    assert changed is not None
+    assert changed is not first
+    alpha_row = next(row for row in changed.rows if row["name"] == "Alpha")
+    assert alpha_row["genre"] == "doku"
+
+    replacement = build_index(
+        movies,
+        scanned_roots=("/media/tv",),
+        root_counts={"/media/tv": len(movies)},
+    )
+    assert replacement is not library
+    service.last_library = replacement
+    replaced = service.series_catalog_base()
+
+    assert replaced is not None
+    assert replaced is not changed
+
+
 def test_library_series_route_filters_sorts_and_pages(tmp_path: Path) -> None:
     names = (
         "Alpha - First episode",
@@ -667,7 +758,9 @@ def test_library_series_route_filters_sorts_and_pages(tmp_path: Path) -> None:
     )
     service = app.state.timer_service
     ids_by_path = {movie.path.as_posix(): index for index, movie in enumerate(movies, 11)}
-    service.works.tmdb_for = lambda path: ids_by_path.get(path)
+    service.works.path_ratings = lambda: {
+        path: {"tmdb_id": tmdb_id} for path, tmdb_id in ids_by_path.items()
+    }
     service.library_metadata.upsert_batch(
         [
             {

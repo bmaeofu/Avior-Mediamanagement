@@ -1844,6 +1844,97 @@ def test_library_series_counts_known_seasons_and_leaves_unknown_missing() -> Non
     assert rows["SOKO Wismar"]["seasons"] is None
 
 
+
+def test_series_catalog_base_filters_reused_for_different_queries() -> None:
+    import avior_mediamanagement.procedures as procedures_module
+    from avior_mediamanagement.config import load_config
+
+    patterns = load_config("config.example.yaml", {}).series.episode_patterns
+    library = [
+        recording("Alpha - Erste Folge"),
+        recording("Alpha - Zweite Folge"),
+        recording("Beta - Erste Folge"),
+        recording("Beta - Zweite Folge"),
+    ]
+    indexed_metadata = {
+        library[0].path.as_posix(): {
+            "series_name": "Alpha",
+            "genre": "crime",
+            "year": 2024,
+            "recorded_at": "2026-11-20T20:00:00",
+        },
+        library[1].path.as_posix(): {
+            "series_name": "Alpha",
+            "genre": "drama",
+            "year": 2020,
+            "recorded_at": "2025-01-01T20:00:00",
+        },
+        library[2].path.as_posix(): {
+            "series_name": "Beta",
+            "genre": "doku",
+            "year": 2019,
+            "recorded_at": "2024-05-01T20:00:00",
+        },
+        library[3].path.as_posix(): {
+            "series_name": "Beta",
+            "genre": "doku",
+            "year": 2019,
+            "recorded_at": "2024-05-02T20:00:00",
+        },
+    }
+    ids_by_path = {
+        library[0].path.as_posix(): 1,
+        library[1].path.as_posix(): 2,
+        library[2].path.as_posix(): 3,
+        library[3].path.as_posix(): 4,
+    }
+
+    base = procedures_module.series_catalog_base(library, patterns, indexed_metadata)
+    original_rows = base.rows
+    original_names = [row["name"] for row in original_rows]
+    assert original_names == ["Alpha", "Beta"]
+
+    filtered = procedures_module.filter_series_catalog(
+        base,
+        mark_status_ids=frozenset({1}),
+        tmdb_of=ids_by_path.get,
+        genre_filter="crime",
+        year_from=2024,
+        year_to=2024,
+        from_date="2026-11-20",
+        to_date="2026-11-20",
+        sort="episodes",
+        limit=1,
+        offset=0,
+    )
+    assert [row["name"] for row in filtered["series"]] == ["Alpha"]
+    assert filtered["total"] == 1
+    assert filtered["total_all"] == 2
+    assert filtered["genres"] == ["crime", "doku", "drama"]
+    assert filtered["returned"] == 1
+    assert filtered["sort"] == "episodes"
+
+    paged = procedures_module.filter_series_catalog(
+        base,
+        name_filter="a",
+        min_episodes=2,
+        max_episodes=2,
+        sort="name-desc",
+        limit=1,
+        offset=1,
+    )
+    assert [row["name"] for row in paged["series"]] == ["Alpha"]
+    assert paged["total"] == 2
+    assert paged["total_all"] == 2
+    assert paged["returned"] == 1
+    assert paged["offset"] == 1
+
+    assert base.rows is original_rows
+    assert [row["name"] for row in base.rows] == original_names
+    assert base.rows[0]["genre"] == "crime"
+    assert base.rows[1]["genre"] == "doku"
+
+
 def test_library_series_filters_membership_but_keeps_full_counts() -> None:
     import avior_mediamanagement.procedures as procedures_module
     from avior_mediamanagement.config import load_config
