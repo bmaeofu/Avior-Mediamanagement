@@ -1287,6 +1287,53 @@ def test_series_episodes_keeps_year_suffix_on_known_episode() -> None:
     assert result["library_count"] == 3
     assert "Am Abgrund" in {row["episode"] for row in result["library"]}
 
+def test_series_episodes_uses_sidecar_episode_number() -> None:
+    """(1/2) and (2/2) are two episodes: the sidecar says Episode=1/2.
+
+    Both real .txt files carry the same Info text, so the episode title
+    alone would collapse them; DVBViewer's Episode field is the identity.
+    Without a sidecar number a marker stands in when there is no episode
+    title at all ("Babylon Berlin (29)" vs "(30)").
+    """
+    from avior_mediamanagement.config import load_config
+
+    patterns = load_config("config.example.yaml", {}).series.episode_patterns
+    library = [
+        recording("Das Geheimnis der Bibel (1_2) - Auf der Jagd nach verschollenen Papyri"),
+        recording("Das Geheimnis der Bibel (2_2) - Auf der Jagd nach verschollenen Papyri"),
+    ]
+    metadata = {
+        movie.path.as_posix(): {"episode_number": number}
+        for movie, number in zip(library, ("1", "2"))
+    }
+    result = series_episodes(
+        "Das Geheimnis der Bibel",
+        decisions=[],
+        timer_rows=[],
+        library=library,
+        patterns=patterns,
+        indexed_metadata=metadata,
+        today=date(2026, 12, 16),
+    )
+
+    assert result["library_count"] == 2
+    assert all(row["copies"] == 1 for row in result["library"])
+
+    # No episode title at all: the marker is the only identity available.
+    untitled = series_episodes(
+        "Babylon Berlin",
+        decisions=[],
+        timer_rows=[],
+        library=[
+            recording("Babylon Berlin (29)"),
+            recording("Babylon Berlin (30)"),
+        ],
+        patterns=patterns,
+        today=date(2026, 12, 16),
+    )
+    assert untitled["library_count"] == 2
+
+
 def test_library_series_deduplicates_year_variants_for_known_episode() -> None:
     import avior_mediamanagement.procedures as procedures_module
     from avior_mediamanagement.config import load_config
@@ -1377,8 +1424,8 @@ def test_a_part_marker_names_the_episode_not_the_series() -> None:
     ]
     assert result["series"][0]["episodes"] == 2
 
-def test_part_markers_in_the_series_head_are_distinct_episodes() -> None:
-    """(1_4) and (2_4) under one episode title are two episodes, not copies."""
+def test_part_markers_in_the_series_head_do_not_split_an_episode() -> None:
+    """(1_4) and (2_4) under one episode title are parts, not episodes."""
     import avior_mediamanagement.procedures as procedures_module
     from dataclasses import replace
 
@@ -1402,7 +1449,13 @@ def test_part_markers_in_the_series_head_are_distinct_episodes() -> None:
         ),
     ]
 
-    result = procedures_module.library_series(library, episode_patterns=patterns)
+    metadata = {
+        movie.path.as_posix(): {"episode_number": number}
+        for movie, number in zip(library, ("1", "2"))
+    }
+    result = procedures_module.library_series(
+        library, episode_patterns=patterns, indexed_metadata=metadata
+    )
 
     assert [row["name"] for row in result["series"]] == ["Advent in den Höfen"]
     assert result["series"][0]["episodes"] == 2

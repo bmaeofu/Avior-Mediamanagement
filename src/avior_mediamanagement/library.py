@@ -606,12 +606,12 @@ def _nfo_year_runtime(path: str, modified: float) -> tuple[int | None, int | Non
 @lru_cache(maxsize=8192)
 def _sidecar_series_fields(
     path: str, modified: float
-) -> tuple[str | None, str | None]:
+) -> tuple[str | None, str | None, str | None]:
     try:
         text = read_text_file(Path(path))
     except OSError:
-        return None, None
-    title = series = None
+        return None, None, None
+    title = series = episode = None
     for line in text.splitlines():
         key, separator, value = line.partition("=")
         if not separator:
@@ -622,18 +622,26 @@ def _sidecar_series_fields(
             title = value
         elif field == "series" and series is None:
             series = value
-    return title, series
+        elif field == "episode" and episode is None:
+            episode = value
+    return title, series, episode
 
 
-def sidecar_series_fields(recording: Path) -> tuple[str | None, str | None]:
-    """The `.txt` Title and Series fields, cached per sidecar version."""
+def sidecar_series_fields(
+    recording: Path,
+) -> tuple[str | None, str | None, str | None]:
+    """The `.txt` Title, Series and Episode fields, cached per sidecar version.
+
+    Episode is DVBViewer's own episode number ("Episode=2" for "(2/2)"), the
+    reliable identity when several parts share the same Info text.
+    """
     path = sidecar_path(recording, "txt")
     if path is None:
-        return None, None
+        return None, None, None
     try:
         modified = path.stat().st_mtime
     except OSError:
-        return None, None
+        return None, None, None
     return _sidecar_series_fields(str(path), modified)
 
 

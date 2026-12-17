@@ -75,7 +75,7 @@ def mark_candidates(
         keys.append(f"tmdb:{tmdb}")
 
     if not sidecar_known and (sidecar_title is None or sidecar_series is None):
-        title_from_sidecar, series_from_sidecar = sidecar_series_fields(recording)
+        title_from_sidecar, series_from_sidecar, _episode_from_sidecar = sidecar_series_fields(recording)
         if sidecar_title is None:
             sidecar_title = title_from_sidecar
         if sidecar_series is None:

@@ -45,7 +45,7 @@ def read_movie_metadata(
     """Extract the existing sidecar and log facts for one scanned video."""
     sidecar_year, sidecar_info, txt_duration = sidecar_fields(movie.path)
     info_line = sidecar_info or movie.info_line
-    title, series_field = sidecar_series_fields(movie.path)
+    title, series_field, _episode_field = sidecar_series_fields(movie.path)
     series_name = title or series_field or ""
     series_name_source = "title" if title else "series" if series_field else ""
     facts = log_facts_for(
@@ -308,7 +308,7 @@ class LibraryMetadataWorker:
                     continue
             except OSError:
                 continue
-            title, series = sidecar_series_fields(movie.path)
+            title, series, _episode = sidecar_series_fields(movie.path)
             rows.append(
                 {
                     "path": movie.path.as_posix(),

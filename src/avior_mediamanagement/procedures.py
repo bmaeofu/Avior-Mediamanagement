@@ -32,7 +32,7 @@ from .rules import (
     series_key,
     series_label,
 )
-from .library import MovieFile, normalize_title
+from .library import MovieFile, normalize_title, sidecar_series_fields
 
 # The three sources a question can draw on.
 SCOPES = ("all", "library", "epg", "timer")
@@ -1214,6 +1214,49 @@ def _series_production_number(
     return None
 
 
+_YEAR_ONLY_RE = re.compile(r"\(\s*(?:19|20)\d{2}\s*\)")
+
+
+def _episode_number_for(
+    movie: MovieFile, metadata_rows: Mapping[str, Mapping[str, object]]
+) -> str | None:
+    """DVBViewer's Episode= value from the cache, then from the sidecar."""
+    row = metadata_rows.get(movie.path.as_posix())
+    if row is not None:
+        value = row.get("episode_number")
+        if value is not None:
+            return str(value)
+    return sidecar_series_fields(movie.path)[2]
+
+
+def episode_identity_key(
+    episode: str,
+    title: str,
+    patterns: Sequence[object],
+    *,
+    episode_number: str | None = None,
+) -> str:
+    """Group identity: the cached sidecar Episode number when present.
+
+    The `.txt` is authoritative: "Das Geheimnis der Bibel (1/2)" and "(2/2)"
+    both say "Auf der Jagd nach verschollenen Papyri", but carry Episode=1
+    and Episode=2 -> two episodes. A file-name marker alone is never counted
+    as an episode; it only stands in when no sidecar number exists and the
+    title carries no episode text ("Babylon Berlin (29)").
+    """
+    if episode_number and episode_number.strip().isdigit():
+        return f"#{int(episode_number)}"
+    key = normalize_title(episode)
+    if not key:
+        segments = [segment.strip() for segment in title.split(" - ") if segment.strip()]
+        for segment in segments[:-1] if len(segments) > 1 else segments:
+            marker = _marker_match(segment, patterns)
+            if marker is not None:
+                key = normalize_title(marker.group(0))
+                break
+    return key
+
+
 def movie_genre(movie: MovieFile, heads: Mapping[str, int] | None = None) -> str:
     """The recording's genre: its directory, its title, or its recurrence."""
     genre = library_genre(movie.path, movie.path.stem, info_line=movie.info_line or "")
@@ -1336,8 +1379,12 @@ def series_episodes(
         heads.append(label)
         if not head_matches(label):
             continue
+        _key, _label, raw_episode = parts_of_movie(movie)
         episode = episode or movie.path.stem
-        key = normalize_title(episode)
+        episode_number = _episode_number_for(movie, metadata_rows)
+        key = episode_identity_key(
+            raw_episode, movie.path.stem, patterns, episode_number=episode_number
+        )
         entry = held.get(key)
         if entry is None:
             number = _series_production_number(
@@ -2399,20 +2446,12 @@ def _series_catalog(
         else:
             name, episode_keys, season_keys, matched = aggregate
 
-        episode_key = normalize_title(episode or movie.path.stem)
-        # The marker distinguishes episodes under one title: "(1_4)" and
-        # "(2_4)" are two episodes even when both carry the same episode
-        # name, and a bare counter ("Babylon Berlin (29)") needs no title.
-        # A plain year suffix is not a marker and must not split copies.
-        segments = [segment.strip() for segment in movie.path.stem.split(" - ") if segment.strip()]
-        marker_text = ""
-        for segment in segments[:-1] if len(segments) > 1 else segments:
-            found = _marker_match(segment, episode_patterns)
-            if found is not None:
-                marker_text = found.group(0)
-                break
-        if marker_text and not re.fullmatch(r"\(\s*(?:19|20)\d{2}\s*\)", marker_text.strip()):
-            episode_key += "|" + normalize_title(marker_text)
+        episode_number = _episode_number_for(movie, metadata_rows)
+        episode_key = episode_identity_key(
+            episode, movie.path.stem, episode_patterns, episode_number=episode_number
+        )
+        if not episode_key:
+            episode_key = normalize_title(movie.path.stem)
         if episode_key:
             episode_keys.add(episode_key)
         # The episode marker first; a folder named "Staffel 4" answers for the
