@@ -2147,6 +2147,20 @@ def test_series_catalog_statuses_enrich_rows_and_sort() -> None:
     assert [row["name"] for row in descending["series"]] == ["Alpha", "Beta", "Gamma"]
     assert all("status" not in row for row in base.rows)
 
+    # Episodes marked under a name work key carry no TMDB id, so the status
+    # filter must also match through the resolved per-path status.
+    beta_paths = {
+        record.path
+        for record in base.members[keys["Beta"]]
+    }
+    by_name_key = procedures_module.filter_series_catalog(
+        base,
+        mark_status_ids=frozenset(),
+        mark_status="schauen",
+        status_of_path=lambda path: "schauen" if path in beta_paths else None,
+    )
+    assert [row["name"] for row in by_name_key["series"]] == ["Beta"]
+
 
 def test_library_series_filters_membership_but_keeps_full_counts() -> None:
     import avior_mediamanagement.procedures as procedures_module

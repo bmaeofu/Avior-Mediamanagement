@@ -4632,12 +4632,30 @@ def create_app(
                 }
                 tmdb_of = tmdb_by_path.get
             series_statuses: dict[str, str | None] | None = None
+            status_by_path: dict[str, str | None] = {}
             if mark_user is not None:
                 # One status per series: the account's stated status of its
                 # episode works (most frequent, ties by status order), else
                 # "neu" when the series has film-database works but none is
                 # classified yet — the same rule the neu filter applies.
-                stated = service.media_marks.statuses_by_tmdb(mark_user)
+                # Episodes are often marked under a name work key without a
+                # TMDB id (marking a whole series writes those), so statuses
+                # are read by resolved work key, not by TMDB id alone.
+                stated_by_key = service.media_marks.statuses_by_work_key(mark_user)
+                classified_ids = frozenset(
+                    service.media_marks.ids_with_any_status(mark_user)
+                )
+                member_paths = [
+                    record.path
+                    for row in base.rows
+                    for record in base.members.get(str(row["key"]), ())
+                ]
+                resolved_keys = service.media_marks.resolve_many(
+                    mark_user,
+                    [service.mark_keys(path) for path in member_paths],
+                )
+                for path, work_key in zip(member_paths, resolved_keys, strict=True):
+                    status_by_path[path] = stated_by_key.get(work_key)
                 status_rank = {
                     status: rank
                     for rank, status in enumerate(
@@ -4646,14 +4664,11 @@ def create_app(
                 }
                 series_statuses = {}
                 for row in base.rows:
-                    member_ids = [
-                        tmdb_by_path.get(record.path)
-                        for record in base.members.get(str(row["key"]), ())
-                    ]
+                    records = base.members.get(str(row["key"]), ())
                     explicit = [
-                        stated[tmdb_id]
-                        for tmdb_id in member_ids
-                        if tmdb_id is not None and tmdb_id in stated
+                        value
+                        for record in records
+                        if (value := status_by_path.get(record.path)) is not None
                     ]
                     if explicit:
                         counts: dict[str, int] = {}
@@ -4666,7 +4681,11 @@ def create_app(
                                 -status_rank.get(value, len(status_rank)),
                             ),
                         )
-                    elif any(tmdb_id is not None for tmdb_id in member_ids):
+                    elif any(
+                        (tmdb_id := tmdb_by_path.get(record.path)) is not None
+                        and tmdb_id not in classified_ids
+                        for record in records
+                    ):
                         series_statuses[str(row["key"])] = "neu"
                     else:
                         series_statuses[str(row["key"])] = None
@@ -4689,6 +4708,8 @@ def create_app(
                 offset=offset,
                 series_ratings=service.series_ratings.all(),
                 series_statuses=series_statuses,
+                mark_status=mark_status,
+                status_of_path=status_by_path.get if status_by_path else None,
             )
 
         result = await asyncio.to_thread(catalog)

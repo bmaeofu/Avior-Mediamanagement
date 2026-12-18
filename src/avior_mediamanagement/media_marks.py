@@ -429,6 +429,21 @@ class MediaMarks:
             ).fetchall()
         return [int(row["tmdb_id"]) for row in rows]
 
+    def statuses_by_work_key(self, username: str) -> dict[str, str]:
+        """Every stated status of one account, keyed by work key, in one read.
+
+        Series episodes are often marked under a ``name:`` work key (no TMDB
+        id in the film database), so the series catalog must read statuses
+        by work key, not only by TMDB id.
+        """
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT work_key, status FROM media_marks WHERE username = ?"
+                " AND status IS NOT NULL ORDER BY work_key",
+                (username,),
+            ).fetchall()
+        return {str(row["work_key"]): str(row["status"]) for row in rows}
+
     def statuses_by_tmdb(self, username: str) -> dict[int, str]:
         """Every stated status of one account, keyed by TMDB id, in one read."""
         with self._lock:

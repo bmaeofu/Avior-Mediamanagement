@@ -2595,6 +2595,8 @@ def filter_series_catalog(
     offset: int = 0,
     series_ratings: Mapping[str, Mapping[str, object]] | None = None,
     series_statuses: Mapping[str, str | None] | None = None,
+    mark_status: str | None = None,
+    status_of_path: Callable[[str], str | None] | None = None,
 ) -> dict[str, object]:
     """Filter, sort and page a cached series catalog snapshot.
 
@@ -2621,10 +2623,18 @@ def filter_series_catalog(
                 return False
             if year_to is not None and record.year > year_to:
                 return False
-        if mark_status_ids is not None and (
-            tmdb_of is None or tmdb_of(record.path) not in mark_status_ids
-        ):
-            return False
+        if mark_status_ids is not None:
+            matched = tmdb_of is not None and tmdb_of(record.path) in mark_status_ids
+            if (
+                not matched
+                and mark_status not in (None, "neu")
+                and status_of_path is not None
+            ):
+                # Episodes marked under a name work key have no TMDB id to
+                # match, but the account's stated status still counts.
+                matched = status_of_path(record.path) == mark_status
+            if not matched:
+                return False
         if date_from or date_to:
             if date_from and (
                 record.recorded_date is None or record.recorded_date < date_from
@@ -2802,6 +2812,8 @@ def library_series(
     offset: int = 0,
     series_ratings: Mapping[str, Mapping[str, object]] | None = None,
     series_statuses: Mapping[str, str | None] | None = None,
+    mark_status: str | None = None,
+    status_of_path: Callable[[str], str | None] | None = None,
 ) -> dict[str, object]:
     """Catalog recognized series with full counts and per-record filters."""
     base = series_catalog_base(movies, episode_patterns, indexed_metadata or {})
@@ -2824,6 +2836,8 @@ def library_series(
         offset=offset,
         series_ratings=series_ratings,
         series_statuses=series_statuses,
+        mark_status=mark_status,
+        status_of_path=status_of_path,
     )
 
 
