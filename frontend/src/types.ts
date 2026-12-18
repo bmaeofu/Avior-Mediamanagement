@@ -394,6 +394,22 @@ export interface SeriesRatingResponse {
   source_url?: string | null;
 }
 
+export interface SeriesRatingSuggestion {
+  query: string;
+  label: string;
+  imdb_id: string | null;
+  source: string;
+  imdb_rating: number | null;
+  imdb_votes: number | null;
+}
+
+export interface SeriesRatingSuggestionsResponse {
+  name: string;
+  suggestions: SeriesRatingSuggestion[];
+  llm_available: boolean;
+  llm_titles: string[];
+}
+
 export interface SeriesCatalogResponse {
   series: SeriesCatalogRow[];
   total: number;

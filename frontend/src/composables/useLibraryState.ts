@@ -7,6 +7,8 @@ import {
   getLibrarySeries,
   getLibrarySuggestions,
   fetchSeriesRating,
+  getSeriesRatingSuggestions,
+  HttpRequestError,
   getSeriesEpisodes,
   moveLibrary,
   rescanLibrary,
@@ -15,7 +17,7 @@ import {
 import { loadLibraryCache, saveLibraryCache } from "../bootCache";
 import { t } from "../i18n";
 import { metadataIndexPresentation } from "../metadataIndexPresentation";
-import type { LibraryResponse, MetadataIndexProgress, SeriesCatalogResponse, SeriesCatalogRow, SeriesResponse } from "../types";
+import type { LibraryResponse, MetadataIndexProgress, SeriesCatalogResponse, SeriesCatalogRow, SeriesRatingResponse, SeriesRatingSuggestion, SeriesResponse } from "../types";
 import {
   AUDIO_FILTER_OPTIONS,
   OWN_RATING_FILTER_OPTIONS,
@@ -679,6 +681,12 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
   const seriesCatalogSortDescending = ref(false);
   const seriesCatalogResult = shallowRef<SeriesCatalogResponse | null>(null);
   const seriesRatingPendingKey = ref<string | null>(null);
+  const seriesRatingDialogOpen = ref(false);
+  const seriesRatingRow = ref<SeriesCatalogRow | null>(null);
+  const seriesRatingManualName = ref("");
+  const seriesRatingSuggestions = ref<SeriesRatingSuggestion[]>([]);
+  const seriesRatingSuggestionsLoading = ref(false);
+  const seriesRatingError = ref("");
   const seriesCatalogLoading = ref(false);
   const seriesCatalogError = ref("");
   const seriesCatalogMetadataPresentation = computed(() =>
@@ -764,30 +772,91 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
     }
   }
 
+  function applySeriesRatingResult(result: SeriesRatingResponse): void {
+    const current = seriesCatalogResult.value;
+    if (!current) return;
+    seriesCatalogResult.value = {
+      ...current,
+      series: current.series.map((entry) =>
+        entry.key === result.key
+          ? {
+              ...entry,
+              imdb_rating: result.imdb_rating,
+              imdb_votes: result.imdb_votes,
+              imdb_id: result.imdb_id,
+            }
+          : entry,
+      ),
+    };
+  }
+
+  function openSeriesRatingDialog(row: SeriesCatalogRow): void {
+    seriesRatingRow.value = row;
+    seriesRatingManualName.value = row.name;
+    seriesRatingSuggestions.value = [];
+    seriesRatingError.value = "";
+    seriesRatingDialogOpen.value = true;
+  }
+
   async function fetchSelectedSeriesRating(row: SeriesCatalogRow): Promise<void> {
     if (seriesRatingPendingKey.value === row.key) return;
     seriesRatingPendingKey.value = row.key;
     seriesCatalogError.value = "";
     try {
       const result = await fetchSeriesRating(row.key, row.name);
-      const current = seriesCatalogResult.value;
-      if (current) {
-        seriesCatalogResult.value = {
-          ...current,
-          series: current.series.map((entry) =>
-            entry.key === result.key
-              ? {
-                  ...entry,
-                  imdb_rating: result.imdb_rating,
-                  imdb_votes: result.imdb_votes,
-                  imdb_id: result.imdb_id,
-                }
-              : entry,
-          ),
-        };
+      applySeriesRatingResult(result);
+    } catch (error) {
+      if (error instanceof HttpRequestError && error.status === 404) {
+        openSeriesRatingDialog(row);
+      } else {
+        seriesCatalogError.value = errorMessage(error);
+      }
+    } finally {
+      seriesRatingPendingKey.value = null;
+    }
+  }
+
+  async function loadSeriesRatingSuggestions(): Promise<void> {
+    const row = seriesRatingRow.value;
+    if (!row || seriesRatingSuggestionsLoading.value) return;
+    seriesRatingSuggestionsLoading.value = true;
+    seriesRatingError.value = "";
+    try {
+      const result = await getSeriesRatingSuggestions(row.name);
+      seriesRatingSuggestions.value = result.suggestions;
+      if (!result.suggestions.length) {
+        seriesRatingError.value = t("No title suggestions found — enter the IMDb title manually.");
       }
     } catch (error) {
-      seriesCatalogError.value = errorMessage(error);
+      seriesRatingError.value = errorMessage(error);
+    } finally {
+      seriesRatingSuggestionsLoading.value = false;
+    }
+  }
+
+  async function fetchSeriesRatingManually(suggestion?: SeriesRatingSuggestion): Promise<void> {
+    const row = seriesRatingRow.value;
+    if (!row || seriesRatingPendingKey.value) return;
+    const queryName = suggestion
+      ? suggestion.query
+      : seriesRatingManualName.value.trim();
+    if (!suggestion?.imdb_id && !queryName) {
+      seriesRatingError.value = t("Enter a title to search on IMDb.");
+      return;
+    }
+    seriesRatingPendingKey.value = row.key;
+    seriesRatingError.value = "";
+    try {
+      const result = await fetchSeriesRating(
+        row.key,
+        row.name,
+        suggestion?.imdb_id ? undefined : queryName,
+        suggestion?.imdb_id ?? undefined,
+      );
+      applySeriesRatingResult(result);
+      seriesRatingDialogOpen.value = false;
+    } catch (error) {
+      seriesRatingError.value = errorMessage(error);
     } finally {
       seriesRatingPendingKey.value = null;
     }
@@ -1168,6 +1237,14 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
     loadSeriesCatalog,
     seriesRatingPendingKey,
     fetchSelectedSeriesRating,
+    seriesRatingDialogOpen,
+    seriesRatingRow,
+    seriesRatingManualName,
+    seriesRatingSuggestions,
+    seriesRatingSuggestionsLoading,
+    seriesRatingError,
+    loadSeriesRatingSuggestions,
+    fetchSeriesRatingManually,
     onSeriesCatalogFilterChange,
     onSeriesCatalogQuery,
     clearSeriesCatalogFilters,

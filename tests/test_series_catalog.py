@@ -8,6 +8,8 @@ from avior_mediamanagement.series_catalog import (
     SeriesRatingCatalog,
     fetch_imdb,
     fetch_imdb_rating,
+    fetch_rating_by_imdb_id,
+    rating_title_suggestions,
     find_series_url,
     parse_guide,
     parse_imdb_rating,
@@ -168,6 +170,74 @@ def test_fetch_imdb_rating_falls_back_to_cinemeta_via_tvmaze(monkeypatch) -> Non
     }
     # "Bloch" only matches TVMaze's "The Block" inexactly, so no rating.
     assert fetch_imdb_rating("Bloch", 8.0) is None
+
+
+def test_rating_title_suggestions_from_imdb_tvmaze_and_llm(monkeypatch) -> None:
+    def fake_get(url: str, _timeout: float) -> str:
+        if "api.tvmaze.com/search/shows" in url:
+            return __import__("json").dumps([
+                {"show": {"name": "The Block", "externals": {"imdb": "tt0418372"}}},
+                {"show": {"name": "Bloch", "externals": {"imdb": "tt0889263"}}},
+            ])
+        if "v3-cinemeta.strem.io/meta/series/tt0889263" in url:
+            return __import__("json").dumps(
+                {"meta": {"id": "tt0889263", "name": "Bloch", "imdbRating": "8.6"}}
+            )
+        if "/find/" in url:
+            return ""
+        raise OSError("blocked")
+
+    monkeypatch.setattr("avior_mediamanagement.series_catalog._get", fake_get)
+    suggestions = rating_title_suggestions("Bloch", 8.0, ["Bloch (2008)"])
+    by_source = {item["source"]: item for item in suggestions}
+    assert by_source["tvmaze"]["imdb_id"] == "tt0889263"
+    assert by_source["tvmaze"]["imdb_rating"] == 8.6
+    assert by_source["tvmaze"]["label"] == "Bloch"
+    assert all(item["label"] != "The Block" for item in suggestions)
+    assert by_source["llm"]["query"] == "Bloch (2008)"
+    assert by_source["llm"]["imdb_id"] is None
+
+
+def test_series_rating_catalog_manual_query_and_imdb_id(
+    tmp_path: Path, monkeypatch
+) -> None:
+    seen: list[tuple[str, str]] = []
+
+    def fake_by_name(name: str, _timeout: float):
+        seen.append(("name", name))
+        return {
+            "imdb_id": "tt6905756",
+            "rating": 8.0,
+            "votes": None,
+            "source_url": "https://www.imdb.com/title/tt6905756/",
+        }
+
+    def fake_by_id(series_id: str, _timeout: float):
+        seen.append(("id", series_id))
+        return {
+            "imdb_id": series_id,
+            "rating": 8.4,
+            "votes": None,
+            "source_url": f"https://www.imdb.com/title/{series_id}/",
+        }
+
+    monkeypatch.setattr(
+        "avior_mediamanagement.series_catalog.fetch_imdb_rating", fake_by_name
+    )
+    monkeypatch.setattr(
+        "avior_mediamanagement.series_catalog.fetch_rating_by_imdb_id", fake_by_id
+    )
+    catalog = SeriesRatingCatalog(tmp_path / "library-metadata.sqlite")
+    by_query = catalog.fetch_and_store(
+        "der-pass", "Der Pass", query_name="Pagan Peak"
+    )
+    by_imdb_id = catalog.fetch_and_store(
+        "suits", "Suits", imdb_id="tt1632701"
+    )
+    assert by_query is not None and by_query["imdb_rating"] == 8.0
+    assert by_imdb_id is not None and by_imdb_id["imdb_rating"] == 8.4
+    assert seen == [("name", "Pagan Peak"), ("id", "tt1632701")]
+    assert fetch_rating_by_imdb_id is not None
 
 
 def test_series_rating_catalog_fetches_once_and_caches(

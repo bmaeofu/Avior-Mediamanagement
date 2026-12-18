@@ -1597,7 +1597,88 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
       </v-card>
     </div>
 
-    <div v-else class="view-stack">
+    <v-dialog v-model="library.seriesRatingDialogOpen.value" max-width="620">
+      <v-card>
+        <v-card-title>
+          {{
+            t("No IMDb rating found for “{name}”", {
+              name: library.seriesRatingRow.value?.name ?? "",
+            })
+          }}
+        </v-card-title>
+        <v-card-text>
+          <p class="filter-note">
+            {{
+              t(
+                "Enter the title as listed on IMDb (original title or an alternate title), or load suggestions and pick one. The rating is then stored for this series.",
+              )
+            }}
+          </p>
+          <v-text-field
+            v-model="library.seriesRatingManualName.value"
+            :label="t('Title to search on IMDb')"
+            density="compact"
+            hide-details
+            class="mt-3"
+            @keyup.enter="library.fetchSeriesRatingManually()"
+          />
+          <v-alert
+            v-if="library.seriesRatingError.value"
+            type="warning"
+            variant="tonal"
+            density="compact"
+            class="filter-alert"
+          >
+            {{ library.seriesRatingError.value }}
+          </v-alert>
+          <div class="suggestion-row mt-3">
+            <v-btn
+              size="small"
+              variant="tonal"
+              :loading="library.seriesRatingSuggestionsLoading.value"
+              @click="library.loadSeriesRatingSuggestions()"
+            >
+              {{ t("Load suggestions") }}
+            </v-btn>
+            <v-btn
+              size="small"
+              color="primary"
+              :loading="library.seriesRatingPendingKey.value != null"
+              :disabled="!library.seriesRatingManualName.value.trim()"
+              @click="library.fetchSeriesRatingManually()"
+            >
+              {{ t("Fetch with this title") }}
+            </v-btn>
+          </div>
+          <v-list v-if="library.seriesRatingSuggestions.value.length" density="compact" class="mt-3">
+            <v-list-item
+              v-for="suggestion in library.seriesRatingSuggestions.value"
+              :key="`${suggestion.source}-${suggestion.query}-${suggestion.imdb_id ?? ''}`"
+              :title="suggestion.label"
+              :subtitle="
+                [
+                  suggestion.query,
+                  suggestion.imdb_id ?? undefined,
+                  suggestion.imdb_rating != null ? suggestion.imdb_rating.toFixed(1) : undefined,
+                  suggestion.source,
+                ]
+                  .filter(Boolean)
+                  .join(' · ')
+              "
+              @click="library.fetchSeriesRatingManually(suggestion)"
+            />
+          </v-list>
+        </v-card-text>
+        <v-card-actions>
+          <v-spacer />
+          <v-btn variant="text" @click="library.seriesRatingDialogOpen.value = false">
+            {{ t("Close") }}
+          </v-btn>
+        </v-card-actions>
+      </v-card>
+    </v-dialog>
+
+    <div v-if="library.librarySection.value === 'series-episodes'" class="view-stack">
       <SectionHeader
         :title="t('Series Episodes')"
         :eyebrow="t('One series, every episode')"

@@ -4659,6 +4659,67 @@ def test_series_rating_endpoint_fetches_once_and_caches(tmp_path: Path, monkeypa
     assert calls == ["Bloch"]
 
 
+def test_series_rating_endpoint_manual_query_and_suggestions(
+    tmp_path: Path, monkeypatch
+) -> None:
+    app, _seen = _movie_db_app(tmp_path)
+    seen_names: list[str] = []
+    seen_suggestion_llm: list[object] = []
+
+    def fake_fetch(name: str, _timeout: float):
+        seen_names.append(name)
+        return {
+            "imdb_id": "tt6905756",
+            "rating": 8.0,
+            "votes": None,
+            "source_url": "https://www.imdb.com/title/tt6905756/",
+        }
+
+    def fake_suggestions(name: str, _timeout: float, llm_names=()):
+        seen_suggestion_llm.append(list(llm_names))
+        return [
+            {
+                "query": "Pagan Peak",
+                "label": "Pagan Peak",
+                "imdb_id": "tt6905756",
+                "source": "llm",
+                "imdb_rating": 8.0,
+                "imdb_votes": None,
+            }
+        ]
+
+    monkeypatch.setattr(
+        "avior_mediamanagement.series_catalog.fetch_imdb_rating", fake_fetch
+    )
+    monkeypatch.setattr(
+        "avior_mediamanagement.series_catalog.rating_title_suggestions",
+        fake_suggestions,
+    )
+
+    async def scenario(web):
+        await web.post(
+            "/api/auth/login", json={"username": "admin", "password": "startpasswort-1"}
+        )
+        fetched = await web.post(
+            "/api/library/series/rating",
+            json={"key": "der-pass", "name": "Der Pass", "query_name": "Pagan Peak"},
+        )
+        suggestions = await web.get(
+            "/api/library/series/rating-suggestions", params={"name": "Der Pass"}
+        )
+        return fetched, suggestions
+
+    fetched, suggestions = asyncio.run(_run(app, scenario))
+    assert fetched.status_code == 200, fetched.text
+    assert fetched.json()["imdb_rating"] == 8.0
+    assert seen_names == ["Pagan Peak"]
+    assert suggestions.status_code == 200, suggestions.text
+    body = suggestions.json()
+    assert body["suggestions"][0]["label"] == "Pagan Peak"
+    assert body["llm_available"] is False
+    assert seen_suggestion_llm == [[]]
+
+
 def test_the_film_database_api_needs_a_session_and_static_files_do_not(
     tmp_path: Path,
 ) -> None:

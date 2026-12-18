@@ -284,6 +284,7 @@ from .library import (
     sidecar_cache_warmed,
 )
 from .library_metadata import LibraryMetadataIndex
+from . import series_catalog as series_catalog_module
 from .series_catalog import SeriesEpisodeCatalog, SeriesRatingCatalog
 from .sidecar_cache import SidecarCache, sidecar_cache_enabled
 from .library_metadata_worker import LibraryMetadataWorker
@@ -504,6 +505,10 @@ class SeriesRatingRequest(BaseModel):
 
     key: str
     name: str
+    # Manually entered title to search under instead of the series name, or a
+    # tt id from a suggestion; both still cache under the series' own key.
+    query_name: str | None = None
+    imdb_id: str | None = None
 
 
 class LibraryMarkScopeRequest(BaseModel):
@@ -4811,9 +4816,19 @@ def create_app(
         require_library_admin(request)
         key = payload.key.strip()
         name = payload.name.strip()
+        query_name = (payload.query_name or "").strip() or None
+        imdb_id = (payload.imdb_id or "").strip() or None
         if not key or not name:
             raise HTTPException(status_code=422, detail="key and name are required")
-        result = await asyncio.to_thread(service.series_ratings.fetch_and_store, key, name)
+        if imdb_id is not None and re.fullmatch(r"tt\d+", imdb_id) is None:
+            raise HTTPException(status_code=422, detail="imdb_id must be a tt id")
+        result = await asyncio.to_thread(
+            service.series_ratings.fetch_and_store,
+            key,
+            name,
+            query_name,
+            imdb_id,
+        )
         if result is None:
             raise HTTPException(
                 status_code=404,
@@ -4826,6 +4841,39 @@ def create_app(
             "imdb_votes": result.get("imdb_votes"),
             "imdb_id": result.get("imdb_id"),
             "source_url": result.get("source_url"),
+        }
+
+    @app.get("/api/library/series/rating-suggestions")
+    async def get_library_series_rating_suggestions(request: Request, name: str):
+        """Title candidates for the manual IMDb rating lookup.
+
+        Deterministic candidates (IMDb find, TVMaze) for the series name and
+        its variants, plus original/alternate titles from the chat model when
+        one is configured. Suggestions only — nothing is fetched for the
+        series until the operator picks one (or types a name).
+        """
+        require_library_admin(request)
+        clean_name = name.strip()
+        if not clean_name:
+            raise HTTPException(status_code=422, detail="name is required")
+        endpoints = _chat_endpoints()
+        llm_titles: list[str] = []
+        if endpoints:
+            try:
+                llm_titles = await _llm_suggested_titles(endpoints, clean_name)
+            except Exception:  # noqa: BLE001 - deterministic candidates still answer
+                llm_titles = []
+        suggestions = await asyncio.to_thread(
+            series_catalog_module.rating_title_suggestions,
+            clean_name,
+            service.series_catalog.timeout,
+            llm_titles,
+        )
+        return {
+            "name": clean_name,
+            "suggestions": suggestions,
+            "llm_available": bool(endpoints),
+            "llm_titles": llm_titles,
         }
 
     @app.get("/api/library/marks")
@@ -5567,11 +5615,8 @@ def create_app(
             return result
         return {"error": f"unknown procedure: {name}"}
 
-    @app.post("/api/chat")
-    async def post_chat(request: ChatRequest, http_request: Request):
-        """Answer one turn of the chat, running the prepared procedures."""
-        viewer = auth.current_user(http_request)
-        viewer_name = viewer.username if viewer is not None else None
+    def _chat_endpoints() -> list[dict[str, object]]:
+        """Configured chat endpoints (primary, then fallback); empty if none."""
         config = service.config
         chat_config = config.llm.chat
         endpoints: list[dict[str, object]] = []
@@ -5590,7 +5635,6 @@ def create_app(
                 }
             )
         elif config.llm.base_url and config.llm.model:
-            # An existing stack keeps working: the classifier's pair answers.
             endpoints.append(
                 {
                     "base_url": config.llm.base_url,
@@ -5620,6 +5664,102 @@ def create_app(
                     "api": "openai",
                 }
             )
+        return endpoints
+
+    async def _llm_suggested_titles(
+        endpoints: list[dict[str, object]], series_name: str
+    ) -> list[str]:
+        """Original/alternate IMDb titles for a series from the chat model."""
+        messages = [
+            {"role": "system", "content": "Antworte ausschließlich mit JSON."},
+            {
+                "role": "user",
+                "content": (
+                    "Die Mediathek kennt eine Serie unter dem Namen "
+                    f'"{series_name}". Nenne bis zu 5 Titel, unter denen diese Serie '
+                    "bei IMDb gelistet sein kann: Originaltitel, englischer Titel und "
+                    "deutsche Alternativtitel. Nur Titel, bei denen du einigermaßen "
+                    "sicher bist; keine Erklärungen. Antworte ausschließlich mit "
+                    '{"titles": ["...", "..."]}'
+                ),
+            },
+        ]
+        async with httpx.AsyncClient(timeout=30.0) as http:
+            for endpoint in endpoints:
+                base = str(endpoint.get("base_url") or "").rstrip("/")
+                model = str(endpoint.get("model") or "")
+                if not base or not model:
+                    continue
+                budget = float(endpoint.get("timeout_seconds") or 20.0)
+                try:
+                    if endpoint.get("api") == "ollama":
+                        if base.endswith("/v1"):
+                            base = base[: -len("/v1")]
+                        payload: dict[str, object] = {
+                            "model": model,
+                            "messages": messages,
+                            "stream": False,
+                            "options": {"temperature": 0},
+                        }
+                        if endpoint.get("reasoning") == "none":
+                            payload["think"] = False
+                        response = await http.post(
+                            base + "/api/chat", json=payload, timeout=budget
+                        )
+                        content = (
+                            str(response.json().get("message", {}).get("content") or "")
+                            if response.status_code < 400
+                            else ""
+                        )
+                    else:
+                        if base.count("/") <= 2:
+                            base += "/v1"
+                        headers = chat_module._headers(endpoint)
+                        response = await http.post(
+                            base + "/chat/completions",
+                            json={
+                                "model": model,
+                                "messages": messages,
+                                "temperature": 0,
+                            },
+                            headers=headers,
+                            timeout=budget,
+                        )
+                        content = (
+                            str(
+                                response.json()["choices"][0]["message"].get("content")
+                                or ""
+                            )
+                            if response.status_code < 400
+                            else ""
+                        )
+                except Exception:  # noqa: BLE001 - next endpoint, then no LLM titles
+                    continue
+                match = re.search(r"\{.*\}", content, re.DOTALL)
+                if match is None:
+                    continue
+                try:
+                    titles = json.loads(match.group(0)).get("titles")
+                except (ValueError, AttributeError):
+                    continue
+                if isinstance(titles, list):
+                    cleaned = [
+                        str(title).strip()[:120]
+                        for title in titles
+                        if isinstance(title, str) and str(title).strip()
+                    ]
+                    if cleaned:
+                        return cleaned[:5]
+        return []
+
+    @app.post("/api/chat")
+    async def post_chat(request: ChatRequest, http_request: Request):
+        """Answer one turn of the chat, running the prepared procedures."""
+        viewer = auth.current_user(http_request)
+        viewer_name = viewer.username if viewer is not None else None
+        config = service.config
+        chat_config = config.llm.chat
+        endpoints = _chat_endpoints()
         if not endpoints:
             raise HTTPException(
                 status_code=400,

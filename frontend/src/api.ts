@@ -21,9 +21,14 @@ import type {
   SeriesResponse,
   SeriesCatalogResponse,
   SeriesRatingResponse,
+  SeriesRatingSuggestionsResponse,
   StatusResponse,
   TimerResponse,
 } from "./types";
+
+export class HttpRequestError extends Error {
+  status?: number;
+}
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   let response: Response;
@@ -52,7 +57,9 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     } catch {
       // Keep the HTTP status when the server returned no JSON error body.
     }
-    throw new Error(detail);
+    const failure = new HttpRequestError(detail);
+    failure.status = response.status;
+    throw failure;
   }
 
   return response.json() as Promise<T>;
@@ -560,12 +567,27 @@ export function getLibrarySeries(
 export function fetchSeriesRating(
   key: string,
   name: string,
+  queryName?: string,
+  imdbId?: string,
 ): Promise<SeriesRatingResponse> {
   return request("/api/library/series/rating", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ key, name }),
+    body: JSON.stringify({
+      key,
+      name,
+      ...(queryName ? { query_name: queryName } : {}),
+      ...(imdbId ? { imdb_id: imdbId } : {}),
+    }),
   });
+}
+
+export function getSeriesRatingSuggestions(
+  name: string,
+): Promise<SeriesRatingSuggestionsResponse> {
+  return request(
+    `/api/library/series/rating-suggestions?name=${encodeURIComponent(name)}`,
+  );
 }
 
 export async function getLibraryMoveTargets(): Promise<string[]> {

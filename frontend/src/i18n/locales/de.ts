@@ -778,6 +778,15 @@ export const de: Record<string, string> = {
   "IMDb rating": "IMDb-Bewertung",
   "Fetch IMDb rating for this series": "IMDb-Bewertung für diese Serie laden",
   "IMDb rating already fetched": "IMDb-Bewertung bereits geladen",
+  "No IMDb rating found for “{name}”": "Keine IMDb-Bewertung für „{name}“ gefunden",
+  "Enter the title as listed on IMDb (original title or an alternate title), or load suggestions and pick one. The rating is then stored for this series.":
+    "Gib den Titel ein, wie er bei IMDb gelistet ist (Originaltitel oder Alternativtitel), oder lade Vorschläge und wähle einen aus. Die Bewertung wird dann für diese Serie gespeichert.",
+  "Title to search on IMDb": "Titel für die IMDb-Suche",
+  "Load suggestions": "Vorschläge laden",
+  "Fetch with this title": "Mit diesem Titel laden",
+  "No title suggestions found — enter the IMDb title manually.":
+    "Keine Titelvorschläge gefunden — gib den IMDb-Titel manuell ein.",
+  "Enter a title to search on IMDb.": "Gib einen Titel für die IMDb-Suche ein.",
   "Rating, status and note": "Bewertung, Status und Notiz",
   "Watch status": "Status",
   "Mark status": "Status",
