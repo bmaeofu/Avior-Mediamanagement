@@ -2162,6 +2162,26 @@ def test_series_catalog_statuses_enrich_rows_and_sort() -> None:
     assert [row["name"] for row in by_name_key["series"]] == ["Beta"]
 
 
+def test_series_catalog_groups_roman_seasons_by_filename_marker() -> None:
+    import avior_mediamanagement.procedures as procedures_module
+    from avior_mediamanagement.config import load_config
+
+    patterns = load_config("config.example.yaml", {}).series.episode_patterns
+    library = [
+        recording("Wilder (S01_E01) - Knochen"),
+        recording("Wilder (S02_E01) - Blut"),
+        recording("Wilder (S04_E06) - Schande"),
+    ]
+    indexed_metadata = {
+        library[0].path.as_posix(): {"series_name": "Wilder"},
+        library[1].path.as_posix(): {"series_name": "Wilder II"},
+        library[2].path.as_posix(): {"series_name": "Wilder IV"},
+    }
+    base = procedures_module.series_catalog_base(library, patterns, indexed_metadata)
+    assert [row["name"] for row in base.rows] == ["Wilder"]
+    assert base.rows[0]["episodes"] == 3
+
+
 def test_library_series_filters_membership_but_keeps_full_counts() -> None:
     import avior_mediamanagement.procedures as procedures_module
     from avior_mediamanagement.config import load_config

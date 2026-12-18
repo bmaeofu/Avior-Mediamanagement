@@ -1170,6 +1170,16 @@ def _series_parts_for_movie(
     known_series_keys: frozenset[str],
     indexed_metadata: Mapping[str, Mapping[str, object]],
 ) -> tuple[str, str, str]:
+    # A complete filename marker ("Wilder (S02_E01) - …") names the series
+    # itself: the segment carrying Sxx_Exx is the series, even when the
+    # sidecar still calls it "Wilder II" (season 2 of the same series).
+    # Without this, roman-numeral season titles split one series into
+    # Wilder / Wilder II / Wilder III / Wilder IV in the catalog.
+    if (
+        season_number(movie.path.stem, patterns) is not None
+        and episode_in_season_number(movie.path.stem, patterns) is not None
+    ):
+        return _series_parts(movie.path.stem, patterns, known_series_keys)
     metadata_name = _indexed_series_name(movie, indexed_metadata)
     if metadata_name:
         parsed = _series_parts_for_name(movie.path.stem, metadata_name, patterns)
