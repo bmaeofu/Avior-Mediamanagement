@@ -20,6 +20,7 @@ import type {
   PoolTasks,
   SeriesResponse,
   SeriesCatalogResponse,
+  SeriesRatingResponse,
   StatusResponse,
   TimerResponse,
 } from "./types";
@@ -554,6 +555,17 @@ export function getLibrarySeries(
   params.set("limit", String(query.limit ?? 100));
   params.set("offset", String(query.offset ?? 0));
   return request(`/api/library/series?${params.toString()}`);
+}
+
+export function fetchSeriesRating(
+  key: string,
+  name: string,
+): Promise<SeriesRatingResponse> {
+  return request("/api/library/series/rating", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ key, name }),
+  });
 }
 
 export async function getLibraryMoveTargets(): Promise<string[]> {

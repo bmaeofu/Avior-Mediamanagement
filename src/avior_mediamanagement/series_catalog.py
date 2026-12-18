@@ -24,6 +24,10 @@ only season 0 (no season grouping on the site) is kept as a fallback, but later
 sources are tried for real season information. The result is stored once per
 series in library-metadata.sqlite, so the GUI never needs a network call after
 the first view.
+
+Series-level IMDb ratings are separate: they are fetched only on demand for
+one selected series (never for the whole catalog) and cached in the same
+database by ``SeriesRatingCatalog`` below.
 """
 
 from __future__ import annotations
@@ -323,6 +327,127 @@ def fetch_imdb(
         for index, (season, episode) in enumerate(sorted(entries), 1)
     ]
     return (f"https://www.imdb.com/title/{series_id}/episodes/", guide)
+
+
+def _parse_vote_count(text: str) -> int | None:
+    match = re.search(
+        r"(\d+(?:[.,]\d+)?)\s*([KMB])?\s+votes?\b", text, re.IGNORECASE
+    )
+    if match is None:
+        count_match = re.search(r'"ratingCount"\s*:\s*(\d+)', text)
+        return int(count_match.group(1)) if count_match else None
+    value, suffix = match.group(1), (match.group(2) or "").upper()
+    if suffix:
+        multiplier = {"K": 1_000, "M": 1_000_000, "B": 1_000_000_000}[suffix]
+        return int(round(float(value.replace(",", ".")) * multiplier))
+    digits = re.sub(r"[.,](?=\d{3}\b)", "", value)
+    digits = digits.replace(".", "").replace(",", "")
+    return int(digits) if digits.isdigit() else None
+
+
+def parse_imdb_rating(markdown: str) -> tuple[float, int | None] | None:
+    """Series rating and votes from an IMDb title page (Jina markdown or HTML)."""
+    anchor = re.search(r"\bIMDb\s+RATING\b", markdown, re.IGNORECASE)
+    segment = markdown[anchor.start():anchor.start() + 600] if anchor else markdown[:2000]
+    match = re.search(r"(\d+(?:[.,]\d+)?)\s*/\s*10\b", segment)
+    if match is None:
+        match = re.search(r'"ratingValue"\s*:\s*(\d+(?:\.\d+)?)', markdown)
+        if match is None:
+            return None
+        rating = float(match.group(1))
+        return (rating, _parse_vote_count(markdown)) if 0 < rating <= 10 else None
+    try:
+        rating = float(match.group(1).replace(",", "."))
+    except ValueError:
+        return None
+    if not 0 < rating <= 10:
+        return None
+    return (rating, _parse_vote_count(segment + markdown[anchor.start() + 600:anchor.start() + 1200]
+                                       if anchor else markdown))
+
+
+def _cinemeta_rating(series_id: str, timeout: float) -> dict[str, object] | None:
+    """IMDb rating from Cinemeta's meta for a tt id (no vote count there)."""
+    try:
+        meta = json.loads(
+            _get(f"https://v3-cinemeta.strem.io/meta/series/{series_id}.json", timeout)
+        ).get("meta") or {}
+        rating = float(meta["imdbRating"])
+    except (urllib.error.URLError, OSError, TimeoutError, ValueError, KeyError, TypeError):
+        return None
+    if not 0 < rating <= 10:
+        return None
+    return {
+        "imdb_id": series_id,
+        "rating": rating,
+        "votes": None,
+        "source_url": f"https://www.imdb.com/title/{series_id}/",
+    }
+
+
+def _tvmaze_imdb_id(name: str, timeout: float) -> str | None:
+    """IMDb tt id from TVMaze by exact series-name match, else None."""
+    try:
+        results = json.loads(
+            _get(
+                "https://api.tvmaze.com/search/shows?q="
+                + urllib.parse.quote(name),
+                timeout,
+            )
+        )
+    except (urllib.error.URLError, OSError, TimeoutError, ValueError):
+        return None
+    if not isinstance(results, list):
+        return None
+    wanted = name.casefold()
+    for item in results:
+        show = item.get("show") if isinstance(item, dict) else None
+        if not isinstance(show, dict) or str(show.get("name") or "").casefold() != wanted:
+            continue
+        imdb_id = (show.get("externals") or {}).get("imdb")
+        if imdb_id:
+            return str(imdb_id)
+    return None
+
+
+def fetch_imdb_rating(
+    name: str, timeout: float
+) -> dict[str, object] | None:
+    """One series' IMDb rating by exact title search, through the Jina reader.
+
+    IMDb currently human-checks the reader from some networks, so when the
+    title page yields no rating the tt id (from the IMDb find or an exact
+    TVMaze name match) falls back to Cinemeta's ``imdbRating`` for that id.
+    """
+    series_id: str | None = None
+    try:
+        search = _get(_IMDB_FIND.format(urllib.parse.quote(name)), timeout)
+        series_id = _imdb_series_id(search, name)
+    except (urllib.error.URLError, OSError, TimeoutError, ValueError):
+        series_id = None
+    if series_id is not None:
+        try:
+            page = _get(
+                f"https://r.jina.ai/http://www.imdb.com/title/{series_id}/", timeout
+            )
+            parsed = parse_imdb_rating(page)
+        except (urllib.error.URLError, OSError, TimeoutError, ValueError):
+            parsed = None
+        if parsed is not None:
+            rating, votes = parsed
+            return {
+                "imdb_id": series_id,
+                "rating": rating,
+                "votes": votes,
+                "source_url": f"https://www.imdb.com/title/{series_id}/",
+            }
+        cinemeta = _cinemeta_rating(series_id, timeout)
+        if cinemeta is not None:
+            return cinemeta
+    tvmaze_id = _tvmaze_imdb_id(name, timeout)
+    if tvmaze_id is not None and tvmaze_id != series_id:
+        return _cinemeta_rating(tvmaze_id, timeout)
+    return None
 
 
 def _has_season_info(entries: list[dict[str, object]]) -> bool:
@@ -629,3 +754,123 @@ class SeriesEpisodeCatalog:
         finally:
             with self._lock:
                 self._pending.discard(series_key)
+
+
+class SeriesRatingCatalog:
+    """On-demand IMDb rating per series, cached once in the metadata database.
+
+    Only series the user explicitly fetches get a row; the catalog endpoint
+    therefore never triggers a network call for the thousands of series the
+    user never asked about.
+    """
+
+    def __init__(self, db_path: Path, timeout: float = 8.0) -> None:
+        self.path = Path(db_path)
+        self.timeout = timeout
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self._lock = threading.Lock()
+        with sqlite3.connect(self.path) as connection:
+            connection.execute(
+                """
+                CREATE TABLE IF NOT EXISTS series_imdb_rating (
+                    series_key TEXT PRIMARY KEY NOT NULL,
+                    name TEXT NOT NULL,
+                    imdb_id TEXT,
+                    rating REAL NOT NULL,
+                    votes INTEGER,
+                    source_url TEXT,
+                    fetched_at REAL NOT NULL
+                )
+                """
+            )
+            connection.commit()
+
+    @staticmethod
+    def _row_to_dict(row: tuple) -> dict[str, object]:
+        return {
+            "imdb_id": row[0],
+            "imdb_rating": float(row[1]),
+            "imdb_votes": int(row[2]) if row[2] is not None else None,
+            "source_url": row[3],
+            "fetched_at": float(row[4]),
+        }
+
+    def get(self, series_key: str) -> dict[str, object] | None:
+        if not series_key:
+            return None
+        with sqlite3.connect(self.path) as connection:
+            row = connection.execute(
+                "SELECT imdb_id, rating, votes, source_url, fetched_at "
+                "FROM series_imdb_rating WHERE series_key = ?",
+                (series_key,),
+            ).fetchone()
+        return self._row_to_dict(row) if row is not None else None
+
+    def all(self) -> dict[str, dict[str, object]]:
+        with sqlite3.connect(self.path) as connection:
+            rows = connection.execute(
+                "SELECT series_key, imdb_id, rating, votes, source_url, fetched_at "
+                "FROM series_imdb_rating"
+            ).fetchall()
+        return {
+            str(key): self._row_to_dict((imdb_id, rating, votes, source_url, fetched_at))
+            for key, imdb_id, rating, votes, source_url, fetched_at in rows
+        }
+
+    def put(
+        self,
+        series_key: str,
+        name: str,
+        *,
+        imdb_id: str | None,
+        rating: float,
+        votes: int | None,
+        source_url: str | None,
+    ) -> dict[str, object]:
+        fetched_at = time.time()
+        with self._lock, sqlite3.connect(self.path) as connection:
+            connection.execute(
+                """
+                INSERT INTO series_imdb_rating
+                    (series_key, name, imdb_id, rating, votes, source_url, fetched_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(series_key) DO UPDATE SET
+                    name = excluded.name,
+                    imdb_id = excluded.imdb_id,
+                    rating = excluded.rating,
+                    votes = excluded.votes,
+                    source_url = excluded.source_url,
+                    fetched_at = excluded.fetched_at
+                """,
+                (series_key, name, imdb_id, float(rating), votes, source_url, fetched_at),
+            )
+            connection.commit()
+        return {
+            "imdb_id": imdb_id,
+            "imdb_rating": float(rating),
+            "imdb_votes": votes,
+            "source_url": source_url,
+            "fetched_at": fetched_at,
+        }
+
+    def fetch_and_store(self, series_key: str, name: str) -> dict[str, object] | None:
+        """Return the cached rating, or fetch it from IMDb once and cache it."""
+        if not series_key or not name:
+            return None
+        cached = self.get(series_key)
+        if cached is not None:
+            return cached
+        try:
+            found = fetch_imdb_rating(name, self.timeout)
+        except (urllib.error.URLError, OSError, TimeoutError, ValueError):
+            return None
+        if found is None:
+            return None
+        return self.put(
+            series_key,
+            name,
+            imdb_id=str(found["imdb_id"]) if found.get("imdb_id") else None,
+            rating=float(found["rating"]),
+            votes=int(found["votes"]) if found.get("votes") is not None else None,
+            source_url=str(found["source_url"]) if found.get("source_url") else None,
+        )

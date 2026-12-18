@@ -379,6 +379,19 @@ export interface SeriesCatalogRow {
   directory?: string | null;
   seasons: number | null;
   episodes: number;
+  /** IMDb series rating (0-10), fetched on demand and cached; null until fetched. */
+  imdb_rating?: number | null;
+  imdb_votes?: number | null;
+  imdb_id?: string | null;
+}
+
+export interface SeriesRatingResponse {
+  key: string;
+  name: string;
+  imdb_rating: number | null;
+  imdb_votes: number | null;
+  imdb_id: string | null;
+  source_url?: string | null;
 }
 
 export interface SeriesCatalogResponse {

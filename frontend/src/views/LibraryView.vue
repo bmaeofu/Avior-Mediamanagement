@@ -203,7 +203,7 @@ function onLibraryPageSizeChange(size: number): void {
   void library.loadLibrary(true);
 }
 
-// Series Catalog table (server-backed sort via library.sortSeriesCatalog, all 4 columns sortable)
+// Series Catalog table (server-backed sort via library.sortSeriesCatalog, all 5 columns sortable)
 const seriesCatalogColumns = computed<DataTableColumn<SeriesCatalogRow>[]>(() => [
   {
     key: "name",
@@ -220,6 +220,13 @@ const seriesCatalogColumns = computed<DataTableColumn<SeriesCatalogRow>[]>(() =>
   {
     key: "episodes",
     label: t("Episodes"),
+    numeric: true,
+    align: "right",
+    width: "110px",
+  },
+  {
+    key: "rating",
+    label: t("IMDb rating"),
     numeric: true,
     align: "right",
     width: "110px",
@@ -1457,6 +1464,26 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
                 </RowActionBtn>
                 <RowActionBtn
                   tone="neutral"
+                  icon="mdi-star"
+                  :disabled="!isAdmin || !selectedSeriesCatalogRow || selectedSeriesCatalogRow.imdb_rating != null"
+                  :loading="selectedSeriesCatalogRow != null && library.seriesRatingPendingKey.value === selectedSeriesCatalogRow.key"
+                  :title="
+                    !selectedSeriesCatalogRow
+                      ? t('Select a row first')
+                      : selectedSeriesCatalogRow.imdb_rating != null
+                        ? t('IMDb rating already fetched')
+                        : t('Fetch IMDb rating for this series')
+                  "
+                  @click="
+                    isAdmin &&
+                    selectedSeriesCatalogRow &&
+                    library.fetchSelectedSeriesRating(selectedSeriesCatalogRow)
+                  "
+                >
+                  {{ t("IMDb rating") }}
+                </RowActionBtn>
+                <RowActionBtn
+                  tone="neutral"
                   icon="mdi-folder-move-outline"
                   :disabled="!isAdmin || !selectedSeriesCatalogRow?.path"
                   :title="
@@ -1535,6 +1562,13 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
             </template>
             <template #cell-episodes="{ row }">
               {{ row.episodes }}
+            </template>
+            <template #cell-rating="{ row }">
+              <template v-if="row.imdb_rating !== null && row.imdb_rating !== undefined">
+                <strong>{{ row.imdb_rating.toFixed(1) }}</strong>
+                <span v-if="row.imdb_votes" class="dt-empty-val"> ({{ row.imdb_votes.toLocaleString(dateLocaleTag()) }})</span>
+              </template>
+              <span v-else class="dt-empty-val">-</span>
             </template>
             <template #cell-directory="{ row }">
               <div v-if="row.directories?.length" class="directory-badges">

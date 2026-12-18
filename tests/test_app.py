@@ -4622,6 +4622,43 @@ def _movie_db_app(tmp_path: Path, *, require_auth: bool = True):
     return app, seen
 
 
+def test_series_rating_endpoint_fetches_once_and_caches(tmp_path: Path, monkeypatch) -> None:
+    app, _seen = _movie_db_app(tmp_path)
+    calls: list[str] = []
+
+    def fake_fetch(name: str, _timeout: float):
+        calls.append(name)
+        return {
+            "imdb_id": "tt0889263",
+            "rating": 8.6,
+            "votes": 123000,
+            "source_url": "https://www.imdb.com/title/tt0889263/",
+        }
+
+    monkeypatch.setattr(
+        "avior_mediamanagement.series_catalog.fetch_imdb_rating", fake_fetch
+    )
+
+    async def scenario(web):
+        await web.post(
+            "/api/auth/login", json={"username": "admin", "password": "startpasswort-1"}
+        )
+        first = await web.post(
+            "/api/library/series/rating", json={"key": "bloch", "name": "Bloch"}
+        )
+        second = await web.post(
+            "/api/library/series/rating", json={"key": "bloch", "name": "Bloch"}
+        )
+        return first, second
+
+    first, second = asyncio.run(_run(app, scenario))
+    assert first.status_code == 200, first.text
+    assert first.json()["imdb_rating"] == 8.6
+    assert first.json()["imdb_votes"] == 123000
+    assert second.json() == first.json()
+    assert calls == ["Bloch"]
+
+
 def test_the_film_database_api_needs_a_session_and_static_files_do_not(
     tmp_path: Path,
 ) -> None:

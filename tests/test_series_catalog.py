@@ -5,9 +5,12 @@ from pathlib import Path
 from avior_mediamanagement.series_catalog import (
     EpisodeGuide,
     SeriesEpisodeCatalog,
+    SeriesRatingCatalog,
     fetch_imdb,
+    fetch_imdb_rating,
     find_series_url,
     parse_guide,
+    parse_imdb_rating,
     parse_serienjunkies,
     slugify,
 )
@@ -109,6 +112,89 @@ def test_fetch_imdb_reads_season_pages(monkeypatch) -> None:
         {"running": 2, "season": 1, "episode": 2, "title": "Ein begrabener Hund"},
         {"running": 3, "season": 2, "episode": 1, "title": "Tausendschönchen"},
     ]
+
+
+def test_parse_imdb_rating_reads_rating_and_votes() -> None:
+    markdown = """
+# Bloch (TV Series 2008–2013)
+IMDb RATING
+8.6/10
+123K votes
+"""
+    assert parse_imdb_rating(markdown) == (8.6, 123000)
+    assert parse_imdb_rating("IMDb RATING\n7,4/10\n12,345 votes") == (7.4, 12345)
+    assert parse_imdb_rating('{"ratingValue": 9.1, "ratingCount": 5432}') == (9.1, 5432)
+    assert parse_imdb_rating("no rating here") is None
+
+
+def test_fetch_imdb_rating_uses_exact_title_match(monkeypatch) -> None:
+    def fake_get(url: str, _timeout: float) -> str:
+        if "/find/" in url:
+            return "#### [Bloch](https://www.imdb.com/title/tt0889263/?ref_=fn_t_1)"
+        return "IMDb RATING\n8.6/10\n123K votes"
+
+    monkeypatch.setattr("avior_mediamanagement.series_catalog._get", fake_get)
+    assert fetch_imdb_rating("Bloch", 8.0) == {
+        "imdb_id": "tt0889263",
+        "rating": 8.6,
+        "votes": 123000,
+        "source_url": "https://www.imdb.com/title/tt0889263/",
+    }
+    assert fetch_imdb_rating("Unknown Series", 8.0) is None
+
+
+def test_fetch_imdb_rating_falls_back_to_cinemeta_via_tvmaze(monkeypatch) -> None:
+    def fake_get(url: str, _timeout: float) -> str:
+        if "api.tvmaze.com/search/shows" in url and "Suits" in url:
+            return __import__("json").dumps([
+                {"show": {"name": "Suits", "externals": {"imdb": "tt1632701"}}}
+            ])
+        if "api.tvmaze.com/search/shows" in url:
+            return __import__("json").dumps([
+                {"show": {"name": "The Block", "externals": {"imdb": "tt0418372"}}}
+            ])
+        if "v3-cinemeta.strem.io/meta/series/tt1632701" in url:
+            return __import__("json").dumps(
+                {"meta": {"id": "tt1632701", "name": "Suits", "imdbRating": "8.4"}}
+            )
+        raise OSError("network blocked")
+
+    monkeypatch.setattr("avior_mediamanagement.series_catalog._get", fake_get)
+    assert fetch_imdb_rating("Suits", 8.0) == {
+        "imdb_id": "tt1632701",
+        "rating": 8.4,
+        "votes": None,
+        "source_url": "https://www.imdb.com/title/tt1632701/",
+    }
+    # "Bloch" only matches TVMaze's "The Block" inexactly, so no rating.
+    assert fetch_imdb_rating("Bloch", 8.0) is None
+
+
+def test_series_rating_catalog_fetches_once_and_caches(
+    tmp_path: Path, monkeypatch
+) -> None:
+    calls: list[str] = []
+
+    def fake_fetch(name: str, _timeout: float):
+        calls.append(name)
+        return {
+            "imdb_id": "tt0889263",
+            "rating": 8.6,
+            "votes": 123000,
+            "source_url": "https://www.imdb.com/title/tt0889263/",
+        }
+
+    monkeypatch.setattr(
+        "avior_mediamanagement.series_catalog.fetch_imdb_rating", fake_fetch
+    )
+    catalog = SeriesRatingCatalog(tmp_path / "library-metadata.sqlite")
+    first = catalog.fetch_and_store("bloch", "Bloch")
+    second = catalog.fetch_and_store("bloch", "Bloch")
+    assert first == second
+    assert first is not None and first["imdb_rating"] == 8.6
+    assert calls == ["Bloch"]
+    assert catalog.get("bloch") == first
+    assert catalog.all() == {"bloch": first}
 
 
 def test_catalog_prefers_guides_with_real_seasons(

@@ -6,6 +6,7 @@ import {
   getLibraryMoveUndo,
   getLibrarySeries,
   getLibrarySuggestions,
+  fetchSeriesRating,
   getSeriesEpisodes,
   moveLibrary,
   rescanLibrary,
@@ -14,7 +15,7 @@ import {
 import { loadLibraryCache, saveLibraryCache } from "../bootCache";
 import { t } from "../i18n";
 import { metadataIndexPresentation } from "../metadataIndexPresentation";
-import type { LibraryResponse, MetadataIndexProgress, SeriesCatalogResponse, SeriesResponse } from "../types";
+import type { LibraryResponse, MetadataIndexProgress, SeriesCatalogResponse, SeriesCatalogRow, SeriesResponse } from "../types";
 import {
   AUDIO_FILTER_OPTIONS,
   OWN_RATING_FILTER_OPTIONS,
@@ -49,7 +50,7 @@ export type LibrarySortField =
   | "imdb"
   | "year";
 
-export type SeriesCatalogSortField = "name" | "directory" | "seasons" | "episodes";
+export type SeriesCatalogSortField = "name" | "directory" | "seasons" | "episodes" | "rating";
 
 export const SERVER_SORTED_LIBRARY_FIELDS: readonly LibrarySortField[] = [
   "title",
@@ -677,6 +678,7 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
   const seriesCatalogSortField = ref<SeriesCatalogSortField>("name");
   const seriesCatalogSortDescending = ref(false);
   const seriesCatalogResult = shallowRef<SeriesCatalogResponse | null>(null);
+  const seriesRatingPendingKey = ref<string | null>(null);
   const seriesCatalogLoading = ref(false);
   const seriesCatalogError = ref("");
   const seriesCatalogMetadataPresentation = computed(() =>
@@ -759,6 +761,35 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
       seriesCatalogError.value = errorMessage(error);
     } finally {
       if (sequence === seriesCatalogSequence) seriesCatalogLoading.value = false;
+    }
+  }
+
+  async function fetchSelectedSeriesRating(row: SeriesCatalogRow): Promise<void> {
+    if (seriesRatingPendingKey.value === row.key) return;
+    seriesRatingPendingKey.value = row.key;
+    seriesCatalogError.value = "";
+    try {
+      const result = await fetchSeriesRating(row.key, row.name);
+      const current = seriesCatalogResult.value;
+      if (current) {
+        seriesCatalogResult.value = {
+          ...current,
+          series: current.series.map((entry) =>
+            entry.key === result.key
+              ? {
+                  ...entry,
+                  imdb_rating: result.imdb_rating,
+                  imdb_votes: result.imdb_votes,
+                  imdb_id: result.imdb_id,
+                }
+              : entry,
+          ),
+        };
+      }
+    } catch (error) {
+      seriesCatalogError.value = errorMessage(error);
+    } finally {
+      seriesRatingPendingKey.value = null;
     }
   }
 
@@ -1135,6 +1166,8 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
     seriesCatalogSortIcon,
     sortSeriesCatalog,
     loadSeriesCatalog,
+    seriesRatingPendingKey,
+    fetchSelectedSeriesRating,
     onSeriesCatalogFilterChange,
     onSeriesCatalogQuery,
     clearSeriesCatalogFilters,

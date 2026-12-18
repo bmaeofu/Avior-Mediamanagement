@@ -2064,6 +2064,47 @@ def test_series_catalog_base_filters_reused_for_different_queries() -> None:
     assert base.rows[1]["genre"] == "doku"
 
 
+def test_series_catalog_ratings_enrich_rows_and_sort() -> None:
+    import avior_mediamanagement.procedures as procedures_module
+    from avior_mediamanagement.config import load_config
+
+    patterns = load_config("config.example.yaml", {}).series.episode_patterns
+    library = [
+        recording("Alpha - Erste Folge"),
+        recording("Alpha - Zweite Folge"),
+        recording("Beta - Erste Folge"),
+        recording("Beta - Zweite Folge"),
+    ]
+    indexed_metadata = {
+        library[0].path.as_posix(): {"series_name": "Alpha"},
+        library[1].path.as_posix(): {"series_name": "Alpha"},
+        library[2].path.as_posix(): {"series_name": "Beta"},
+        library[3].path.as_posix(): {"series_name": "Beta"},
+    }
+    base = procedures_module.series_catalog_base(library, patterns, indexed_metadata)
+    keys = {str(row["name"]): str(row["key"]) for row in base.rows}
+    ratings = {
+        keys["Beta"]: {"imdb_rating": 9.1, "imdb_votes": 5432, "imdb_id": "tt0000002"},
+        keys["Alpha"]: {"imdb_rating": 7.5, "imdb_votes": 1234, "imdb_id": "tt0000001"},
+    }
+
+    descending = procedures_module.filter_series_catalog(
+        base, sort="rating-desc", series_ratings=ratings
+    )
+    assert [row["name"] for row in descending["series"]] == ["Beta", "Alpha"]
+    assert descending["series"][0]["imdb_rating"] == 9.1
+    assert descending["series"][0]["imdb_votes"] == 5432
+    assert descending["series"][1]["imdb_id"] == "tt0000001"
+
+    ascending = procedures_module.filter_series_catalog(
+        base, sort="rating", series_ratings={keys["Beta"]: ratings[keys["Beta"]]}
+    )
+    assert [row["name"] for row in ascending["series"]] == ["Beta", "Alpha"]
+    assert ascending["series"][1]["imdb_rating"] is None
+    # The cached snapshot rows stay untouched: enrichment copies the page.
+    assert all("imdb_rating" not in row for row in base.rows)
+
+
 def test_library_series_filters_membership_but_keeps_full_counts() -> None:
     import avior_mediamanagement.procedures as procedures_module
     from avior_mediamanagement.config import load_config

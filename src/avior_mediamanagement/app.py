@@ -284,7 +284,7 @@ from .library import (
     sidecar_cache_warmed,
 )
 from .library_metadata import LibraryMetadataIndex
-from .series_catalog import SeriesEpisodeCatalog
+from .series_catalog import SeriesEpisodeCatalog, SeriesRatingCatalog
 from .sidecar_cache import SidecarCache, sidecar_cache_enabled
 from .library_metadata_worker import LibraryMetadataWorker
 from . import chat as chat_module
@@ -497,6 +497,13 @@ class LibraryMarkEditRequest(BaseModel):
     note: str | None = None
     # The calendar day of the status decision; omitted means "today".
     status_at: str | None = None
+
+
+class SeriesRatingRequest(BaseModel):
+    """Fetch (once) and cache the IMDb rating of one selected series."""
+
+    key: str
+    name: str
 
 
 class LibraryMarkScopeRequest(BaseModel):
@@ -996,6 +1003,11 @@ class TimerApplication:
         # Running numbers from the broadcaster are not season/episode pairs.
         # The guide is fetched once per series on first view, then read here.
         self.series_catalog = SeriesEpisodeCatalog(
+            self.state_dir / "library-metadata.sqlite"
+        )
+        # Series IMDb ratings are fetched only for a selected series, never
+        # for the whole catalog; the endpoint just reads this cache.
+        self.series_ratings = SeriesRatingCatalog(
             self.state_dir / "library-metadata.sqlite"
         )
         configure_sidecar_cache(
@@ -4630,6 +4642,7 @@ def create_app(
                 sort=sort,
                 limit=limit,
                 offset=offset,
+                series_ratings=service.series_ratings.all(),
             )
 
         result = await asyncio.to_thread(catalog)
@@ -4786,6 +4799,34 @@ def create_app(
         """Rescan the media roots and answer from the fresh index."""
         roots = payload.roots if payload is not None else None
         return await service.rescan_library(roots)
+
+    @app.post("/api/library/series/rating")
+    async def post_library_series_rating(payload: SeriesRatingRequest, request: Request):
+        """Fetch and cache the IMDb rating of one selected series.
+
+        Deliberately one series per click: the catalog holds thousands of
+        series, and a general fill would hammer IMDb for values nobody asked
+        for. The cached row then rides along on every series listing.
+        """
+        require_library_admin(request)
+        key = payload.key.strip()
+        name = payload.name.strip()
+        if not key or not name:
+            raise HTTPException(status_code=422, detail="key and name are required")
+        result = await asyncio.to_thread(service.series_ratings.fetch_and_store, key, name)
+        if result is None:
+            raise HTTPException(
+                status_code=404,
+                detail="Keine IMDb-Bewertung für diese Serie gefunden",
+            )
+        return {
+            "key": key,
+            "name": name,
+            "imdb_rating": result.get("imdb_rating"),
+            "imdb_votes": result.get("imdb_votes"),
+            "imdb_id": result.get("imdb_id"),
+            "source_url": result.get("source_url"),
+        }
 
     @app.get("/api/library/marks")
     async def get_library_marks(request: Request):
