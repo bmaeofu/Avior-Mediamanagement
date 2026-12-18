@@ -4622,6 +4622,59 @@ def _movie_db_app(tmp_path: Path, *, require_auth: bool = True):
     return app, seen
 
 
+def test_series_status_maps_survive_bad_mark_keys() -> None:
+    from types import SimpleNamespace
+
+    import avior_mediamanagement.procedures as procedures_module
+    from avior_mediamanagement.app import _series_status_maps
+    from avior_mediamanagement.config import load_config
+
+    def movie(name: str) -> MovieFile:
+        return MovieFile(
+            path=Path(f"/media/tv/KrimiHD/{name}.mkv"),
+            canonical_key="".join(c for c in name.casefold() if c.isalnum()),
+            aliases=(),
+            year=None,
+            log_status="current",
+            metadata=None,
+            duration_seconds=5400.0,
+            width=1280,
+            height=720,
+            audio_codecs=("ac3",),
+            audio_channels=(2,),
+            info_line="Krimiserie",
+        )
+
+    patterns = load_config("config.example.yaml", {}).series.episode_patterns
+    movies = [
+        movie("Alpha (S01_E01) - Eins"),
+        movie("Alpha (S01_E02) - Zwei"),
+    ]
+    base = procedures_module.series_catalog_base(movies, patterns, {})
+    first_path = movies[0].path.as_posix()
+
+    class FakeMarks:
+        def statuses_by_work_key(self, _username):
+            return {f"name:{first_path}": "schauen"}
+
+        def ids_with_any_status(self, _username):
+            return []
+
+        def resolve_many(self, _username, candidate_lists):
+            return [candidates[0] if candidates else "" for candidates in candidate_lists]
+
+    def mark_keys(path):
+        if "E02" in str(path):
+            raise RuntimeError("unreadable sidecar")
+        return [f"name:{path}"]
+
+    service = SimpleNamespace(media_marks=FakeMarks(), mark_keys=mark_keys)
+    status_by_path, series_statuses = _series_status_maps(service, "anna", base, {})
+    assert status_by_path[first_path] == "schauen"
+    assert status_by_path[movies[1].path.as_posix()] is None
+    assert series_statuses[str(base.rows[0]["key"])] == "schauen"
+
+
 def test_series_rating_endpoint_fetches_once_and_caches(tmp_path: Path, monkeypatch) -> None:
     app, _seen = _movie_db_app(tmp_path)
     calls: list[str] = []

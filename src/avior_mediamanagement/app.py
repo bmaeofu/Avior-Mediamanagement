@@ -3612,6 +3612,72 @@ def _decision_view(entry: object) -> dict[str, object]:
     }
 
 
+def _series_status_maps(
+    service, username: str, base, tmdb_by_path: Mapping[str, int]
+) -> tuple[dict[str, str | None], dict[str, str | None]]:
+    """Per-path and per-series watch statuses for the series catalog.
+
+    Episodes are often marked under a name work key without a TMDB id
+    (marking a whole series writes those), so statuses are read by resolved
+    work key, not by TMDB id alone. One status per series: the most frequent
+    stated status of its episodes (ties by status order), else "neu" when
+    the series has film-database works but none is classified yet.
+
+    A recording whose mark keys cannot be built (unreadable sidecar, changed
+    file) contributes no status instead of failing the whole catalog listing.
+    """
+    stated_by_key = service.media_marks.statuses_by_work_key(username)
+    classified_ids = frozenset(service.media_marks.ids_with_any_status(username))
+    member_paths = [
+        record.path
+        for row in base.rows
+        for record in base.members.get(str(row["key"]), ())
+    ]
+    candidate_lists: list[Sequence[str]] = []
+    for path in member_paths:
+        try:
+            candidate_lists.append(service.mark_keys(path))
+        except Exception:  # noqa: BLE001 - one bad sidecar must not 500 the catalog
+            candidate_lists.append(())
+    resolved_keys = service.media_marks.resolve_many(username, candidate_lists)
+    status_by_path = {
+        path: stated_by_key.get(work_key)
+        for path, work_key in zip(member_paths, resolved_keys, strict=True)
+    }
+    status_rank = {
+        status: rank
+        for rank, status in enumerate(("neu", "schauen", "gesehen", "kein_interesse"))
+    }
+    series_statuses: dict[str, str | None] = {}
+    for row in base.rows:
+        records = base.members.get(str(row["key"]), ())
+        explicit = [
+            value
+            for record in records
+            if (value := status_by_path.get(record.path)) is not None
+        ]
+        if explicit:
+            counts: dict[str, int] = {}
+            for value in explicit:
+                counts[value] = counts.get(value, 0) + 1
+            series_statuses[str(row["key"])] = max(
+                counts,
+                key=lambda value: (
+                    counts[value],
+                    -status_rank.get(value, len(status_rank)),
+                ),
+            )
+        elif any(
+            (tmdb_id := tmdb_by_path.get(record.path)) is not None
+            and tmdb_id not in classified_ids
+            for record in records
+        ):
+            series_statuses[str(row["key"])] = "neu"
+        else:
+            series_statuses[str(row["key"])] = None
+    return status_by_path, series_statuses
+
+
 def create_app(
     config_path: str | Path = "/config/config.yaml",
     state_dir: str | Path = "/state",
@@ -4626,69 +4692,30 @@ def create_app(
             tmdb_of = None
             tmdb_by_path: dict[str, int] = {}
             if mark_status_ids is not None or mark_user is not None:
-                tmdb_by_path = {
-                    str(path): int(row["tmdb_id"])
-                    for path, row in service.works.path_ratings().items()
-                }
-                tmdb_of = tmdb_by_path.get
+                try:
+                    tmdb_by_path = {
+                        str(path): int(row["tmdb_id"])
+                        for path, row in service.works.path_ratings().items()
+                    }
+                    tmdb_of = tmdb_by_path.get
+                except Exception:  # noqa: BLE001 - listing must survive a DB hiccup
+                    logging.getLogger(__name__).exception(
+                        "works path ratings failed; listing without TMDB mapping"
+                    )
+                    tmdb_by_path = {}
+                    tmdb_of = None
             series_statuses: dict[str, str | None] | None = None
             status_by_path: dict[str, str | None] = {}
             if mark_user is not None:
-                # One status per series: the account's stated status of its
-                # episode works (most frequent, ties by status order), else
-                # "neu" when the series has film-database works but none is
-                # classified yet — the same rule the neu filter applies.
-                # Episodes are often marked under a name work key without a
-                # TMDB id (marking a whole series writes those), so statuses
-                # are read by resolved work key, not by TMDB id alone.
-                stated_by_key = service.media_marks.statuses_by_work_key(mark_user)
-                classified_ids = frozenset(
-                    service.media_marks.ids_with_any_status(mark_user)
-                )
-                member_paths = [
-                    record.path
-                    for row in base.rows
-                    for record in base.members.get(str(row["key"]), ())
-                ]
-                resolved_keys = service.media_marks.resolve_many(
-                    mark_user,
-                    [service.mark_keys(path) for path in member_paths],
-                )
-                for path, work_key in zip(member_paths, resolved_keys, strict=True):
-                    status_by_path[path] = stated_by_key.get(work_key)
-                status_rank = {
-                    status: rank
-                    for rank, status in enumerate(
-                        ("neu", "schauen", "gesehen", "kein_interesse")
+                try:
+                    status_by_path, series_statuses = _series_status_maps(
+                        service, mark_user, base, tmdb_by_path
                     )
-                }
-                series_statuses = {}
-                for row in base.rows:
-                    records = base.members.get(str(row["key"]), ())
-                    explicit = [
-                        value
-                        for record in records
-                        if (value := status_by_path.get(record.path)) is not None
-                    ]
-                    if explicit:
-                        counts: dict[str, int] = {}
-                        for value in explicit:
-                            counts[value] = counts.get(value, 0) + 1
-                        series_statuses[str(row["key"])] = max(
-                            counts,
-                            key=lambda value: (
-                                counts[value],
-                                -status_rank.get(value, len(status_rank)),
-                            ),
-                        )
-                    elif any(
-                        (tmdb_id := tmdb_by_path.get(record.path)) is not None
-                        and tmdb_id not in classified_ids
-                        for record in records
-                    ):
-                        series_statuses[str(row["key"])] = "neu"
-                    else:
-                        series_statuses[str(row["key"])] = None
+                except Exception:  # noqa: BLE001 - listing must survive a bad sidecar/DB row
+                    logging.getLogger(__name__).exception(
+                        "series status derivation failed; listing without statuses"
+                    )
+                    status_by_path, series_statuses = {}, None
             return procedures_module.filter_series_catalog(
                 base,
                 mark_status_ids=mark_status_ids,
