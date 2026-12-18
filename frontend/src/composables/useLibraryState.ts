@@ -52,7 +52,7 @@ export type LibrarySortField =
   | "imdb"
   | "year";
 
-export type SeriesCatalogSortField = "name" | "directory" | "seasons" | "episodes" | "rating";
+export type SeriesCatalogSortField = "name" | "directory" | "seasons" | "episodes" | "rating" | "status";
 
 export const SERVER_SORTED_LIBRARY_FIELDS: readonly LibrarySortField[] = [
   "title",

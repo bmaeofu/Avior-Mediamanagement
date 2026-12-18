@@ -429,6 +429,16 @@ class MediaMarks:
             ).fetchall()
         return [int(row["tmdb_id"]) for row in rows]
 
+    def statuses_by_tmdb(self, username: str) -> dict[int, str]:
+        """Every stated status of one account, keyed by TMDB id, in one read."""
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT tmdb_id, status FROM media_marks WHERE username = ?"
+                " AND tmdb_id IS NOT NULL AND status IS NOT NULL ORDER BY tmdb_id",
+                (username,),
+            ).fetchall()
+        return {int(row["tmdb_id"]): str(row["status"]) for row in rows}
+
     def ids_with_any_status(self, username: str) -> list[int]:
         """TMDB ids the account has classified - everything else may be new."""
         with self._lock:

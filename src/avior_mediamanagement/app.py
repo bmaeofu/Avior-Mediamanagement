@@ -4624,12 +4624,52 @@ def create_app(
                     (), service.config.series.episode_patterns, {}
                 )
             tmdb_of = None
-            if mark_status_ids is not None:
+            tmdb_by_path: dict[str, int] = {}
+            if mark_status_ids is not None or mark_user is not None:
                 tmdb_by_path = {
                     str(path): int(row["tmdb_id"])
                     for path, row in service.works.path_ratings().items()
                 }
                 tmdb_of = tmdb_by_path.get
+            series_statuses: dict[str, str | None] | None = None
+            if mark_user is not None:
+                # One status per series: the account's stated status of its
+                # episode works (most frequent, ties by status order), else
+                # "neu" when the series has film-database works but none is
+                # classified yet — the same rule the neu filter applies.
+                stated = service.media_marks.statuses_by_tmdb(mark_user)
+                status_rank = {
+                    status: rank
+                    for rank, status in enumerate(
+                        ("neu", "schauen", "gesehen", "kein_interesse")
+                    )
+                }
+                series_statuses = {}
+                for row in base.rows:
+                    member_ids = [
+                        tmdb_by_path.get(record.path)
+                        for record in base.members.get(str(row["key"]), ())
+                    ]
+                    explicit = [
+                        stated[tmdb_id]
+                        for tmdb_id in member_ids
+                        if tmdb_id is not None and tmdb_id in stated
+                    ]
+                    if explicit:
+                        counts: dict[str, int] = {}
+                        for value in explicit:
+                            counts[value] = counts.get(value, 0) + 1
+                        series_statuses[str(row["key"])] = max(
+                            counts,
+                            key=lambda value: (
+                                counts[value],
+                                -status_rank.get(value, len(status_rank)),
+                            ),
+                        )
+                    elif any(tmdb_id is not None for tmdb_id in member_ids):
+                        series_statuses[str(row["key"])] = "neu"
+                    else:
+                        series_statuses[str(row["key"])] = None
             return procedures_module.filter_series_catalog(
                 base,
                 mark_status_ids=mark_status_ids,
@@ -4648,6 +4688,7 @@ def create_app(
                 limit=limit,
                 offset=offset,
                 series_ratings=service.series_ratings.all(),
+                series_statuses=series_statuses,
             )
 
         result = await asyncio.to_thread(catalog)

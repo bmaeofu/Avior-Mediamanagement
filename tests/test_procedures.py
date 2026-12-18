@@ -2105,6 +2105,49 @@ def test_series_catalog_ratings_enrich_rows_and_sort() -> None:
     assert all("imdb_rating" not in row for row in base.rows)
 
 
+def test_series_catalog_statuses_enrich_rows_and_sort() -> None:
+    import avior_mediamanagement.procedures as procedures_module
+    from avior_mediamanagement.config import load_config
+
+    patterns = load_config("config.example.yaml", {}).series.episode_patterns
+    library = [
+        recording("Alpha - Erste Folge"),
+        recording("Alpha - Zweite Folge"),
+        recording("Beta - Erste Folge"),
+        recording("Beta - Zweite Folge"),
+        recording("Gamma - Erste Folge"),
+        recording("Gamma - Zweite Folge"),
+    ]
+    indexed_metadata = {
+        library[0].path.as_posix(): {"series_name": "Alpha"},
+        library[1].path.as_posix(): {"series_name": "Alpha"},
+        library[2].path.as_posix(): {"series_name": "Beta"},
+        library[3].path.as_posix(): {"series_name": "Beta"},
+        library[4].path.as_posix(): {"series_name": "Gamma"},
+        library[5].path.as_posix(): {"series_name": "Gamma"},
+    }
+    base = procedures_module.series_catalog_base(library, patterns, indexed_metadata)
+    keys = {str(row["name"]): str(row["key"]) for row in base.rows}
+    statuses = {
+        keys["Alpha"]: "gesehen",
+        keys["Beta"]: "neu",
+        keys["Gamma"]: None,
+    }
+
+    ascending = procedures_module.filter_series_catalog(
+        base, sort="status", series_statuses=statuses
+    )
+    assert [row["name"] for row in ascending["series"]] == ["Beta", "Alpha", "Gamma"]
+    assert ascending["series"][0]["status"] == "neu"
+    assert ascending["series"][2]["status"] is None
+
+    descending = procedures_module.filter_series_catalog(
+        base, sort="status-desc", series_statuses=statuses
+    )
+    assert [row["name"] for row in descending["series"]] == ["Alpha", "Beta", "Gamma"]
+    assert all("status" not in row for row in base.rows)
+
+
 def test_library_series_filters_membership_but_keeps_full_counts() -> None:
     import avior_mediamanagement.procedures as procedures_module
     from avior_mediamanagement.config import load_config

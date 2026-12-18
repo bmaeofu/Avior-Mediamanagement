@@ -203,7 +203,7 @@ function onLibraryPageSizeChange(size: number): void {
   void library.loadLibrary(true);
 }
 
-// Series Catalog table (server-backed sort via library.sortSeriesCatalog, all 5 columns sortable)
+// Series Catalog table (server-backed sort via library.sortSeriesCatalog, all 6 columns sortable)
 const seriesCatalogColumns = computed<DataTableColumn<SeriesCatalogRow>[]>(() => [
   {
     key: "name",
@@ -230,6 +230,11 @@ const seriesCatalogColumns = computed<DataTableColumn<SeriesCatalogRow>[]>(() =>
     numeric: true,
     align: "right",
     width: "110px",
+  },
+  {
+    key: "status",
+    label: t("Status"),
+    width: "130px",
   },
   {
     key: "directory",
@@ -1568,6 +1573,12 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
                 <strong>{{ row.imdb_rating.toFixed(1) }}</strong>
                 <span v-if="row.imdb_votes" class="dt-empty-val"> ({{ row.imdb_votes.toLocaleString(dateLocaleTag()) }})</span>
               </template>
+              <span v-else class="dt-empty-val">-</span>
+            </template>
+            <template #cell-status="{ row }">
+              <StatusPill v-if="row.status" :tone="markStatusTone(row.status)">
+                {{ marks.statusLabel(row.status) }}
+              </StatusPill>
               <span v-else class="dt-empty-val">-</span>
             </template>
             <template #cell-directory="{ row }">

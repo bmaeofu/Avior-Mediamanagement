@@ -2594,12 +2594,15 @@ def filter_series_catalog(
     limit: int = 100,
     offset: int = 0,
     series_ratings: Mapping[str, Mapping[str, object]] | None = None,
+    series_statuses: Mapping[str, str | None] | None = None,
 ) -> dict[str, object]:
     """Filter, sort and page a cached series catalog snapshot.
 
     ``series_ratings`` carries the on-demand IMDb ratings cached per series
     key; the page rows gain ``imdb_rating``/``imdb_votes``/``imdb_id`` (null
     when never fetched) without touching the cached snapshot rows.
+    ``series_statuses`` carries the account's watch status per series key;
+    page rows gain ``status`` (null without a film-database work or account).
     """
     # "der bozen" finds "Der Bozen-Krimi"; runs of spaces collapse like everywhere
     # else, so a pasted name with two spaces still matches.
@@ -2686,6 +2689,8 @@ def filter_series_catalog(
         "recorded-desc",
         "rating",
         "rating-desc",
+        "status",
+        "status-desc",
     }
     sort_value = sort if sort in valid_sorts else "name"
     field = sort_value.removesuffix("-desc")
@@ -2696,6 +2701,23 @@ def filter_series_catalog(
         present = [row for row in rows if row["directory"]]
         missing = [row for row in rows if not row["directory"]]
         present.sort(key=lambda row: str(row["directory"]).casefold(), reverse=descending)
+        missing.sort(key=lambda row: name_sort_key(str(row["name"])))
+        rows = present + missing
+    elif field == "status":
+        statuses = series_statuses or {}
+        status_order = {"neu": 0, "schauen": 1, "gesehen": 2, "kein_interesse": 3}
+
+        def status_of(row: Mapping[str, object]) -> str | None:
+            value = statuses.get(str(row["key"]))
+            return str(value) if value else None
+
+        present = [row for row in rows if status_of(row) is not None]
+        missing = [row for row in rows if status_of(row) is None]
+        present.sort(key=lambda row: name_sort_key(str(row["name"])))
+        present.sort(
+            key=lambda row: status_order.get(str(status_of(row)), len(status_order)),
+            reverse=descending,
+        )
         missing.sort(key=lambda row: name_sort_key(str(row["name"])))
         rows = present + missing
     elif field == "rating":
@@ -2735,6 +2757,7 @@ def filter_series_catalog(
     start = max(0, offset)
     raw_page = rows[start : start + bounded]
     ratings = series_ratings or {}
+    statuses = series_statuses or {}
     page = []
     for row in raw_page:
         entry = ratings.get(str(row["key"]))
@@ -2743,6 +2766,7 @@ def filter_series_catalog(
             "imdb_rating": entry.get("imdb_rating") if entry is not None else None,
             "imdb_votes": entry.get("imdb_votes") if entry is not None else None,
             "imdb_id": entry.get("imdb_id") if entry is not None else None,
+            "status": statuses.get(str(row["key"])),
         })
     return {
         "series": page,
@@ -2777,6 +2801,7 @@ def library_series(
     limit: int = 100,
     offset: int = 0,
     series_ratings: Mapping[str, Mapping[str, object]] | None = None,
+    series_statuses: Mapping[str, str | None] | None = None,
 ) -> dict[str, object]:
     """Catalog recognized series with full counts and per-record filters."""
     base = series_catalog_base(movies, episode_patterns, indexed_metadata or {})
@@ -2798,6 +2823,7 @@ def library_series(
         limit=limit,
         offset=offset,
         series_ratings=series_ratings,
+        series_statuses=series_statuses,
     )
 
 

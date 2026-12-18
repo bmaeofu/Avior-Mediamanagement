@@ -96,6 +96,7 @@ def test_stored_new_rows_are_cleared_when_a_store_opens(tmp_path: Path) -> None:
 
     assert marks.status_ids("anna", "neu") == []
     assert marks.status_ids("anna", "gesehen") == [3]
+    assert marks.statuses_by_tmdb("anna") == {3: "gesehen"}
     detail = marks.detail("anna", "tmdb:2")
     assert detail["rating"] == 4
     assert detail["status"] is None

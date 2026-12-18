@@ -383,6 +383,8 @@ export interface SeriesCatalogRow {
   imdb_rating?: number | null;
   imdb_votes?: number | null;
   imdb_id?: string | null;
+  /** Account watch status derived from the series' episode works; null when unclassified/no work. */
+  status?: string | null;
 }
 
 export interface SeriesRatingResponse {
