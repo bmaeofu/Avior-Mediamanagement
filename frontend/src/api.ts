@@ -20,6 +20,7 @@ import type {
   PoolTasks,
   SeriesResponse,
   SeriesCatalogResponse,
+  SeriesRatingPrefillStatus,
   SeriesRatingResponse,
   SeriesRatingSuggestionsResponse,
   StatusResponse,
@@ -580,6 +581,14 @@ export function fetchSeriesRating(
       ...(imdbId ? { imdb_id: imdbId } : {}),
     }),
   });
+}
+
+export function startSeriesRatingsPrefill(): Promise<SeriesRatingPrefillStatus> {
+  return request("/api/library/series/ratings/prefill", { method: "POST" });
+}
+
+export function getSeriesRatingsPrefill(): Promise<SeriesRatingPrefillStatus> {
+  return request("/api/library/series/ratings/prefill");
 }
 
 export function getSeriesRatingSuggestions(

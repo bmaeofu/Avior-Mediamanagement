@@ -405,6 +405,18 @@ export interface SeriesRatingSuggestion {
   imdb_votes: number | null;
 }
 
+export interface SeriesRatingPrefillStatus {
+  running: boolean;
+  total: number;
+  done: number;
+  found: number;
+  failed: number;
+  current: string | null;
+  started_at: number | null;
+  finished_at: number | null;
+  error: string | null;
+}
+
 export interface SeriesRatingSuggestionsResponse {
   name: string;
   suggestions: SeriesRatingSuggestion[];

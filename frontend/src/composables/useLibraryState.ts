@@ -8,6 +8,8 @@ import {
   getLibrarySuggestions,
   fetchSeriesRating,
   getSeriesRatingSuggestions,
+  getSeriesRatingsPrefill,
+  startSeriesRatingsPrefill,
   HttpRequestError,
   getSeriesEpisodes,
   moveLibrary,
@@ -17,7 +19,7 @@ import {
 import { loadLibraryCache, saveLibraryCache } from "../bootCache";
 import { t } from "../i18n";
 import { metadataIndexPresentation } from "../metadataIndexPresentation";
-import type { LibraryResponse, MetadataIndexProgress, SeriesCatalogResponse, SeriesCatalogRow, SeriesRatingResponse, SeriesRatingSuggestion, SeriesResponse } from "../types";
+import type { LibraryResponse, MetadataIndexProgress, SeriesCatalogResponse, SeriesCatalogRow, SeriesRatingPrefillStatus, SeriesRatingResponse, SeriesRatingSuggestion, SeriesResponse } from "../types";
 import {
   AUDIO_FILTER_OPTIONS,
   OWN_RATING_FILTER_OPTIONS,
@@ -687,6 +689,8 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
   const seriesRatingSuggestions = ref<SeriesRatingSuggestion[]>([]);
   const seriesRatingSuggestionsLoading = ref(false);
   const seriesRatingError = ref("");
+  const seriesRatingPrefill = ref<SeriesRatingPrefillStatus | null>(null);
+  let seriesRatingPrefillTimer: ReturnType<typeof setInterval> | null = null;
   const seriesCatalogLoading = ref(false);
   const seriesCatalogError = ref("");
   const seriesCatalogMetadataPresentation = computed(() =>
@@ -813,6 +817,38 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
       }
     } finally {
       seriesRatingPendingKey.value = null;
+    }
+  }
+
+  function stopSeriesRatingPrefillPolling(): void {
+    if (seriesRatingPrefillTimer !== null) {
+      clearInterval(seriesRatingPrefillTimer);
+      seriesRatingPrefillTimer = null;
+    }
+  }
+
+  async function pollSeriesRatingPrefill(): Promise<void> {
+    try {
+      const status = await getSeriesRatingsPrefill();
+      seriesRatingPrefill.value = status;
+      if (!status.running) {
+        stopSeriesRatingPrefillPolling();
+        void loadSeriesCatalog();
+      }
+    } catch {
+      stopSeriesRatingPrefillPolling();
+    }
+  }
+
+  async function startSeriesRatingPrefill(): Promise<void> {
+    if (seriesRatingPrefill.value?.running) return;
+    seriesCatalogError.value = "";
+    try {
+      seriesRatingPrefill.value = await startSeriesRatingsPrefill();
+      stopSeriesRatingPrefillPolling();
+      seriesRatingPrefillTimer = setInterval(() => void pollSeriesRatingPrefill(), 5000);
+    } catch (error) {
+      seriesCatalogError.value = errorMessage(error);
     }
   }
 
@@ -1243,6 +1279,8 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
     seriesRatingSuggestions,
     seriesRatingSuggestionsLoading,
     seriesRatingError,
+    seriesRatingPrefill,
+    startSeriesRatingPrefill,
     loadSeriesRatingSuggestions,
     fetchSeriesRatingManually,
     onSeriesCatalogFilterChange,

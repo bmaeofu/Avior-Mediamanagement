@@ -1489,6 +1489,22 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
                 </RowActionBtn>
                 <RowActionBtn
                   tone="neutral"
+                  icon="mdi-star-plus-outline"
+                  :disabled="!isAdmin || (library.seriesRatingPrefill.value?.running ?? false)"
+                  :title="t('Prefill IMDb ratings for series with at least 4 episodes in SerienHD/KrimiHD')"
+                  @click="isAdmin && library.startSeriesRatingPrefill()"
+                >
+                  {{
+                    library.seriesRatingPrefill.value?.running
+                      ? t("Prefilling ratings {done}/{total}", {
+                          done: library.seriesRatingPrefill.value.done,
+                          total: library.seriesRatingPrefill.value.total,
+                        })
+                      : t("Prefill series ratings")
+                  }}
+                </RowActionBtn>
+                <RowActionBtn
+                  tone="neutral"
                   icon="mdi-folder-move-outline"
                   :disabled="!isAdmin || !selectedSeriesCatalogRow?.path"
                   :title="

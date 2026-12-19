@@ -8,6 +8,7 @@ import os
 import stat
 import subprocess
 import re
+import threading
 import tempfile
 import traceback
 import uuid
@@ -1015,6 +1016,17 @@ class TimerApplication:
         self.series_ratings = SeriesRatingCatalog(
             self.state_dir / "library-metadata.sqlite"
         )
+        self.series_rating_prefill: dict[str, object] = {
+            "running": False,
+            "total": 0,
+            "done": 0,
+            "found": 0,
+            "failed": 0,
+            "current": None,
+            "started_at": None,
+            "finished_at": None,
+            "error": None,
+        }
         configure_sidecar_cache(
             SidecarCache(self.state_dir / "library-metadata.sqlite")
             if sidecar_cache_enabled()
@@ -3612,6 +3624,70 @@ def _decision_view(entry: object) -> dict[str, object]:
     }
 
 
+_PREFILL_GENRE_ROOTS = frozenset({"serienhd", "krimihd"})
+
+
+def _genre_root_segment(path: str) -> str:
+    parts = [part.casefold() for part in re.split(r"[\\/]+", str(path)) if part]
+    if "tv" in parts:
+        index = parts.index("tv")
+        return parts[index + 1] if index + 1 < len(parts) else ""
+    return ""
+
+
+def _prefill_rating_candidates(base) -> list[tuple[str, str]]:
+    """Series worth a bulk IMDb rating: at least 4 episodes, located only
+    under the SerienHD/KrimiHD genre roots (never DokHD/MusikHD span)."""
+    candidates: list[tuple[str, str]] = []
+    for row in base.rows:
+        if int(row.get("episodes") or 0) < 4:
+            continue
+        records = base.members.get(str(row["key"]), ())
+        roots = {
+            root
+            for record in records
+            if (root := _genre_root_segment(record.path))
+        }
+        if roots and roots <= _PREFILL_GENRE_ROOTS:
+            candidates.append((str(row["key"]), str(row["name"])))
+    return candidates
+
+
+def _run_series_rating_prefill(service, candidates: list[tuple[str, str]]) -> None:
+    """Fetch missing ratings one by one in a background thread (in-process,
+    so the live database is written by its owner, never over the share)."""
+    state = service.series_rating_prefill
+    try:
+        cached = service.series_ratings.all()
+        todo = [(key, name) for key, name in candidates if key not in cached]
+        state.update(
+            running=True, total=len(todo), done=0, found=0, failed=0,
+            current=None, started_at=time.time(), finished_at=None, error=None,
+        )
+        for key, name in todo:
+            state["current"] = name
+            try:
+                result = service.series_ratings.fetch_and_store(key, name)
+            except Exception:  # noqa: BLE001 - one series must not stop the run
+                logging.getLogger(__name__).exception(
+                    "series rating prefill failed for %s", name
+                )
+                result = None
+            if result is not None:
+                state["found"] = int(state["found"]) + 1
+            else:
+                state["failed"] = int(state["failed"]) + 1
+            state["done"] = int(state["done"]) + 1
+            time.sleep(0.25)
+    except Exception as exc:  # noqa: BLE001 - reported in the status payload
+        logging.getLogger(__name__).exception("series rating prefill failed")
+        state["error"] = str(exc)
+    finally:
+        state["running"] = False
+        state["current"] = None
+        state["finished_at"] = time.time()
+
+
 def _series_status_maps(
     service, username: str, base, tmdb_by_path: Mapping[str, int]
 ) -> tuple[dict[str, str | None], dict[str, str | None]]:
@@ -4931,6 +5007,33 @@ def create_app(
             "imdb_id": result.get("imdb_id"),
             "source_url": result.get("source_url"),
         }
+
+    @app.post("/api/library/series/ratings/prefill")
+    async def post_library_series_ratings_prefill(request: Request):
+        """Start (once) the background IMDb rating prefill for larger series
+        under SerienHD/KrimiHD. Already-cached series are skipped; progress
+        is polled from ``GET …/ratings/prefill``."""
+        require_library_admin(request)
+        if service.series_rating_prefill.get("running"):
+            return dict(service.series_rating_prefill)
+        base = service.series_catalog_base()
+        if base is None:
+            raise HTTPException(status_code=409, detail="library has not been scanned yet")
+        service.series_rating_prefill.update(
+            running=True, total=0, done=0, found=0, failed=0,
+            current=None, started_at=time.time(), finished_at=None, error=None,
+        )
+        threading.Thread(
+            target=_run_series_rating_prefill,
+            args=(service, _prefill_rating_candidates(base)),
+            daemon=True,
+        ).start()
+        return dict(service.series_rating_prefill)
+
+    @app.get("/api/library/series/ratings/prefill")
+    async def get_library_series_ratings_prefill(request: Request):
+        require_library_admin(request)
+        return dict(service.series_rating_prefill)
 
     @app.get("/api/library/series/rating-suggestions")
     async def get_library_series_rating_suggestions(request: Request, name: str):

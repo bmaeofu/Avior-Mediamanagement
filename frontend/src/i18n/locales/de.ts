@@ -777,6 +777,10 @@ export const de: Record<string, string> = {
   "Rating": "Bewertung",
   "IMDb rating": "IMDb-Bewertung",
   "Fetch IMDb rating for this series": "IMDb-Bewertung für diese Serie laden",
+  "Prefill series ratings": "Serien-Bewertungen vorbefüllen",
+  "Prefill IMDb ratings for series with at least 4 episodes in SerienHD/KrimiHD":
+    "IMDb-Bewertungen für Serien mit mindestens 4 Episoden in SerienHD/KrimiHD vorbefüllen",
+  "Prefilling ratings {done}/{total}": "Bewertungen werden vorbefüllt {done}/{total}",
   "IMDb rating already fetched": "IMDb-Bewertung bereits geladen",
   "No IMDb rating found for “{name}”": "Keine IMDb-Bewertung für „{name}“ gefunden",
   "Enter the title as listed on IMDb (original title or an alternate title), or load suggestions and pick one. The rating is then stored for this series.":

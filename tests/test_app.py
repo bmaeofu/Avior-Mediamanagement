@@ -4675,6 +4675,96 @@ def test_series_status_maps_survive_bad_mark_keys() -> None:
     assert series_statuses[str(base.rows[0]["key"])] == "schauen"
 
 
+def test_prefill_rating_candidates_selects_serien_krimi_series_with_four_plus() -> None:
+    from types import SimpleNamespace
+
+    from avior_mediamanagement.app import _prefill_rating_candidates
+
+    def base_for(rows):
+        return SimpleNamespace(
+            rows=tuple(
+                {"key": key, "name": name, "episodes": episodes}
+                for key, name, episodes, _root in rows
+            ),
+            members={
+                key: tuple(
+                    SimpleNamespace(path=f"/media/tv/{root}/{name}/Ep{i}.mkv")
+                    for i in range(episodes)
+                )
+                for key, name, episodes, root in rows
+            },
+        )
+
+    base = base_for([
+        ("alpha", "Alpha", 4, "SerienHD"),
+        ("beta", "Beta", 5, "KrimiHD"),
+        ("gamma", "Gamma", 3, "SerienHD"),
+        ("delta", "Delta", 9, "DokHD"),
+    ])
+    # A series spanning DokHD and KrimiHD is not a Serien/Krimi series.
+    base.members["beta"] = base.members["beta"] + (
+        SimpleNamespace(path="/media/tv/DokHD/Beta/Extra.mkv"),
+    )
+    assert _prefill_rating_candidates(base) == [("alpha", "Alpha")]
+
+
+def test_series_rating_prefill_endpoint_runs_in_background(
+    tmp_path: Path, monkeypatch
+) -> None:
+    import time
+    from types import SimpleNamespace
+
+    app, _seen = _movie_db_app(tmp_path)
+    service = app.state.timer_service
+    calls: list[str] = []
+
+    def fake_fetch(key: str, name: str):
+        calls.append(name)
+        if name == "Alpha":
+            return {"imdb_rating": 8.0, "imdb_votes": 10, "imdb_id": "tt0000001"}
+        return None
+
+    def member(root: str, name: str, index: int):
+        return SimpleNamespace(path=f"/media/tv/{root}/{name}/Ep{index}.mkv")
+
+    fake_base = SimpleNamespace(
+        rows=(
+            {"key": "alpha", "name": "Alpha", "episodes": 4},
+            {"key": "beta", "name": "Beta", "episodes": 5},
+            {"key": "gamma", "name": "Gamma", "episodes": 9},
+        ),
+        members={
+            "alpha": tuple(member("SerienHD", "Alpha", i) for i in range(4)),
+            "beta": tuple(member("KrimiHD", "Beta", i) for i in range(5)),
+            "gamma": tuple(member("DokHD", "Gamma", i) for i in range(9)),
+        },
+    )
+    monkeypatch.setattr(service, "series_catalog_base", lambda: fake_base)
+    monkeypatch.setattr(service.series_ratings, "fetch_and_store", fake_fetch)
+
+    async def scenario(web):
+        await web.post(
+            "/api/auth/login", json={"username": "admin", "password": "startpasswort-1"}
+        )
+        started = await web.post("/api/library/series/ratings/prefill")
+        deadline = time.monotonic() + 15
+        status = started
+        while time.monotonic() < deadline:
+            status = await web.get("/api/library/series/ratings/prefill")
+            if not status.json()["running"]:
+                break
+            await asyncio.sleep(0.1)
+        return started, status
+
+    started, status = asyncio.run(_run(app, scenario))
+    assert started.status_code == 200, started.text
+    assert status.json()["total"] == 2
+    assert status.json()["done"] == 2
+    assert status.json()["found"] == 1
+    assert status.json()["failed"] == 1
+    assert calls == ["Alpha", "Beta"]
+
+
 def test_series_rating_endpoint_fetches_once_and_caches(tmp_path: Path, monkeypatch) -> None:
     app, _seen = _movie_db_app(tmp_path)
     calls: list[str] = []
