@@ -33,6 +33,7 @@ database by ``SeriesRatingCatalog`` below.
 from __future__ import annotations
 
 import json
+import os
 import re
 import sqlite3
 import threading
@@ -402,6 +403,112 @@ def parse_imdb_rating(markdown: str) -> tuple[float, int | None] | None:
                                        if anchor else markdown))
 
 
+def _omdb_rating_from_payload(data: object) -> dict[str, object] | None:
+    if not isinstance(data, dict) or data.get("Response") != "True":
+        return None
+    raw_rating = data.get("imdbRating")
+    series_id = data.get("imdbID")
+    if raw_rating in (None, "N/A") or not series_id:
+        return None
+    try:
+        rating = float(str(raw_rating).replace(",", "."))
+    except ValueError:
+        return None
+    if not 0 < rating <= 10:
+        return None
+    votes = None
+    raw_votes = str(data.get("imdbVotes") or "").replace(",", "").replace(".", "")
+    if raw_votes.isdigit():
+        votes = int(raw_votes)
+    return {
+        "imdb_id": str(series_id),
+        "rating": rating,
+        "votes": votes,
+        "source_url": f"https://www.imdb.com/title/{series_id}/",
+    }
+
+
+def _omdb_get(params: str, timeout: float) -> dict[str, object] | None:
+    key = os.getenv("OMDB_API_KEY", "").strip()
+    if not key:
+        return None
+    try:
+        data = json.loads(_get(f"https://www.omdbapi.com/?{params}&apikey={key}", timeout))
+    except (urllib.error.URLError, OSError, TimeoutError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _omdb_rating_by_title(name: str, timeout: float) -> dict[str, object] | None:
+    """OMDb exact-title lookup (``t=``), then an exact-title search hit (``s=``)."""
+    quoted = urllib.parse.quote(name)
+    by_title = _omdb_rating_from_payload(
+        _omdb_get(f"t={quoted}&type=series", timeout)
+    )
+    if by_title is not None:
+        return by_title
+    search = _omdb_get(f"s={quoted}&type=series", timeout)
+    entries = search.get("Search") if isinstance(search, dict) else None
+    if isinstance(entries, list):
+        for entry in entries:
+            if (
+                isinstance(entry, dict)
+                and str(entry.get("Title") or "").casefold() == name.casefold()
+                and entry.get("imdbID")
+            ):
+                return _omdb_rating_by_id(str(entry["imdbID"]), timeout)
+    return None
+
+
+def _omdb_rating_by_id(series_id: str, timeout: float) -> dict[str, object] | None:
+    return _omdb_rating_from_payload(_omdb_get(f"i={series_id}", timeout))
+
+
+def _tmdb_imdb_id(name: str, timeout: float) -> str | None:
+    """IMDb tt id via TMDB TV search by exact name/original_name, else None."""
+    key = os.getenv("TMDB_API_KEY", "").strip()
+    if not key:
+        return None
+    try:
+        results = json.loads(
+            _get(
+                "https://api.themoviedb.org/3/search/tv?query="
+                + urllib.parse.quote(name)
+                + f"&include_adult=false&api_key={key}",
+                timeout,
+            )
+        ).get("results")
+    except (urllib.error.URLError, OSError, TimeoutError, ValueError, AttributeError):
+        return None
+    if not isinstance(results, list):
+        return None
+    wanted = name.casefold()
+    tmdb_id = None
+    for result in results:
+        if not isinstance(result, dict):
+            continue
+        labels = {
+            str(result.get("name") or "").casefold(),
+            str(result.get("original_name") or "").casefold(),
+        }
+        if wanted in labels and result.get("id"):
+            tmdb_id = result["id"]
+            break
+    if tmdb_id is None:
+        return None
+    try:
+        external = json.loads(
+            _get(
+                f"https://api.themoviedb.org/3/tv/{tmdb_id}/external_ids?api_key={key}",
+                timeout,
+            )
+        )
+    except (urllib.error.URLError, OSError, TimeoutError, ValueError):
+        return None
+    imdb_id = external.get("imdb_id") if isinstance(external, dict) else None
+    return str(imdb_id) if imdb_id else None
+
+
 def _cinemeta_rating(series_id: str, timeout: float) -> dict[str, object] | None:
     """IMDb rating from Cinemeta's meta for a tt id (no vote count there)."""
     try:
@@ -578,7 +685,11 @@ def rating_title_suggestions(
 def fetch_rating_by_imdb_id(
     series_id: str, timeout: float
 ) -> dict[str, object] | None:
-    """One series' IMDb rating by tt id: IMDb page first, Cinemeta fallback."""
+    """One series' IMDb rating by tt id: OMDB first (when keyed), then the
+    IMDb page, then Cinemeta."""
+    by_omdb = _omdb_rating_by_id(series_id, timeout)
+    if by_omdb is not None:
+        return by_omdb
     try:
         page = _get_imdb(
             f"https://r.jina.ai/http://www.imdb.com/title/{series_id}/", timeout
@@ -600,12 +711,21 @@ def fetch_rating_by_imdb_id(
 def fetch_imdb_rating(
     name: str, timeout: float
 ) -> dict[str, object] | None:
-    """One series' IMDb rating by exact title search, through the Jina reader.
+    """One series' IMDb rating by exact title search.
 
-    IMDb currently human-checks the reader from some networks, so when the
-    title page yields no rating the tt id (from the IMDb find or an exact
-    TVMaze name match) falls back to Cinemeta's ``imdbRating`` for that id.
+    Order: OMDB API by title (when ``OMDB_API_KEY`` is set), TMDB name →
+    tt id → OMDB/Cinemeta, then the Jina-reader IMDb page with TVMaze →
+    Cinemeta fallback (IMDb currently human-checks the reader from some
+    networks).
     """
+    by_omdb = _omdb_rating_by_title(name, timeout)
+    if by_omdb is not None:
+        return by_omdb
+    tmdb_id = _tmdb_imdb_id(name, timeout)
+    if tmdb_id is not None:
+        by_tmdb = fetch_rating_by_imdb_id(tmdb_id, timeout)
+        if by_tmdb is not None:
+            return by_tmdb
     series_id: str | None = None
     try:
         search = _get_imdb(_IMDB_FIND.format(urllib.parse.quote(name)), timeout)

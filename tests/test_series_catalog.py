@@ -200,6 +200,63 @@ def test_imdb_human_check_short_circuits_later_calls(monkeypatch) -> None:
     assert len(find_calls) == 1
 
 
+def test_fetch_imdb_rating_uses_omdb_by_title_first(monkeypatch) -> None:
+    import json as _json
+
+    monkeypatch.setenv("OMDB_API_KEY", "test-omdb-key")
+    calls: list[str] = []
+
+    def fake_get(url: str, _timeout: float) -> str:
+        calls.append(url)
+        assert "omdbapi.com" in url and "t=Suits" in url
+        return _json.dumps({
+            "Response": "True", "Title": "Suits", "imdbID": "tt1632701",
+            "imdbRating": "8.4", "imdbVotes": "123,456",
+        })
+
+    monkeypatch.setattr("avior_mediamanagement.series_catalog._get", fake_get)
+    assert fetch_imdb_rating("Suits", 8.0) == {
+        "imdb_id": "tt1632701",
+        "rating": 8.4,
+        "votes": 123456,
+        "source_url": "https://www.imdb.com/title/tt1632701/",
+    }
+    assert len(calls) == 1
+
+
+def test_fetch_imdb_rating_tmdb_resolves_then_omdb_by_id(monkeypatch) -> None:
+    import json as _json
+
+    monkeypatch.setenv("OMDB_API_KEY", "test-omdb-key")
+    monkeypatch.setenv("TMDB_API_KEY", "test-tmdb-key")
+
+    def fake_get(url: str, _timeout: float) -> str:
+        if "omdbapi.com" in url and "t=Der" in url:
+            return _json.dumps({"Response": "False", "Error": "Movie not found!"})
+        if "omdbapi.com" in url and "s=Der" in url:
+            return _json.dumps({"Response": "False", "Error": "Movie not found!"})
+        if "api.themoviedb.org/3/search/tv" in url:
+            return _json.dumps({"results": [
+                {"id": 123, "name": "Pagan Peak", "original_name": "Der Pass"}
+            ]})
+        if "api.themoviedb.org/3/tv/123/external_ids" in url:
+            return _json.dumps({"imdb_id": "tt6905756"})
+        if "omdbapi.com" in url and "i=tt6905756" in url:
+            return _json.dumps({
+                "Response": "True", "imdbID": "tt6905756",
+                "imdbRating": "8.0", "imdbVotes": "N/A",
+            })
+        raise OSError("unexpected url")
+
+    monkeypatch.setattr("avior_mediamanagement.series_catalog._get", fake_get)
+    assert fetch_imdb_rating("Der Pass", 8.0) == {
+        "imdb_id": "tt6905756",
+        "rating": 8.0,
+        "votes": None,
+        "source_url": "https://www.imdb.com/title/tt6905756/",
+    }
+
+
 def test_rating_title_suggestions_from_imdb_tvmaze_and_llm(monkeypatch) -> None:
     def fake_get(url: str, _timeout: float) -> str:
         if "api.tvmaze.com/search/shows" in url:
