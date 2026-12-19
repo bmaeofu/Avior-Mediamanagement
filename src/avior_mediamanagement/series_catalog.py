@@ -73,6 +73,42 @@ def slugify(name: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", value).strip("-")
 
 
+_IMDB_BLOCKED = False
+_IMDB_BLOCKED_LOCK = threading.Lock()
+_IMDB_BLOCK_MARKERS = (
+    "confirm you are human",
+    "verify you are human",
+    "are you a robot",
+    "press and hold to confirm",
+)
+
+
+def _imdb_blocked() -> bool:
+    with _IMDB_BLOCKED_LOCK:
+        return _IMDB_BLOCKED
+
+
+def _note_imdb_blocked(text: str) -> None:
+    lowered = text.casefold()
+    if any(marker in lowered for marker in _IMDB_BLOCK_MARKERS):
+        with _IMDB_BLOCKED_LOCK:
+            globals()["_IMDB_BLOCKED"] = True
+
+
+def _get_imdb(url: str, timeout: float) -> str:
+    """IMDb fetch that stops being attempted once IMDb human-checks us.
+
+    The bulk prefill otherwise repeats a doomed find/title request (often a
+    multi-second timeout) for every name variant of every series; after the
+    first human-check page the TVMaze/Cinemeta fallback carries the run.
+    """
+    if _imdb_blocked():
+        raise urllib.error.URLError("IMDb human-check detected; skipping IMDb calls")
+    body = _get(url, timeout)
+    _note_imdb_blocked(body)
+    return body
+
+
 def _get(url: str, timeout: float) -> str:
     request = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
     with urllib.request.urlopen(request, timeout=timeout) as response:
@@ -505,7 +541,7 @@ def rating_title_suggestions(
 
     for variant in _name_variants(name):
         try:
-            search = _get(_IMDB_FIND.format(urllib.parse.quote(variant)), timeout)
+            search = _get_imdb(_IMDB_FIND.format(urllib.parse.quote(variant)), timeout)
         except (urllib.error.URLError, OSError, TimeoutError, ValueError):
             search = ""
         for match in _IMDB_TITLE_LINK.finditer(search):
@@ -544,7 +580,7 @@ def fetch_rating_by_imdb_id(
 ) -> dict[str, object] | None:
     """One series' IMDb rating by tt id: IMDb page first, Cinemeta fallback."""
     try:
-        page = _get(
+        page = _get_imdb(
             f"https://r.jina.ai/http://www.imdb.com/title/{series_id}/", timeout
         )
         parsed = parse_imdb_rating(page)
@@ -572,7 +608,7 @@ def fetch_imdb_rating(
     """
     series_id: str | None = None
     try:
-        search = _get(_IMDB_FIND.format(urllib.parse.quote(name)), timeout)
+        search = _get_imdb(_IMDB_FIND.format(urllib.parse.quote(name)), timeout)
         series_id = _imdb_series_id(search, name)
     except (urllib.error.URLError, OSError, TimeoutError, ValueError):
         series_id = None

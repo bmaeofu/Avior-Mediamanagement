@@ -172,6 +172,34 @@ def test_fetch_imdb_rating_falls_back_to_cinemeta_via_tvmaze(monkeypatch) -> Non
     assert fetch_imdb_rating("Bloch", 8.0) is None
 
 
+def test_imdb_human_check_short_circuits_later_calls(monkeypatch) -> None:
+    import json as _json
+
+    import avior_mediamanagement.series_catalog as catalog_module
+
+    find_calls: list[str] = []
+
+    def fake_get(url: str, _timeout: float) -> str:
+        if "imdb.com/find" in url:
+            find_calls.append(url)
+            return "# Confirm you are human"
+        if "api.tvmaze.com/search/shows" in url:
+            return _json.dumps([
+                {"show": {"name": "Suits", "externals": {"imdb": "tt1632701"}}}
+            ])
+        if "v3-cinemeta.strem.io/meta/series/tt1632701" in url:
+            return _json.dumps({"meta": {"imdbRating": "8.4"}})
+        raise OSError("unexpected url")
+
+    monkeypatch.setattr(catalog_module, "_IMDB_BLOCKED", False)
+    monkeypatch.setattr(catalog_module, "_get", fake_get)
+    first = fetch_imdb_rating("Suits", 8.0)
+    second = fetch_imdb_rating("Suits", 8.0)
+    assert first is not None and first["rating"] == 8.4
+    assert second == first
+    assert len(find_calls) == 1
+
+
 def test_rating_title_suggestions_from_imdb_tvmaze_and_llm(monkeypatch) -> None:
     def fake_get(url: str, _timeout: float) -> str:
         if "api.tvmaze.com/search/shows" in url:
