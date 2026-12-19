@@ -3667,7 +3667,7 @@ def _run_series_rating_prefill(service, candidates: list[tuple[str, str]]) -> No
         for key, name in todo:
             state["current"] = name
             try:
-                result = service.series_ratings.fetch_and_store(key, name)
+                result = service.series_ratings.fetch_and_store_with_candidates(key, name)
             except Exception:  # noqa: BLE001 - one series must not stop the run
                 logging.getLogger(__name__).exception(
                     "series rating prefill failed for %s", name

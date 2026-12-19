@@ -1016,6 +1016,47 @@ class SeriesRatingCatalog:
             return None
         if found is None:
             return None
+        return self._store_found(series_key, name, found)
+
+    def fetch_and_store_with_candidates(
+        self, series_key: str, name: str
+    ) -> dict[str, object] | None:
+        """Bulk-prefill fetch: direct lookup first, then grounded suggestions.
+
+        Only candidates carrying a tt id are fetched by id (plus at most three
+        query-only variants by name), so a merely similar title can never
+        attach another series' rating; unresolved series stay unrated for the
+        manual per-series dialog.
+        """
+        cached = self.get(series_key)
+        if cached is not None:
+            return cached
+        direct = self.fetch_and_store(series_key, name)
+        if direct is not None:
+            return direct
+        try:
+            candidates = rating_title_suggestions(name, self.timeout)
+        except Exception:  # noqa: BLE001 - suggestions are best-effort in bulk
+            return None
+        query_attempts = 0
+        for candidate in candidates:
+            imdb_id = candidate.get("imdb_id")
+            found = None
+            try:
+                if imdb_id:
+                    found = fetch_rating_by_imdb_id(str(imdb_id), self.timeout)
+                elif query_attempts < 3 and str(candidate.get("query") or "") not in ("", name):
+                    query_attempts += 1
+                    found = fetch_imdb_rating(str(candidate["query"]), self.timeout)
+            except (urllib.error.URLError, OSError, TimeoutError, ValueError):
+                found = None
+            if found is not None:
+                return self._store_found(series_key, name, found)
+        return None
+
+    def _store_found(
+        self, series_key: str, name: str, found: Mapping[str, object]
+    ) -> dict[str, object]:
         return self.put(
             series_key,
             name,

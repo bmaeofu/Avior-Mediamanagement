@@ -4740,7 +4740,9 @@ def test_series_rating_prefill_endpoint_runs_in_background(
         },
     )
     monkeypatch.setattr(service, "series_catalog_base", lambda: fake_base)
-    monkeypatch.setattr(service.series_ratings, "fetch_and_store", fake_fetch)
+    monkeypatch.setattr(
+        service.series_ratings, "fetch_and_store_with_candidates", fake_fetch
+    )
 
     async def scenario(web):
         await web.post(

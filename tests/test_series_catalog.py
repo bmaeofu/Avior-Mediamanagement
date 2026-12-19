@@ -240,6 +240,41 @@ def test_series_rating_catalog_manual_query_and_imdb_id(
     assert fetch_rating_by_imdb_id is not None
 
 
+def test_series_rating_catalog_candidates_fallback_by_tt_id(
+    tmp_path: Path, monkeypatch
+) -> None:
+    monkeypatch.setattr(
+        "avior_mediamanagement.series_catalog.fetch_imdb_rating",
+        lambda _name, _timeout: None,
+    )
+    monkeypatch.setattr(
+        "avior_mediamanagement.series_catalog.rating_title_suggestions",
+        lambda _name, _timeout, _llm=(): [
+            {
+                "query": "Der Pass",
+                "label": "Der Pass",
+                "imdb_id": "tt6905756",
+                "source": "tvmaze",
+                "imdb_rating": None,
+                "imdb_votes": None,
+            }
+        ],
+    )
+    monkeypatch.setattr(
+        "avior_mediamanagement.series_catalog.fetch_rating_by_imdb_id",
+        lambda series_id, _timeout: {
+            "imdb_id": series_id,
+            "rating": 8.0,
+            "votes": None,
+            "source_url": f"https://www.imdb.com/title/{series_id}/",
+        },
+    )
+    catalog = SeriesRatingCatalog(tmp_path / "library-metadata.sqlite")
+    result = catalog.fetch_and_store_with_candidates("der-pass", "Der Pass")
+    assert result is not None and result["imdb_rating"] == 8.0
+    assert catalog.get("der-pass") == result
+
+
 def test_series_rating_catalog_fetches_once_and_caches(
     tmp_path: Path, monkeypatch
 ) -> None:
