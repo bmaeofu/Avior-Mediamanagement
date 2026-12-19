@@ -275,6 +275,57 @@ def test_series_rating_catalog_candidates_fallback_by_tt_id(
     assert catalog.get("der-pass") == result
 
 
+def test_series_rating_catalog_with_titles_tries_in_order(
+    tmp_path: Path, monkeypatch
+) -> None:
+    tried: list[str] = []
+
+    def fake_fetch(name: str, _timeout: float):
+        tried.append(name)
+        if name == "Pagan Peak":
+            return {
+                "imdb_id": "tt6905756",
+                "rating": 8.0,
+                "votes": None,
+                "source_url": "https://www.imdb.com/title/tt6905756/",
+            }
+        return None
+
+    monkeypatch.setattr(
+        "avior_mediamanagement.series_catalog.fetch_imdb_rating", fake_fetch
+    )
+    catalog = SeriesRatingCatalog(tmp_path / "library-metadata.sqlite")
+    result = catalog.fetch_and_store_with_titles(
+        "der-pass", "Der Pass", ["Wrong Title", "Pagan Peak", "Later"]
+    )
+    assert result is not None and result["imdb_rating"] == 8.0
+    assert tried == ["Wrong Title", "Pagan Peak"]
+    assert catalog.get("der-pass") == result
+
+
+def test_llm_suggested_titles_batch_parses_results(monkeypatch) -> None:
+    import asyncio
+    import json as _json
+
+    import avior_mediamanagement.app as app_module
+
+    async def fake_content(_endpoints, _messages):
+        return _json.dumps({"results": [
+            {"index": 1, "titles": ["Pagan Peak", "Der Pass"]},
+            {"index": 2, "titles": []},
+            {"index": 9, "titles": ["ignored"]},
+        ]})
+
+    monkeypatch.setattr(app_module, "_llm_chat_content", fake_content)
+    result = asyncio.run(
+        app_module._llm_suggested_titles_batch(
+            [{"base_url": "http://llm.test", "model": "m"}],
+            ["Der Pass", "Bloch"],
+        )
+    )
+    assert result == {"Der Pass": ["Pagan Peak", "Der Pass"]}
+
+
 def test_series_rating_catalog_fetches_once_and_caches(
     tmp_path: Path, monkeypatch
 ) -> None:

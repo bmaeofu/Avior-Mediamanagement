@@ -3653,9 +3653,122 @@ def _prefill_rating_candidates(base) -> list[tuple[str, str]]:
     return candidates
 
 
-def _run_series_rating_prefill(service, candidates: list[tuple[str, str]]) -> None:
+async def _llm_chat_content(
+    endpoints: list[dict[str, object]], messages: list[dict[str, object]]
+) -> str:
+    """First successful chat reply over the configured endpoints, else ""."""
+    async with httpx.AsyncClient(timeout=60.0) as http:
+        for endpoint in endpoints:
+            base = str(endpoint.get("base_url") or "").rstrip("/")
+            model = str(endpoint.get("model") or "")
+            if not base or not model:
+                continue
+            budget = float(endpoint.get("timeout_seconds") or 20.0)
+            try:
+                if endpoint.get("api") == "ollama":
+                    if base.endswith("/v1"):
+                        base = base[: -len("/v1")]
+                    payload: dict[str, object] = {
+                        "model": model,
+                        "messages": messages,
+                        "stream": False,
+                        "options": {"temperature": 0},
+                    }
+                    if endpoint.get("reasoning") == "none":
+                        payload["think"] = False
+                    response = await http.post(
+                        base + "/api/chat", json=payload, timeout=budget
+                    )
+                    content = (
+                        str(response.json().get("message", {}).get("content") or "")
+                        if response.status_code < 400
+                        else ""
+                    )
+                else:
+                    if base.count("/") <= 2:
+                        base += "/v1"
+                    response = await http.post(
+                        base + "/chat/completions",
+                        json={"model": model, "messages": messages, "temperature": 0},
+                        headers=chat_module._headers(endpoint),
+                        timeout=budget,
+                    )
+                    content = (
+                        str(response.json()["choices"][0]["message"].get("content") or "")
+                        if response.status_code < 400
+                        else ""
+                    )
+            except Exception:  # noqa: BLE001 - next endpoint may still answer
+                continue
+            if content.strip():
+                return content
+    return ""
+
+
+async def _llm_suggested_titles_batch(
+    endpoints: list[dict[str, object]], names: list[str]
+) -> dict[str, list[str]]:
+    """Original/alternate IMDb titles for many series in one chat reply."""
+    if not endpoints or not names:
+        return {}
+    numbered = "\n".join(f"{index}. {name}" for index, name in enumerate(names, start=1))
+    content = await _llm_chat_content(
+        endpoints,
+        [
+            {"role": "system", "content": "Antworte ausschließlich mit JSON."},
+            {
+                "role": "user",
+                "content": (
+                    "Die Mediathek kennt diese Serien unter deutschen Namen:\n"
+                    f"{numbered}\n"
+                    "Nenne pro Serie bis zu 4 Titel, unter denen sie bei IMDb "
+                    "gelistet sein kann: Originaltitel, englischer Titel und "
+                    "deutsche Alternativtitel. Nur Titel, bei denen du einigermaßen "
+                    "sicher bist; im Zweifel leere Liste. Antworte ausschließlich mit "
+                    '{"results": [{"index": 1, "titles": ["...", "..."]}]}'
+                ),
+            },
+        ],
+    )
+    match = re.search(r"\{.*\}", content, re.DOTALL)
+    if match is None:
+        return {}
+    try:
+        results = json.loads(match.group(0)).get("results")
+    except (ValueError, AttributeError):
+        return {}
+    by_name: dict[str, list[str]] = {}
+    if isinstance(results, list):
+        for item in results:
+            if not isinstance(item, dict):
+                continue
+            index = item.get("index")
+            titles = item.get("titles")
+            if not isinstance(index, int) or not 1 <= index <= len(names) or not isinstance(titles, list):
+                continue
+            cleaned = [
+                str(title).strip()[:120]
+                for title in titles
+                if isinstance(title, str) and str(title).strip()
+            ][:4]
+            if cleaned:
+                by_name[names[index - 1]] = cleaned
+    return by_name
+
+
+def _run_series_rating_prefill(
+    service,
+    candidates: list[tuple[str, str]],
+    llm_endpoints: list[dict[str, object]] | None = None,
+) -> None:
     """Fetch missing ratings one by one in a background thread (in-process,
-    so the live database is written by its owner, never over the share)."""
+    so the live database is written by its owner, never over the share).
+
+    Phase 1 is the direct + deterministic-candidate lookup. Series still
+    unresolved then go through phase 2: the chat model proposes original /
+    alternate titles in batches of ten, and each proposal is tried through
+    the same exact-match lookup before anything is cached.
+    """
     state = service.series_rating_prefill
     try:
         cached = service.series_ratings.all()
@@ -3664,6 +3777,7 @@ def _run_series_rating_prefill(service, candidates: list[tuple[str, str]]) -> No
             running=True, total=len(todo), done=0, found=0, failed=0,
             current=None, started_at=time.time(), finished_at=None, error=None,
         )
+        unresolved: list[tuple[str, str]] = []
         for key, name in todo:
             state["current"] = name
             try:
@@ -3675,10 +3789,47 @@ def _run_series_rating_prefill(service, candidates: list[tuple[str, str]]) -> No
                 result = None
             if result is not None:
                 state["found"] = int(state["found"]) + 1
+                state["done"] = int(state["done"]) + 1
             else:
-                state["failed"] = int(state["failed"]) + 1
-            state["done"] = int(state["done"]) + 1
+                unresolved.append((key, name))
             time.sleep(0.25)
+        if unresolved and llm_endpoints:
+            for start in range(0, len(unresolved), 10):
+                batch = unresolved[start:start + 10]
+                try:
+                    titles_by_name = asyncio.run(
+                        _llm_suggested_titles_batch(
+                            llm_endpoints, [name for _key, name in batch]
+                        )
+                    )
+                except Exception:  # noqa: BLE001 - LLM is best-effort in bulk
+                    logging.getLogger(__name__).exception(
+                        "series rating prefill LLM batch failed"
+                    )
+                    titles_by_name = {}
+                for key, name in batch:
+                    state["current"] = name
+                    result = None
+                    titles = titles_by_name.get(name) or []
+                    if titles:
+                        try:
+                            result = service.series_ratings.fetch_and_store_with_titles(
+                                key, name, titles
+                            )
+                        except Exception:  # noqa: BLE001 - one series must not stop the run
+                            logging.getLogger(__name__).exception(
+                                "series rating prefill title lookup failed for %s", name
+                            )
+                            result = None
+                    if result is not None:
+                        state["found"] = int(state["found"]) + 1
+                    else:
+                        state["failed"] = int(state["failed"]) + 1
+                    state["done"] = int(state["done"]) + 1
+                    time.sleep(0.25)
+        else:
+            state["failed"] = int(state["failed"]) + len(unresolved)
+            state["done"] = int(state["done"]) + len(unresolved)
     except Exception as exc:  # noqa: BLE001 - reported in the status payload
         logging.getLogger(__name__).exception("series rating prefill failed")
         state["error"] = str(exc)
@@ -5025,7 +5176,7 @@ def create_app(
         )
         threading.Thread(
             target=_run_series_rating_prefill,
-            args=(service, _prefill_rating_candidates(base)),
+            args=(service, _prefill_rating_candidates(base), _chat_endpoints()),
             daemon=True,
         ).start()
         return dict(service.series_rating_prefill)

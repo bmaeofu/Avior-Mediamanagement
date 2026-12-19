@@ -4743,6 +4743,23 @@ def test_series_rating_prefill_endpoint_runs_in_background(
     monkeypatch.setattr(
         service.series_ratings, "fetch_and_store_with_candidates", fake_fetch
     )
+    title_calls: list[tuple[str, list[str]]] = []
+
+    def fake_with_titles(key: str, name: str, titles):
+        title_calls.append((name, list(titles)))
+        return {"imdb_rating": 8.0, "imdb_votes": 10, "imdb_id": "tt0000002"}
+
+    async def fake_llm_batch(_endpoints, names):
+        return {"Beta": ["Beta Original"]}
+
+    monkeypatch.setattr(
+        service.series_ratings, "fetch_and_store_with_titles", fake_with_titles
+    )
+    monkeypatch.setattr(
+        "avior_mediamanagement.app._llm_suggested_titles_batch", fake_llm_batch
+    )
+    object.__setattr__(service.config.llm, "base_url", "http://llm.test")
+    object.__setattr__(service.config.llm, "model", "test-model")
 
     async def scenario(web):
         await web.post(
@@ -4762,9 +4779,10 @@ def test_series_rating_prefill_endpoint_runs_in_background(
     assert started.status_code == 200, started.text
     assert status.json()["total"] == 2
     assert status.json()["done"] == 2
-    assert status.json()["found"] == 1
-    assert status.json()["failed"] == 1
+    assert status.json()["found"] == 2
+    assert status.json()["failed"] == 0
     assert calls == ["Alpha", "Beta"]
+    assert title_calls == [("Beta", ["Beta Original"])]
 
 
 def test_series_rating_endpoint_fetches_once_and_caches(tmp_path: Path, monkeypatch) -> None:

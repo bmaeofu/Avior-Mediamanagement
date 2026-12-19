@@ -1054,6 +1054,33 @@ class SeriesRatingCatalog:
                 return self._store_found(series_key, name, found)
         return None
 
+    def fetch_and_store_with_titles(
+        self, series_key: str, name: str, titles: object
+    ) -> dict[str, object] | None:
+        """Fetch by alternate/original titles (e.g. LLM proposals), in order.
+
+        Each title goes through the exact-match lookup; the first grounded
+        hit is cached under the series' own key. Used by the bulk prefill for
+        series whose own name found nothing.
+        """
+        if not series_key or not name:
+            return None
+        cached = self.get(series_key)
+        if cached is not None:
+            return cached
+        if not isinstance(titles, (list, tuple)):
+            return None
+        for title in titles[:4]:
+            if not isinstance(title, str) or not title.strip() or title.strip() == name:
+                continue
+            try:
+                found = fetch_imdb_rating(title.strip(), self.timeout)
+            except (urllib.error.URLError, OSError, TimeoutError, ValueError):
+                found = None
+            if found is not None:
+                return self._store_found(series_key, name, found)
+        return None
+
     def _store_found(
         self, series_key: str, name: str, found: Mapping[str, object]
     ) -> dict[str, object]:
