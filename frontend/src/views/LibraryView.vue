@@ -1307,53 +1307,41 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
             clearable
             @update:model-value="library.onSeriesCatalogFilterChange"
           />
-          <v-text-field
+          <v-select
             v-model="library.seriesCatalogImdbRatingFrom.value"
-            class="filter-narrow"
-            type="number"
-            min="0"
-            max="10"
-            step="0.1"
+            :items="library.ratingOptions"
             :label="t('IMDb rating from')"
+            class="filter-narrow"
             density="compact"
             hide-details
             clearable
             @update:model-value="library.onSeriesCatalogFilterChange"
           />
-          <v-text-field
+          <v-select
             v-model="library.seriesCatalogImdbRatingTo.value"
-            class="filter-narrow"
-            type="number"
-            min="0"
-            max="10"
-            step="0.1"
+            :items="library.ratingOptions"
             :label="t('IMDb rating to')"
+            class="filter-narrow"
             density="compact"
             hide-details
             clearable
             @update:model-value="library.onSeriesCatalogFilterChange"
           />
-          <v-text-field
+          <v-select
             v-model="library.seriesCatalogUserRatingFrom.value"
-            class="filter-narrow"
-            type="number"
-            min="0"
-            max="10"
-            step="0.1"
+            :items="library.ownRatingOptions"
             :label="t('User rating from')"
+            class="filter-narrow"
             density="compact"
             hide-details
             clearable
             @update:model-value="library.onSeriesCatalogFilterChange"
           />
-          <v-text-field
+          <v-select
             v-model="library.seriesCatalogUserRatingTo.value"
-            class="filter-narrow"
-            type="number"
-            min="0"
-            max="10"
-            step="0.1"
+            :items="library.ownRatingOptions"
             :label="t('User rating to')"
+            class="filter-narrow"
             density="compact"
             hide-details
             clearable
