@@ -1991,6 +1991,7 @@ def library_search(
     min_tmdb_rating: float | None = None,
     max_tmdb_rating: float | None = None,
     mark_rating_ids: frozenset[int] | None = None,
+    series_ratings: Mapping[str, Mapping[str, object]] | None = None,
 ) -> dict[str, object]:
     """The recordings in the index that match a title fragment or a genre.
 
@@ -2120,6 +2121,37 @@ def library_search(
         value = row.get("tmdb_rating") if row is not None else None
         return float(value) if isinstance(value, (int, float)) else None
 
+    _series_rating_cache: dict[str, tuple[float | None, int | None]] = {}
+    _known_series_keys: frozenset[str] | None = None
+
+    def series_rating_entry(movie: MovieFile) -> tuple[float | None, int | None]:
+        """Cached series-level IMDb rating/votes for this recording's series."""
+        nonlocal _known_series_keys
+        if series_ratings is None:
+            return (None, None)
+        path = movie.path.as_posix()
+        if path in _series_rating_cache:
+            return _series_rating_cache[path]
+        if _known_series_keys is None:
+            _known_series_keys = frozenset(
+                series_key(head, episode_patterns)
+                for head, count in _series_heads(movies).items()
+                if count >= RECURRING_SERIES
+            )
+        key = _series_parts_for_movie(
+            movie, episode_patterns, _known_series_keys, metadata_rows
+        )[0]
+        entry = series_ratings.get(key)
+        result: tuple[float | None, int | None] = (None, None)
+        if entry is not None and entry.get("imdb_rating") is not None:
+            raw_votes = entry.get("imdb_votes")
+            result = (
+                float(entry["imdb_rating"]),  # type: ignore[arg-type]
+                int(raw_votes) if isinstance(raw_votes, (int, float)) else None,
+            )
+        _series_rating_cache[path] = result
+        return result
+
     def imdb_rating_for(movie: MovieFile) -> float | None:
         row = metadata_for(movie)
         value = row.get("imdb_rating") if row is not None else None
@@ -2127,12 +2159,22 @@ def library_search(
             return float(value)
         # The film database's works copy rates paths the .nfo never named;
         # filter, sort and column must all read the same source.
-        return rating_for(movie)
+        works_rating = rating_for(movie)
+        if works_rating is not None:
+            return works_rating
+        # No recording-level rating: the series' cached IMDb rating (the
+        # prefilled series catalog value) is the rating of this episode.
+        return series_rating_entry(movie)[0]
 
     def imdb_votes_for(movie: MovieFile) -> int | None:
         row = metadata_for(movie)
+        row_rating = row.get("imdb_rating") if row is not None else None
         value = row.get("imdb_votes") if row is not None else None
-        return int(value) if isinstance(value, (int, float)) else None
+        if isinstance(value, (int, float)):
+            return int(value)
+        if isinstance(row_rating, (int, float)) or rating_for(movie) is not None:
+            return None
+        return series_rating_entry(movie)[1]
 
     def resolution_for(movie: MovieFile) -> str | None:
         row = metadata_for(movie)

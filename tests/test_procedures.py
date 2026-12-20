@@ -895,6 +895,54 @@ def test_a_library_search_without_hits_names_what_it_meant() -> None:
     assert "Freundschaft" in str(result["hint"])
 
 
+def test_library_search_falls_back_to_series_imdb_rating() -> None:
+    import avior_mediamanagement.procedures as procedures_module
+    from avior_mediamanagement.config import load_config
+
+    patterns = load_config("config.example.yaml", {}).series.episode_patterns
+    movies = [
+        recording("Alpha - Eins"),
+        recording("Alpha - Zwei"),
+        recording("Beta - Eins"),
+        recording("Beta - Zwei"),
+    ]
+    indexed_metadata = {
+        movies[0].path.as_posix(): {"series_name": "Alpha"},
+        movies[1].path.as_posix(): {"series_name": "Alpha"},
+        movies[2].path.as_posix(): {"series_name": "Beta", "imdb_rating": 7.0},
+        movies[3].path.as_posix(): {"series_name": "Beta", "imdb_rating": 7.0},
+    }
+    series_ratings = {
+        procedures_module.series_key("Alpha", patterns): {
+            "imdb_rating": 8.4,
+            "imdb_votes": 1234,
+            "imdb_id": "tt0000001",
+        }
+    }
+
+    filtered = library_search(
+        movies,
+        indexed_metadata=indexed_metadata,
+        episode_patterns=patterns,
+        series_ratings=series_ratings,
+        min_rating=8.0,
+    )
+    assert filtered["total"] == 2
+    assert {row["imdb_rating"] for row in filtered["recordings"]} == {8.4}
+    assert {row["imdb_votes"] for row in filtered["recordings"]} == {1234}
+
+    unfiltered = library_search(
+        movies,
+        indexed_metadata=indexed_metadata,
+        episode_patterns=patterns,
+        series_ratings=series_ratings,
+    )
+    by_title = {row["name"]: row for row in unfiltered["recordings"]}
+    assert by_title["Beta - Eins"]["imdb_rating"] == 7.0
+    assert by_title["Beta - Eins"]["imdb_votes"] is None
+    assert by_title["Alpha - Eins"]["imdb_rating"] == 8.4
+
+
 def test_a_library_search_with_hits_carries_no_suggestions() -> None:
     movies = [recording("In aller Freundschaft (1000) - Ringtausch")]
 

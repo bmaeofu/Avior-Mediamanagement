@@ -4707,6 +4707,7 @@ def create_app(
                     min_minutes=min_minutes,
                     max_minutes=max_minutes,
                     ratings=service.works.imdb_ratings(),
+                    series_ratings=service.series_ratings.all(),
                     min_rating=min_rating,
                     max_rating=max_rating,
                     min_tmdb_rating=min_tmdb_rating,
