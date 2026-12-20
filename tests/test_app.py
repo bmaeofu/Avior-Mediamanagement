@@ -5260,3 +5260,155 @@ def test_the_tmdb_rating_filter_accepts_only_the_zero_to_ten_scale(
                 return statuses
 
     assert asyncio.run(run()) == [400, 400, 400, 200]
+
+
+def test_auto_fallback_expands_into_free_model_endpoints(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """auto tries the first catalog model; a remembered winner comes first."""
+    import yaml
+
+    from avior_mediamanagement import zen_models
+    from avior_mediamanagement.app import chat_endpoints
+    from avior_mediamanagement.config import AppConfig
+
+    monkeypatch.setattr(
+        zen_models,
+        "fetch_free_models",
+        lambda base_url, api_key=None, timeout=10.0: ["big-pickle", "hy4-flash-free"],
+    )
+    zen_models._success.clear()
+    config_path = tmp_path / "config.yaml"
+    write_config(config_path)
+    data = yaml.safe_load(config_path.read_text(encoding="utf-8"))
+    data["llm"]["chat"] = {
+        "base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
+        "model": "gemini-2.5-flash",
+        "api": "openai",
+        "fallback": {
+            "base_url": "https://opencode.ai/zen/v1",
+            "model": "auto",
+            "api": "openai",
+            "api_key": "oc_sk-test",
+        },
+    }
+    config = AppConfig.model_validate(data)
+
+    endpoints = chat_endpoints(config)
+    assert [entry["model"] for entry in endpoints] == [
+        "gemini-2.5-flash",
+        "big-pickle",
+        "hy4-flash-free",
+    ]
+    assert all(entry["api_key"] == "oc_sk-test" for entry in endpoints[1:])
+
+    zen_models.remember_success("https://opencode.ai/zen/v1", "hy4-flash-free")
+    endpoints = chat_endpoints(config)
+    assert [entry["model"] for entry in endpoints] == [
+        "gemini-2.5-flash",
+        "hy4-flash-free",
+        "big-pickle",
+    ]
+
+
+def test_an_explicit_fallback_keeps_its_model_first(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """Only auto rotates away from the configured model after a failure."""
+    import yaml
+
+    from avior_mediamanagement import zen_models
+    from avior_mediamanagement.app import chat_endpoints
+    from avior_mediamanagement.config import AppConfig
+
+    monkeypatch.setattr(
+        zen_models,
+        "fetch_free_models",
+        lambda base_url, api_key=None, timeout=10.0: ["big-pickle", "hy4-flash-free"],
+    )
+    zen_models._success.clear()
+    zen_models.remember_success("https://opencode.ai/zen/v1", "big-pickle")
+    config_path = tmp_path / "config.yaml"
+    write_config(config_path)
+    data = yaml.safe_load(config_path.read_text(encoding="utf-8"))
+    data["llm"]["chat"] = {
+        "base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
+        "model": "gemini-2.5-flash",
+        "api": "openai",
+        "fallback": {
+            "base_url": "https://opencode.ai/zen/v1",
+            "model": "hy4-flash-free",
+            "api": "openai",
+            "api_key": "oc_sk-test",
+        },
+    }
+    config = AppConfig.model_validate(data)
+
+    assert [entry["model"] for entry in chat_endpoints(config)] == [
+        "gemini-2.5-flash",
+        "hy4-flash-free",
+        "big-pickle",
+    ]
+
+
+def test_auto_fallback_remembers_the_model_that_answered(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """A successful turn makes its free model first for the next turn."""
+    import yaml
+    from fastapi.testclient import TestClient
+
+    from avior_mediamanagement import app as app_module
+    from avior_mediamanagement import zen_models
+
+    monkeypatch.setattr(
+        zen_models,
+        "fetch_free_models",
+        lambda base_url, api_key=None, timeout=10.0: ["big-pickle", "hy4-flash-free"],
+    )
+    zen_models._success.clear()
+    config_path = tmp_path / "config.yaml"
+    write_config(config_path)
+    data = yaml.safe_load(config_path.read_text(encoding="utf-8"))
+    data["llm"]["chat"] = {
+        "base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
+        "model": "gemini-2.5-flash",
+        "api": "openai",
+        "fallback": {
+            "base_url": "https://opencode.ai/zen/v1",
+            "model": "auto",
+            "api": "openai",
+            "api_key": "oc_sk-test",
+        },
+    }
+    config_path.write_text(yaml.safe_dump(data, allow_unicode=True), encoding="utf-8")
+    app = app_factory(
+        config_path,
+        tmp_path / "state",
+        client=FakeDvbms(),
+        library_scanner=empty_library,
+        start_scheduler=False,
+    )
+
+    async def fake_chat(**_kwargs):
+        return {
+            "reply": "Antwort",
+            "tool_calls": [],
+            "took_seconds": 0.1,
+            "served_by": {
+                "base_url": "https://opencode.ai/zen/v1",
+                "model": "hy4-flash-free",
+                "api": "openai",
+            },
+            "skipped": [],
+        }
+
+    monkeypatch.setattr(app_module.chat_module, "chat", fake_chat)
+
+    with TestClient(app) as web:
+        response = web.post(
+            "/api/chat", json={"messages": [{"role": "user", "content": "Hallo"}]}
+        )
+
+    assert response.status_code == 200
+    assert zen_models.remembered_model("https://opencode.ai/zen/v1") == "hy4-flash-free"

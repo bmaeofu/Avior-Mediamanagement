@@ -254,6 +254,7 @@ from .avior import AviorMongoError, AviorMongoRepository, DuplicatePolicy
 from .avior_filename import build_avior_output_name
 
 from . import genres as genres_module
+from . import zen_models
 from .chat_history import ChatHistory
 from .config import (
     AppConfig,
@@ -707,6 +708,62 @@ def _library_series_keys(
         if count >= 2 and len(normalize_title(folder.name)) >= 4
     }
     return from_episodes, from_folders
+
+
+def chat_endpoints(config: AppConfig) -> list[dict[str, object]]:
+    """Configured chat endpoints: primary first, fallback candidates after it."""
+    chat_config = config.llm.chat
+    endpoints: list[dict[str, object]] = []
+    primary = chat_config.primary() if chat_config is not None else None
+    if primary is not None:
+        endpoints.append(
+            {
+                "base_url": primary.base_url,
+                "model": primary.model,
+                "api": primary.api,
+                "api_key": primary.api_key,
+                "num_ctx": primary.num_ctx,
+                "reasoning": primary.reasoning,
+                "timeout_seconds": primary.timeout_seconds,
+                "slow_timeout_seconds": primary.slow_timeout_seconds,
+            }
+        )
+    elif config.llm.base_url and config.llm.model:
+        endpoints.append(
+            {"base_url": config.llm.base_url, "model": config.llm.model, "api": "openai"}
+        )
+    if chat_config is not None and chat_config.fallback is not None:
+        fallback = chat_config.fallback
+        template = {
+            "base_url": fallback.base_url,
+            "api": fallback.api,
+            "api_key": fallback.api_key,
+            "num_ctx": fallback.num_ctx,
+            "reasoning": fallback.reasoning,
+            "timeout_seconds": fallback.timeout_seconds,
+            "slow_timeout_seconds": fallback.slow_timeout_seconds,
+            "allow_queries": fallback.allow_queries,
+        }
+        if fallback.api == "openai":
+            free = zen_models.fetch_free_models(fallback.base_url, fallback.api_key)
+            candidates = zen_models.fallback_candidates(
+                fallback.base_url, fallback.model, free
+            )
+            # `auto` with an unreachable catalog has no candidate: the primary
+            # still answers. An explicit model keeps its one endpoint.
+            for model in candidates:
+                endpoints.append({**template, "model": model})
+        else:
+            endpoints.append({**template, "model": fallback.model})
+    elif config.llm.fallback_base_url and config.llm.fallback_model:
+        endpoints.append(
+            {
+                "base_url": config.llm.fallback_base_url,
+                "model": config.llm.fallback_model,
+                "api": "openai",
+            }
+        )
+    return endpoints
 
 
 def _apply_library_series(
@@ -6115,54 +6172,7 @@ def create_app(
 
     def _chat_endpoints() -> list[dict[str, object]]:
         """Configured chat endpoints (primary, then fallback); empty if none."""
-        config = service.config
-        chat_config = config.llm.chat
-        endpoints: list[dict[str, object]] = []
-        primary = chat_config.primary() if chat_config is not None else None
-        if primary is not None:
-            endpoints.append(
-                {
-                    "base_url": primary.base_url,
-                    "model": primary.model,
-                    "api": primary.api,
-                    "api_key": primary.api_key,
-                    "num_ctx": primary.num_ctx,
-                    "reasoning": primary.reasoning,
-                    "timeout_seconds": primary.timeout_seconds,
-                    "slow_timeout_seconds": primary.slow_timeout_seconds,
-                }
-            )
-        elif config.llm.base_url and config.llm.model:
-            endpoints.append(
-                {
-                    "base_url": config.llm.base_url,
-                    "model": config.llm.model,
-                    "api": "openai",
-                }
-            )
-        if chat_config is not None and chat_config.fallback is not None:
-            endpoints.append(
-                {
-                    "base_url": chat_config.fallback.base_url,
-                    "model": chat_config.fallback.model,
-                    "api": chat_config.fallback.api,
-                    "api_key": chat_config.fallback.api_key,
-                    "num_ctx": chat_config.fallback.num_ctx,
-                    "reasoning": chat_config.fallback.reasoning,
-                    "timeout_seconds": chat_config.fallback.timeout_seconds,
-                    "slow_timeout_seconds": chat_config.fallback.slow_timeout_seconds,
-                    "allow_queries": chat_config.fallback.allow_queries,
-                }
-            )
-        elif config.llm.fallback_base_url and config.llm.fallback_model:
-            endpoints.append(
-                {
-                    "base_url": config.llm.fallback_base_url,
-                    "model": config.llm.fallback_model,
-                    "api": "openai",
-                }
-            )
-        return endpoints
+        return chat_endpoints(service.config)
 
     async def _llm_suggested_titles(
         endpoints: list[dict[str, object]], series_name: str
@@ -6322,6 +6332,20 @@ def create_app(
             ) from exc
         except httpx.HTTPError as exc:
             raise HTTPException(status_code=502, detail=f"chat model failed: {exc}") from exc
+        if (
+            chat_config is not None
+            and chat_config.fallback is not None
+            and chat_config.fallback.model == "auto"
+        ):
+            served = result.get("served_by")
+            if (
+                isinstance(served, Mapping)
+                and served.get("base_url") == chat_config.fallback.base_url
+                and isinstance(served.get("model"), str)
+            ):
+                zen_models.remember_success(
+                    chat_config.fallback.base_url, served["model"]
+                )
         # Every turn is archived: "continue" picks one of these up. A turn that
         # fails above is deliberately not stored; the client still keeps it.
         chat_id = (request.chat_id or "").strip() or uuid.uuid4().hex
