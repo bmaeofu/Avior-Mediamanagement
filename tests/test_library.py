@@ -62,6 +62,20 @@ def test_scan_does_not_open_sidecars(tmp_path: Path) -> None:
     assert entry.duration_seconds is None
 
 
+def test_index_has_a_path_lookup(tmp_path: Path) -> None:
+    """Claim checks answer from a path map instead of scanning the library."""
+    tv = tmp_path / "media" / "tv"
+    first = make_recording(tv, "Erster Film")
+    second = make_recording(tv, "Zweiter Film")
+
+    index = scan_library([tv])
+
+    assert index.by_path == {
+        first.as_posix(): first,
+        second.as_posix(): second,
+    }
+
+
 def test_name_index_maps_every_key_to_its_recording(tmp_path: Path) -> None:
     root = tmp_path / "media" / "tv"
     movie = make_recording(root, "Interstellar (2014)")

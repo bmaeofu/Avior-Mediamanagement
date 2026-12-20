@@ -2553,23 +2553,19 @@ class TimerApplication:
         library = self.last_library
         if library is None or not path:
             return None
-        for movie in library.movies:
-            if str(movie.path) == path:
-                return movie.path
-        return None
+        return library.by_path.get(path)
 
     def path_exists(self, path: str) -> bool:
         """Does this path name a recording in the index?
 
         The chat's claim check uses it: a path from an earlier turn is still a
-        real file, and only a path nothing knows is an invention. Scanning the
-        index costs a few milliseconds per claim - far less than keeping 67,000
-        path strings in memory.
+        real file, and only a path nothing knows is an invention. The index
+        carries a path map, so the check is one lookup per claim.
         """
         library = self.last_library
         if library is None:
             return False
-        return any(str(movie.path) == path for movie in library.movies)
+        return path in library.by_path
 
     def _expire_mark_keys(self) -> None:
         """Drop the cached keys when the metadata worker published new rows.
@@ -3705,6 +3701,28 @@ def _genre_root_segment(path: str) -> str:
         index = parts.index("tv")
         return parts[index + 1] if index + 1 < len(parts) else ""
     return ""
+
+
+def _recommend_films_entries(
+    movies: Iterable[MovieFile], works_by_path: Mapping[str, Mapping[str, object]]
+) -> list[dict[str, object]]:
+    """The chat's film rows: identity and rating from one works scan.
+
+    `works_by_path` is the Works.path_ratings() map, so the caller reads the
+    works table once for every movie instead of twice per movie.
+    """
+    return [
+        {
+            "title": movie.aliases[0] if movie.aliases else movie.path.stem,
+            "year": movie.year,
+            "path": movie.path.as_posix(),
+            "tmdb_id": (works_by_path.get(movie.path.as_posix()) or {}).get("tmdb_id"),
+            "imdb_rating": (works_by_path.get(movie.path.as_posix()) or {}).get(
+                "imdb_rating"
+            ),
+        }
+        for movie in movies
+    ]
 
 
 def _prefill_rating_candidates(base) -> list[tuple[str, str]]:
@@ -5991,17 +6009,12 @@ def create_app(
         if name == "recommend_films":
             # The rating and the film's identity come from the film database's
             # copy of the works list; the status is the account's own row. Both
-            # are already stored - the chat just never read them before.
-            entries = [
-                {
-                    "title": movie.aliases[0] if movie.aliases else movie.path.stem,
-                    "year": movie.year,
-                    "path": movie.path.as_posix(),
-                    "tmdb_id": service.works.tmdb_for(movie.path.as_posix()),
-                    "imdb_rating": service.works.imdb_for(movie.path.as_posix()),
-                }
-                for movie in movies
-            ]
+            # are already stored - the chat just never read them before. One
+            # scan of the works table answers every movie, instead of two
+            # queries per movie.
+            entries = _recommend_films_entries(
+                movies, service.works.path_ratings()
+            )
             result = procedures_module.recommend(
                 entries,
                 service.media_marks.mine(username) if username else {},

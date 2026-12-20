@@ -4758,6 +4758,63 @@ def test_mark_keys_many_opens_one_metadata_query(tmp_path: Path) -> None:
     assert queries == [20]
 
 
+def test_recommend_films_entries_match_the_works_scan() -> None:
+    """The chat's film rows carry the identity one works scan read.
+
+    A movie the works list does not name gets None for both fields, exactly
+    as the per-movie queries answered before.
+    """
+    from avior_mediamanagement.app import _recommend_films_entries
+
+    def movie(index: int) -> MovieFile:
+        return MovieFile(
+            path=Path(f"/media/tv/FilmeHD/Film {index}.mkv"),
+            canonical_key=f"film{index}",
+            aliases=(f"Film {index}",),
+            year=2000 + index,
+            log_status="current",
+            metadata=None,
+            duration_seconds=5400.0,
+            width=1280,
+            height=720,
+            audio_codecs=("ac3",),
+            audio_channels=(2,),
+            info_line="Spielfilm",
+        )
+
+    movies = [movie(0), movie(1), movie(2)]
+    works_by_path = {
+        movies[0].path.as_posix(): {"tmdb_id": 100, "imdb_rating": 8.0},
+        movies[1].path.as_posix(): {"tmdb_id": 101, "imdb_rating": 7.5},
+    }
+
+    entries = _recommend_films_entries(movies, works_by_path)
+
+    assert entries == [
+        {
+            "title": "Film 0",
+            "year": 2000,
+            "path": movies[0].path.as_posix(),
+            "tmdb_id": 100,
+            "imdb_rating": 8.0,
+        },
+        {
+            "title": "Film 1",
+            "year": 2001,
+            "path": movies[1].path.as_posix(),
+            "tmdb_id": 101,
+            "imdb_rating": 7.5,
+        },
+        {
+            "title": "Film 2",
+            "year": 2002,
+            "path": movies[2].path.as_posix(),
+            "tmdb_id": None,
+            "imdb_rating": None,
+        },
+    ]
+
+
 def test_prefill_rating_candidates_selects_serien_krimi_series_with_four_plus() -> None:
     from types import SimpleNamespace
 

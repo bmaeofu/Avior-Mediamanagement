@@ -141,6 +141,29 @@ def test_resolution_and_audio_filters_use_indexed_quality() -> None:
     assert [row["name"] for row in by_audio["recordings"]] == ["Stralsund - Tote Träume"]
     assert [row["name"] for row in both["recordings"]] == ["Tatort - Der Tod ist einsam"]
 
+def test_series_ratings_reuse_the_requests_head_counts(monkeypatch) -> None:
+    """The series-rating fallback reuses the head counts the request built."""
+    import avior_mediamanagement.procedures as procedures_module
+
+    calls: list[int] = []
+    real_heads = procedures_module._series_heads
+
+    def counting_heads(movies):
+        calls.append(1)
+        return real_heads(movies)
+
+    monkeypatch.setattr(procedures_module, "_series_heads", counting_heads)
+
+    ratings = {"soko wismar": {"imdb_rating": 7.9, "imdb_votes": 12}}
+    result = library_search(
+        LIBRARY, kind="krimi", sort="imdb", series_ratings=ratings
+    )
+
+    assert result["total"] == 3
+    assert calls, "the series rating path must run for this to prove anything"
+    assert len(calls) == 1
+
+
 def test_imdb_fields_and_sort_come_from_the_indexed_metadata() -> None:
     movies = [LIBRARY[0], LIBRARY[1], LIBRARY[2]]
     indexed = {

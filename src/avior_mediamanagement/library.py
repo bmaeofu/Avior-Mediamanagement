@@ -162,9 +162,13 @@ class LibraryIndex:
     # A short hash over the recordings the index holds: the "Shared Library
     # version". Identical content yields the same value, a changed file a new one.
     version: str | None = None
-    # Every normalised name key (canonical key and aliases) mapped to the entries
-    # that answer to it. Built once so a lookup does not scan the whole library.
+    # Every normalised name key (canonical key and aliases) mapped to the
+    # entries that answer to it. Built once so a lookup does not scan the whole library.
     by_name_key: dict[str, tuple[MovieFile, ...]] = field(default_factory=dict)
+    # The library's own path spelling mapped to its entry: the chat's claim
+    # check and the sidecar endpoints look recordings up by path, and a scan
+    # of 67,000 movies per claim costs more than the map costs once.
+    by_path: dict[str, Path] = field(default_factory=dict)
     # Avior-Go's comparison key over the same recordings. It depends on the
     # strip patterns from Avior's database, so the planner fills it per cycle.
     by_duplicate_key: dict[str, tuple[MovieFile, ...]] = field(default_factory=dict)
@@ -1170,4 +1174,5 @@ def build_index(
         scanned_at=scanned_at,
         version=library_fingerprint(confirmed),
         by_name_key=by_name,
+        by_path={movie.path.as_posix(): movie.path for movie in confirmed},
     )

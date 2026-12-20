@@ -2125,24 +2125,31 @@ def library_search(
 
     _series_rating_cache: dict[str, tuple[float | None, int | None]] = {}
     _known_series_keys: frozenset[str] | None = None
+    _rating_heads: Mapping[str, int] | None = None
 
     def series_rating_entry(movie: MovieFile) -> tuple[float | None, int | None]:
-        """Cached series-level IMDb rating/votes for this recording's series."""
-        nonlocal _known_series_keys
+        """Cached series-level IMDb rating/votes for this recording's series.
+
+        The rating belongs to the series key, not the file, so one lookup
+        answers every episode of a series; the head counts the request
+        already built are reused instead of counting the library again.
+        """
+        nonlocal _known_series_keys, _rating_heads
         if series_ratings is None:
             return (None, None)
-        path = movie.path.as_posix()
-        if path in _series_rating_cache:
-            return _series_rating_cache[path]
+        if _rating_heads is None:
+            _rating_heads = heads if heads is not None else _series_heads(movies)
         if _known_series_keys is None:
             _known_series_keys = frozenset(
                 series_key(head, episode_patterns)
-                for head, count in _series_heads(movies).items()
+                for head, count in _rating_heads.items()
                 if count >= RECURRING_SERIES
             )
         key = _series_parts_for_movie(
             movie, episode_patterns, _known_series_keys, metadata_rows
         )[0]
+        if key in _series_rating_cache:
+            return _series_rating_cache[key]
         entry = series_ratings.get(key)
         result: tuple[float | None, int | None] = (None, None)
         if entry is not None and entry.get("imdb_rating") is not None:
@@ -2151,7 +2158,7 @@ def library_search(
                 float(entry["imdb_rating"]),  # type: ignore[arg-type]
                 int(raw_votes) if isinstance(raw_votes, (int, float)) else None,
             )
-        _series_rating_cache[path] = result
+        _series_rating_cache[key] = result
         return result
 
     def imdb_rating_for(movie: MovieFile) -> float | None:
