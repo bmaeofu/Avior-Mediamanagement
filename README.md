@@ -199,7 +199,7 @@ Environment variables (Komodo) override the YAML file, so a stack setting these 
 | `LLM_CHAT_TIMEOUT_SECONDS` | 30 | first-attempt budget of the primary host, in seconds | a hosted model answers in seconds; raise only for a slow host |
 | `LLM_CHAT_SLOW_TIMEOUT_SECONDS` | 90 | retry budget of the primary host | raise for very long list queries |
 | `LLM_CHAT_FALLBACK_BASE_URL` | unset | address of the second host | `http://host2:11434` |
-| `LLM_CHAT_FALLBACK_MODEL` | unset | model of the second host | `qwen3:8b-iq3_m` |
+| `LLM_CHAT_FALLBACK_MODEL` | unset | model of the second host; `auto` picks the first free tool-capable Chat-Completions model from the host's `/models` catalog | `qwen3:8b-iq3_m`, `auto` for `https://opencode.ai/zen/v1` |
 | `LLM_CHAT_FALLBACK_API` | unset | protocol of the second host, same values as the primary | `ollama` |
 | `LLM_CHAT_FALLBACK_NUM_CTX` | unset | context window of the second host | `8192` |
 | `LLM_CHAT_FALLBACK_API_KEY` | unset | bearer token of the second host, when it needs one | leave empty for a local Ollama |
@@ -211,6 +211,8 @@ Environment variables (Komodo) override the YAML file, so a stack setting these 
 | `LLM_CHAT_RESULT_CHARS` | `4000` | maximum characters of one tool result sent to the model, shared by both | `4000`; requests are trimmed to `num_ctx` regardless |
 | `LLM_CHAT_HISTORY_MESSAGES` | `12` | maximum conversation messages sent with the next turn, shared by both | `12` |
 | `LLM_CHAT_ALLOW_QUERIES` | `true` | offer the free-form `query` procedure (allow-listed fields over library, EPG decisions and timers); off suits a small model | `false` for an 8B model, `true` for a hosted one |
+
+With `auto`, the first free model in the catalog answers first; once one answers, it stays first for later turns. With an explicitly configured model, that model is always tried first. When it fails (429, 5xx, timeout), the chat tries the other free models from the catalog in catalog order. A catalog that cannot be reached leaves the primary chat host as the only endpoint; an explicit fallback still works as before.
 
 Measured on the live instance, the system prompt uses ~3,000 tokens and the tool schemas use ~1,500 tokens, leaving ~3,700 tokens in an 8k window for history and one tool result. Thirty messages plus 6,000 characters needed 9,211 tokens (112%), causing Ollama to truncate silently and mispair episode numbers with titles. Twelve messages plus 4,000 characters use 6,957 tokens (85%). Every request is trimmed to the endpoint's `num_ctx` before sending, so these limits act as upper bounds.
 
