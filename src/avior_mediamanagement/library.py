@@ -5,6 +5,7 @@ from functools import lru_cache
 import hashlib
 import os
 import re
+import time
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
@@ -939,11 +940,17 @@ def scan_library(
             # modification times: a cache written before they existed would keep
             # every file's date at "unknown", and "dm:" would silently match
             # nothing for that folder.
+            # A recording rewritten in place does not bump its directory's
+            # mtime on NTFS/SMB, so an unchanged mtime alone would keep the
+            # old size and date forever. Every entry is trusted for thirty
+            # minutes only; an expired or pre-TTL entry is listed again.
             if (
                 isinstance(cached, dict)
                 and cached.get("mtime") == modified
                 and isinstance(cached.get("sizes"), dict)
                 and isinstance(cached.get("modified"), dict)
+                and isinstance(cached.get("listed_at"), (int, float))
+                and time.time() - float(cached["listed_at"]) < 1800
             ):
                 files = list(cached.get("files") or ())
                 subdirectories = list(cached.get("dirs") or ())
@@ -984,6 +991,7 @@ def scan_library(
                         "dirs": subdirectories,
                         "sizes": sizes,
                         "modified": modified_times,
+                        "listed_at": time.time(),
                     }
             root_bytes_total = sum(sizes.get(name, 0) for name in files)
             root_size = root_bytes.setdefault(str(root), 0) + root_bytes_total

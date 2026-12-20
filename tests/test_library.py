@@ -333,6 +333,32 @@ def test_the_scan_adds_up_the_bytes_per_root(tmp_path: Path) -> None:
     assert again.root_bytes[str(root)] == 1000
 
 
+def test_directory_cache_expires_after_the_ttl(tmp_path: Path, monkeypatch) -> None:
+    """A file rewritten in place keeps the directory mtime; the TTL re-lists.
+
+    NTFS/SMB does not bump the parent directory when a recording is
+    overwritten, so the entry is trusted for thirty minutes only.
+    """
+    root = tmp_path / "tv"
+    root.mkdir()
+    (root / "Ein Film.mkv").write_bytes(b"x" * 100)
+
+    cache: dict[str, dict[str, object]] = {}
+    first = scan_library([root], directory_cache=cache)
+    assert first.root_bytes[str(root)] == 100
+
+    # Same directory mtime, new content: only the age of the entry decides.
+    (root / "Ein Film.mkv").write_bytes(b"x" * 300)
+    assert cache[str(root)]["mtime"] == (root).stat().st_mtime
+
+    import time as time_module
+
+    real_now = time_module.time()
+    monkeypatch.setattr(time_module, "time", lambda: real_now + 1801)
+    expired = scan_library([root], directory_cache=cache)
+    assert expired.root_bytes[str(root)] == 300
+
+
 def test_an_old_cache_entry_without_sizes_is_listed_again(tmp_path: Path) -> None:
     root = tmp_path / "tv"
     root.mkdir()
