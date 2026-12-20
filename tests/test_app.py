@@ -4666,12 +4666,16 @@ def test_series_status_maps_survive_bad_mark_keys() -> None:
         def resolve_many(self, _username, candidate_lists):
             return [candidates[0] if candidates else "" for candidates in candidate_lists]
 
-    def mark_keys(path):
-        if "E02" in str(path):
-            raise RuntimeError("unreadable sidecar")
-        return [f"name:{path}"]
+    def mark_keys_many(items):
+        # The real batch answers a path it cannot build keys for with an
+        # empty list, so one unreadable sidecar keeps the others' statuses.
+        return [
+            [] if "E02" in str(path) else [f"name:{path}"] for path, _modified in items
+        ]
 
-    service = SimpleNamespace(media_marks=FakeMarks(), mark_keys=mark_keys)
+    service = SimpleNamespace(
+        media_marks=FakeMarks(), mark_keys_many=mark_keys_many, last_library=None
+    )
     status_by_path, series_statuses, series_user_ratings = _series_status_maps(
         service, "anna", base, {}
     )
@@ -4679,6 +4683,79 @@ def test_series_status_maps_survive_bad_mark_keys() -> None:
     assert status_by_path[movies[1].path.as_posix()] is None
     assert series_statuses[str(base.rows[0]["key"])] == "schauen"
     assert series_user_ratings[str(base.rows[0]["key"])] == 8.0
+
+
+def test_mark_keys_follow_metadata_revision(tmp_path: Path) -> None:
+    """A TMDB id the worker publishes reaches the keys without a restart."""
+    media = tmp_path / "media" / "tv"
+    media.mkdir(parents=True)
+    video = media / "Alpha (S01_E01) - Eins.mkv"
+    video.write_bytes(b"\0" * 16)
+    config_path = tmp_path / "config.yaml"
+    write_config(config_path)
+    app = _app_factory(
+        config_path,
+        tmp_path / "state",
+        client=FakeDvbms(),
+        library_scanner=empty_library,
+        start_scheduler=False,
+    )
+    service = app.state.timer_service
+    path = video.as_posix()
+
+    assert service.mark_keys(path)[0].startswith("name:")
+
+    # The worker enriched the row and published it: the cache must not keep
+    # answering with the name keys it built before the publication.
+    service.library_metadata.upsert_batch(
+        [
+            {
+                "path": path,
+                "video_mtime": video.stat().st_mtime,
+                "tmdb_id": 42,
+                "tmdb_scanned": 1,
+            }
+        ]
+    )
+    service.library_metadata_worker._merge_rows([{"path": path}])
+
+    assert service.mark_keys(path)[0] == "tmdb:42"
+
+
+def test_mark_keys_many_opens_one_metadata_query(tmp_path: Path) -> None:
+    """Twenty recordings answer through one bounded metadata query, not twenty."""
+    media = tmp_path / "media" / "tv"
+    media.mkdir(parents=True)
+    videos = []
+    for episode in range(20):
+        video = media / f"Alpha (S01_E{episode:02d}) - Fol{episode}.mkv"
+        video.write_bytes(b"\0" * 16)
+        videos.append(video)
+    config_path = tmp_path / "config.yaml"
+    write_config(config_path)
+    app = _app_factory(
+        config_path,
+        tmp_path / "state",
+        client=FakeDvbms(),
+        library_scanner=empty_library,
+        start_scheduler=False,
+    )
+    service = app.state.timer_service
+
+    real_get_many = service.library_metadata.get_many
+    queries: list[int] = []
+
+    def counting_get_many(pairs):
+        queries.append(len(pairs))
+        return real_get_many(pairs)
+
+    service.library_metadata.get_many = counting_get_many
+
+    keys = service.mark_keys_many(
+        [(video.as_posix(), video.stat().st_mtime) for video in videos]
+    )
+    assert len(keys) == 20
+    assert queries == [20]
 
 
 def test_prefill_rating_candidates_selects_serien_krimi_series_with_four_plus() -> None:

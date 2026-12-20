@@ -20,7 +20,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, time as time_of_day, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
-from typing import Callable, Iterable, Mapping, Sequence, get_type_hints
+from typing import Callable, Iterable, Mapping, Sequence, cast, get_type_hints
 
 import httpx
 from urllib.parse import quote
@@ -938,6 +938,7 @@ class TimerApplication:
         # and the library copy without reading a sidecar.
         self.media_probe = ProbeCache(media_probe or probe_media)
         self._mark_keys: dict[str, list[str]] = {}
+        self._mark_keys_revision: int | None = None
         self.run_history = RunHistory(self.state_dir / "runs.sqlite")
         self.log = ApplicationLog(self.state_dir)
         self.chat_history = ChatHistory(self.state_dir / "chats.sqlite")
@@ -1188,7 +1189,11 @@ class TimerApplication:
             )
             return -1
         rows = work_entries(works, kodi_roots=self.config.media.kodi_path_roots)
-        return self.works.replace(rows)
+        replaced = self.works.replace(rows)
+        # A replaced works list can move a path to another film; the cached
+        # mark keys name the film, so they are built again from the new list.
+        self._mark_keys.clear()
+        return replaced
 
     async def update_config(self, content: str) -> AppConfig:
         self.config_path.parent.mkdir(parents=True, exist_ok=True)
@@ -2566,53 +2571,117 @@ class TimerApplication:
             return False
         return any(str(movie.path) == path for movie in library.movies)
 
-    def mark_keys(self, path: str) -> list[str]:
-        """Every key one recording answers to, best first, cached per path.
+    def _expire_mark_keys(self) -> None:
+        """Drop the cached keys when the metadata worker published new rows.
 
-        The film database's copy of the file list answers before any sidecar is
-        read: a recording whose `.nfo` is missing still gets the id of the
-        film it belongs to.
+        The worker enriches rows in the background (a TMDB id appears only
+        after it ran), so a cache built before that publication would keep
+        answering with name keys only.
         """
+        revision = self.library_metadata_worker.rows_revision
+        if revision != self._mark_keys_revision:
+            self._mark_keys.clear()
+            self._mark_keys_revision = revision
+
+    def _build_mark_keys(
+        self, path: str, row: Mapping[str, object] | None, works_tmdb: int | None
+    ) -> list[str]:
+        """Every key one recording answers to, from its metadata row alone.
+
+        `row` is the library-metadata row for the path (None when none
+        matches), `works_tmdb` the film database's TMDB id for it. The film
+        database's copy of the file list answers before any sidecar is read:
+        a recording whose `.nfo` is missing still gets the id of the film it
+        belongs to.
+        """
+        sidecar_title: str | None = None
+        sidecar_series: str | None = None
+        info_line: str | None = None
+        tmdb_id: str | None = None
+        tmdb_known = False
+        sidecar_known = False
+        if row is not None:
+            # The metadata index already holds what the sidecars said, so
+            # the page never wakes the media array to re-read them.
+            sidecar_title = str(row.get("txt_title") or "") or None
+            sidecar_series = str(row.get("txt_series") or "") or None
+            sidecar_known = bool(row.get("txt_scanned"))
+            info_line = str(row.get("info_line") or "") or None
+            tmdb_known = bool(row.get("tmdb_scanned"))
+            tmdb_id = str(row.get("tmdb_id") or "") or None
+        candidates = mark_candidates(
+            Path(path),
+            (
+                *self.duplicate_policy.strip_patterns,
+                *self.config.media.series_prefixes,
+                *self.config.media.series_banners,
+            ),
+            sidecar_title=sidecar_title,
+            sidecar_series=sidecar_series,
+            info_line=info_line,
+            tmdb_id=tmdb_id,
+            tmdb_known=tmdb_known,
+            sidecar_known=sidecar_known,
+        )
+        if works_tmdb is not None:
+            key = f"tmdb:{works_tmdb}"
+            candidates = [key, *(entry for entry in candidates if entry != key)]
+        return candidates
+
+    def mark_keys(self, path: str) -> list[str]:
+        """Every key one recording answers to, best first, cached per path."""
+        self._expire_mark_keys()
         if path not in self._mark_keys:
-            sidecar_title: str | None = None
-            sidecar_series: str | None = None
-            info_line: str | None = None
-            tmdb_id: str | None = None
-            tmdb_known = False
-            sidecar_known = False
             try:
                 row = self.library_metadata.get(path, Path(path).stat().st_mtime)
             except OSError:
                 row = None
-            if row is not None:
-                # The metadata index already holds what the sidecars said, so
-                # the page never wakes the media array to re-read them.
-                sidecar_title = str(row.get("txt_title") or "") or None
-                sidecar_series = str(row.get("txt_series") or "") or None
-                sidecar_known = bool(row.get("txt_scanned"))
-                info_line = str(row.get("info_line") or "") or None
-                tmdb_known = bool(row.get("tmdb_scanned"))
-                tmdb_id = str(row.get("tmdb_id") or "") or None
-            candidates = mark_candidates(
-                Path(path),
-                (
-                    *self.duplicate_policy.strip_patterns,
-                    *self.config.media.series_prefixes,
-                    *self.config.media.series_banners,
-                ),
-                sidecar_title=sidecar_title,
-                sidecar_series=sidecar_series,
-                info_line=info_line,
-                tmdb_id=tmdb_id,
-                tmdb_known=tmdb_known,
-                sidecar_known=sidecar_known,
+            self._mark_keys[path] = self._build_mark_keys(
+                path, row, self.works.tmdb_for(path)
             )
-            works_tmdb = self.works.tmdb_for(path)
-            if works_tmdb is not None:
-                key = f"tmdb:{works_tmdb}"
-                candidates = [key, *(entry for entry in candidates if entry != key)]
-            self._mark_keys[path] = candidates
         return self._mark_keys[path]
+
+    def mark_keys_many(
+        self, items: Sequence[tuple[str, float | None]]
+    ) -> list[list[str]]:
+        """Mark keys for many recordings: one metadata query for all of them.
+
+        Each item pairs a path with the file mtime the library index holds;
+        a path without one is answered from its name alone rather than waking
+        the media array for a stat. One path that cannot be answered gets an
+        empty list, as `mark_keys` failures do, so a single bad recording
+        never fails the whole batch.
+        """
+        self._expire_mark_keys()
+        results: list[list[str] | None] = [
+            self._mark_keys.get(path) for path, _modified in items
+        ]
+        uncached = [
+            (index, path, modified)
+            for index, ((path, modified), cached) in enumerate(zip(items, results))
+            if cached is None
+        ]
+        if uncached:
+            rows = self.library_metadata.get_many(
+                [
+                    (path, modified)
+                    for _index, path, modified in uncached
+                    if modified is not None
+                ]
+            )
+            works_by_path = self.works.path_ratings()
+            for index, path, modified in uncached:
+                entry = works_by_path.get(path)
+                works_tmdb = int(entry["tmdb_id"]) if entry is not None else None
+                try:
+                    keys = self._build_mark_keys(
+                        path, rows.get(path) if modified is not None else None, works_tmdb
+                    )
+                except Exception:  # noqa: BLE001 - one bad path answers to no key
+                    keys = []
+                self._mark_keys[path] = keys
+                results[index] = keys
+        return cast("list[list[str]]", results)
 
     def imdb_ratings_by_title(self) -> dict[str, tuple[float, int | None]]:
         """IMDb rating/votes by duplicate key, from the enriched index rows.
@@ -3865,12 +3934,20 @@ def _series_status_maps(
         for row in base.rows
         for record in base.members.get(str(row["key"]), ())
     ]
-    candidate_lists: list[Sequence[str]] = []
-    for path in member_paths:
-        try:
-            candidate_lists.append(service.mark_keys(path))
-        except Exception:  # noqa: BLE001 - one bad sidecar must not 500 the catalog
-            candidate_lists.append(())
+    library = service.last_library
+    movies = library.movies if library is not None else ()
+    modified_by_path = {movie.path.as_posix(): movie.modified for movie in movies}
+    try:
+        candidate_lists = service.mark_keys_many(
+            [(path, modified_by_path.get(path)) for path in member_paths]
+        )
+    except Exception:  # noqa: BLE001 - a failed batch falls back to per-path keys
+        candidate_lists = []
+        for path in member_paths:
+            try:
+                candidate_lists.append(service.mark_keys(path))
+            except Exception:  # noqa: BLE001 - one bad sidecar must not 500 the catalog
+                candidate_lists.append(())
     resolved_keys = service.media_marks.resolve_many(username, candidate_lists)
     status_by_path = {
         path: stated_by_key.get(work_key)
@@ -4642,12 +4719,15 @@ def create_app(
             try:
                 stated = service.media_marks.statuses_by_work_key(mark_user)
                 all_paths = [movie.path.as_posix() for movie in movies]
-                candidate_lists: list[Sequence[str]] = []
-                for path in all_paths:
-                    try:
-                        candidate_lists.append(service.mark_keys(path))
-                    except Exception:  # noqa: BLE001 - one bad sidecar must not fail the listing
-                        candidate_lists.append(())
+                try:
+                    candidate_lists = service.mark_keys_many(
+                        [
+                            (movie.path.as_posix(), movie.modified)
+                            for movie in movies
+                        ]
+                    )
+                except Exception:  # noqa: BLE001 - the listing survives without statuses
+                    candidate_lists = [[] for _ in all_paths]
                 resolved = service.media_marks.resolve_many(mark_user, candidate_lists)
                 not_seen_status_by_path = {
                     path: stated.get(work_key)
