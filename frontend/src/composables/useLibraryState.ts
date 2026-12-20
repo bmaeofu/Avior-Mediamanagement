@@ -1018,12 +1018,18 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
   const seriesError = ref("");
   const seriesLimit = ref(500);
   const seriesOffset = ref(0);
+  /** The page size actually used: a cleared or absurd field cannot break the paging math. */
+  const clampedSeriesLimit = computed(() => {
+    const parsed = Math.floor(Number(seriesLimit.value));
+    if (!Number.isFinite(parsed) || parsed < 1) return 100;
+    return Math.min(500, parsed);
+  });
   const seriesPageNumber = computed(
-    () => Math.floor(seriesOffset.value / seriesLimit.value) + 1,
+    () => Math.floor(seriesOffset.value / clampedSeriesLimit.value) + 1,
   );
   const seriesPageCount = computed(() => {
     const total = seriesResult.value?.library_count ?? 0;
-    return Math.max(1, Math.ceil(total / Math.max(1, seriesLimit.value)));
+    return Math.max(1, Math.ceil(total / clampedSeriesLimit.value));
   });
   const seriesNameSuggestions = ref<string[]>([]);
   let seriesGuidePolls = 0;
@@ -1062,7 +1068,7 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
     try {
       const result = await getSeriesEpisodes(
         name,
-        seriesLimit.value,
+        clampedSeriesLimit.value,
         seriesOffset.value,
       );
       seriesResult.value = result;
@@ -1361,6 +1367,7 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
     seriesLoading,
     seriesError,
     seriesLimit,
+    clampedSeriesLimit,
     seriesOffset,
     seriesPageNumber,
     seriesPageCount,

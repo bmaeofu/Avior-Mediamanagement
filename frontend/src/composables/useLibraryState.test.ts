@@ -4,7 +4,11 @@ import { useLibraryState, SERVER_SORTED_LIBRARY_FIELDS } from "./useLibraryState
 import * as api from "../api";
 import * as formatters from "./formatters";
 import type * as FormattersModule from "./formatters";
-import type { LibraryResponse, SeriesRatingPrefillStatus } from "../types";
+import type {
+  LibraryResponse,
+  SeriesRatingPrefillStatus,
+  SeriesResponse,
+} from "../types";
 
 vi.mock("../api", () => ({
   getLibrary: vi.fn(),
@@ -158,6 +162,22 @@ describe("useLibraryState library sorting", () => {
     expect(state.visibleLibraryRows.value.map((row) => row.name)).toEqual(["C", "A", "B"]);
     state.librarySortDescending.value = true;
     expect(state.visibleLibraryRows.value.map((row) => row.name)).toEqual(["A", "C", "B"]);
+  });
+
+  it("a cleared seriesLimit falls back to 100 and keeps the page count finite", () => {
+    const state = useLibraryState();
+    state.seriesResult.value = {
+      library_count: 250,
+    } as unknown as SeriesResponse;
+
+    state.seriesLimit.value = 500;
+    expect(state.clampedSeriesLimit.value).toBe(500);
+
+    // The field cleared: the list keeps a usable page size.
+    state.seriesLimit.value = null as unknown as number;
+    expect(state.clampedSeriesLimit.value).toBe(100);
+    expect(state.seriesPageCount.value).toBe(3);
+    expect(Number.isFinite(state.seriesPageNumber.value)).toBe(true);
   });
 
   it("computes each row's sort key once per sort", () => {

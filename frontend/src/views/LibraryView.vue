@@ -267,12 +267,13 @@ function onSeriesCatalogPageSizeChange(size: number): void {
 
 // Series episodes: the list is paged server-side, one page of the series.
 function onSeriesEpisodePageChange(page: number): void {
-  library.seriesOffset.value = Math.max(0, (page - 1) * library.seriesLimit.value);
+  library.seriesOffset.value = Math.max(0, (page - 1) * library.clampedSeriesLimit.value);
   void library.onLoadSeries(false);
 }
 
 function onSeriesEpisodePageSizeChange(size: number): void {
   library.seriesLimit.value = size;
+  library.seriesOffset.value = 0;
   void library.onLoadSeries();
 }
 
@@ -1830,14 +1831,15 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
             @update:search="(value) => library.refreshSeriesSuggestions(value ?? '')"
             @keyup.enter="library.onLoadSeries()"
           />
-          <v-text-field
-            v-model.number="library.seriesLimit.value"
-            type="number"
-            min="1"
-            max="500"
-            :label="t('Rows per list')"
-            class="filter-narrow"
-            density="compact"
+            <v-text-field
+              v-model.number="library.seriesLimit.value"
+              type="number"
+              min="1"
+              max="500"
+              :label="t('Rows per list')"
+              class="filter-narrow"
+              density="compact"
+              @change="library.seriesLimit.value = library.clampedSeriesLimit.value"
             hide-details
           />
           <div class="filter-actions">
