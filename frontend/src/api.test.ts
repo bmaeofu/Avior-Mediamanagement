@@ -91,6 +91,25 @@ describe("timer service API", () => {
     expect(url).toContain("max_mark_rating=5");
   });
 
+  it("sends zero-valued day, year and minute bounds", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ recordings: [], total: 0 }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await getLibrary({ days: 0, yearFrom: 0, yearTo: 0, minMinutes: 0, maxMinutes: 0 });
+
+    const url = String(fetchMock.mock.calls[0][0]);
+    expect(url).toContain("days=0");
+    expect(url).toContain("year_from=0");
+    expect(url).toContain("year_to=0");
+    expect(url).toContain("min_minutes=0");
+    expect(url).toContain("max_minutes=0");
+  });
+
   it("keeps a max rating of zero instead of dropping it", async () => {
     const fetchMock = vi.fn().mockResolvedValue(
       new Response(JSON.stringify({ recordings: [], total: 0 }), {

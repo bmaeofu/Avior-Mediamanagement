@@ -695,7 +695,7 @@ Chat:
 
 ## Media Library tab
 
-This tab browses the recording index built by the last scan. Its filter bar uses the Overview's order: title fragment, recorded from/to, genre, duration from/to, release year from/to, own rating, IMDb, TMDB, log status, mark status, and page size. The root and the old length dropdown are gone - duration is entered as two numeric bounds like in the Overview; log status remains a Media Library-only filter.
+This tab browses the recording index built by the last scan. Its filter bar uses the Overview's order: title fragment, recorded from/to, genre, duration from/to, release year from/to, own rating, IMDb, TMDB, log status, mark status, and page size. The root and the old length dropdown are gone - duration is entered as two numeric bounds like in the Overview; log status remains a Media Library-only filter. Numeric bounds of 0 are sent to the server (a 0-minute or year-0 bound is a real filter, not an unset one). The series-episodes list starts at 100 rows per page; the field accepts 1-500 and a cleared value falls back to 100.
 
 It contains three subviews: All shows the recording index, Series shows the series catalog, and Series Episodes shows the per-series view of library episodes, planned recordings, and upcoming airings.
 

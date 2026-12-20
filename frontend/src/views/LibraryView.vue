@@ -912,7 +912,13 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
                   tone="neutral"
                   icon="mdi-folder-move-outline"
                   :disabled="!isAdmin || !selectedLibraryRow"
-                  :title="selectedLibraryRow ? t('Move movie and sidecars') : t('Select a row first')"
+                  :title="
+                    !isAdmin
+                      ? t('Admins only')
+                      : selectedLibraryRow
+                        ? t('Move movie and sidecars')
+                        : t('Select a row first')
+                  "
                   @click="
                     isAdmin &&
                     selectedLibraryRow &&
@@ -1521,11 +1527,13 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
                   :disabled="!isAdmin || !selectedSeriesCatalogRow || selectedSeriesCatalogRow.imdb_rating != null"
                   :loading="selectedSeriesCatalogRow != null && library.seriesRatingPendingKey.value === selectedSeriesCatalogRow.key"
                   :title="
-                    !selectedSeriesCatalogRow
-                      ? t('Select a row first')
-                      : selectedSeriesCatalogRow.imdb_rating != null
-                        ? t('IMDb rating already fetched')
-                        : t('Fetch IMDb rating for this series')
+                    !isAdmin
+                      ? t('Admins only')
+                      : !selectedSeriesCatalogRow
+                        ? t('Select a row first')
+                        : selectedSeriesCatalogRow.imdb_rating != null
+                          ? t('IMDb rating already fetched')
+                          : t('Fetch IMDb rating for this series')
                   "
                   @click="
                     isAdmin &&
@@ -1539,7 +1547,11 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
                   tone="neutral"
                   icon="mdi-star-plus-outline"
                   :disabled="!isAdmin || (library.seriesRatingPrefill.value?.running ?? false)"
-                  :title="t('Prefill IMDb ratings for series with at least 4 episodes in SerienHD/KrimiHD')"
+                  :title="
+                    !isAdmin
+                      ? t('Admins only')
+                      : t('Prefill IMDb ratings for series with at least 4 episodes in SerienHD/KrimiHD')
+                  "
                   @click="isAdmin && library.startSeriesRatingPrefill()"
                 >
                   {{
@@ -1556,9 +1568,11 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
                   icon="mdi-folder-move-outline"
                   :disabled="!isAdmin || !selectedSeriesCatalogRow?.path"
                   :title="
-                    selectedSeriesCatalogRow?.path
-                      ? t('Move series directory')
-                      : t('Select a row first')
+                    !isAdmin
+                      ? t('Admins only')
+                      : selectedSeriesCatalogRow?.path
+                        ? t('Move series directory')
+                        : t('Select a row first')
                   "
                   @click="
                     isAdmin &&
@@ -2147,6 +2161,8 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
             :columns="seriesPlannedColumns"
             :row-key="(row) => `${row.start}-${row.channel}-${row.title}`"
             initial-sort-key="start"
+            paginated
+            :default-page-size="50"
             :empty-text="t('No timer for this series.')"
           >
             <template #cell-start="{ row }">
@@ -2182,6 +2198,8 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
             :columns="seriesAiringColumns"
             :row-key="(row) => `${row.start}-${row.channel}-${row.title}`"
             initial-sort-key="start"
+            paginated
+            :default-page-size="50"
             :empty-text="t('No upcoming airing in the snapshot.')"
           >
             <template #cell-start="{ row }">

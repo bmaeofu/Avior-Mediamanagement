@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { SORT_FIELD_LABELS } from "./composables/useLibraryState";
 import { de } from "./i18n.de";
 import { locale, setLocale, t, tn, tServer } from "./i18n";
 
@@ -107,6 +108,15 @@ function extractTranslationKeys(): string[] {
   }
   return [...keys].sort();
 }
+
+describe("sort field labels", () => {
+  it("every sort-field column label has German text or is a cognate", () => {
+    for (const label of Object.values(SORT_FIELD_LABELS)) {
+      const covered = de[label] !== undefined || COGNATE_ALLOWLIST.has(label);
+      expect(covered, `label without German text: ${label}`).toBe(true);
+    }
+  });
+});
 
 describe("translation", () => {
   it("falls back to the English source when no German text exists", () => {

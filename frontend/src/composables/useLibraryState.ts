@@ -56,6 +56,23 @@ export type LibrarySortField =
 
 export type SeriesCatalogSortField = "name" | "directory" | "seasons" | "episodes" | "rating" | "status" | "user_rating";
 
+/** The column label each sort field names in the sort-indicator sentence. */
+export const SORT_FIELD_LABELS: Record<LibrarySortField, string> = {
+  title: "Title",
+  episode: "Episode",
+  genre: "Genre",
+  recorded: "Recorded",
+  resolution: "Resolution",
+  audio: "Audio",
+  length: "Length",
+  log: "Log",
+  errors: "Errors",
+  rating: "Rating",
+  status: "Mark status",
+  imdb: "IMDb",
+  year: "Year",
+};
+
 export const SERVER_SORTED_LIBRARY_FIELDS: readonly LibrarySortField[] = [
   "title",
   "episode",
@@ -498,7 +515,7 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
     if (!field) return "";
     const result = libraryResult.value;
     const order = librarySortDescending.value ? "descending" : "ascending";
-    const label = t(field);
+    const label = t(SORT_FIELD_LABELS[field]);
     if (!SERVER_SORTED_LIBRARY_FIELDS.includes(field)) {
       return t("Sorted by {field} ({order}) within the loaded rows.", {
         field: label,
@@ -1028,7 +1045,7 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
   const seriesResult = shallowRef<SeriesResponse | null>(null);
   const seriesLoading = ref(false);
   const seriesError = ref("");
-  const seriesLimit = ref(500);
+  const seriesLimit = ref(100);
   const seriesOffset = ref(0);
   /** The page size actually used: a cleared or absurd field cannot break the paging math. */
   const clampedSeriesLimit = computed(() => {

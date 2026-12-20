@@ -636,6 +636,8 @@ export const de: Record<string, string> = {
   "Sorted by {field} ({order}) within the loaded rows.": "Sortiert nach {field} ({order}) innerhalb der geladenen Zeilen.",
   "Sorted by {field} ({order}) while metadata indexing is incomplete: {processed} of {total} recordings indexed.":
     "Sortiert nach {field} ({order}), während die Metadaten indiziert werden: {processed} von {total} Aufnahmen indiziert.",
+  // Admin-gated row actions say why they are disabled for signed-in viewers.
+  "Admins only": "Nur für Administratoren",
   "Metadata index: {processed} of {total} recordings processed.":
     "Metadatenindex: {processed} von {total} Aufnahmen verarbeitet.",
   "Sidecar cache is being filled: {processed} of {total} recordings.":

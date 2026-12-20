@@ -482,17 +482,19 @@ export function getLibrary(query: LibraryQuery = {}): Promise<LibraryResponse> {
   if (query.root) params.set("root", query.root);
   if (query.logStatus) params.set("log_status", query.logStatus);
   if (query.sort) params.set("sort", query.sort);
-  if (query.days) params.set("days", String(query.days));
+  // 0 is a legitimate bound (year 0, "shorter than 0 minutes" tests), so
+  // these test for null, like the rating bounds below.
+  if (query.days != null) params.set("days", String(query.days));
   if (query.pending) params.set("pending", "true");
-  if (query.yearFrom) params.set("year_from", String(query.yearFrom));
-  if (query.yearTo) params.set("year_to", String(query.yearTo));
+  if (query.yearFrom != null) params.set("year_from", String(query.yearFrom));
+  if (query.yearTo != null) params.set("year_to", String(query.yearTo));
   if (query.genre) params.set("genre", query.genre);
   if (query.resolution) params.set("resolution", query.resolution);
   if (query.audio) params.set("audio", query.audio);
   if (query.fromDate) params.set("from_date", query.fromDate);
   if (query.toDate) params.set("to_date", query.toDate);
-  if (query.minMinutes) params.set("min_minutes", String(query.minMinutes));
-  if (query.maxMinutes) params.set("max_minutes", String(query.maxMinutes));
+  if (query.minMinutes != null) params.set("min_minutes", String(query.minMinutes));
+  if (query.maxMinutes != null) params.set("max_minutes", String(query.maxMinutes));
   // 0 is a legitimate bound here ("rated at most 0"), so test for null.
   if (query.minRating != null) params.set("min_rating", String(query.minRating));
   if (query.maxRating != null) params.set("max_rating", String(query.maxRating));
