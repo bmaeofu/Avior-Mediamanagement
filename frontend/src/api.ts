@@ -466,6 +466,10 @@ export interface LibrarySeriesQuery {
   maxEpisodes?: number | null;
   minSeasons?: number | null;
   maxSeasons?: number | null;
+  imdbRatingFrom?: number | null;
+  imdbRatingTo?: number | null;
+  userRatingFrom?: number | null;
+  userRatingTo?: number | null;
   sort?: string;
   limit?: number;
   offset?: number;
@@ -559,6 +563,10 @@ export function getLibrarySeries(
   if (query.maxEpisodes != null) params.set("max_episodes", String(query.maxEpisodes));
   if (query.minSeasons != null) params.set("min_seasons", String(query.minSeasons));
   if (query.maxSeasons != null) params.set("max_seasons", String(query.maxSeasons));
+  if (query.imdbRatingFrom != null) params.set("imdb_rating_from", String(query.imdbRatingFrom));
+  if (query.imdbRatingTo != null) params.set("imdb_rating_to", String(query.imdbRatingTo));
+  if (query.userRatingFrom != null) params.set("user_rating_from", String(query.userRatingFrom));
+  if (query.userRatingTo != null) params.set("user_rating_to", String(query.userRatingTo));
   if (query.sort) params.set("sort", query.sort);
   params.set("limit", String(query.limit ?? 100));
   params.set("offset", String(query.offset ?? 0));

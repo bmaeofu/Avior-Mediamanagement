@@ -776,6 +776,10 @@ export const de: Record<string, string> = {
   "MARKS": "BEWERTEN",
   "Rating": "Bewertung",
   "IMDb rating": "IMDb-Bewertung",
+  "IMDb rating from": "IMDb-Bewertung von",
+  "IMDb rating to": "IMDb-Bewertung bis",
+  "User rating from": "Eigene Bewertung von",
+  "User rating to": "Eigene Bewertung bis",
   "Fetch IMDb rating for this series": "IMDb-Bewertung für diese Serie laden",
   "Prefill series ratings": "Serien-Bewertungen vorbefüllen",
   "Prefill IMDb ratings for series with at least 4 episodes in SerienHD/KrimiHD":

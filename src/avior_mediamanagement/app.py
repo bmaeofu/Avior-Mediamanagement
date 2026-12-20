@@ -3841,8 +3841,8 @@ def _run_series_rating_prefill(
 
 def _series_status_maps(
     service, username: str, base, tmdb_by_path: Mapping[str, int]
-) -> tuple[dict[str, str | None], dict[str, str | None]]:
-    """Per-path and per-series watch statuses for the series catalog.
+) -> tuple[dict[str, str | None], dict[str, str | None], dict[str, float | None]]:
+    """Per-path statuses, per-series statuses and per-series user ratings.
 
     Episodes are often marked under a name work key without a TMDB id
     (marking a whole series writes those), so statuses are read by resolved
@@ -3852,8 +3852,10 @@ def _series_status_maps(
 
     A recording whose mark keys cannot be built (unreadable sidecar, changed
     file) contributes no status instead of failing the whole catalog listing.
+    The user rating of a series is the median of its episodes' own ratings.
     """
     stated_by_key = service.media_marks.statuses_by_work_key(username)
+    ratings_by_key = service.media_marks.ratings_by_work_key(username)
     classified_ids = frozenset(service.media_marks.ids_with_any_status(username))
     member_paths = [
         record.path
@@ -3871,13 +3873,32 @@ def _series_status_maps(
         path: stated_by_key.get(work_key)
         for path, work_key in zip(member_paths, resolved_keys, strict=True)
     }
+    rating_by_path = {
+        path: ratings_by_key.get(work_key)
+        for path, work_key in zip(member_paths, resolved_keys, strict=True)
+    }
     status_rank = {
         status: rank
         for rank, status in enumerate(("neu", "schauen", "gesehen", "kein_interesse"))
     }
     series_statuses: dict[str, str | None] = {}
+    series_user_ratings: dict[str, float | None] = {}
     for row in base.rows:
         records = base.members.get(str(row["key"]), ())
+        own_ratings = sorted(
+            value
+            for record in records
+            if (value := rating_by_path.get(record.path)) is not None
+        )
+        if own_ratings:
+            middle = len(own_ratings) // 2
+            series_user_ratings[str(row["key"])] = (
+                float(own_ratings[middle])
+                if len(own_ratings) % 2
+                else (own_ratings[middle - 1] + own_ratings[middle]) / 2.0
+            )
+        else:
+            series_user_ratings[str(row["key"])] = None
         explicit = [
             value
             for record in records
@@ -3902,7 +3923,7 @@ def _series_status_maps(
             series_statuses[str(row["key"])] = "neu"
         else:
             series_statuses[str(row["key"])] = None
-    return status_by_path, series_statuses
+    return status_by_path, series_statuses, series_user_ratings
 
 
 def create_app(
@@ -4883,6 +4904,10 @@ def create_app(
         max_episodes: int | None = None,
         min_seasons: int | None = None,
         max_seasons: int | None = None,
+        imdb_rating_from: float | None = None,
+        imdb_rating_to: float | None = None,
+        user_rating_from: float | None = None,
+        user_rating_to: float | None = None,
         q: str | None = None,
         sort: str = "name",
         limit: int = 100,
@@ -4932,11 +4957,12 @@ def create_app(
                     tmdb_by_path = {}
                     tmdb_of = None
             series_statuses: dict[str, str | None] | None = None
+            series_user_ratings: dict[str, float | None] | None = None
             status_by_path: dict[str, str | None] = {}
             if mark_user is not None:
                 try:
-                    status_by_path, series_statuses = _series_status_maps(
-                        service, mark_user, base, tmdb_by_path
+                    status_by_path, series_statuses, series_user_ratings = (
+                        _series_status_maps(service, mark_user, base, tmdb_by_path)
                     )
                 except Exception:  # noqa: BLE001 - listing must survive a bad sidecar/DB row
                     logging.getLogger(__name__).exception(
@@ -4964,6 +4990,11 @@ def create_app(
                 series_statuses=series_statuses,
                 mark_status=mark_status,
                 status_of_path=status_by_path.get if status_by_path else None,
+                imdb_rating_from=imdb_rating_from,
+                imdb_rating_to=imdb_rating_to,
+                user_rating_from=user_rating_from,
+                user_rating_to=user_rating_to,
+                user_ratings=series_user_ratings,
             )
 
         result = await asyncio.to_thread(catalog)

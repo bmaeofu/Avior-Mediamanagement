@@ -2607,6 +2607,11 @@ def filter_series_catalog(
     series_statuses: Mapping[str, str | None] | None = None,
     mark_status: str | None = None,
     status_of_path: Callable[[str], str | None] | None = None,
+    imdb_rating_from: float | None = None,
+    imdb_rating_to: float | None = None,
+    user_rating_from: float | None = None,
+    user_rating_to: float | None = None,
+    user_ratings: Mapping[str, float | None] | None = None,
 ) -> dict[str, object]:
     """Filter, sort and page a cached series catalog snapshot.
 
@@ -2615,6 +2620,9 @@ def filter_series_catalog(
     when never fetched) without touching the cached snapshot rows.
     ``series_statuses`` carries the account's watch status per series key;
     page rows gain ``status`` (null without a film-database work or account).
+    The rating bounds filter on the series-level IMDb rating and on
+    ``user_ratings`` (median own rating of the series' episodes); a series
+    without the respective rating never matches an active bound.
     """
     # "der bozen" finds "Der Bozen-Krimi"; runs of spaces collapse like everywhere
     # else, so a pasted name with two spaces still matches.
@@ -2679,10 +2687,32 @@ def filter_series_catalog(
     )
     # The filter picks which of those rows match; the full number stays visible
     # so "12 of 623 series" is answerable without clearing the filters.
+    def _rating_in_range(
+        value: float | None, low: float | None, high: float | None
+    ) -> bool:
+        if low is None and high is None:
+            return True
+        if value is None:
+            return False
+        return (low is None or value >= low) and (high is None or value <= high)
+
+    def _imdb_rating_of(row: Mapping[str, object]) -> float | None:
+        entry = (series_ratings or {}).get(str(row["key"]))
+        value = entry.get("imdb_rating") if entry is not None else None
+        return float(value) if value is not None else None
+
     rows = [
         row
         for row in base.rows
         if within_counts(row)
+        and _rating_in_range(
+            _imdb_rating_of(row), imdb_rating_from, imdb_rating_to
+        )
+        and _rating_in_range(
+            (user_ratings or {}).get(str(row["key"])),
+            user_rating_from,
+            user_rating_to,
+        )
         and (not name_needle or name_needle in str(row["name"]).casefold())
         and (
             not record_filters_active
@@ -2787,6 +2817,7 @@ def filter_series_catalog(
             "imdb_votes": entry.get("imdb_votes") if entry is not None else None,
             "imdb_id": entry.get("imdb_id") if entry is not None else None,
             "status": statuses.get(str(row["key"])),
+            "user_rating": (user_ratings or {}).get(str(row["key"])),
         })
     return {
         "series": page,
@@ -2824,6 +2855,11 @@ def library_series(
     series_statuses: Mapping[str, str | None] | None = None,
     mark_status: str | None = None,
     status_of_path: Callable[[str], str | None] | None = None,
+    imdb_rating_from: float | None = None,
+    imdb_rating_to: float | None = None,
+    user_rating_from: float | None = None,
+    user_rating_to: float | None = None,
+    user_ratings: Mapping[str, float | None] | None = None,
 ) -> dict[str, object]:
     """Catalog recognized series with full counts and per-record filters."""
     base = series_catalog_base(movies, episode_patterns, indexed_metadata or {})
@@ -2848,6 +2884,11 @@ def library_series(
         series_statuses=series_statuses,
         mark_status=mark_status,
         status_of_path=status_of_path,
+        imdb_rating_from=imdb_rating_from,
+        imdb_rating_to=imdb_rating_to,
+        user_rating_from=user_rating_from,
+        user_rating_to=user_rating_to,
+        user_ratings=user_ratings,
     )
 
 

@@ -444,6 +444,16 @@ class MediaMarks:
             ).fetchall()
         return {str(row["work_key"]): str(row["status"]) for row in rows}
 
+    def ratings_by_work_key(self, username: str) -> dict[str, float]:
+        """Every own rating of one account, keyed by work key, in one read."""
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT work_key, rating FROM media_marks WHERE username = ?"
+                " AND rating IS NOT NULL ORDER BY work_key",
+                (username,),
+            ).fetchall()
+        return {str(row["work_key"]): float(row["rating"]) for row in rows}
+
     def statuses_by_tmdb(self, username: str) -> dict[int, str]:
         """Every stated status of one account, keyed by TMDB id, in one read."""
         with self._lock:

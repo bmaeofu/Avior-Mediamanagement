@@ -662,6 +662,10 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
   const seriesCatalogMaxEpisodes = ref("");
   const seriesCatalogMinSeasons = ref("");
   const seriesCatalogMaxSeasons = ref("");
+  const seriesCatalogImdbRatingFrom = ref("");
+  const seriesCatalogImdbRatingTo = ref("");
+  const seriesCatalogUserRatingFrom = ref("");
+  const seriesCatalogUserRatingTo = ref("");
   const seriesCatalogLimit = ref(100);
   const seriesCatalogOffset = ref(0);
   const seriesCatalogFilterActive = computed(() =>
@@ -676,7 +680,11 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
         seriesCatalogMinEpisodes.value ||
         seriesCatalogMaxEpisodes.value ||
         seriesCatalogMinSeasons.value ||
-        seriesCatalogMaxSeasons.value,
+        seriesCatalogMaxSeasons.value ||
+        seriesCatalogImdbRatingFrom.value ||
+        seriesCatalogImdbRatingTo.value ||
+        seriesCatalogUserRatingFrom.value ||
+        seriesCatalogUserRatingTo.value,
     ),
   );
   const seriesCatalogSortField = ref<SeriesCatalogSortField>("name");
@@ -761,6 +769,18 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
           : null,
         maxSeasons: seriesCatalogMaxSeasons.value
           ? Number.parseInt(seriesCatalogMaxSeasons.value, 10)
+          : null,
+        imdbRatingFrom: seriesCatalogImdbRatingFrom.value
+          ? Number.parseFloat(seriesCatalogImdbRatingFrom.value)
+          : null,
+        imdbRatingTo: seriesCatalogImdbRatingTo.value
+          ? Number.parseFloat(seriesCatalogImdbRatingTo.value)
+          : null,
+        userRatingFrom: seriesCatalogUserRatingFrom.value
+          ? Number.parseFloat(seriesCatalogUserRatingFrom.value)
+          : null,
+        userRatingTo: seriesCatalogUserRatingTo.value
+          ? Number.parseFloat(seriesCatalogUserRatingTo.value)
           : null,
         sort: seriesCatalogSortKey(),
         limit: seriesCatalogLimit.value,
@@ -921,6 +941,10 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
     seriesCatalogMaxEpisodes.value = "";
     seriesCatalogMinSeasons.value = "";
     seriesCatalogMaxSeasons.value = "";
+    seriesCatalogImdbRatingFrom.value = "";
+    seriesCatalogImdbRatingTo.value = "";
+    seriesCatalogUserRatingFrom.value = "";
+    seriesCatalogUserRatingTo.value = "";
     void loadSeriesCatalog(true);
   }
 
@@ -944,6 +968,10 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
     seriesCatalogMaxEpisodes.value = preset.maxEpisodes;
     seriesCatalogMinSeasons.value = preset.minSeasons;
     seriesCatalogMaxSeasons.value = preset.maxSeasons;
+    seriesCatalogImdbRatingFrom.value = "";
+    seriesCatalogImdbRatingTo.value = "";
+    seriesCatalogUserRatingFrom.value = "";
+    seriesCatalogUserRatingTo.value = "";
     seriesCatalogOffset.value = 0;
     if (preset.sortField) {
       seriesCatalogSortField.value = preset.sortField;
@@ -1255,6 +1283,10 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
     seriesCatalogMinEpisodes,
     seriesCatalogMaxEpisodes,
     seriesCatalogMinSeasons,
+    seriesCatalogImdbRatingFrom,
+    seriesCatalogImdbRatingTo,
+    seriesCatalogUserRatingFrom,
+    seriesCatalogUserRatingTo,
     seriesCatalogMaxSeasons,
     seriesCatalogLimit,
     seriesCatalogOffset,

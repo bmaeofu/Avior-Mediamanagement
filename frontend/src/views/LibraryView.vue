@@ -1307,6 +1307,58 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
             clearable
             @update:model-value="library.onSeriesCatalogFilterChange"
           />
+          <v-text-field
+            v-model="library.seriesCatalogImdbRatingFrom.value"
+            class="filter-narrow"
+            type="number"
+            min="0"
+            max="10"
+            step="0.1"
+            :label="t('IMDb rating from')"
+            density="compact"
+            hide-details
+            clearable
+            @update:model-value="library.onSeriesCatalogFilterChange"
+          />
+          <v-text-field
+            v-model="library.seriesCatalogImdbRatingTo.value"
+            class="filter-narrow"
+            type="number"
+            min="0"
+            max="10"
+            step="0.1"
+            :label="t('IMDb rating to')"
+            density="compact"
+            hide-details
+            clearable
+            @update:model-value="library.onSeriesCatalogFilterChange"
+          />
+          <v-text-field
+            v-model="library.seriesCatalogUserRatingFrom.value"
+            class="filter-narrow"
+            type="number"
+            min="0"
+            max="10"
+            step="0.1"
+            :label="t('User rating from')"
+            density="compact"
+            hide-details
+            clearable
+            @update:model-value="library.onSeriesCatalogFilterChange"
+          />
+          <v-text-field
+            v-model="library.seriesCatalogUserRatingTo.value"
+            class="filter-narrow"
+            type="number"
+            min="0"
+            max="10"
+            step="0.1"
+            :label="t('User rating to')"
+            density="compact"
+            hide-details
+            clearable
+            @update:model-value="library.onSeriesCatalogFilterChange"
+          />
           <v-select
             v-model="library.seriesCatalogMarkStatus.value"
             class="filter-status"

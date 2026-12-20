@@ -2182,6 +2182,60 @@ def test_series_catalog_groups_roman_seasons_by_filename_marker() -> None:
     assert base.rows[0]["episodes"] == 3
 
 
+def test_series_catalog_rating_range_filters() -> None:
+    import avior_mediamanagement.procedures as procedures_module
+    from avior_mediamanagement.config import load_config
+
+    patterns = load_config("config.example.yaml", {}).series.episode_patterns
+    library = [
+        recording("Alpha - Erste Folge"),
+        recording("Alpha - Zweite Folge"),
+        recording("Beta - Erste Folge"),
+        recording("Beta - Zweite Folge"),
+        recording("Gamma - Erste Folge"),
+        recording("Gamma - Zweite Folge"),
+    ]
+    indexed_metadata = {
+        library[0].path.as_posix(): {"series_name": "Alpha"},
+        library[1].path.as_posix(): {"series_name": "Alpha"},
+        library[2].path.as_posix(): {"series_name": "Beta"},
+        library[3].path.as_posix(): {"series_name": "Beta"},
+        library[4].path.as_posix(): {"series_name": "Gamma"},
+        library[5].path.as_posix(): {"series_name": "Gamma"},
+    }
+    base = procedures_module.series_catalog_base(library, patterns, indexed_metadata)
+    keys = {str(row["name"]): str(row["key"]) for row in base.rows}
+    ratings = {
+        keys["Alpha"]: {"imdb_rating": 7.5, "imdb_votes": 10, "imdb_id": "tt0000001"},
+        keys["Beta"]: {"imdb_rating": 9.1, "imdb_votes": 10, "imdb_id": "tt0000002"},
+    }
+    user_ratings = {
+        keys["Alpha"]: 8.0,
+        keys["Beta"]: 6.0,
+        keys["Gamma"]: 9.0,
+    }
+
+    imdb_only = procedures_module.filter_series_catalog(
+        base, imdb_rating_from=8.0, series_ratings=ratings, user_ratings=user_ratings
+    )
+    assert [row["name"] for row in imdb_only["series"]] == ["Beta"]
+
+    user_only = procedures_module.filter_series_catalog(
+        base, user_rating_from=8.0, series_ratings=ratings, user_ratings=user_ratings
+    )
+    assert [row["name"] for row in user_only["series"]] == ["Alpha", "Gamma"]
+
+    combined = procedures_module.filter_series_catalog(
+        base,
+        imdb_rating_to=8.0,
+        user_rating_from=7.0,
+        series_ratings=ratings,
+        user_ratings=user_ratings,
+    )
+    assert [row["name"] for row in combined["series"]] == ["Alpha"]
+    assert combined["series"][0]["user_rating"] == 8.0
+
+
 def test_library_series_filters_membership_but_keeps_full_counts() -> None:
     import avior_mediamanagement.procedures as procedures_module
     from avior_mediamanagement.config import load_config

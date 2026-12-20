@@ -4657,6 +4657,9 @@ def test_series_status_maps_survive_bad_mark_keys() -> None:
         def statuses_by_work_key(self, _username):
             return {f"name:{first_path}": "schauen"}
 
+        def ratings_by_work_key(self, _username):
+            return {f"name:{first_path}": 8.0}
+
         def ids_with_any_status(self, _username):
             return []
 
@@ -4669,10 +4672,13 @@ def test_series_status_maps_survive_bad_mark_keys() -> None:
         return [f"name:{path}"]
 
     service = SimpleNamespace(media_marks=FakeMarks(), mark_keys=mark_keys)
-    status_by_path, series_statuses = _series_status_maps(service, "anna", base, {})
+    status_by_path, series_statuses, series_user_ratings = _series_status_maps(
+        service, "anna", base, {}
+    )
     assert status_by_path[first_path] == "schauen"
     assert status_by_path[movies[1].path.as_posix()] is None
     assert series_statuses[str(base.rows[0]["key"])] == "schauen"
+    assert series_user_ratings[str(base.rows[0]["key"])] == 8.0
 
 
 def test_prefill_rating_candidates_selects_serien_krimi_series_with_four_plus() -> None:
