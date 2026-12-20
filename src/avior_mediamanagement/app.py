@@ -4818,11 +4818,7 @@ def create_app(
                     year_to=year_to,
                     episode_patterns=service.config.series.episode_patterns,
                     mark_status_ids=mark_status_ids,
-                    tmdb_of=(
-                        service.works.tmdb_for
-                        if mark_status_ids is not None or mark_rating_ids is not None
-                        else None
-                    ),
+                    tmdb_of=service.works.tmdb_for,
                     new_days=new_days,
                     indexed_metadata=metadata_worker.rows,
                     genre_filter=genre,

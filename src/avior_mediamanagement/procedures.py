@@ -2118,6 +2118,19 @@ def library_search(
         # The film database owns the rating; this map is read once per request.
         return ratings.get(movie.path.as_posix()) if ratings is not None else None
 
+    def film_db_tmdb_id_for(movie: MovieFile) -> int | None:
+        """The film database's TMDB id for this path, None when there is no entry.
+
+        `tmdb_of` reads the works copy of the film database's file list. A
+        broken row must not fail the whole listing: it simply has no link.
+        """
+        if tmdb_of is None:
+            return None
+        try:
+            return tmdb_of(movie.path.as_posix())
+        except Exception:  # noqa: BLE001 - one bad works row has no entry
+            return None
+
     def tmdb_rating_for(movie: MovieFile) -> float | None:
         row = metadata_for(movie)
         value = row.get("tmdb_rating") if row is not None else None
@@ -2402,6 +2415,7 @@ def library_search(
                 "errors": errors_for(movie),
                 "imdb_rating": imdb_rating_for(movie),
                 "imdb_votes": imdb_votes_for(movie),
+                "film_db_tmdb_id": film_db_tmdb_id_for(movie),
                 "recorded_at": recorded_at_for(movie),
                 "log_status": status_for(movie),
                 "duration_minutes": duration_minutes_for(movie),

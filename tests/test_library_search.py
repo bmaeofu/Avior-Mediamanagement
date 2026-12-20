@@ -163,6 +163,35 @@ def test_series_ratings_reuse_the_requests_head_counts(monkeypatch) -> None:
     assert len(calls) == 1
 
 
+def test_a_film_with_a_works_entry_carries_its_tmdb_id() -> None:
+    """The film database entry is the row's film_db_tmdb_id, not its rating."""
+    movies = [LIBRARY[0], LIBRARY[1]]
+    ids = {movies[0].path.as_posix(): 27205}
+
+    result = library_search(movies, tmdb_of=lambda path: ids.get(path))
+
+    rows = {row["name"]: row for row in result["recordings"]}
+    assert rows[movies[0].path.stem]["film_db_tmdb_id"] == 27205
+    assert rows[movies[1].path.stem]["film_db_tmdb_id"] is None
+
+
+def test_a_bad_works_row_does_not_fail_the_listing() -> None:
+    """One lookup raising keeps the listing usable and that row without a link."""
+    movies = [LIBRARY[0], LIBRARY[1]]
+
+    def tmdb_of(path: str) -> int | None:
+        if path == movies[0].path.as_posix():
+            raise OSError("works.sqlite unreadable")
+        return 42
+
+    result = library_search(movies, tmdb_of=tmdb_of)
+
+    rows = {row["name"]: row for row in result["recordings"]}
+    assert result["total"] == 2
+    assert rows[movies[0].path.stem]["film_db_tmdb_id"] is None
+    assert rows[movies[1].path.stem]["film_db_tmdb_id"] == 42
+
+
 def test_imdb_fields_and_sort_come_from_the_indexed_metadata() -> None:
     movies = [LIBRARY[0], LIBRARY[1], LIBRARY[2]]
     indexed = {
