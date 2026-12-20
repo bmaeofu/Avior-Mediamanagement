@@ -1,7 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { useLibraryState } from "./useLibraryState";
+import { nextTick } from "vue";
+import { useLibraryState, SERVER_SORTED_LIBRARY_FIELDS } from "./useLibraryState";
 import * as api from "../api";
-import type { SeriesRatingPrefillStatus } from "../types";
+import * as formatters from "./formatters";
+import type * as FormattersModule from "./formatters";
+import type { LibraryResponse, SeriesRatingPrefillStatus } from "../types";
 
 vi.mock("../api", () => ({
   getLibrary: vi.fn(),
@@ -32,6 +35,30 @@ vi.mock("../bootCache", () => ({
   loadLibraryCache: vi.fn(),
   saveLibraryCache: vi.fn(),
 }));
+
+vi.mock("./formatters", async (importOriginal) => {
+  const actual = await importOriginal<typeof FormattersModule>();
+  return {
+    ...actual,
+    resolutionScore: vi.fn(actual.resolutionScore),
+  };
+});
+
+function libraryResponse(recordings: object[], sortApplied = false): LibraryResponse {
+  return {
+    query: "",
+    kind: "",
+    root: "",
+    log_status: "",
+    sort: "name",
+    total: recordings.length,
+    returned: recordings.length,
+    limit: 500,
+    offset: 0,
+    sort_applied: sortApplied,
+    recordings,
+  } as unknown as LibraryResponse;
+}
 
 function runningStatus(): SeriesRatingPrefillStatus {
   return {
@@ -80,5 +107,70 @@ describe("useLibraryState series rating prefill", () => {
     await vi.advanceTimersByTimeAsync(10_000);
 
     expect(api.getSeriesRatingsPrefill).not.toHaveBeenCalled();
+  });
+});
+
+describe("useLibraryState library sorting", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(api.getLibrary).mockResolvedValue(libraryResponse([]));
+  });
+
+  it("every server-sorted field is in the watcher's list", () => {
+    expect(SERVER_SORTED_LIBRARY_FIELDS).toContain("title");
+    expect(SERVER_SORTED_LIBRARY_FIELDS).toContain("episode");
+  });
+
+  it("each title click issues exactly one library request", async () => {
+    const state = useLibraryState();
+
+    // First click: field null -> "title", the watcher loads.
+    state.sortLibraryBy("title");
+    await nextTick();
+    await vi.waitFor(() => expect(api.getLibrary).toHaveBeenCalledTimes(1));
+
+    // Second click: only the direction changes, the click loads itself.
+    state.sortLibraryBy("title");
+    await nextTick();
+    await vi.waitFor(() => expect(api.getLibrary).toHaveBeenCalledTimes(2));
+
+    // Third click: field -> "episode", the watcher loads once.
+    state.sortLibraryBy("title");
+    await nextTick();
+    await vi.waitFor(() => expect(api.getLibrary).toHaveBeenCalledTimes(3));
+  });
+
+  it("missing length and year values sort last in both directions", () => {
+    const state = useLibraryState();
+    state.libraryResult.value = libraryResponse([
+      { name: "A", log_status: "current", duration_minutes: 90, year: 2020 },
+      { name: "B", log_status: "current", duration_minutes: null, year: null },
+      { name: "C", log_status: "current", duration_minutes: 45, year: 1999 },
+    ]);
+
+    state.librarySortField.value = "length";
+    expect(state.visibleLibraryRows.value.map((row) => row.name)).toEqual(["C", "A", "B"]);
+    state.librarySortDescending.value = true;
+    expect(state.visibleLibraryRows.value.map((row) => row.name)).toEqual(["A", "C", "B"]);
+
+    state.librarySortField.value = "year";
+    state.librarySortDescending.value = false;
+    expect(state.visibleLibraryRows.value.map((row) => row.name)).toEqual(["C", "A", "B"]);
+    state.librarySortDescending.value = true;
+    expect(state.visibleLibraryRows.value.map((row) => row.name)).toEqual(["A", "C", "B"]);
+  });
+
+  it("computes each row's sort key once per sort", () => {
+    const rows = Array.from({ length: 100 }, (_unused, index) => ({
+      name: `Film ${index}`,
+      log_status: "current",
+      resolution: index % 2 ? "1920x1080" : "1280x720",
+    }));
+    const state = useLibraryState();
+    state.libraryResult.value = libraryResponse(rows);
+
+    state.librarySortField.value = "resolution";
+    expect(state.visibleLibraryRows.value).toHaveLength(100);
+    expect(vi.mocked(formatters.resolutionScore)).toHaveBeenCalledTimes(100);
   });
 });

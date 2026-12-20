@@ -393,6 +393,9 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
   function sortLibraryBy(field: LibrarySortField): void {
     if (field === "title") {
       if (librarySortField.value === "title" && !librarySortDescending.value) {
+        // Only the direction changes, so the field watcher does not fire;
+        // this click loads on its own. Every other branch assigns the field,
+        // and the watcher's load is the one request the click makes.
         librarySortDescending.value = true;
         void loadLibrary(true);
         return;
@@ -400,12 +403,10 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
       if (librarySortField.value === "title" && librarySortDescending.value) {
         librarySortField.value = "episode";
         librarySortDescending.value = true;
-        void loadLibrary(true);
         return;
       }
       librarySortField.value = "title";
       librarySortDescending.value = false;
-      void loadLibrary(true);
       return;
     }
     if (librarySortField.value === field) {
@@ -441,52 +442,55 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
       return rows;
     }
 
-    const key = (row: (typeof rows)[number]): string | number => {
+    // A missing value is null and sorts last in both directions, the same
+    // contract the shared table sort enforces.
+    const key = (row: (typeof rows)[number]): string | number | null => {
       switch (field) {
         case "genre":
-          return row.genre ? row.genre.toLowerCase() : "\uffff";
+          return row.genre ? row.genre.toLowerCase() : null;
         case "recorded":
-          return row.recorded_at || "9999-99-99";
+          return row.recorded_at || null;
         case "resolution":
-          return resolutionScore(row.resolution) || (row.width ?? 0) * (row.height ?? 0);
+          return resolutionScore(row.resolution) || (row.width ?? 0) * (row.height ?? 0) || null;
         case "audio":
-          return row.audio || "";
+          return row.audio || null;
         case "length":
-          return row.duration_minutes ?? -1;
+          return row.duration_minutes ?? null;
         case "log":
           return row.log_status && row.log_status !== "unknown"
             ? row.log_status.toLowerCase()
-            : "\uffff";
+            : null;
         case "errors":
-          return row.errors ?? -1;
+          return row.errors ?? null;
         case "rating":
-          return (
-            row.rating ??
-            (librarySortDescending.value ? Number.MIN_SAFE_INTEGER : Number.MAX_SAFE_INTEGER)
-          );
+          return row.rating ?? null;
         case "status":
-          return (row.status ?? "").toLowerCase();
+          return (row.status ?? "").toLowerCase() || null;
         case "year":
-          return row.year ?? -1;
-        case "episode": {
-          const number = episodeNumberInName(row.name);
-          if (number !== null) return number;
-          return librarySortDescending.value ? -1 : Number.MAX_SAFE_INTEGER;
-        }
+          return row.year ?? null;
+        case "episode":
+          return episodeNumberInName(row.name);
         default:
           return row.name.toLowerCase();
       }
     };
 
-    return rows.sort((left, right) => {
-      const a = key(left);
-      const b = key(right);
+    // One key per row, computed once: the comparator runs O(n log n) times.
+    const decorated = rows.map((row) => ({ row, sortKey: key(row) }));
+    decorated.sort((left, right) => {
+      const a = left.sortKey;
+      const b = right.sortKey;
+      if (a === null || b === null) {
+        if (a === b) return 0;
+        return a === null ? 1 : -1;
+      }
       const order =
         typeof a === "number" && typeof b === "number"
           ? a - b
           : String(a).localeCompare(String(b), "de");
       return librarySortDescending.value ? -order : order;
     });
+    return decorated.map((entry) => entry.row);
   });
 
   const librarySortLabel = computed(() => {
