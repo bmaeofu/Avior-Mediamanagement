@@ -847,6 +847,20 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
     }
   }
 
+  function emptyPrefillStatus(): SeriesRatingPrefillStatus {
+    return {
+      running: false,
+      total: 0,
+      done: 0,
+      found: 0,
+      failed: 0,
+      current: null,
+      started_at: null,
+      finished_at: null,
+      error: null,
+    };
+  }
+
   async function pollSeriesRatingPrefill(): Promise<void> {
     try {
       const status = await getSeriesRatingsPrefill();
@@ -855,7 +869,14 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
         stopSeriesRatingPrefillPolling();
         void loadSeriesCatalog();
       }
-    } catch {
+    } catch (error) {
+      // A dead poll must not leave the button disabled on "Prefilling…"
+      // forever: the state says the run ended, the alert says why.
+      seriesRatingPrefill.value = {
+        ...(seriesRatingPrefill.value ?? emptyPrefillStatus()),
+        running: false,
+      };
+      seriesCatalogError.value = errorMessage(error);
       stopSeriesRatingPrefillPolling();
     }
   }
@@ -1002,6 +1023,7 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
   });
   const seriesNameSuggestions = ref<string[]>([]);
   let seriesGuidePolls = 0;
+  let seriesGuideRetryTimer: number | null = null;
   let seriesSuggestTimer: ReturnType<typeof setTimeout> | undefined;
 
   function refreshSeriesSuggestions(value: string): void {
@@ -1047,7 +1069,9 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
       // fill by themselves instead of asking the operator to reload.
       if (result.guide_pending && seriesGuidePolls < 5) {
         seriesGuidePolls += 1;
-        window.setTimeout(() => {
+        if (seriesGuideRetryTimer !== null) window.clearTimeout(seriesGuideRetryTimer);
+        seriesGuideRetryTimer = window.setTimeout(() => {
+          seriesGuideRetryTimer = null;
           if (trimmed(seriesName.value) === name) void onLoadSeries(false);
         }, 3000);
       }
@@ -1201,6 +1225,11 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
   }
 
   function dispose(): void {
+    stopSeriesRatingPrefillPolling();
+    if (seriesGuideRetryTimer !== null) {
+      window.clearTimeout(seriesGuideRetryTimer);
+      seriesGuideRetryTimer = null;
+    }
     clearInterval(libraryProgressTimer);
     libraryProgressTimer = undefined;
     if (librarySuggestTimer) {
