@@ -778,6 +778,7 @@ export const de: Record<string, string> = {
   "IMDb rating": "IMDb-Bewertung",
   "IMDb rating from": "IMDb-Bewertung von",
   "IMDb rating to": "IMDb-Bewertung bis",
+  "User rating": "Eigene Bewertung",
   "User rating from": "Eigene Bewertung von",
   "User rating to": "Eigene Bewertung bis",
   "Fetch IMDb rating for this series": "IMDb-Bewertung für diese Serie laden",

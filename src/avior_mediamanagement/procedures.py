@@ -2783,6 +2783,8 @@ def filter_series_catalog(
         "rating-desc",
         "status",
         "status-desc",
+        "user_rating",
+        "user_rating-desc",
     }
     sort_value = sort if sort in valid_sorts else "name"
     field = sort_value.removesuffix("-desc")
@@ -2810,6 +2812,19 @@ def filter_series_catalog(
             key=lambda row: status_order.get(str(status_of(row)), len(status_order)),
             reverse=descending,
         )
+        missing.sort(key=lambda row: name_sort_key(str(row["name"])))
+        rows = present + missing
+    elif field == "user_rating":
+        ratings_by_series = user_ratings or {}
+
+        def user_rating_of(row: Mapping[str, object]) -> float | None:
+            value = ratings_by_series.get(str(row["key"]))
+            return float(value) if value is not None else None
+
+        present = [row for row in rows if user_rating_of(row) is not None]
+        missing = [row for row in rows if user_rating_of(row) is None]
+        present.sort(key=lambda row: name_sort_key(str(row["name"])))
+        present.sort(key=lambda row: float(user_rating_of(row) or 0.0), reverse=descending)
         missing.sort(key=lambda row: name_sort_key(str(row["name"])))
         rows = present + missing
     elif field == "rating":

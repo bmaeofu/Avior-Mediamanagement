@@ -2283,6 +2283,18 @@ def test_series_catalog_rating_range_filters() -> None:
     assert [row["name"] for row in combined["series"]] == ["Alpha"]
     assert combined["series"][0]["user_rating"] == 8.0
 
+    by_user_asc = procedures_module.filter_series_catalog(
+        base, sort="user_rating", series_ratings=ratings, user_ratings=user_ratings
+    )
+    assert [row["name"] for row in by_user_asc["series"]] == ["Beta", "Alpha", "Gamma"]
+    by_user_desc = procedures_module.filter_series_catalog(
+        base,
+        sort="user_rating-desc",
+        series_ratings=ratings,
+        user_ratings=user_ratings,
+    )
+    assert [row["name"] for row in by_user_desc["series"]] == ["Gamma", "Alpha", "Beta"]
+
 
 def test_library_series_filters_membership_but_keeps_full_counts() -> None:
     import avior_mediamanagement.procedures as procedures_module

@@ -203,7 +203,7 @@ function onLibraryPageSizeChange(size: number): void {
   void library.loadLibrary(true);
 }
 
-// Series Catalog table (server-backed sort via library.sortSeriesCatalog, all 6 columns sortable)
+// Series Catalog table (server-backed sort via library.sortSeriesCatalog, all 7 columns sortable)
 const seriesCatalogColumns = computed<DataTableColumn<SeriesCatalogRow>[]>(() => [
   {
     key: "name",
@@ -227,6 +227,13 @@ const seriesCatalogColumns = computed<DataTableColumn<SeriesCatalogRow>[]>(() =>
   {
     key: "rating",
     label: t("IMDb rating"),
+    numeric: true,
+    align: "right",
+    width: "110px",
+  },
+  {
+    key: "user_rating",
+    label: t("User rating"),
     numeric: true,
     align: "right",
     width: "110px",
@@ -1628,6 +1635,12 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
               <template v-if="row.imdb_rating !== null && row.imdb_rating !== undefined">
                 <strong>{{ row.imdb_rating.toFixed(1) }}</strong>
                 <span v-if="row.imdb_votes" class="dt-empty-val"> ({{ row.imdb_votes.toLocaleString(dateLocaleTag()) }})</span>
+              </template>
+              <span v-else class="dt-empty-val">-</span>
+            </template>
+            <template #cell-user_rating="{ row }">
+              <template v-if="row.user_rating !== null && row.user_rating !== undefined">
+                {{ Number(row.user_rating.toFixed(1)) }}
               </template>
               <span v-else class="dt-empty-val">-</span>
             </template>
