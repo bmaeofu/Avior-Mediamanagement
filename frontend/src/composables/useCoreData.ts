@@ -82,6 +82,18 @@ export interface ResourceState {
   error?: string;
 }
 
+export interface MovieDbSearchRequest {
+  query: string;
+  nonce: number;
+}
+
+/** The film database iframe target; the nonce forces a reload on repeat clicks. */
+export function movieDbIframeSrc(search: MovieDbSearchRequest | null): string {
+  if (search === null) return "/movie-db/";
+  const params = new URLSearchParams({ q: search.query, _: String(search.nonce) });
+  return `/movie-db/?${params.toString()}`;
+}
+
 export const AREA_LABELS: Record<string, string> = {
   status: "Status",
   channels: "Channels",
@@ -127,6 +139,13 @@ export function useCoreData(deps: UseCoreDataDeps) {
 
   // --- Navigation & auth ---
   const activeTab = ref("overview");
+  const movieDbSearch = ref<MovieDbSearchRequest | null>(null);
+
+  function openFilmInMovieDb(query: string): void {
+    movieDbSearch.value = { query, nonce: Date.now() };
+    activeTab.value = "movie-db";
+  }
+
   const auth = useAuth();
   const { session, authReady } = auth;
 
@@ -633,6 +652,8 @@ export function useCoreData(deps: UseCoreDataDeps) {
     TAB_ROLES,
     tabs: NAV_TABS,
     activeTab,
+    movieDbSearch,
+    openFilmInMovieDb,
     session,
     authReady,
     deployHash,
