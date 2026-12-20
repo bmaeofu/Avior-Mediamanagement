@@ -571,7 +571,7 @@ def _quality_app(tmp_path: Path, names: list[str], ages_days: dict[str, int] | N
         minutes = 20 + index * 10
         video.with_suffix(".log").write_text(
             header
-            + f"20:15:38 / 00:00:01 (~ 2 MB) PID 6110: H.264 Video, 16:9, 1280x720, 50 fps\n"
+            + "20:15:38 / 00:00:01 (~ 2 MB) PID 6110: H.264 Video, 16:9, 1280x720, 50 fps\n"
             + f"21:00:00 / {minutes // 60:02d}:{minutes % 60:02d}:00 (~ 9000 MB) Stop\n"
             + "Total Size: 9188,7 MB (9635092684 Bytes)\n",
             encoding="utf-8",

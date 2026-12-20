@@ -6,8 +6,6 @@ import sqlite3
 import sys
 from pathlib import Path
 
-import pytest
-
 from avior_mediamanagement.media_marks import MediaMarks
 
 TOOLS = Path(__file__).resolve().parents[1] / "tools"
@@ -78,8 +76,13 @@ def test_ordnet_ueber_kontonamen_und_mailteil_zu(tmp_path: Path, capsys) -> None
     assert import_tool.main(["--films", str(films), "--users", str(users), "--target", str(target), "--apply"]) == 0
 
     marks = MediaMarks(target)
-    assert marks.mine("Anna") == {1: {"rating": 5, "status": "gesehen", "note": "Tipp"}}
-    assert marks.mine("Ben") == {2: {"rating": 3, "status": None, "note": None}}
+    anna = marks.mine("Anna")[1]
+    assert {field: anna[field] for field in ("rating", "status", "note")} == {
+        "rating": 5,
+        "status": "gesehen",
+        "note": "Tipp",
+    }
+    assert marks.mine("Ben") == {2: {"rating": 3, "status": None, "note": None, "status_at": None}}
     marks.close()
 
 
@@ -134,7 +137,12 @@ def test_map_ordnet_einen_alten_namen_einem_konto_zu(tmp_path: Path) -> None:
 
     assert code == 0
     marks = MediaMarks(target)
-    assert marks.mine("admin") == {1: {"rating": 5, "status": "gesehen", "note": "Tipp"}}
+    admin = marks.mine("admin")[1]
+    assert {field: admin[field] for field in ("rating", "status", "note")} == {
+        "rating": 5,
+        "status": "gesehen",
+        "note": "Tipp",
+    }
     marks.close()
 
 

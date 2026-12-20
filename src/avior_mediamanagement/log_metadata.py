@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass
 from movie_metadata.recording_log import (
     ac3_audio_state_from_line as shared_audio_state,

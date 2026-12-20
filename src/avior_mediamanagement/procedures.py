@@ -23,7 +23,7 @@ from typing import Callable, Iterable, Mapping, Sequence
 
 from . import dataquery
 from .domain import SKIP_AIRING_ENDED, SKIP_TIMER_MISSING_ON_AIR, EpgEvent
-from .genres import classify, directory_genre, library_genre, matches
+from .genres import directory_genre, library_genre, matches
 from .rules import (
     _marker_match,
     episode_in_season_number,

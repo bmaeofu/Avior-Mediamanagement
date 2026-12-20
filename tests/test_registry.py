@@ -3,6 +3,7 @@ from dataclasses import replace
 
 import json
 from datetime import datetime
+from pathlib import Path
 
 import pytest
 
@@ -232,7 +233,8 @@ def test_pruning_never_drops_a_pending_operation(tmp_path: Path) -> None:
     import sqlite3
 
     path = tmp_path / "reg.sqlite"
-    registry = TimerRegistry(path)
+    # The constructor creates the journal table the raw inserts below need.
+    TimerRegistry(path)
     connection = sqlite3.connect(str(path))
     connection.execute(
         "INSERT INTO timer_operations VALUES ('pending-op','k','m','add','{}','pending',NULL,'2000-01-01T00:00:00')"

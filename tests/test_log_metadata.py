@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from avior_mediamanagement.config import LogQualityConfig
 from avior_mediamanagement.log_metadata import (
     is_multichannel_log,
     log_video_resolution,

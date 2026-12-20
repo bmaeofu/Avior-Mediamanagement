@@ -15,10 +15,9 @@ import xml.etree.ElementTree as ET
 from movie_metadata.metadata import extract_txt_metadata
 import movie_metadata.metadata as _shared_metadata
 from movie_metadata.nfo_xml import get_rating, ratings_map
-from movie_metadata.avior_naming import (
-    avior_name_key as normalize_title,
-    duplicate_key,
-)
+from movie_metadata.avior_naming import avior_name_key as normalize_title
+# Re-exported for marks.py and planner.py, which import it from this module.
+from movie_metadata.avior_naming import duplicate_key as duplicate_key
 
 # What the index stores. Both are searchable and playable; only .mkv counts as an
 # existing acceptable copy when the planner decides whether an airing is recorded
@@ -70,8 +69,6 @@ def read_text_file(path: Path) -> str:
 def read_text_as_written(path: Path) -> str:
     """Read a sidecar the way Avior-Go reads it: bytes, no transcode."""
     return decode_as_written(path.read_bytes())
-
-from .log_metadata import RecordingMetadata
 
 from .log_metadata import LogFacts, RecordingMetadata, parse_log_facts
 from .sidecar_cache import SidecarCache

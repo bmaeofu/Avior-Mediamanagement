@@ -6,10 +6,7 @@ from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Callable, Iterable, Mapping, Sequence
 
-from movie_metadata.avior_naming import (
-    QUALITY_TIER_PATTERN,
-    name_without_tier,
-)
+from movie_metadata.avior_naming import QUALITY_TIER_PATTERN
 from .config import LogQualityConfig, QualityConfig, TimerConfig
 from .domain import (
     SKIP_AIRING_ENDED,

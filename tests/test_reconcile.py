@@ -767,7 +767,6 @@ def test_deletes_run_in_parallel_when_asked(tmp_path) -> None:
 @pytest.mark.slow
 def test_deletes_stay_sequential_with_parallel_one(tmp_path) -> None:
     import asyncio
-    import time
     from datetime import datetime
 
     from avior_mediamanagement.domain import TimerRecord
@@ -959,7 +958,7 @@ def test_an_edit_never_touches_a_timer_inside_its_slot(tmp_path) -> None:
     client = StatefulDvbms([live_timer])
     desired = DesiredTimerSet((add_intent(later),), ())
 
-    result = asyncio.run(reconcile_timers(client, registry, desired, options()))
+    asyncio.run(reconcile_timers(client, registry, desired, options()))
 
     assert client.edit_calls == 0
     assert client.add_calls == 1

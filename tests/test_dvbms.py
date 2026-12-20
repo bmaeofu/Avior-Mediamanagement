@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import asyncio
 from datetime import datetime
-from urllib.parse import parse_qs
 
 import httpx
 import pytest

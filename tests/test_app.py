@@ -30,7 +30,7 @@ from avior_mediamanagement.app import TimerApplication
 from avior_mediamanagement.app import _apply_library_series
 from avior_mediamanagement.app import _apply_series_inclusion
 from avior_mediamanagement.app import create_app as _app_factory
-from avior_mediamanagement.app import deploy_full_hash, deploy_hash, library_version
+from avior_mediamanagement.app import deploy_hash, library_version
 
 
 def test_the_deploy_marker_comes_from_the_tree_not_the_build_argument(
@@ -4075,8 +4075,6 @@ def test_a_channel_entry_overrides_the_timer_defaults() -> None:
 
 def test_the_series_endpoint_reads_the_resolution_from_the_log(tmp_path) -> None:
     """The index is name-only; the log beside a recording carries 1920x1080."""
-    import asyncio
-
     from avior_mediamanagement.library import log_facts_for
 
     recording = tmp_path / "In aller Freundschaft (1000) - Ringtausch.mkv"

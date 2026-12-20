@@ -60,7 +60,6 @@ _SAME_FACTS = MediaFacts(1920, 1080, 2)
 
 def probe_files(**facts: object):
     """Ein Probe, der je Dateiname antwortet - None heisst "nicht lesbar"."""
-    from avior_mediamanagement.log_metadata import LogFacts
     from avior_mediamanagement.probe import MediaFacts
 
     def probe(path: Path):

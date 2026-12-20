@@ -14,7 +14,6 @@ import traceback
 import uuid
 from dataclasses import replace
 import time
-import bisect
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import date, datetime, time as time_of_day, timedelta, timezone
@@ -25,7 +24,6 @@ from typing import Callable, Iterable, Mapping, Sequence, cast, get_type_hints
 import httpx
 from urllib.parse import quote
 
-import yaml
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.encoders import jsonable_encoder
@@ -257,7 +255,14 @@ from .avior_filename import build_avior_output_name
 
 from . import genres as genres_module
 from .chat_history import ChatHistory
-from .config import AppConfig, ConfigError, FilmRuleConfig, load_config
+from .config import (
+    AppConfig,
+    ConfigError,
+    FilmRuleConfig,
+    RecordingPoolConfig,
+    ShortPoolConfig,
+    load_config,
+)
 from .domain import Channel, Decision, EpgEvent, TimerOptions, TimerRecord
 from .log_metadata import LogFacts
 from .dvbms import DvbmsClient, DvbmsError
@@ -266,7 +271,6 @@ from .library import (
     LibraryIndex,
     MovieFile,
     build_index,
-    duplicate_key,
     log_facts_for,
     log_recorded_at,
     nfo_year_runtime,
@@ -303,13 +307,11 @@ from .maintenance import (
 )
 from . import dataquery
 from . import procedures as procedures_module
-from .pending import PendingCache, pending_movies
+from .pending import PendingCache
 from .planner import (
     RECURRENCE_DAYS,
     epg_audio_layout,
-    name_without_tier,
     quality_tier_index,
-    DesiredTimerSet,
     _event_key,
     _existing_copies_status,
     plan_movie_timers,
@@ -318,7 +320,6 @@ from .reconcile import (
     ReconcileReport,
     TimerOwnerIndex,
     _delete_owned_timer,
-    _timer_for_owner,
     commit_intents,
     delete_finished_timers,
     reconcile_timers,
@@ -2826,7 +2827,6 @@ class TimerApplication:
         length and the state of the log. They were all empty before, which made a
         library of thousands of recordings look like an index of names.
         """
-        quality = self.config.media.log_quality
         # The rows on screen, so their rating and status can be read at once.
         target_rows: list[tuple[dict[str, object], str, list[str]]] = []
         for key in ("library", "recordings", "pending"):

@@ -22,6 +22,7 @@ from typing import Callable, Iterable, Sequence
 
 from .avior_filename import build_avior_output_name
 from .config import QualityConfig
+from .probe import MediaFacts
 from .log_metadata import LogFacts, count_log_errors, multichannel_state
 from .library import (
     LibraryIndex,

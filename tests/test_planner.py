@@ -1372,8 +1372,6 @@ def test_a_rule_can_ask_for_every_audio_track() -> None:
     """The global default keeps one track; a rule widens it for its broadcasts."""
     from dataclasses import replace as dataclass_replace
 
-    from avior_mediamanagement.domain import Decision
-
     event = epg_event(21)
     rule_decision = dataclass_replace(decision(event), all_audio_tracks=True)
 

@@ -203,8 +203,6 @@ def test_without_the_series_genre_the_filter_still_reports_its_gap() -> None:
 
 def test_a_planned_row_says_whether_the_film_is_already_recorded() -> None:
     """"Which of these are new" must come from one call, not from arithmetic."""
-    from datetime import datetime
-
     from avior_mediamanagement.library import MovieFile
 
     rows = [

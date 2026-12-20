@@ -530,7 +530,7 @@ def test_an_admin_sets_the_per_user_play_window(tmp_path: Path) -> None:
             "/api/users/leser/play-window",
             json={"play_window_start": "08:00", "play_window_end": "10:00"},
         )
-        me_after = await web.post(
+        await web.post(
             "/api/auth/logout",
         )
         await web.post(

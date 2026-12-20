@@ -154,7 +154,6 @@ async def _no_tool(name: str, arguments: dict[str, object]) -> dict[str, object]
 def test_a_silent_host_is_abandoned_and_the_next_one_answers() -> None:
     """An average answer takes seconds; a host that is silent is busy."""
     import asyncio
-    import time
 
     calls: list[str] = []
 

@@ -13,7 +13,7 @@ turn instead of producing an answer from nothing.
 from __future__ import annotations
 
 import json
-from typing import Any, Iterable, Mapping, Sequence
+from typing import Iterable, Mapping, Sequence
 
 # name -> kind. "text" compares case-insensitively, "number" numerically,
 # "date" as ISO text (equality on the day), "bool" as true/false.
