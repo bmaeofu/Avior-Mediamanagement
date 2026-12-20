@@ -104,6 +104,7 @@ export function useMarks(options: UseMarksOptions = {}) {
 
   const markStatusFilters = computed(() => [
     { value: null, title: t("Any status") },
+    { value: "not_seen", title: t("Not seen") },
     ...MARK_STATUSES.map((option) => ({ value: option.value, title: t(option.label) })),
   ]);
 

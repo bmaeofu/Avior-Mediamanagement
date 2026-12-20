@@ -943,6 +943,23 @@ def test_library_search_falls_back_to_series_imdb_rating() -> None:
     assert by_title["Alpha - Eins"]["imdb_rating"] == 8.4
 
 
+def test_library_search_not_seen_excludes_seen_recordings() -> None:
+    movies = [
+        recording("Alpha - Eins"),
+        recording("Alpha - Zwei"),
+        recording("Beta - Eins"),
+        recording("Beta - Zwei"),
+    ]
+    alpha_paths = {movies[0].path.as_posix(), movies[1].path.as_posix()}
+    result = library_search(
+        movies,
+        not_seen=True,
+        status_of_path=lambda path: "schauen" if path in alpha_paths else "gesehen",
+    )
+    assert result["total"] == 2
+    assert {row["name"] for row in result["recordings"]} == {"Alpha - Eins", "Alpha - Zwei"}
+
+
 def test_a_library_search_with_hits_carries_no_suggestions() -> None:
     movies = [recording("In aller Freundschaft (1000) - Ringtausch")]
 
@@ -2208,6 +2225,12 @@ def test_series_catalog_statuses_enrich_rows_and_sort() -> None:
         status_of_path=lambda path: "schauen" if path in beta_paths else None,
     )
     assert [row["name"] for row in by_name_key["series"]] == ["Beta"]
+
+    # "Not seen" negates gesehen at series level (neu and unstatused count).
+    not_seen = procedures_module.filter_series_catalog(
+        base, mark_status="not_seen", series_statuses=statuses
+    )
+    assert [row["name"] for row in not_seen["series"]] == ["Beta", "Gamma"]
 
 
 def test_series_catalog_groups_roman_seasons_by_filename_marker() -> None:

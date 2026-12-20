@@ -4563,7 +4563,7 @@ def create_app(
         """
         user = auth.current_user(request)
         mark_user = user.username if user is not None else None
-        if mark_status is not None and mark_status not in MOVIE_STATUSES:
+        if mark_status is not None and mark_status not in (*MOVIE_STATUSES, "not_seen"):
             raise HTTPException(status_code=400, detail="Unbekannter Status")
         # The rating is IMDb's 0-10 scale; a range outside it can only be a
         # mistake, and an inverted range would silently return nothing.
@@ -4626,10 +4626,35 @@ def create_app(
             classified = frozenset(service.media_marks.ids_with_any_status(mark_user))
             mark_status_ids = frozenset(service.works.all_ids()) - classified
             new_days = service.config.media.new_window_days
+        elif mark_status == "not_seen":
+            # Negation filter: per-recording status != gesehen (resolved
+            # work keys below), combinable with the rating ranges.
+            mark_status_ids = None
         else:
             mark_status_ids = frozenset(service.media_marks.status_ids(mark_user, mark_status))
         library = service.last_library
         movies = library.movies if library is not None else ()
+        not_seen_status_by_path: dict[str, str | None] = {}
+        if mark_status == "not_seen" and mark_user is not None:
+            try:
+                stated = service.media_marks.statuses_by_work_key(mark_user)
+                all_paths = [movie.path.as_posix() for movie in movies]
+                candidate_lists: list[Sequence[str]] = []
+                for path in all_paths:
+                    try:
+                        candidate_lists.append(service.mark_keys(path))
+                    except Exception:  # noqa: BLE001 - one bad sidecar must not fail the listing
+                        candidate_lists.append(())
+                resolved = service.media_marks.resolve_many(mark_user, candidate_lists)
+                not_seen_status_by_path = {
+                    path: stated.get(work_key)
+                    for path, work_key in zip(all_paths, resolved, strict=True)
+                }
+            except Exception:  # noqa: BLE001 - listing must survive a DB hiccup
+                logging.getLogger(__name__).exception(
+                    "not-seen status derivation failed; listing without it"
+                )
+                not_seen_status_by_path = {}
         metadata_worker = service.library_metadata_worker
         indexed_count, indexed_total = metadata_worker.progress
         metadata_complete = metadata_worker.complete
@@ -4708,6 +4733,10 @@ def create_app(
                     max_minutes=max_minutes,
                     ratings=service.works.imdb_ratings(),
                     series_ratings=service.series_ratings.all(),
+                    not_seen=mark_status == "not_seen",
+                    status_of_path=(
+                        not_seen_status_by_path.get if not_seen_status_by_path else None
+                    ),
                     min_rating=min_rating,
                     max_rating=max_rating,
                     min_tmdb_rating=min_tmdb_rating,
@@ -4917,13 +4946,15 @@ def create_app(
         """Catalog recorded series from the last indexed library snapshot."""
         user = auth.current_user(request)
         mark_user = user.username if user is not None else None
-        if mark_status is not None and mark_status not in MOVIE_STATUSES:
+        if mark_status is not None and mark_status not in (*MOVIE_STATUSES, "not_seen"):
             raise HTTPException(status_code=400, detail="Unbekannter Status")
         if mark_user is None or mark_status is None:
             mark_status_ids = None
         elif mark_status == "neu":
             classified = frozenset(service.media_marks.ids_with_any_status(mark_user))
             mark_status_ids = frozenset(service.works.all_ids()) - classified
+        elif mark_status == "not_seen":
+            mark_status_ids = None
         else:
             mark_status_ids = frozenset(
                 service.media_marks.status_ids(mark_user, mark_status)

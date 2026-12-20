@@ -1992,6 +1992,8 @@ def library_search(
     max_tmdb_rating: float | None = None,
     mark_rating_ids: frozenset[int] | None = None,
     series_ratings: Mapping[str, Mapping[str, object]] | None = None,
+    not_seen: bool = False,
+    status_of_path: Callable[[str], str | None] | None = None,
 ) -> dict[str, object]:
     """The recordings in the index that match a title fragment or a genre.
 
@@ -2237,6 +2239,11 @@ def library_search(
         and (
             mark_status_ids is None
             or (tmdb_of is not None and tmdb_of(movie.path.as_posix()) in mark_status_ids)
+        )
+        and (
+            not not_seen
+            or status_of_path is None
+            or status_of_path(movie.path.as_posix()) != "gesehen"
         )
         and (year_from is None or (year_for(movie) is not None and year_for(movie) >= year_from))
         and (year_to is None or (year_for(movie) is not None and year_for(movie) <= year_to))
@@ -2746,7 +2753,11 @@ def filter_series_catalog(
     rows = [
         row
         for row in base.rows
-        if within_counts(row)
+        if (
+            mark_status != "not_seen"
+            or (series_statuses or {}).get(str(row["key"])) != "gesehen"
+        )
+        and within_counts(row)
         and _rating_in_range(
             _imdb_rating_of(row), imdb_rating_from, imdb_rating_to
         )

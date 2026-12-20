@@ -800,6 +800,7 @@ export const de: Record<string, string> = {
   "Watch status": "Status",
   "Mark status": "Status",
   "Any status": "Jeder Status",
+  "Not seen": "Nicht gesehen",
   "New": "Neu",
   "To watch": "Schauen",
   "Seen": "Gesehen",
