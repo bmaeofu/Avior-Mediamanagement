@@ -1027,11 +1027,12 @@ class TimerApplication:
             "finished_at": None,
             "error": None,
         }
-        configure_sidecar_cache(
+        self.sidecar_cache = (
             SidecarCache(self.state_dir / "library-metadata.sqlite")
             if sidecar_cache_enabled()
             else None
         )
+        configure_sidecar_cache(self.sidecar_cache)
         self.library_metadata_worker = LibraryMetadataWorker(
             self.library_metadata,
             resolution_pattern=self.config.media.log_quality.resolution_pattern,
@@ -1152,6 +1153,8 @@ class TimerApplication:
             self.avior_db.close()
         self.media_marks.close()
         self.works.close()
+        if self.sidecar_cache is not None:
+            self.sidecar_cache.close()
 
     async def sync_works(self) -> int:
         """Pull the film database's file list; the table is a copy of it.

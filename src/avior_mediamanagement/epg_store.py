@@ -122,9 +122,6 @@ class EpgStore:
             rows = connection.execute(query, params).fetchall()
         return [_event_from_row(row) for row in rows]
 
-    def close(self) -> None:
-        return None
-
 
 def _event_from_row(row: sqlite3.Row) -> EpgEvent:
     tags = row["technical_tags"]

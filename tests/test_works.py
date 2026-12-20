@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import threading
 from pathlib import Path
 
 import httpx
@@ -85,6 +86,28 @@ def test_an_old_table_gains_the_rating_column(tmp_path: Path) -> None:
     works.replace([("/media/tv/Alt.mkv", 7, "Alt", 7.4)])
 
     assert works.imdb_for("/media/tv/Alt.mkv") == 7.4
+    works.close()
+
+
+def test_replace_is_not_observed_half_done(tmp_path: Path) -> None:
+    """A concurrent reader never sees the emptied or half-filled table."""
+    works = store(tmp_path)
+    entries = [(f"/media/film{i}.mkv", i, f"Film {i}", None) for i in range(10)]
+    works.replace(entries)
+
+    stop = threading.Event()
+
+    def replacer() -> None:
+        for _ in range(50):
+            works.replace(entries)
+        stop.set()
+
+    thread = threading.Thread(target=replacer)
+    thread.start()
+    while not stop.is_set():
+        assert works.count() == 10
+    thread.join()
+    assert works.count() == 10
     works.close()
 
 

@@ -11,6 +11,7 @@ library root - so whichever view a row comes from finds its film.
 from __future__ import annotations
 
 import sqlite3
+import threading
 from datetime import datetime, timezone
 from typing import Iterable, Mapping, Sequence
 from pathlib import Path
@@ -22,6 +23,10 @@ class Works:
     def __init__(self, path: str | Path) -> None:
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
+        # One connection serves every thread (requests, the planner, the
+        # metadata worker); every access goes through this lock, as in
+        # MediaMarks, so a replace() transaction is never observed half done.
+        self._lock = threading.Lock()
         self._db = sqlite3.connect(self.path, check_same_thread=False)
         self._db.row_factory = sqlite3.Row
         self._db.execute("PRAGMA journal_mode=WAL")
@@ -45,28 +50,32 @@ class Works:
         self._db.commit()
 
     def close(self) -> None:
-        self._db.close()
+        with self._lock:
+            self._db.close()
 
     def tmdb_for(self, path: str) -> int | None:
-        row = self._db.execute(
-            "SELECT tmdb_id FROM work_files WHERE path = ?", (path,)
-        ).fetchone()
-        return int(row["tmdb_id"]) if row is not None else None
+        with self._lock:
+            row = self._db.execute(
+                "SELECT tmdb_id FROM work_files WHERE path = ?", (path,)
+            ).fetchone()
+            return int(row["tmdb_id"]) if row is not None else None
 
     def imdb_for(self, path: str) -> float | None:
         """The film's IMDb rating, as the film database scraped it."""
-        row = self._db.execute(
-            "SELECT imdb_rating FROM work_files WHERE path = ?", (path,)
-        ).fetchone()
+        with self._lock:
+            row = self._db.execute(
+                "SELECT imdb_rating FROM work_files WHERE path = ?", (path,)
+            ).fetchone()
         if row is None or row["imdb_rating"] is None:
             return None
         return float(row["imdb_rating"])
 
     def path_ratings(self) -> dict[str, dict[str, object]]:
         """TMDB id and IMDb rating per path, for the chat's query rows."""
-        rows = self._db.execute(
-            "SELECT path, tmdb_id, imdb_rating FROM work_files"
-        ).fetchall()
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT path, tmdb_id, imdb_rating FROM work_files"
+            ).fetchall()
         return {
             str(row["path"]): {
                 "tmdb_id": int(row["tmdb_id"]),
@@ -82,20 +91,25 @@ class Works:
         path would run 69,000 statements per request. One scan of the small
         works table answers the whole filter.
         """
-        rows = self._db.execute(
-            "SELECT path, imdb_rating FROM work_files WHERE imdb_rating IS NOT NULL"
-        ).fetchall()
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT path, imdb_rating FROM work_files WHERE imdb_rating IS NOT NULL"
+            ).fetchall()
         return {str(row["path"]): float(row["imdb_rating"]) for row in rows}
 
     def all_ids(self) -> set[int]:
         """Every TMDB id the film database knows - the complement of "new"."""
-        rows = self._db.execute("SELECT DISTINCT tmdb_id FROM work_files").fetchall()
-        return {int(row["tmdb_id"]) for row in rows}
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT DISTINCT tmdb_id FROM work_files"
+            ).fetchall()
+            return {int(row["tmdb_id"]) for row in rows}
 
     def count(self) -> int:
-        return int(
-            self._db.execute("SELECT COUNT(*) AS n FROM work_files").fetchone()["n"]
-        )
+        with self._lock:
+            return int(
+                self._db.execute("SELECT COUNT(*) AS n FROM work_files").fetchone()["n"]
+            )
 
     def replace(self, entries: Iterable[tuple[str, int, str, float | None]]) -> int:
         """Swap the whole table for the given `(path, tmdb_id, title, rating)` rows.
@@ -105,13 +119,17 @@ class Works:
         """
         rows = list(entries)
         now = datetime.now(timezone.utc).isoformat()
-        with self._db:
-            self._db.execute("DELETE FROM work_files")
-            self._db.executemany(
-                "INSERT OR IGNORE INTO work_files (path, tmdb_id, titel, imdb_rating, updated_at)"
-                " VALUES (?, ?, ?, ?, ?)",
-                [(path, tmdb_id, title, rating, now) for path, tmdb_id, title, rating in rows],
-            )
+        with self._lock:
+            with self._db:
+                self._db.execute("DELETE FROM work_files")
+                self._db.executemany(
+                    "INSERT OR IGNORE INTO work_files (path, tmdb_id, titel, imdb_rating, updated_at)"
+                    " VALUES (?, ?, ?, ?, ?)",
+                    [
+                        (path, tmdb_id, title, rating, now)
+                        for path, tmdb_id, title, rating in rows
+                    ],
+                )
         return len(rows)
 
 
