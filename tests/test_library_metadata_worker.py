@@ -313,6 +313,61 @@ def test_full_scan_reprocesses_rows_whose_year_is_only_a_title_year(tmp_path) ->
     assert saved["year"] is None
 
 
+def test_set_library_midflight_publishes_only_the_newest_rows(tmp_path) -> None:
+    """A snapshot swapped while the initial read runs never lands in rows.
+
+    The initial get_many runs in a thread; a set_library that arrives during
+    it must leave worker.rows holding the newest snapshot's paths only.
+    """
+    old = movie(tmp_path / "Alt.mkv")
+    new = movie(tmp_path / "Neu.mkv")
+    old_library = build_index((old,))
+    new_library = build_index((new,))
+    store = LibraryMetadataIndex(tmp_path / "metadata.sqlite")
+    store.upsert_batch(
+        [
+            {
+                "path": old.path.as_posix(),
+                "video_mtime": old.modified,
+                "series_name": "Alt",
+                "series_name_source": "title",
+            }
+        ]
+    )
+    gate = threading.Event()
+    real_get_many = store.get_many
+
+    def gated_get_many(pairs):
+        gate.wait(5)
+        return real_get_many(pairs)
+
+    store.get_many = gated_get_many
+
+    worker = LibraryMetadataWorker(store, extractor=lambda _item: {})
+    worker.set_library(old_library)
+
+    async def run() -> None:
+        worker.start()
+        try:
+            # The worker is now blocked inside its initial thread read.
+            worker.set_library(new_library)
+            gate.set()
+            for _ in range(500):
+                if worker.complete and worker.rows:
+                    break
+                await asyncio.sleep(0.01)
+            else:
+                raise AssertionError(
+                    f"metadata indexing stalled at {worker.progress}"
+                )
+        finally:
+            await worker.stop()
+
+    asyncio.run(run())
+
+    assert set(worker.rows) == {new.path.as_posix()}
+
+
 def test_worker_commits_batches_without_blocking_and_resumes_after_shutdown(tmp_path) -> None:
     first = movie(tmp_path / "First.mkv")
     second = movie(tmp_path / "Second.mkv")
