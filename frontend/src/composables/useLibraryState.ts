@@ -549,22 +549,34 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
   const librarySeriesSuggestions = ref<string[]>([]);
   let librarySuggestTimer: ReturnType<typeof setTimeout> | undefined;
 
+  let librarySuggestSequence = 0;
+
   function refreshLibrarySuggestions(value: string): void {
-    if (librarySuggestTimer) clearTimeout(librarySuggestTimer);
+    clearTimeout(librarySuggestTimer);
     const typed = value ?? "";
     const needle = typed.trim();
     if (needle.length < 2) {
+      librarySuggestSequence += 1; // an in-flight answer may not land now
       libraryTitleSuggestions.value = [];
       librarySeriesSuggestions.value = [];
       return;
     }
     librarySuggestTimer = setTimeout(() => {
+      const sequence = ++librarySuggestSequence;
       void getLibrarySuggestions(needle)
         .then((result) => {
+          // A slower earlier answer may not overwrite the current one.
+          if (
+            sequence !== librarySuggestSequence ||
+            needle !== (libraryQuery.value ?? "").trim()
+          ) {
+            return;
+          }
           librarySeriesSuggestions.value = result.series ?? [];
           libraryTitleSuggestions.value = result.titles ?? [];
         })
         .catch(() => {
+          if (sequence !== librarySuggestSequence) return;
           librarySeriesSuggestions.value = [];
           libraryTitleSuggestions.value = [];
         });
@@ -1036,21 +1048,27 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
   let seriesGuideRetryTimer: number | null = null;
   let seriesSuggestTimer: ReturnType<typeof setTimeout> | undefined;
 
+  let seriesSuggestSequence = 0;
+
   function refreshSeriesSuggestions(value: string): void {
-    if (seriesSuggestTimer) clearTimeout(seriesSuggestTimer);
+    clearTimeout(seriesSuggestTimer);
     const needle = (value ?? "").trim();
     if (needle.length < 2) {
+      seriesSuggestSequence += 1; // an in-flight answer may not land now
       seriesNameSuggestions.value = [];
       return;
     }
     seriesSuggestTimer = setTimeout(() => {
+      const sequence = ++seriesSuggestSequence;
       void getLibrarySuggestions(needle, 10)
         .then((result) => {
+          if (sequence !== seriesSuggestSequence) return;
           seriesNameSuggestions.value = result.series?.length
             ? result.series
             : seriesHeads(result.titles ?? []);
         })
         .catch(() => {
+          if (sequence !== seriesSuggestSequence) return;
           seriesNameSuggestions.value = [];
         });
     }, TYPING_PAUSE_MS);

@@ -164,6 +164,30 @@ describe("useLibraryState library sorting", () => {
     expect(state.visibleLibraryRows.value.map((row) => row.name)).toEqual(["A", "C", "B"]);
   });
 
+  it("ignores a stale suggestion response that arrives late", async () => {
+    vi.useFakeTimers();
+    type Suggestions = { series: string[]; titles: string[] };
+    const first = Promise.withResolvers<Suggestions>();
+    const second = Promise.withResolvers<Suggestions>();
+    vi.mocked(api.getLibrarySuggestions)
+      .mockReturnValueOnce(first.promise)
+      .mockReturnValueOnce(second.promise);
+
+    const state = useLibraryState();
+    state.refreshLibrarySuggestions("Soko");
+    await vi.advanceTimersByTimeAsync(600);
+    state.refreshLibrarySuggestions("Soko Leipzig");
+    await vi.advanceTimersByTimeAsync(600);
+
+    // The slower answer for "Soko" lands first; it may not win.
+    first.resolve({ titles: ["Soko Alt"], series: ["Soko Alt"] });
+    await Promise.resolve();
+    second.resolve({ titles: ["Soko Leipzig"], series: [] });
+    await vi.waitFor(() =>
+      expect(state.librarySuggestionItems.value).toEqual(["Soko Leipzig"]),
+    );
+  });
+
   it("a cleared seriesLimit falls back to 100 and keeps the page count finite", () => {
     const state = useLibraryState();
     state.seriesResult.value = {

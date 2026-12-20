@@ -80,6 +80,10 @@ export function useMarks(options: UseMarksOptions = {}) {
     libraryMarks.value = map;
   }
 
+  // The latest toggle for a key wins: an older request's answer (or its
+  // rollback) may not overwrite what a newer toggle already changed.
+  const pendingToggles = new Map<string, symbol>();
+
   async function toggleLibraryMark(
     row: { path?: string | null; mark_key?: string | null },
     field: "watched" | "wanted",
@@ -87,18 +91,25 @@ export function useMarks(options: UseMarksOptions = {}) {
     const path = row.path ?? "";
     const key = row.mark_key ?? "";
     if (!path || !key) return;
+    const token = Symbol("toggle");
+    pendingToggles.set(key, token);
     const before = marksFor(key);
     const next: LibraryMark = { watched: before.watched, wanted: before.wanted, [field]: !before[field] };
     libraryMarks.value = { ...libraryMarks.value, [key]: next };
     try {
       const saved = await setLibraryMark(path, { [field]: next[field] });
+      if (pendingToggles.get(key) !== token) return;
       libraryMarks.value = {
         ...libraryMarks.value,
         [saved.key]: { watched: saved.watched, wanted: saved.wanted },
       };
     } catch (error) {
-      libraryMarks.value = { ...libraryMarks.value, [key]: { watched: before.watched, wanted: before.wanted } };
+      if (pendingToggles.get(key) === token) {
+        libraryMarks.value = { ...libraryMarks.value, [key]: { watched: before.watched, wanted: before.wanted } };
+      }
       options.onError?.(errorMessage(error));
+    } finally {
+      if (pendingToggles.get(key) === token) pendingToggles.delete(key);
     }
   }
 
