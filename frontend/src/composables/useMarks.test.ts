@@ -5,6 +5,7 @@ import * as api from "../api";
 vi.mock("../api", () => ({
   setLibraryMark: vi.fn(),
   setLibraryMarkDetail: vi.fn(),
+  setLibraryMarkScope: vi.fn(),
   getLibraryMarkDetail: vi.fn(),
   deleteLibraryMark: vi.fn(),
 }));
@@ -41,6 +42,38 @@ describe("useMarks toggleLibraryMark", () => {
     second.resolve({ key: row.mark_key, watched: false, wanted: false });
     await toggleTwo;
     expect(state.marksFor(row.mark_key).watched).toBe(false);
+  });
+
+  it("saveScopeEditor reports the scope save and calls onScopeSaved once", async () => {
+    vi.mocked(api.setLibraryMarkScope).mockResolvedValue({ updated: 6, episodes: 6 });
+    const saved: number[] = [];
+    const state = useMarks({ onScopeSaved: () => saved.push(1) });
+
+    state.openScopeEditor({ series: "Wilder", season: 2, label: "Wilder S2" });
+    state.scopeEditor.value!.rating = 5;
+    state.scopeEditor.value!.status = "gesehen";
+
+    await expect(state.saveScopeEditor()).resolves.toBe(true);
+    expect(api.setLibraryMarkScope).toHaveBeenCalledWith(
+      "season",
+      "Wilder",
+      2,
+      { rating: 5, status: "gesehen", status_at: null },
+    );
+    expect(saved).toHaveLength(1);
+    expect(state.scopeEditor.value).toBeNull();
+  });
+
+  it("a failed scope save reports false and never calls onScopeSaved", async () => {
+    vi.mocked(api.setLibraryMarkScope).mockRejectedValue(new Error("Konflikt"));
+    const saved: number[] = [];
+    const state = useMarks({ onScopeSaved: () => saved.push(1) });
+
+    state.openScopeEditor({ series: "Wilder", season: null, label: "Wilder" });
+
+    await expect(state.saveScopeEditor()).resolves.toBe(false);
+    expect(saved).toHaveLength(0);
+    expect(state.scopeEditor.value?.error).not.toBe("");
   });
 
   it("a failed older toggle does not roll back a newer one", async () => {

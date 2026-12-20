@@ -62,6 +62,8 @@ export interface MarkEditorState {
 export interface UseMarksOptions {
   onError?: (message: string) => void;
   onWorkFieldsSaved?: (key: string, fields: { rating: number | null; status: string | null }) => void;
+  /** Called after a series/season scope save wrote every episode. */
+  onScopeSaved?: () => void;
 }
 
 /**
@@ -192,6 +194,9 @@ export function useMarks(options: UseMarksOptions = {}) {
         { rating: editor.rating, status: editor.status, status_at: editor.status_at },
       );
       scopeEditor.value = null;
+      // The scope's episodes changed status/rating; the series catalog
+      // derives its Status and User rating columns from them.
+      options.onScopeSaved?.();
       return true;
     } catch (error) {
       editor.error = errorMessage(error);

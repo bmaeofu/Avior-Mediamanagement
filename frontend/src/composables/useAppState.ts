@@ -26,10 +26,12 @@ export function createAppState() {
   let patchWorkFieldsHook:
     | ((key: string, fields: { rating: number | null; status: string | null }) => void)
     | undefined;
+  let onScopeSavedHook: (() => void) | undefined;
 
   const marks = useMarks({
     onError: (msg) => notifications.setError("marks", msg),
     onWorkFieldsSaved: (key, fields) => patchWorkFieldsHook?.(key, fields),
+    onScopeSaved: () => onScopeSavedHook?.(),
   });
 
   const dialogs = useSharedDialogs({
@@ -158,6 +160,11 @@ export function createAppState() {
   patchWorkFieldsHook = (key, fields) => {
     library.patchWorkFields(key, fields);
     overview.patchWorkFields(key, fields);
+  };
+  // A saved series/season scope changes every episode's mark; the catalog's
+  // Status and User rating columns are derived from those marks.
+  onScopeSavedHook = () => {
+    if (library.seriesCatalogResult.value) void library.loadSeriesCatalog();
   };
 
   const housekeeping = useHousekeepingState({
