@@ -13,7 +13,8 @@ export default function CollectionPage() {
   useLocale();
   const [movies, setMovies] = useState<Movie[]>([]);
   const [ladend, setLadend] = useState(false);
-  const [q, setQ] = useState("");
+  const [searchParams, setSearchParams] = useSearchParams();
+  const [q, setQ] = useState(() => searchParams.get("q") ?? "");
   const [text, setText] = useState("");
   const [genre, setGenre] = useState("");
   const [land, setLand] = useState("");
@@ -47,7 +48,6 @@ export default function CollectionPage() {
   const [detail, setDetail] = useState<Movie | null>(null);
   const [count, setCount] = useState<number | null>(null);
   const [total, setTotal] = useState<number | null>(null);
-  const [searchParams, setSearchParams] = useSearchParams();
   const fehlt = searchParams.get("fehlt") ?? "";
   const fehltFelder = fehlt.split(",").filter((f): f is EnrichField => f in ENRICH_FELD_LABELS);
 
