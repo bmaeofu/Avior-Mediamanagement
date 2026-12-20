@@ -346,6 +346,8 @@ export interface LibraryRow {
   errors?: number | null;
   imdb_rating?: number | null;
   imdb_votes?: number | null;
+  /** TMDB id of the film database entry for this path; null when there is none. */
+  film_db_tmdb_id?: number | null;
   /** Existing MKV files with the same Avior name as this pending recording. */
   library_matches?: string[];
   /** "5.1" or "2.0" from the log; null when it does not say. */

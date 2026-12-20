@@ -31,6 +31,10 @@ import LibraryMoveDialog from "./LibraryMoveDialog.vue";
 
 const { core, config, library, marks, dialogs } = useAppState();
 
+const canOpenMovieDb = computed(() =>
+  core.visibleTabs.value.some((tab) => tab.value === "movie-db"),
+);
+
 const LIBRARY_PAGE_SIZES = [50, 100, 200, 500];
 const isAdmin = computed(() => core.session.value?.role === "admin");
 
@@ -1135,6 +1139,13 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
                   :title="t('Open on IMDb')"
                   @click.stop
                 ><v-icon size="16">mdi-open-in-new</v-icon></a>
+                <a
+                  v-if="row.film_db_tmdb_id != null && canOpenMovieDb"
+                  :href="`/movie-db/?q=${encodeURIComponent(row.name)}`"
+                  rel="noopener"
+                  :title="t('Open in film database')"
+                  @click.stop.prevent="core.openFilmInMovieDb(row.name)"
+                ><v-icon size="16">mdi-database-search</v-icon></a>
               </span>
             </template>
             <template #cell-length="{ row }">

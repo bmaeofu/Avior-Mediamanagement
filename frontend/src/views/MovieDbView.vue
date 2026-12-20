@@ -1,5 +1,11 @@
 <script setup lang="ts">
+import { computed } from "vue";
+import { useAppState } from "../composables/useAppState";
+import { movieDbIframeSrc } from "../composables/useCoreData";
 import { t } from "../i18n";
+
+const { core } = useAppState();
+const iframeSrc = computed(() => movieDbIframeSrc(core.movieDbSearch.value));
 </script>
 
 <template>
@@ -9,7 +15,8 @@ import { t } from "../i18n";
          host locale changes live, and player clicks navigate window.top. -->
     <iframe
       class="movie-db-frame"
-      src="/movie-db/"
+      :key="core.movieDbSearch.value?.nonce ?? 0"
+      :src="iframeSrc"
       :title="t('Film database')"
     />
   </div>

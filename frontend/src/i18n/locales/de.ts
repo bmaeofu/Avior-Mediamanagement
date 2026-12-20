@@ -653,6 +653,7 @@ export const de: Record<string, string> = {
   "IMDb best first": "IMDb beste zuerst",
   "IMDb worst first": "IMDb schlechteste zuerst",
   "Open on IMDb": "Auf IMDb öffnen",
+  "Open in film database": "In der Filmdatenbank öffnen",
   "Filtered counts are approximate until metadata indexing completes.":
     "Gefilterte Trefferzahlen sind erst exakt, wenn die Metadatenindizierung abgeschlossen ist.",
   "Sidecar metadata will be updated on the next full run or Media Library rescan.":
