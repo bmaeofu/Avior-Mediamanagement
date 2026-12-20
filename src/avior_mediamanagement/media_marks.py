@@ -367,7 +367,7 @@ class MediaMarks:
                 "rating": row["rating"],
                 "status": row["status"],
                 "note": row["note"],
-                "status_at": row["status_at"],
+                "status_at": row["status_at"] if row["status"] else None,
             }
             for row in rows
         }

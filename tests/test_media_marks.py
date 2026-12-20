@@ -12,18 +12,28 @@ def store(tmp_path: Path) -> MediaMarks:
     return MediaMarks(tmp_path / "media-marks.sqlite")
 
 
+def without_status_at(
+    marks: dict[int, dict[str, object]],
+) -> dict[int, dict[str, object]]:
+    """Drop the `status_at` field mine() grew; the stable fields stay asserted."""
+    return {
+        tmdb: {field: value for field, value in row.items() if field != "status_at"}
+        for tmdb, row in marks.items()
+    }
+
+
 def test_a_film_row_carries_all_fields_of_one_account(tmp_path: Path) -> None:
     marks = store(tmp_path)
     marks.set_rating("anna", 27205, 5)
     marks.set_status("anna", 27205, "gesehen")
     marks.set_note("anna", 27205, "Traum im Traum")
 
-    assert marks.mine("anna") == {
+    assert without_status_at(marks.mine("anna")) == {
         27205: {"rating": 5, "status": "gesehen", "note": "Traum im Traum"}
     }
 
     marks.set_status("anna", 27205, "schauen")
-    assert marks.mine("anna")[27205] == {
+    assert without_status_at(marks.mine("anna"))[27205] == {
         "rating": 5,
         "status": "schauen",
         "note": "Traum im Traum",
@@ -41,7 +51,9 @@ def test_the_library_mark_and_the_film_share_one_row(tmp_path: Path) -> None:
     # The copy without an .nfo answers to the name key, which is bound to it.
     assert marks.resolve("anna", ["name:inception"]) == "tmdb:27205"
     assert marks.all("anna") == {"tmdb:27205": {"watched": True, "wanted": False}}
-    assert marks.mine("anna") == {27205: {"rating": 4, "status": None, "note": None}}
+    assert without_status_at(marks.mine("anna")) == {
+        27205: {"rating": 4, "status": None, "note": None}
+    }
     marks.close()
 
 
@@ -50,8 +62,25 @@ def test_accounts_are_separate(tmp_path: Path) -> None:
     marks.set_rating("anna", 27205, 5)
     marks.set_status("ben", 27205, "kein_interesse")
 
-    assert marks.mine("anna") == {27205: {"rating": 5, "status": None, "note": None}}
-    assert marks.mine("ben") == {27205: {"rating": None, "status": "kein_interesse", "note": None}}
+    assert without_status_at(marks.mine("anna")) == {
+        27205: {"rating": 5, "status": None, "note": None}
+    }
+    assert without_status_at(marks.mine("ben")) == {
+        27205: {"rating": None, "status": "kein_interesse", "note": None}
+    }
+    marks.close()
+
+
+def test_mine_hides_status_at_without_status(tmp_path: Path) -> None:
+    """A merged legacy row can carry a date without a status; mine() hides it."""
+    marks = store(tmp_path)
+    marks.set_note("anna", 7, "Randnotiz")
+    marks._db.execute(
+        "UPDATE media_marks SET status = NULL, status_at = '2026-12-01'"
+        " WHERE username = 'anna' AND tmdb_id = 7"
+    )
+    marks._db.commit()
+    assert marks.mine("anna")[7]["status_at"] is None
     marks.close()
 
 
@@ -127,7 +156,9 @@ def test_eine_geloeschte_notiz_laesst_die_anderen_werte_stehen(tmp_path: Path) -
     marks.set_note("anna", 7, "später")
     marks.delete_note("anna", 7)
 
-    assert marks.mine("anna") == {7: {"rating": 3, "status": None, "note": None}}
+    assert without_status_at(marks.mine("anna")) == {
+        7: {"rating": 3, "status": None, "note": None}
+    }
     marks.close()
 
 
@@ -192,8 +223,12 @@ def test_the_two_old_files_are_read_once(tmp_path: Path) -> None:
         "tmdb:27205": {"watched": True, "wanted": False},
         "name:irgendwas": {"watched": False, "wanted": True},
     }
-    assert marks.mine("anna") == {27205: {"rating": 4, "status": "gesehen", "note": "Tipp"}}
-    assert marks.mine("ben") == {7: {"rating": 5, "status": None, "note": None}}
+    assert without_status_at(marks.mine("anna")) == {
+        27205: {"rating": 4, "status": "gesehen", "note": "Tipp"}
+    }
+    assert without_status_at(marks.mine("ben")) == {
+        7: {"rating": 5, "status": None, "note": None}
+    }
     assert marks.resolve("anna", ["name:inception"]) == "tmdb:27205"
     # A second start must not import again.
     assert marks.import_legacy(
