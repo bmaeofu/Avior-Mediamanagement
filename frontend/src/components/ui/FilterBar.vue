@@ -65,6 +65,11 @@ withDefaults(
   min-width: 112px;
 }
 
+.filter-bar > :deep(.range-filter-chip) {
+  flex: 0 1 158px;
+  min-width: 138px;
+}
+
 .filter-bar > :deep(.v-btn),
 .filter-bar > :deep(button),
 .filter-bar > :deep(.v-btn-toggle),
@@ -84,6 +89,7 @@ withDefaults(
   .filter-bar > :deep(.filter-field),
   .filter-bar > :deep(.filter-select),
   .filter-bar > :deep(.filter-date),
+  .filter-bar > :deep(.range-filter-chip),
   .filter-bar > :deep(.filter-year),
   .filter-bar > :deep(.filter-narrow) {
     flex: 1 1 100%;

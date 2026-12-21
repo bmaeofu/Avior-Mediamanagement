@@ -46,7 +46,7 @@ The service defines three roles. The server enforces permissions on every endpoi
 
 ### Media Library tables
 
-Recording Drive rows inherit the canonical genres from the first library copy with the same Avior name; the old bucket mapping remains a fallback when no such copy has genres. The Media Library, Overview, and Recording Drive tables keep the normal font size and cell padding. The Recorded column keeps the full date but puts the time on a second line, the IMDb column keeps rating, votes, and link together on one line with the film-database link on its own line below, and the mark-status column is labelled Status. These changes keep the wide tables readable without horizontal scrolling.
+Recording Drive rows inherit the canonical genres from the first library copy with the same Avior name; the old bucket mapping remains a fallback when no such copy has genres. The Media Library, Overview, and Recording Drive tables keep the normal font size and cell padding. The Recorded column keeps the full date but puts the time on a second line, the IMDb column keeps rating, votes, and link together on one line with the film-database link on its own line below, and the mark-status column is labelled Status. These changes keep the wide tables readable without horizontal scrolling. The filter bars combine each from/to pair (recorded, duration, year, own rating, IMDb, TMDB, and in the Series tab episodes, seasons, and ratings) into one range chip: the chosen bounds stay visible on the chip, and a click opens both original controls in a popover with Clear/Done.
 
 ### Film database tab
 

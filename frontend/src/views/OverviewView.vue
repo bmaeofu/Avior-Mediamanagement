@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { computed, onMounted, watch } from "vue";
-import DateField from "../components/DateField.vue";
 import SearchHelp from "../components/SearchHelp.vue";
 import MediathekResultsTable from "../components/MediathekResultsTable.vue";
 import {
@@ -8,6 +7,7 @@ import {
   EmptyState,
   FilterBar,
   MetricCard,
+  RangeFilterChip,
   RowActionBtn,
   SectionHeader,
   StatusPill,
@@ -107,6 +107,10 @@ function markStatusTone(status: string | null | undefined): StatusTone {
     default:
       return "neutral";
   }
+}
+
+function assignFilter<T>(target: { value: T }, value: unknown): void {
+  target.value = (value ?? null) as T;
 }
 
 function logStatusTone(status: string | null | undefined): StatusTone {
@@ -364,24 +368,20 @@ function onMediathekSort(field: string): void {
           :loading="overview.globalLoading.value"
           @update:model-value="overview.onGlobalQuery"
         />
-        <DateField
-          :model-value="overview.globalFrom.value"
-          :label="t('Recorded from')"
-          class="filter-date"
-          @update:model-value="
+        <RangeFilterChip
+          :label="t('Recorded')"
+          kind="date"
+          :from="overview.globalFrom.value"
+          :to="overview.globalTo.value"
+          @update:from="
             (value) => {
-              overview.globalFrom.value = value;
+              assignFilter(overview.globalFrom, value);
               overview.onGlobalFilter();
             }
           "
-        />
-        <DateField
-          :model-value="overview.globalTo.value"
-          :label="t('Recorded to')"
-          class="filter-date"
-          @update:model-value="
+          @update:to="
             (value) => {
-              overview.globalTo.value = value;
+              assignFilter(overview.globalTo, value);
               overview.onGlobalFilter();
             }
           "
@@ -426,107 +426,98 @@ function onMediathekSort(field: string): void {
           clearable
           @update:model-value="overview.onGlobalFilter"
         />
-        <v-text-field
-          v-model="overview.globalMinMinutes.value"
-          type="number"
-          min="0"
-          suffix="min"
-          :label="t('Duration from')"
-          class="filter-narrow"
-          density="compact"
-          hide-details
-          @update:model-value="overview.onGlobalFilter"
+        <RangeFilterChip
+          :label="t('Duration')"
+          kind="number"
+          unit="min"
+          :min="0"
+          :step="1"
+          :from="overview.globalMinMinutes.value"
+          :to="overview.globalMaxMinutes.value"
+          @update:from="
+            (value) => {
+              assignFilter(overview.globalMinMinutes, value);
+              overview.onGlobalFilter();
+            }
+          "
+          @update:to="
+            (value) => {
+              assignFilter(overview.globalMaxMinutes, value);
+              overview.onGlobalFilter();
+            }
+          "
         />
-        <v-text-field
-          v-model="overview.globalMaxMinutes.value"
-          type="number"
-          min="0"
-          suffix="min"
-          :label="t('Duration to')"
-          class="filter-narrow"
-          density="compact"
-          hide-details
-          @update:model-value="overview.onGlobalFilter"
-        />
-        <v-select
-          v-model="overview.globalYearFrom.value"
+        <RangeFilterChip
+          :label="t('Year')"
           :items="overview.globalYears.value"
-          :label="t('Year from')"
-          class="filter-year"
-          density="compact"
-          hide-details
-          clearable
-          @update:model-value="overview.onGlobalFilter"
+          :from="overview.globalYearFrom.value"
+          :to="overview.globalYearTo.value"
+          @update:from="
+            (value) => {
+              assignFilter(overview.globalYearFrom, value);
+              overview.onGlobalFilter();
+            }
+          "
+          @update:to="
+            (value) => {
+              assignFilter(overview.globalYearTo, value);
+              overview.onGlobalFilter();
+            }
+          "
         />
-        <v-select
-          v-model="overview.globalYearTo.value"
-          :items="overview.globalYears.value"
-          :label="t('Year to')"
-          class="filter-year"
-          density="compact"
-          hide-details
-          clearable
-          @update:model-value="overview.onGlobalFilter"
-        />
-        <v-select
-          v-model="overview.globalMinOwnRating.value"
+        <RangeFilterChip
+          :label="t('Own rating')"
           :items="overview.ownRatingOptions"
-          :label="t('Own rating from')"
-          class="filter-narrow"
-          density="compact"
-          hide-details
-          clearable
-          @update:model-value="overview.onGlobalFilter"
+          :from="overview.globalMinOwnRating.value"
+          :to="overview.globalMaxOwnRating.value"
+          @update:from="
+            (value) => {
+              assignFilter(overview.globalMinOwnRating, value);
+              overview.onGlobalFilter();
+            }
+          "
+          @update:to="
+            (value) => {
+              assignFilter(overview.globalMaxOwnRating, value);
+              overview.onGlobalFilter();
+            }
+          "
         />
-        <v-select
-          v-model="overview.globalMaxOwnRating.value"
-          :items="overview.ownRatingOptions"
-          :label="t('Own rating to')"
-          class="filter-narrow"
-          density="compact"
-          hide-details
-          clearable
-          @update:model-value="overview.onGlobalFilter"
-        />
-        <v-select
-          v-model="overview.globalMinRating.value"
+        <RangeFilterChip
+          :label="t('IMDb')"
           :items="overview.ratingOptions"
-          :label="t('IMDb from')"
-          class="filter-narrow"
-          density="compact"
-          hide-details
-          clearable
-          @update:model-value="overview.onGlobalFilter"
+          :from="overview.globalMinRating.value"
+          :to="overview.globalMaxRating.value"
+          @update:from="
+            (value) => {
+              assignFilter(overview.globalMinRating, value);
+              overview.onGlobalFilter();
+            }
+          "
+          @update:to="
+            (value) => {
+              assignFilter(overview.globalMaxRating, value);
+              overview.onGlobalFilter();
+            }
+          "
         />
-        <v-select
-          v-model="overview.globalMaxRating.value"
+        <RangeFilterChip
+          :label="t('TMDB')"
           :items="overview.ratingOptions"
-          :label="t('IMDb to')"
-          class="filter-narrow"
-          density="compact"
-          hide-details
-          clearable
-          @update:model-value="overview.onGlobalFilter"
-        />
-        <v-select
-          v-model="overview.globalMinTmdbRating.value"
-          :items="overview.ratingOptions"
-          :label="t('TMDB from')"
-          class="filter-narrow"
-          density="compact"
-          hide-details
-          clearable
-          @update:model-value="overview.onGlobalFilter"
-        />
-        <v-select
-          v-model="overview.globalMaxTmdbRating.value"
-          :items="overview.ratingOptions"
-          :label="t('TMDB to')"
-          class="filter-narrow"
-          density="compact"
-          hide-details
-          clearable
-          @update:model-value="overview.onGlobalFilter"
+          :from="overview.globalMinTmdbRating.value"
+          :to="overview.globalMaxTmdbRating.value"
+          @update:from="
+            (value) => {
+              assignFilter(overview.globalMinTmdbRating, value);
+              overview.onGlobalFilter();
+            }
+          "
+          @update:to="
+            (value) => {
+              assignFilter(overview.globalMaxTmdbRating, value);
+              overview.onGlobalFilter();
+            }
+          "
         />
         <v-select
           v-model="overview.globalMarkStatus.value"
@@ -534,7 +525,7 @@ function onMediathekSort(field: string): void {
           :items="marks.markStatusFilters.value"
           item-title="title"
           item-value="value"
-          :label="t('Mark status')"
+          :label="t('Status')"
           density="compact"
           hide-details
           clearable
