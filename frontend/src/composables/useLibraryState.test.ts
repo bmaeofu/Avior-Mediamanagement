@@ -66,6 +66,21 @@ function libraryResponse(recordings: object[], sortApplied = false): LibraryResp
   } as unknown as LibraryResponse;
 }
 
+it("genre filter options come from the canonical vocabulary", () => {
+  const state = useLibraryState();
+  state.libraryResult.value = {
+    ...libraryResponse([]),
+    content_genres: ["Drama"],
+    content_genre_options: ["Action", "Drama", "Krimi"],
+  };
+
+  expect(state.libraryContentGenreOptions.value).toEqual([
+    "Action",
+    "Drama",
+    "Krimi",
+  ]);
+});
+
 function runningStatus(): SeriesRatingPrefillStatus {
   return {
     running: true,

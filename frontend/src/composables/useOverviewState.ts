@@ -460,7 +460,11 @@ export function useOverviewState(deps: UseOverviewStateDeps) {
         globalMetadataIndex.value = result.metadata_index;
         globalTotalExact.value = result.total_exact ?? true;
         globalSortApplied.value = result.sort_applied ?? true;
-        if (result.content_genres?.length) globalContentGenres.value = [...result.content_genres];
+        if (result.content_genre_options?.length) {
+          globalContentGenres.value = [...result.content_genre_options];
+        } else if (result.content_genres?.length) {
+          globalContentGenres.value = [...result.content_genres];
+        }
         if (result.resolutions?.length) globalResolutions.value = [...result.resolutions];
         if (result.audios?.length) globalAudios.value = [...result.audios];
         if (result.years?.length) globalYears.value = result.years.map((year) => String(year));

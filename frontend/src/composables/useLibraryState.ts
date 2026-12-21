@@ -571,6 +571,9 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
   const libraryContentGenres = computed(() =>
     libraryResult.value?.content_genres ?? [],
   );
+  const libraryContentGenreOptions = computed(() =>
+    libraryResult.value?.content_genre_options ?? [],
+  );
 
   const libraryResolutions = computed(() => [...(libraryResult.value?.resolutions ?? [])]);
 
@@ -1398,6 +1401,7 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
     librarySortLabel,
     libraryGenres,
     libraryContentGenres,
+    libraryContentGenreOptions,
     libraryResolutions,
     libraryAudios,
     libraryYears,

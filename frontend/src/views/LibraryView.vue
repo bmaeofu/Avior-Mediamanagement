@@ -581,7 +581,7 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
           />
           <v-combobox
             v-model="library.libraryContentGenre.value"
-            :items="library.libraryContentGenres.value"
+            :items="library.libraryContentGenreOptions.value"
             :label="t('Genre')"
             class="filter-genre"
             density="compact"
@@ -1289,7 +1289,7 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
           />
           <v-combobox
             v-model="library.seriesCatalogContentGenre.value"
-            :items="library.seriesCatalogResult.value?.content_genres ?? []"
+            :items="library.seriesCatalogResult.value?.content_genre_options ?? []"
             :label="t('Genre')"
             density="compact"
             hide-details

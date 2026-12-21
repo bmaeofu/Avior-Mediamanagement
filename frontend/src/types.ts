@@ -452,8 +452,10 @@ export interface SeriesCatalogResponse {
   total_all?: number;
   /** Genres the catalog holds; the filter offers exactly these. */
   genres?: string[];
-  /** Real content genres; the second filter offers exactly these. */
+  /** Real content genres present in the index. */
   content_genres?: string[];
+  /** All canonical genre values the filter may offer. */
+  content_genre_options?: string[];
   returned: number;
   limit: number;
   offset: number;
@@ -473,8 +475,10 @@ export interface LibraryResponse {
   log_status: string;
   /** Genres the index can name; the filter offers these. */
   genres?: string[];
-  /** Real content genres; the second filter offers these. */
+  /** Real content genres present in the index. */
   content_genres?: string[];
+  /** All canonical genre values the filter may offer. */
+  content_genre_options?: string[];
   /** Resolutions the index can name; the filter offers these. */
   resolutions?: string[];
   /** Audio layouts the index can name; the filter offers these. */
