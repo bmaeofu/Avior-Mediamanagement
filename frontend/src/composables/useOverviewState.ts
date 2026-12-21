@@ -107,6 +107,19 @@ export function useOverviewState(deps: UseOverviewStateDeps) {
   // MediathekViewWeb results stay untouched.
   const libraryContentGenre = ref<string | null>(null);
   const globalContentGenres = ref<string[]>([]);
+  // The overview filter must offer its options before the first search: one
+  // tiny library request carries the canonical list from the app response.
+  void getLibrary({ limit: 1 })
+    .then((result) => {
+      if (result.content_genre_options?.length) {
+        globalContentGenres.value = [...result.content_genre_options];
+      } else if (result.content_genres?.length) {
+        globalContentGenres.value = [...result.content_genres];
+      }
+    })
+    .catch(() => {
+      // No options yet: a later search fills the list from its own response.
+    });
   const globalResolution = ref<string | null>(null);
   const globalAudio = ref<string | null>(null);
   const globalResolutions = ref<string[]>([]);
