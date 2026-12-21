@@ -31,6 +31,8 @@ Sichtbar wird das neue Feld in:
 
 Die alte Spalte `genre` bleibt unverändert und wird nur in der UI zu „Mediapfad" umbenannt. Ein Serienurteil wird auf jede Episodenzeile derselben Serie geschrieben (denormalisiert), damit Filter und Sortierung ohne Join arbeiten. Die Seriengruppierung benutzt die bestehende Funktion `series_catalog_base` (`procedures.py:2504`); ein eigenes Serien-Keysystem wird nicht eingeführt. `genre_source` macht die Herkunft sichtbar; nachgelieferte belastbare Quellen ersetzen `llm`, `sibling` und `none`, aber niemals `filmdb`/`tmdb` ohne ausdrücklichen erneuten Abgleich.
 
+Der FilmDB-Wert erreicht den Worker über den bestehenden Works-Sync: `movie-db` liefert in `/api/collection/works` zusätzlich das Feld `genres` (JSON-Rohliste), `works.sqlite` erhält die Spalte `genres`, und `Works.replace` schreibt sie mit. Das erfordert beim Rollout den Neubau beider Images (App und movie-db).
+
 ## Kanonisches Vokabular
 
 Die 37 Rohwerte werden auf diese deutsche Liste gemappt; die Liste ist die einzige erlaubte Ausgabe der LLM:
@@ -41,7 +43,7 @@ Beispiele für das Mapping: `Comedy` → `Komödie`; `Romance`, `Romantik`, `Lie
 
 ## Befüllungsreihenfolge
 
-1. **FilmDB:** Pfad → `works.tmdb_id` → `movies.genres`, Rohwerte gemappt. Quelle `filmdb`.
+1. **FilmDB:** Pfad → `works.genres` (aus `/api/collection/works`), Rohwerte gemappt. Quelle `filmdb`.
 2. **TMDB-Serie:** Für Serien ohne Treffer wird die bestehende exakte TMDB-TV-Suche wiederverwendet; sie liefert bereits die tmdb_id, und ein zusätzlicher `/tv/{tmdb_id}`-Aufruf (genres) wird gemappt. Voraussetzung ist der bereits konfigurierte `TMDB_API_KEY`. Quelle `tmdb`.
 3. **Geschwister:** Hat irgendeine Episode einer Serie Schritt 1 oder 2, erhalten nur die Episoden ohne eigenes Urteil dasselbe Set – bestehende `filmdb`/`tmdb`-Werte werden nie überschrieben. Quelle `sibling`.
 4. **EPG:** Info-Zeile und Beschreibung werden nur aufgenommen, wenn ein Wort eindeutig ist (z. B. „Dokumentation", „Konzert"); sonst `none`. Quelle `epg`.
