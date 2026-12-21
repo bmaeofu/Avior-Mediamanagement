@@ -29,6 +29,7 @@ from avior_mediamanagement.log_metadata import LogFacts, RecordingMetadata
 from avior_mediamanagement.app import TimerApplication
 from avior_mediamanagement.app import _apply_library_series
 from avior_mediamanagement.app import _apply_series_inclusion
+from avior_mediamanagement.app import _pending_content_genres
 from avior_mediamanagement.app import create_app as _app_factory
 from avior_mediamanagement.app import deploy_hash, library_version
 
@@ -4618,6 +4619,16 @@ def _movie_db_app(tmp_path: Path, *, require_auth: bool = True):
         transport=httpx.MockTransport(handler), base_url="http://movie-db:3000"
     )
     return app, seen
+
+
+def test_pending_content_genres_from_matching_library_copy() -> None:
+    matches = {"/media/b/movie.mkv": object(), "/media/a/movie.mkv": object()}
+    rows = {
+        "/media/a/movie.mkv": {},
+        "/media/b/movie.mkv": {"content_genres": '["Action", "Krimi"]'},
+    }
+    assert _pending_content_genres(matches, rows) == ["Action", "Krimi"]
+    assert _pending_content_genres({}, rows) == []
 
 
 def test_series_status_maps_survive_bad_mark_keys() -> None:

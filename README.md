@@ -46,7 +46,7 @@ The service defines three roles. The server enforces permissions on every endpoi
 
 ### Media Library tables
 
-The Media Library, Overview, and Recording Drive tables keep the normal font size and cell padding. The Recorded column keeps the full date but puts the time on a second line, the IMDb column keeps rating, votes, and link together on one line with the film-database link on its own line below, and the mark-status column is labelled Status. These changes keep the wide tables readable without horizontal scrolling.
+Recording Drive rows inherit the canonical genres from the first library copy with the same Avior name; the old bucket mapping remains a fallback when no such copy has genres. The Media Library, Overview, and Recording Drive tables keep the normal font size and cell padding. The Recorded column keeps the full date but puts the time on a second line, the IMDb column keeps rating, votes, and link together on one line with the film-database link on its own line below, and the mark-status column is labelled Status. These changes keep the wide tables readable without horizontal scrolling.
 
 ### Film database tab
 

@@ -154,7 +154,8 @@ const recordingColumns = computed<DataTableColumn<LibraryRow>[]>(() => [
   {
     key: "genre",
     label: t("Genre"),
-    sortBy: (row) => canonicalGenreFromBucket(row.genre),
+    sortBy: (row) =>
+      row.content_genres?.[0] ?? canonicalGenreFromBucket(row.genre),
   },
   {
     key: "year",
@@ -911,7 +912,10 @@ function onMediathekSort(field: string): void {
               </span>
             </template>
             <template #cell-genre="{ row }">
-              <template v-if="canonicalGenreFromBucket(row.genre)">
+              <template v-if="row.content_genres?.length">
+                {{ row.content_genres.join(", ") }}
+              </template>
+              <template v-else-if="canonicalGenreFromBucket(row.genre)">
                 {{ canonicalGenreFromBucket(row.genre) }}
               </template>
               <span v-else class="dt-empty-val">-</span>

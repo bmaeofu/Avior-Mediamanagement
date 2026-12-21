@@ -255,7 +255,12 @@ from .avior_filename import build_avior_output_name
 
 from . import genres as genres_module
 from . import zen_models
-from .content_genres import CANONICAL_GENRES, genre_options, stored_from_values
+from .content_genres import (
+    CANONICAL_GENRES,
+    genre_options,
+    stored_from_values,
+    values_from_stored,
+)
 from .library_genres import grounded_genres
 from .chat_history import ChatHistory
 from .config import (
@@ -3796,6 +3801,21 @@ def _recommend_films_entries(
     ]
 
 
+def _pending_content_genres(
+    matches: Mapping[str, object],
+    metadata_rows: Mapping[str, Mapping[str, object]],
+) -> list[str]:
+    """Use the real genres of the first matching library copy, if it has any."""
+    for path in sorted(matches):
+        row = metadata_rows.get(path)
+        if row is None:
+            continue
+        values = values_from_stored(row.get("content_genres"))
+        if values:
+            return values
+    return []
+
+
 def _prefill_rating_candidates(base) -> list[tuple[str, str]]:
     """Series worth a bulk IMDb rating: at least 4 episodes, located only
     under the SerienHD/KrimiHD genre roots (never DokHD/MusikHD span)."""
@@ -5248,6 +5268,10 @@ def create_app(
                                 if movie.path.suffix.casefold() == ".mkv":
                                     matches[path] = movie
                         row["library_matches"] = sorted(matches)
+                        if row.get("content_genres") in (None, [], ()):
+                            row["content_genres"] = _pending_content_genres(
+                                matches, service.library_metadata_worker.rows
+                            )
                     if pending_view_filter:
                         filtered_pending = _apply_library_view_filters(
                             {"recordings": pending_rows},
