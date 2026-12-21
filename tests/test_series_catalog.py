@@ -116,6 +116,34 @@ def test_fetch_imdb_reads_season_pages(monkeypatch) -> None:
     ]
 
 
+def test_fetch_tv_genres_uses_the_exact_match_search(monkeypatch) -> None:
+    import json
+
+    from avior_mediamanagement import series_catalog
+
+    monkeypatch.setenv("TMDB_API_KEY", "key")
+
+    def fake_get(url: str, timeout: float) -> str:
+        if url.startswith("https://api.themoviedb.org/3/search/tv"):
+            return json.dumps(
+                {
+                    "results": [
+                        {
+                            "id": 42,
+                            "name": "SOKO Leipzig",
+                            "original_name": "SOKO Leipzig",
+                        }
+                    ]
+                }
+            )
+        assert url == "https://api.themoviedb.org/3/tv/42?api_key=key"
+        return json.dumps({"genres": [{"name": "Krimi"}, {"name": "Drama"}]})
+
+    monkeypatch.setattr(series_catalog, "_get", fake_get)
+    assert series_catalog.fetch_tv_genres("SOKO Leipzig", 5.0) == ["Krimi", "Drama"]
+    assert series_catalog.fetch_tv_genres("Andere Serie", 5.0) is None
+
+
 def test_parse_imdb_rating_reads_rating_and_votes() -> None:
     markdown = """
 # Bloch (TV Series 2008–2013)

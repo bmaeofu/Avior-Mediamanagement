@@ -5426,6 +5426,7 @@ def test_genre_prefill_writes_grounded_rows(monkeypatch) -> None:
             rows={"/media/tv/Film.mkv": {"video_mtime": 1.0}},
         ),
         works=SimpleNamespace(path_genres=lambda: {}),
+        series_catalog_base=lambda: None,
         config=SimpleNamespace(series=SimpleNamespace(episode_patterns=())),
         library_metadata=SimpleNamespace(
             update_genres_batch=lambda rows: written.extend(rows)
@@ -5450,3 +5451,65 @@ def test_genre_prefill_writes_grounded_rows(monkeypatch) -> None:
         }
     ]
     assert service.genre_prefill["running"] is False
+
+
+def test_llm_genres_parser_takes_only_canonical_answers() -> None:
+    from avior_mediamanagement.app import _parse_llm_genres
+
+    text = (
+        '{"1": {"genres": ["Krimi", "Neuverfilmung"], "reason": "Tatort"},'
+        ' "2": {"genres": ["unknown"]}}'
+    )
+    assert _parse_llm_genres(text, 2) == {1: ["Krimi"]}
+
+
+def test_llm_genres_parser_reads_result_lists() -> None:
+    from avior_mediamanagement.app import _parse_llm_genres
+
+    text = '{"results": [{"index": 1, "genres": ["Drama"]}, {"index": 2, "genres": []}]}'
+    assert _parse_llm_genres(text, 2) == {1: ["Drama"]}
+
+
+def test_genre_prefill_asks_llm_for_unresolved_film(monkeypatch) -> None:
+    import avior_mediamanagement.app as app_module
+    from pathlib import Path
+    from types import SimpleNamespace
+
+    async def fake_chat(endpoints, messages):
+        assert "Krimi-Sammlung" in messages[1]["content"]
+        return '{"1": {"genres": ["Krimi", "Drama"]}}'
+
+    monkeypatch.setattr(app_module, "_llm_chat_content", fake_chat)
+    monkeypatch.setattr(app_module, "grounded_genres", lambda *args, **kwargs: {})
+    path = "/media/tv/KrimiHD/Ein Film.mkv"
+    written: list[dict[str, object]] = []
+    cached: list[tuple[object, ...]] = []
+    service = SimpleNamespace(
+        last_library=SimpleNamespace(movies=[SimpleNamespace(path=Path(path))]),
+        library_metadata_worker=SimpleNamespace(
+            lock=threading.RLock(),
+            rows={path: {"video_mtime": 1.0, "info_line": "Krimiserie"}},
+        ),
+        works=SimpleNamespace(path_genres=lambda: {}),
+        series_catalog_base=lambda: None,
+        config=SimpleNamespace(series=SimpleNamespace(episode_patterns=())),
+        library_metadata=SimpleNamespace(
+            llm_genre=lambda *args: None,
+            set_llm_genre=lambda *args: cached.append(args),
+            update_genres_batch=lambda rows: written.extend(rows),
+        ),
+        genre_prefill={"running": True},
+    )
+
+    app_module._run_genre_prefill(service, {}, [{"base_url": "x", "model": "m"}])
+
+    assert cached
+    assert written == [
+        {
+            "path": path,
+            "video_mtime": 1.0,
+            "content_genres": '["Krimi", "Drama"]',
+            "genre_source": "llm",
+            "genre_checked": 1,
+        }
+    ]

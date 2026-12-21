@@ -79,6 +79,16 @@ def test_epg_bucket_maps_only_clear_genres() -> None:
     assert verdicts == {}
 
 
+def test_llm_genre_cache_is_per_model(tmp_path: Path) -> None:
+    from avior_mediamanagement.library_metadata import LibraryMetadataIndex
+
+    index = LibraryMetadataIndex(tmp_path / "meta.sqlite")
+    assert index.llm_genre("tatort", "modell-a") is None
+    index.set_llm_genre("tatort", "modell-a", ["Krimi"])
+    assert index.llm_genre("tatort", "modell-a") == ["Krimi"]
+    assert index.llm_genre("tatort", "modell-b") is None
+
+
 def test_stored_genres_survive_the_metadata_round_trip(tmp_path: Path) -> None:
     from avior_mediamanagement.library_metadata import LibraryMetadataIndex
 

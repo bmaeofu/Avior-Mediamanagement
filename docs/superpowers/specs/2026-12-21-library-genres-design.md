@@ -47,14 +47,14 @@ Beispiele für das Mapping: `Comedy` → `Komödie`; `Romance`, `Romantik`, `Lie
 2. **TMDB-Serie:** Für Serien ohne Treffer wird die bestehende exakte TMDB-TV-Suche wiederverwendet; sie liefert bereits die tmdb_id, und ein zusätzlicher `/tv/{tmdb_id}`-Aufruf (genres) wird gemappt. Voraussetzung ist der bereits konfigurierte `TMDB_API_KEY`. Quelle `tmdb`.
 3. **Geschwister:** Hat irgendeine Episode einer Serie Schritt 1 oder 2, erhalten nur die Episoden ohne eigenes Urteil dasselbe Set – bestehende `filmdb`/`tmdb`-Werte werden nie überschrieben. Quelle `sibling`.
 4. **EPG:** Info-Zeile und Beschreibung werden nur aufgenommen, wenn ein Wort eindeutig ist (z. B. „Dokumentation", „Konzert"); sonst `none`. Quelle `epg`.
-5. **LLM-Job:** Nur für Serien, bei denen 1–4 nichts Belastbares ergaben. Quelle `llm`, sonst `none` mit `genre_checked=1`.
+5. **LLM-Job:** Für alle Einträge, bei denen 1–4 nichts Belastbares ergaben – Serien **und** einzelne Filme (z. B. KrimiHD-Filme sind nicht automatisch nur „Krimi"). Serien werden einmal pro Serie, Filme einzeln an den Chat gegeben. Quelle `llm`, sonst `none` mit `genre_checked=1`.
 
 ## LLM-Job
 
 - `POST /api/library/genres/prefill` startet, `GET /api/library/genres/prefill` liefert `running`, `done`, `total`, `last_error`; nur für Admins.
-- Nutzt `chat_endpoints(config)` inklusive des Opencode-Free-Fallbacks. Serien werden in Batches von 10 an den Chat gegeben.
-- Pro Serie: Serienname, bis zu 8 verschiedene Episodentitel, EPG-Info/Beschreibungssnippets und – falls vorhanden – bereits bekannte Genres von Geschwistern. Antwort: JSON-Index → `{"genres": [...], "reason": "..."}`; erlaubt sind nur kanonische Werte oder `unknown`.
-- Ergebnis-Cache in `library-metadata.sqlite` (Tabelle `series_genre_llm`: Serien-Schlüssel, Chat-Modell, Prompt-Version, Urteil, Zeit). Ein Modellwechsel invalidiert den Cache.
+- Nutzt `chat_endpoints(config)` inklusive des Opencode-Free-Fallbacks. Offene Serien und offene Filme werden gemeinsam in Batches von 10 an den Chat gegeben.
+- Pro Serie: Serienname und bis zu 8 verschiedene Episodentitel. Pro Film: Dateiname und EPG-Info/Beschreibungssnippet. Antwort: JSON-Index → `{"genres": [...], "reason": "..."}`; erlaubt sind nur kanonische Werte oder `unknown`.
+- Ergebnis-Cache in `library-metadata.sqlite` (Tabelle `library_genre_llm`: Serien-Schlüssel oder Dateipfad, Chat-Modell, Prompt-Version, Urteil, Zeit). Ein Modellwechsel invalidiert den Cache.
 - Fehler pro Batch werden geloggt und übersprungen; der Job läuft weiter. Nicht parsebare Antworten schreiben nichts. Ein `unknown` markiert die Serie als geprüft und lässt `content_genres` leer.
 - Der Job wird manuell gestartet (wie „Prefill series ratings"), nicht automatisch beim Scan.
 

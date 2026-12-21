@@ -464,11 +464,8 @@ def _omdb_rating_by_id(series_id: str, timeout: float) -> dict[str, object] | No
     return _omdb_rating_from_payload(_omdb_get(f"i={series_id}", timeout))
 
 
-def _tmdb_imdb_id(name: str, timeout: float) -> str | None:
-    """IMDb tt id via TMDB TV search by exact name/original_name, else None."""
-    key = os.getenv("TMDB_API_KEY", "").strip()
-    if not key:
-        return None
+def _exact_tv_id(name: str, key: str, timeout: float) -> int | None:
+    """TMDB TV id via exact name/original_name search, else None."""
     try:
         results = json.loads(
             _get(
@@ -483,7 +480,6 @@ def _tmdb_imdb_id(name: str, timeout: float) -> str | None:
     if not isinstance(results, list):
         return None
     wanted = name.casefold()
-    tmdb_id = None
     for result in results:
         if not isinstance(result, dict):
             continue
@@ -492,8 +488,16 @@ def _tmdb_imdb_id(name: str, timeout: float) -> str | None:
             str(result.get("original_name") or "").casefold(),
         }
         if wanted in labels and result.get("id"):
-            tmdb_id = result["id"]
-            break
+            return int(result["id"])
+    return None
+
+
+def _tmdb_imdb_id(name: str, timeout: float) -> str | None:
+    """IMDb tt id via TMDB TV search by exact name/original_name, else None."""
+    key = os.getenv("TMDB_API_KEY", "").strip()
+    if not key:
+        return None
+    tmdb_id = _exact_tv_id(name, key, timeout)
     if tmdb_id is None:
         return None
     try:
@@ -507,6 +511,31 @@ def _tmdb_imdb_id(name: str, timeout: float) -> str | None:
         return None
     imdb_id = external.get("imdb_id") if isinstance(external, dict) else None
     return str(imdb_id) if imdb_id else None
+
+
+def fetch_tv_genres(name: str, timeout: float) -> list[str] | None:
+    """TMDB's genre names for a series, by exact TV-search match."""
+    key = os.getenv("TMDB_API_KEY", "").strip()
+    if not key:
+        return None
+    tmdb_id = _exact_tv_id(name, key, timeout)
+    if tmdb_id is None:
+        return None
+    try:
+        details = json.loads(
+            _get(f"https://api.themoviedb.org/3/tv/{tmdb_id}?api_key={key}", timeout)
+        )
+    except (urllib.error.URLError, OSError, TimeoutError, ValueError):
+        return None
+    entries = details.get("genres") if isinstance(details, dict) else None
+    if not isinstance(entries, list):
+        return None
+    names = [
+        str(entry.get("name"))
+        for entry in entries
+        if isinstance(entry, dict) and entry.get("name")
+    ]
+    return names or None
 
 
 def _cinemeta_rating(series_id: str, timeout: float) -> dict[str, object] | None:

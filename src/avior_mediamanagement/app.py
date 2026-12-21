@@ -255,7 +255,7 @@ from .avior_filename import build_avior_output_name
 
 from . import genres as genres_module
 from . import zen_models
-from .content_genres import stored_from_values
+from .content_genres import CANONICAL_GENRES, stored_from_values
 from .library_genres import grounded_genres
 from .chat_history import ChatHistory
 from .config import (
@@ -3866,6 +3866,40 @@ async def _llm_chat_content(
     return ""
 
 
+def _parse_llm_genres(text: str, count: int) -> dict[int, list[str]]:
+    """Read a genre batch answer; only canonical values survive."""
+    match = re.search(r"\{.*\}", text, re.DOTALL)
+    if match is None:
+        return {}
+    try:
+        payload = json.loads(match.group(0))
+    except ValueError:
+        return {}
+    if not isinstance(payload, dict):
+        return {}
+    result: dict[int, list[str]] = {}
+
+    def add(index: object, genres: object) -> None:
+        if not isinstance(index, int) or not 1 <= index <= count:
+            return
+        if not isinstance(genres, list):
+            return
+        values = [str(value) for value in genres if str(value) in CANONICAL_GENRES]
+        if values:
+            result[index] = values
+
+    results = payload.get("results")
+    if isinstance(results, list):
+        for item in results:
+            if isinstance(item, dict):
+                add(item.get("index"), item.get("genres"))
+    else:
+        for key, item in payload.items():
+            if key.isdigit() and isinstance(item, dict):
+                add(int(key), item.get("genres"))
+    return result
+
+
 async def _llm_suggested_titles_batch(
     endpoints: list[dict[str, object]], names: list[str]
 ) -> dict[str, list[str]]:
@@ -3920,8 +3954,13 @@ async def _llm_suggested_titles_batch(
 def _run_genre_prefill(
     service,
     series_tv_genres: Mapping[str, Sequence[str]] | None = None,
+    llm_endpoints: list[dict[str, object]] | None = None,
 ) -> None:
-    """Write grounded genres in the app process, which owns the metadata DB."""
+    """Write genres in the app process, which owns the metadata DB.
+
+    Grounded sources run first. Series that none of them resolve go to the
+    chat model in batches of ten; its verdict is cached per series and model.
+    """
     state = service.genre_prefill
     try:
         library = service.last_library
@@ -3930,6 +3969,26 @@ def _run_genre_prefill(
         worker = service.library_metadata_worker
         with worker.lock:
             rows = dict(worker.rows)
+
+        base = service.series_catalog_base()
+        names = {
+            str(row["key"]): str(row["name"])
+            for row in (base.rows if base is not None else ())
+            if row.get("key") and row.get("name")
+        }
+        if series_tv_genres is None and names:
+            series_tv_genres = {}
+            for key, name in names.items():
+                try:
+                    raw = series_catalog_module.fetch_tv_genres(name, 8.0)
+                except Exception as exc:  # noqa: BLE001 - one series must not stop the job
+                    logging.getLogger(__name__).warning(
+                        "TMDB genres failed for %s: %s", name, exc
+                    )
+                    continue
+                if raw:
+                    series_tv_genres[key] = raw
+
         verdicts = grounded_genres(
             library.movies,
             rows,
@@ -3949,12 +4008,107 @@ def _run_genre_prefill(
                     "genre_checked": 0,
                 }
             )
+
+        model = str((llm_endpoints or [{}])[0].get("model") or "none")
+        if llm_endpoints:
+            # One item per unresolved series, plus one per unresolved film.
+            # A KrimiHD folder is a filing decision, not the film's genre.
+            items: list[tuple[str, list[str], str]] = []
+            if base is not None:
+                for key, records in base.members.items():
+                    paths = [record.path for record in records]
+                    if any(path in verdicts for path in paths):
+                        continue
+                    titles = ", ".join(Path(path).stem for path in paths[:8])
+                    items.append(
+                        (key, paths, f"Serie: {names.get(key, key)} | Episoden: {titles}")
+                    )
+            series_paths = {path for _key, paths, _label in items for path in paths}
+            for movie in library.movies:
+                path = movie.path.as_posix()
+                if path in verdicts or path in series_paths:
+                    continue
+                row = rows.get(path) or {}
+                info = str(row.get("info_line") or "").strip()[:160]
+                items.append(
+                    (path, [path], f"Film: {movie.path.stem} | EPG: {info}")
+                )
+
+            cached_items: list[tuple[str, list[str], list[str]]] = []
+            unresolved: list[tuple[str, list[str], str]] = []
+            for key, paths, label in items:
+                cached = service.library_metadata.llm_genre(key, model)
+                if cached is None:
+                    unresolved.append((key, paths, label))
+                else:
+                    cached_items.append((key, paths, list(cached)))
+            for key, paths, values in cached_items:
+                for path in paths:
+                    row = rows.get(path) or {}
+                    updates.append(
+                        {
+                            "path": path,
+                            "video_mtime": row.get("video_mtime"),
+                            "content_genres": stored_from_values(values),
+                            "genre_source": "llm" if values else "none",
+                            "genre_checked": 1,
+                        }
+                    )
+            for start in range(0, len(unresolved), 10):
+                chunk = unresolved[start : start + 10]
+                numbered = "\n".join(
+                    f"{index}. {label}"
+                    for index, (_key, _paths, label) in enumerate(chunk, start=1)
+                )
+                prompt = (
+                    "Ordne jeden Eintrag maximal drei Genres aus dieser Liste zu: "
+                    + ", ".join(CANONICAL_GENRES)
+                    + ". Eine Krimi-Sammlung ist ein Ablageort, kein Genre: "
+                    "ein Krimi kann auch Drama oder Thriller sein. Nur Genres, "
+                    "die aus Titel, Episoden und EPG sicher folgen; im Zweifel "
+                    "'unknown'. Antworte ausschließlich mit JSON der Form "
+                    '{"1": {"genres": ["Krimi", "Drama"]}, "2": {"genres": ["unknown"]}}.\n'
+                    + numbered
+                )
+                try:
+                    answer = asyncio.run(
+                        _llm_chat_content(
+                            llm_endpoints,
+                            [
+                                {
+                                    "role": "system",
+                                    "content": "Antworte ausschließlich mit JSON.",
+                                },
+                                {"role": "user", "content": prompt},
+                            ],
+                        )
+                    )
+                except Exception as exc:  # noqa: BLE001 - one batch must not stop the job
+                    logging.getLogger(__name__).warning("Genre-LLM batch failed: %s", exc)
+                    continue
+                parsed = _parse_llm_genres(answer, len(chunk))
+                state["done"] = start + len(chunk)
+                for index, (key, paths, _label) in enumerate(chunk, start=1):
+                    values = parsed.get(index, [])
+                    service.library_metadata.set_llm_genre(key, model, values)
+                    for path in paths:
+                        row = rows.get(path) or {}
+                        updates.append(
+                            {
+                                "path": path,
+                                "video_mtime": row.get("video_mtime"),
+                                "content_genres": stored_from_values(values),
+                                "genre_source": "llm" if values else "none",
+                                "genre_checked": 1,
+                            }
+                        )
+
         service.library_metadata.update_genres_batch(updates)
         state.update(
             running=False,
-            total=len(verdicts),
+            total=len(verdicts) + (len(items) if llm_endpoints else 0),
             done=len(updates),
-            found=len(updates),
+            found=sum(1 for row in updates if row.get("genre_source") != "none"),
             failed=0,
             current=None,
             finished_at=time.time(),
@@ -5484,7 +5638,11 @@ def create_app(
             finished_at=None,
             error=None,
         )
-        threading.Thread(target=_run_genre_prefill, args=(service,), daemon=True).start()
+        threading.Thread(
+            target=_run_genre_prefill,
+            args=(service, None, _chat_endpoints()),
+            daemon=True,
+        ).start()
         return dict(service.genre_prefill)
 
     @app.get("/api/library/genres/prefill")

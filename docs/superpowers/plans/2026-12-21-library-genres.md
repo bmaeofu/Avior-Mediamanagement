@@ -639,7 +639,7 @@ Commit subject: `feat(library): grounded genre columns and prefill`.
 
 **Interfaces:**
 - Consumes: `chat_endpoints(config)` from `app.py`, `CANONICAL_GENRES` from Task 1, the prefill queue from Task 3.
-- Produces: `fetch_tv_genres(name: str, timeout: float) -> list[str] | None` (raw TMDB names via the existing exact TV search plus `/tv/{id}`), the `series_genre_llm` cache table, and the LLM batch parser `_parse_llm_genres`.
+- Produces: `fetch_tv_genres(name: str, timeout: float) -> list[str] | None` (raw TMDB names via the existing exact TV search plus `/tv/{id}`), the `library_genre_llm` cache table (series key or path), and the LLM batch parser `_parse_llm_genres`.
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -709,8 +709,8 @@ Extract `_exact_tv_id(name, key, timeout)` from the existing `_tmdb_imdb_id` sea
 
 - [ ] **Step 4: Implement the LLM batch in `app.py`**
 
-- Cache table `series_genre_llm (series_key TEXT, model TEXT, prompt_version INTEGER, genres TEXT, created_at TEXT, PRIMARY KEY(series_key, model, prompt_version))` in the metadata store's migration block.
-- Batch of ten unresolved series per chat call; the user message lists per series: series name, up to eight distinct episode titles, the EPG info line and a 160-character description snippet from the metadata rows.
+- Cache table `library_genre_llm (series_key TEXT, model TEXT, prompt_version INTEGER, genres TEXT, created_at TEXT, PRIMARY KEY(series_key, model, prompt_version))` in the metadata store's migration block; the key is a series key or a film path.
+- Batch of ten unresolved items per chat call: unresolved series (name plus up to eight episode titles) **and unresolved individual films** (filename plus EPG info line). A KrimiHD folder is filing, not a genre; a crime film can also be Drama or Thriller.
 - The system prompt fixes the canonical list, forbids guesses and allows `unknown`.
 - `_parse_llm_genres(text, count) -> dict[int, list[str]]` accepts the same lenient shapes as the rating parser, keeps only canonical values, and treats `unknown` as no entry.
 - A verdict writes every member row with source `llm`; an `unknown` writes nothing and sets `genre_checked=1` for the series' rows.

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import sqlite3
 from collections import Counter
 from collections.abc import Collection, Mapping, Sequence
@@ -59,6 +60,18 @@ class LibraryMetadataIndex:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with closing(sqlite3.connect(self.path)) as connection:
             connection.execute("PRAGMA journal_mode = WAL")
+            connection.execute(
+                """
+                CREATE TABLE IF NOT EXISTS library_genre_llm (
+                    series_key TEXT NOT NULL,
+                    model TEXT NOT NULL,
+                    prompt_version INTEGER NOT NULL,
+                    genres TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    PRIMARY KEY (series_key, model, prompt_version)
+                )
+                """
+            )
             connection.execute(
                 """
                 CREATE TABLE IF NOT EXISTS library_metadata (
@@ -295,6 +308,43 @@ class LibraryMetadataIndex:
                     "UPDATE library_metadata SET tmdb_id = ?, tmdb_scanned = 1"
                     " WHERE path = ? AND video_mtime = ?",
                     values,
+                )
+
+    def llm_genre(
+        self, series_key: str, model: str, prompt_version: int = 1
+    ) -> list[str] | None:
+        """A cached LLM verdict for one series key or path and model, if any."""
+        with closing(sqlite3.connect(self.path)) as connection:
+            row = connection.execute(
+                "SELECT genres FROM library_genre_llm WHERE series_key = ?"
+                " AND model = ? AND prompt_version = ?",
+                (series_key, model, prompt_version),
+            ).fetchone()
+        return json.loads(str(row[0])) if row is not None else None
+
+    def set_llm_genre(
+        self,
+        series_key: str,
+        model: str,
+        values: Sequence[str],
+        prompt_version: int = 1,
+    ) -> None:
+        """Cache a verdict; an empty list records an honest 'unknown'."""
+        from datetime import datetime, timezone
+
+        with closing(sqlite3.connect(self.path)) as connection:
+            with connection:
+                connection.execute(
+                    "INSERT OR REPLACE INTO library_genre_llm"
+                    " (series_key, model, prompt_version, genres, created_at)"
+                    " VALUES (?, ?, ?, ?, ?)",
+                    (
+                        series_key,
+                        model,
+                        prompt_version,
+                        json.dumps(list(values), ensure_ascii=False),
+                        datetime.now(timezone.utc).isoformat(),
+                    ),
                 )
 
     def update_genres_batch(self, rows: Sequence[Mapping[str, object]]) -> None:
