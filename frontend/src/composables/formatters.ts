@@ -101,6 +101,22 @@ export function resolutionScore(value?: string | null): number {
 }
 
 
+/** Sidecar filing buckets that have an equivalent canonical content genre. */
+const BUCKET_TO_CANONICAL_GENRE: Record<string, string> = {
+  krimi: "Krimi",
+  doku: "Dokumentarfilm",
+  musik: "Musik",
+  unterhaltung: "Unterhaltung",
+};
+
+/** Canonical genre a pending recording's sidecar bucket can prove. */
+export function canonicalGenreFromBucket(
+  bucket: string | null | undefined,
+): string | null {
+  if (!bucket) return null;
+  return BUCKET_TO_CANONICAL_GENRE[bucket.trim().toLocaleLowerCase("de-DE")] ?? null;
+}
+
 export const AUDIO_FILTER_OPTIONS = ["5.1", "2.0", "1.0"] as const;
 
 export const OWN_RATING_FILTER_OPTIONS: string[] = ["1", "2", "3", "4", "5"];

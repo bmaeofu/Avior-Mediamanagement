@@ -15,7 +15,12 @@ import {
   type DataTableColumn,
   type StatusTone,
 } from "../components/ui";
-import { dateLocaleTag, formatBytes, resolutionScore } from "../composables/formatters";
+import {
+  canonicalGenreFromBucket,
+  dateLocaleTag,
+  formatBytes,
+  resolutionScore,
+} from "../composables/formatters";
 import { useAppState } from "../composables/useAppState";
 import type { GlobalSortField } from "../composables/useOverviewState";
 import { useRowSelection } from "../composables/useRowSelection";
@@ -149,7 +154,7 @@ const recordingColumns = computed<DataTableColumn<LibraryRow>[]>(() => [
   {
     key: "genre",
     label: t("Genre"),
-    sortBy: (row) => row.genre || null,
+    sortBy: (row) => canonicalGenreFromBucket(row.genre),
   },
   {
     key: "year",
@@ -902,7 +907,9 @@ function onMediathekSort(field: string): void {
               </span>
             </template>
             <template #cell-genre="{ row }">
-              <template v-if="row.genre">{{ row.genre }}</template>
+              <template v-if="canonicalGenreFromBucket(row.genre)">
+                {{ canonicalGenreFromBucket(row.genre) }}
+              </template>
               <span v-else class="dt-empty-val">-</span>
             </template>
             <template #cell-year="{ row }">
