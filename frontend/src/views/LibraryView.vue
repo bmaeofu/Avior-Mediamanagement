@@ -183,9 +183,9 @@ const libraryColumns = computed<DataTableColumn<LibraryRow>[]>(() => [
   { key: "year", label: t("Year"), numeric: true, align: "right" },
   { key: "recorded", label: t("Recorded"), nowrap: true },
   { key: "resolution", label: t("Resolution"), nowrap: true },
-  { key: "length", label: t("Length"), numeric: true, align: "right", nowrap: true },
+  { key: "length", label: t("Length"), numeric: true, align: "right", nowrap: true, width: "92px" },
   { key: "audio", label: t("Audio") },
-  { key: "imdb", label: t("IMDb"), numeric: true, align: "right", nowrap: true },
+  { key: "imdb", label: t("IMDb"), numeric: true, align: "right", nowrap: true, width: "120px" },
   { key: "log", label: t("Log") },
   { key: "errors", label: t("Errors"), numeric: true, align: "right" },
   { key: "rating", label: t("Rating"), numeric: true, align: "right", width: "86px" },
@@ -349,6 +349,7 @@ const seriesLibraryColumns = computed<DataTableColumn<SeriesLibraryRow>[]>(() =>
     numeric: true,
     align: "right",
     nowrap: true,
+    width: "92px",
     sortBy: (row) => row.duration_minutes ?? null,
   },
   {
@@ -1133,7 +1134,10 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
               <span v-else class="dt-empty-val">-</span>
             </template>
             <template #cell-recorded="{ row }">
-              <template v-if="row.recorded_at">{{ core.formatRecordedShort(row.recorded_at) }}</template>
+              <span v-if="row.recorded_at" class="recorded-stack">
+                <span>{{ core.formatRecordedDate(row.recorded_at) }}</span>
+                <span class="recorded-time">{{ core.formatRecordedTime(row.recorded_at) }}</span>
+              </span>
               <span v-else class="dt-empty-val">-</span>
             </template>
             <template #cell-resolution="{ row }">
@@ -2174,7 +2178,10 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
               <span v-else class="dt-empty-val">-</span>
             </template>
             <template #cell-recorded="{ row }">
-              <template v-if="row.recorded_at">{{ core.formatRecordedShort(row.recorded_at) }}</template>
+              <span v-if="row.recorded_at" class="recorded-stack">
+                <span>{{ core.formatRecordedDate(row.recorded_at) }}</span>
+                <span class="recorded-time">{{ core.formatRecordedTime(row.recorded_at) }}</span>
+              </span>
               <span v-else class="dt-empty-val">-</span>
             </template>
             <template #cell-resolution="{ row }">
@@ -2314,8 +2321,6 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
 }
 
 .imdb-votes {
-  flex-basis: 100%;
-  text-align: right;
   opacity: 0.75;
   font-size: 0.85em;
 }
@@ -2323,10 +2328,18 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
 .imdb-cell {
   display: inline-flex;
   align-items: center;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  max-width: 100px;
-  gap: 2px 6px;
+  gap: 6px;
+}
+
+.recorded-stack {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.2;
+}
+
+.recorded-time {
+  color: var(--muted, #6b7a74);
+  font-size: 0.9em;
 }
 
 .imdb-stack {

@@ -3,7 +3,7 @@ import { setLocale } from "./i18n";
 import {
   formatServiceTime,
   formatServiceTimeOnly,
-  formatServiceTimeShort,
+  formatServiceDateOnly,
   todayInZone,
 } from "./time";
 
@@ -30,9 +30,9 @@ describe("service time formatting", () => {
     expect(formatServiceTimeOnly("not-a-date", "Europe/Berlin")).toBe("not-a-date");
   });
 
-  it("drops the year in the compact table date", () => {
-    expect(formatServiceTimeShort("2026-10-21T18:15:00Z", "Europe/Berlin")).toBe("21 Oct, 20:15");
-    expect(formatServiceTimeShort("not-a-date", "Europe/Berlin")).toBe("not-a-date");
+  it("keeps the year in the stacked table date", () => {
+    expect(formatServiceDateOnly("2026-10-21T18:15:00Z", "Europe/Berlin")).toBe("21 Oct 2026");
+    expect(formatServiceDateOnly("not-a-date", "Europe/Berlin")).toBe("not-a-date");
   });
 
   it("reuses cached Intl.DateTimeFormat instances for identical locale/zone/mode", () => {

@@ -6,7 +6,7 @@ const ZONE_SUFFIX = /(?:Z|[+-]\d{2}:\d{2})$/i;
 // "27 Dec 2014" in English.
 const LOCALE_TAGS: Record<string, string> = { de: "de-DE", en: "en-GB" };
 
-type FormatMode = "datetime" | "time" | "short";
+type FormatMode = "datetime" | "time" | "date";
 
 const formatterCache = new Map<string, Intl.DateTimeFormat>();
 
@@ -29,13 +29,11 @@ function getFormatter(tag: string, timeZone: string, mode: FormatMode): Intl.Dat
             hourCycle: "h23",
             timeZone,
           }
-        : mode === "short"
+        : mode === "date"
           ? {
               day: "2-digit",
               month: "short",
-              hour: "2-digit",
-              minute: "2-digit",
-              hourCycle: "h23",
+              year: "numeric",
               timeZone,
             }
           : {
@@ -58,13 +56,13 @@ export function formatServiceTime(value: string, timezone: string): string {
   return getFormatter(localeTag(), zone, "datetime").format(date);
 }
 
-/** "06 Dec, 20:15" — drops the year because the table has a Year column. */
-export function formatServiceTimeShort(value: string, timezone: string): string {
+/** "06 Dec 2026" — the date part of a recorded timestamp. */
+export function formatServiceDateOnly(value: string, timezone: string): string {
   const hasTimezone = ZONE_SUFFIX.test(value);
   const date = new Date(hasTimezone ? value : `${value}Z`);
   if (Number.isNaN(date.getTime())) return value;
   const zone = hasTimezone ? timezone : "UTC";
-  return getFormatter(localeTag(), zone, "short").format(date);
+  return getFormatter(localeTag(), zone, "date").format(date);
 }
 
 export function formatServiceTimeOnly(value: string, timezone: string): string {
