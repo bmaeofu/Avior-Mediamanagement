@@ -765,21 +765,24 @@ function onMediathekSort(field: string): void {
               <span v-else class="dt-empty-val">-</span>
             </template>
             <template #cell-imdb="{ row }">
-              <span class="imdb-cell">
-                <template v-if="row.imdb_rating !== null && row.imdb_rating !== undefined">
-                  <strong>{{ row.imdb_rating.toFixed(1) }}</strong>
-                  <span v-if="row.imdb_votes" class="imdb-votes">({{ row.imdb_votes >= 1000 ? `${(row.imdb_votes / 1000).toFixed(1).replace(/\.0$/, "")}k` : row.imdb_votes }})</span>
-                </template>
-                <span v-else class="dt-empty-val">—</span>
-                <a
-                  :href="`https://www.imdb.com/find/?q=${encodeURIComponent(row.name)}`"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  :title="t('Open on IMDb')"
-                  @click.stop
-                ><v-icon size="16">mdi-open-in-new</v-icon></a>
+              <span class="imdb-stack">
+                <span class="imdb-cell">
+                  <template v-if="row.imdb_rating !== null && row.imdb_rating !== undefined">
+                    <strong>{{ row.imdb_rating.toFixed(1) }}</strong>
+                    <span v-if="row.imdb_votes" class="imdb-votes">({{ row.imdb_votes >= 1000 ? `${(row.imdb_votes / 1000).toFixed(1).replace(/\.0$/, "")}k` : row.imdb_votes }})</span>
+                  </template>
+                  <span v-else class="dt-empty-val">—</span>
+                  <a
+                    :href="`https://www.imdb.com/find/?q=${encodeURIComponent(row.name)}`"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    :title="t('Open on IMDb')"
+                    @click.stop
+                  ><v-icon size="16">mdi-open-in-new</v-icon></a>
+                </span>
                 <a
                   v-if="row.film_db_tmdb_id != null && canOpenMovieDb"
+                  class="imdb-db-link"
                   :href="`/movie-db/?q=${encodeURIComponent(row.name)}`"
                   rel="noopener"
                   :title="t('Open in film database')"
@@ -1352,6 +1355,19 @@ function onMediathekSort(field: string): void {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+}
+
+.imdb-stack {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+}
+
+.imdb-db-link {
+  display: inline-flex;
+  align-items: center;
+  height: 16px;
 }
 
 .filter-alert {
