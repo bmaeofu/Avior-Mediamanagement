@@ -398,7 +398,7 @@ export function createCollectionRouter(
       // ist der Proxy vor diesem Dienst und ruft mit den vertrauten Kopfzeilen.
       const rows = db
         .prepare(
-          `SELECT tmdb_id, titel, jahr, imdb_bewertung, datei_pfade FROM movies
+          `SELECT tmdb_id, titel, jahr, imdb_bewertung, genres, datei_pfade FROM movies
            WHERE datei_pfade IS NOT NULL AND datei_pfade NOT IN ('', '[]')`
         )
         .all() as {
@@ -406,6 +406,7 @@ export function createCollectionRouter(
           titel: string;
           jahr: number | null;
           imdb_bewertung: number | null;
+          genres: string | null;
           datei_pfade: string;
         }[];
       res.json({
@@ -413,8 +414,9 @@ export function createCollectionRouter(
           tmdb_id: row.tmdb_id,
           titel: row.titel,
           jahr: row.jahr,
-          imdb_bewertung: row.imdb_bewertung ?? null,
-          pfade: JSON.parse(row.datei_pfade) as string[],
+            imdb_bewertung: row.imdb_bewertung ?? null,
+            genres: row.genres ?? "[]",
+            pfade: JSON.parse(row.datei_pfade) as string[],
         })),
       });
     })

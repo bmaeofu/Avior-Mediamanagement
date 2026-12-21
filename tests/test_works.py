@@ -16,6 +16,21 @@ def store(tmp_path: Path) -> Works:
     return Works(tmp_path / "works.sqlite")
 
 
+def test_path_genres_round_trip(tmp_path: Path) -> None:
+    """The film's raw genres travel with the works sync, one JSON per path."""
+    works = store(tmp_path)
+    rows = [
+        ("/media/tv/Inception.mkv", 27205, "Inception", 8.8, '["Action","Science Fiction"]'),
+        ("/media/tv/Wilder (S01_E01).mkv", 27206, "Wilder", None, "[]"),
+    ]
+    assert works.replace(rows) == 2
+    assert works.path_genres() == {
+        "/media/tv/Inception.mkv": '["Action","Science Fiction"]',
+        "/media/tv/Wilder (S01_E01).mkv": "[]",
+    }
+    works.close()
+
+
 def test_both_spellings_of_a_path_find_their_film(tmp_path: Path) -> None:
     works = store(tmp_path)
     entries = work_entries(
@@ -32,8 +47,20 @@ def test_both_spellings_of_a_path_find_their_film(tmp_path: Path) -> None:
 
     assert entries == [
         # Kodi-Schreibweise und die der Bibliothek, ein Film.
-        ("/media/FilmeHD/FilmeHD2/American Beauty.mkv", 14, "American Beauty", 8.3),
-        ("/media/tv/FilmeHD/FilmeHD2/American Beauty.mkv", 14, "American Beauty", 8.3),
+        (
+            "/media/FilmeHD/FilmeHD2/American Beauty.mkv",
+            14,
+            "American Beauty",
+            8.3,
+            "[]",
+        ),
+        (
+            "/media/tv/FilmeHD/FilmeHD2/American Beauty.mkv",
+            14,
+            "American Beauty",
+            8.3,
+            "[]",
+        ),
     ]
     assert works.replace(entries) == 2
     assert works.tmdb_for("/media/tv/FilmeHD/FilmeHD2/American Beauty.mkv") == 14
@@ -49,9 +76,9 @@ def test_all_ratings_come_from_one_read(tmp_path: Path) -> None:
     works = store(tmp_path)
     works.replace(
         [
-            ("/media/tv/A.mkv", 1, "A", 8.3),
-            ("/media/tv/B.mkv", 2, "B", None),
-            ("/media/tv/C.mkv", 3, "C", 6.5),
+            ("/media/tv/A.mkv", 1, "A", 8.3, "[]"),
+            ("/media/tv/B.mkv", 2, "B", None, "[]"),
+            ("/media/tv/C.mkv", 3, "C", 6.5, "[]"),
         ]
     )
 
@@ -62,7 +89,7 @@ def test_all_ratings_come_from_one_read(tmp_path: Path) -> None:
 def test_an_unrated_film_stays_unrated(tmp_path: Path) -> None:
     """The film database has no rating for some films; guessing one is worse."""
     works = store(tmp_path)
-    works.replace([("/media/tv/Ohne Wert.mkv", 99, "Ohne Wert", None)])
+    works.replace([("/media/tv/Ohne Wert.mkv", 99, "Ohne Wert", None, "[]")])
 
     assert works.imdb_for("/media/tv/Ohne Wert.mkv") is None
     works.close()
@@ -83,7 +110,7 @@ def test_an_old_table_gains_the_rating_column(tmp_path: Path) -> None:
         )
 
     works = Works(path)
-    works.replace([("/media/tv/Alt.mkv", 7, "Alt", 7.4)])
+    works.replace([("/media/tv/Alt.mkv", 7, "Alt", 7.4, "[]")])
 
     assert works.imdb_for("/media/tv/Alt.mkv") == 7.4
     works.close()
@@ -92,7 +119,10 @@ def test_an_old_table_gains_the_rating_column(tmp_path: Path) -> None:
 def test_replace_is_not_observed_half_done(tmp_path: Path) -> None:
     """A concurrent reader never sees the emptied or half-filled table."""
     works = store(tmp_path)
-    entries = [(f"/media/film{i}.mkv", i, f"Film {i}", None) for i in range(10)]
+    entries = [
+        (f"/media/film{i}.mkv", i, f"Film {i}", None, '["Drama"]')
+        for i in range(10)
+    ]
     works.replace(entries)
 
     stop = threading.Event()
@@ -113,10 +143,10 @@ def test_replace_is_not_observed_half_done(tmp_path: Path) -> None:
 
 def test_replace_drops_the_old_list(tmp_path: Path) -> None:
     works = store(tmp_path)
-    works.replace([("/media/tv/Alt.mkv", 1, "Alt", 6.0)])
+    works.replace([("/media/tv/Alt.mkv", 1, "Alt", 6.0, "[]")])
     assert works.count() == 1
 
-    works.replace([("/media/tv/Neu.mkv", 2, "Neu", 7.2)])
+    works.replace([("/media/tv/Neu.mkv", 2, "Neu", 7.2, "[]")])
 
     assert works.count() == 1
     assert works.tmdb_for("/media/tv/Alt.mkv") is None
