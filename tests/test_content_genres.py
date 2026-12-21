@@ -5,6 +5,7 @@ from avior_mediamanagement.content_genres import (
     CANONICAL_GENRES,
     canonical_from_raw,
     first_for_sort,
+    genre_options,
     stored_from_values,
     values_from_stored,
 )
@@ -84,3 +85,12 @@ def test_the_vocabulary_is_the_canonical_list() -> None:
         "Kinder",
         "Bühne",
     )
+
+def test_genre_options_are_complete_sorted_and_unique() -> None:
+    """The filter offers the whole canonical vocabulary, not just stored data."""
+    options = genre_options()
+    assert options == sorted(CANONICAL_GENRES)
+    assert len(options) == 23
+    assert len(set(options)) == len(options)
+    assert "Science Fiction" in options
+    assert "Bühne" in options

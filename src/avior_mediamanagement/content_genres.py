@@ -124,3 +124,8 @@ def values_from_stored(text: object) -> list[str]:
 
 def first_for_sort(values: Sequence[str]) -> str | None:
     return next((value for value in values if value in _KNOWN), None)
+
+
+def genre_options() -> list[str]:
+    """Alphabetical canonical vocabulary for the library genre filters."""
+    return sorted(CANONICAL_GENRES)

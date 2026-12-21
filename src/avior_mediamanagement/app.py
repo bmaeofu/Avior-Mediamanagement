@@ -255,7 +255,7 @@ from .avior_filename import build_avior_output_name
 
 from . import genres as genres_module
 from . import zen_models
-from .content_genres import CANONICAL_GENRES, stored_from_values
+from .content_genres import CANONICAL_GENRES, genre_options, stored_from_values
 from .library_genres import grounded_genres
 from .chat_history import ChatHistory
 from .config import (
@@ -5272,6 +5272,7 @@ def create_app(
         # The genre filter must offer the whole index, not the rows of this page.
         result["genres"] = service.library_metadata.genres()
         result["content_genres"] = service.library_metadata.content_genres()
+        result["content_genre_options"] = genre_options()
         result["resolutions"] = service.library_metadata.resolutions()
         result["audios"] = service.library_metadata.audios()
         result["years"] = service.library_metadata.years()
@@ -5406,6 +5407,7 @@ def create_app(
 
         result = await asyncio.to_thread(catalog)
         result["content_genres"] = service.library_metadata.content_genres()
+        result["content_genre_options"] = genre_options()
         result["metadata_index"] = {
             "processed": indexed_count,
             "total": indexed_total,
