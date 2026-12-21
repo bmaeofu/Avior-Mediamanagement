@@ -17,6 +17,8 @@ vi.mock("../api", () => ({
   getLibraryMoveUndo: vi.fn(),
   getLibrarySeries: vi.fn(),
   getLibrarySuggestions: vi.fn(),
+  getGenresPrefill: vi.fn(),
+  startGenresPrefill: vi.fn(),
   fetchSeriesRating: vi.fn(),
   getSeriesRatingSuggestions: vi.fn(),
   getSeriesRatingsPrefill: vi.fn(),
@@ -99,6 +101,26 @@ describe("useLibraryState series rating prefill", () => {
     // Polling stopped: no further status request after the failed one.
     expect(api.getSeriesRatingsPrefill).toHaveBeenCalledTimes(1);
   });
+
+describe("useLibraryState content genres", () => {
+  beforeEach(() => {
+    vi.useRealTimers();
+    vi.clearAllMocks();
+    vi.mocked(api.getLibrary).mockResolvedValue(libraryResponse([]));
+  });
+
+  it("sends the content genre filter separately from the media path", async () => {
+    const state = useLibraryState();
+    state.libraryGenre.value = "krimi";
+    state.libraryContentGenre.value = "Drama";
+
+    await state.loadLibrary();
+
+    expect(api.getLibrary).toHaveBeenLastCalledWith(
+      expect.objectContaining({ kind: "krimi", contentGenre: "Drama" }),
+    );
+  });
+});
 
   it("dispose clears the prefill interval", async () => {
     vi.mocked(api.startSeriesRatingsPrefill).mockResolvedValue(runningStatus());
@@ -216,5 +238,27 @@ describe("useLibraryState library sorting", () => {
     state.librarySortField.value = "resolution";
     expect(state.visibleLibraryRows.value).toHaveLength(100);
     expect(vi.mocked(formatters.resolutionScore)).toHaveBeenCalledTimes(100);
+  });
+});
+
+describe("useLibraryState genre prefill", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.useFakeTimers();
+  });
+
+  it("a failed poll clears running and reports the error", async () => {
+    vi.mocked(api.startGenresPrefill).mockResolvedValue(runningStatus());
+    vi.mocked(api.getGenresPrefill).mockRejectedValue(new Error("Verbindung weg"));
+
+    const state = useLibraryState();
+    await state.startGenrePrefill();
+    expect(state.genrePrefill.value?.running).toBe(true);
+
+    await vi.advanceTimersByTimeAsync(5000);
+
+    expect(state.genrePrefill.value?.running).toBe(false);
+    expect(state.seriesCatalogError.value).not.toBe("");
+    expect(api.getGenresPrefill).toHaveBeenCalledTimes(1);
   });
 });

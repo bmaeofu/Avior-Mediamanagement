@@ -35,6 +35,7 @@ export type GlobalSortField =
   | "name"
   | "episode"
   | "genre"
+  | "content_genre"
   | "year"
   | "recorded"
   | "resolution"
@@ -61,6 +62,7 @@ const GLOBAL_SERVER_SORTED: readonly GlobalSortField[] = [
   "name",
   "episode",
   "genre",
+  "content_genre",
   "year",
   "recorded",
   "resolution",
@@ -101,6 +103,10 @@ export function useOverviewState(deps: UseOverviewStateDeps) {
   const globalFrom = ref("");
   const globalTo = ref("");
   const globalGenre = ref<string | null>(null);
+  // Only the Media Library request carries this filter; recordings, timers and
+  // MediathekViewWeb results stay untouched.
+  const libraryContentGenre = ref<string | null>(null);
+  const globalContentGenres = ref<string[]>([]);
   const globalResolution = ref<string | null>(null);
   const globalAudio = ref<string | null>(null);
   const globalResolutions = ref<string[]>([]);
@@ -165,6 +171,7 @@ export function useOverviewState(deps: UseOverviewStateDeps) {
   // Canonical backend genres so the filter is populated before the first search
   // and on pages that do not contain every genre.
   const globalGenres = [...GLOBAL_GENRES];
+
 
   async function loadQualityFacets(): Promise<void> {
     try {
@@ -407,6 +414,7 @@ export function useOverviewState(deps: UseOverviewStateDeps) {
           limit: globalLimit.value,
           offset: globalPage.value * globalLimit.value,
           genre: globalGenre.value?.trim() || null,
+          contentGenre: libraryContentGenre.value || null,
           resolution: globalResolution.value,
           audio: globalAudio.value,
           fromDate: globalFrom.value || null,
@@ -452,6 +460,7 @@ export function useOverviewState(deps: UseOverviewStateDeps) {
         globalMetadataIndex.value = result.metadata_index;
         globalTotalExact.value = result.total_exact ?? true;
         globalSortApplied.value = result.sort_applied ?? true;
+        if (result.content_genres?.length) globalContentGenres.value = [...result.content_genres];
         if (result.resolutions?.length) globalResolutions.value = [...result.resolutions];
         if (result.audios?.length) globalAudios.value = [...result.audios];
         if (result.years?.length) globalYears.value = result.years.map((year) => String(year));
@@ -522,6 +531,7 @@ export function useOverviewState(deps: UseOverviewStateDeps) {
     globalFrom.value = "";
     globalTo.value = "";
     globalGenre.value = null;
+    libraryContentGenre.value = null;
     globalResolution.value = null;
     globalAudio.value = null;
     globalMinMinutes.value = "";
@@ -625,6 +635,8 @@ export function useOverviewState(deps: UseOverviewStateDeps) {
     globalFrom,
     globalTo,
     globalGenre,
+    libraryContentGenre,
+    globalContentGenres,
     globalResolution,
     globalAudio,
     globalResolutions,

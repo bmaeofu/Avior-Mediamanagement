@@ -332,7 +332,10 @@ export interface LibraryRow {
   year?: number | null;
   /** True when the file is still in the pool, not in the library. */
   pending?: boolean;
+  /** The filing directory bucket, now labelled "Mediapfad" in the UI. */
   genre: string;
+  /** Real genres from the film database / TMDB / EPG / LLM. */
+  content_genres?: string[] | null;
   path: string;
   width: number | null;
   height: number | null;
@@ -385,6 +388,8 @@ export interface SeriesCatalogRow {
   imdb_rating?: number | null;
   imdb_votes?: number | null;
   imdb_id?: string | null;
+  /** Real genres of the series' episodes. */
+  content_genres?: string[] | null;
   /** Account watch status derived from the series' episode works; null when unclassified/no work. */
   status?: string | null;
   /** Median of the account's own episode ratings; null when unrated by the account. */
@@ -407,6 +412,18 @@ export interface SeriesRatingSuggestion {
   source: string;
   imdb_rating: number | null;
   imdb_votes: number | null;
+}
+
+export interface GenresPrefillStatus {
+  running: boolean;
+  total: number;
+  done: number;
+  found: number;
+  failed: number;
+  current: string | null;
+  started_at: number | null;
+  finished_at: number | null;
+  error: string | null;
 }
 
 export interface SeriesRatingPrefillStatus {
@@ -435,6 +452,8 @@ export interface SeriesCatalogResponse {
   total_all?: number;
   /** Genres the catalog holds; the filter offers exactly these. */
   genres?: string[];
+  /** Real content genres; the second filter offers exactly these. */
+  content_genres?: string[];
   returned: number;
   limit: number;
   offset: number;
@@ -454,6 +473,8 @@ export interface LibraryResponse {
   log_status: string;
   /** Genres the index can name; the filter offers these. */
   genres?: string[];
+  /** Real content genres; the second filter offers these. */
+  content_genres?: string[];
   /** Resolutions the index can name; the filter offers these. */
   resolutions?: string[];
   /** Audio layouts the index can name; the filter offers these. */

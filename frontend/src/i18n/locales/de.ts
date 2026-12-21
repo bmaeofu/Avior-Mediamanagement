@@ -638,6 +638,11 @@ export const de: Record<string, string> = {
     "Sortiert nach {field} ({order}), während die Metadaten indiziert werden: {processed} von {total} Aufnahmen indiziert.",
   // Admin-gated row actions say why they are disabled for signed-in viewers.
   "Admins only": "Nur für Administratoren",
+  "Media path": "Mediapfad",
+  "Prefill genres": "Genres vorbefüllen",
+  "Prefilling genres {done}/{total}": "Genres werden vorbefüllt {done}/{total}",
+  "Fill real genres for unresolved films and series":
+    "Echte Genres für noch nicht zugeordnete Filme und Serien ermitteln",
   "Metadata index: {processed} of {total} recordings processed.":
     "Metadatenindex: {processed} von {total} Aufnahmen verarbeitet.",
   "Sidecar cache is being filled: {processed} of {total} recordings.":

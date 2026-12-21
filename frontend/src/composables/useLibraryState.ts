@@ -1,5 +1,6 @@
 import { computed, ref, shallowRef, watch } from "vue";
 import {
+  getGenresPrefill,
   getLibrary,
   getLibraryMetadataProgress,
   getLibraryMoveTargets,
@@ -10,6 +11,7 @@ import {
   getSeriesRatingSuggestions,
   getSeriesRatingsPrefill,
   startSeriesRatingsPrefill,
+  startGenresPrefill,
   HttpRequestError,
   getSeriesEpisodes,
   moveLibrary,
@@ -19,7 +21,7 @@ import {
 import { loadLibraryCache, saveLibraryCache } from "../bootCache";
 import { t } from "../i18n";
 import { metadataIndexPresentation } from "../metadataIndexPresentation";
-import type { LibraryResponse, MetadataIndexProgress, SeriesCatalogResponse, SeriesCatalogRow, SeriesRatingPrefillStatus, SeriesRatingResponse, SeriesRatingSuggestion, SeriesResponse } from "../types";
+import type { GenresPrefillStatus, LibraryResponse, MetadataIndexProgress, SeriesCatalogResponse, SeriesCatalogRow, SeriesRatingPrefillStatus, SeriesRatingResponse, SeriesRatingSuggestion, SeriesResponse } from "../types";
 import {
   AUDIO_FILTER_OPTIONS,
   OWN_RATING_FILTER_OPTIONS,
@@ -43,6 +45,7 @@ export type LibrarySortField =
   | "title"
   | "episode"
   | "genre"
+  | "content_genre"
   | "recorded"
   | "resolution"
   | "audio"
@@ -54,13 +57,22 @@ export type LibrarySortField =
   | "imdb"
   | "year";
 
-export type SeriesCatalogSortField = "name" | "directory" | "seasons" | "episodes" | "rating" | "status" | "user_rating";
+export type SeriesCatalogSortField =
+  | "name"
+  | "directory"
+  | "seasons"
+  | "episodes"
+  | "rating"
+  | "status"
+  | "user_rating"
+  | "content_genre";
 
 /** The column label each sort field names in the sort-indicator sentence. */
 export const SORT_FIELD_LABELS: Record<LibrarySortField, string> = {
   title: "Title",
   episode: "Episode",
-  genre: "Genre",
+  genre: "Media path",
+  content_genre: "Genre",
   recorded: "Recorded",
   resolution: "Resolution",
   audio: "Audio",
@@ -77,6 +89,7 @@ export const SERVER_SORTED_LIBRARY_FIELDS: readonly LibrarySortField[] = [
   "title",
   "episode",
   "genre",
+  "content_genre",
   "year",
   "length",
   "resolution",
@@ -145,6 +158,7 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
   // --- All Library filters & paging ---
   const libraryQuery = ref("");
   const libraryGenre = ref<string | null>(null);
+  const libraryContentGenre = ref<string | null>(null);
   const libraryResolution = ref<string | null>(null);
   const libraryAudio = ref<string | null>(null);
   const libraryStatus = ref<string | null>(null);
@@ -248,7 +262,7 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
   async function rescanWhenEmpty(sequence: number): Promise<void> {
     const result = libraryResult.value;
     if (!result || result.total > 0 || (result.pending ?? []).length) return;
-    const key = `${libraryQuery.value}|${libraryGenre.value}|${libraryResolution.value}|${libraryAudio.value}|${libraryStatus.value}|${libraryMarkStatus.value}|${libraryMinRating.value}|${libraryMaxRating.value}`;
+    const key = `${libraryQuery.value}|${libraryGenre.value}|${libraryContentGenre.value}|${libraryResolution.value}|${libraryAudio.value}|${libraryStatus.value}|${libraryMarkStatus.value}|${libraryMinRating.value}|${libraryMaxRating.value}`;
     if (libraryAutoScanned.value === key) return;
     libraryAutoScanned.value = key;
     if ((await rescanLibraryRoots(TRANSCODED_ROOTS, true)) && sequence === librarySequence) {
@@ -256,6 +270,7 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
       libraryResult.value = await getLibrary({
         q: trimmed(libraryQuery.value),
         kind: libraryGenre.value,
+        contentGenre: libraryContentGenre.value,
         resolution: libraryResolution.value,
         audio: libraryAudio.value,
         logStatus: libraryStatus.value,
@@ -301,6 +316,7 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
       const result = await getLibrary({
         q: trimmed(libraryQuery.value),
         kind: libraryGenre.value,
+        contentGenre: libraryContentGenre.value,
         resolution: libraryResolution.value,
         audio: libraryAudio.value,
         logStatus: libraryStatus.value,
@@ -465,6 +481,8 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
       switch (field) {
         case "genre":
           return row.genre ? row.genre.toLowerCase() : null;
+        case "content_genre":
+          return row.content_genres?.[0]?.toLowerCase() || null;
         case "recorded":
           return row.recorded_at || null;
         case "resolution":
@@ -550,6 +568,10 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
     return [...new Set(rows.map((row) => row.genre).filter(Boolean))].sort();
   });
 
+  const libraryContentGenres = computed(() =>
+    libraryResult.value?.content_genres ?? [],
+  );
+
   const libraryResolutions = computed(() => [...(libraryResult.value?.resolutions ?? [])]);
 
   const libraryAudios = computed(() => {
@@ -617,6 +639,7 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
   function clearLibraryFilters(): void {
     libraryQuery.value = "";
     libraryGenre.value = null;
+    libraryContentGenre.value = null;
     libraryResolution.value = null;
     libraryAudio.value = null;
     libraryStatus.value = null;
@@ -686,6 +709,7 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
   // --- Series catalog tab ("series") ---
   const seriesCatalogQuery = ref("");
   const seriesCatalogGenre = ref<string | null>(null);
+  const seriesCatalogContentGenre = ref<string | null>(null);
   const seriesCatalogYearFrom = ref("");
   const seriesCatalogYearTo = ref("");
   const seriesCatalogMarkStatus = ref<string | null>(null);
@@ -705,6 +729,7 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
     Boolean(
       trimmed(seriesCatalogQuery.value) ||
         seriesCatalogGenre.value ||
+        seriesCatalogContentGenre.value ||
         seriesCatalogYearFrom.value ||
         seriesCatalogYearTo.value ||
         seriesCatalogMarkStatus.value ||
@@ -732,6 +757,8 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
   const seriesRatingError = ref("");
   const seriesRatingPrefill = ref<SeriesRatingPrefillStatus | null>(null);
   let seriesRatingPrefillTimer: ReturnType<typeof setInterval> | null = null;
+  const genrePrefill = ref<GenresPrefillStatus | null>(null);
+  let genrePrefillTimer: ReturnType<typeof setInterval> | null = null;
   const seriesCatalogLoading = ref(false);
   const seriesCatalogError = ref("");
   const seriesCatalogMetadataPresentation = computed(() =>
@@ -786,6 +813,7 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
       const result = await getLibrarySeries({
         q: trimmed(seriesCatalogQuery.value) || null,
         genre: seriesCatalogGenre.value,
+        contentGenre: seriesCatalogContentGenre.value,
         yearFrom: yearFrom !== null && Number.isFinite(yearFrom) ? yearFrom : null,
         yearTo: yearTo !== null && Number.isFinite(yearTo) ? yearTo : null,
         markStatus: seriesCatalogMarkStatus.value,
@@ -914,6 +942,44 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
     }
   }
 
+  function stopGenrePrefillPolling(): void {
+    if (genrePrefillTimer !== null) {
+      clearInterval(genrePrefillTimer);
+      genrePrefillTimer = null;
+    }
+  }
+
+  async function pollGenrePrefill(): Promise<void> {
+    try {
+      const status = await getGenresPrefill();
+      genrePrefill.value = status;
+      if (!status.running) {
+        stopGenrePrefillPolling();
+        void loadLibrary();
+        void loadSeriesCatalog();
+      }
+    } catch (error) {
+      genrePrefill.value = {
+        ...(genrePrefill.value ?? emptyPrefillStatus()),
+        running: false,
+      } as GenresPrefillStatus;
+      seriesCatalogError.value = errorMessage(error);
+      stopGenrePrefillPolling();
+    }
+  }
+
+  async function startGenrePrefill(): Promise<void> {
+    if (genrePrefill.value?.running) return;
+    seriesCatalogError.value = "";
+    try {
+      genrePrefill.value = await startGenresPrefill();
+      stopGenrePrefillPolling();
+      genrePrefillTimer = setInterval(() => void pollGenrePrefill(), 5000);
+    } catch (error) {
+      seriesCatalogError.value = errorMessage(error);
+    }
+  }
+
   async function startSeriesRatingPrefill(): Promise<void> {
     if (seriesRatingPrefill.value?.running) return;
     seriesCatalogError.value = "";
@@ -986,6 +1052,7 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
   function clearSeriesCatalogFilters(): void {
     seriesCatalogQuery.value = "";
     seriesCatalogGenre.value = null;
+    seriesCatalogContentGenre.value = null;
     seriesCatalogYearFrom.value = "";
     seriesCatalogYearTo.value = "";
     seriesCatalogMarkStatus.value = null;
@@ -1013,6 +1080,7 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
     librarySection.value = "series";
     seriesCatalogQuery.value = preset.query;
     seriesCatalogGenre.value = null;
+    seriesCatalogContentGenre.value = null;
     seriesCatalogYearFrom.value = "";
     seriesCatalogYearTo.value = "";
     seriesCatalogMarkStatus.value = null;
@@ -1271,6 +1339,7 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
 
   function dispose(): void {
     stopSeriesRatingPrefillPolling();
+    stopGenrePrefillPolling();
     if (seriesGuideRetryTimer !== null) {
       window.clearTimeout(seriesGuideRetryTimer);
       seriesGuideRetryTimer = null;
@@ -1297,6 +1366,7 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
     // All library
     libraryQuery,
     libraryGenre,
+    libraryContentGenre,
     libraryResolution,
     libraryAudio,
     libraryStatus,
@@ -1327,6 +1397,7 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
     visibleLibraryRows,
     librarySortLabel,
     libraryGenres,
+    libraryContentGenres,
     libraryResolutions,
     libraryAudios,
     libraryYears,
@@ -1349,6 +1420,7 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
     // Series catalog
     seriesCatalogQuery,
     seriesCatalogGenre,
+    seriesCatalogContentGenre,
     seriesCatalogYearFrom,
     seriesCatalogYearTo,
     seriesCatalogMarkStatus,
@@ -1386,6 +1458,8 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
     seriesRatingSuggestionsLoading,
     seriesRatingError,
     seriesRatingPrefill,
+    genrePrefill,
+    startGenrePrefill,
     startSeriesRatingPrefill,
     loadSeriesRatingSuggestions,
     fetchSeriesRatingManually,

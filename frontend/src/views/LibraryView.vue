@@ -178,7 +178,8 @@ const libraryColumns = computed<DataTableColumn<LibraryRow>[]>(() => [
     cycleKeys: ["title", "episode"],
     minWidth: "240px",
   },
-  { key: "genre", label: t("Genre") },
+  { key: "genre", label: t("Media path") },
+  { key: "content_genre", label: t("Genre") },
   { key: "year", label: t("Year"), numeric: true, align: "right" },
   { key: "recorded", label: t("Recorded"), nowrap: true },
   { key: "resolution", label: t("Resolution"), nowrap: true },
@@ -213,6 +214,10 @@ const seriesCatalogColumns = computed<DataTableColumn<SeriesCatalogRow>[]>(() =>
     key: "name",
     label: t("Series"),
     minWidth: "220px",
+  },
+  {
+    key: "content_genre",
+    label: t("Genre"),
   },
   {
     key: "seasons",
@@ -567,6 +572,16 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
           <v-combobox
             v-model="library.libraryGenre.value"
             :items="library.libraryGenres.value"
+            :label="t('Media path')"
+            class="filter-genre"
+            density="compact"
+            hide-details
+            clearable
+            @update:model-value="library.loadLibrary(true)"
+          />
+          <v-combobox
+            v-model="library.libraryContentGenre.value"
+            :items="library.libraryContentGenres.value"
             :label="t('Genre')"
             class="filter-genre"
             density="compact"
@@ -1107,6 +1122,12 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
               <template v-if="row.genre">{{ row.genre }}</template>
               <span v-else class="dt-empty-val">-</span>
             </template>
+            <template #cell-content_genre="{ row }">
+              <template v-if="row.content_genres?.length">
+                {{ row.content_genres.join(", ") }}
+              </template>
+              <span v-else class="dt-empty-val">-</span>
+            </template>
             <template #cell-year="{ row }">
               <template v-if="row.year !== null && row.year !== undefined">{{ row.year }}</template>
               <span v-else class="dt-empty-val">-</span>
@@ -1259,6 +1280,16 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
           <v-combobox
             v-model="library.seriesCatalogGenre.value"
             :items="library.seriesCatalogResult.value?.genres ?? []"
+            :label="t('Media path')"
+            density="compact"
+            hide-details
+            clearable
+            class="filter-genre"
+            @update:model-value="library.onSeriesCatalogFilterChange"
+          />
+          <v-combobox
+            v-model="library.seriesCatalogContentGenre.value"
+            :items="library.seriesCatalogResult.value?.content_genres ?? []"
             :label="t('Genre')"
             density="compact"
             hide-details
@@ -1576,6 +1607,26 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
                 </RowActionBtn>
                 <RowActionBtn
                   tone="neutral"
+                  icon="mdi-tag-multiple-outline"
+                  :disabled="!isAdmin || (library.genrePrefill.value?.running ?? false)"
+                  :title="
+                    !isAdmin
+                      ? t('Admins only')
+                      : t('Fill real genres for unresolved films and series')
+                  "
+                  @click="isAdmin && library.startGenrePrefill()"
+                >
+                  {{
+                    library.genrePrefill.value?.running
+                      ? t("Prefilling genres {done}/{total}", {
+                          done: library.genrePrefill.value.done,
+                          total: library.genrePrefill.value.total,
+                        })
+                      : t("Prefill genres")
+                  }}
+                </RowActionBtn>
+                <RowActionBtn
+                  tone="neutral"
                   icon="mdi-folder-move-outline"
                   :disabled="!isAdmin || !selectedSeriesCatalogRow?.path"
                   :title="
@@ -1649,6 +1700,12 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
           >
             <template #cell-name="{ row }">
               <div class="dt-title">{{ row.name }}</div>
+            </template>
+            <template #cell-content_genre="{ row }">
+              <template v-if="row.content_genres?.length">
+                {{ row.content_genres.join(", ") }}
+              </template>
+              <span v-else class="dt-empty-val">-</span>
             </template>
             <template #cell-seasons="{ row }">
               <template v-if="row.seasons !== null && row.seasons !== undefined">{{ row.seasons }}</template>

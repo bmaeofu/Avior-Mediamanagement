@@ -12,6 +12,7 @@ import type {
   IncludeRow,
   RunDetail,
   RunSummary,
+  GenresPrefillStatus,
   LibraryResponse,
   MetadataIndexProgress,
   PoolMoveResult,
@@ -434,6 +435,7 @@ export interface LibraryQuery {
   // Derived metadata is indexed in the background, so filters run over the full
   // library before the server pages the matching rows.
   genre?: string | null;
+  contentGenre?: string | null;
   resolution?: string | null;
   audio?: string | null;
   fromDate?: string | null;
@@ -457,6 +459,7 @@ export interface LibraryQuery {
 export interface LibrarySeriesQuery {
   q?: string | null;
   genre?: string | null;
+  contentGenre?: string | null;
   yearFrom?: number | null;
   yearTo?: number | null;
   markStatus?: string | null;
@@ -489,6 +492,7 @@ export function getLibrary(query: LibraryQuery = {}): Promise<LibraryResponse> {
   if (query.yearFrom != null) params.set("year_from", String(query.yearFrom));
   if (query.yearTo != null) params.set("year_to", String(query.yearTo));
   if (query.genre) params.set("genre", query.genre);
+  if (query.contentGenre) params.set("content_genre", query.contentGenre);
   if (query.resolution) params.set("resolution", query.resolution);
   if (query.audio) params.set("audio", query.audio);
   if (query.fromDate) params.set("from_date", query.fromDate);
@@ -510,6 +514,14 @@ export function getLibrary(query: LibraryQuery = {}): Promise<LibraryResponse> {
   params.set("limit", String(query.limit ?? 100));
   params.set("offset", String(query.offset ?? 0));
   return request(`/api/library?${params.toString()}`);
+}
+
+export function getGenresPrefill(): Promise<GenresPrefillStatus> {
+  return request("/api/library/genres/prefill");
+}
+
+export function startGenresPrefill(): Promise<GenresPrefillStatus> {
+  return request("/api/library/genres/prefill", { method: "POST" });
 }
 
 export function getLibraryMetadataProgress(): Promise<MetadataIndexProgress> {
@@ -556,6 +568,7 @@ export function getLibrarySeries(
   const params = new URLSearchParams();
   if (query.q) params.set("q", query.q);
   if (query.genre) params.set("genre", query.genre);
+  if (query.contentGenre) params.set("content_genre", query.contentGenre);
   if (query.yearFrom != null) params.set("year_from", String(query.yearFrom));
   if (query.yearTo != null) params.set("year_to", String(query.yearTo));
   if (query.markStatus) params.set("mark_status", query.markStatus);

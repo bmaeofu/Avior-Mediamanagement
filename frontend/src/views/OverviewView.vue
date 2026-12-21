@@ -116,7 +116,8 @@ const libraryColumns = computed<DataTableColumn<LibraryRow>[]>(() => [
     cycleKeys: ["name", "episode"],
     minWidth: "240px",
   },
-  { key: "genre", label: t("Genre") },
+  { key: "genre", label: t("Media path") },
+  { key: "content_genre", label: t("Genre") },
   { key: "year", label: t("Year"), numeric: true, align: "right" },
   { key: "recorded", label: t("Recorded"), nowrap: true },
   { key: "resolution", label: t("Resolution"), nowrap: true },
@@ -378,6 +379,16 @@ function onMediathekSort(field: string): void {
         <v-select
           v-model="overview.globalGenre.value"
           :items="globalGenres"
+          :label="t('Media path')"
+          class="filter-genre"
+          density="compact"
+          hide-details
+          clearable
+          @update:model-value="overview.onGlobalFilter"
+        />
+        <v-select
+          v-model="overview.libraryContentGenre.value"
+          :items="overview.globalContentGenres.value"
           :label="t('Genre')"
           class="filter-genre"
           density="compact"
@@ -720,6 +731,12 @@ function onMediathekSort(field: string): void {
             </template>
             <template #cell-genre="{ row }">
               <template v-if="row.genre">{{ row.genre }}</template>
+              <span v-else class="dt-empty-val">-</span>
+            </template>
+            <template #cell-content_genre="{ row }">
+              <template v-if="row.content_genres?.length">
+                {{ row.content_genres.join(", ") }}
+              </template>
               <span v-else class="dt-empty-val">-</span>
             </template>
             <template #cell-year="{ row }">
