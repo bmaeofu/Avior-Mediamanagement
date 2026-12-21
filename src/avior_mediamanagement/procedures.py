@@ -23,6 +23,7 @@ from typing import Callable, Iterable, Mapping, Sequence
 
 from . import dataquery
 from .domain import SKIP_AIRING_ENDED, SKIP_TIMER_MISSING_ON_AIR, EpgEvent
+from .content_genres import first_for_sort, values_from_stored
 from .genres import directory_genre, library_genre, matches
 from .rules import (
     _marker_match,
@@ -1979,6 +1980,7 @@ def library_search(
     new_days: int | None = None,
     indexed_metadata: Mapping[str, Mapping[str, object]] | None = None,
     genre_filter: str | None = None,
+    content_genre: str | None = None,
     resolution_filter: str | None = None,
     audio_filter: str | None = None,
     from_date: str | None = None,
@@ -2083,6 +2085,12 @@ def library_search(
 
     def genre_for(movie: MovieFile) -> str:
         return _library_genre_for(movie, metadata_rows, heads)
+
+    def content_genres_for(movie: MovieFile) -> list[str]:
+        row = metadata_for(movie)
+        if row is None:
+            return []
+        return values_from_stored(row.get("content_genres"))
 
     def matches_kind(movie: MovieFile) -> bool:
         if not kind:
@@ -2246,6 +2254,11 @@ def library_search(
         and matches_kind(movie)
         and (not genre_needle or genre_needle in genre_for(movie).casefold())
         and (
+            not content_genre
+            or content_genre.casefold()
+            in {value.casefold() for value in content_genres_for(movie)}
+        )
+        and (
             not resolution_needle
             or (resolution_for(movie) or "").casefold() == resolution_needle
         )
@@ -2309,6 +2322,15 @@ def library_search(
     elif sort in {"genre", "genre-desc"}:
         sort_by_value(
             lambda movie: genre_for(movie).casefold() or None,
+            descending=sort.endswith("-desc"),
+        )
+    elif sort in {"content_genre", "content_genre-desc"}:
+        sort_by_value(
+            lambda movie: (
+                value.casefold()
+                if (value := first_for_sort(content_genres_for(movie))) is not None
+                else None
+            ),
             descending=sort.endswith("-desc"),
         )
     elif sort in {"log", "log-desc"}:
@@ -2405,6 +2427,7 @@ def library_search(
                 "name": movie.search_name or movie.path.stem,
                 "series_name": series_name_for(movie),
                 "genre": genre_for(movie),
+                "content_genres": content_genres_for(movie),
                 "year": year_for(movie),
                 "path": movie.path.as_posix(),
                 "width": width,
@@ -2489,6 +2512,7 @@ def _common_directory(directories: set[str]) -> str | None:
 @dataclass(frozen=True, slots=True)
 class SeriesCatalogRecord:
     genre: str
+    content_genres: tuple[str, ...]
     year: int | None
     recorded_date: str | None
     path: str
@@ -2598,9 +2622,12 @@ def series_catalog_base(
                 stamp if high is None or stamp > high else high,
             ]
         recorded_date = recorded_at[:10] if recorded_at else None
+        member_row = metadata_rows.get(movie.path.as_posix()) or {}
+        content_values = tuple(values_from_stored(member_row.get("content_genres")))
         members.setdefault(key, []).append(
             SeriesCatalogRecord(
                 genre=genre,
+                content_genres=content_values,
                 year=year,
                 recorded_date=recorded_date,
                 path=movie.path.as_posix(),
@@ -2629,6 +2656,14 @@ def series_catalog_base(
             "seasons": len(seasons) if seasons else None,
             "episodes": len(episodes),
             "genre": predominant_genre(key),
+            "content_genres": sorted(
+                {
+                    value
+                    for record in members.get(key, ())
+                    for value in record.content_genres
+                },
+                key=str.casefold,
+            ),
             "first_year": year_bounds.get(key, [None, None])[0],
             "last_year": year_bounds.get(key, [None, None])[1],
             "recorded_from": date_bounds.get(key, [None, None])[0],
@@ -2661,6 +2696,7 @@ def filter_series_catalog(
     mark_status_ids: frozenset[int] | None = None,
     tmdb_of: Callable[[str], int | None] | None = None,
     genre_filter: str | None = None,
+    content_genre: str | None = None,
     name_filter: str | None = None,
     year_from: int | None = None,
     year_to: int | None = None,
@@ -2789,6 +2825,13 @@ def filter_series_catalog(
         )
         and (not name_needle or name_needle in str(row["name"]).casefold())
         and (
+            not content_genre
+            or content_genre.casefold()
+            in {
+                str(value).casefold() for value in (row.get("content_genres") or ())
+            }
+        )
+        and (
             not record_filters_active
             or any(
                 record_matches(record)
@@ -2809,6 +2852,8 @@ def filter_series_catalog(
         "year-desc",
         "genre",
         "genre-desc",
+        "content_genre",
+        "content_genre-desc",
         "recorded",
         "recorded-desc",
         "rating",
@@ -2821,7 +2866,16 @@ def filter_series_catalog(
     sort_value = sort if sort in valid_sorts else "name"
     field = sort_value.removesuffix("-desc")
     descending = sort_value.endswith("-desc")
-    if field == "name":
+    if field == "content_genre":
+        present = [row for row in rows if row.get("content_genres")]
+        missing = [row for row in rows if not row.get("content_genres")]
+        present.sort(
+            key=lambda row: first_for_sort(row.get("content_genres") or ()).casefold(),  # type: ignore[union-attr]
+            reverse=descending,
+        )
+        missing.sort(key=lambda row: name_sort_key(str(row["name"])))
+        rows = present + missing
+    elif field == "name":
         rows.sort(key=lambda row: name_sort_key(str(row["name"])), reverse=descending)
     elif field == "directory":
         present = [row for row in rows if row["directory"]]
@@ -2928,6 +2982,7 @@ def library_series(
     mark_status_ids: frozenset[int] | None = None,
     tmdb_of: Callable[[str], int | None] | None = None,
     genre_filter: str | None = None,
+    content_genre: str | None = None,
     name_filter: str | None = None,
     year_from: int | None = None,
     year_to: int | None = None,
@@ -2957,6 +3012,7 @@ def library_series(
         mark_status_ids=mark_status_ids,
         tmdb_of=tmdb_of,
         genre_filter=genre_filter,
+        content_genre=content_genre,
         name_filter=name_filter,
         year_from=year_from,
         year_to=year_to,

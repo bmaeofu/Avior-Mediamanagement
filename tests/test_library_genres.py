@@ -79,6 +79,27 @@ def test_epg_bucket_maps_only_clear_genres() -> None:
     assert verdicts == {}
 
 
+def test_content_genre_options_come_from_the_whole_index(tmp_path: Path) -> None:
+    from avior_mediamanagement.library_metadata import LibraryMetadataIndex
+
+    index = LibraryMetadataIndex(tmp_path / "meta.sqlite")
+    index.upsert_batch(
+        [
+            {
+                "path": "/media/tv/A.mkv",
+                "video_mtime": 1.0,
+                "content_genres": '["Drama","Krimi"]',
+            },
+            {
+                "path": "/media/tv/B.mkv",
+                "video_mtime": 1.0,
+                "content_genres": '["Drama"]',
+            },
+        ]
+    )
+    assert index.content_genres() == ["Drama", "Krimi"]
+
+
 def test_llm_genre_cache_is_per_model(tmp_path: Path) -> None:
     from avior_mediamanagement.library_metadata import LibraryMetadataIndex
 

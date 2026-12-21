@@ -15,6 +15,7 @@ from avior_mediamanagement.library import LibraryIndex, MovieFile
 from avior_mediamanagement.procedures import (
     catalogue,
     library_search,
+    library_series,
     lookup,
     plan_summary,
     planned,
@@ -2784,3 +2785,60 @@ def test_a_phrase_that_matches_several_series_is_not_merged() -> None:
     )
     assert exact["library_count"] == 1
     assert exact["library"][0]["episode"] == "Die blaue Geranie"
+
+
+def test_library_search_filters_and_sorts_by_content_genre() -> None:
+    movies = [recording("Drama Film"), recording("Krimi Film"), recording("Ohne Genre")]
+    paths = [movie.path.as_posix() for movie in movies]
+    indexed_metadata = {
+        paths[0]: {"content_genres": '["Drama"]'},
+        paths[1]: {"content_genres": '["Krimi","Drama"]'},
+        paths[2]: {},
+    }
+
+    filtered = library_search(
+        movies, indexed_metadata=indexed_metadata, content_genre="Krimi"
+    )
+    assert [row["path"] for row in filtered["recordings"]] == [paths[1]]
+
+    ascending = library_search(
+        movies, indexed_metadata=indexed_metadata, sort="content_genre"
+    )
+    assert ascending["recordings"][-1]["path"] == paths[2]
+    assert ascending["recordings"][0]["content_genres"] == ["Drama"]
+
+
+def test_library_series_filters_and_sorts_by_content_genre() -> None:
+    from avior_mediamanagement.config import load_config
+
+    patterns = load_config("config.example.yaml", {}).series.episode_patterns
+    movies = [
+        recording("Alpha - Eins"),
+        recording("Alpha - Zwei"),
+        recording("Beta - Eins"),
+        recording("Beta - Zwei"),
+    ]
+    metadata = {}
+    for movie in movies[:2]:
+        metadata[movie.path.as_posix()] = {
+            "series_name": "Alpha",
+            "content_genres": '["Drama"]',
+        }
+    for movie in movies[2:]:
+        metadata[movie.path.as_posix()] = {"series_name": "Beta"}
+
+    filtered = library_series(
+        movies,
+        episode_patterns=patterns,
+        indexed_metadata=metadata,
+        content_genre="Drama",
+    )
+    assert [row["name"] for row in filtered["series"]] == ["Alpha"]
+
+    ascending = library_series(
+        movies,
+        episode_patterns=patterns,
+        indexed_metadata=metadata,
+        sort="content_genre",
+    )
+    assert [row["name"] for row in ascending["series"]] == ["Alpha", "Beta"]

@@ -4910,6 +4910,7 @@ def create_app(
         year_from: int | None = None,
         year_to: int | None = None,
         genre: str | None = None,
+        content_genre: str | None = None,
         resolution: str | None = None,
         audio: str | None = None,
         from_date: str | None = None,
@@ -5095,6 +5096,7 @@ def create_app(
                     new_days=new_days,
                     indexed_metadata=metadata_worker.rows,
                     genre_filter=genre,
+                    content_genre=content_genre,
                     resolution_filter=resolution,
                     audio_filter=audio,
                     from_date=from_date,
@@ -5269,6 +5271,7 @@ def create_app(
                 result["pending"] = await asyncio.to_thread(enrich_pending_rows)
         # The genre filter must offer the whole index, not the rows of this page.
         result["genres"] = service.library_metadata.genres()
+        result["content_genres"] = service.library_metadata.content_genres()
         result["resolutions"] = service.library_metadata.resolutions()
         result["audios"] = service.library_metadata.audios()
         result["years"] = service.library_metadata.years()
@@ -5295,6 +5298,7 @@ def create_app(
     async def get_library_series(
         request: Request,
         genre: str | None = None,
+        content_genre: str | None = None,
         year_from: int | None = None,
         year_to: int | None = None,
         mark_status: str | None = None,
@@ -5376,6 +5380,7 @@ def create_app(
                 mark_status_ids=mark_status_ids,
                 tmdb_of=tmdb_of,
                 genre_filter=genre,
+                content_genre=content_genre,
                 name_filter=q,
                 year_from=year_from,
                 year_to=year_to,
@@ -5400,6 +5405,7 @@ def create_app(
             )
 
         result = await asyncio.to_thread(catalog)
+        result["content_genres"] = service.library_metadata.content_genres()
         result["metadata_index"] = {
             "processed": indexed_count,
             "total": indexed_total,

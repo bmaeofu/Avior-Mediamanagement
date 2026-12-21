@@ -9,6 +9,7 @@ from collections.abc import Collection, Mapping, Sequence
 from contextlib import closing
 from pathlib import Path
 
+from .content_genres import values_from_stored
 from .library import normalize_title
 
 
@@ -186,6 +187,16 @@ class LibraryMetadataIndex:
                 " WHERE genre IS NOT NULL AND genre <> ''"
             ).fetchall()
         return sorted(str(row[0]) for row in rows)
+
+    def content_genres(self) -> list[str]:
+        """Every canonical genre stored for a recording; filter options."""
+        with closing(sqlite3.connect(self.path)) as connection:
+            rows = connection.execute(
+                "SELECT content_genres FROM library_metadata"
+                " WHERE content_genres IS NOT NULL AND content_genres <> ''"
+            ).fetchall()
+        values = {value for row in rows for value in values_from_stored(row[0])}
+        return sorted(values, key=str.casefold)
 
     def resolutions(self) -> list[str]:
         """Every parsed resolution - the filter's options, best picture first."""
