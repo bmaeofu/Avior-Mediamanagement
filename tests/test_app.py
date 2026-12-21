@@ -5412,3 +5412,41 @@ def test_auto_fallback_remembers_the_model_that_answered(
 
     assert response.status_code == 200
     assert zen_models.remembered_model("https://opencode.ai/zen/v1") == "hy4-flash-free"
+
+
+def test_genre_prefill_writes_grounded_rows(monkeypatch) -> None:
+    import avior_mediamanagement.app as app_module
+    from types import SimpleNamespace
+
+    written: list[dict[str, object]] = []
+    service = SimpleNamespace(
+        last_library=SimpleNamespace(movies=[]),
+        library_metadata_worker=SimpleNamespace(
+            lock=threading.RLock(),
+            rows={"/media/tv/Film.mkv": {"video_mtime": 1.0}},
+        ),
+        works=SimpleNamespace(path_genres=lambda: {}),
+        config=SimpleNamespace(series=SimpleNamespace(episode_patterns=())),
+        library_metadata=SimpleNamespace(
+            update_genres_batch=lambda rows: written.extend(rows)
+        ),
+        genre_prefill={"running": True, "error": None},
+    )
+    monkeypatch.setattr(
+        app_module,
+        "grounded_genres",
+        lambda *args, **kwargs: {"/media/tv/Film.mkv": (["Drama"], "filmdb")},
+    )
+
+    app_module._run_genre_prefill(service)
+
+    assert written == [
+        {
+            "path": "/media/tv/Film.mkv",
+            "video_mtime": 1.0,
+            "content_genres": '["Drama"]',
+            "genre_source": "filmdb",
+            "genre_checked": 0,
+        }
+    ]
+    assert service.genre_prefill["running"] is False

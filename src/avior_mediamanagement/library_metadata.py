@@ -15,6 +15,9 @@ _FIELDS = (
     "recorded_at",
     "year",
     "genre",
+    "content_genres",
+    "genre_source",
+    "genre_checked",
     "info_line",
     "series_name",
     "series_name_source",
@@ -64,6 +67,9 @@ class LibraryMetadataIndex:
                     recorded_at TEXT,
                     year INTEGER,
                     genre TEXT,
+                    content_genres TEXT,
+                    genre_source TEXT,
+                    genre_checked INTEGER DEFAULT 0,
                     info_line TEXT,
                     series_name TEXT,
                     series_name_source TEXT,
@@ -92,6 +98,9 @@ class LibraryMetadataIndex:
                 for row in connection.execute("PRAGMA table_info(library_metadata)")
             }
             for name, kind in (
+                ("content_genres", "TEXT"),
+                ("genre_source", "TEXT"),
+                ("genre_checked", "INTEGER DEFAULT 0"),
                 ("series_name", "TEXT"),
                 ("series_name_source", "TEXT"),
                 ("imdb_rating", "REAL"),
@@ -285,6 +294,26 @@ class LibraryMetadataIndex:
                 connection.executemany(
                     "UPDATE library_metadata SET tmdb_id = ?, tmdb_scanned = 1"
                     " WHERE path = ? AND video_mtime = ?",
+                    values,
+                )
+
+    def update_genres_batch(self, rows: Sequence[Mapping[str, object]]) -> None:
+        """Fill only the genres of rows whose other fields are current."""
+        values = (
+            (
+                row.get("content_genres"),
+                row.get("genre_source"),
+                row.get("genre_checked"),
+                row.get("path"),
+                row.get("video_mtime"),
+            )
+            for row in rows
+        )
+        with closing(sqlite3.connect(self.path)) as connection:
+            with connection:
+                connection.executemany(
+                    "UPDATE library_metadata SET content_genres = ?, genre_source = ?,"
+                    " genre_checked = ? WHERE path = ? AND video_mtime = ?",
                     values,
                 )
 

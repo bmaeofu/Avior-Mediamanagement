@@ -116,7 +116,10 @@ def values_from_stored(text: object) -> list[str]:
         return []
     if not isinstance(parsed, list):
         return []
-    return [str(value) for value in parsed if value in _KNOWN]
+    # Return the raw strings: a caller may map aliases ("Crime" -> "Krimi")
+    # before validation. Canonical filtering happens in canonical_from_raw()
+    # and in the LLM answer parser.
+    return [str(value) for value in parsed]
 
 
 def first_for_sort(values: Sequence[str]) -> str | None:

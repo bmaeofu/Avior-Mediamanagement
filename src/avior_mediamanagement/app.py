@@ -255,6 +255,8 @@ from .avior_filename import build_avior_output_name
 
 from . import genres as genres_module
 from . import zen_models
+from .content_genres import stored_from_values
+from .library_genres import grounded_genres
 from .chat_history import ChatHistory
 from .config import (
     AppConfig,
@@ -1075,6 +1077,18 @@ class TimerApplication:
         self.series_ratings = SeriesRatingCatalog(
             self.state_dir / "library-metadata.sqlite"
         )
+        self.genre_prefill: dict[str, object] = {
+            "running": False,
+            "total": 0,
+            "done": 0,
+            "found": 0,
+            "failed": 0,
+            "current": None,
+            "started_at": None,
+            "finished_at": None,
+            "error": None,
+        }
+
         self.series_rating_prefill: dict[str, object] = {
             "running": False,
             "total": 0,
@@ -3903,6 +3917,54 @@ async def _llm_suggested_titles_batch(
     return by_name
 
 
+def _run_genre_prefill(
+    service,
+    series_tv_genres: Mapping[str, Sequence[str]] | None = None,
+) -> None:
+    """Write grounded genres in the app process, which owns the metadata DB."""
+    state = service.genre_prefill
+    try:
+        library = service.last_library
+        if library is None:
+            raise RuntimeError("library has not been scanned yet")
+        worker = service.library_metadata_worker
+        with worker.lock:
+            rows = dict(worker.rows)
+        verdicts = grounded_genres(
+            library.movies,
+            rows,
+            service.works.path_genres(),
+            series_tv_genres or {},
+            episode_patterns=service.config.series.episode_patterns,
+        )
+        updates: list[dict[str, object]] = []
+        for path, (values, source) in verdicts.items():
+            row = rows.get(path) or {}
+            updates.append(
+                {
+                    "path": path,
+                    "video_mtime": row.get("video_mtime"),
+                    "content_genres": stored_from_values(values),
+                    "genre_source": source,
+                    "genre_checked": 0,
+                }
+            )
+        service.library_metadata.update_genres_batch(updates)
+        state.update(
+            running=False,
+            total=len(verdicts),
+            done=len(updates),
+            found=len(updates),
+            failed=0,
+            current=None,
+            finished_at=time.time(),
+            error=None,
+        )
+    except Exception as exc:  # noqa: BLE001 - the button reports the failure
+        logging.getLogger(__name__).exception("genre prefill failed")
+        state.update(running=False, finished_at=time.time(), error=str(exc))
+
+
 def _run_series_rating_prefill(
     service,
     candidates: list[tuple[str, str]],
@@ -5402,6 +5464,33 @@ def create_app(
     async def get_library_series_ratings_prefill(request: Request):
         require_library_admin(request)
         return dict(service.series_rating_prefill)
+
+    @app.post("/api/library/genres/prefill")
+    async def post_library_genres_prefill(request: Request):
+        """Fill genres from film DB, TMDB, siblings and EPG in the background."""
+        require_library_admin(request)
+        if service.genre_prefill.get("running"):
+            return dict(service.genre_prefill)
+        if service.last_library is None:
+            raise HTTPException(status_code=409, detail="library has not been scanned yet")
+        service.genre_prefill.update(
+            running=True,
+            total=0,
+            done=0,
+            found=0,
+            failed=0,
+            current=None,
+            started_at=time.time(),
+            finished_at=None,
+            error=None,
+        )
+        threading.Thread(target=_run_genre_prefill, args=(service,), daemon=True).start()
+        return dict(service.genre_prefill)
+
+    @app.get("/api/library/genres/prefill")
+    async def get_library_genres_prefill(request: Request):
+        require_library_admin(request)
+        return dict(service.genre_prefill)
 
     @app.get("/api/library/series/rating-suggestions")
     async def get_library_series_rating_suggestions(request: Request, name: str):
