@@ -29,7 +29,7 @@ Sichtbar wird das neue Feld in:
 | `genre_source` | `TEXT` | `filmdb`, `tmdb`, `epg`, `sibling`, `llm`, `none` |
 | `genre_checked` | `INTEGER` | 1, wenn alle Quellen einschließlich LLM geprüft wurden |
 
-Die alte Spalte `genre` bleibt unverändert und wird nur in der UI zu „Mediapfad" umbenannt. Ein Serienurteil wird auf jede Episodenzeile derselben Serie geschrieben (denormalisiert), damit Filter und Sortierung ohne Join arbeiten. `genre_source` macht die Herkunft sichtbar; nachgelieferte belastbare Quellen ersetzen `llm`, `sibling` und `none`, aber niemals `filmdb`/`tmdb` ohne ausdrücklichen erneuten Abgleich.
+Die alte Spalte `genre` bleibt unverändert und wird nur in der UI zu „Mediapfad" umbenannt. Ein Serienurteil wird auf jede Episodenzeile derselben Serie geschrieben (denormalisiert), damit Filter und Sortierung ohne Join arbeiten. Die Seriengruppierung benutzt die bestehende Funktion `series_catalog_base` (`procedures.py:2504`); ein eigenes Serien-Keysystem wird nicht eingeführt. `genre_source` macht die Herkunft sichtbar; nachgelieferte belastbare Quellen ersetzen `llm`, `sibling` und `none`, aber niemals `filmdb`/`tmdb` ohne ausdrücklichen erneuten Abgleich.
 
 ## Kanonisches Vokabular
 
@@ -42,8 +42,8 @@ Beispiele für das Mapping: `Comedy` → `Komödie`; `Romance`, `Romantik`, `Lie
 ## Befüllungsreihenfolge
 
 1. **FilmDB:** Pfad → `works.tmdb_id` → `movies.genres`, Rohwerte gemappt. Quelle `filmdb`.
-2. **TMDB-Serie:** Für Serien ohne Treffer wird der vorhandene Serien-Resolver (wie bei der IMDb-Bewertung) genutzt; die TMDB-TV-Genres werden auf dieselbe Liste gemappt. Quelle `tmdb`.
-3. **Geschwister:** Hat irgendeine Episode einer Serie Schritt 1 oder 2, erhalten alle Episoden der Serie dasselbe Set. Quelle `sibling`.
+2. **TMDB-Serie:** Für Serien ohne Treffer wird die bestehende exakte TMDB-TV-Suche wiederverwendet; sie liefert bereits die tmdb_id, und ein zusätzlicher `/tv/{tmdb_id}`-Aufruf (genres) wird gemappt. Voraussetzung ist der bereits konfigurierte `TMDB_API_KEY`. Quelle `tmdb`.
+3. **Geschwister:** Hat irgendeine Episode einer Serie Schritt 1 oder 2, erhalten nur die Episoden ohne eigenes Urteil dasselbe Set – bestehende `filmdb`/`tmdb`-Werte werden nie überschrieben. Quelle `sibling`.
 4. **EPG:** Info-Zeile und Beschreibung werden nur aufgenommen, wenn ein Wort eindeutig ist (z. B. „Dokumentation", „Konzert"); sonst `none`. Quelle `epg`.
 5. **LLM-Job:** Nur für Serien, bei denen 1–4 nichts Belastbares ergaben. Quelle `llm`, sonst `none` mit `genre_checked=1`.
 
@@ -61,7 +61,7 @@ Beispiele für das Mapping: `Comedy` → `Komödie`; `Romance`, `Romantik`, `Lie
 - Alter Filter und alte Spalte heißen in den drei Media-Library-Reitern und im Übersichts-Panel „Mediapfad"; Werte unverändert.
 - Neue sortierbare Spalte „Genre" (mehrere Werte kommasepariert, `-` bei leer) und neuer Filter „Genre" mit den kanonischen Werten als Dropdown. Ein Filterwert trifft zu, wenn er in der Genre-Liste der Zeile enthalten ist. Sortierung: alphabetisch nach dem ersten Genre, fehlende Werte in aufsteigender Richtung zuletzt (wie die anderen Tabellen).
 - Der Übersichts-Filter liegt im Bibliotheks-State, nicht im globalen Such-/Filter State; Aufnahmen, Timer und Mediathek bleiben unbeeinflusst.
-- Serien-Reiter: Genre der Serie entsteht aus den Genres ihrer Episoden (häufigstes Set, bei Gleichstand alphabetisch erster Wert).
+- Serien-Reiter: Genre der Serie entsteht aus den Genres ihrer Episoden über die bestehende Aggregation in `series_catalog_base` (häufigstes Set, bei Gleichstand alphabetisch erster Wert).
 - Alle neuen Spalten bekommen Sort-Accessoren; jede Tabelle behält ihren eigenen Sortierzustand.
 
 ## Tests und Dokumentation
