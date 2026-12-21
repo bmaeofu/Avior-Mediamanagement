@@ -59,7 +59,7 @@
   position: sticky;
   top: 0;
   z-index: 3;
-  padding: 10px 14px;
+  padding: 10px 12px;
   background: var(--surface-header);
   color: var(--text-secondary);
   font-size: var(--text-xs);
@@ -85,7 +85,7 @@
 .table-card .data-table thead th:first-child,
 .table-card .dt-table tbody td:first-child,
 .table-card .data-table tbody td:first-child {
-  padding-left: 22px;
+  padding-left: 18px;
 }
 
 .table-card .dt-table thead th:last-child,
@@ -183,7 +183,7 @@ th.dt-align-center .dt-sort-btn,
 
 .dt-table tbody td,
 .data-table tbody td {
-  padding: 10px 14px;
+  padding: 10px 12px;
   border-top: 1px solid var(--border-subtle);
   vertical-align: middle;
   color: var(--text-primary);

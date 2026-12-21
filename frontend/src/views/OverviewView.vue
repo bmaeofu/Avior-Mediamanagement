@@ -135,7 +135,7 @@ const libraryColumns = computed<DataTableColumn<LibraryRow>[]>(() => [
   { key: "log", label: t("Log") },
   { key: "errors", label: t("Errors"), numeric: true, align: "right", nowrap: true },
   { key: "rating", label: t("Rating"), numeric: true, align: "right", width: "86px" },
-  { key: "status", label: t("Status"), nowrap: true, minWidth: "120px" },
+  { key: "status", label: t("Status"), nowrap: true, minWidth: "96px" },
 ]);
 
 function onLibrarySort(key: string): void {
@@ -202,7 +202,7 @@ const recordingColumns = computed<DataTableColumn<LibraryRow>[]>(() => [
     key: "status",
     label: t("Status"),
     nowrap: true,
-    minWidth: "120px",
+    minWidth: "96px",
     sortBy: (row) => (row.status ? marks.statusLabel(row.status) : null),
   },
 ]);
