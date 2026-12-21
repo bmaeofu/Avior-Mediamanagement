@@ -44,6 +44,10 @@ The service defines three roles. The server enforces permissions on every endpoi
 | `user_ti` | Overview, Chat, Timer planning, Timers, Filmdatenbank |
 | `user_ro` | Overview, Chat |
 
+### Media Library tables
+
+The Media Library, Overview, and Recording Drive tables keep the normal font size and cell padding. The Recorded column omits the year because a Year column already carries it, the IMDb vote count sits on a second line, and the mark-status column is labelled Status. These changes keep the wide tables readable without horizontal scrolling.
+
 ### Film database tab
 
 Filmdatenbank embeds the film database (`vendor/movie-db`) as a second container in this stack. The `movie-db` container listens on `http://movie-db:3000` inside the compose network; this service proxies it under `/movie-db/` and forwards the signed-in user via `x-user-id`, `x-user-name`, `x-user-email`, and `x-user-groups`. Because the film database relies on these headers, it does not maintain its own login or session and refuses requests without them.

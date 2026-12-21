@@ -1,6 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { setLocale } from "./i18n";
-import { formatServiceTime, formatServiceTimeOnly, todayInZone } from "./time";
+import {
+  formatServiceTime,
+  formatServiceTimeOnly,
+  formatServiceTimeShort,
+  todayInZone,
+} from "./time";
 
 describe("service time formatting", () => {
   beforeEach(() => setLocale("en"));
@@ -23,6 +28,11 @@ describe("service time formatting", () => {
     expect(formatServiceTimeOnly("2026-10-21T18:15:00Z", "Europe/Berlin")).toBe("20:15");
     expect(formatServiceTime("not-a-date", "Europe/Berlin")).toBe("not-a-date");
     expect(formatServiceTimeOnly("not-a-date", "Europe/Berlin")).toBe("not-a-date");
+  });
+
+  it("drops the year in the compact table date", () => {
+    expect(formatServiceTimeShort("2026-10-21T18:15:00Z", "Europe/Berlin")).toBe("21 Oct, 20:15");
+    expect(formatServiceTimeShort("not-a-date", "Europe/Berlin")).toBe("not-a-date");
   });
 
   it("reuses cached Intl.DateTimeFormat instances for identical locale/zone/mode", () => {

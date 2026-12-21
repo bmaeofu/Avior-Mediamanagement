@@ -35,7 +35,7 @@ import {
   playUrlForTarget,
 } from "./formatters";
 import { withinPlayWindow } from "../playWindow";
-import { formatCalendarDate } from "../time";
+import { formatCalendarDate, formatServiceTimeShort } from "../time";
 import type { AppNotifications } from "./useAppNotifications";
 import { useAuth } from "./useAuth";
 import type { MarksState } from "./useMarks";
@@ -577,6 +577,10 @@ export function useCoreData(deps: UseCoreDataDeps) {
     return formatDateWithTz(value, config.value?.timer.timezone ?? "Europe/Berlin");
   }
 
+  function formatRecordedShort(value: string | null | undefined): string {
+    return value ? formatServiceTimeShort(value, config.value?.timer.timezone ?? "Europe/Berlin") : "";
+  }
+
   function formatDay(value: string | null | undefined): string {
     return value ? formatCalendarDate(value) : "—";
   }
@@ -716,6 +720,7 @@ export function useCoreData(deps: UseCoreDataDeps) {
     triggerRun: runReconciliation,
     runRulePlan,
     formatDate,
+    formatRecordedShort,
     formatDay,
     startPolling,
     stopPolling,

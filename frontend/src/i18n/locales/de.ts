@@ -806,7 +806,7 @@ export const de: Record<string, string> = {
   "Enter a title to search on IMDb.": "Gib einen Titel für die IMDb-Suche ein.",
   "Rating, status and note": "Bewertung, Status und Notiz",
   "Watch status": "Status",
-  "Mark status": "Status",
+  "Status": "Status",
   "Any status": "Jeder Status",
   "Not seen": "Nicht gesehen",
   "New": "Neu",

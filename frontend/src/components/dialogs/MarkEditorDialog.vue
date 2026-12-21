@@ -81,7 +81,7 @@ function chooseStatus(value: string): void {
           </div>
 
           <div class="mark-row">
-            <span class="mark-label">{{ t("Mark status") }}</span>
+            <span class="mark-label">{{ t("Status") }}</span>
             <div class="mark-controls">
               <v-btn
                 v-for="option in marks.MARK_EDITOR_STATUSES"

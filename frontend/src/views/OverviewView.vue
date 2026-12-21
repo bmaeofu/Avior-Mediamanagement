@@ -135,7 +135,7 @@ const libraryColumns = computed<DataTableColumn<LibraryRow>[]>(() => [
   { key: "log", label: t("Log") },
   { key: "errors", label: t("Errors"), numeric: true, align: "right", nowrap: true },
   { key: "rating", label: t("Rating"), numeric: true, align: "right", width: "86px" },
-  { key: "status", label: t("Mark status"), nowrap: true, minWidth: "120px" },
+  { key: "status", label: t("Status"), nowrap: true, minWidth: "120px" },
 ]);
 
 function onLibrarySort(key: string): void {
@@ -200,7 +200,7 @@ const recordingColumns = computed<DataTableColumn<LibraryRow>[]>(() => [
   },
   {
     key: "status",
-    label: t("Mark status"),
+    label: t("Status"),
     nowrap: true,
     minWidth: "120px",
     sortBy: (row) => (row.status ? marks.statusLabel(row.status) : null),
@@ -752,7 +752,7 @@ function onMediathekSort(field: string): void {
               <span v-else class="dt-empty-val">-</span>
             </template>
             <template #cell-recorded="{ row }">
-              <template v-if="row.recorded_at">{{ core.formatDate(row.recorded_at) }}</template>
+              <template v-if="row.recorded_at">{{ core.formatRecordedShort(row.recorded_at) }}</template>
               <span v-else class="dt-empty-val">-</span>
             </template>
             <template #cell-resolution="{ row }">
@@ -917,7 +917,7 @@ function onMediathekSort(field: string): void {
               <span v-else class="dt-empty-val">-</span>
             </template>
             <template #cell-recorded="{ row }">
-              <template v-if="row.recorded_at">{{ core.formatDate(row.recorded_at) }}</template>
+              <template v-if="row.recorded_at">{{ core.formatRecordedShort(row.recorded_at) }}</template>
               <span v-else class="dt-empty-val">-</span>
             </template>
             <template #cell-resolution="{ row }">
@@ -1354,6 +1354,8 @@ function onMediathekSort(field: string): void {
 }
 
 .imdb-votes {
+  flex-basis: 100%;
+  text-align: right;
   opacity: 0.75;
   font-size: 0.85em;
 }
@@ -1361,7 +1363,10 @@ function onMediathekSort(field: string): void {
 .imdb-cell {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  max-width: 100px;
+  gap: 2px 6px;
 }
 
 .imdb-stack {
