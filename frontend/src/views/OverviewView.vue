@@ -32,6 +32,9 @@ const timezone = computed(
   () => core.status.value?.timezone ?? config.config.value?.timer.timezone ?? "Europe/Berlin",
 );
 const isAdmin = computed(() => core.session.value?.role === "admin");
+const canOpenMovieDb = computed(() =>
+  core.visibleTabs.value.some((tab) => tab.value === "movie-db"),
+);
 
 function timerRowKey(row: TimerRecord): string {
   return row.guid || row.timer_id;
@@ -775,6 +778,13 @@ function onMediathekSort(field: string): void {
                   :title="t('Open on IMDb')"
                   @click.stop
                 ><v-icon size="16">mdi-open-in-new</v-icon></a>
+                <a
+                  v-if="row.film_db_tmdb_id != null && canOpenMovieDb"
+                  :href="`/movie-db/?q=${encodeURIComponent(row.name)}`"
+                  rel="noopener"
+                  :title="t('Open in film database')"
+                  @click.stop.prevent="core.openFilmInMovieDb(row.name)"
+                ><v-icon size="16">mdi-database-search</v-icon></a>
               </span>
             </template>
             <template #cell-log="{ row }">

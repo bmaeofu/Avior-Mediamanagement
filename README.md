@@ -48,7 +48,7 @@ The service defines three roles. The server enforces permissions on every endpoi
 
 Filmdatenbank embeds the film database (`vendor/movie-db`) as a second container in this stack. The `movie-db` container listens on `http://movie-db:3000` inside the compose network; this service proxies it under `/movie-db/` and forwards the signed-in user via `x-user-id`, `x-user-name`, `x-user-email`, and `x-user-groups`. Because the film database relies on these headers, it does not maintain its own login or session and refuses requests without them.
 
-The Media Library's All view shows a second icon in its IMDb column for recordings that have a film database entry (the id comes from the works copy in `state/works.sqlite`). Clicking it switches to this tab and prefilters the collection by the recording's title; one more click on the film opens its detail dialog. The icon is hidden for roles without access to the film database.
+The Media Library's All view and the Overview's Media Library panel show a second icon in the IMDb column for recordings that have a film database entry (the id comes from the works copy in `state/works.sqlite`). Clicking it switches to this tab and prefilters the collection by the recording's title; one more click on the film opens its detail dialog. The icon is hidden for roles without access to the film database.
 
 The proxy client initializes lazily on the first `/movie-db` request to avoid loading the TLS certificate store at startup (which adds roughly 250 ms on Windows).
 
