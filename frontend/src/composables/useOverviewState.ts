@@ -226,6 +226,7 @@ export function useOverviewState(deps: UseOverviewStateDeps) {
   const globalHasFilters = computed(
     () =>
       Boolean(globalFrom.value || globalTo.value || globalGenre.value) ||
+      Boolean(libraryContentGenre.value) ||
       Boolean(globalResolution.value || globalAudio.value) ||
       Boolean(trimmed(globalMinMinutes.value) || trimmed(globalMaxMinutes.value)) ||
       Boolean(trimmed(globalYearFrom.value) || trimmed(globalYearTo.value)) ||

@@ -28,4 +28,32 @@ describe("overview genre options", () => {
     });
     expect(getLibrary).toHaveBeenCalledWith({ limit: 1 });
   });
+
+  it("searches automatically when only the real Genre filter is set", async () => {
+    vi.mocked(getLibrary).mockResolvedValue({
+      recordings: [],
+      pending: [],
+      total: 0,
+      content_genre_options: ["Fantasy"],
+    } as unknown as LibraryResponse);
+
+    const state = useOverviewState({
+      timers: shallowRef({} as unknown as TimerResponse),
+    });
+    await vi.waitFor(() => {
+      expect(getLibrary).toHaveBeenCalledWith({ limit: 1 });
+    });
+    vi.mocked(getLibrary).mockClear();
+
+    expect(state.globalHasFilters.value).toBe(false);
+    state.libraryContentGenre.value = "Fantasy";
+    expect(state.globalHasFilters.value).toBe(true);
+
+    state.onGlobalFilter();
+    await vi.waitFor(() => {
+      expect(getLibrary).toHaveBeenCalledWith(
+        expect.objectContaining({ contentGenre: "Fantasy" }),
+      );
+    });
+  });
 });
