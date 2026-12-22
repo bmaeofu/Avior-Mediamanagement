@@ -5695,6 +5695,43 @@ def test_genre_prompt_template_is_configurable() -> None:
     assert _genre_prompt("No placeholders", "1. Film: X").endswith("1. Film: X")
 
 
+def test_decisions_genre_batch_reads_noul_probabilities(monkeypatch) -> None:
+    import avior_mediamanagement.app as app_module
+
+    class FakeResponse:
+        status_code = 200
+
+        def json(self):
+            return {
+                "answers": {
+                    "1__Krimi": {"type": "noul", "noul": 0.9},
+                    "1__Drama": {"type": "noul", "noul": 0.7},
+                    "1__Dokumentarfilm": {"type": "noul", "noul": 0.1},
+                }
+            }
+
+    captured: dict[str, object] = {}
+
+    def fake_post(url, json=None, headers=None, timeout=None):
+        captured.update(url=url, json=json, headers=headers)
+        return FakeResponse()
+
+    monkeypatch.setattr(app_module.httpx, "post", fake_post)
+    result = app_module._decisions_genre_batch(
+        {
+            "base_url": "https://generativelanguage.googleapis.com/v1beta",
+            "model": "gemini-decision-2",
+            "api": "decisions",
+            "api_key": "test-key",
+        },
+        ["Film: X"],
+    )
+    assert result == {1: ["Krimi", "Drama"]}
+    assert str(captured["url"]).endswith("/v1beta/decisions")
+    assert captured["headers"]["x-goog-api-key"] == "test-key"
+    assert "1__Krimi" in captured["json"]["questions"]
+
+
 def test_llm_genres_parser_takes_only_canonical_answers() -> None:
     from avior_mediamanagement.app import _parse_llm_genres
 

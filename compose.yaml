@@ -96,8 +96,8 @@ services:
       LLM_CHAT_HISTORY_MESSAGES: ${LLM_CHAT_HISTORY_MESSAGES:-12}
       # --- Decision model: genre prefill and other classification tasks -----
       # Falls back to the chat model when unset. For Gemini Decision 2/1 use
-      # https://generativelanguage.googleapis.com/v1beta/openai with the key
-      # in LLM_DECISION_API_KEY.
+      # https://generativelanguage.googleapis.com/v1beta with API=decisions
+      # and the key in LLM_DECISION_API_KEY.
       LLM_DECISION_BASE_URL: ${LLM_DECISION_BASE_URL:-}
       LLM_DECISION_MODEL: ${LLM_DECISION_MODEL:-}
       LLM_DECISION_API: ${LLM_DECISION_API:-}

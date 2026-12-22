@@ -4141,6 +4141,91 @@ def _genre_prompt(template: str | None, numbered: str) -> str:
     return base + "\n" + numbered
 
 
+def _decisions_genre_batch(
+    endpoint: Mapping[str, object], labels: Sequence[str]
+) -> dict[int, list[str]] | None:
+    """Ask the Gemini Decisions API one yes/no question per genre and entry."""
+    base = str(endpoint.get("base_url") or "").rstrip("/")
+    model = str(endpoint.get("model") or "")
+    if not base or not model:
+        return None
+    url = base if base.endswith("/decisions") else base + "/decisions"
+    input_text = "\n".join(
+        f"{index}. {label}" for index, label in enumerate(labels, start=1)
+    )
+    questions: dict[str, object] = {}
+    for index in range(1, len(labels) + 1):
+        for genre in CANONICAL_GENRES:
+            questions[f"{index}__{genre}"] = {
+                "type": "noul",
+                "instructions": f"Eintrag {index}: Gehört dieser Eintrag zum Genre '{genre}'?",
+                "criteria": {
+                    "true_description": f"Der Eintrag {index} ist eindeutig dem Genre {genre} zuzuordnen.",
+                    "false_description": f"Der Eintrag {index} ist nicht dem Genre {genre} zuzuordnen.",
+                },
+            }
+    headers = {"Content-Type": "application/json"}
+    api_key = str(endpoint.get("api_key") or "")
+    if api_key:
+        headers["x-goog-api-key"] = api_key
+    timeout = float(endpoint.get("timeout_seconds") or 30.0)
+    try:
+        response = httpx.post(
+            url,
+            json={"model": model, "input": input_text, "questions": questions},
+            headers=headers,
+            timeout=timeout,
+        )
+    except httpx.HTTPError:
+        return None
+    if response.status_code >= 400:
+        return None
+    try:
+        answers = response.json().get("answers") or {}
+    except ValueError:
+        return None
+    result: dict[int, list[str]] = {}
+    for index in range(1, len(labels) + 1):
+        scored: list[tuple[float, str]] = []
+        for genre in CANONICAL_GENRES:
+            answer = answers.get(f"{index}__{genre}")
+            if not isinstance(answer, dict):
+                continue
+            probability = answer.get("noul")
+            if isinstance(probability, (int, float)) and probability >= 0.5:
+                scored.append((float(probability), genre))
+        scored.sort(reverse=True)
+        result[index] = [genre for _probability, genre in scored[:3]]
+    return result
+
+
+def _llm_genre_batch(
+    endpoints: Sequence[Mapping[str, object]],
+    labels: Sequence[str],
+    prompt: str,
+) -> dict[int, list[str]]:
+    """Run one genre batch over the configured decision/chat endpoints."""
+    for endpoint in endpoints:
+        if endpoint.get("api") == "decisions":
+            parsed = _decisions_genre_batch(endpoint, labels)
+            if parsed is not None:
+                return parsed
+            continue
+        answer = asyncio.run(
+            _llm_chat_content(
+                [dict(endpoint)],
+                [
+                    {"role": "system", "content": "Antworte ausschließlich mit JSON."},
+                    {"role": "user", "content": prompt},
+                ],
+            )
+        )
+        parsed = _parse_llm_genres(answer, len(labels))
+        if parsed:
+            return parsed
+    return {}
+
+
 def _run_genre_prefill(
     service,
     series_tv_genres: Mapping[str, Sequence[str]] | None = None,
@@ -4264,23 +4349,12 @@ def _run_genre_prefill(
                     for index, (_key, _paths, label) in enumerate(chunk, start=1)
                 )
                 prompt = _genre_prompt(template, numbered)
+                labels = [label for _key, _paths, label in chunk]
                 try:
-                    answer = asyncio.run(
-                        _llm_chat_content(
-                            llm_endpoints,
-                            [
-                                {
-                                    "role": "system",
-                                    "content": "Antworte ausschließlich mit JSON.",
-                                },
-                                {"role": "user", "content": prompt},
-                            ],
-                        )
-                    )
+                    parsed = _llm_genre_batch(llm_endpoints, labels, prompt)
                 except Exception as exc:  # noqa: BLE001 - one batch must not stop the job
                     logging.getLogger(__name__).warning("Genre-LLM batch failed: %s", exc)
                     continue
-                parsed = _parse_llm_genres(answer, len(chunk))
                 state["done"] = start + len(chunk)
                 for index, (key, paths, _label) in enumerate(chunk, start=1):
                     values = parsed.get(index, [])

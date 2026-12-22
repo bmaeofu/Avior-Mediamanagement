@@ -540,7 +540,7 @@ class ChatEndpoint(StrictModel):
     model: str
     # "openai" posts to /chat/completions, "ollama" to the native /api/chat.
     # Only the native API honours num_ctx per request.
-    api: Literal["openai", "ollama"] = "openai"
+    api: Literal["openai", "ollama", "decisions"] = "openai"
     # Bearer token for an OpenAI-compatible host (Gemini's compatibility API,
     # a hosted gateway). A local Ollama needs none.
     api_key: str | None = None
@@ -566,7 +566,7 @@ class ChatEndpoint(StrictModel):
 class ChatConfig(StrictModel):
     base_url: str | None = None
     model: str | None = None
-    api: Literal["openai", "ollama"] = "openai"
+    api: Literal["openai", "ollama", "decisions"] = "openai"
     # Bearer token of the primary host; the fallback carries its own.
     api_key: str | None = None
     # Default budgets for a host that names none of its own.

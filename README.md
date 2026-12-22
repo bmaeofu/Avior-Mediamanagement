@@ -215,18 +215,18 @@ Environment variables (Komodo) override the YAML file, so a stack setting these 
 | `LLM_CHAT_RESULT_CHARS` | `4000` | maximum characters of one tool result sent to the model, shared by both | `4000`; requests are trimmed to `num_ctx` regardless |
 | `LLM_CHAT_HISTORY_MESSAGES` | `12` | maximum conversation messages sent with the next turn, shared by both | `12` |
 | `LLM_CHAT_ALLOW_QUERIES` | `true` | offer the free-form `query` procedure (allow-listed fields over library, EPG decisions and timers); off suits a small model | `false` for an 8B model, `true` for a hosted one |
-| `LLM_DECISION_BASE_URL` | falls back to chat | address of the primary decision model (genre prefill) | `https://generativelanguage.googleapis.com/v1beta/openai` |
+| `LLM_DECISION_BASE_URL` | falls back to chat | address of the primary decision model (genre prefill) | `https://generativelanguage.googleapis.com/v1beta` |
 | `LLM_DECISION_MODEL` | falls back to chat | model for classification/decision tasks | `gemini-decision-2`, `gemini-decision-1` |
-| `LLM_DECISION_API` | `openai` | protocol of the decision host, same values as the chat | `openai` for Gemini, `ollama` for a local host |
+| `LLM_DECISION_API` | `openai` | protocol of the decision host; `decisions` posts to `/decisions` | `decisions` for Gemini Decision, `openai`/`ollama` for chat models |
 | `LLM_DECISION_API_KEY` | unset | bearer token of the decision host | the key from aistudio.google.com |
 | `LLM_DECISION_NUM_CTX` | model default | context window of the decision request | leave empty for a hosted model |
 | `LLM_DECISION_REASONING_EFFORT` | model default | reasoning budget of the decision model | `none` |
 | `LLM_DECISION_THINK` | unset | alias for the decision reasoning switch | leave empty when `..._REASONING_EFFORT` is set |
 | `LLM_DECISION_TIMEOUT_SECONDS` | 30 | first-attempt budget of the decision host | `30` |
 | `LLM_DECISION_SLOW_TIMEOUT_SECONDS` | 90 | retry budget of the decision host | `90` |
-| `LLM_DECISION_FALLBACK_BASE_URL` | unset | address of the second decision host | `https://generativelanguage.googleapis.com/v1beta/openai` |
+| `LLM_DECISION_FALLBACK_BASE_URL` | unset | address of the second decision host | `https://generativelanguage.googleapis.com/v1beta` |
 | `LLM_DECISION_FALLBACK_MODEL` | unset | model of the second decision host | `gemini-decision-1` |
-| `LLM_DECISION_FALLBACK_API` | unset | protocol of the second decision host | `openai` |
+| `LLM_DECISION_FALLBACK_API` | unset | protocol of the second decision host | `decisions` |
 | `LLM_DECISION_FALLBACK_API_KEY` | unset | bearer token of the second decision host | the key from aistudio.google.com |
 | `LLM_DECISION_FALLBACK_NUM_CTX` | unset | context window of the second decision host | leave empty for a hosted model |
 | `LLM_DECISION_FALLBACK_REASONING_EFFORT` | inherits the primary | reasoning budget of the second decision host | `none` |
