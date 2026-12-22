@@ -43,22 +43,37 @@ const active = computed(
   () => (props.from !== null && props.from !== "") || (props.to !== null && props.to !== ""),
 );
 
-function display(value: RangeValue): string {
-  if (value === null || value === "") return "";
-  if (props.kind === "date") {
-    const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(value));
-    if (match) return `${match[3]}.${match[2]}.${match[1]}`;
-  }
-  return String(value);
+function dateParts(value: RangeValue): [string, string, string] | null {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(value ?? ""));
+  return match ? [match[1], match[2], match[3]] : null;
 }
 
-const summary = computed(() => {
+function display(value: RangeValue): string {
+  const parts = dateParts(value);
+  return parts ? `${parts[2]}.${parts[1]}.${parts[0]}` : String(value ?? "");
+}
+
+const fullSummary = computed(() => {
   const from = display(props.from);
   const to = display(props.to);
   const unit = props.unit ? ` ${props.unit}` : "";
   if (from && to) return `${from}–${to}${unit}`;
   if (from) return `≥ ${from}${unit}`;
   if (to) return `≤ ${to}${unit}`;
+  return "—";
+});
+
+const summary = computed(() => {
+  if (props.kind !== "date") return fullSummary.value;
+  const from = dateParts(props.from);
+  const to = dateParts(props.to);
+  const short = (parts: [string, string, string]) => `${parts[2]}.${parts[1]}.`;
+  if (from && to) {
+    if (from[0] === to[0]) return `${short(from)}–${display(props.to)}`;
+    return `${from[2]}.${from[1]}.${from[0].slice(2)}–${to[2]}.${to[1]}.${to[0].slice(2)}`;
+  }
+  if (from) return `≥ ${display(props.from)}`;
+  if (to) return `≤ ${display(props.to)}`;
   return "—";
 });
 
@@ -97,7 +112,8 @@ function clear(): void {
           variant="outlined"
           :color="active ? 'primary' : undefined"
           class="range-chip"
-          :aria-label="`${label}: ${summary}`"
+          :aria-label="`${label}: ${fullSummary}`"
+          :title="`${label}: ${fullSummary}`"
         >
           <span class="range-chip-label">{{ label }}</span>
           <span class="range-chip-value">{{ summary }}</span>
@@ -179,25 +195,41 @@ function clear(): void {
 
 <style scoped>
 .range-chip {
-  justify-content: space-between;
-  gap: 6px;
   text-transform: none;
   letter-spacing: normal;
-  min-height: 40px;
+  min-height: 46px;
+  width: 100%;
+  padding-inline: 10px;
+}
+
+.range-chip :deep(.v-btn__content) {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  width: 100%;
+  gap: 0;
 }
 
 .range-chip-label,
 .range-chip-value {
+  display: block;
+  max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  text-align: left;
 }
 
 .range-chip-label {
+  font-size: 12px;
+  line-height: 15px;
   color: var(--text-secondary, var(--muted));
 }
 
 .range-chip-value {
+  font-size: 13px;
+  line-height: 17px;
   font-weight: 600;
 }
 
