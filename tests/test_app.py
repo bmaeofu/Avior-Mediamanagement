@@ -5671,10 +5671,14 @@ def test_genre_prefill_asks_llm_for_unresolved_film(monkeypatch) -> None:
 
     async def fake_chat(endpoints, messages):
         assert "Krimi-Sammlung" in messages[1]["content"]
+        assert "Beschreibung: Ein Krimi über einen Ermittler." in messages[1]["content"]
         return '{"1": {"genres": ["Krimi", "Drama"]}}'
 
     monkeypatch.setattr(app_module, "_llm_chat_content", fake_chat)
     monkeypatch.setattr(app_module, "grounded_genres", lambda *args, **kwargs: {})
+    monkeypatch.setattr(
+        app_module, "_genre_description", lambda _path: "Ein Krimi über einen Ermittler."
+    )
     path = "/media/tv/KrimiHD/Ein Film.mkv"
     written: list[dict[str, object]] = []
     cached: list[tuple[object, ...]] = []
@@ -5698,6 +5702,7 @@ def test_genre_prefill_asks_llm_for_unresolved_film(monkeypatch) -> None:
     app_module._run_genre_prefill(service, {}, [{"base_url": "x", "model": "m"}])
 
     assert cached
+    assert cached[0][-1] == 2
     assert written == [
         {
             "path": path,

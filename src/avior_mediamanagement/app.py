@@ -58,6 +58,7 @@ try:
     from movie_metadata import __version__ as _MOVIE_LIBRARY_VERSION
 except Exception:  # noqa: BLE001 - the marker must not break the session
     _MOVIE_LIBRARY_VERSION = ""
+from movie_metadata.metadata import extract_txt_metadata
 _CONTENT_HASH: str | None = None
 # The image writes the commit it was built from here; the checkout does too.
 _DEPLOY_FILES = (
@@ -3991,6 +3992,21 @@ async def _llm_suggested_titles_batch(
     return by_name
 
 
+GENRE_PROMPT_VERSION = 2
+
+
+def _genre_description(path: str, limit: int = 400) -> str:
+    """The .txt/.log description of one recording, trimmed for the prompt."""
+    try:
+        meta = extract_txt_metadata(str(Path(path).with_suffix("")))
+    except Exception:  # noqa: BLE001 - a missing sidecar must not stop the job
+        return ""
+    if not meta:
+        return ""
+    text = " ".join(str(meta.get("description") or "").split())
+    return text[:limit]
+
+
 def _run_genre_prefill(
     service,
     series_tv_genres: Mapping[str, Sequence[str]] | None = None,
@@ -4059,10 +4075,18 @@ def _run_genre_prefill(
                     paths = [record.path for record in records]
                     if any(path in verdicts for path in paths):
                         continue
-                    titles = ", ".join(Path(path).stem for path in paths[:8])
-                    items.append(
-                        (key, paths, f"Serie: {names.get(key, key)} | Episoden: {titles}")
-                    )
+                    episode_labels: list[str] = []
+                    for path in paths[:8]:
+                        row = rows.get(path) or {}
+                        info = str(row.get("info_line") or "").strip()[:120]
+                        stem = Path(path).stem
+                        episode_labels.append(f"{stem} [EPG: {info}]" if info else stem)
+                    titles = ", ".join(episode_labels)
+                    description = _genre_description(paths[0]) if paths else ""
+                    label = f"Serie: {names.get(key, key)} | Episoden: {titles}"
+                    if description:
+                        label += f" | Beschreibung: {description}"
+                    items.append((key, paths, label))
             series_paths = {path for _key, paths, _label in items for path in paths}
             for movie in library.movies:
                 path = movie.path.as_posix()
@@ -4070,14 +4094,16 @@ def _run_genre_prefill(
                     continue
                 row = rows.get(path) or {}
                 info = str(row.get("info_line") or "").strip()[:160]
-                items.append(
-                    (path, [path], f"Film: {movie.path.stem} | EPG: {info}")
-                )
+                description = _genre_description(path)
+                label = f"Film: {movie.path.stem} | EPG: {info}"
+                if description:
+                    label += f" | Beschreibung: {description}"
+                items.append((path, [path], label))
 
             cached_items: list[tuple[str, list[str], list[str]]] = []
             unresolved: list[tuple[str, list[str], str]] = []
             for key, paths, label in items:
-                cached = service.library_metadata.llm_genre(key, model)
+                cached = service.library_metadata.llm_genre(key, model, GENRE_PROMPT_VERSION)
                 if cached is None:
                     unresolved.append((key, paths, label))
                 else:
@@ -4105,7 +4131,7 @@ def _run_genre_prefill(
                     + ", ".join(CANONICAL_GENRES)
                     + ". Eine Krimi-Sammlung ist ein Ablageort, kein Genre: "
                     "ein Krimi kann auch Drama oder Thriller sein. Nur Genres, "
-                    "die aus Titel, Episoden und EPG sicher folgen; im Zweifel "
+                    "die aus Titel, Episoden, EPG und Beschreibung sicher folgen; im Zweifel "
                     "'unknown'. Antworte ausschließlich mit JSON der Form "
                     '{"1": {"genres": ["Krimi", "Drama"]}, "2": {"genres": ["unknown"]}}.\n'
                     + numbered
@@ -4130,7 +4156,7 @@ def _run_genre_prefill(
                 state["done"] = start + len(chunk)
                 for index, (key, paths, _label) in enumerate(chunk, start=1):
                     values = parsed.get(index, [])
-                    service.library_metadata.set_llm_genre(key, model, values)
+                    service.library_metadata.set_llm_genre(key, model, values, GENRE_PROMPT_VERSION)
                     for path in paths:
                         row = rows.get(path) or {}
                         updates.append(
