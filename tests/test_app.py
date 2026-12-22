@@ -5722,6 +5722,7 @@ def test_genre_prefill_asks_llm_for_unresolved_film(monkeypatch) -> None:
         assert "Titel: Ein Film" in messages[1]["content"]
         assert "Genre (EPG): Krimi" in messages[1]["content"]
         assert "Land: Deutschland" in messages[1]["content"]
+        assert "Sender:" not in messages[1]["content"]
         assert "Beschreibung: Ein Krimi über einen Ermittler." in messages[1]["content"]
         return '{"1": {"genres": ["Krimi", "Drama"]}}'
 

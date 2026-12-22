@@ -4033,7 +4033,7 @@ async def _llm_suggested_titles_batch(
 DEFAULT_GENRE_PROMPT = (
     "Ordne jeden Eintrag maximal drei Genres aus dieser Liste zu: {genres}. "
     "Eine Krimi-Sammlung ist ein Ablageort, kein Genre: ein Krimi kann auch Drama oder Thriller sein. "
-    "Nur Genres, die aus den gelieferten Angaben (Titel, Episoden, EPG, Beschreibung, Land, Jahr, Sender, Laufzeit, NFO) "
+    "Nur Genres, die aus den gelieferten Angaben (Titel, Episoden, EPG, Beschreibung, Land, Jahr, Laufzeit, NFO) "
     "sicher folgen; im Zweifel 'unknown'. Antworte ausschließlich mit JSON der Form "
     '{"1": {"genres": ["Krimi", "Drama"]}, "2": {"genres": ["unknown"]}}.\n{items}'
 )
@@ -4056,7 +4056,6 @@ def _genre_sidecar_context(path: str) -> dict[str, object]:
         "year": meta.get("year"),
         "description": " ".join(str(meta.get("description") or "").split()),
         "duration": meta.get("duration"),
-        "channel": str(meta.get("channel") or "").strip(),
         "countries": meta.get("countries") or [],
         "genre": str(meta.get("genre") or "").strip(),
         "bracketed": str(meta.get("bracketed_text_from_infoline") or "").strip(),
@@ -4112,7 +4111,6 @@ def _genre_context_parts(
     else:
         add("Land", countries)
     add("Jahr", sidecar.get("year") or row.get("year"))
-    add("Sender", sidecar.get("channel"))
     if sidecar.get("duration"):
         add("Laufzeit", f"{sidecar.get('duration')} min")
     add("Originaltitel", sidecar.get("bracketed"))
