@@ -72,7 +72,7 @@ export const NAV_TABS: readonly NavTab[] = [
   { value: "movie-db", title: "Film database", icon: "mdi-movie-open-star-outline" },
   { value: "mediathek", title: "Mediathek", icon: "mdi-television" },
   { value: "decisions", title: "Timer planning", icon: "mdi-format-list-checks" },
-  { value: "clean", title: "Clean Recording drive", icon: "mdi-broom" },
+  { value: "maintenance", title: "Maintenance", icon: "mdi-wrench-outline" },
   { value: "timers", title: "Timers", icon: "mdi-timer-outline" },
   { value: "history", title: "History", icon: "mdi-history" },
   { value: "log", title: "Log", icon: "mdi-alert-decagram-outline" },

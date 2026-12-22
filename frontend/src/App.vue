@@ -21,7 +21,7 @@ import { t, tServer } from "./i18n";
 import ChatView from "./views/ChatView.vue";
 import ConfigView from "./views/ConfigView.vue";
 import HistoryView from "./views/HistoryView.vue";
-import HousekeepingView from "./views/HousekeepingView.vue";
+import MaintenanceView from "./views/MaintenanceView.vue";
 import LibraryView from "./views/LibraryView.vue";
 import LogView from "./views/LogView.vue";
 import MovieDbView from "./views/MovieDbView.vue";
@@ -48,7 +48,7 @@ const TAB_COMPONENTS: Record<string, Component> = {
   library: LibraryView,
   "movie-db": MovieDbView,
   mediathek: MediathekView,
-  clean: HousekeepingView,
+  maintenance: MaintenanceView,
   decisions: PlanningView,
   timers: TimersView,
   users: UserAdmin,

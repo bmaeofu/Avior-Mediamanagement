@@ -669,6 +669,41 @@ export async function getLibrarySidecar(path: string, kind: string): Promise<str
   return response.text();
 }
 
+export interface ScrapeDiscrepancyRow {
+  path: string;
+  year: number | null;
+  nfo_year: number | null;
+  txt_year: number | null;
+  nfo_runtime: number | null;
+  txt_runtime: number | null;
+  nfo_score: number | null;
+  info_line: string | null;
+  tmdb_id: string | null;
+  genre: string | null;
+  content_genres: string | null;
+  resolution: string | null;
+  log_status: string | null;
+}
+
+export interface ScrapeDiscrepanciesResponse {
+  rows: ScrapeDiscrepancyRow[];
+  total: number;
+}
+
+export function getScrapeDiscrepancies(params: {
+  limit?: number;
+  offset?: number;
+  sort?: string;
+  order?: "asc" | "desc";
+  root?: string;
+}): Promise<ScrapeDiscrepanciesResponse> {
+  const qs = new URLSearchParams();
+  for (const [key, value] of Object.entries(params)) {
+    if (value !== undefined && value !== "") qs.set(key, String(value));
+  }
+  return request(`/api/library/scrape-discrepancies?${qs.toString()}`);
+}
+
 export function getPoolReports(): Promise<PoolTasks> {
   return request("/api/maintenance/pools");
 }

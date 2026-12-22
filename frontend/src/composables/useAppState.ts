@@ -192,7 +192,7 @@ export function createAppState() {
       if (library.librarySection.value === "series") void library.loadSeriesCatalog();
       else library.ensureLibraryLoaded();
     }
-    if (tab === "clean") housekeeping.ensurePoolsScanned();
+    if (tab === "maintenance") housekeeping.ensurePoolsScanned();
     if (tab === "log") void log.loadLog();
     if (tab === "chat") chat.ensureChatLoaded();
   });
