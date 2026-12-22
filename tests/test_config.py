@@ -440,6 +440,37 @@ def test_decision_model_env_overrides_and_fallback(tmp_path) -> None:
     assert loaded.llm.genre_prompt == "Custom {genres} :: {items}"
 
 
+def test_decision_model_alone_uses_the_decisions_endpoint(tmp_path) -> None:
+    """A Gemini Decision model name selects the Decisions API and its host."""
+    import shutil
+
+    from avior_mediamanagement.config import load_config
+
+    config = tmp_path / "config.yaml"
+    shutil.copy("config.example.yaml", config)
+
+    loaded = load_config(
+        config,
+        {
+            "LLM_DECISION_MODEL": "gemini-decision-2",
+            "LLM_DECISION_REASONING_EFFORT": "none",
+            "LLM_DECISION_FALLBACK_MODEL": "gemini-decision-1",
+        },
+    )
+
+    assert loaded.llm.decision is not None
+    assert loaded.llm.decision.model == "gemini-decision-2"
+    assert loaded.llm.decision.api == "decisions"
+    assert loaded.llm.decision.base_url == "https://generativelanguage.googleapis.com/v1beta"
+    assert loaded.llm.decision.fallback is not None
+    assert loaded.llm.decision.fallback.model == "gemini-decision-1"
+    assert loaded.llm.decision.fallback.api == "decisions"
+    assert (
+        loaded.llm.decision.fallback.base_url
+        == "https://generativelanguage.googleapis.com/v1beta"
+    )
+
+
 def test_the_fallback_inherits_the_reasoning_switch(tmp_path) -> None:
     """One setting, every host: a fallback that thinks for a minute is a surprise."""
     import shutil

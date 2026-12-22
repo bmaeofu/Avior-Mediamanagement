@@ -1034,7 +1034,47 @@ def load_config(path: str | Path, environ: Mapping[str, str] | None = None) -> A
     ).lower()
     if fallback_effort:
         decision_fallback["reasoning"] = fallback_effort
+    # A decision model configured without an explicit endpoint inherits the
+    # chat's host (README: base_url/model fall back to chat). Gemini Decision
+    # models live on the dedicated Decisions API, not on the OpenAI-compatible
+    # endpoint, so their model name selects that protocol and its default host.
+    if decision:
+        if not decision.get("api") and str(decision.get("model") or "").startswith(
+            "gemini-decision-"
+        ):
+            decision["api"] = "decisions"
+        if not decision.get("base_url"):
+            if decision.get("api") == "decisions":
+                decision["base_url"] = "https://generativelanguage.googleapis.com/v1beta"
+            elif chat.get("base_url"):
+                decision["base_url"] = chat["base_url"]
+            elif llm.get("base_url"):
+                decision["base_url"] = llm["base_url"]
+        if not decision.get("model") and chat.get("model"):
+            decision["model"] = chat["model"]
+        if not decision.get("api_key") and chat.get("api_key"):
+            decision["api_key"] = chat["api_key"]
     if decision_fallback:
+        if not decision_fallback.get("api") and str(
+            decision_fallback.get("model") or ""
+        ).startswith("gemini-decision-"):
+            decision_fallback["api"] = "decisions"
+        if not decision_fallback.get("base_url"):
+            if decision_fallback.get("api") == "decisions":
+                decision_fallback["base_url"] = (
+                    "https://generativelanguage.googleapis.com/v1beta"
+                )
+            elif decision.get("base_url"):
+                decision_fallback["base_url"] = decision["base_url"]
+            elif chat.get("base_url"):
+                decision_fallback["base_url"] = chat["base_url"]
+        if not decision_fallback.get("model") and decision.get("model"):
+            decision_fallback["model"] = decision["model"]
+        if not decision_fallback.get("api_key"):
+            if decision.get("api_key"):
+                decision_fallback["api_key"] = decision["api_key"]
+            elif chat.get("api_key"):
+                decision_fallback["api_key"] = chat["api_key"]
         decision["fallback"] = decision_fallback
     if decision:
         llm["decision"] = decision
