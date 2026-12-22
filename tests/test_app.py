@@ -5732,6 +5732,44 @@ def test_decisions_genre_batch_reads_noul_probabilities(monkeypatch) -> None:
     assert "1__g4" in captured["json"]["questions"]
 
 
+def test_decisions_genre_batch_returns_none_on_http_error(monkeypatch) -> None:
+    import avior_mediamanagement.app as app_module
+
+    class FakeResponse:
+        status_code = 400
+        text = "bad decision request"
+
+    monkeypatch.setattr(
+        app_module.httpx, "post", lambda *args, **kwargs: FakeResponse()
+    )
+    assert (
+        app_module._decisions_genre_batch(
+            {
+                "base_url": "https://generativelanguage.googleapis.com/v1beta",
+                "model": "gemini-decision-2",
+                "api": "decisions",
+                "api_key": "test-key",
+            },
+            ["Film: X"],
+        )
+        is None
+    )
+    assert (
+        app_module._llm_genre_batch(
+            [
+                {
+                    "base_url": "https://generativelanguage.googleapis.com/v1beta",
+                    "model": "gemini-decision-2",
+                    "api": "decisions",
+                }
+            ],
+            ["Film: X"],
+            "prompt",
+        )
+        is None
+    )
+
+
 def test_llm_genres_parser_takes_only_canonical_answers() -> None:
     from avior_mediamanagement.app import _parse_llm_genres
 
@@ -5815,3 +5853,41 @@ def test_genre_prefill_asks_llm_for_unresolved_film(monkeypatch) -> None:
             "genre_checked": 1,
         }
     ]
+
+
+def test_genre_prefill_does_not_cache_failed_llm_batch(monkeypatch) -> None:
+    import avior_mediamanagement.app as app_module
+    from pathlib import Path
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(app_module, "grounded_genres", lambda *args, **kwargs: {})
+    monkeypatch.setattr(app_module, "_llm_genre_batch", lambda *args: None)
+    path = "/media/tv/FilmeHD/Ein Film.mkv"
+    written: list[dict[str, object]] = []
+    cached: list[tuple[object, ...]] = []
+    service = SimpleNamespace(
+        last_library=SimpleNamespace(movies=[SimpleNamespace(path=Path(path))]),
+        library_metadata_worker=SimpleNamespace(
+            lock=threading.RLock(),
+            rows={path: {"video_mtime": 1.0}},
+        ),
+        works=SimpleNamespace(path_genres=lambda: {}),
+        series_catalog_base=lambda: None,
+        config=SimpleNamespace(
+            series=SimpleNamespace(episode_patterns=()),
+            llm=SimpleNamespace(genre_prompt=None),
+        ),
+        library_metadata=SimpleNamespace(
+            llm_genre=lambda *args: None,
+            set_llm_genre=lambda *args: cached.append(args),
+            update_genres_batch=lambda rows: written.extend(rows),
+        ),
+        genre_prefill={"running": True},
+    )
+
+    app_module._run_genre_prefill(service, {}, [{"base_url": "x", "model": "m"}])
+
+    assert cached == []
+    assert written == []
+    assert service.genre_prefill["running"] is False
+    assert service.genre_prefill["failed"] == 1

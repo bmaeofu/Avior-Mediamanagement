@@ -427,6 +427,12 @@ def test_decision_model_env_overrides_and_fallback(tmp_path) -> None:
             "LLM_DECISION_FALLBACK_MODEL": "gemini-decision-1",
             "LLM_DECISION_FALLBACK_API": "openai",
             "LLM_GENRE_PROMPT": "Custom {genres} :: {items}",
+            "LLM_DECISION_RPM": "200",
+            "LLM_DECISION_TPM": "50000",
+            "LLM_DECISION_RPD": "10000",
+            "LLM_DECISION_FALLBACK_RPM": "180",
+            "LLM_DECISION_FALLBACK_TPM": "45000",
+            "LLM_DECISION_FALLBACK_RPD": "9000",
         },
     )
 
@@ -434,9 +440,15 @@ def test_decision_model_env_overrides_and_fallback(tmp_path) -> None:
     assert loaded.llm.decision.model == "gemini-decision-2"
     assert loaded.llm.decision.api_key == "test-key"
     assert loaded.llm.decision.reasoning == "none"
+    assert loaded.llm.decision.rpm_limit == 200
+    assert loaded.llm.decision.tpm_limit == 50000
+    assert loaded.llm.decision.rpd_limit == 10000
     assert loaded.llm.decision.fallback is not None
     assert loaded.llm.decision.fallback.model == "gemini-decision-1"
     assert loaded.llm.decision.fallback.reasoning == "none"
+    assert loaded.llm.decision.fallback.rpm_limit == 180
+    assert loaded.llm.decision.fallback.tpm_limit == 45000
+    assert loaded.llm.decision.fallback.rpd_limit == 9000
     assert loaded.llm.genre_prompt == "Custom {genres} :: {items}"
 
 

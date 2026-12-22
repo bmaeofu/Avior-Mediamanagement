@@ -548,6 +548,11 @@ class ChatEndpoint(StrictModel):
     # seconds, a local one on a long list query may need the full minute.
     timeout_seconds: float | None = Field(default=None, gt=0, le=600)
     slow_timeout_seconds: float | None = Field(default=None, gt=0, le=900)
+    # Optional Decisions API rate limits (requests/minute, tokens/minute,
+    # requests/day). None uses the free-tier guards in app.py.
+    rpm_limit: int | None = Field(default=None, ge=1)
+    tpm_limit: int | None = Field(default=None, ge=1)
+    rpd_limit: int | None = Field(default=None, ge=1)
     # Context window for this request; None keeps the model's own default.
     # Only used with api: ollama.
     num_ctx: int | None = Field(default=None, ge=512, le=131072)
@@ -584,6 +589,11 @@ class ChatConfig(StrictModel):
     num_ctx: int | None = Field(default=None, ge=512, le=131072)
     reasoning: Literal["none", "minimal", "low", "medium", "high"] | None = None
     fallback: ChatEndpoint | None = None
+    # Optional Decisions API rate limits (requests/minute, tokens/minute,
+    # requests/day). None uses the free-tier guards in app.py.
+    rpm_limit: int | None = Field(default=None, ge=1)
+    tpm_limit: int | None = Field(default=None, ge=1)
+    rpd_limit: int | None = Field(default=None, ge=1)
     # The first attempt against each endpoint may take this long. An average
     # answer finishes in under ten seconds; a host that has not answered after
     # thirty is either busy or cold, and the next endpoint is tried. Only when
@@ -630,6 +640,9 @@ class ChatConfig(StrictModel):
             reasoning=self.reasoning,
             timeout_seconds=self.timeout_seconds,
             slow_timeout_seconds=self.slow_timeout_seconds,
+            rpm_limit=self.rpm_limit,
+            tpm_limit=self.tpm_limit,
+            rpd_limit=self.rpd_limit,
         )
 
 
@@ -1003,6 +1016,12 @@ def load_config(path: str | Path, environ: Mapping[str, str] | None = None) -> A
         decision["timeout_seconds"] = value
     if value := decision_env("SLOW_TIMEOUT_SECONDS"):
         decision["slow_timeout_seconds"] = value
+    if value := decision_env("RPM"):
+        decision["rpm_limit"] = value
+    if value := decision_env("TPM"):
+        decision["tpm_limit"] = value
+    if value := decision_env("RPD"):
+        decision["rpd_limit"] = value
     think = decision_env("THINK").lower()
     if think in {"false", "0", "no", "off"}:
         decision["reasoning"] = "none"
@@ -1027,6 +1046,12 @@ def load_config(path: str | Path, environ: Mapping[str, str] | None = None) -> A
         decision_fallback["timeout_seconds"] = value
     if value := decision_env("FALLBACK_SLOW_TIMEOUT_SECONDS"):
         decision_fallback["slow_timeout_seconds"] = value
+    if value := decision_env("FALLBACK_RPM"):
+        decision_fallback["rpm_limit"] = value
+    if value := decision_env("FALLBACK_TPM"):
+        decision_fallback["tpm_limit"] = value
+    if value := decision_env("FALLBACK_RPD"):
+        decision_fallback["rpd_limit"] = value
     fallback_think = decision_env("FALLBACK_THINK").lower()
     fallback_effort = "none" if fallback_think in {"false", "0", "no", "off"} else ""
     fallback_effort = (
