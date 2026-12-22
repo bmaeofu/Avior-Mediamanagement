@@ -4087,7 +4087,6 @@ def _genre_context_parts(
     row: Mapping[str, object],
     *,
     description_limit: int = 1000,
-    skip_title: str | None = None,
 ) -> list[str]:
     sidecar = _genre_sidecar_context(path)
     nfo = _genre_nfo_context(path)
@@ -4101,7 +4100,7 @@ def _genre_context_parts(
             parts.append(f"{key}: {text}")
 
     title = str(sidecar.get("title") or row.get("txt_title") or "").strip()
-    if title and title != Path(path).stem and title != skip_title:
+    if title:
         add("Titel", title)
     info = str(row.get("info_line") or sidecar.get("info_line") or "").strip()
     if info:
@@ -4224,11 +4223,9 @@ def _run_genre_prefill(
                         first = paths[0]
                         first_row = rows.get(first) or {}
                         series_title = str(first_row.get("txt_series") or "").strip()
-                        if series_title and series_title != series_name:
+                        if series_title:
                             parts.append(f"Serien-Titel: {series_title}")
-                        parts.extend(
-                            _genre_context_parts(first, first_row, skip_title=series_name)
-                        )
+                        parts.extend(_genre_context_parts(first, first_row))
                     items.append((key, paths, " | ".join(parts)))
             series_paths = {path for _key, paths, _label in items for path in paths}
             for movie in library.movies:
