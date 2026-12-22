@@ -1069,12 +1069,12 @@ export const de: Record<string, string> = {
   "Matching broadcasts in the Mediathek": "Passende Sendungen in der Mediathek",
   Maintenance: "Wartung",
   "Scrape Discrepancies": "Scrape-Abweichungen",
-  "Stored differences between .nfo and the shared-library .txt/.log extraction: year difference over 2 years or runtime difference over 15 minutes. Nothing is changed automatically.":
-    "Gespeicherte Abweichungen zwischen .nfo und der Shared-Library-Extraktion aus .txt/.log: Jahresunterschied über 2 Jahre oder Laufzeitunterschied über 15 Minuten. Es wird nichts automatisch geändert.",
+  "Stored differences between .nfo and the shared-library .txt/.log extraction: year difference over 2 years or NFO/video runtime difference over 15 minutes. Nothing is changed automatically.":
+    "Gespeicherte Abweichungen zwischen .nfo und der Shared-Library-Extraktion aus .txt/.log: Jahresunterschied über 2 Jahre oder Laufzeitunterschied zwischen NFO und Video über 15 Minuten. Es wird nichts automatisch geändert.",
   "NFO year": "NFO-Jahr",
   "TXT year": "TXT-Jahr",
   "NFO runtime": "NFO-Laufzeit",
-  "TXT runtime": "TXT-Laufzeit",
+  "Video runtime": "Video-Laufzeit",
   "NFO score": "NFO-Score",
   Path: "Pfad",
   "TMDB ID": "TMDB-ID",
@@ -1082,4 +1082,16 @@ export const de: Record<string, string> = {
   "{count} discrepancy(s)": "{count} Abweichung(en)",
   "No scrape discrepancies found.": "Keine Scrape-Abweichungen gefunden.",
   "Showing the first {count} of {total} discrepancies": "Zeige die ersten {count} von {total} Abweichungen",
+  "Rescrape selected": "Auswahl neu scrapen",
+  "Rescraping {progress}": "Scrape läuft: {progress}",
+  "Rescrape selected recordings": "Ausgewählte Aufnahmen neu scrapen",
+  "Delete .nfo": ".nfo löschen",
+  "Delete .nfo files?": ".nfo-Dateien löschen?",
+  "Delete the .nfo files of the selected recordings": "Die .nfo-Dateien der ausgewählten Aufnahmen löschen",
+  "This deletes the .nfo sidecar of {count} selected recording(s). The video and all other sidecars stay untouched.":
+    "Dies löscht die .nfo-Begleitdatei von {count} ausgewählten Aufnahme(n). Das Video und alle anderen Begleitdateien bleiben unberührt.",
+  "{count} .nfo file(s) deleted.": "{count} .nfo-Datei(en) gelöscht.",
+  "{count} more": "… {count} weitere",
+  "Filter {column}": "{column} filtern",
+  "Select rows first": "Zuerst Zeilen auswählen",
 };

@@ -21,6 +21,8 @@ const props = withDefaults(
     sortDesc?: boolean;
     /** Optional selection checkbox column (never sortable per AGENTS.md). */
     selectable?: boolean;
+    /** Optional second header row for per-column filter inputs. */
+    hasFilterRow?: boolean;
     selectedKeys?: ReadonlySet<string | number> | readonly (string | number)[];
     /** Optional right-aligned actions column (never sortable per AGENTS.md). */
     hasActions?: boolean;
@@ -45,6 +47,7 @@ const props = withDefaults(
     sortKey: undefined,
     sortDesc: undefined,
     selectable: false,
+    hasFilterRow: false,
     selectedKeys: undefined,
     hasActions: false,
     actionsLabel: "",
@@ -261,6 +264,11 @@ function onRowKeydown(row: T, event: KeyboardEvent): void {
             <th v-if="hasActions" class="dt-col-actions">
               {{ actionsLabel }}
             </th>
+          </tr>
+          <tr v-if="hasFilterRow" class="dt-filter-row">
+            <th v-if="selectable" class="dt-col-select" />
+            <slot name="filter-row" :columns="columns" />
+            <th v-if="hasActions" class="dt-col-actions" />
           </tr>
         </thead>
 

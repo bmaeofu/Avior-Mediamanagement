@@ -675,7 +675,7 @@ export interface ScrapeDiscrepancyRow {
   nfo_year: number | null;
   txt_year: number | null;
   nfo_runtime: number | null;
-  txt_runtime: number | null;
+  video_runtime: number | null;
   nfo_score: number | null;
   info_line: string | null;
   tmdb_id: string | null;
@@ -683,6 +683,7 @@ export interface ScrapeDiscrepancyRow {
   content_genres: string[];
   resolution: string | null;
   log_status: string | null;
+  play?: { name: string; url: string }[];
 }
 
 export interface ScrapeDiscrepanciesResponse {
@@ -696,12 +697,50 @@ export function getScrapeDiscrepancies(params: {
   sort?: string;
   order?: "asc" | "desc";
   root?: string;
+  filters?: Record<string, string>;
 }): Promise<ScrapeDiscrepanciesResponse> {
   const qs = new URLSearchParams();
   for (const [key, value] of Object.entries(params)) {
+    if (key === "filters") continue;
     if (value !== undefined && value !== "") qs.set(key, String(value));
   }
+  if (params.filters && Object.keys(params.filters).length) {
+    qs.set("filters", JSON.stringify(params.filters));
+  }
   return request(`/api/library/scrape-discrepancies?${qs.toString()}`);
+}
+
+export interface ScrapeRescrapeJob {
+  running: boolean;
+  total: number;
+  done: number;
+  ok: number;
+  failed: number;
+  current: string | null;
+  started_at: number | null;
+  finished_at: number | null;
+  error: string | null;
+  results: { ok: boolean; path: string; error?: string; tmdb_id?: number; title?: string; year?: string | null }[];
+}
+
+export function startScrapeRescrape(paths: string[]): Promise<ScrapeRescrapeJob> {
+  return request("/api/library/scrape-discrepancies/rescrape", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ paths }),
+  });
+}
+
+export function getScrapeRescrapeJob(): Promise<ScrapeRescrapeJob> {
+  return request("/api/library/scrape-discrepancies/rescrape");
+}
+
+export function deleteScrapeNfos(paths: string[]): Promise<{ deleted: string[]; errors: { path: string; error: string }[] }> {
+  return request("/api/library/scrape-discrepancies/delete-nfo", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ paths, confirm: true }),
+  });
 }
 
 export function getPoolReports(): Promise<PoolTasks> {

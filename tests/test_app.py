@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import threading
+import time
 from dataclasses import replace
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -553,6 +554,7 @@ def test_library_scrape_discrepancies_threshold_and_admin(tmp_path: Path) -> Non
                 "txt_year": txt_year,
                 "nfo_runtime": nfo_runtime,
                 "txt_runtime": txt_runtime,
+                "video_runtime": txt_runtime,
                 "nfo_score": score,
                 "info_line": None,
                 "tmdb_id": None,
@@ -603,6 +605,105 @@ def test_library_scrape_discrepancies_threshold_and_admin(tmp_path: Path) -> Non
         ).json()
         assert rooted["total"] == 1
         assert rooted["rows"][0]["path"] == "/media/tv/Film f.mkv"
+        filtered = client.get(
+            "/api/library/scrape-discrepancies",
+            params={"filters": '{"nfo_year": "1903"}'},
+        ).json()
+        assert [row["path"] for row in filtered["rows"]] == [
+            "/media/tv/Film a.mkv",
+            "/media/tv/Film h.mkv",
+        ]
+        assert "video_runtime" in filtered["rows"][0]
+
+
+def test_library_scrape_discrepancies_rescrape_and_delete_nfo(tmp_path: Path, monkeypatch) -> None:
+    from avior_mediamanagement import app as app_module
+
+    movie_path = tmp_path / "Film.mkv"
+    movie_path.write_bytes(b"video")
+    nfo_path = movie_path.with_suffix(".nfo")
+    nfo_path.write_text(
+        "<movie><year>1903</year><runtime>12</runtime></movie>", encoding="utf-8"
+    )
+    movie = MovieFile(
+        path=movie_path,
+        canonical_key=normalize_title("Film"),
+        aliases=(),
+        year=1903,
+        log_status="unknown",
+        metadata=None,
+        duration_seconds=None,
+        width=None,
+        height=None,
+        audio_codecs=(),
+        audio_channels=(),
+        modified=movie_path.stat().st_mtime,
+    )
+    library = build_index(
+        (movie,),
+        scanned_roots=(str(tmp_path),),
+        root_counts={str(tmp_path): 1},
+    )
+    config_path = tmp_path / "config.yaml"
+    write_config(config_path)
+    monkeypatch.setattr(app_module, "MEDIA_TV_ROOT", tmp_path)
+    calls: list[str] = []
+    monkeypatch.setattr(
+        app_module,
+        "rescrape_recording",
+        lambda path: calls.append(str(path))
+        or {"ok": True, "path": str(path), "tmdb_id": 1, "title": "Film", "year": "1999"},
+    )
+    app = create_app(
+        config_path,
+        tmp_path / "state",
+        client=FakeDvbms(),
+        library_scanner=lambda _roots, **_kwargs: library,
+        start_scheduler=False,
+    )
+    service = app.state.timer_service
+    service.last_library = library
+    service.library_metadata.upsert_batch(
+        [
+            {
+                "path": movie_path.as_posix(),
+                "video_mtime": movie.modified,
+                "year": 1903,
+                "nfo_year": 1903,
+                "txt_year": 1999,
+                "nfo_runtime": 12,
+                "video_runtime": 90,
+                "nfo_score": 12.5,
+                "log_status": "current",
+            }
+        ]
+    )
+    from fastapi.testclient import TestClient
+
+    with TestClient(app) as client:
+        client.post("/api/auth/login", json={"username": "admin", "password": "admin"})
+        started = client.post(
+            "/api/library/scrape-discrepancies/rescrape",
+            json={"paths": [movie_path.as_posix()]},
+        )
+        assert started.status_code == 200
+        for _ in range(200):
+            job = client.get("/api/library/scrape-discrepancies/rescrape").json()
+            if not job["running"]:
+                break
+            time.sleep(0.01)
+        assert job["ok"] == 1
+        assert [Path(value) for value in calls] == [movie_path]
+        deleted = client.post(
+            "/api/library/scrape-discrepancies/delete-nfo",
+            json={"paths": [movie_path.as_posix()], "confirm": True},
+        )
+        assert deleted.status_code == 200
+        assert not nfo_path.exists()
+        saved = service.library_metadata.get(movie_path.as_posix(), movie.modified)
+        assert saved is not None
+        assert saved["nfo_year"] is None
+        assert saved["nfo_runtime"] is None
 
 
 def test_library_metadata_filters_and_sorts_across_the_full_index(tmp_path: Path) -> None:

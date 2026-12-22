@@ -200,7 +200,10 @@ def test_missing_length_and_year_prefer_nfo_over_probe(tmp_path) -> None:
     assert saved["duration_minutes"] == 148
     assert saved["resolution"] == "1920x1080"
     assert saved["audio"] == "2.0"
-    assert calls == []
+    # The probe still runs for the real video runtime; the NFO runtime stays
+    # the displayed duration.
+    assert saved["video_runtime"] == 140
+    assert calls == [recording.path]
 
 
 def test_missing_length_without_nfo_uses_the_same_single_probe(tmp_path) -> None:
@@ -369,6 +372,62 @@ def test_worker_backfills_discrepancy_values_for_current_rows(tmp_path) -> None:
     assert saved["nfo_runtime"] == 12
     assert saved["txt_runtime"] == 90
     assert saved["nfo_score"] == 12.5
+
+
+def test_worker_backfills_video_runtime_for_nfo_rows(tmp_path) -> None:
+    recording = movie(tmp_path / "Film.mkv")
+    recording.path.with_suffix(".nfo").write_text(
+        "<movie><year>1903</year><runtime>12</runtime></movie>", encoding="utf-8"
+    )
+    library = build_index((recording,))
+    store = LibraryMetadataIndex(tmp_path / "metadata.sqlite")
+    store.upsert_batch(
+        [
+            {
+                "path": recording.path.as_posix(),
+                "video_mtime": recording.modified,
+                "year": 1903,
+                "series_name": "Film",
+                "series_name_source": "title",
+                "nfo_scanned": 1,
+                "tmdb_scanned": 1,
+                "txt_scanned": 1,
+                "probe_scanned": 1,
+                "year_checked": 1,
+                "discrepancy_scanned": 1,
+                "nfo_runtime": 12,
+                "video_runtime_scanned": 0,
+                "log_status": "current",
+            }
+        ]
+    )
+    probes: list[Path] = []
+
+    def probe(path: Path) -> MediaFacts:
+        probes.append(path)
+        return MediaFacts(1920, 1080, 6, duration_seconds=5400)
+
+    worker = LibraryMetadataWorker(store, probe=probe, extractor=lambda _item: {})
+    worker.set_library(library)
+
+    async def run() -> None:
+        worker.start()
+        try:
+            for _ in range(500):
+                if worker.complete:
+                    return
+                await asyncio.sleep(0.01)
+            raise AssertionError(f"metadata indexing stalled at {worker.progress}")
+        finally:
+            await worker.stop()
+
+    asyncio.run(run())
+
+    saved = store.get(recording.path.as_posix(), recording.modified)
+    assert saved is not None
+    assert saved["video_runtime"] == 90
+    assert saved["video_runtime_scanned"] == 1
+    assert probes == [recording.path]
 
 
 def test_full_scan_reprocesses_rows_whose_year_is_only_a_title_year(tmp_path) -> None:

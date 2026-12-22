@@ -44,6 +44,8 @@ _FIELDS = (
     "txt_year",
     "nfo_runtime",
     "txt_runtime",
+    "video_runtime",
+    "video_runtime_scanned",
     "nfo_score",
     "discrepancy_scanned",
 )
@@ -114,6 +116,8 @@ class LibraryMetadataIndex:
                     txt_year INTEGER,
                     nfo_runtime INTEGER,
                     txt_runtime INTEGER,
+                    video_runtime INTEGER,
+                    video_runtime_scanned INTEGER DEFAULT 0,
                     nfo_score REAL,
                     discrepancy_scanned INTEGER DEFAULT 0
                 )
@@ -145,6 +149,8 @@ class LibraryMetadataIndex:
                 ("txt_year", "INTEGER"),
                 ("nfo_runtime", "INTEGER"),
                 ("txt_runtime", "INTEGER"),
+                ("video_runtime", "INTEGER"),
+                ("video_runtime_scanned", "INTEGER DEFAULT 0"),
                 ("nfo_score", "REAL"),
                 ("discrepancy_scanned", "INTEGER DEFAULT 0"),
             ):
@@ -213,10 +219,11 @@ class LibraryMetadataIndex:
         sort: str = "path",
         order: str = "asc",
         root: str | None = None,
+        filters: Mapping[str, str] | None = None,
     ) -> dict[str, object]:
-        """Rows with year diff > 2 or runtime diff > 15 (both values present)."""
+        """Rows with year diff > 2 or NFO/video runtime diff > 15 minutes."""
         allowed = {
-            "path", "year", "nfo_year", "txt_year", "nfo_runtime", "txt_runtime",
+            "path", "year", "nfo_year", "txt_year", "nfo_runtime", "video_runtime",
             "nfo_score", "info_line", "tmdb_id", "genre", "content_genres",
             "resolution", "log_status",
         }
@@ -226,8 +233,8 @@ class LibraryMetadataIndex:
         where = (
             "((nfo_year IS NOT NULL AND txt_year IS NOT NULL"
             " AND ABS(nfo_year - txt_year) > 2)"
-            " OR (nfo_runtime IS NOT NULL AND txt_runtime IS NOT NULL"
-            " AND ABS(nfo_runtime - txt_runtime) > 15))"
+            " OR (nfo_runtime IS NOT NULL AND video_runtime IS NOT NULL"
+            " AND ABS(nfo_runtime - video_runtime) > 15))"
         )
         params: list[object] = []
         if root:
@@ -237,6 +244,24 @@ class LibraryMetadataIndex:
             "path", "info_line", "tmdb_id", "genre", "content_genres",
             "resolution", "log_status",
         }
+        for key, raw in (filters or {}).items():
+            if key not in allowed:
+                continue
+            value = str(raw).strip()
+            if not value:
+                continue
+            if key in text_columns:
+                where += f" AND LOWER(COALESCE({key}, '')) LIKE ?"
+                params.append(f"%{value.lower()}%")
+            else:
+                try:
+                    number = float(value)
+                except ValueError:
+                    where += f" AND CAST({key} AS TEXT) LIKE ?"
+                    params.append(f"%{value}%")
+                else:
+                    where += f" AND {key} = ?"
+                    params.append(number)
         if sort in text_columns:
             expr = f"COALESCE({sort}, '')"
             missing = f"({sort} IS NULL OR {sort} = '')"
@@ -249,7 +274,7 @@ class LibraryMetadataIndex:
                 f"SELECT COUNT(*) FROM library_metadata WHERE {where}", params
             ).fetchone()[0]
             rows = connection.execute(
-                "SELECT path, year, nfo_year, txt_year, nfo_runtime, txt_runtime,"
+                "SELECT path, year, nfo_year, txt_year, nfo_runtime, video_runtime,"
                 " nfo_score, info_line, tmdb_id, genre, content_genres, resolution,"
                 " log_status FROM library_metadata"
                 f" WHERE {where}"
@@ -474,6 +499,71 @@ class LibraryMetadataIndex:
                     "UPDATE library_metadata SET nfo_year = ?, txt_year = ?,"
                     " nfo_runtime = ?, txt_runtime = ?, nfo_score = ?,"
                     " discrepancy_scanned = 1"
+                    " WHERE path = ? AND video_mtime = ?",
+                    values,
+                )
+
+    def update_video_runtime_batch(self, rows: Sequence[Mapping[str, object]]) -> None:
+        """Fill the ffprobe runtime of current rows, once."""
+        values = (
+            (
+                row.get("video_runtime"),
+                row.get("path"),
+                row.get("video_mtime"),
+            )
+            for row in rows
+        )
+        with closing(sqlite3.connect(self.path)) as connection:
+            with connection:
+                connection.executemany(
+                    "UPDATE library_metadata SET video_runtime = ?,"
+                    " video_runtime_scanned = 1"
+                    " WHERE path = ? AND video_mtime = ?",
+                    values,
+                )
+
+    def clear_nfo_fields(self, paths: Collection[str]) -> int:
+        """Forget the .nfo-derived values after the file was deleted."""
+        if not paths:
+            return 0
+        with closing(sqlite3.connect(self.path)) as connection:
+            with connection:
+                cursor = connection.executemany(
+                    "UPDATE library_metadata SET nfo_year = NULL, nfo_runtime = NULL,"
+                    " nfo_score = NULL, tmdb_id = NULL, imdb_rating = NULL,"
+                    " imdb_votes = NULL, tmdb_rating = NULL, tmdb_votes = NULL,"
+                    " nfo_scanned = 0, discrepancy_scanned = 0,"
+                    " video_runtime_scanned = 0, year_checked = 0,"
+                    " year = txt_year WHERE path = ?",
+                    ((path,) for path in paths),
+                )
+                return cursor.rowcount
+
+    def update_nfo_fields(self, rows: Sequence[Mapping[str, object]]) -> None:
+        """Store the values of a freshly rescraped .nfo."""
+        values = (
+            (
+                row.get("nfo_year"),
+                row.get("nfo_runtime"),
+                row.get("nfo_score"),
+                row.get("tmdb_id"),
+                row.get("imdb_rating"),
+                row.get("imdb_votes"),
+                row.get("tmdb_rating"),
+                row.get("tmdb_votes"),
+                row.get("year"),
+                row.get("path"),
+                row.get("video_mtime"),
+            )
+            for row in rows
+        )
+        with closing(sqlite3.connect(self.path)) as connection:
+            with connection:
+                connection.executemany(
+                    "UPDATE library_metadata SET nfo_year = ?, nfo_runtime = ?,"
+                    " nfo_score = ?, tmdb_id = ?, imdb_rating = ?, imdb_votes = ?,"
+                    " tmdb_rating = ?, tmdb_votes = ?, year = ?,"
+                    " nfo_scanned = 1, discrepancy_scanned = 1, year_checked = 1"
                     " WHERE path = ? AND video_mtime = ?",
                     values,
                 )

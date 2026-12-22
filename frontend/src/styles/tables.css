@@ -95,6 +95,33 @@
   padding-right: 22px;
 }
 
+.dt-table thead tr.dt-filter-row th {
+  position: static;
+  padding: 4px 6px;
+  background: var(--bg-surface);
+  text-transform: none;
+  letter-spacing: 0;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.dt-filter-input {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  padding: 4px 6px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 4px;
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font-size: var(--text-xs);
+  font-weight: 400;
+}
+
+.dt-filter-input:focus {
+  outline: 2px solid var(--accent);
+  outline-offset: -1px;
+}
+
 .dt-table thead th.dt-sortable,
 .data-table th.sortable {
   cursor: pointer;

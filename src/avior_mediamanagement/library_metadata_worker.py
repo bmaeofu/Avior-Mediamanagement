@@ -72,10 +72,16 @@ def read_movie_metadata(
     elif duration_minutes is None:
         duration_minutes = txt_duration
     probed = False
+    media: MediaFacts | None = None
     if (
         probe is not None
         and (probe_allowed is None or probe_allowed())
-        and (resolution is None or audio is None or duration_minutes is None)
+        and (
+            resolution is None
+            or audio is None
+            or duration_minutes is None
+            or nfo_runtime is not None
+        )
     ):
         probed = True
         media = probe(movie.path)
@@ -88,6 +94,9 @@ def read_movie_metadata(
                 probed_minutes = round(media.duration_seconds / 60)
                 if probed_minutes >= 1:
                     duration_minutes = probed_minutes
+    video_runtime = None
+    if media is not None and media.duration_seconds and media.duration_seconds >= 60:
+        video_runtime = round(media.duration_seconds / 60)
     ratings = nfo_ratings(movie.path)
     warm_sidecar_cache(movie.path)
     return {
@@ -102,6 +111,8 @@ def read_movie_metadata(
         "txt_year": sidecar_year,
         "nfo_runtime": nfo_runtime,
         "txt_runtime": txt_duration,
+        "video_runtime": video_runtime,
+        "video_runtime_scanned": 1,
         "nfo_score": nfo_score(movie.path),
         "discrepancy_scanned": 1,
         "genre": library_genre(movie.path, movie.path.stem, info_line=info_line or "") or None,
@@ -153,6 +164,8 @@ class LibraryMetadataWorker:
     ) -> None:
         self.index = index
         self.batch_size = max(1, batch_size)
+        self._probe = probe
+        self._probe_allowed = probe_allowed
         self.extractor = extractor or (
             lambda movie: read_movie_metadata(
                 movie,
@@ -248,6 +261,25 @@ class LibraryMetadataWorker:
         with self.lock:
             self.rows = rows
             self._rows_revision += 1
+
+    def apply_rows(self, rows: Sequence[Mapping[str, object]]) -> None:
+        """Merge externally refreshed rows into the in-memory view."""
+        self._merge_rows(rows)
+
+    def invalidate_paths(self, paths: Sequence[str]) -> None:
+        """Queue paths whose .nfo changed or disappeared for a fresh read."""
+        with self.lock:
+            for path in paths:
+                row = self.rows.get(path)
+                if row is None:
+                    continue
+                row["nfo_scanned"] = 0
+                row["discrepancy_scanned"] = 0
+                row["video_runtime_scanned"] = 0
+                row["year_checked"] = 0
+            self._rows_revision += 1
+        if self._wake is not None:
+            self._wake.set()
 
     def _merge_rows(self, rows: Sequence[Mapping[str, object]]) -> None:
         with self.lock:
@@ -373,6 +405,41 @@ class LibraryMetadataWorker:
             self.index.update_discrepancy_batch(rows)
         return rows
 
+    def _read_video_runtime_batch(
+        self, movies: Sequence[MovieFile]
+    ) -> list[dict[str, object]]:
+        """Probe the real video runtime for rows that have an NFO runtime."""
+        rows: list[dict[str, object]] = []
+        for movie in movies:
+            expected_mtime = movie.modified
+            if expected_mtime is None:
+                continue
+            try:
+                if movie.path.stat().st_mtime != expected_mtime:
+                    continue
+            except OSError:
+                continue
+            _nfo_year, nfo_runtime = nfo_year_runtime(movie.path)
+            video_runtime = None
+            if (
+                nfo_runtime is not None
+                and self._probe is not None
+                and (self._probe_allowed is None or self._probe_allowed())
+            ):
+                media = self._probe(movie.path)
+                if media is not None and media.duration_seconds and media.duration_seconds >= 60:
+                    video_runtime = round(media.duration_seconds / 60)
+            rows.append(
+                {
+                    "path": movie.path.as_posix(),
+                    "video_mtime": expected_mtime,
+                    "video_runtime": video_runtime,
+                }
+            )
+        if rows:
+            self.index.update_video_runtime_batch(rows)
+        return rows
+
     def _read_warm_batch(
         self, movies: Sequence[MovieFile]
     ) -> list[dict[str, object]]:
@@ -472,6 +539,12 @@ class LibraryMetadataWorker:
                     if row.get("series_name_source") is not None
                     and not row.get("discrepancy_scanned")
                 }
+                video_runtime_only = {
+                    path
+                    for path, row in saved.items()
+                    if row.get("series_name_source") is not None
+                    and not row.get("video_runtime_scanned")
+                }
                 probe_missing = {
                     path
                     for path, row in saved.items()
@@ -501,6 +574,7 @@ class LibraryMetadataWorker:
                     | tmdb_only
                     | txt_only
                     | discrepancy_only
+                    | video_runtime_only
                     | (probe_missing if self._enrichment_requested else set())
                     | (title_year_suspect if self._enrichment_requested else set())
                 )
@@ -558,15 +632,22 @@ class LibraryMetadataWorker:
                     and movie.path.as_posix() in discrepancy_only
                     and movie.path.as_posix() not in pending_paths
                 ]
+                video_runtime_pending = [
+                    movie
+                    for movie in movies
+                    if movie.modified is not None
+                    and movie.path.as_posix() in video_runtime_only
+                    and movie.path.as_posix() not in pending_paths
+                ]
                 warm_pending: list[MovieFile] = (
                     [] if sidecar_cache_warmed() else list(movies)
                 )
                 self._warm_total = len(warm_pending)
                 self._warm_processed = 0
-                if not pending and not ratings_pending and not tmdb_pending and not txt_pending and not discrepancy_pending and not warm_pending:
+                if not pending and not ratings_pending and not tmdb_pending and not txt_pending and not discrepancy_pending and not video_runtime_pending and not warm_pending:
                     break
                 progressed = False
-                self._running = bool(pending or ratings_pending or tmdb_pending or txt_pending or discrepancy_pending or warm_pending)
+                self._running = bool(pending or ratings_pending or tmdb_pending or txt_pending or discrepancy_pending or video_runtime_pending or warm_pending)
                 try:
                     for start in range(0, len(pending), self.batch_size):
                         if self._stopping or revision != self._revision:
@@ -634,6 +715,24 @@ class LibraryMetadataWorker:
                                 if row["path"] not in ratings_only
                                 and row["path"] not in tmdb_only
                                 and row["path"] not in txt_only
+                            )
+                            progressed = True
+                    for start in range(0, len(video_runtime_pending), self.batch_size):
+                        if self._stopping or revision != self._revision:
+                            break
+                        batch = video_runtime_pending[start : start + self.batch_size]
+                        rows = await asyncio.to_thread(self._read_video_runtime_batch, batch)
+                        if revision != self._revision:
+                            break
+                        if rows:
+                            await asyncio.to_thread(self._merge_rows, rows)
+                            self._processed += sum(
+                                1
+                                for row in rows
+                                if row["path"] not in ratings_only
+                                and row["path"] not in tmdb_only
+                                and row["path"] not in txt_only
+                                and row["path"] not in discrepancy_only
                             )
                             progressed = True
                     warm_complete = True

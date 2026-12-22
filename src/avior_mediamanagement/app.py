@@ -282,6 +282,8 @@ from .library import (
     log_facts_for,
     log_recorded_at,
     nfo_year_runtime,
+    nfo_ratings,
+    nfo_score,
     sidecar_fields,
     movie_year,
     read_sidecar,
@@ -342,7 +344,8 @@ from .auth_service import (
     create_auth_router,
 )
 from .oidc import OidcSettings
-from .marks import mark_candidates
+from .marks import mark_candidates, nfo_tmdb_id
+from .scrape_rescrape import rescrape_recording
 from .media_moves import list_directories, move_recordings, save_last_move, undo_last_move
 from .media_marks import (
     SETTABLE_STATUSES,
@@ -484,6 +487,11 @@ class ChatRequest(BaseModel):
 
 class LibraryRescanRequest(BaseModel):
     roots: list[str] | None = None
+
+
+class ScrapeDiscrepancyActionRequest(BaseModel):
+    paths: list[str]
+    confirm: bool = False
 
 class LibraryMoveRequest(BaseModel):
     sources: list[str]
@@ -1104,6 +1112,18 @@ class TimerApplication:
             "started_at": None,
             "finished_at": None,
             "error": None,
+        }
+        self.scrape_rescrape_job: dict[str, object] = {
+            "running": False,
+            "total": 0,
+            "done": 0,
+            "ok": 0,
+            "failed": 0,
+            "current": None,
+            "started_at": None,
+            "finished_at": None,
+            "error": None,
+            "results": [],
         }
         self.sidecar_cache = (
             SidecarCache(self.state_dir / "library-metadata.sqlite")
@@ -4317,6 +4337,97 @@ def _series_status_maps(
     return status_by_path, series_statuses, series_user_ratings
 
 
+def _known_library_paths(service, paths: Sequence[str]) -> list[Path]:
+    library = service.last_library
+    if library is None:
+        raise HTTPException(status_code=409, detail="Die Medienbibliothek wurde noch nicht eingelesen")
+    known = {movie.path.as_posix(): movie.path for movie in library.movies}
+    result: list[Path] = []
+    for value in paths:
+        path = known.get(value)
+        if path is None:
+            raise HTTPException(status_code=404, detail=f"Aufnahme ist nicht im Index: {value}")
+        result.append(path)
+    return result
+
+
+def _refresh_nfo_metadata(service, paths: Sequence[str]) -> None:
+    library = service.last_library
+    if library is None:
+        return
+    rows: list[dict[str, object]] = []
+    for value in paths:
+        movie = library.by_path.get(value)
+        if movie is None or movie.modified is None:
+            continue
+        nfo_year, nfo_runtime = nfo_year_runtime(movie.path)
+        ratings = nfo_ratings(movie.path)
+        rows.append(
+            {
+                "path": value,
+                "video_mtime": movie.modified,
+                "nfo_year": nfo_year,
+                "nfo_runtime": nfo_runtime,
+                "nfo_score": nfo_score(movie.path),
+                "tmdb_id": nfo_tmdb_id(movie.path),
+                **ratings,
+                "year": nfo_year or sidecar_year(movie.path) or movie.year,
+            }
+        )
+    if rows:
+        service.library_metadata.update_nfo_fields(rows)
+        service.library_metadata_worker.apply_rows(rows)
+
+
+def _run_scrape_rescrape(service, paths: Sequence[str]) -> None:
+    state = service.scrape_rescrape_job
+    try:
+        for value in paths:
+            state["current"] = value
+            try:
+                result = rescrape_recording(Path(value))
+            except Exception as exc:  # noqa: BLE001 - one bad file must not stop the batch
+                result = {"ok": False, "path": value, "error": str(exc)}
+            state["results"].append(result)
+            if result.get("ok"):
+                state["ok"] = int(state["ok"]) + 1
+            else:
+                state["failed"] = int(state["failed"]) + 1
+            state["done"] = int(state["done"]) + 1
+        _refresh_nfo_metadata(service, paths)
+    except Exception as exc:  # noqa: BLE001 - report the failure on the job state
+        state["error"] = str(exc)
+    finally:
+        state["running"] = False
+        state["current"] = None
+        state["finished_at"] = time.time()
+
+
+def _delete_nfo_files(service, paths: Sequence[str], root: Path) -> dict[str, object]:
+    deleted: list[str] = []
+    errors: list[dict[str, str]] = []
+    cleared: list[str] = []
+    resolved_root = root.resolve()
+    for value in paths:
+        nfo = Path(value).with_suffix(".nfo")
+        try:
+            nfo.resolve().relative_to(resolved_root)
+        except (OSError, ValueError):
+            errors.append({"path": value, "error": "outside media root"})
+            continue
+        try:
+            if nfo.exists():
+                nfo.unlink()
+                deleted.append(str(nfo))
+            cleared.append(value)
+        except OSError as exc:
+            errors.append({"path": value, "error": str(exc)})
+    if cleared:
+        service.library_metadata.clear_nfo_fields(cleared)
+        service.library_metadata_worker.invalidate_paths(cleared)
+    return {"deleted": deleted, "errors": errors}
+
+
 def create_app(
     config_path: str | Path = "/config/config.yaml",
     state_dir: str | Path = "/state",
@@ -5659,11 +5770,87 @@ def create_app(
         sort: str = Query("path"),
         order: str = Query("asc"),
         root: str | None = Query(None),
+        filters: str | None = Query(None),
     ):
-        """NFO/TXT year (> 2) or runtime (> 15 min) conflicts from stored metadata."""
+        """NFO/TXT year (> 2) or NFO/video runtime (> 15 min) conflicts."""
         require_library_admin(request)
-        return service.library_metadata.scrape_discrepancies(
-            limit=limit, offset=offset, sort=sort, order=order, root=root
+        parsed_filters: dict[str, str] = {}
+        if filters:
+            try:
+                raw = json.loads(filters)
+            except ValueError as exc:
+                raise HTTPException(status_code=422, detail="filters must be JSON") from exc
+            if isinstance(raw, dict):
+                parsed_filters = {
+                    str(key): str(value)
+                    for key, value in raw.items()
+                    if value is not None and str(value).strip()
+                }
+        result = service.library_metadata.scrape_discrepancies(
+            limit=limit,
+            offset=offset,
+            sort=sort,
+            order=order,
+            root=root,
+            filters=parsed_filters,
+        )
+        for row in result["rows"]:
+            links = service.config.playback.urls_for(str(row["path"]))
+            if links:
+                row["play"] = links
+        return result
+
+    @app.post("/api/library/scrape-discrepancies/rescrape")
+    async def post_library_scrape_discrepancies_rescrape(
+        payload: ScrapeDiscrepancyActionRequest, request: Request
+    ):
+        """Rescrape the selected recordings' .nfo files in the background."""
+        require_library_admin(request)
+        paths = _known_library_paths(service, payload.paths)
+        if not paths:
+            raise HTTPException(status_code=422, detail="Keine Aufnahmen ausgewählt")
+        if service.scrape_rescrape_job.get("running"):
+            raise HTTPException(status_code=409, detail="Ein Rescrape-Job läuft bereits")
+        service.scrape_rescrape_job.update(
+            running=True,
+            total=len(paths),
+            done=0,
+            ok=0,
+            failed=0,
+            current=None,
+            started_at=time.time(),
+            finished_at=None,
+            error=None,
+            results=[],
+        )
+        threading.Thread(
+            target=_run_scrape_rescrape,
+            args=(service, [path.as_posix() for path in paths]),
+            daemon=True,
+        ).start()
+        return dict(service.scrape_rescrape_job)
+
+    @app.get("/api/library/scrape-discrepancies/rescrape")
+    async def get_library_scrape_discrepancies_rescrape(request: Request):
+        require_library_admin(request)
+        return dict(service.scrape_rescrape_job)
+
+    @app.post("/api/library/scrape-discrepancies/delete-nfo")
+    async def post_library_scrape_discrepancies_delete_nfo(
+        payload: ScrapeDiscrepancyActionRequest, request: Request
+    ):
+        """Delete the .nfo files of the selected recordings after confirmation."""
+        require_library_admin(request)
+        if not payload.confirm:
+            raise HTTPException(status_code=422, detail="Bestätigung erforderlich")
+        paths = _known_library_paths(service, payload.paths)
+        if not paths:
+            raise HTTPException(status_code=422, detail="Keine Aufnahmen ausgewählt")
+        return await asyncio.to_thread(
+            _delete_nfo_files,
+            service,
+            [path.as_posix() for path in paths],
+            media_tv_root(),
         )
 
     @app.post("/api/library/genres/prefill")
