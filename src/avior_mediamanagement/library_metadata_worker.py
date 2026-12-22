@@ -93,6 +93,9 @@ def read_movie_metadata(
         "path": movie.path.as_posix(),
         "video_mtime": movie.modified,
         "recorded_at": sidecar_recorded_at(movie.path) or log_recorded_at(movie.path),
+        # An .nfo written by the shared scraper is authoritative when present;
+        # otherwise the year comes from movie_nfo_lib's extract_txt_metadata()
+        # (.txt, falling back to .log) and finally from the file name.
         "year": nfo_year or sidecar_year or movie.year,
         "genre": library_genre(movie.path, movie.path.stem, info_line=info_line or "") or None,
         "info_line": info_line,
