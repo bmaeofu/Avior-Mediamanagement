@@ -680,7 +680,7 @@ export interface ScrapeDiscrepancyRow {
   info_line: string | null;
   tmdb_id: string | null;
   genre: string | null;
-  content_genres: string | null;
+  content_genres: string[];
   resolution: string | null;
   log_status: string | null;
 }

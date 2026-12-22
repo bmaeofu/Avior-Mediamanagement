@@ -2,8 +2,11 @@
 import { computed, onMounted, ref, watch } from "vue";
 import { getScrapeDiscrepancies, type ScrapeDiscrepancyRow } from "../api";
 import { useAppState } from "../composables/useAppState";
+import { TYPING_PAUSE_MS } from "../composables/formatters";
+import { useDebouncedRef } from "../composables/useDebounce";
 import { t } from "../i18n";
 import DataTable from "../components/ui/DataTable.vue";
+import PathBadge from "../components/ui/PathBadge.vue";
 import type { DataTableColumn } from "../components/ui/types";
 import HousekeepingView from "./HousekeepingView.vue";
 import SectionHeader from "../components/ui/SectionHeader.vue";
@@ -18,6 +21,7 @@ const total = ref(0);
 const loading = ref(false);
 const error = ref<string | null>(null);
 const root = ref("");
+const rootQuery = useDebouncedRef(() => root.value.trim(), TYPING_PAUSE_MS);
 const loaded = ref(false);
 
 const columns = computed<DataTableColumn<ScrapeDiscrepancyRow>[]>(() => [
@@ -42,7 +46,7 @@ async function loadDiscrepancies(): Promise<void> {
   try {
     const response = await getScrapeDiscrepancies({
       limit: 500,
-      root: root.value.trim() || undefined,
+      root: rootQuery.value || undefined,
     });
     rows.value = response.rows;
     total.value = response.total;
@@ -59,7 +63,7 @@ function selectSection(next: MaintenanceSection): void {
 }
 
 onMounted(() => void loadDiscrepancies());
-watch(root, () => void loadDiscrepancies());
+watch(rootQuery, () => void loadDiscrepancies());
 watch(
   () => core.activeTab.value,
   (tab) => {
@@ -112,7 +116,7 @@ watch(
     </div>
 
     <template v-if="section === 'discrepancies'">
-      <div class="filter-row">
+      <div class="filter-bar">
         <v-text-field
           v-model="root"
           class="filter-narrow"
@@ -137,10 +141,13 @@ watch(
         :empty-text="t('No scrape discrepancies found.')"
       >
         <template #cell-path="{ row }">
-          <span class="dt-path" :title="row.path">{{ row.path }}</span>
+          <PathBadge :path="row.path" />
         </template>
         <template #cell-content_genres="{ row }">
-          <span>{{ Array.isArray(row.content_genres) ? row.content_genres.join(", ") : row.content_genres }}</span>
+          <template v-if="row.content_genres?.length">
+            {{ row.content_genres.join(", ") }}
+          </template>
+          <span v-else class="dt-empty-val">-</span>
         </template>
       </DataTable>
 
@@ -155,3 +162,11 @@ watch(
     <HousekeepingView v-else />
   </div>
 </template>
+
+<style scoped>
+.subtab-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+}
+</style>

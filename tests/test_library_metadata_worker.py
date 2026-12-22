@@ -292,6 +292,8 @@ def test_worker_stores_nfo_and_txt_years_runtimes_and_score_separately(tmp_path)
     assert saved["txt_runtime"] == 90
     assert saved["nfo_score"] == 12.5
 
+    assert saved["discrepancy_scanned"] == 1
+
     store = LibraryMetadataIndex(tmp_path / "metadata.sqlite")
     store.upsert_batch([saved])
     row = store.get(saved["path"], saved["video_mtime"])
@@ -301,6 +303,72 @@ def test_worker_stores_nfo_and_txt_years_runtimes_and_score_separately(tmp_path)
     assert row["nfo_runtime"] == 12
     assert row["txt_runtime"] == 90
     assert row["nfo_score"] == 12.5
+
+
+def test_worker_backfills_discrepancy_values_for_current_rows(tmp_path) -> None:
+    recording = movie(tmp_path / "Film (1999).mkv")
+    recording.path.with_suffix(".txt").write_text(
+        "[0]\nTitle=Film\nInfo=(Original) - Spielfilm USA 1999\nDuration=90\n",
+        encoding="utf-8",
+    )
+    recording.path.with_suffix(".nfo").write_text(
+        "<movie><year>1903</year><runtime>12</runtime><nfo_score>12.5</nfo_score></movie>",
+        encoding="utf-8",
+    )
+    library = build_index((recording,))
+    store = LibraryMetadataIndex(tmp_path / "metadata.sqlite")
+    # An enriched row from before the five comparison columns existed.
+    store.upsert_batch(
+        [
+            {
+                "path": recording.path.as_posix(),
+                "video_mtime": recording.modified,
+                "year": 1903,
+                "series_name": "Film",
+                "series_name_source": "title",
+                "nfo_scanned": 1,
+                "tmdb_scanned": 1,
+                "txt_scanned": 1,
+                "probe_scanned": 1,
+                "year_checked": 1,
+                "resolution": "1280x720",
+                "audio": "2.0",
+                "duration_minutes": 12,
+                "log_status": "current",
+            }
+        ]
+    )
+    extracted: list[str] = []
+
+    def extract(item):
+        extracted.append(item.path.stem)
+        return {}
+
+    worker = LibraryMetadataWorker(store, extractor=extract)
+    worker.set_library(library)
+
+    async def run() -> None:
+        worker.start()
+        try:
+            for _ in range(500):
+                if worker.complete:
+                    return
+                await asyncio.sleep(0.01)
+            raise AssertionError(f"metadata indexing stalled at {worker.progress}")
+        finally:
+            await worker.stop()
+
+    asyncio.run(run())
+
+    assert extracted == []
+    saved = store.get(recording.path.as_posix(), recording.modified)
+    assert saved is not None
+    assert saved["discrepancy_scanned"] == 1
+    assert saved["nfo_year"] == 1903
+    assert saved["txt_year"] == 1999
+    assert saved["nfo_runtime"] == 12
+    assert saved["txt_runtime"] == 90
+    assert saved["nfo_score"] == 12.5
 
 
 def test_full_scan_reprocesses_rows_whose_year_is_only_a_title_year(tmp_path) -> None:

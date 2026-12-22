@@ -541,6 +541,7 @@ def test_library_scrape_discrepancies_threshold_and_admin(tmp_path: Path) -> Non
         ("e", None, 1999, 90, 90, 10.0),
         ("f", 1999, 1999, 90, 60, 8.0),
         ("g", 1999, 1999, 90, 80, 8.0),
+        ("h", 1903, 1999, 12, 90, None),
     ]
     service.library_metadata.upsert_batch(
         [
@@ -556,7 +557,7 @@ def test_library_scrape_discrepancies_threshold_and_admin(tmp_path: Path) -> Non
                 "info_line": None,
                 "tmdb_id": None,
                 "genre": None,
-                "content_genres": None,
+                "content_genres": '["Action", "Drama"]' if name == "a" else None,
                 "resolution": None,
                 "log_status": "current",
             }
@@ -569,19 +570,33 @@ def test_library_scrape_discrepancies_threshold_and_admin(tmp_path: Path) -> Non
         assert client.get("/api/library/scrape-discrepancies").status_code == 401
         client.post("/api/auth/login", json={"username": "admin", "password": "admin"})
         result = client.get("/api/library/scrape-discrepancies").json()
-        assert result["total"] == 2
+        assert result["total"] == 3
         assert [row["path"] for row in result["rows"]] == [
             "/media/tv/Film a.mkv",
             "/media/tv/Film f.mkv",
+            "/media/tv/Film h.mkv",
         ]
         assert result["rows"][0]["nfo_score"] == 12.5
+        assert result["rows"][0]["content_genres"] == ["Action", "Drama"]
+        assert result["rows"][2]["content_genres"] == []
         desc = client.get(
             "/api/library/scrape-discrepancies",
             params={"sort": "nfo_score", "order": "desc"},
         ).json()
+        # Missing values sort last in both directions.
         assert [row["path"] for row in desc["rows"]] == [
             "/media/tv/Film a.mkv",
             "/media/tv/Film f.mkv",
+            "/media/tv/Film h.mkv",
+        ]
+        asc = client.get(
+            "/api/library/scrape-discrepancies",
+            params={"sort": "nfo_score", "order": "asc"},
+        ).json()
+        assert [row["path"] for row in asc["rows"]] == [
+            "/media/tv/Film f.mkv",
+            "/media/tv/Film a.mkv",
+            "/media/tv/Film h.mkv",
         ]
         rooted = client.get(
             "/api/library/scrape-discrepancies", params={"root": "/media/tv/Film f"}

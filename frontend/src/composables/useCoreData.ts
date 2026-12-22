@@ -53,7 +53,7 @@ export const TAB_ROLES: Record<string, Role[]> = {
   configuration: ["admin"],
   library: ["admin"],
   "movie-db": ["admin", "user_ti"],
-  clean: ["admin"],
+  maintenance: ["admin"],
   history: ["admin"],
   log: ["admin"],
   users: ["admin"],

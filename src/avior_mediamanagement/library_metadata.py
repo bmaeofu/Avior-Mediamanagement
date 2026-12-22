@@ -45,6 +45,7 @@ _FIELDS = (
     "nfo_runtime",
     "txt_runtime",
     "nfo_score",
+    "discrepancy_scanned",
 )
 _COLUMNS = ", ".join(_FIELDS)
 _PLACEHOLDERS = ", ".join("?" for _ in range(len(_FIELDS) + 2))
@@ -113,7 +114,8 @@ class LibraryMetadataIndex:
                     txt_year INTEGER,
                     nfo_runtime INTEGER,
                     txt_runtime INTEGER,
-                    nfo_score REAL
+                    nfo_score REAL,
+                    discrepancy_scanned INTEGER DEFAULT 0
                 )
                 """
             )
@@ -144,6 +146,7 @@ class LibraryMetadataIndex:
                 ("nfo_runtime", "INTEGER"),
                 ("txt_runtime", "INTEGER"),
                 ("nfo_score", "REAL"),
+                ("discrepancy_scanned", "INTEGER DEFAULT 0"),
             ):
                 if name not in columns:
                     connection.execute(
@@ -234,7 +237,12 @@ class LibraryMetadataIndex:
             "path", "info_line", "tmdb_id", "genre", "content_genres",
             "resolution", "log_status",
         }
-        expr = f"COALESCE({sort}, '')" if sort in text_columns else sort
+        if sort in text_columns:
+            expr = f"COALESCE({sort}, '')"
+            missing = f"({sort} IS NULL OR {sort} = '')"
+        else:
+            expr = sort
+            missing = f"{sort} IS NULL"
         with closing(sqlite3.connect(self.path)) as connection:
             connection.row_factory = sqlite3.Row
             total = connection.execute(
@@ -245,11 +253,16 @@ class LibraryMetadataIndex:
                 " nfo_score, info_line, tmdb_id, genre, content_genres, resolution,"
                 " log_status FROM library_metadata"
                 f" WHERE {where}"
-                f" ORDER BY ({expr}) COLLATE NOCASE {direction}, path ASC"
+                f" ORDER BY {missing} ASC, ({expr}) COLLATE NOCASE {direction}, path ASC"
                 " LIMIT ? OFFSET ?",
                 [*params, limit, offset],
             ).fetchall()
-        return {"rows": [dict(r) for r in rows], "total": total}
+        items = []
+        for row in rows:
+            item = dict(row)
+            item["content_genres"] = values_from_stored(item.get("content_genres"))
+            items.append(item)
+        return {"rows": items, "total": total}
 
     def content_genres(self) -> list[str]:
         """Every canonical genre stored for a recording; filter options."""
@@ -438,6 +451,30 @@ class LibraryMetadataIndex:
                 connection.executemany(
                     "UPDATE library_metadata SET content_genres = ?, genre_source = ?,"
                     " genre_checked = ? WHERE path = ? AND video_mtime = ?",
+                    values,
+                )
+
+    def update_discrepancy_batch(self, rows: Sequence[Mapping[str, object]]) -> None:
+        """Fill the stored .nfo/.txt comparison values of current rows, once."""
+        values = (
+            (
+                row.get("nfo_year"),
+                row.get("txt_year"),
+                row.get("nfo_runtime"),
+                row.get("txt_runtime"),
+                row.get("nfo_score"),
+                row.get("path"),
+                row.get("video_mtime"),
+            )
+            for row in rows
+        )
+        with closing(sqlite3.connect(self.path)) as connection:
+            with connection:
+                connection.executemany(
+                    "UPDATE library_metadata SET nfo_year = ?, txt_year = ?,"
+                    " nfo_runtime = ?, txt_runtime = ?, nfo_score = ?,"
+                    " discrepancy_scanned = 1"
+                    " WHERE path = ? AND video_mtime = ?",
                     values,
                 )
 

@@ -103,6 +103,7 @@ def read_movie_metadata(
         "nfo_runtime": nfo_runtime,
         "txt_runtime": txt_duration,
         "nfo_score": nfo_score(movie.path),
+        "discrepancy_scanned": 1,
         "genre": library_genre(movie.path, movie.path.stem, info_line=info_line or "") or None,
         "info_line": info_line,
         "series_name": series_name,
@@ -337,6 +338,41 @@ class LibraryMetadataWorker:
             self.index.update_txt_batch(rows)
         return rows
 
+    def _read_discrepancy_batch(
+        self, movies: Sequence[MovieFile]
+    ) -> list[dict[str, object]]:
+        """Read only the .nfo/.txt comparison values of a batch, once.
+
+        The columns arrived after the first cache, so existing rows whose
+        enrichments are current would never get them from a full re-read.
+        """
+        rows: list[dict[str, object]] = []
+        for movie in movies:
+            expected_mtime = movie.modified
+            if expected_mtime is None:
+                continue
+            try:
+                if movie.path.stat().st_mtime != expected_mtime:
+                    continue
+            except OSError:
+                continue
+            nfo_year, nfo_runtime = nfo_year_runtime(movie.path)
+            txt_year, _info, txt_duration = sidecar_fields(movie.path)
+            rows.append(
+                {
+                    "path": movie.path.as_posix(),
+                    "video_mtime": expected_mtime,
+                    "nfo_year": nfo_year,
+                    "txt_year": txt_year,
+                    "nfo_runtime": nfo_runtime,
+                    "txt_runtime": txt_duration,
+                    "nfo_score": nfo_score(movie.path),
+                }
+            )
+        if rows:
+            self.index.update_discrepancy_batch(rows)
+        return rows
+
     def _read_warm_batch(
         self, movies: Sequence[MovieFile]
     ) -> list[dict[str, object]]:
@@ -364,6 +400,7 @@ class LibraryMetadataWorker:
             # An extractor that returned at all checked the NFO; only rows from
             # an older cache (column NULL) must be read once more.
             row.setdefault("nfo_scanned", 1)
+            row.setdefault("discrepancy_scanned", 1)
             try:
                 if movie.path.stat().st_mtime != expected_mtime:
                     continue
@@ -426,6 +463,15 @@ class LibraryMetadataWorker:
                     if row.get("series_name_source") is not None
                     and not row.get("txt_scanned")
                 }
+                # The .nfo/.txt comparison columns arrived after the first
+                # cache: rows that are otherwise current need only those five
+                # values, read once, not a log parse.
+                discrepancy_only = {
+                    path
+                    for path, row in saved.items()
+                    if row.get("series_name_source") is not None
+                    and not row.get("discrepancy_scanned")
+                }
                 probe_missing = {
                     path
                     for path, row in saved.items()
@@ -454,6 +500,7 @@ class LibraryMetadataWorker:
                     | ratings_only
                     | tmdb_only
                     | txt_only
+                    | discrepancy_only
                     | (probe_missing if self._enrichment_requested else set())
                     | (title_year_suspect if self._enrichment_requested else set())
                 )
@@ -504,15 +551,22 @@ class LibraryMetadataWorker:
                     and movie.path.as_posix() in txt_only
                     and movie.path.as_posix() not in pending_paths
                 ]
+                discrepancy_pending = [
+                    movie
+                    for movie in movies
+                    if movie.modified is not None
+                    and movie.path.as_posix() in discrepancy_only
+                    and movie.path.as_posix() not in pending_paths
+                ]
                 warm_pending: list[MovieFile] = (
                     [] if sidecar_cache_warmed() else list(movies)
                 )
                 self._warm_total = len(warm_pending)
                 self._warm_processed = 0
-                if not pending and not ratings_pending and not tmdb_pending and not txt_pending and not warm_pending:
+                if not pending and not ratings_pending and not tmdb_pending and not txt_pending and not discrepancy_pending and not warm_pending:
                     break
                 progressed = False
-                self._running = bool(pending or ratings_pending or tmdb_pending or txt_pending or warm_pending)
+                self._running = bool(pending or ratings_pending or tmdb_pending or txt_pending or discrepancy_pending or warm_pending)
                 try:
                     for start in range(0, len(pending), self.batch_size):
                         if self._stopping or revision != self._revision:
@@ -563,6 +617,23 @@ class LibraryMetadataWorker:
                                 for row in rows
                                 if row["path"] not in ratings_only
                                 and row["path"] not in tmdb_only
+                            )
+                            progressed = True
+                    for start in range(0, len(discrepancy_pending), self.batch_size):
+                        if self._stopping or revision != self._revision:
+                            break
+                        batch = discrepancy_pending[start : start + self.batch_size]
+                        rows = await asyncio.to_thread(self._read_discrepancy_batch, batch)
+                        if revision != self._revision:
+                            break
+                        if rows:
+                            await asyncio.to_thread(self._merge_rows, rows)
+                            self._processed += sum(
+                                1
+                                for row in rows
+                                if row["path"] not in ratings_only
+                                and row["path"] not in tmdb_only
+                                and row["path"] not in txt_only
                             )
                             progressed = True
                     warm_complete = True

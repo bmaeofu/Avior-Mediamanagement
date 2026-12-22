@@ -538,7 +538,7 @@ def nfo_year_runtime(recording: Path) -> tuple[int | None, int | None]:
 
 
 def nfo_score(recording: Path) -> float | None:
-    """Stored `<nfo_score>` written by movie_metadata.llm.compare_nfo_with_external."""
+    """Stored `<nfo_score>` written by avior-dedup add_rating from the shared comparison."""
     nfo_path = recording.with_suffix(".nfo")
     try:
         modified = nfo_path.stat().st_mtime
