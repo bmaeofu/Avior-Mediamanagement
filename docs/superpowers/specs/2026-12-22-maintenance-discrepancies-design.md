@@ -33,8 +33,8 @@ No sidecar reads are added; both values are already computed on the scan path. R
 
 `GET /api/library/scrape-discrepancies` — admin-only, reads `library_metadata` directly (no sidecar I/O):
 
-- Query: rows where `nfo_year IS NOT NULL AND txt_year IS NOT NULL AND ABS(nfo_year - txt_year) > 1`.
-- A missing `txt_year` is *not* a discrepancy (it is the documented result when the EPG has no year metadata). A difference of ±1 is tolerated as a normal release/recording boundary.
+- Query: rows where `nfo_year IS NOT NULL AND txt_year IS NOT NULL AND ABS(nfo_year - txt_year) > 2`.
+- A missing `txt_year` is *not* a discrepancy (it is the documented result when the EPG has no year metadata). Differences of ±1 and ±2 are tolerated as normal release/recording boundaries.
 - Parameters: `limit` (default 100, max 500), `offset` (default 0), `sort` (one of `path`, `year`, `nfo_year`, `txt_year`, `info_line`, `tmdb_id`, `genre`, `resolution`, `log_status`), `order` (`asc`/`desc`), optional `root` prefix filter on `path`.
 - Response: `{"rows": [...], "total": int}`, each row carrying `path`, `year`, `nfo_year`, `txt_year`, `info_line`, `tmdb_id`, `genre`, `content_genres`, `resolution`, `log_status`.
 - Sorting rules: numbers numerically, text case-insensitively, missing values last in ascending order. Per-table client sort follows the repository's sortable-column rule.
@@ -53,7 +53,7 @@ No sidecar reads are added; both values are already computed on the scan path. R
 
 ### 4. Documentation
 
-`README.md`: document `nfo_year`/`txt_year` storage, the `abs(nfo_year - txt_year) > 1` discrepancy rule, and the Maintenance tab with its two sub-tabs.
+`README.md`: document `nfo_year`/`txt_year` storage, the `abs(nfo_year - txt_year) > 2` discrepancy rule, and the Maintenance tab with its two sub-tabs.
 
 ## Error Handling
 
@@ -65,7 +65,7 @@ No sidecar reads are added; both values are already computed on the scan path. R
 ## Tests
 
 - `tests/test_library_metadata.py` / `tests/test_library_metadata_worker.py`: migration adds `nfo_year` and `txt_year`; worker stores both while keeping `year` precedence (`nfo_year or sidecar_year or movie.year`).
-- `tests/test_app.py`: `GET /api/library/scrape-discrepancies` returns only `abs(nfo_year - txt_year) > 1`, excludes `None` pairs and ±1, respects `root`/sort/pagination, and requires admin.
+- `tests/test_app.py`: `GET /api/library/scrape-discrepancies` returns only `abs(nfo_year - txt_year) > 2`, excludes `None` pairs and ±1/±2, respects `root`/sort/pagination, and requires admin.
 - Frontend: `npx vue-tsc --noEmit`, `npm run build`, and vitest for any new composable/sort behavior.
 
 ## Scope Boundaries
