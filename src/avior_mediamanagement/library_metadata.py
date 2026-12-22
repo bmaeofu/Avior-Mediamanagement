@@ -203,6 +203,54 @@ class LibraryMetadataIndex:
             ).fetchall()
         return sorted(str(row[0]) for row in rows)
 
+    def scrape_discrepancies(
+        self,
+        limit: int = 100,
+        offset: int = 0,
+        sort: str = "path",
+        order: str = "asc",
+        root: str | None = None,
+    ) -> dict[str, object]:
+        """Rows with year diff > 2 or runtime diff > 15 (both values present)."""
+        allowed = {
+            "path", "year", "nfo_year", "txt_year", "nfo_runtime", "txt_runtime",
+            "nfo_score", "info_line", "tmdb_id", "genre", "content_genres",
+            "resolution", "log_status",
+        }
+        if sort not in allowed:
+            sort = "path"
+        direction = "DESC" if order == "desc" else "ASC"
+        where = (
+            "((nfo_year IS NOT NULL AND txt_year IS NOT NULL"
+            " AND ABS(nfo_year - txt_year) > 2)"
+            " OR (nfo_runtime IS NOT NULL AND txt_runtime IS NOT NULL"
+            " AND ABS(nfo_runtime - txt_runtime) > 15))"
+        )
+        params: list[object] = []
+        if root:
+            where += " AND path LIKE ?"
+            params.append(root.rstrip("/") + "%")
+        text_columns = {
+            "path", "info_line", "tmdb_id", "genre", "content_genres",
+            "resolution", "log_status",
+        }
+        expr = f"COALESCE({sort}, '')" if sort in text_columns else sort
+        with closing(sqlite3.connect(self.path)) as connection:
+            connection.row_factory = sqlite3.Row
+            total = connection.execute(
+                f"SELECT COUNT(*) FROM library_metadata WHERE {where}", params
+            ).fetchone()[0]
+            rows = connection.execute(
+                "SELECT path, year, nfo_year, txt_year, nfo_runtime, txt_runtime,"
+                " nfo_score, info_line, tmdb_id, genre, content_genres, resolution,"
+                " log_status FROM library_metadata"
+                f" WHERE {where}"
+                f" ORDER BY ({expr}) COLLATE NOCASE {direction}, path ASC"
+                " LIMIT ? OFFSET ?",
+                [*params, limit, offset],
+            ).fetchall()
+        return {"rows": [dict(r) for r in rows], "total": total}
+
     def content_genres(self) -> list[str]:
         """Every canonical genre stored for a recording; filter options."""
         with closing(sqlite3.connect(self.path)) as connection:

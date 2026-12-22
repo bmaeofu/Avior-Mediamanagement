@@ -24,7 +24,7 @@ from typing import Callable, Iterable, Mapping, Sequence, cast, get_type_hints
 import httpx
 from urllib.parse import quote
 
-from fastapi import FastAPI, HTTPException, Request, Response
+from fastapi import FastAPI, HTTPException, Query, Request, Response
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
@@ -5650,6 +5650,21 @@ def create_app(
     async def get_library_series_ratings_prefill(request: Request):
         require_library_admin(request)
         return dict(service.series_rating_prefill)
+
+    @app.get("/api/library/scrape-discrepancies")
+    async def get_library_scrape_discrepancies(
+        request: Request,
+        limit: int = Query(100, ge=1, le=500),
+        offset: int = Query(0, ge=0),
+        sort: str = Query("path"),
+        order: str = Query("asc"),
+        root: str | None = Query(None),
+    ):
+        """NFO/TXT year (> 2) or runtime (> 15 min) conflicts from stored metadata."""
+        require_library_admin(request)
+        return service.library_metadata.scrape_discrepancies(
+            limit=limit, offset=offset, sort=sort, order=order, root=root
+        )
 
     @app.post("/api/library/genres/prefill")
     async def post_library_genres_prefill(request: Request):

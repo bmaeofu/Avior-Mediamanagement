@@ -523,6 +523,73 @@ def test_full_reconciliation_enriches_sidecars(tmp_path: Path) -> None:
 
 
 
+def test_library_scrape_discrepancies_threshold_and_admin(tmp_path: Path) -> None:
+    config_path = tmp_path / "config.yaml"
+    write_config(config_path)
+    app = create_app(
+        config_path,
+        tmp_path / "state",
+        client=FakeDvbms(),
+        start_scheduler=False,
+    )
+    service = app.state.timer_service
+    rows = [
+        ("a", 1903, 1999, 12, 90, 12.5),
+        ("b", 2000, 1999, 90, 90, 10.0),
+        ("c", 2001, 1999, 90, 90, 10.0),
+        ("d", 1903, None, 90, 90, 10.0),
+        ("e", None, 1999, 90, 90, 10.0),
+        ("f", 1999, 1999, 90, 60, 8.0),
+        ("g", 1999, 1999, 90, 80, 8.0),
+    ]
+    service.library_metadata.upsert_batch(
+        [
+            {
+                "path": f"/media/tv/Film {name}.mkv",
+                "video_mtime": 1.0,
+                "year": nfo_year or txt_year,
+                "nfo_year": nfo_year,
+                "txt_year": txt_year,
+                "nfo_runtime": nfo_runtime,
+                "txt_runtime": txt_runtime,
+                "nfo_score": score,
+                "info_line": None,
+                "tmdb_id": None,
+                "genre": None,
+                "content_genres": None,
+                "resolution": None,
+                "log_status": "current",
+            }
+            for name, nfo_year, txt_year, nfo_runtime, txt_runtime, score in rows
+        ]
+    )
+    from fastapi.testclient import TestClient
+
+    with TestClient(app) as client:
+        assert client.get("/api/library/scrape-discrepancies").status_code == 401
+        client.post("/api/auth/login", json={"username": "admin", "password": "admin"})
+        result = client.get("/api/library/scrape-discrepancies").json()
+        assert result["total"] == 2
+        assert [row["path"] for row in result["rows"]] == [
+            "/media/tv/Film a.mkv",
+            "/media/tv/Film f.mkv",
+        ]
+        assert result["rows"][0]["nfo_score"] == 12.5
+        desc = client.get(
+            "/api/library/scrape-discrepancies",
+            params={"sort": "nfo_score", "order": "desc"},
+        ).json()
+        assert [row["path"] for row in desc["rows"]] == [
+            "/media/tv/Film a.mkv",
+            "/media/tv/Film f.mkv",
+        ]
+        rooted = client.get(
+            "/api/library/scrape-discrepancies", params={"root": "/media/tv/Film f"}
+        ).json()
+        assert rooted["total"] == 1
+        assert rooted["rows"][0]["path"] == "/media/tv/Film f.mkv"
+
+
 def test_library_metadata_filters_and_sorts_across_the_full_index(tmp_path: Path) -> None:
     movies = tuple(
         MovieFile(
