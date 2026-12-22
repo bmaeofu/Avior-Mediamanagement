@@ -5799,6 +5799,7 @@ def test_genre_prefill_asks_llm_for_unresolved_film(monkeypatch) -> None:
         assert "Land: Deutschland" in messages[1]["content"]
         assert "Sender:" not in messages[1]["content"]
         assert "Beschreibung: Ein Krimi über einen Ermittler." in messages[1]["content"]
+        assert "NFO-Plot" not in messages[1]["content"]
         return '{"1": {"genres": ["Krimi", "Drama"]}}'
 
     monkeypatch.setattr(app_module, "_llm_chat_content", fake_chat)
@@ -5816,7 +5817,11 @@ def test_genre_prefill_asks_llm_for_unresolved_film(monkeypatch) -> None:
             "description": "Ein Krimi über einen Ermittler.",
         },
     )
-    monkeypatch.setattr(app_module, "_genre_nfo_context", lambda _path: {})
+    monkeypatch.setattr(
+        app_module,
+        "_genre_nfo_context",
+        lambda _path: {"title": "Ein Film", "year": "2024", "plot": "Geheimer NFO-Plot"},
+    )
     path = "/media/tv/KrimiHD/Ein Film.mkv"
     written: list[dict[str, object]] = []
     cached: list[tuple[object, ...]] = []

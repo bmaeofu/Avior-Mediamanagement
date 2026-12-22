@@ -4045,7 +4045,7 @@ DEFAULT_GENRE_PROMPT = (
 )
 
 
-GENRE_PROMPT_REVISION = 2
+GENRE_PROMPT_REVISION = 3
 
 
 def genre_prompt_version(template: str) -> int:
@@ -4082,7 +4082,6 @@ def _genre_nfo_context(path: str) -> dict[str, object]:
     return {
         "title": (root.findtext("title") or "").strip(),
         "year": (root.findtext("year") or "").strip(),
-        "plot": " ".join((root.findtext("plot") or "").split()),
         "genres": [
             (genre.text or "").strip()
             for genre in root.findall("genre")
@@ -4136,9 +4135,6 @@ def _genre_context_parts(
         nfo_genres = nfo.get("genres") or []
         if nfo_genres:
             add("NFO-Genres", ", ".join(str(item) for item in nfo_genres))
-        nfo_plot = str(nfo.get("plot") or "").strip()
-        if nfo_plot:
-            add("NFO-Plot", nfo_plot[:400])
     return parts
 
 
