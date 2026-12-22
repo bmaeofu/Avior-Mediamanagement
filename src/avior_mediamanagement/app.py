@@ -289,6 +289,7 @@ from .library import (
     sidecar_fields,
     movie_year,
     read_sidecar,
+    read_text_file,
     sidecar_kinds,
     sidecar_recorded_at,
     sidecar_year,
@@ -4075,13 +4076,20 @@ def _genre_sidecar_context(path: str) -> dict[str, object]:
 
 
 def _genre_nfo_context(path: str) -> dict[str, object]:
+    """NFO metadata via the sidecar cache; the plot is read/cached but not prompted."""
+    nfo_path = Path(path).with_suffix(".nfo")
     try:
-        root = ET.parse(Path(path).with_suffix(".nfo")).getroot()
-    except (OSError, ET.ParseError):
+        text = read_text_file(nfo_path)
+    except OSError:
+        return {}
+    try:
+        root = ET.fromstring(text)
+    except ET.ParseError:
         return {}
     return {
         "title": (root.findtext("title") or "").strip(),
         "year": (root.findtext("year") or "").strip(),
+        "plot": " ".join((root.findtext("plot") or "").split()),
         "genres": [
             (genre.text or "").strip()
             for genre in root.findall("genre")

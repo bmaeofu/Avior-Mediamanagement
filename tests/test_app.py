@@ -5686,6 +5686,23 @@ def test_genre_prefill_writes_grounded_rows(monkeypatch) -> None:
     assert service.genre_prefill["running"] is False
 
 
+def test_genre_nfo_context_reads_plot_without_sending_it(tmp_path) -> None:
+    import avior_mediamanagement.app as app_module
+
+    nfo = tmp_path / "Film.nfo"
+    nfo.write_text(
+        "<movie><title>Film</title><year>2024</year>"
+        "<plot>Ein  Plot\nText</plot><genre>Drama</genre></movie>",
+        encoding="utf-8",
+    )
+    context = app_module._genre_nfo_context(str(tmp_path / "Film.mkv"))
+    assert context["plot"] == "Ein Plot Text"
+    assert context["genres"] == ["Drama"]
+    assert "NFO-Plot" not in app_module._genre_context_parts(
+        str(tmp_path / "Film.mkv"), {}
+    )
+
+
 def test_genre_prompt_template_is_configurable() -> None:
     from avior_mediamanagement.app import _genre_prompt
 
