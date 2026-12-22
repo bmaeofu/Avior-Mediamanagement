@@ -20,14 +20,15 @@ Today only the collapsed `year = nfo_year or sidecar_year or movie.year` is stor
 ### 1. Schema and worker
 
 In `src/avior_mediamanagement/library_metadata.py`:
-- Add `nfo_year` and `txt_year` (`INTEGER`) to `_FIELDS`, to `CREATE TABLE library_metadata`, and to the migration loop (idempotent `ALTER TABLE ... ADD COLUMN` + commit).
+- Add `nfo_year`, `txt_year` (`INTEGER`) and `nfo_score` (`REAL`) to `_FIELDS`, to `CREATE TABLE library_metadata`, and to the migration loop (idempotent `ALTER TABLE ... ADD COLUMN` + commit).
+- `nfo_score` is the `<nfo_score>` value written into the `.nfo` by `movie_metadata.llm.compare_nfo_with_external`, read via the existing cached `.nfo` reader (`nfo_year_runtime` pattern in `library.py`) — never recomputed with an LLM per request.
 - Existing `year` remains the effective display/sort value.
 
 In `src/avior_mediamanagement/library_metadata_worker.py`:
-- Add `"nfo_year": nfo_year` and `"txt_year": sidecar_year` to the row dict returned by `existing_metadata` (or equivalently named function).
+- Add `"nfo_year": nfo_year`, `"txt_year": sidecar_year` and `"nfo_score": nfo_score(movie.path)` to the row dict returned by `existing_metadata` (or equivalently named function).
 - Keep `"year": nfo_year or sidecar_year or movie.year` unchanged.
 
-No sidecar reads are added; both values are already computed on the scan path. Rows whose video mtime has not changed are not re-read.
+No new sidecar reads are added: both years are already computed on the scan path, and `nfo_score` reuses the cached `.nfo` XML already read by `nfo_year_runtime`. Rows whose video mtime has not changed are not re-read.
 
 ### 2. Endpoint
 
@@ -35,8 +36,8 @@ No sidecar reads are added; both values are already computed on the scan path. R
 
 - Query: rows where `nfo_year IS NOT NULL AND txt_year IS NOT NULL AND ABS(nfo_year - txt_year) > 2`.
 - A missing `txt_year` is *not* a discrepancy (it is the documented result when the EPG has no year metadata). Differences of ±1 and ±2 are tolerated as normal release/recording boundaries.
-- Parameters: `limit` (default 100, max 500), `offset` (default 0), `sort` (one of `path`, `year`, `nfo_year`, `txt_year`, `info_line`, `tmdb_id`, `genre`, `resolution`, `log_status`), `order` (`asc`/`desc`), optional `root` prefix filter on `path`.
-- Response: `{"rows": [...], "total": int}`, each row carrying `path`, `year`, `nfo_year`, `txt_year`, `info_line`, `tmdb_id`, `genre`, `content_genres`, `resolution`, `log_status`.
+- Parameters: `limit` (default 100, max 500), `offset` (default 0), `sort` (one of `path`, `year`, `nfo_year`, `txt_year`, `nfo_score`, `info_line`, `tmdb_id`, `genre`, `resolution`, `log_status`), `order` (`asc`/`desc`), optional `root` prefix filter on `path`.
+- Response: `{"rows": [...], "total": int}`, each row carrying `path`, `year`, `nfo_year`, `txt_year`, `nfo_score`, `info_line`, `tmdb_id`, `genre`, `content_genres`, `resolution`, `log_status`.
 - Sorting rules: numbers numerically, text case-insensitively, missing values last in ascending order. Per-table client sort follows the repository's sortable-column rule.
 
 ### 3. Frontend
