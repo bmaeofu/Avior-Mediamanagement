@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Store `nfo_year`, `txt_year`, and `nfo_score` (from `movie_metadata.llm.compare_nfo_with_external`, persisted as `<nfo_score>` in the `.nfo`) in `library_metadata` and add a Maintenance tab with Scrape Discrepancies and Clean recording drive sub-tabs.
+**Goal:** Store `nfo_year`, `txt_year`, `nfo_runtime`, `txt_runtime`, and `nfo_score` (from `movie_metadata.llm.compare_nfo_with_external`, persisted as `<nfo_score>` in the `.nfo`) in `library_metadata` and add a Maintenance tab with Scrape Discrepancies (year difference > 2 or runtime difference > 15 min) and Clean recording drive sub-tabs.
 
 **Architecture:** The metadata worker already computes both years; persist them alongside the unchanged effective `year`. A new admin-only endpoint reads `library_metadata` directly (no sidecar I/O). The frontend replaces the `clean` tab with `maintenance`, hosting two sub-tabs.
 
@@ -11,7 +11,7 @@
 ## Global Constraints
 
 - `.nfo` remains authoritative for the effective `year`: `nfo_year or sidecar_year or movie.year` (`library_metadata_worker.py:99`). Never change `movie_nfo_lib` extraction rules.
-- Discrepancy rule: both years present and `abs(nfo_year - txt_year) > 2`. Missing `txt_year` is not a discrepancy.
+- Discrepancy rule: `(nfo_year and txt_year present and abs(nfo_year - txt_year) > 2)` OR `(nfo_runtime and txt_runtime present and abs(nfo_runtime - txt_runtime) > 15)`. Missing metadata is not a discrepancy.
 - Every data table column is sortable in both directions with visible direction; numbers numerically, text case-insensitively, missing last ascending.
 - No compatibility alias for the removed `clean` tab value.
 - No new columns in Media Library / Overview tables; Scrape Discrepancies is read-only.
@@ -96,13 +96,15 @@ Expected: FAIL (`KeyError: 'nfo_year'`).
 
 - [ ] **Step 3: Implement**
 
-In `library_metadata.py`: add `"nfo_year"`, `"txt_year"`, `"nfo_score"` to `_FIELDS`; add `nfo_year INTEGER,`, `txt_year INTEGER,`, `nfo_score REAL,` to `CREATE TABLE library_metadata`; add `("nfo_year", "INTEGER")`, `("txt_year", "INTEGER")`, `("nfo_score", "REAL")` to the migration tuple.
+In `library_metadata.py`: add `"nfo_year"`, `"txt_year"`, `"nfo_runtime"`, `"txt_runtime"`, `"nfo_score"` to `_FIELDS`; add the matching `INTEGER`/`REAL` columns to `CREATE TABLE library_metadata` and to the migration tuple.
 
 In `library_metadata_worker.py`: import `nfo_score` from `.library` alongside `nfo_year_runtime`, and in the returned row dict next to `"year": nfo_year or sidecar_year or movie.year`, add:
 
 ```python
         "nfo_year": nfo_year,
         "txt_year": sidecar_year,
+        "nfo_runtime": nfo_runtime,
+        "txt_runtime": txt_duration,
         "nfo_score": nfo_score(movie.path),
 ```
 
@@ -135,10 +137,12 @@ def test_library_scrape_discrepancies_threshold_and_admin(client, tmp_path):
     #  (c) nfo=2001 txt=1999 -> excluded (diff 2)
     #  (d) nfo=1903 txt=None -> excluded
     #  (e) nfo=None txt=1999 -> excluded
+    #  (f) nfo_runtime=90 txt_runtime=60 -> included (30 min)
+    #  (g) nfo_runtime=90 txt_runtime=80 -> excluded (10 min)
     r = client.get("/api/library/scrape-discrepancies")
     assert r.status_code == 200
-    assert [row["path"] for row in r.json()["rows"]] == ["a"]
-    assert r.json()["total"] == 1
+    assert [row["path"] for row in r.json()["rows"]] == ["a", "f"]
+    assert r.json()["total"] == 2
     assert client.get("/api/library/scrape-discrepancies?sort=txt_year&order=desc").status_code == 200
 ```
 
@@ -158,15 +162,20 @@ Expected: FAIL (404).
         order: str = "asc",
         root: str | None = None,
     ) -> dict[str, object]:
-        """Rows where both years are present and differ by more than two years."""
+        """Rows with year diff > 2 or runtime diff > 15 (all columns must exist)."""
         allowed = {
-            "path", "year", "nfo_year", "txt_year", "nfo_score", "info_line",
-            "tmdb_id", "genre", "content_genres", "resolution", "log_status",
+            "path", "year", "nfo_year", "txt_year", "nfo_runtime", "txt_runtime",
+            "nfo_score", "info_line", "tmdb_id", "genre", "content_genres",
+            "resolution", "log_status",
         }
         if sort not in allowed:
             sort = "path"
         direction = "DESC" if order == "desc" else "ASC"
-        where = "nfo_year IS NOT NULL AND txt_year IS NOT NULL AND ABS(nfo_year - txt_year) > 2"
+        where = (
+            "(nfo_year IS NOT NULL AND txt_year IS NOT NULL AND ABS(nfo_year - txt_year) > 2)"
+            " OR (nfo_runtime IS NOT NULL AND txt_runtime IS NOT NULL"
+            " AND ABS(nfo_runtime - txt_runtime) > 15)"
+        )
         params: list[object] = []
         if root:
             where += " AND path LIKE ?"
@@ -178,8 +187,8 @@ Expected: FAIL (404).
             ).fetchone()[0]
             expr = f"COALESCE({sort}, '')" if sort in {"path", "info_line", "tmdb_id", "genre", "content_genres", "resolution", "log_status"} else sort
             rows = connection.execute(
-                "SELECT path, year, nfo_year, txt_year, nfo_score, info_line, tmdb_id,"
-                " genre, content_genres, resolution, log_status"
+                "SELECT path, year, nfo_year, txt_year, nfo_runtime, txt_runtime,"
+                " nfo_score, info_line, tmdb_id, genre, content_genres, resolution, log_status"
                 f" FROM library_metadata WHERE {where}"
                 f" ORDER BY ({expr}) COLLATE NOCASE {direction}, path ASC"
                 " LIMIT ? OFFSET ?",
@@ -241,6 +250,8 @@ export interface ScrapeDiscrepancyRow {
   year: number | null;
   nfo_year: number | null;
   txt_year: number | null;
+  nfo_runtime: number | null;
+  txt_runtime: number | null;
   info_line: string | null;
   nfo_score: number | null;
   tmdb_id: string | null;
@@ -280,7 +291,7 @@ In `useAppState.ts`: change `if (tab === "clean")` to `if (tab === "maintenance"
 
 - [ ] **Step 3: `MaintenanceView.vue`**
 
-Use `SectionHeader` + `DataTable` (or the same table styling as `LibraryView.vue`), two segmented sub-tabs (`Scrape Discrepancies` default, `Clean recording drive`), and `HousekeepingView` embedded in the second. State: `rows`, `total`, `loading`, `error`, `sortField`, `sortDesc`, `root`, `offset`, `limit=100`; `load()` calls `getScrapeDiscrepancies` with current sort/root/pagination and sets `error` on failure without clearing `rows`. Column headers all use `useTableSort` accessors (`path`, `year`, `nfo_year`, `txt_year`, `nfo_score`, `info_line`, `tmdb_id`, `genre`, `content_genres`, `resolution`, `log_status`), numeric sorting for `year`/`nfo_year`/`txt_year`/`nfo_score` and missing-last ascending. No row actions.
+Use `SectionHeader` + `DataTable` (or the same table styling as `LibraryView.vue`), two segmented sub-tabs (`Scrape Discrepancies` default, `Clean recording drive`), and `HousekeepingView` embedded in the second. State: `rows`, `total`, `loading`, `error`, `sortField`, `sortDesc`, `root`, `offset`, `limit=100`; `load()` calls `getScrapeDiscrepancies` with current sort/root/pagination and sets `error` on failure without clearing `rows`. Column headers all use `useTableSort` accessors (`path`, `year`, `nfo_year`, `txt_year`, `nfo_runtime`, `txt_runtime`, `nfo_score`, `info_line`, `tmdb_id`, `genre`, `content_genres`, `resolution`, `log_status`), numeric sorting for `year`/`nfo_year`/`txt_year`/`nfo_runtime`/`txt_runtime`/`nfo_score` and missing-last ascending. No row actions.
 
 - [ ] **Step 4: i18n and README**
 
