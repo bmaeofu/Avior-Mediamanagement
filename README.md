@@ -510,9 +510,15 @@ Each timer row displays the filename Avior-Go will write and, once a matching re
 
 The timer overview shows the stored timer start in its Timer start column and an audio layout in Audio (`5.1`, `5.0`, or `2.0`). The cell tooltip names the source of each value: the airing's EPG tags when present (3.8% of the snapshot; Das Erste 15%, arte 0%), otherwise an existing library copy of the work, otherwise other episodes of the same series, and otherwise stereo labeled as assumed. The State column is displayed only in search results, which also list completed timers; the main timer list shows open timers only and marks an active capture with an "Aufnahme" chip next to its title. The Reason column shows the current plan's verdict for that airing, falling back to the creation journal text only after the airing leaves the EPG snapshot. Every data column sorts ascending on the first click and descending on the second, with missing values sorted last in ascending order.
 
+## Maintenance tab
+
+The **Maintenance** tab has two sub-tabs: **Scrape Discrepancies** (default, admin-only) and **Clean recording drive**.
+
+Scrape Discrepancies reads `library_metadata` without touching sidecars. The metadata index stores `nfo_year`, `txt_year`, `nfo_runtime`, `txt_runtime` and `nfo_score` (the `<nfo_score>` written by `movie_metadata.llm.compare_nfo_with_external`) alongside the effective `year` (`nfo_year or sidecar_year or movie.year`). A row is listed as a discrepancy when both year values are present and differ by more than 2 years **or** both runtime values are present and differ by more than 15 minutes. Missing `.txt`/`.log` metadata is not flagged — per `movie_nfo_lib` rules it correctly stays `None` when the EPG has no `Info=`/`|`-delimited year. All columns are sortable; the view is read-only and never rewrites `.nfo` files. Endpoint: `GET /api/library/scrape-discrepancies`.
+
 ## Cleaning the recording drive
 
-The Clean Recording drive tab groups housekeeping tasks that operate on `/recording_pool` and never touch `/media`. The first task, *Duplicate recordings in the pool*, compares DVBViewer's failed-recording pool against the library index and moves files that already exist in the library.
+The **Clean recording drive** sub-tab of Maintenance groups housekeeping tasks that operate on `/recording_pool` and never touch `/media`. The first task, *Duplicate recordings in the pool*, compares DVBViewer's failed-recording pool against the library index and moves files that already exist in the library.
 
 Each task is a card titled with its pool folder, with the pool and recycle-bin paths displayed as chips at the right end of the header.
 
