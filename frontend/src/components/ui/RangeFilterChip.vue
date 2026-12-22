@@ -102,24 +102,26 @@ function clear(): void {
 </script>
 
 <template>
-  <div class="range-filter-chip">
-    <v-menu v-model="open" :close-on-content-click="false" location="bottom start">
-      <template #activator="{ props: activator }">
-        <v-btn
-          v-bind="activator"
-          block
-          density="compact"
+  <v-menu v-model="open" :close-on-content-click="false" location="bottom start">
+    <template #activator="{ props: activator }">
+      <div v-bind="activator" class="range-filter-chip range-chip-anchor">
+        <v-text-field
+          :model-value="summary"
+          :label="label"
           variant="outlined"
-          rounded="lg"
+          density="compact"
+          hide-details
+          readonly
           :color="active ? 'primary' : undefined"
-          class="range-chip"
+          append-inner-icon="mdi-menu-down"
+          class="range-chip-field"
           :aria-label="`${label}: ${fullSummary}`"
           :title="`${label}: ${fullSummary}`"
-        >
-          <span class="range-chip-label">{{ label }}</span>
-          <span class="range-chip-value">{{ summary }}</span>
-        </v-btn>
-      </template>
+          @keydown.enter.prevent="open = true"
+          @keydown.space.prevent="open = true"
+        />
+      </div>
+    </template>
       <v-card class="range-filter-popover" elevation="8">
         <v-card-text class="range-filter-fields">
           <template v-if="kind === 'date'">
@@ -190,49 +192,25 @@ function clear(): void {
           </v-btn>
         </v-card-actions>
       </v-card>
-    </v-menu>
-  </div>
+  </v-menu>
 </template>
 
 <style scoped>
-.range-chip {
-  text-transform: none;
-  letter-spacing: normal;
-  min-height: 46px;
+.range-chip-anchor {
   width: 100%;
-  padding-inline: 10px;
-  border-radius: 10px !important;
 }
 
-.range-chip :deep(.v-btn__content) {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  justify-content: center;
-  width: 100%;
-  gap: 0;
+.range-chip-field {
+  cursor: pointer;
 }
 
-.range-chip-label,
-.range-chip-value {
-  display: block;
-  max-width: 100%;
-  overflow: hidden;
+.range-chip-field :deep(.v-field) {
+  cursor: pointer;
+}
+
+.range-chip-field :deep(input) {
+  cursor: pointer;
   text-overflow: ellipsis;
-  white-space: nowrap;
-  text-align: left;
-}
-
-.range-chip-label {
-  font-size: 12px;
-  line-height: 15px;
-  color: var(--text-secondary, var(--muted));
-}
-
-.range-chip-value {
-  font-size: 13px;
-  line-height: 17px;
-  font-weight: 600;
 }
 
 .range-filter-popover {

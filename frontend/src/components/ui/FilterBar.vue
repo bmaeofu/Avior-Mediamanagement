@@ -66,8 +66,8 @@ withDefaults(
 }
 
 .filter-bar > :deep(.range-filter-chip) {
-  flex: 0 1 158px;
-  min-width: 138px;
+  flex: 1 1 170px;
+  min-width: 155px;
 }
 
 .filter-bar > :deep(.v-btn),
