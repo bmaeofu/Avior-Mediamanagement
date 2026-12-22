@@ -5704,9 +5704,9 @@ def test_decisions_genre_batch_reads_noul_probabilities(monkeypatch) -> None:
         def json(self):
             return {
                 "answers": {
-                    "1__Krimi": {"type": "noul", "noul": 0.9},
-                    "1__Drama": {"type": "noul", "noul": 0.7},
-                    "1__Dokumentarfilm": {"type": "noul", "noul": 0.1},
+                    "1__g4": {"type": "noul", "noul": 0.9},
+                    "1__g0": {"type": "noul", "noul": 0.7},
+                    "1__g16": {"type": "noul", "noul": 0.1},
                 }
             }
 
@@ -5729,7 +5729,7 @@ def test_decisions_genre_batch_reads_noul_probabilities(monkeypatch) -> None:
     assert result == {1: ["Krimi", "Drama"]}
     assert str(captured["url"]).endswith("/v1beta/decisions")
     assert captured["headers"]["x-goog-api-key"] == "test-key"
-    assert "1__Krimi" in captured["json"]["questions"]
+    assert "1__g4" in captured["json"]["questions"]
 
 
 def test_llm_genres_parser_takes_only_canonical_answers() -> None:

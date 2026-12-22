@@ -4155,8 +4155,10 @@ def _decisions_genre_batch(
     )
     questions: dict[str, object] = {}
     for index in range(1, len(labels) + 1):
-        for genre in CANONICAL_GENRES:
-            questions[f"{index}__{genre}"] = {
+        for genre_index, genre in enumerate(CANONICAL_GENRES):
+            # The Decisions API accepts only [A-Za-z0-9_-]+ as question IDs;
+            # canonical genre names contain spaces and umlauts.
+            questions[f"{index}__g{genre_index}"] = {
                 "type": "noul",
                 "instructions": f"Eintrag {index}: Gehört dieser Eintrag zum Genre '{genre}'?",
                 "criteria": {
@@ -4187,8 +4189,8 @@ def _decisions_genre_batch(
     result: dict[int, list[str]] = {}
     for index in range(1, len(labels) + 1):
         scored: list[tuple[float, str]] = []
-        for genre in CANONICAL_GENRES:
-            answer = answers.get(f"{index}__{genre}")
+        for genre_index, genre in enumerate(CANONICAL_GENRES):
+            answer = answers.get(f"{index}__g{genre_index}")
             if not isinstance(answer, dict):
                 continue
             probability = answer.get("noul")
@@ -4252,17 +4254,37 @@ def _run_genre_prefill(
             if row.get("key") and row.get("name")
         }
         if series_tv_genres is None and names:
+            # Resolve everything that needs no TMDB call first (film DB, NFO,
+            # EPG bucket, sibling). Only series still unresolved ask TMDB, and
+            # the progress state moves per series instead of staying at 0/0
+            # until the whole job ends.
+            base_verdicts = grounded_genres(
+                library.movies,
+                rows,
+                service.works.path_genres(),
+                {},
+                episode_patterns=service.config.series.episode_patterns,
+            )
+            unresolved_keys = [
+                key
+                for key, records in (base.members.items() if base is not None else ())
+                if not any(record.path in base_verdicts for record in records)
+            ]
             series_tv_genres = {}
-            for key, name in names.items():
+            state.update(total=len(unresolved_keys), done=0, current=None)
+            for key in unresolved_keys:
+                name = names.get(key, key)
+                state["current"] = name
                 try:
                     raw = series_catalog_module.fetch_tv_genres(name, 8.0)
                 except Exception as exc:  # noqa: BLE001 - one series must not stop the job
                     logging.getLogger(__name__).warning(
                         "TMDB genres failed for %s: %s", name, exc
                     )
-                    continue
+                    raw = None
                 if raw:
                     series_tv_genres[key] = raw
+                state["done"] = int(state.get("done") or 0) + 1
 
         verdicts = grounded_genres(
             library.movies,
@@ -4285,6 +4307,7 @@ def _run_genre_prefill(
             )
 
         model = str((llm_endpoints or [{}])[0].get("model") or "none")
+        processed_items = 0
         if llm_endpoints:
             # One item per unresolved series, plus one per unresolved film.
             # A KrimiHD folder is a filing decision, not the film's genre.
@@ -4320,6 +4343,11 @@ def _run_genre_prefill(
                 parts.extend(_genre_context_parts(path, row))
                 items.append((path, [path], " | ".join(parts)))
 
+            state.update(
+                total=len(verdicts) + len(items),
+                done=len(verdicts),
+                current=None,
+            )
             template = service.config.llm.genre_prompt or DEFAULT_GENRE_PROMPT
             prompt_version = genre_prompt_version(template)
             cached_items: list[tuple[str, list[str], list[str]]] = []
@@ -4342,6 +4370,8 @@ def _run_genre_prefill(
                             "genre_checked": 1,
                         }
                     )
+            processed_items = len(cached_items)
+            state["done"] = len(verdicts) + processed_items
             for start in range(0, len(unresolved), 10):
                 chunk = unresolved[start : start + 10]
                 numbered = "\n".join(
@@ -4350,12 +4380,18 @@ def _run_genre_prefill(
                 )
                 prompt = _genre_prompt(template, numbered)
                 labels = [label for _key, _paths, label in chunk]
+                state["current"] = f"LLM {start // 10 + 1}"
                 try:
                     parsed = _llm_genre_batch(llm_endpoints, labels, prompt)
                 except Exception as exc:  # noqa: BLE001 - one batch must not stop the job
                     logging.getLogger(__name__).warning("Genre-LLM batch failed: %s", exc)
+                    processed_items += len(chunk)
+                    state["done"] = len(verdicts) + processed_items
+                    state["current"] = None
                     continue
-                state["done"] = start + len(chunk)
+                processed_items += len(chunk)
+                state["done"] = len(verdicts) + processed_items
+                state["current"] = None
                 for index, (key, paths, _label) in enumerate(chunk, start=1):
                     values = parsed.get(index, [])
                     service.library_metadata.set_llm_genre(key, model, values, prompt_version)
@@ -4375,7 +4411,7 @@ def _run_genre_prefill(
         state.update(
             running=False,
             total=len(verdicts) + (len(items) if llm_endpoints else 0),
-            done=len(updates),
+            done=len(verdicts) + processed_items,
             found=sum(1 for row in updates if row.get("genre_source") != "none"),
             failed=0,
             current=None,
