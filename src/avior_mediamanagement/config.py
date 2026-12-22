@@ -514,6 +514,9 @@ class LlmConfig(StrictModel):
     # Separate model for classification/decision tasks (genre prefill). Falls
     # back to `chat` when unset, so existing deployments keep working.
     decision: "ChatConfig | None" = None
+    # Prompt template for the genre decision job. `{genres}` is replaced by
+    # the canonical list and `{items}` by the numbered entries.
+    genre_prompt: str | None = None
     # Measured against the running instance: the system prompt alone is ~3,000
     # tokens and the tool schemas another ~1,500, so an 8k window had ~3,700 left
     # for history and a tool result. Thirty messages plus 6,000 characters of
@@ -1035,6 +1038,8 @@ def load_config(path: str | Path, environ: Mapping[str, str] | None = None) -> A
         decision["fallback"] = decision_fallback
     if decision:
         llm["decision"] = decision
+    if value := (env.get("LLM_GENRE_PROMPT") or "").strip():
+        llm["genre_prompt"] = value
     data["llm"] = llm
 
     try:

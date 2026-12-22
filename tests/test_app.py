@@ -5686,6 +5686,15 @@ def test_genre_prefill_writes_grounded_rows(monkeypatch) -> None:
     assert service.genre_prefill["running"] is False
 
 
+def test_genre_prompt_template_is_configurable() -> None:
+    from avior_mediamanagement.app import _genre_prompt
+
+    text = _genre_prompt("Custom {genres} :: {items}", "1. Film: X")
+    assert text.startswith("Custom ")
+    assert ":: 1. Film: X" in text
+    assert _genre_prompt("No placeholders", "1. Film: X").endswith("1. Film: X")
+
+
 def test_llm_genres_parser_takes_only_canonical_answers() -> None:
     from avior_mediamanagement.app import _parse_llm_genres
 
@@ -5710,14 +5719,27 @@ def test_genre_prefill_asks_llm_for_unresolved_film(monkeypatch) -> None:
 
     async def fake_chat(endpoints, messages):
         assert "Krimi-Sammlung" in messages[1]["content"]
+        assert "Genre (EPG): Krimi" in messages[1]["content"]
+        assert "Land: Deutschland" in messages[1]["content"]
         assert "Beschreibung: Ein Krimi über einen Ermittler." in messages[1]["content"]
         return '{"1": {"genres": ["Krimi", "Drama"]}}'
 
     monkeypatch.setattr(app_module, "_llm_chat_content", fake_chat)
     monkeypatch.setattr(app_module, "grounded_genres", lambda *args, **kwargs: {})
     monkeypatch.setattr(
-        app_module, "_genre_description", lambda _path: "Ein Krimi über einen Ermittler."
+        app_module,
+        "_genre_sidecar_context",
+        lambda _path: {
+            "title": "Ein Film",
+            "genre": "Krimi",
+            "countries": ["Deutschland"],
+            "year": 2024,
+            "channel": "ARD",
+            "duration": 90,
+            "description": "Ein Krimi über einen Ermittler.",
+        },
     )
+    monkeypatch.setattr(app_module, "_genre_nfo_context", lambda _path: {})
     path = "/media/tv/KrimiHD/Ein Film.mkv"
     written: list[dict[str, object]] = []
     cached: list[tuple[object, ...]] = []
@@ -5729,7 +5751,10 @@ def test_genre_prefill_asks_llm_for_unresolved_film(monkeypatch) -> None:
         ),
         works=SimpleNamespace(path_genres=lambda: {}),
         series_catalog_base=lambda: None,
-        config=SimpleNamespace(series=SimpleNamespace(episode_patterns=())),
+        config=SimpleNamespace(
+            series=SimpleNamespace(episode_patterns=()),
+            llm=SimpleNamespace(genre_prompt=None),
+        ),
         library_metadata=SimpleNamespace(
             llm_genre=lambda *args: None,
             set_llm_genre=lambda *args: cached.append(args),
@@ -5741,7 +5766,7 @@ def test_genre_prefill_asks_llm_for_unresolved_film(monkeypatch) -> None:
     app_module._run_genre_prefill(service, {}, [{"base_url": "x", "model": "m"}])
 
     assert cached
-    assert cached[0][-1] == 2
+    assert cached[0][-1] == app_module.genre_prompt_version(app_module.DEFAULT_GENRE_PROMPT)
     assert written == [
         {
             "path": path,

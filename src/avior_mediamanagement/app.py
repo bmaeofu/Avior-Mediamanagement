@@ -14,6 +14,7 @@ import traceback
 import uuid
 from dataclasses import replace
 import time
+import xml.etree.ElementTree as ET
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import date, datetime, time as time_of_day, timedelta, timezone
@@ -4029,19 +4030,118 @@ async def _llm_suggested_titles_batch(
     return by_name
 
 
-GENRE_PROMPT_VERSION = 2
+DEFAULT_GENRE_PROMPT = (
+    "Ordne jeden Eintrag maximal drei Genres aus dieser Liste zu: {genres}. "
+    "Eine Krimi-Sammlung ist ein Ablageort, kein Genre: ein Krimi kann auch Drama oder Thriller sein. "
+    "Nur Genres, die aus den gelieferten Angaben (Titel, Episoden, EPG, Beschreibung, Land, Jahr, Sender, Laufzeit, NFO) "
+    "sicher folgen; im Zweifel 'unknown'. Antworte ausschließlich mit JSON der Form "
+    '{"1": {"genres": ["Krimi", "Drama"]}, "2": {"genres": ["unknown"]}}.\n{items}'
+)
 
 
-def _genre_description(path: str, limit: int = 400) -> str:
-    """The .txt/.log description of one recording, trimmed for the prompt."""
+def genre_prompt_version(template: str) -> int:
+    """Stable cache version for a prompt template; changing it invalidates old verdicts."""
+    return int(hashlib.sha256(template.encode("utf-8")).hexdigest()[:8], 16)
+
+
+def _genre_sidecar_context(path: str) -> dict[str, object]:
     try:
         meta = extract_txt_metadata(str(Path(path).with_suffix("")))
     except Exception:  # noqa: BLE001 - a missing sidecar must not stop the job
-        return ""
+        return {}
     if not meta:
-        return ""
-    text = " ".join(str(meta.get("description") or "").split())
-    return text[:limit]
+        return {}
+    return {
+        "title": str(meta.get("title") or "").strip(),
+        "year": meta.get("year"),
+        "description": " ".join(str(meta.get("description") or "").split()),
+        "duration": meta.get("duration"),
+        "channel": str(meta.get("channel") or "").strip(),
+        "countries": meta.get("countries") or [],
+        "genre": str(meta.get("genre") or "").strip(),
+        "bracketed": str(meta.get("bracketed_text_from_infoline") or "").strip(),
+        "info_line": str(meta.get("info_line") or "").strip(),
+        "description_meta_line": str(meta.get("description_meta_line") or "").strip(),
+    }
+
+
+def _genre_nfo_context(path: str) -> dict[str, object]:
+    try:
+        root = ET.parse(Path(path).with_suffix(".nfo")).getroot()
+    except (OSError, ET.ParseError):
+        return {}
+    return {
+        "title": (root.findtext("title") or "").strip(),
+        "year": (root.findtext("year") or "").strip(),
+        "plot": " ".join((root.findtext("plot") or "").split()),
+        "genres": [
+            (genre.text or "").strip()
+            for genre in root.findall("genre")
+            if (genre.text or "").strip()
+        ],
+    }
+
+
+def _genre_context_parts(
+    path: str,
+    row: Mapping[str, object],
+    *,
+    description_limit: int = 1000,
+    skip_title: str | None = None,
+) -> list[str]:
+    sidecar = _genre_sidecar_context(path)
+    nfo = _genre_nfo_context(path)
+    parts: list[str] = []
+
+    def add(key: str, value: object) -> None:
+        if value is None:
+            return
+        text = str(value).strip()
+        if text:
+            parts.append(f"{key}: {text}")
+
+    title = str(sidecar.get("title") or row.get("txt_title") or "").strip()
+    if title and title != Path(path).stem and title != skip_title:
+        add("Titel", title)
+    info = str(row.get("info_line") or sidecar.get("info_line") or "").strip()
+    if info:
+        add("EPG", info[:200])
+    add("Genre (EPG)", sidecar.get("genre"))
+    countries = sidecar.get("countries") or []
+    if isinstance(countries, (list, tuple)):
+        add("Land", ", ".join(str(item) for item in countries if str(item).strip()))
+    else:
+        add("Land", countries)
+    add("Jahr", sidecar.get("year") or row.get("year"))
+    add("Sender", sidecar.get("channel"))
+    if sidecar.get("duration"):
+        add("Laufzeit", f"{sidecar.get('duration')} min")
+    add("Originaltitel", sidecar.get("bracketed"))
+    add("Beschreibungs-Meta", sidecar.get("description_meta_line"))
+    description = str(sidecar.get("description") or "").strip()
+    if description:
+        add("Beschreibung", description[:description_limit])
+    if nfo:
+        nfo_title = str(nfo.get("title") or "").strip()
+        nfo_year = str(nfo.get("year") or "").strip()
+        if nfo_title or nfo_year:
+            add("NFO", f"{nfo_title} ({nfo_year})" if nfo_year else nfo_title)
+        nfo_genres = nfo.get("genres") or []
+        if nfo_genres:
+            add("NFO-Genres", ", ".join(str(item) for item in nfo_genres))
+        nfo_plot = str(nfo.get("plot") or "").strip()
+        if nfo_plot:
+            add("NFO-Plot", nfo_plot[:400])
+    return parts
+
+
+def _genre_prompt(template: str | None, numbered: str) -> str:
+    base = (template or DEFAULT_GENRE_PROMPT).strip()
+    if "{genres}" in base:
+        base = base.replace("{genres}", ", ".join(CANONICAL_GENRES))
+    if "{items}" in base:
+        return base.replace("{items}", numbered)
+    return base + "\n" + numbered
 
 
 def _run_genre_prefill(
@@ -4118,29 +4218,34 @@ def _run_genre_prefill(
                         info = str(row.get("info_line") or "").strip()[:120]
                         stem = Path(path).stem
                         episode_labels.append(f"{stem} [EPG: {info}]" if info else stem)
-                    titles = ", ".join(episode_labels)
-                    description = _genre_description(paths[0]) if paths else ""
-                    label = f"Serie: {names.get(key, key)} | Episoden: {titles}"
-                    if description:
-                        label += f" | Beschreibung: {description}"
-                    items.append((key, paths, label))
+                    series_name = names.get(key, key)
+                    parts = [f"Serie: {series_name}", f"Episoden: {', '.join(episode_labels)}"]
+                    if paths:
+                        first = paths[0]
+                        first_row = rows.get(first) or {}
+                        series_title = str(first_row.get("txt_series") or "").strip()
+                        if series_title and series_title != series_name:
+                            parts.append(f"Serien-Titel: {series_title}")
+                        parts.extend(
+                            _genre_context_parts(first, first_row, skip_title=series_name)
+                        )
+                    items.append((key, paths, " | ".join(parts)))
             series_paths = {path for _key, paths, _label in items for path in paths}
             for movie in library.movies:
                 path = movie.path.as_posix()
                 if path in verdicts or path in series_paths:
                     continue
                 row = rows.get(path) or {}
-                info = str(row.get("info_line") or "").strip()[:160]
-                description = _genre_description(path)
-                label = f"Film: {movie.path.stem} | EPG: {info}"
-                if description:
-                    label += f" | Beschreibung: {description}"
-                items.append((path, [path], label))
+                parts = [f"Film: {movie.path.stem}"]
+                parts.extend(_genre_context_parts(path, row))
+                items.append((path, [path], " | ".join(parts)))
 
+            template = service.config.llm.genre_prompt or DEFAULT_GENRE_PROMPT
+            prompt_version = genre_prompt_version(template)
             cached_items: list[tuple[str, list[str], list[str]]] = []
             unresolved: list[tuple[str, list[str], str]] = []
             for key, paths, label in items:
-                cached = service.library_metadata.llm_genre(key, model, GENRE_PROMPT_VERSION)
+                cached = service.library_metadata.llm_genre(key, model, prompt_version)
                 if cached is None:
                     unresolved.append((key, paths, label))
                 else:
@@ -4163,16 +4268,7 @@ def _run_genre_prefill(
                     f"{index}. {label}"
                     for index, (_key, _paths, label) in enumerate(chunk, start=1)
                 )
-                prompt = (
-                    "Ordne jeden Eintrag maximal drei Genres aus dieser Liste zu: "
-                    + ", ".join(CANONICAL_GENRES)
-                    + ". Eine Krimi-Sammlung ist ein Ablageort, kein Genre: "
-                    "ein Krimi kann auch Drama oder Thriller sein. Nur Genres, "
-                    "die aus Titel, Episoden, EPG und Beschreibung sicher folgen; im Zweifel "
-                    "'unknown'. Antworte ausschließlich mit JSON der Form "
-                    '{"1": {"genres": ["Krimi", "Drama"]}, "2": {"genres": ["unknown"]}}.\n'
-                    + numbered
-                )
+                prompt = _genre_prompt(template, numbered)
                 try:
                     answer = asyncio.run(
                         _llm_chat_content(
@@ -4193,7 +4289,7 @@ def _run_genre_prefill(
                 state["done"] = start + len(chunk)
                 for index, (key, paths, _label) in enumerate(chunk, start=1):
                     values = parsed.get(index, [])
-                    service.library_metadata.set_llm_genre(key, model, values, GENRE_PROMPT_VERSION)
+                    service.library_metadata.set_llm_genre(key, model, values, prompt_version)
                     for path in paths:
                         row = rows.get(path) or {}
                         updates.append(

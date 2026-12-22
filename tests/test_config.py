@@ -426,6 +426,7 @@ def test_decision_model_env_overrides_and_fallback(tmp_path) -> None:
             "LLM_DECISION_FALLBACK_BASE_URL": "https://generativelanguage.googleapis.com/v1beta/openai",
             "LLM_DECISION_FALLBACK_MODEL": "gemini-decision-1",
             "LLM_DECISION_FALLBACK_API": "openai",
+            "LLM_GENRE_PROMPT": "Custom {genres} :: {items}",
         },
     )
 
@@ -436,6 +437,7 @@ def test_decision_model_env_overrides_and_fallback(tmp_path) -> None:
     assert loaded.llm.decision.fallback is not None
     assert loaded.llm.decision.fallback.model == "gemini-decision-1"
     assert loaded.llm.decision.fallback.reasoning == "none"
+    assert loaded.llm.genre_prompt == "Custom {genres} :: {items}"
 
 
 def test_the_fallback_inherits_the_reasoning_switch(tmp_path) -> None:

@@ -116,6 +116,9 @@ services:
       LLM_DECISION_FALLBACK_THINK: ${LLM_DECISION_FALLBACK_THINK:-}
       LLM_DECISION_FALLBACK_TIMEOUT_SECONDS: ${LLM_DECISION_FALLBACK_TIMEOUT_SECONDS:-}
       LLM_DECISION_FALLBACK_SLOW_TIMEOUT_SECONDS: ${LLM_DECISION_FALLBACK_SLOW_TIMEOUT_SECONDS:-}
+      # Prompt template for the genre decision job. {genres} is the canonical
+      # genre list, {items} the numbered entries; empty keeps the built-in text.
+      LLM_GENRE_PROMPT: ${LLM_GENRE_PROMPT:-}
       # Series IMDb ratings: OMDb by title/tt id, TMDB name → tt id resolution.
       # Empty keeps the scraping fallbacks (IMDb reader, Cinemeta, TVMaze).
       OMDB_API_KEY: ${OMDB_API_KEY:-}
