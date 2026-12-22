@@ -536,6 +536,35 @@ def nfo_year_runtime(recording: Path) -> tuple[int | None, int | None]:
         return None, None
     return _nfo_year_runtime(str(nfo_path), modified)
 
+
+def nfo_score(recording: Path) -> float | None:
+    """Stored `<nfo_score>` written by movie_metadata.llm.compare_nfo_with_external."""
+    nfo_path = recording.with_suffix(".nfo")
+    try:
+        modified = nfo_path.stat().st_mtime
+    except OSError:
+        return None
+    return _nfo_score_cached(str(nfo_path), modified)
+
+
+@lru_cache(maxsize=8192)
+def _nfo_score_cached(path: str, modified: float) -> float | None:
+    try:
+        if _SIDECAR_CACHE is not None:
+            raw = _SIDECAR_CACHE.get_or_read(Path(path))
+            if raw is None:
+                return None
+            root = ET.fromstring(raw)
+        else:
+            root = ET.parse(path).getroot()
+    except (OSError, ET.ParseError):
+        return None
+    text = (root.findtext("nfo_score") or "").strip()
+    try:
+        return float(text)
+    except ValueError:
+        return None
+
 @lru_cache(maxsize=8192)
 def _nfo_ratings(path: str, modified: float) -> dict[str, float | int | None]:
     empty: dict[str, float | int | None] = {

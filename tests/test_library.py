@@ -4,7 +4,12 @@ from pathlib import Path
 
 import pytest
 
-from avior_mediamanagement.library import name_keys, normalize_title, scan_library
+from avior_mediamanagement.library import (
+    name_keys,
+    nfo_score,
+    normalize_title,
+    scan_library,
+)
 
 
 def make_recording(root: Path, stem: str) -> Path:
@@ -976,3 +981,13 @@ def test_the_watch_status_filter_runs_over_the_whole_index(tmp_path: Path) -> No
     assert other["recordings"] == []
     # An unknown value is a bad request, not an empty list.
     assert client.get("/api/library", params={"mark_status": "egal"}).status_code == 400
+
+
+def test_nfo_score_reads_the_value_written_by_the_shared_library(tmp_path: Path) -> None:
+    recording = make_recording(tmp_path, "Example (2024)")
+    assert nfo_score(recording) is None
+    nfo = recording.with_suffix(".nfo")
+    nfo.write_text("<movie><nfo_score>12.5</nfo_score></movie>", encoding="utf-8")
+    assert nfo_score(recording) == 12.5
+    nfo.write_text("<movie><nfo_score>invalid</nfo_score></movie>", encoding="utf-8")
+    assert nfo_score(recording) is None
