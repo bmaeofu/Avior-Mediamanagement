@@ -5456,6 +5456,45 @@ def test_the_tmdb_rating_filter_accepts_only_the_zero_to_ten_scale(
     assert asyncio.run(run()) == [400, 400, 400, 200]
 
 
+def test_decision_endpoints_use_decision_model_and_fall_back_to_chat(tmp_path: Path) -> None:
+    import yaml
+
+    from avior_mediamanagement.app import decision_endpoints
+    from avior_mediamanagement.config import AppConfig
+
+    config_path = tmp_path / "config.yaml"
+    write_config(config_path)
+    data = yaml.safe_load(config_path.read_text(encoding="utf-8"))
+    data["llm"]["chat"] = {
+        "base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
+        "model": "gemini-2.5-flash",
+        "api": "openai",
+    }
+    config = AppConfig.model_validate(data)
+    assert [entry["model"] for entry in decision_endpoints(config)] == ["gemini-2.5-flash"]
+
+    data["llm"]["decision"] = {
+        "base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
+        "model": "gemini-decision-2",
+        "api": "openai",
+        "api_key": "decision-key",
+        "fallback": {
+            "base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
+            "model": "gemini-decision-1",
+            "api": "openai",
+            "api_key": "fallback-key",
+        },
+    }
+    config = AppConfig.model_validate(data)
+    endpoints = decision_endpoints(config)
+    assert [entry["model"] for entry in endpoints] == [
+        "gemini-decision-2",
+        "gemini-decision-1",
+    ]
+    assert endpoints[0]["api_key"] == "decision-key"
+    assert endpoints[1]["api_key"] == "fallback-key"
+
+
 def test_auto_fallback_expands_into_free_model_endpoints(
     tmp_path: Path, monkeypatch
 ) -> None:

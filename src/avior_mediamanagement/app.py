@@ -782,6 +782,43 @@ def chat_endpoints(config: AppConfig) -> list[dict[str, object]]:
     return endpoints
 
 
+def decision_endpoints(config: AppConfig) -> list[dict[str, object]]:
+    """Configured decision endpoints; falls back to the chat endpoints."""
+    decision = config.llm.decision
+    if decision is None or (decision.primary() is None and decision.fallback is None):
+        return chat_endpoints(config)
+    endpoints: list[dict[str, object]] = []
+    primary = decision.primary()
+    if primary is not None:
+        endpoints.append(
+            {
+                "base_url": primary.base_url,
+                "model": primary.model,
+                "api": primary.api,
+                "api_key": primary.api_key,
+                "num_ctx": primary.num_ctx,
+                "reasoning": primary.reasoning,
+                "timeout_seconds": primary.timeout_seconds,
+                "slow_timeout_seconds": primary.slow_timeout_seconds,
+            }
+        )
+    if decision.fallback is not None:
+        fallback = decision.fallback
+        endpoints.append(
+            {
+                "base_url": fallback.base_url,
+                "model": fallback.model,
+                "api": fallback.api,
+                "api_key": fallback.api_key,
+                "num_ctx": fallback.num_ctx,
+                "reasoning": fallback.reasoning,
+                "timeout_seconds": fallback.timeout_seconds,
+                "slow_timeout_seconds": fallback.slow_timeout_seconds,
+            }
+        )
+    return endpoints
+
+
 def _apply_library_series(
     decisions: Sequence[Decision],
     patterns: Sequence[object],
@@ -5900,7 +5937,7 @@ def create_app(
         )
         threading.Thread(
             target=_run_genre_prefill,
-            args=(service, None, _chat_endpoints()),
+            args=(service, None, _decision_endpoints()),
             daemon=True,
         ).start()
         return dict(service.genre_prefill)
@@ -6680,6 +6717,10 @@ def create_app(
     def _chat_endpoints() -> list[dict[str, object]]:
         """Configured chat endpoints (primary, then fallback); empty if none."""
         return chat_endpoints(service.config)
+
+    def _decision_endpoints() -> list[dict[str, object]]:
+        """Configured decision endpoints; falls back to the chat endpoints."""
+        return decision_endpoints(service.config)
 
     async def _llm_suggested_titles(
         endpoints: list[dict[str, object]], series_name: str

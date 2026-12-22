@@ -215,6 +215,24 @@ Environment variables (Komodo) override the YAML file, so a stack setting these 
 | `LLM_CHAT_RESULT_CHARS` | `4000` | maximum characters of one tool result sent to the model, shared by both | `4000`; requests are trimmed to `num_ctx` regardless |
 | `LLM_CHAT_HISTORY_MESSAGES` | `12` | maximum conversation messages sent with the next turn, shared by both | `12` |
 | `LLM_CHAT_ALLOW_QUERIES` | `true` | offer the free-form `query` procedure (allow-listed fields over library, EPG decisions and timers); off suits a small model | `false` for an 8B model, `true` for a hosted one |
+| `LLM_DECISION_BASE_URL` | falls back to chat | address of the primary decision model (genre prefill) | `https://generativelanguage.googleapis.com/v1beta/openai` |
+| `LLM_DECISION_MODEL` | falls back to chat | model for classification/decision tasks | `gemini-decision-2`, `gemini-decision-1` |
+| `LLM_DECISION_API` | `openai` | protocol of the decision host, same values as the chat | `openai` for Gemini, `ollama` for a local host |
+| `LLM_DECISION_API_KEY` | unset | bearer token of the decision host | the key from aistudio.google.com |
+| `LLM_DECISION_NUM_CTX` | model default | context window of the decision request | leave empty for a hosted model |
+| `LLM_DECISION_REASONING_EFFORT` | model default | reasoning budget of the decision model | `none` |
+| `LLM_DECISION_THINK` | unset | alias for the decision reasoning switch | leave empty when `..._REASONING_EFFORT` is set |
+| `LLM_DECISION_TIMEOUT_SECONDS` | 30 | first-attempt budget of the decision host | `30` |
+| `LLM_DECISION_SLOW_TIMEOUT_SECONDS` | 90 | retry budget of the decision host | `90` |
+| `LLM_DECISION_FALLBACK_BASE_URL` | unset | address of the second decision host | `https://generativelanguage.googleapis.com/v1beta/openai` |
+| `LLM_DECISION_FALLBACK_MODEL` | unset | model of the second decision host | `gemini-decision-1` |
+| `LLM_DECISION_FALLBACK_API` | unset | protocol of the second decision host | `openai` |
+| `LLM_DECISION_FALLBACK_API_KEY` | unset | bearer token of the second decision host | the key from aistudio.google.com |
+| `LLM_DECISION_FALLBACK_NUM_CTX` | unset | context window of the second decision host | leave empty for a hosted model |
+| `LLM_DECISION_FALLBACK_REASONING_EFFORT` | inherits the primary | reasoning budget of the second decision host | `none` |
+| `LLM_DECISION_FALLBACK_THINK` | unset | alias for the fallback reasoning switch | leave empty when the fallback effort is set |
+| `LLM_DECISION_FALLBACK_TIMEOUT_SECONDS` | inherits the primary | first-attempt budget of the fallback decision host | `30` |
+| `LLM_DECISION_FALLBACK_SLOW_TIMEOUT_SECONDS` | inherits the primary | retry budget of the fallback decision host | `90` |
 
 With `auto`, the first free model in the catalog answers first; once one answers, it stays first for later turns. With an explicitly configured model, that model is always tried first. When it fails (429, 5xx, timeout), the chat tries the other free models from the catalog in catalog order. A catalog that cannot be reached leaves the primary chat host as the only endpoint; an explicit fallback still works as before.
 
@@ -711,7 +729,7 @@ Chat:
 
 This tab browses the recording index built by the last scan. Its filter bar uses the Overview's order: title fragment, recorded from/to, media path, real genre, duration from/to, release year from/to, own rating, IMDb, TMDB, log status, mark status, and page size. The old `genre` value is the filing folder (KrimiHD, DokHD, …) and is labelled **Mediapfad**; the new sortable **Genre** column/filter holds real, multi-value genres such as `Drama, Krimi`. A selected genre matches any genre in the row; the dropdown offers all 23 canonical values in alphabetical order, including genres not yet present in the library. The root and the old length dropdown are gone - duration is entered as two numeric bounds like in the Overview; log status remains a Media Library-only filter. Numeric bounds of 0 are sent to the server (a 0-minute or year-0 bound is a real filter, not an unset one). The series-episodes list starts at 100 rows per page; the field accepts 1-500 and a cleared value falls back to 100.
 
-Genres are filled in this order: the film database's `genres` via the works sync, TMDB series genres, one grounded episode for its siblings, clear EPG buckets, and finally an admin job (`POST/GET /api/library/genres/prefill`, button in the Series tab). The job asks the configured chat model about every still-unresolved entry — series once each, films individually — in batches of ten and caches each verdict per series/path, model and prompt version. Each prompt line carries the title, the EPG `Info=` line and the `.txt`/`.log` description (up to 400 characters); series also list up to eight episode titles with their EPG lines. A KrimiHD folder is a filing decision, not a genre: a crime film can also be Drama. Film-database and TMDB verdicts are never overwritten; `unknown` leaves the genre empty and marks the row checked. No LLM call happens during a scan or a normal page load. Both images (`avior-mediamanagement` and `movie-db`) must be rebuilt for the works-sync field.
+Genres are filled in this order: the film database's `genres` via the works sync, TMDB series genres, one grounded episode for its siblings, clear EPG buckets, and finally an admin job (`POST/GET /api/library/genres/prefill`, button in the Series tab). The job asks the configured decision model (`LLM_DECISION_*`, falling back to the chat model when unset) about every still-unresolved entry — series once each, films individually — in batches of ten and caches each verdict per series/path, model and prompt version. Each prompt line carries the title, the EPG `Info=` line and the `.txt`/`.log` description (up to 400 characters); series also list up to eight episode titles with their EPG lines. A KrimiHD folder is a filing decision, not a genre: a crime film can also be Drama. Film-database and TMDB verdicts are never overwritten; `unknown` leaves the genre empty and marks the row checked. No LLM call happens during a scan or a normal page load. Both images (`avior-mediamanagement` and `movie-db`) must be rebuilt for the works-sync field.
 
 It contains three subviews: All shows the recording index, Series shows the series catalog, and Series Episodes shows the per-series view of library episodes, planned recordings, and upcoming airings.
 

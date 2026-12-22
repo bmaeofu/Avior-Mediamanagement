@@ -511,6 +511,9 @@ class LlmConfig(StrictModel):
     # different models - and only the native Ollama API can set the context per
     # request, which a small fallback instance needs.
     chat: "ChatConfig | None" = None
+    # Separate model for classification/decision tasks (genre prefill). Falls
+    # back to `chat` when unset, so existing deployments keep working.
+    decision: "ChatConfig | None" = None
     # Measured against the running instance: the system prompt alone is ~3,000
     # tokens and the tool schemas another ~1,500, so an 8k window had ~3,700 left
     # for history and a tool result. Thirty messages plus 6,000 characters of
@@ -977,6 +980,61 @@ def load_config(path: str | Path, environ: Mapping[str, str] | None = None) -> A
         chat["fallback"] = fallback
     if chat:
         llm["chat"] = chat
+
+    decision = dict(llm.get("decision") or {})
+
+    def decision_env(name: str) -> str:
+        return (env.get("LLM_DECISION_" + name) or "").strip()
+
+    if value := decision_env("BASE_URL"):
+        decision["base_url"] = value
+    if value := decision_env("MODEL"):
+        decision["model"] = value
+    if value := decision_env("API"):
+        decision["api"] = value
+    if value := decision_env("API_KEY"):
+        decision["api_key"] = value
+    if value := decision_env("NUM_CTX"):
+        decision["num_ctx"] = value
+    if value := decision_env("TIMEOUT_SECONDS"):
+        decision["timeout_seconds"] = value
+    if value := decision_env("SLOW_TIMEOUT_SECONDS"):
+        decision["slow_timeout_seconds"] = value
+    think = decision_env("THINK").lower()
+    if think in {"false", "0", "no", "off"}:
+        decision["reasoning"] = "none"
+    elif think in {"true", "1", "yes", "on"} and not decision.get("reasoning"):
+        decision["reasoning"] = None
+    effort = decision_env("REASONING_EFFORT").lower()
+    if effort:
+        decision["reasoning"] = effort
+
+    decision_fallback = dict(decision.get("fallback") or {})
+    if value := decision_env("FALLBACK_BASE_URL"):
+        decision_fallback["base_url"] = value
+    if value := decision_env("FALLBACK_MODEL"):
+        decision_fallback["model"] = value
+    if value := decision_env("FALLBACK_API"):
+        decision_fallback["api"] = value
+    if value := decision_env("FALLBACK_API_KEY"):
+        decision_fallback["api_key"] = value
+    if value := decision_env("FALLBACK_NUM_CTX"):
+        decision_fallback["num_ctx"] = value
+    if value := decision_env("FALLBACK_TIMEOUT_SECONDS"):
+        decision_fallback["timeout_seconds"] = value
+    if value := decision_env("FALLBACK_SLOW_TIMEOUT_SECONDS"):
+        decision_fallback["slow_timeout_seconds"] = value
+    fallback_think = decision_env("FALLBACK_THINK").lower()
+    fallback_effort = "none" if fallback_think in {"false", "0", "no", "off"} else ""
+    fallback_effort = (
+        decision_env("FALLBACK_REASONING_EFFORT") or fallback_effort or effort or ""
+    ).lower()
+    if fallback_effort:
+        decision_fallback["reasoning"] = fallback_effort
+    if decision_fallback:
+        decision["fallback"] = decision_fallback
+    if decision:
+        llm["decision"] = decision
     data["llm"] = llm
 
     try:
