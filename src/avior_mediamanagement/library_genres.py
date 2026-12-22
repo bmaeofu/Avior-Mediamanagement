@@ -9,6 +9,7 @@ from .content_genres import (
     canonical_from_raw,
     values_from_stored,
 )
+from .library import nfo_genres
 from .procedures import series_catalog_base
 
 
@@ -22,8 +23,9 @@ def grounded_genres(
 ) -> dict[str, tuple[list[str], str]]:
     """Canonical genres per path, with the source that decided them.
 
-    Order per recording: film DB, then a clear EPG bucket. Order per series:
-    TMDB's series genres, then one grounded episode for its siblings. Existing
+    Order per recording: film DB, then a clear EPG bucket, then a high-score
+    `.nfo` (nfo_score >= 12). Order per series: TMDB's series genres, then one
+    grounded episode (film DB/TMDB/NFO) for its siblings. Existing
     filmdb/tmdb verdicts are never replaced by a weaker source.
     """
     verdicts: dict[str, tuple[list[str], str]] = {}
@@ -35,6 +37,11 @@ def grounded_genres(
             if values:
                 verdicts[path] = (values, "filmdb")
         row = metadata_rows.get(path) or {}
+        score = row.get("nfo_score")
+        if path not in verdicts and isinstance(score, (int, float)) and score >= 12:
+            values = canonical_from_raw(nfo_genres(movie.path))
+            if values:
+                verdicts[path] = (values, "nfo")
         bucket = str(row.get("genre") or "").casefold()
         if path not in verdicts and bucket in BUCKET_TO_CANONICAL:
             verdicts[path] = ([BUCKET_TO_CANONICAL[bucket]], "epg")
@@ -55,6 +62,15 @@ def grounded_genres(
             ),
             None,
         )
+        if grounded is None:
+            grounded = next(
+                (
+                    verdicts[path]
+                    for path in paths
+                    if verdicts.get(path, (None, None))[1] == "nfo"
+                ),
+                None,
+            )
         if grounded is not None:
             series_values, _source = grounded
             for path in paths:

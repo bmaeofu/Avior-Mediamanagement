@@ -565,6 +565,35 @@ def _nfo_score_cached(path: str, modified: float) -> float | None:
     except ValueError:
         return None
 
+def nfo_genres(recording: Path) -> tuple[str, ...]:
+    """The `<genre>` values of the `.nfo` beside a recording."""
+    nfo_path = recording.with_suffix(".nfo")
+    try:
+        modified = nfo_path.stat().st_mtime
+    except OSError:
+        return ()
+    return _nfo_genres_cached(str(nfo_path), modified)
+
+
+@lru_cache(maxsize=8192)
+def _nfo_genres_cached(path: str, modified: float) -> tuple[str, ...]:
+    try:
+        if _SIDECAR_CACHE is not None:
+            raw = _SIDECAR_CACHE.get_or_read(Path(path))
+            if raw is None:
+                return ()
+            root = ET.fromstring(raw)
+        else:
+            root = ET.parse(path).getroot()
+    except (OSError, ET.ParseError):
+        return ()
+    return tuple(
+        (genre.text or "").strip()
+        for genre in root.findall("genre")
+        if (genre.text or "").strip()
+    )
+
+
 @lru_cache(maxsize=8192)
 def _nfo_ratings(path: str, modified: float) -> dict[str, float | int | None]:
     empty: dict[str, float | int | None] = {

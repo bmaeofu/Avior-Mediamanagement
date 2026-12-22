@@ -51,6 +51,58 @@ def test_film_genres_win_and_siblings_inherit_only_empty_rows() -> None:
     assert verdicts[second.path.as_posix()] == (["Krimi", "Drama"], "sibling")
 
 
+def test_high_score_nfo_genres_are_grounded(monkeypatch) -> None:
+    import avior_mediamanagement.library_genres as library_genres
+
+    film = movie("/media/tv/FilmeHD/Ein Film.mkv")
+    monkeypatch.setattr(library_genres, "nfo_genres", lambda _path: ("Crime", "Drama"))
+    verdicts = grounded_genres(
+        [film],
+        {film.path.as_posix(): {"genre": "krimi", "nfo_score": 12.5}},
+        {},
+        {},
+    )
+    assert verdicts[film.path.as_posix()] == (["Krimi", "Drama"], "nfo")
+
+
+def test_low_score_nfo_genres_are_ignored(monkeypatch) -> None:
+    import avior_mediamanagement.library_genres as library_genres
+
+    film = movie("/media/tv/FilmeHD/Ein Film.mkv")
+    monkeypatch.setattr(library_genres, "nfo_genres", lambda _path: ("Crime",))
+    verdicts = grounded_genres(
+        [film],
+        {film.path.as_posix(): {"genre": "krimi", "nfo_score": 11.9}},
+        {},
+        {},
+    )
+    assert verdicts[film.path.as_posix()] == (["Krimi"], "epg")
+
+
+def test_sibling_nfo_genres_fill_series_without_llm(monkeypatch) -> None:
+    import avior_mediamanagement.library_genres as library_genres
+
+    first = movie("/media/tv/SerienHD/Serie (S01_E01).mkv")
+    second = movie("/media/tv/SerienHD/Serie (S01_E02).mkv")
+    monkeypatch.setattr(
+        library_genres,
+        "nfo_genres",
+        lambda path: ("Drama", "Thriller") if path == first.path else (),
+    )
+    verdicts = grounded_genres(
+        [first, second],
+        {
+            first.path.as_posix(): {"genre": "serie", "nfo_score": 13.0},
+            second.path.as_posix(): {"genre": "serie"},
+        },
+        {},
+        {},
+        episode_patterns=PATTERNS,
+    )
+    assert verdicts[first.path.as_posix()] == (["Drama", "Thriller"], "nfo")
+    assert verdicts[second.path.as_posix()] == (["Drama", "Thriller"], "sibling")
+
+
 def test_tmdb_series_genres_fill_series_without_film_rows() -> None:
     first = movie("/media/tv/SerienHD/SOKO Leipzig (S01_E01).mkv")
     second = movie("/media/tv/SerienHD/SOKO Leipzig (S01_E02).mkv")
