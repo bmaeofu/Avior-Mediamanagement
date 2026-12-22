@@ -110,6 +110,7 @@ function clear(): void {
           block
           density="compact"
           variant="outlined"
+          rounded="lg"
           :color="active ? 'primary' : undefined"
           class="range-chip"
           :aria-label="`${label}: ${fullSummary}`"
@@ -200,6 +201,7 @@ function clear(): void {
   min-height: 46px;
   width: 100%;
   padding-inline: 10px;
+  border-radius: 10px !important;
 }
 
 .range-chip :deep(.v-btn__content) {
