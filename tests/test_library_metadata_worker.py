@@ -260,6 +260,47 @@ def test_nfo_year_takes_precedence_over_txt_without_meta_year(tmp_path) -> None:
 
     assert saved["year"] == 2005
     assert saved["duration_minutes"] == 47
+    assert saved["nfo_year"] == 2005
+    assert saved["txt_year"] is None
+    assert saved["nfo_runtime"] == 47
+    assert saved["txt_runtime"] is None
+    assert saved["nfo_score"] is None
+
+
+def test_worker_stores_nfo_and_txt_years_runtimes_and_score_separately(tmp_path) -> None:
+    recording = movie(tmp_path / "Film (1999).mkv")
+    recording.path.with_suffix(".txt").write_text(
+        "[0]\nTitle=Film\nInfo=(Original) - Spielfilm USA 1999\nDuration=90\n"
+        "Description=Die Geschichte.\n",
+        encoding="utf-8",
+    )
+    recording.path.with_suffix(".nfo").write_text(
+        "<movie><year>1903</year><runtime>12</runtime><nfo_score>12.5</nfo_score></movie>",
+        encoding="utf-8",
+    )
+
+    saved = read_movie_metadata(
+        recording,
+        resolution_pattern=r"\b(\d{3,4}x\d{3,4})\b",
+        audio_window_seconds=25,
+    )
+
+    assert saved["year"] == 1903
+    assert saved["nfo_year"] == 1903
+    assert saved["txt_year"] == 1999
+    assert saved["nfo_runtime"] == 12
+    assert saved["txt_runtime"] == 90
+    assert saved["nfo_score"] == 12.5
+
+    store = LibraryMetadataIndex(tmp_path / "metadata.sqlite")
+    store.upsert_batch([saved])
+    row = store.get(saved["path"], saved["video_mtime"])
+    assert row is not None
+    assert row["nfo_year"] == 1903
+    assert row["txt_year"] == 1999
+    assert row["nfo_runtime"] == 12
+    assert row["txt_runtime"] == 90
+    assert row["nfo_score"] == 12.5
 
 
 def test_full_scan_reprocesses_rows_whose_year_is_only_a_title_year(tmp_path) -> None:

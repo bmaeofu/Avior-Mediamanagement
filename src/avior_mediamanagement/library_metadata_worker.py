@@ -19,6 +19,7 @@ from .library import (
     sidecar_fields,
     nfo_year_runtime,
     nfo_ratings,
+    nfo_score,
     warm_sidecar_cache,
     mark_sidecar_cache_warmed,
     sidecar_cache_warmed,
@@ -97,6 +98,11 @@ def read_movie_metadata(
         # otherwise the year comes from movie_nfo_lib's extract_txt_metadata()
         # (.txt, falling back to .log) and finally from the file name.
         "year": nfo_year or sidecar_year or movie.year,
+        "nfo_year": nfo_year,
+        "txt_year": sidecar_year,
+        "nfo_runtime": nfo_runtime,
+        "txt_runtime": txt_duration,
+        "nfo_score": nfo_score(movie.path),
         "genre": library_genre(movie.path, movie.path.stem, info_line=info_line or "") or None,
         "info_line": info_line,
         "series_name": series_name,

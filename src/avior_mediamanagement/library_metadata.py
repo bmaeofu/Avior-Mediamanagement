@@ -40,6 +40,11 @@ _FIELDS = (
     "probe_scanned",
     "year_checked",
     "nfo_scanned",
+    "nfo_year",
+    "txt_year",
+    "nfo_runtime",
+    "txt_runtime",
+    "nfo_score",
 )
 _COLUMNS = ", ".join(_FIELDS)
 _PLACEHOLDERS = ", ".join("?" for _ in range(len(_FIELDS) + 2))
@@ -103,7 +108,12 @@ class LibraryMetadataIndex:
                     txt_scanned INTEGER DEFAULT 0,
                     probe_scanned INTEGER DEFAULT 0,
                     year_checked INTEGER DEFAULT 0,
-                    nfo_scanned INTEGER DEFAULT 0
+                    nfo_scanned INTEGER DEFAULT 0,
+                    nfo_year INTEGER,
+                    txt_year INTEGER,
+                    nfo_runtime INTEGER,
+                    txt_runtime INTEGER,
+                    nfo_score REAL
                 )
                 """
             )
@@ -129,6 +139,11 @@ class LibraryMetadataIndex:
                 ("probe_scanned", "INTEGER DEFAULT 0"),
                 ("year_checked", "INTEGER DEFAULT 0"),
                 ("nfo_scanned", "INTEGER DEFAULT 0"),
+                ("nfo_year", "INTEGER"),
+                ("txt_year", "INTEGER"),
+                ("nfo_runtime", "INTEGER"),
+                ("txt_runtime", "INTEGER"),
+                ("nfo_score", "REAL"),
             ):
                 if name not in columns:
                     connection.execute(
