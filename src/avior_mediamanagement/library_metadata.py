@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 from collections import Counter
 from collections.abc import Collection, Mapping, Sequence
@@ -47,6 +48,13 @@ _FIELDS = (
     "video_runtime",
     "video_runtime_scanned",
     "nfo_score",
+    "nfo_status",
+    "year_diff",
+    "plot_sim_score",
+    "nfo_score_type",
+    "nfo_detail_scanned",
+    "nfo_recommendation",
+    "nfo_recommendation_key",
     "discrepancy_scanned",
 )
 _COLUMNS = ", ".join(_FIELDS)
@@ -119,6 +127,13 @@ class LibraryMetadataIndex:
                     video_runtime INTEGER,
                     video_runtime_scanned INTEGER DEFAULT 0,
                     nfo_score REAL,
+                    nfo_status TEXT,
+                    year_diff INTEGER,
+                    plot_sim_score REAL,
+                    nfo_score_type TEXT,
+                    nfo_detail_scanned INTEGER DEFAULT 0,
+                    nfo_recommendation TEXT,
+                    nfo_recommendation_key TEXT,
                     discrepancy_scanned INTEGER DEFAULT 0
                 )
                 """
@@ -152,6 +167,13 @@ class LibraryMetadataIndex:
                 ("video_runtime", "INTEGER"),
                 ("video_runtime_scanned", "INTEGER DEFAULT 0"),
                 ("nfo_score", "REAL"),
+                ("nfo_status", "TEXT"),
+                ("year_diff", "INTEGER"),
+                ("plot_sim_score", "REAL"),
+                ("nfo_score_type", "TEXT"),
+                ("nfo_detail_scanned", "INTEGER DEFAULT 0"),
+                ("nfo_recommendation", "TEXT"),
+                ("nfo_recommendation_key", "TEXT"),
                 ("discrepancy_scanned", "INTEGER DEFAULT 0"),
             ):
                 if name not in columns:
@@ -221,64 +243,74 @@ class LibraryMetadataIndex:
         root: str | None = None,
         filters: Mapping[str, str] | None = None,
     ) -> dict[str, object]:
-        """Rows with year diff > 2 or NFO/video runtime diff > 15 minutes."""
+        """Rows whose `.nfo` asks for a check, with optional stored filters."""
         allowed = {
             "path", "year", "nfo_year", "txt_year", "nfo_runtime", "video_runtime",
-            "nfo_score", "info_line", "tmdb_id", "genre", "content_genres",
-            "resolution", "log_status",
+            "runtime_diff", "nfo_score", "year_diff", "plot_sim_score",
+            "nfo_score_type", "nfo_status", "info_line", "tmdb_id", "genre",
+            "content_genres", "resolution", "log_status", "nfo_recommendation",
         }
         if sort not in allowed:
             sort = "path"
         direction = "DESC" if order == "desc" else "ASC"
-        where = (
-            "((nfo_year IS NOT NULL AND txt_year IS NOT NULL"
-            " AND ABS(nfo_year - txt_year) > 2)"
-            " OR (nfo_runtime IS NOT NULL AND video_runtime IS NOT NULL"
-            " AND ABS(nfo_runtime - video_runtime) > 15))"
-        )
+        where = "LOWER(COALESCE(nfo_status, '')) LIKE 'check nfo file%'"
         params: list[object] = []
         if root:
             where += " AND path LIKE ?"
             params.append(root.rstrip("/") + "%")
         text_columns = {
             "path", "info_line", "tmdb_id", "genre", "content_genres",
-            "resolution", "log_status",
+            "resolution", "log_status", "nfo_status", "nfo_score_type",
+            "nfo_recommendation",
         }
+
+        def expression(column: str) -> str:
+            if column == "runtime_diff":
+                return "(nfo_runtime - video_runtime)"
+            return column
+
         for key, raw in (filters or {}).items():
             if key not in allowed:
                 continue
             value = str(raw).strip()
             if not value:
                 continue
+            column = expression(key)
             if key in text_columns:
-                where += f" AND LOWER(COALESCE({key}, '')) LIKE ?"
+                where += f" AND LOWER(COALESCE({column}, '')) LIKE ?"
                 params.append(f"%{value.lower()}%")
-            else:
-                try:
-                    number = float(value)
-                except ValueError:
-                    where += f" AND CAST({key} AS TEXT) LIKE ?"
-                    params.append(f"%{value}%")
-                else:
-                    where += f" AND {key} = ?"
-                    params.append(number)
+                continue
+            match = re.fullmatch(r"(>=|<=|>|<|=)?\s*(-?\d+(?:[.,]\d+)?)", value)
+            if match is None:
+                where += f" AND CAST({column} AS TEXT) LIKE ?"
+                params.append(f"%{value}%")
+                continue
+            operator = match.group(1) or "="
+            where += f" AND {column} {operator} ?"
+            params.append(float(match.group(2).replace(",", ".")))
+
         if sort in text_columns:
-            expr = f"COALESCE({sort}, '')"
-            missing = f"({sort} IS NULL OR {sort} = '')"
+            sort_expr = f"COALESCE({expression(sort)}, '')"
+            missing = f"({expression(sort)} IS NULL OR {expression(sort)} = '')"
+            order_expr = f"({sort_expr}) COLLATE NOCASE {direction}"
         else:
-            expr = sort
-            missing = f"{sort} IS NULL"
+            sort_expr = expression(sort)
+            missing = f"{sort_expr} IS NULL"
+            order_expr = f"{sort_expr} {direction}"
         with closing(sqlite3.connect(self.path)) as connection:
             connection.row_factory = sqlite3.Row
             total = connection.execute(
                 f"SELECT COUNT(*) FROM library_metadata WHERE {where}", params
             ).fetchone()[0]
             rows = connection.execute(
-                "SELECT path, year, nfo_year, txt_year, nfo_runtime, video_runtime,"
-                " nfo_score, info_line, tmdb_id, genre, content_genres, resolution,"
-                " log_status FROM library_metadata"
+                "SELECT path, video_mtime, year, nfo_year, txt_year, nfo_runtime,"
+                " video_runtime, (nfo_runtime - video_runtime) AS runtime_diff,"
+                " nfo_score, nfo_status, year_diff, plot_sim_score,"
+                " nfo_score_type, nfo_recommendation, nfo_recommendation_key,"
+                " info_line, tmdb_id, genre,"
+                " content_genres, resolution, log_status FROM library_metadata"
                 f" WHERE {where}"
-                f" ORDER BY {missing} ASC, ({expr}) COLLATE NOCASE {direction}, path ASC"
+                f" ORDER BY {missing} ASC, {order_expr}, path ASC"
                 " LIMIT ? OFFSET ?",
                 [*params, limit, offset],
             ).fetchall()
@@ -480,7 +512,7 @@ class LibraryMetadataIndex:
                 )
 
     def update_discrepancy_batch(self, rows: Sequence[Mapping[str, object]]) -> None:
-        """Fill the stored .nfo/.txt comparison values of current rows, once."""
+        """Fill the stored .nfo comparison values of current rows, once."""
         values = (
             (
                 row.get("nfo_year"),
@@ -488,6 +520,10 @@ class LibraryMetadataIndex:
                 row.get("nfo_runtime"),
                 row.get("txt_runtime"),
                 row.get("nfo_score"),
+                row.get("nfo_status"),
+                row.get("year_diff"),
+                row.get("plot_sim_score"),
+                row.get("nfo_score_type"),
                 row.get("path"),
                 row.get("video_mtime"),
             )
@@ -498,7 +534,31 @@ class LibraryMetadataIndex:
                 connection.executemany(
                     "UPDATE library_metadata SET nfo_year = ?, txt_year = ?,"
                     " nfo_runtime = ?, txt_runtime = ?, nfo_score = ?,"
-                    " discrepancy_scanned = 1"
+                    " nfo_status = ?, year_diff = ?, plot_sim_score = ?,"
+                    " nfo_score_type = ?, discrepancy_scanned = 1,"
+                    " nfo_detail_scanned = 1"
+                    " WHERE path = ? AND video_mtime = ?",
+                    values,
+                )
+
+    def update_recommendations_batch(
+        self, rows: Sequence[Mapping[str, object]]
+    ) -> None:
+        """Store cached LLM recommendations for current rows."""
+        values = (
+            (
+                row.get("nfo_recommendation"),
+                row.get("nfo_recommendation_key"),
+                row.get("path"),
+                row.get("video_mtime"),
+            )
+            for row in rows
+        )
+        with closing(sqlite3.connect(self.path)) as connection:
+            with connection:
+                connection.executemany(
+                    "UPDATE library_metadata SET nfo_recommendation = ?,"
+                    " nfo_recommendation_key = ?"
                     " WHERE path = ? AND video_mtime = ?",
                     values,
                 )
@@ -530,9 +590,12 @@ class LibraryMetadataIndex:
             with connection:
                 cursor = connection.executemany(
                     "UPDATE library_metadata SET nfo_year = NULL, nfo_runtime = NULL,"
-                    " nfo_score = NULL, tmdb_id = NULL, imdb_rating = NULL,"
+                    " nfo_score = NULL, nfo_status = NULL, year_diff = NULL,"
+                    " plot_sim_score = NULL, nfo_score_type = NULL,"
+                    " nfo_recommendation = NULL, nfo_recommendation_key = NULL,"
+                    " tmdb_id = NULL, imdb_rating = NULL,"
                     " imdb_votes = NULL, tmdb_rating = NULL, tmdb_votes = NULL,"
-                    " nfo_scanned = 0, discrepancy_scanned = 0,"
+                    " nfo_scanned = 0, nfo_detail_scanned = 0, discrepancy_scanned = 0,"
                     " video_runtime_scanned = 0, year_checked = 0,"
                     " year = txt_year WHERE path = ?",
                     ((path,) for path in paths),
@@ -540,12 +603,16 @@ class LibraryMetadataIndex:
                 return cursor.rowcount
 
     def update_nfo_fields(self, rows: Sequence[Mapping[str, object]]) -> None:
-        """Store the values of a freshly rescraped .nfo."""
+        """Store the values of a freshly rescraped or marked .nfo."""
         values = (
             (
                 row.get("nfo_year"),
                 row.get("nfo_runtime"),
                 row.get("nfo_score"),
+                row.get("nfo_status"),
+                row.get("year_diff"),
+                row.get("plot_sim_score"),
+                row.get("nfo_score_type"),
                 row.get("tmdb_id"),
                 row.get("imdb_rating"),
                 row.get("imdb_votes"),
@@ -561,9 +628,13 @@ class LibraryMetadataIndex:
             with connection:
                 connection.executemany(
                     "UPDATE library_metadata SET nfo_year = ?, nfo_runtime = ?,"
-                    " nfo_score = ?, tmdb_id = ?, imdb_rating = ?, imdb_votes = ?,"
-                    " tmdb_rating = ?, tmdb_votes = ?, year = ?,"
-                    " nfo_scanned = 1, discrepancy_scanned = 1, year_checked = 1"
+                    " nfo_score = ?, nfo_status = ?, year_diff = ?,"
+                    " plot_sim_score = ?, nfo_score_type = ?, tmdb_id = ?,"
+                    " imdb_rating = ?, imdb_votes = ?, tmdb_rating = ?,"
+                    " tmdb_votes = ?, year = ?,"
+                    " nfo_recommendation = NULL, nfo_recommendation_key = NULL,"
+                    " nfo_scanned = 1, nfo_detail_scanned = 1,"
+                    " discrepancy_scanned = 1, year_checked = 1"
                     " WHERE path = ? AND video_mtime = ?",
                     values,
                 )

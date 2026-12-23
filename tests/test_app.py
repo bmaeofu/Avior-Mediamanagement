@@ -535,14 +535,16 @@ def test_library_scrape_discrepancies_threshold_and_admin(tmp_path: Path) -> Non
     )
     service = app.state.timer_service
     rows = [
-        ("a", 1903, 1999, 12, 90, 12.5),
-        ("b", 2000, 1999, 90, 90, 10.0),
-        ("c", 2001, 1999, 90, 90, 10.0),
-        ("d", 1903, None, 90, 90, 10.0),
-        ("e", None, 1999, 90, 90, 10.0),
-        ("f", 1999, 1999, 90, 60, 8.0),
-        ("g", 1999, 1999, 90, 80, 8.0),
-        ("h", 1903, 1999, 12, 90, None),
+        # name, nfo_year, txt_year, nfo_runtime, video_runtime, score,
+        # status, year_diff, plot_sim, score_type
+        ("a", 1903, 1999, 12, 90, 12.5, "Check nfo file (year_difference=3)", 3, 0.8, "base"),
+        ("b", 2000, 1999, 90, 90, 10.0, "nfo file ok", None, 0.0, "base"),
+        ("c", 2001, 1999, 90, 90, 10.0, "", None, 0.0, "base"),
+        ("d", 1903, None, 90, 90, 10.0, "check nfo file (plot is empty or too short)", None, 0.0, "base"),
+        ("e", None, 1999, 90, 90, 10.0, "Check nfo file (score=10.00 Threshold 12.0)", None, 0.9, "plot"),
+        ("f", 1999, 1999, 90, 60, 8.0, "Check nfo file (runtime)", 0, 0.95, "plot"),
+        ("g", 1999, 1999, 90, 80, 8.0, "nfo file ok", None, 0.95, "plot"),
+        ("h", 1903, 1999, 12, 90, None, "Check nfo file (year_difference=3)", 3, None, None),
     ]
     service.library_metadata.upsert_batch(
         [
@@ -553,9 +555,13 @@ def test_library_scrape_discrepancies_threshold_and_admin(tmp_path: Path) -> Non
                 "nfo_year": nfo_year,
                 "txt_year": txt_year,
                 "nfo_runtime": nfo_runtime,
-                "txt_runtime": txt_runtime,
-                "video_runtime": txt_runtime,
+                "txt_runtime": video_runtime,
+                "video_runtime": video_runtime,
                 "nfo_score": score,
+                "nfo_status": status,
+                "year_diff": year_diff,
+                "plot_sim_score": plot_sim,
+                "nfo_score_type": score_type,
                 "info_line": None,
                 "tmdb_id": None,
                 "genre": None,
@@ -563,7 +569,18 @@ def test_library_scrape_discrepancies_threshold_and_admin(tmp_path: Path) -> Non
                 "resolution": None,
                 "log_status": "current",
             }
-            for name, nfo_year, txt_year, nfo_runtime, txt_runtime, score in rows
+            for (
+                name,
+                nfo_year,
+                txt_year,
+                nfo_runtime,
+                video_runtime,
+                score,
+                status,
+                year_diff,
+                plot_sim,
+                score_type,
+            ) in rows
         ]
     )
     from fastapi.testclient import TestClient
@@ -572,15 +589,18 @@ def test_library_scrape_discrepancies_threshold_and_admin(tmp_path: Path) -> Non
         assert client.get("/api/library/scrape-discrepancies").status_code == 401
         client.post("/api/auth/login", json={"username": "admin", "password": "admin"})
         result = client.get("/api/library/scrape-discrepancies").json()
-        assert result["total"] == 3
+        assert result["total"] == 5
         assert [row["path"] for row in result["rows"]] == [
             "/media/tv/Film a.mkv",
+            "/media/tv/Film d.mkv",
+            "/media/tv/Film e.mkv",
             "/media/tv/Film f.mkv",
             "/media/tv/Film h.mkv",
         ]
         assert result["rows"][0]["nfo_score"] == 12.5
+        assert result["rows"][0]["runtime_diff"] == -78
         assert result["rows"][0]["content_genres"] == ["Action", "Drama"]
-        assert result["rows"][2]["content_genres"] == []
+        assert result["rows"][4]["content_genres"] == []
         desc = client.get(
             "/api/library/scrape-discrepancies",
             params={"sort": "nfo_score", "order": "desc"},
@@ -588,6 +608,8 @@ def test_library_scrape_discrepancies_threshold_and_admin(tmp_path: Path) -> Non
         # Missing values sort last in both directions.
         assert [row["path"] for row in desc["rows"]] == [
             "/media/tv/Film a.mkv",
+            "/media/tv/Film d.mkv",
+            "/media/tv/Film e.mkv",
             "/media/tv/Film f.mkv",
             "/media/tv/Film h.mkv",
         ]
@@ -597,6 +619,8 @@ def test_library_scrape_discrepancies_threshold_and_admin(tmp_path: Path) -> Non
         ).json()
         assert [row["path"] for row in asc["rows"]] == [
             "/media/tv/Film f.mkv",
+            "/media/tv/Film d.mkv",
+            "/media/tv/Film e.mkv",
             "/media/tv/Film a.mkv",
             "/media/tv/Film h.mkv",
         ]
@@ -611,9 +635,53 @@ def test_library_scrape_discrepancies_threshold_and_admin(tmp_path: Path) -> Non
         ).json()
         assert [row["path"] for row in filtered["rows"]] == [
             "/media/tv/Film a.mkv",
+            "/media/tv/Film d.mkv",
             "/media/tv/Film h.mkv",
         ]
         assert "video_runtime" in filtered["rows"][0]
+        year_diff = client.get(
+            "/api/library/scrape-discrepancies",
+            params={"filters": '{"year_diff": ">0"}'},
+        ).json()
+        assert [row["path"] for row in year_diff["rows"]] == [
+            "/media/tv/Film a.mkv",
+            "/media/tv/Film h.mkv",
+        ]
+        plot = client.get(
+            "/api/library/scrape-discrepancies",
+            params={"filters": '{"plot_sim_score": ">=0.8"}'},
+        ).json()
+        assert [row["path"] for row in plot["rows"]] == [
+            "/media/tv/Film a.mkv",
+            "/media/tv/Film e.mkv",
+            "/media/tv/Film f.mkv",
+        ]
+        score_type = client.get(
+            "/api/library/scrape-discrepancies",
+            params={"filters": '{"nfo_score_type": "plot"}'},
+        ).json()
+        assert [row["path"] for row in score_type["rows"]] == [
+            "/media/tv/Film e.mkv",
+            "/media/tv/Film f.mkv",
+        ]
+        low = client.get(
+            "/api/library/scrape-discrepancies",
+            params={"filters": '{"nfo_score": "<12"}'},
+        ).json()
+        assert [row["path"] for row in low["rows"]] == [
+            "/media/tv/Film d.mkv",
+            "/media/tv/Film e.mkv",
+            "/media/tv/Film f.mkv",
+        ]
+        runtime = client.get(
+            "/api/library/scrape-discrepancies",
+            params={"filters": '{"runtime_diff": ">=0"}'},
+        ).json()
+        assert [row["path"] for row in runtime["rows"]] == [
+            "/media/tv/Film d.mkv",
+            "/media/tv/Film e.mkv",
+            "/media/tv/Film f.mkv",
+        ]
 
 
 def test_library_scrape_discrepancies_rescrape_and_delete_nfo(tmp_path: Path, monkeypatch) -> None:
@@ -704,6 +772,174 @@ def test_library_scrape_discrepancies_rescrape_and_delete_nfo(tmp_path: Path, mo
         assert saved is not None
         assert saved["nfo_year"] is None
         assert saved["nfo_runtime"] is None
+
+
+def test_library_scrape_discrepancies_mark_nfo_ok(tmp_path: Path, monkeypatch) -> None:
+    import xml.etree.ElementTree as ET
+
+    from avior_mediamanagement import app as app_module
+
+    movie_path = tmp_path / "Film.mkv"
+    movie_path.write_bytes(b"video")
+    nfo_path = movie_path.with_suffix(".nfo")
+    nfo_path.write_text(
+        "<movie><title>Film</title><year>1903</year>"
+        "<nfo_score>12.5</nfo_score><plot_sim_score>0.8</plot_sim_score>"
+        "<year_diff>3</year_diff><nfo_score_type>base</nfo_score_type>"
+        "<nfostatus>Check nfo file (year_difference=3)</nfostatus></movie>",
+        encoding="utf-8",
+    )
+    movie = MovieFile(
+        path=movie_path,
+        canonical_key=normalize_title("Film"),
+        aliases=(),
+        year=1903,
+        log_status="unknown",
+        metadata=None,
+        duration_seconds=None,
+        width=None,
+        height=None,
+        audio_codecs=(),
+        audio_channels=(),
+        modified=movie_path.stat().st_mtime,
+    )
+    library = build_index(
+        (movie,),
+        scanned_roots=(str(tmp_path),),
+        root_counts={str(tmp_path): 1},
+    )
+    config_path = tmp_path / "config.yaml"
+    write_config(config_path)
+    monkeypatch.setattr(app_module, "MEDIA_TV_ROOT", tmp_path)
+    app = create_app(
+        config_path,
+        tmp_path / "state",
+        client=FakeDvbms(),
+        library_scanner=lambda _roots, **_kwargs: library,
+        start_scheduler=False,
+    )
+    service = app.state.timer_service
+    service.last_library = library
+    service.library_metadata.upsert_batch(
+        [
+            {
+                "path": movie_path.as_posix(),
+                "video_mtime": movie.modified,
+                "year": 1903,
+                "nfo_year": 1903,
+                "nfo_status": "Check nfo file (year_difference=3)",
+                "year_diff": 3,
+                "plot_sim_score": 0.8,
+                "nfo_score": 12.5,
+                "nfo_score_type": "base",
+                "log_status": "current",
+            }
+        ]
+    )
+    from fastapi.testclient import TestClient
+
+    with TestClient(app) as client:
+        client.post("/api/auth/login", json={"username": "admin", "password": "admin"})
+        before = client.get("/api/library/scrape-discrepancies").json()
+        assert before["total"] == 1
+        result = client.post(
+            "/api/library/scrape-discrepancies/mark-ok",
+            json={"paths": [movie_path.as_posix()]},
+        )
+        assert result.status_code == 200
+        assert result.json()["updated"] == [movie_path.as_posix()]
+        assert result.json()["errors"] == []
+        root = ET.parse(nfo_path).getroot()
+        assert root.findtext("nfostatus") == "nfo file ok"
+        saved = service.library_metadata.get(movie_path.as_posix(), movie.modified)
+        assert saved is not None
+        assert saved["nfo_status"] == "nfo file ok"
+        after = client.get("/api/library/scrape-discrepancies").json()
+        assert after["total"] == 0
+
+
+def test_decisions_discrepancy_batch_reads_noul_probabilities(monkeypatch) -> None:
+    import avior_mediamanagement.app as app_module
+
+    class FakeResponse:
+        status_code = 200
+
+        def json(self):
+            return {
+                "answers": {
+                    "1__fits": {"type": "noul", "noul": 0.9},
+                    "2__fits": {"type": "noul", "noul": 0.2},
+                }
+            }
+
+    def fake_post(url, json=None, headers=None, timeout=None):
+        assert json["questions"]["1__fits"]["type"] == "noul"
+        assert json["questions"]["2__fits"]["type"] == "noul"
+        return FakeResponse()
+
+    monkeypatch.setattr(app_module.httpx, "post", fake_post)
+    result = app_module._decisions_discrepancy_batch(
+        {
+            "base_url": "https://generativelanguage.googleapis.com/v1beta",
+            "model": "gemini-decision-2",
+            "api": "decisions",
+            "api_key": "test-key",
+        },
+        ["Film A", "Film B"],
+    )
+    assert result == {1: "fits", 2: "mismatch"}
+
+
+def test_scrape_recommendation_job_caches_results(monkeypatch) -> None:
+    from types import SimpleNamespace
+
+    import avior_mediamanagement.app as app_module
+
+    monkeypatch.setattr(
+        app_module, "_discrepancy_context", lambda path, _row: f"ctx:{path}"
+    )
+    calls: list[list[str]] = []
+
+    def fake_llm(_endpoints, labels):
+        calls.append(list(labels))
+        return {index: ("fits" if index == 1 else "mismatch") for index in range(1, len(labels) + 1)}
+
+    monkeypatch.setattr(app_module, "_llm_discrepancy_batch", fake_llm)
+    rows = [
+        {
+            "path": "/media/tv/A.mkv",
+            "video_mtime": 1.0,
+            "nfo_recommendation": None,
+            "nfo_recommendation_key": None,
+        },
+        {
+            "path": "/media/tv/B.mkv",
+            "video_mtime": 2.0,
+            "nfo_recommendation": None,
+            "nfo_recommendation_key": None,
+        },
+    ]
+    stored: list[dict[str, object]] = []
+    service = SimpleNamespace(
+        scrape_recommendation_job={"running": True},
+        library_metadata=SimpleNamespace(
+            scrape_discrepancies=lambda **_kwargs: {"rows": rows, "total": 2},
+            update_recommendations_batch=lambda updates: stored.extend(updates),
+        ),
+        library_metadata_worker=SimpleNamespace(apply_rows=lambda _updates: None),
+    )
+
+    app_module._run_scrape_recommendations(
+        service,
+        [{"api": "decisions", "model": "gemini-decision-2"}],
+    )
+
+    assert calls and calls[0] == ["ctx:/media/tv/A.mkv", "ctx:/media/tv/B.mkv"]
+    assert [item["nfo_recommendation"] for item in stored] == ["fits", "mismatch"]
+    assert all(item["nfo_recommendation_key"] for item in stored)
+    assert service.scrape_recommendation_job["running"] is False
+    assert service.scrape_recommendation_job["found"] == 2
+    assert service.scrape_recommendation_job["done"] == 2
 
 
 def test_library_metadata_filters_and_sorts_across_the_full_index(tmp_path: Path) -> None:

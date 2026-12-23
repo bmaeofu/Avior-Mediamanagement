@@ -283,9 +283,9 @@ from .library import (
     build_index,
     log_facts_for,
     log_recorded_at,
+    nfo_details,
     nfo_year_runtime,
     nfo_ratings,
-    nfo_score,
     sidecar_fields,
     movie_year,
     read_sidecar,
@@ -348,7 +348,7 @@ from .auth_service import (
 )
 from .oidc import OidcSettings
 from .marks import mark_candidates, nfo_tmdb_id
-from .scrape_rescrape import rescrape_recording
+from .scrape_rescrape import mark_nfo_ok, rescrape_recording
 from .media_moves import list_directories, move_recordings, save_last_move, undo_last_move
 from .media_marks import (
     SETTABLE_STATUSES,
@@ -1171,6 +1171,17 @@ class TimerApplication:
             "error": None,
             "results": [],
         }
+        self.scrape_recommendation_job: dict[str, object] = {
+            "running": False,
+            "total": 0,
+            "done": 0,
+            "found": 0,
+            "failed": 0,
+            "current": None,
+            "started_at": None,
+            "finished_at": None,
+            "error": None,
+        }
         self.sidecar_cache = (
             SidecarCache(self.state_dir / "library-metadata.sqlite")
             if sidecar_cache_enabled()
@@ -1299,6 +1310,7 @@ class TimerApplication:
         self.works.close()
         if self.sidecar_cache is not None:
             self.sidecar_cache.close()
+            configure_sidecar_cache(None)
 
     async def sync_works(self) -> int:
         """Pull the film database's file list; the table is a copy of it.
@@ -4225,49 +4237,38 @@ def _decision_adjust_budget(event: list[float], tokens: int) -> None:
         event[1] = float(tokens)
 
 
-def _decisions_genre_batch(
-    endpoint: Mapping[str, object], labels: Sequence[str]
-) -> dict[int, list[str]] | None:
-    """Ask the Gemini Decisions API one yes/no question per genre and entry."""
+def _decision_api_answers(
+    endpoint: Mapping[str, object],
+    input_text: str,
+    questions: Mapping[str, object],
+    label: str,
+) -> dict[str, object] | None:
+    """POST one Decisions API batch and return its answers."""
     base = str(endpoint.get("base_url") or "").rstrip("/")
     model = str(endpoint.get("model") or "")
     if not base or not model:
         return None
     url = base if base.endswith("/decisions") else base + "/decisions"
-    input_text = "\n".join(
-        f"{index}. {label}" for index, label in enumerate(labels, start=1)
-    )
-    questions: dict[str, object] = {}
-    for index in range(1, len(labels) + 1):
-        for genre_index, genre in enumerate(CANONICAL_GENRES):
-            # The Decisions API accepts only [A-Za-z0-9_-]+ as question IDs;
-            # canonical genre names contain spaces and umlauts.
-            questions[f"{index}__g{genre_index}"] = {
-                "type": "noul",
-                "instructions": f"Eintrag {index}: Gehört dieser Eintrag zum Genre '{genre}'?",
-                "criteria": {
-                    "true_description": f"Der Eintrag {index} ist eindeutig dem Genre {genre} zuzuordnen.",
-                    "false_description": f"Der Eintrag {index} ist nicht dem Genre {genre} zuzuordnen.",
-                },
-            }
     headers = {"Content-Type": "application/json"}
     api_key = str(endpoint.get("api_key") or "")
     if api_key:
         headers["x-goog-api-key"] = api_key
     timeout = float(endpoint.get("timeout_seconds") or 30.0)
     body = {"model": model, "input": input_text, "questions": questions}
-    # German text tokenizes at roughly 3.3 characters per token. The old
-    # //4 estimate could undercount enough to send two batches whose actual
-    # usage exceeded TPM, producing endless 429 retries.
     estimated_tokens = max(1_000, len(json.dumps(body)) // 3 + 1_000)
     rpm_limit = int(endpoint.get("rpm_limit") or _DECISION_RPM_LIMIT)
     tpm_limit = int(endpoint.get("tpm_limit") or _DECISION_TPM_LIMIT)
     rpd_limit = int(endpoint.get("rpd_limit") or _DECISION_RPD_LIMIT)
+    logger = logging.getLogger(__name__)
     response = None
     for attempt in range(4):
-        reservation = _decision_wait_for_budget(
-            estimated_tokens, rpm_limit, tpm_limit, rpd_limit
-        )
+        try:
+            reservation = _decision_wait_for_budget(
+                estimated_tokens, rpm_limit, tpm_limit, rpd_limit
+            )
+        except RuntimeError as exc:
+            logger.warning("%s skipped: %s", label, exc)
+            return None
         try:
             response = httpx.post(
                 url,
@@ -4277,9 +4278,7 @@ def _decisions_genre_batch(
             )
         except httpx.HTTPError as exc:
             _decision_release_budget(reservation)
-            logging.getLogger(__name__).warning(
-                "Decisions genre batch failed: %s", exc
-            )
+            logger.warning("%s failed: %s", label, exc)
             return None
         if response.status_code == 429:
             _decision_release_budget(reservation)
@@ -4296,8 +4295,9 @@ def _decisions_genre_batch(
                 delay = 0.0
             if delay <= 0:
                 delay = 15.0 * (attempt + 1)
-            logging.getLogger(__name__).warning(
-                "Decisions genre batch rate limited (429); retrying in %.1fs (%s)",
+            logger.warning(
+                "%s rate limited (429); retrying in %.1fs (%s)",
+                label,
                 delay,
                 str(getattr(response, "text", ""))[:300],
             )
@@ -4307,8 +4307,9 @@ def _decisions_genre_batch(
             continue
         if response.status_code >= 400:
             _decision_release_budget(reservation)
-            logging.getLogger(__name__).warning(
-                "Decisions genre batch HTTP %s: %s",
+            logger.warning(
+                "%s HTTP %s: %s",
+                label,
                 response.status_code,
                 str(getattr(response, "text", ""))[:300],
             )
@@ -4330,9 +4331,35 @@ def _decisions_genre_batch(
         return None
     answers = payload.get("answers") if isinstance(payload, dict) else None
     if not isinstance(answers, dict) or not answers:
-        logging.getLogger(__name__).warning(
-            "Decisions genre batch returned no answers"
-        )
+        logger.warning("%s returned no answers", label)
+        return None
+    return answers
+
+
+def _decisions_genre_batch(
+    endpoint: Mapping[str, object], labels: Sequence[str]
+) -> dict[int, list[str]] | None:
+    """Ask the Gemini Decisions API one yes/no question per genre and entry."""
+    input_text = "\n".join(
+        f"{index}. {label}" for index, label in enumerate(labels, start=1)
+    )
+    questions: dict[str, object] = {}
+    for index in range(1, len(labels) + 1):
+        for genre_index, genre in enumerate(CANONICAL_GENRES):
+            # The Decisions API accepts only [A-Za-z0-9_-]+ as question IDs;
+            # canonical genre names contain spaces and umlauts.
+            questions[f"{index}__g{genre_index}"] = {
+                "type": "noul",
+                "instructions": f"Eintrag {index}: Gehört dieser Eintrag zum Genre '{genre}'?",
+                "criteria": {
+                    "true_description": f"Der Eintrag {index} ist eindeutig dem Genre {genre} zuzuordnen.",
+                    "false_description": f"Der Eintrag {index} ist nicht dem Genre {genre} zuzuordnen.",
+                },
+            }
+    answers = _decision_api_answers(
+        endpoint, input_text, questions, "Decisions genre batch"
+    )
+    if answers is None:
         return None
     result: dict[int, list[str]] = {}
     for index in range(1, len(labels) + 1):
@@ -4374,6 +4401,206 @@ def _llm_genre_batch(
             continue
         return _parse_llm_genres(answer, len(labels))
     return None
+
+
+DISCREPANCY_RECOMMENDATION_REVISION = 1
+
+
+def _discrepancy_context(path: str, row: Mapping[str, object]) -> str:
+    """Everything the LLM needs to judge whether one NFO fits its recording."""
+    sidecar = _genre_sidecar_context(path)
+    nfo = _genre_nfo_context(path)
+    details = nfo_details(Path(path))
+    parts = [f"Datei: {Path(path).name}"]
+
+    def add(key: str, value: object) -> None:
+        if value is None:
+            return
+        text = str(value).strip()
+        if text:
+            parts.append(f"{key}: {text}")
+
+    add("Titel", sidecar.get("title"))
+    add("EPG", sidecar.get("info_line"))
+    add("Beschreibungs-Meta", sidecar.get("description_meta_line"))
+    description = str(sidecar.get("description") or "")
+    if description:
+        add("Beschreibung", " ".join(description.split())[:1500])
+    add("Jahr", sidecar.get("year") if sidecar.get("year") is not None else row.get("txt_year"))
+    add(
+        "Laufzeit",
+        f"{sidecar.get('duration')} min" if sidecar.get("duration") else None,
+    )
+    countries = sidecar.get("countries") or []
+    if isinstance(countries, (list, tuple)):
+        add("Land", ", ".join(str(item) for item in countries if str(item).strip()))
+    else:
+        add("Land", countries)
+    if nfo:
+        add("NFO-Titel", nfo.get("title"))
+        add("NFO-Jahr", nfo.get("year"))
+        nfo_plot = str(nfo.get("plot") or "")
+        if nfo_plot:
+            add("NFO-Plot", nfo_plot[:1500])
+        nfo_genres = nfo.get("genres") or []
+        if nfo_genres:
+            add("NFO-Genres", ", ".join(str(item) for item in nfo_genres))
+    add("NFO-Status", row.get("nfo_status") if row.get("nfo_status") is not None else details.status)
+    add("NFO-Score", row.get("nfo_score") if row.get("nfo_score") is not None else details.score)
+    add(
+        "Plot-Sim",
+        row.get("plot_sim_score")
+        if row.get("plot_sim_score") is not None
+        else details.plot_sim_score,
+    )
+    add("Year-Diff", row.get("year_diff") if row.get("year_diff") is not None else details.year_diff)
+    add(
+        "NFO-Score-Typ",
+        row.get("nfo_score_type")
+        if row.get("nfo_score_type") is not None
+        else details.score_type,
+    )
+    nfo_runtime = row.get("nfo_runtime")
+    video_runtime = row.get("video_runtime")
+    if isinstance(nfo_runtime, (int, float)) and isinstance(video_runtime, (int, float)):
+        add("NFO-Laufzeit", f"{int(nfo_runtime)} min")
+        add("Video-Laufzeit", f"{int(video_runtime)} min")
+        add("Runtime-Diff", f"{int(nfo_runtime) - int(video_runtime)} min")
+    return " | ".join(parts)
+
+
+def _discrepancy_recommendation_key(model: str, label: str) -> str:
+    material = f"v{DISCREPANCY_RECOMMENDATION_REVISION}|{model}|{label}".encode("utf-8")
+    return hashlib.sha256(material).hexdigest()
+
+
+def _decisions_discrepancy_batch(
+    endpoint: Mapping[str, object], labels: Sequence[str]
+) -> dict[int, str] | None:
+    input_text = "\n".join(
+        f"{index}. {label}" for index, label in enumerate(labels, start=1)
+    )
+    questions: dict[str, object] = {}
+    for index in range(1, len(labels) + 1):
+        questions[f"{index}__fits"] = {
+            "type": "noul",
+            "instructions": (
+                f"Eintrag {index}: Passt die gespeicherte NFO zu den "
+                "Aufnahmedaten aus .txt und .log?"
+            ),
+            "criteria": {
+                "true_description": (
+                    f"Titel, Jahr, Plot und Metadaten der NFO von Eintrag {index} "
+                    "passen zu den Angaben der Aufnahme."
+                ),
+                "false_description": (
+                    f"Die NFO von Eintrag {index} gehört zu einem anderen Film "
+                    "oder widerspricht den Aufnahmedaten deutlich."
+                ),
+            },
+        }
+    answers = _decision_api_answers(
+        endpoint, input_text, questions, "Decisions discrepancy batch"
+    )
+    if answers is None:
+        return None
+    result: dict[int, str] = {}
+    for index in range(1, len(labels) + 1):
+        answer = answers.get(f"{index}__fits")
+        if not isinstance(answer, dict):
+            continue
+        probability = answer.get("noul")
+        if isinstance(probability, (int, float)):
+            result[index] = "fits" if float(probability) >= 0.5 else "mismatch"
+    return result
+
+
+def _llm_discrepancy_batch(
+    endpoints: Sequence[Mapping[str, object]], labels: Sequence[str]
+) -> dict[int, str] | None:
+    for endpoint in endpoints:
+        if endpoint.get("api") != "decisions":
+            continue
+        parsed = _decisions_discrepancy_batch(endpoint, labels)
+        if parsed is not None:
+            return parsed
+    return None
+
+
+def _run_scrape_recommendations(
+    service,
+    llm_endpoints: Sequence[Mapping[str, object]],
+) -> None:
+    state = service.scrape_recommendation_job
+    try:
+        if not any(endpoint.get("api") == "decisions" for endpoint in llm_endpoints):
+            raise RuntimeError("Kein Decisions-Endpunkt konfiguriert")
+        listing = service.library_metadata.scrape_discrepancies(
+            limit=100000, sort="path"
+        )
+        rows = list(listing.get("rows") or [])
+        state.update(total=len(rows), done=0, found=0, failed=0, current=None)
+        model = str(llm_endpoints[0].get("model") or "")
+        pending: list[tuple[Mapping[str, object], str, str]] = []
+        cached = 0
+        for row in rows:
+            path = str(row["path"])
+            label = _discrepancy_context(path, row)
+            key = _discrepancy_recommendation_key(model, label)
+            if row.get("nfo_recommendation") in ("fits", "mismatch") and row.get(
+                "nfo_recommendation_key"
+            ) == key:
+                cached += 1
+                continue
+            pending.append((row, label, key))
+        state["done"] = cached
+        state["found"] = cached
+        logger = logging.getLogger(__name__)
+        for start in range(0, len(pending), 10):
+            chunk = pending[start : start + 10]
+            state["current"] = f"LLM {start // 10 + 1}"
+            labels = [label for _row, label, _key in chunk]
+            try:
+                parsed = _llm_discrepancy_batch(llm_endpoints, labels)
+            except Exception as exc:  # noqa: BLE001 - one batch must not stop the job
+                logger.warning("Discrepancy-LLM batch failed: %s", exc)
+                parsed = None
+            state["done"] = cached + start + len(chunk)
+            state["current"] = None
+            if parsed is None:
+                state["failed"] = int(state.get("failed") or 0) + len(chunk)
+                logger.warning(
+                    "Discrepancy-LLM batch failed; %d entries stay unresolved",
+                    len(chunk),
+                )
+                continue
+            updates: list[dict[str, object]] = []
+            for index, (row, _label, key) in enumerate(chunk, start=1):
+                recommendation = parsed.get(index)
+                if recommendation not in {"fits", "mismatch"}:
+                    continue
+                updates.append(
+                    {
+                        "path": row["path"],
+                        "video_mtime": row.get("video_mtime"),
+                        "nfo_recommendation": recommendation,
+                        "nfo_recommendation_key": key,
+                    }
+                )
+            if updates:
+                service.library_metadata.update_recommendations_batch(updates)
+                service.library_metadata_worker.apply_rows(updates)
+                state["found"] = int(state.get("found") or 0) + len(updates)
+            if len(updates) < len(chunk):
+                state["failed"] = int(state.get("failed") or 0) + (
+                    len(chunk) - len(updates)
+                )
+    except Exception as exc:  # noqa: BLE001 - report the failure on the job state
+        state["error"] = str(exc)
+    finally:
+        state["running"] = False
+        state["current"] = None
+        state["finished_at"] = time.time()
 
 
 def _run_genre_prefill(
@@ -4775,23 +5002,39 @@ def _refresh_nfo_metadata(service, paths: Sequence[str]) -> None:
     library = service.last_library
     if library is None:
         return
+    worker_rows: dict[str, dict[str, object]] = {}
+    worker = getattr(service, "library_metadata_worker", None)
+    if worker is not None:
+        with worker.lock:
+            worker_rows = dict(worker.rows)
     rows: list[dict[str, object]] = []
     for value in paths:
-        movie = library.by_path.get(value)
-        if movie is None or movie.modified is None:
+        path = library.by_path.get(value)
+        if path is None:
             continue
-        nfo_year, nfo_runtime = nfo_year_runtime(movie.path)
-        ratings = nfo_ratings(movie.path)
+        known = worker_rows.get(value) or {}
+        video_mtime = known.get("video_mtime")
+        if video_mtime is None:
+            try:
+                video_mtime = path.stat().st_mtime
+            except OSError:
+                continue
+        details = nfo_details(path)
+        ratings = nfo_ratings(path)
         rows.append(
             {
                 "path": value,
-                "video_mtime": movie.modified,
-                "nfo_year": nfo_year,
-                "nfo_runtime": nfo_runtime,
-                "nfo_score": nfo_score(movie.path),
-                "tmdb_id": nfo_tmdb_id(movie.path),
+                "video_mtime": video_mtime,
+                "nfo_year": details.year,
+                "nfo_runtime": details.runtime,
+                "nfo_score": details.score,
+                "nfo_status": details.status,
+                "year_diff": details.year_diff,
+                "plot_sim_score": details.plot_sim_score,
+                "nfo_score_type": details.score_type,
+                "tmdb_id": nfo_tmdb_id(path),
                 **ratings,
-                "year": nfo_year or sidecar_year(movie.path) or movie.year,
+                "year": details.year or sidecar_year(path) or known.get("year"),
             }
         )
     if rows:
@@ -4846,6 +5089,23 @@ def _delete_nfo_files(service, paths: Sequence[str], root: Path) -> dict[str, ob
         service.library_metadata.clear_nfo_fields(cleared)
         service.library_metadata_worker.invalidate_paths(cleared)
     return {"deleted": deleted, "errors": errors}
+
+
+def _mark_nfo_ok_files(service, paths: Sequence[str]) -> dict[str, object]:
+    updated: list[str] = []
+    errors: list[dict[str, str]] = []
+    for value in paths:
+        try:
+            result = mark_nfo_ok(Path(value))
+        except Exception as exc:  # noqa: BLE001 - one bad file must not stop the batch
+            result = {"ok": False, "path": value, "error": str(exc)}
+        if result.get("ok"):
+            updated.append(value)
+        else:
+            errors.append({"path": value, "error": str(result.get("error") or "unknown")})
+    if updated:
+        _refresh_nfo_metadata(service, updated)
+    return {"updated": updated, "errors": errors}
 
 
 def create_app(
@@ -6272,6 +6532,50 @@ def create_app(
             [path.as_posix() for path in paths],
             media_tv_root(),
         )
+
+    @app.post("/api/library/scrape-discrepancies/mark-ok")
+    async def post_library_scrape_discrepancies_mark_ok(
+        payload: ScrapeDiscrepancyActionRequest, request: Request
+    ):
+        """Write `nfo file ok` into the selected recordings' NFOs."""
+        require_library_admin(request)
+        paths = _known_library_paths(service, payload.paths)
+        if not paths:
+            raise HTTPException(status_code=422, detail="Keine Aufnahmen ausgewählt")
+        return await asyncio.to_thread(
+            _mark_nfo_ok_files,
+            service,
+            [path.as_posix() for path in paths],
+        )
+
+    @app.post("/api/library/scrape-discrepancies/recommend")
+    async def post_library_scrape_discrepancies_recommend(request: Request):
+        """Start the Decisions API recommendation job for checked NFOs."""
+        require_library_admin(request)
+        if service.scrape_recommendation_job.get("running"):
+            return dict(service.scrape_recommendation_job)
+        service.scrape_recommendation_job.update(
+            running=True,
+            total=0,
+            done=0,
+            found=0,
+            failed=0,
+            current=None,
+            started_at=time.time(),
+            finished_at=None,
+            error=None,
+        )
+        threading.Thread(
+            target=_run_scrape_recommendations,
+            args=(service, _decision_endpoints()),
+            daemon=True,
+        ).start()
+        return dict(service.scrape_recommendation_job)
+
+    @app.get("/api/library/scrape-discrepancies/recommend")
+    async def get_library_scrape_discrepancies_recommend(request: Request):
+        require_library_admin(request)
+        return dict(service.scrape_recommendation_job)
 
     @app.post("/api/library/genres/prefill")
     async def post_library_genres_prefill(request: Request):

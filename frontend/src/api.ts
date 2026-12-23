@@ -669,6 +669,18 @@ export async function getLibrarySidecar(path: string, kind: string): Promise<str
   return response.text();
 }
 
+export interface ScrapeNfoSnapshot {
+  tmdb_id: string | null;
+  title: string | null;
+  year: string | null;
+  runtime: number | null;
+  nfo_score: number | null;
+  plot_sim_score: number | null;
+  year_diff: number | null;
+  nfo_score_type: string | null;
+  nfo_status: string | null;
+}
+
 export interface ScrapeDiscrepancyRow {
   path: string;
   year: number | null;
@@ -676,7 +688,13 @@ export interface ScrapeDiscrepancyRow {
   txt_year: number | null;
   nfo_runtime: number | null;
   video_runtime: number | null;
+  runtime_diff: number | null;
   nfo_score: number | null;
+  year_diff: number | null;
+  plot_sim_score: number | null;
+  nfo_score_type: string | null;
+  nfo_status: string | null;
+  nfo_recommendation: "fits" | "mismatch" | null;
   info_line: string | null;
   tmdb_id: string | null;
   genre: string | null;
@@ -720,7 +738,16 @@ export interface ScrapeRescrapeJob {
   started_at: number | null;
   finished_at: number | null;
   error: string | null;
-  results: { ok: boolean; path: string; error?: string; tmdb_id?: number; title?: string; year?: string | null }[];
+  results: {
+    ok: boolean;
+    path: string;
+    error?: string;
+    tmdb_id?: number;
+    title?: string;
+    year?: string | null;
+    before?: ScrapeNfoSnapshot;
+    after?: ScrapeNfoSnapshot;
+  }[];
 }
 
 export function startScrapeRescrape(paths: string[]): Promise<ScrapeRescrapeJob> {
@@ -741,6 +768,34 @@ export function deleteScrapeNfos(paths: string[]): Promise<{ deleted: string[]; 
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ paths, confirm: true }),
   });
+}
+
+export function markScrapeNfosOk(paths: string[]): Promise<{ updated: string[]; errors: { path: string; error: string }[] }> {
+  return request("/api/library/scrape-discrepancies/mark-ok", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ paths }),
+  });
+}
+
+export interface ScrapeRecommendationJob {
+  running: boolean;
+  total: number;
+  done: number;
+  found: number;
+  failed: number;
+  current: string | null;
+  started_at: number | null;
+  finished_at: number | null;
+  error: string | null;
+}
+
+export function startScrapeRecommendations(): Promise<ScrapeRecommendationJob> {
+  return request("/api/library/scrape-discrepancies/recommend", { method: "POST" });
+}
+
+export function getScrapeRecommendationJob(): Promise<ScrapeRecommendationJob> {
+  return request("/api/library/scrape-discrepancies/recommend");
 }
 
 export function getPoolReports(): Promise<PoolTasks> {

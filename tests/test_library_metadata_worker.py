@@ -278,7 +278,10 @@ def test_worker_stores_nfo_and_txt_years_runtimes_and_score_separately(tmp_path)
         encoding="utf-8",
     )
     recording.path.with_suffix(".nfo").write_text(
-        "<movie><year>1903</year><runtime>12</runtime><nfo_score>12.5</nfo_score></movie>",
+        "<movie><year>1903</year><runtime>12</runtime><nfo_score>12.5</nfo_score>"
+        "<nfostatus>Check nfo file (year_difference=3)</nfostatus>"
+        "<year_diff>3</year_diff><plot_sim_score>0.8500</plot_sim_score>"
+        "<nfo_score_type>plot</nfo_score_type></movie>",
         encoding="utf-8",
     )
 
@@ -294,6 +297,11 @@ def test_worker_stores_nfo_and_txt_years_runtimes_and_score_separately(tmp_path)
     assert saved["nfo_runtime"] == 12
     assert saved["txt_runtime"] == 90
     assert saved["nfo_score"] == 12.5
+    assert saved["nfo_status"] == "Check nfo file (year_difference=3)"
+    assert saved["year_diff"] == 3
+    assert saved["plot_sim_score"] == 0.85
+    assert saved["nfo_score_type"] == "plot"
+    assert saved["nfo_detail_scanned"] == 1
 
     assert saved["discrepancy_scanned"] == 1
 
@@ -306,6 +314,10 @@ def test_worker_stores_nfo_and_txt_years_runtimes_and_score_separately(tmp_path)
     assert row["nfo_runtime"] == 12
     assert row["txt_runtime"] == 90
     assert row["nfo_score"] == 12.5
+    assert row["nfo_status"] == "Check nfo file (year_difference=3)"
+    assert row["year_diff"] == 3
+    assert row["plot_sim_score"] == 0.85
+    assert row["nfo_score_type"] == "plot"
 
 
 def test_worker_backfills_discrepancy_values_for_current_rows(tmp_path) -> None:
@@ -315,7 +327,10 @@ def test_worker_backfills_discrepancy_values_for_current_rows(tmp_path) -> None:
         encoding="utf-8",
     )
     recording.path.with_suffix(".nfo").write_text(
-        "<movie><year>1903</year><runtime>12</runtime><nfo_score>12.5</nfo_score></movie>",
+        "<movie><year>1903</year><runtime>12</runtime><nfo_score>12.5</nfo_score>"
+        "<nfostatus>Check nfo file (year_difference=3)</nfostatus>"
+        "<year_diff>3</year_diff><plot_sim_score>0.85</plot_sim_score>"
+        "<nfo_score_type>plot</nfo_score_type></movie>",
         encoding="utf-8",
     )
     library = build_index((recording,))
@@ -372,6 +387,11 @@ def test_worker_backfills_discrepancy_values_for_current_rows(tmp_path) -> None:
     assert saved["nfo_runtime"] == 12
     assert saved["txt_runtime"] == 90
     assert saved["nfo_score"] == 12.5
+    assert saved["nfo_status"] == "Check nfo file (year_difference=3)"
+    assert saved["year_diff"] == 3
+    assert saved["plot_sim_score"] == 0.85
+    assert saved["nfo_score_type"] == "plot"
+    assert saved["nfo_detail_scanned"] == 1
 
 
 def test_worker_backfills_video_runtime_for_nfo_rows(tmp_path) -> None:

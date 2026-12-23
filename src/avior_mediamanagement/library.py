@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from functools import lru_cache
 
+from typing import NamedTuple, Sequence
+
 import hashlib
 import os
 import re
@@ -9,7 +11,6 @@ import time
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
-from typing import Sequence
 import xml.etree.ElementTree as ET
 
 from movie_metadata.metadata import extract_txt_metadata
@@ -23,6 +24,20 @@ from movie_metadata.avior_naming import duplicate_key as duplicate_key
 # existing acceptable copy when the planner decides whether an airing is recorded
 # again - the operator's rule, and Avior-Go re-encodes to .mkv.
 LIBRARY_SUFFIXES = (".mkv", ".mp4")
+
+
+class NfoDetails(NamedTuple):
+    """The comparison fields written to a `.nfo` by the shared scraper."""
+
+    year: int | None
+    runtime: int | None
+    score: float | None
+    status: str | None
+    year_diff: int | None
+    plot_sim_score: float | None
+    score_type: str | None
+
+
 # as "erzählt" and every reading with errors="replace" produced "erz�hlt".
 _TEXT_ENCODINGS = ("utf-8", "cp1252", "latin-1")
 
@@ -527,43 +542,91 @@ def sidecar_fields(recording: Path) -> tuple[int | None, str | None, int | None]
     return None, None, None
 
 
-def nfo_year_runtime(recording: Path) -> tuple[int | None, int | None]:
-    """Release year and runtime minutes from the `.nfo` beside a recording."""
+def nfo_details(recording: Path) -> NfoDetails:
+    """Cached `.nfo` comparison values: year/runtime/score/status and checks."""
     nfo_path = recording.with_suffix(".nfo")
     try:
         modified = nfo_path.stat().st_mtime
     except OSError:
-        return None, None
-    return _nfo_year_runtime(str(nfo_path), modified)
+        return NfoDetails(None, None, None, None, None, None, None)
+    return _nfo_details_cached(str(nfo_path), modified)
 
 
-def nfo_score(recording: Path) -> float | None:
-    """Stored `<nfo_score>` written by avior-dedup add_rating from the shared comparison."""
-    nfo_path = recording.with_suffix(".nfo")
-    try:
-        modified = nfo_path.stat().st_mtime
-    except OSError:
+def _parse_float(value: str | None) -> float | None:
+    text = (value or "").strip()
+    if not text:
         return None
-    return _nfo_score_cached(str(nfo_path), modified)
+    try:
+        return float(text.replace(",", "."))
+    except ValueError:
+        return None
+
+
+def _parse_int(value: str | None) -> int | None:
+    text = (value or "").strip()
+    if not text:
+        return None
+    try:
+        return int(float(text.replace(",", ".")))
+    except ValueError:
+        return None
 
 
 @lru_cache(maxsize=8192)
-def _nfo_score_cached(path: str, modified: float) -> float | None:
+def _nfo_details_cached(path: str, modified: float) -> NfoDetails:
     try:
         if _SIDECAR_CACHE is not None:
             raw = _SIDECAR_CACHE.get_or_read(Path(path))
             if raw is None:
-                return None
+                return NfoDetails(None, None, None, None, None, None, None)
             root = ET.fromstring(raw)
         else:
             root = ET.parse(path).getroot()
     except (OSError, ET.ParseError):
-        return None
-    text = (root.findtext("nfo_score") or "").strip()
-    try:
-        return float(text)
-    except ValueError:
-        return None
+        return NfoDetails(None, None, None, None, None, None, None)
+    year = None
+    for tag in ("premiered", "releasedate", "year"):
+        text = root.findtext(tag)
+        if text:
+            match = re.search(r"(?<!\d)((?:19|20)\d{2})(?!\d)", text)
+            if match:
+                year = int(match.group(1))
+                break
+    runtime = None
+    runtime_text = root.findtext("runtime")
+    if runtime_text:
+        try:
+            parsed = int(float(runtime_text.strip()))
+        except ValueError:
+            parsed = 0
+        if parsed > 0:
+            runtime = parsed
+    status = None
+    for tag in ("nfostatus", "NFO_status", "nfo_status"):
+        value = (root.findtext(tag) or "").strip()
+        if value:
+            status = value
+            break
+    return NfoDetails(
+        year,
+        runtime,
+        _parse_float(root.findtext("nfo_score")),
+        status,
+        _parse_int(root.findtext("year_diff")),
+        _parse_float(root.findtext("plot_sim_score")),
+        (root.findtext("nfo_score_type") or "").strip() or None,
+    )
+
+
+def nfo_year_runtime(recording: Path) -> tuple[int | None, int | None]:
+    """Release year and runtime minutes from the `.nfo` beside a recording."""
+    details = nfo_details(recording)
+    return details.year, details.runtime
+
+
+def nfo_score(recording: Path) -> float | None:
+    """Stored `<nfo_score>` written by avior-dedup add_rating from the shared comparison."""
+    return nfo_details(recording).score
 
 def nfo_genres(recording: Path) -> tuple[str, ...]:
     """The `<genre>` values of the `.nfo` beside a recording."""
@@ -630,37 +693,6 @@ def nfo_ratings(recording: Path) -> dict[str, float | int | None]:
     except OSError:
         return ratings_map(nfo_path)
     return _nfo_ratings(str(nfo_path), modified)
-
-
-@lru_cache(maxsize=8192)
-def _nfo_year_runtime(path: str, modified: float) -> tuple[int | None, int | None]:
-    try:
-        if _SIDECAR_CACHE is not None:
-            raw = _SIDECAR_CACHE.get_or_read(Path(path))
-            if raw is None:
-                return None, None
-            root = ET.fromstring(raw)
-        else:
-            root = ET.parse(path).getroot()
-    except (OSError, ET.ParseError):
-        return None, None
-    year = None
-    for tag in ("premiered", "releasedate", "year"):
-        text = root.findtext(tag)
-        if text:
-            match = re.search(r"(?<!\d)((?:19|20)\d{2})(?!\d)", text)
-            if match:
-                year = int(match.group(1))
-                break
-    runtime = None
-    runtime_text = root.findtext("runtime")
-    if runtime_text:
-        try:
-            parsed = int(float(runtime_text.strip()))
-        except ValueError:
-            parsed = 0
-        runtime = parsed if parsed > 0 else None
-    return year, runtime
 
 
 @lru_cache(maxsize=8192)

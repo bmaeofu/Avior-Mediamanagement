@@ -17,9 +17,8 @@ from .library import (
     log_facts_for,
     log_recorded_at,
     sidecar_fields,
-    nfo_year_runtime,
+    nfo_details,
     nfo_ratings,
-    nfo_score,
     warm_sidecar_cache,
     mark_sidecar_cache_warmed,
     sidecar_cache_warmed,
@@ -66,7 +65,8 @@ def read_movie_metadata(
     )
     multichannel = facts.multichannel if facts is not None else None
     audio = None if multichannel is None else ("5.1" if multichannel else "2.0")
-    nfo_year, nfo_runtime = nfo_year_runtime(movie.path)
+    nfo = nfo_details(movie.path)
+    nfo_year, nfo_runtime = nfo.year, nfo.runtime
     if nfo_runtime is not None:
         duration_minutes = nfo_runtime
     elif duration_minutes is None:
@@ -113,7 +113,12 @@ def read_movie_metadata(
         "txt_runtime": txt_duration,
         "video_runtime": video_runtime,
         "video_runtime_scanned": 1,
-        "nfo_score": nfo_score(movie.path),
+        "nfo_score": nfo.score,
+        "nfo_status": nfo.status,
+        "year_diff": nfo.year_diff,
+        "plot_sim_score": nfo.plot_sim_score,
+        "nfo_score_type": nfo.score_type,
+        "nfo_detail_scanned": 1,
         "discrepancy_scanned": 1,
         "genre": library_genre(movie.path, movie.path.stem, info_line=info_line or "") or None,
         "info_line": info_line,
@@ -275,6 +280,9 @@ class LibraryMetadataWorker:
                     continue
                 row["nfo_scanned"] = 0
                 row["discrepancy_scanned"] = 0
+                row["nfo_detail_scanned"] = 0
+                row["nfo_recommendation"] = None
+                row["nfo_recommendation_key"] = None
                 row["video_runtime_scanned"] = 0
                 row["year_checked"] = 0
             self._rows_revision += 1
@@ -388,17 +396,21 @@ class LibraryMetadataWorker:
                     continue
             except OSError:
                 continue
-            nfo_year, nfo_runtime = nfo_year_runtime(movie.path)
+            nfo = nfo_details(movie.path)
             txt_year, _info, txt_duration = sidecar_fields(movie.path)
             rows.append(
                 {
                     "path": movie.path.as_posix(),
                     "video_mtime": expected_mtime,
-                    "nfo_year": nfo_year,
+                    "nfo_year": nfo.year,
                     "txt_year": txt_year,
-                    "nfo_runtime": nfo_runtime,
+                    "nfo_runtime": nfo.runtime,
                     "txt_runtime": txt_duration,
-                    "nfo_score": nfo_score(movie.path),
+                    "nfo_score": nfo.score,
+                    "nfo_status": nfo.status,
+                    "year_diff": nfo.year_diff,
+                    "plot_sim_score": nfo.plot_sim_score,
+                    "nfo_score_type": nfo.score_type,
                 }
             )
         if rows:
@@ -419,7 +431,7 @@ class LibraryMetadataWorker:
                     continue
             except OSError:
                 continue
-            _nfo_year, nfo_runtime = nfo_year_runtime(movie.path)
+            nfo_runtime = nfo_details(movie.path).runtime
             video_runtime = None
             if (
                 nfo_runtime is not None
@@ -467,6 +479,7 @@ class LibraryMetadataWorker:
             # An extractor that returned at all checked the NFO; only rows from
             # an older cache (column NULL) must be read once more.
             row.setdefault("nfo_scanned", 1)
+            row.setdefault("nfo_detail_scanned", 1)
             row.setdefault("discrepancy_scanned", 1)
             try:
                 if movie.path.stat().st_mtime != expected_mtime:
@@ -539,6 +552,13 @@ class LibraryMetadataWorker:
                     if row.get("series_name_source") is not None
                     and not row.get("discrepancy_scanned")
                 }
+                nfo_detail_only = {
+                    path
+                    for path, row in saved.items()
+                    if row.get("series_name_source") is not None
+                    and row.get("discrepancy_scanned")
+                    and not row.get("nfo_detail_scanned")
+                }
                 video_runtime_only = {
                     path
                     for path, row in saved.items()
@@ -574,6 +594,7 @@ class LibraryMetadataWorker:
                     | tmdb_only
                     | txt_only
                     | discrepancy_only
+                    | nfo_detail_only
                     | video_runtime_only
                     | (probe_missing if self._enrichment_requested else set())
                     | (title_year_suspect if self._enrichment_requested else set())
@@ -632,6 +653,13 @@ class LibraryMetadataWorker:
                     and movie.path.as_posix() in discrepancy_only
                     and movie.path.as_posix() not in pending_paths
                 ]
+                nfo_detail_pending = [
+                    movie
+                    for movie in movies
+                    if movie.modified is not None
+                    and movie.path.as_posix() in nfo_detail_only
+                    and movie.path.as_posix() not in pending_paths
+                ]
                 video_runtime_pending = [
                     movie
                     for movie in movies
@@ -644,10 +672,10 @@ class LibraryMetadataWorker:
                 )
                 self._warm_total = len(warm_pending)
                 self._warm_processed = 0
-                if not pending and not ratings_pending and not tmdb_pending and not txt_pending and not discrepancy_pending and not video_runtime_pending and not warm_pending:
+                if not pending and not ratings_pending and not tmdb_pending and not txt_pending and not discrepancy_pending and not nfo_detail_pending and not video_runtime_pending and not warm_pending:
                     break
                 progressed = False
-                self._running = bool(pending or ratings_pending or tmdb_pending or txt_pending or discrepancy_pending or video_runtime_pending or warm_pending)
+                self._running = bool(pending or ratings_pending or tmdb_pending or txt_pending or discrepancy_pending or nfo_detail_pending or video_runtime_pending or warm_pending)
                 try:
                     for start in range(0, len(pending), self.batch_size):
                         if self._stopping or revision != self._revision:
@@ -717,6 +745,24 @@ class LibraryMetadataWorker:
                                 and row["path"] not in txt_only
                             )
                             progressed = True
+                    for start in range(0, len(nfo_detail_pending), self.batch_size):
+                        if self._stopping or revision != self._revision:
+                            break
+                        batch = nfo_detail_pending[start : start + self.batch_size]
+                        rows = await asyncio.to_thread(self._read_discrepancy_batch, batch)
+                        if revision != self._revision:
+                            break
+                        if rows:
+                            await asyncio.to_thread(self._merge_rows, rows)
+                            self._processed += sum(
+                                1
+                                for row in rows
+                                if row["path"] not in ratings_only
+                                and row["path"] not in tmdb_only
+                                and row["path"] not in txt_only
+                                and row["path"] not in discrepancy_only
+                            )
+                            progressed = True
                     for start in range(0, len(video_runtime_pending), self.batch_size):
                         if self._stopping or revision != self._revision:
                             break
@@ -733,6 +779,7 @@ class LibraryMetadataWorker:
                                 and row["path"] not in tmdb_only
                                 and row["path"] not in txt_only
                                 and row["path"] not in discrepancy_only
+                                and row["path"] not in nfo_detail_only
                             )
                             progressed = True
                     warm_complete = True

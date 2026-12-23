@@ -6,6 +6,7 @@ import pytest
 
 from avior_mediamanagement.library import (
     name_keys,
+    nfo_details,
     nfo_score,
     normalize_title,
     scan_library,
@@ -987,7 +988,21 @@ def test_nfo_score_reads_the_value_written_by_the_shared_library(tmp_path: Path)
     recording = make_recording(tmp_path, "Example (2024)")
     assert nfo_score(recording) is None
     nfo = recording.with_suffix(".nfo")
-    nfo.write_text("<movie><nfo_score>12.5</nfo_score></movie>", encoding="utf-8")
+    nfo.write_text(
+        "<movie><year>2010</year><runtime>90</runtime><nfo_score>12.5</nfo_score>"
+        "<nfostatus>Check nfo file (year_difference=3)</nfostatus>"
+        "<year_diff>3</year_diff><plot_sim_score>0.8000</plot_sim_score>"
+        "<nfo_score_type>plot</nfo_score_type></movie>",
+        encoding="utf-8",
+    )
     assert nfo_score(recording) == 12.5
+    details = nfo_details(recording)
+    assert details.year == 2010
+    assert details.runtime == 90
+    assert details.score == 12.5
+    assert details.status == "Check nfo file (year_difference=3)"
+    assert details.year_diff == 3
+    assert details.plot_sim_score == 0.8
+    assert details.score_type == "plot"
     nfo.write_text("<movie><nfo_score>invalid</nfo_score></movie>", encoding="utf-8")
     assert nfo_score(recording) is None
