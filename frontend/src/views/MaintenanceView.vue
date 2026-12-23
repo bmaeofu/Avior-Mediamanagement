@@ -3,9 +3,13 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue"
 import {
   deleteScrapeNfos,
   getScrapeDiscrepancies,
+  getScrapeRecommendationJob,
   getScrapeRescrapeJob,
+  markScrapeNfosOk,
+  startScrapeRecommendations,
   startScrapeRescrape,
   type ScrapeDiscrepancyRow,
+  type ScrapeRecommendationJob,
   type ScrapeRescrapeJob,
 } from "../api";
 import { useAppState } from "../composables/useAppState";
@@ -35,11 +39,17 @@ const loaded = ref(false);
 const filterKeys = [
   "path",
   "year",
+  "year_diff",
+  "plot_sim_score",
+  "nfo_score",
+  "nfo_score_type",
+  "nfo_status",
+  "nfo_recommendation",
+  "runtime_diff",
   "nfo_year",
   "txt_year",
   "nfo_runtime",
   "video_runtime",
-  "nfo_score",
   "info_line",
   "tmdb_id",
   "genre",
@@ -64,6 +74,9 @@ const selectedKeys = ref<Set<string>>(new Set());
 const activePath = ref<string | null>(null);
 const rescrapeJob = ref<ScrapeRescrapeJob | null>(null);
 const rescrapePoll = ref<ReturnType<typeof setInterval> | null>(null);
+const recommendationJob = ref<ScrapeRecommendationJob | null>(null);
+const recommendationPoll = ref<ReturnType<typeof setInterval> | null>(null);
+const markingOk = ref(false);
 const deleteConfirmOpen = ref(false);
 const deleting = ref(false);
 const actionError = ref<string | null>(null);
@@ -71,12 +84,18 @@ const actionMessage = ref<string | null>(null);
 
 const columns = computed<DataTableColumn<ScrapeDiscrepancyRow>[]>(() => [
   { key: "path", label: t("Path"), sortBy: (row) => row.path, minWidth: "260px" },
+  { key: "year_diff", label: t("Year diff"), sortBy: (row) => row.year_diff, numeric: true, width: "100px" },
+  { key: "plot_sim_score", label: t("Plot similarity"), sortBy: (row) => row.plot_sim_score, numeric: true, width: "116px" },
+  { key: "nfo_score", label: t("NFO score"), sortBy: (row) => row.nfo_score, numeric: true, width: "116px" },
+  { key: "nfo_score_type", label: t("NFO score type"), sortBy: (row) => row.nfo_score_type, width: "116px" },
+  { key: "runtime_diff", label: t("Runtime diff"), sortBy: (row) => row.runtime_diff, numeric: true, width: "116px" },
+  { key: "nfo_status", label: t("NFO status"), sortBy: (row) => row.nfo_status, minWidth: "220px" },
+  { key: "nfo_recommendation", label: t("Recommendation"), sortBy: (row) => row.nfo_recommendation, minWidth: "210px" },
   { key: "year", label: t("Year"), sortBy: (row) => row.year, numeric: true, width: "84px" },
   { key: "nfo_year", label: t("NFO year"), sortBy: (row) => row.nfo_year, numeric: true, width: "104px" },
   { key: "txt_year", label: t("TXT year"), sortBy: (row) => row.txt_year, numeric: true, width: "104px" },
   { key: "nfo_runtime", label: t("NFO runtime"), sortBy: (row) => row.nfo_runtime, numeric: true, width: "120px" },
   { key: "video_runtime", label: t("Video runtime"), sortBy: (row) => row.video_runtime, numeric: true, width: "120px" },
-  { key: "nfo_score", label: t("NFO score"), sortBy: (row) => row.nfo_score, numeric: true, width: "116px" },
   { key: "info_line", label: t("Info"), sortBy: (row) => row.info_line, minWidth: "180px" },
   { key: "tmdb_id", label: t("TMDB ID"), sortBy: (row) => row.tmdb_id, width: "110px" },
   { key: "genre", label: t("Media path"), sortBy: (row) => row.genre, width: "120px" },
@@ -93,6 +112,12 @@ const hasSelection = computed(() => selectedKeys.value.size > 0);
 const rescrapeRunning = computed(() => Boolean(rescrapeJob.value?.running));
 const rescrapeProgress = computed(() => {
   const job = rescrapeJob.value;
+  if (!job) return "";
+  return `${job.done}/${job.total}`;
+});
+const recommendationRunning = computed(() => Boolean(recommendationJob.value?.running));
+const recommendationProgress = computed(() => {
+  const job = recommendationJob.value;
   if (!job) return "";
   return `${job.done}/${job.total}`;
 });
@@ -137,6 +162,16 @@ function stopRescrapePoll(): void {
   }
 }
 
+function rescrapeResultSummary(result: ScrapeRescrapeJob["results"][number]): string {
+  const before = result.before;
+  const after = result.after;
+  if (!before || !after) return result.path;
+  const name = result.path.split(/[\\/]/).pop() ?? result.path;
+  const old = `${before.tmdb_id ?? "-"} / ${before.year ?? "-"} / ${before.nfo_status ?? "-"}`;
+  const next = `${after.tmdb_id ?? "-"} / ${after.year ?? "-"} / ${after.nfo_status ?? "-"}`;
+  return `${name}: ${old} -> ${next}`;
+}
+
 async function pollRescrape(): Promise<void> {
   try {
     const job = await getScrapeRescrapeJob();
@@ -144,6 +179,14 @@ async function pollRescrape(): Promise<void> {
     if (!job.running) {
       stopRescrapePoll();
       await loadDiscrepancies();
+      const compared = job.results.filter((result) => result.ok && result.before && result.after);
+      if (compared.length) {
+        const summary = compared.slice(0, 3).map(rescrapeResultSummary).join("; ");
+        actionMessage.value = t("Rescraped {count} NFO file(s): {summary}", {
+          count: compared.length,
+          summary,
+        });
+      }
     }
   } catch (err) {
     stopRescrapePoll();
@@ -159,6 +202,62 @@ async function startRescrape(): Promise<void> {
     rescrapeJob.value = await startScrapeRescrape(selectedPaths.value);
     stopRescrapePoll();
     rescrapePoll.value = setInterval(() => void pollRescrape(), 1000);
+  } catch (err) {
+    actionError.value = tServer(err instanceof Error ? err.message : String(err));
+  }
+}
+
+async function markOkSelected(): Promise<void> {
+  actionError.value = null;
+  actionMessage.value = null;
+  if (!selectedPaths.value.length) return;
+  markingOk.value = true;
+  try {
+    const result = await markScrapeNfosOk(selectedPaths.value);
+    if (result.errors.length) {
+      actionError.value = result.errors.map((item) => `${item.path}: ${item.error}`).join("; ");
+    } else {
+      actionMessage.value = t("{count} NFO file(s) marked ok.", { count: result.updated.length });
+    }
+    selectedKeys.value = new Set();
+    activePath.value = null;
+    await loadDiscrepancies();
+  } catch (err) {
+    actionError.value = tServer(err instanceof Error ? err.message : String(err));
+  } finally {
+    markingOk.value = false;
+  }
+}
+
+function stopRecommendationPoll(): void {
+  if (recommendationPoll.value !== null) {
+    clearInterval(recommendationPoll.value);
+    recommendationPoll.value = null;
+  }
+}
+
+async function pollRecommendations(): Promise<void> {
+  try {
+    const job = await getScrapeRecommendationJob();
+    recommendationJob.value = job;
+    if (!job.running) {
+      stopRecommendationPoll();
+      await loadDiscrepancies();
+      if (job.error) actionError.value = tServer(job.error);
+    }
+  } catch (err) {
+    stopRecommendationPoll();
+    actionError.value = tServer(err instanceof Error ? err.message : String(err));
+  }
+}
+
+async function startRecommendations(): Promise<void> {
+  actionError.value = null;
+  actionMessage.value = null;
+  try {
+    recommendationJob.value = await startScrapeRecommendations();
+    stopRecommendationPoll();
+    recommendationPoll.value = setInterval(() => void pollRecommendations(), 2000);
   } catch (err) {
     actionError.value = tServer(err instanceof Error ? err.message : String(err));
   }
@@ -222,8 +321,12 @@ function selectSection(next: MaintenanceSection): void {
 onMounted(() => {
   void loadDiscrepancies();
   void pollRescrape();
+  void pollRecommendations();
 });
-onBeforeUnmount(stopRescrapePoll);
+onBeforeUnmount(() => {
+  stopRescrapePoll();
+  stopRecommendationPoll();
+});
 watch(rootQuery, () => void loadDiscrepancies());
 watch(filtersQuery, () => void loadDiscrepancies());
 watch(
@@ -239,7 +342,7 @@ watch(
     <SectionHeader
       :title="t('Maintenance')"
       :eyebrow="t('Scrape Discrepancies')"
-      :help-text="t('Stored differences between .nfo and the shared-library .txt/.log extraction: year difference over 2 years or NFO/video runtime difference over 15 minutes. Nothing is changed automatically.')"
+      :help-text="t('Movies whose .nfo status starts with Check nfo file. The stored checks and the LLM recommendation help decide whether the NFO fits the .txt/.log; nothing changes automatically.')"
     >
       <template #actions>
         <v-btn
@@ -291,6 +394,9 @@ watch(
         <span v-if="rescrapeRunning" class="dt-subtitle">
           {{ t("Rescraping {progress}", { progress: rescrapeProgress }) }}
         </span>
+        <span v-if="recommendationRunning" class="dt-subtitle">
+          {{ t("Recommendations {progress}", { progress: recommendationProgress }) }}
+        </span>
       </div>
 
       <div class="action-bar">
@@ -321,6 +427,26 @@ watch(
           @click="startRescrape"
         >
           {{ t("Rescrape selected") }}
+        </RowActionBtn>
+        <RowActionBtn
+          tone="success"
+          icon="mdi-check-circle-outline"
+          :disabled="!hasSelection || markingOk"
+          :loading="markingOk"
+          :title="hasSelection ? t('Mark selected NFOs as ok') : t('Select rows first')"
+          @click="markOkSelected"
+        >
+          {{ t("NFO ok") }}
+        </RowActionBtn>
+        <RowActionBtn
+          tone="info"
+          icon="mdi-robot-outline"
+          :disabled="recommendationRunning"
+          :loading="recommendationRunning"
+          :title="t('Ask the Decisions model for a recommendation')"
+          @click="startRecommendations"
+        >
+          {{ t("Recommendations") }}
         </RowActionBtn>
         <RowActionBtn
           tone="error"
@@ -383,6 +509,15 @@ watch(
           </template>
           <span v-else class="dt-empty-val">-</span>
         </template>
+        <template #cell-nfo_recommendation="{ row }">
+          <span v-if="row.nfo_recommendation === 'fits'" class="rec-fit">
+            {{ t("NFO matches .txt and .log") }}
+          </span>
+          <span v-else-if="row.nfo_recommendation === 'mismatch'" class="rec-mismatch">
+            {{ t("NFO is wrongly assigned") }}
+          </span>
+          <span v-else class="dt-empty-val">-</span>
+        </template>
       </DataTable>
 
       <p
@@ -442,5 +577,13 @@ watch(
   padding-left: 18px;
   font-size: 12px;
   word-break: break-all;
+}
+
+.rec-fit {
+  color: var(--tone-success-fg, var(--success));
+}
+
+.rec-mismatch {
+  color: var(--tone-error-fg, var(--error));
 }
 </style>
