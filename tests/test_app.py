@@ -5712,6 +5712,43 @@ def test_genre_prompt_template_is_configurable() -> None:
     assert _genre_prompt("No placeholders", "1. Film: X").endswith("1. Film: X")
 
 
+def test_genre_prefill_retries_cached_empty_llm_result(monkeypatch) -> None:
+    import avior_mediamanagement.app as app_module
+    from pathlib import Path
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(app_module, "grounded_genres", lambda *args, **kwargs: {})
+    monkeypatch.setattr(
+        app_module,
+        "_llm_genre_batch",
+        lambda *args: {1: ["Drama"]},
+    )
+    path = "/media/tv/FilmeHD/Ein Film.mkv"
+    cached: list[tuple[object, ...]] = []
+    service = SimpleNamespace(
+        last_library=SimpleNamespace(movies=[SimpleNamespace(path=Path(path))]),
+        library_metadata_worker=SimpleNamespace(
+            lock=threading.RLock(),
+            rows={path: {"video_mtime": 1.0}},
+        ),
+        works=SimpleNamespace(path_genres=lambda: {}),
+        series_catalog_base=lambda: None,
+        config=SimpleNamespace(
+            series=SimpleNamespace(episode_patterns=()),
+            llm=SimpleNamespace(genre_prompt=None),
+        ),
+        library_metadata=SimpleNamespace(
+            llm_genre=lambda *args: [],
+            set_llm_genre=lambda *args: cached.append(args),
+            update_genres_batch=lambda rows: None,
+        ),
+        genre_prefill={"running": True},
+    )
+
+    app_module._run_genre_prefill(service, {}, [{"base_url": "x", "model": "m"}])
+
+    assert cached and cached[0][2] == ["Drama"]
+
 def test_decisions_genre_batch_reads_noul_probabilities(monkeypatch) -> None:
     import avior_mediamanagement.app as app_module
 

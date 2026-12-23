@@ -4156,7 +4156,7 @@ def _genre_prompt(template: str | None, numbered: str) -> str:
 
 
 _DECISION_RATE_LOCK = threading.Lock()
-_DECISION_RATE_EVENTS: list[tuple[float, int]] = []
+_DECISION_RATE_EVENTS: list[list[float]] = []
 _DECISION_DAY: str | None = None
 _DECISION_DAY_REQUESTS = 0
 # Gemini Decision 1 and 2 share the Decisions API free-tier limits:
@@ -4172,7 +4172,7 @@ def _decision_wait_for_budget(
     rpm_limit: int = _DECISION_RPM_LIMIT,
     tpm_limit: int = _DECISION_TPM_LIMIT,
     rpd_limit: int = _DECISION_RPD_LIMIT,
-) -> None:
+) -> list[float]:
     """Reserve room in the rolling Decisions API minute/day windows."""
     global _DECISION_DAY, _DECISION_DAY_REQUESTS
     tokens = max(1, min(int(tokens), tpm_limit))
@@ -4195,9 +4195,10 @@ def _decision_wait_for_budget(
                 len(_DECISION_RATE_EVENTS) < rpm_limit
                 and used + tokens <= tpm_limit
             ):
-                _DECISION_RATE_EVENTS.append((now, tokens))
+                event = [now, float(tokens)]
+                _DECISION_RATE_EVENTS.append(event)
                 _DECISION_DAY_REQUESTS += 1
-                return
+                return event
             if _DECISION_RATE_EVENTS:
                 wait = max(
                     0.2, 60.0 - (now - _DECISION_RATE_EVENTS[0][0])
@@ -4205,6 +4206,23 @@ def _decision_wait_for_budget(
             else:
                 wait = 0.5
         time.sleep(min(wait, 5.0))
+
+
+def _decision_release_budget(event: list[float]) -> None:
+    """Drop a reservation that never consumed tokens (429/transport error)."""
+    with _DECISION_RATE_LOCK:
+        try:
+            _DECISION_RATE_EVENTS.remove(event)
+        except ValueError:
+            pass
+
+
+def _decision_adjust_budget(event: list[float], tokens: int) -> None:
+    """Replace the conservative estimate with the API's reported token usage."""
+    if tokens <= 0:
+        return
+    with _DECISION_RATE_LOCK:
+        event[1] = float(tokens)
 
 
 def _decisions_genre_batch(
@@ -4238,15 +4256,18 @@ def _decisions_genre_batch(
         headers["x-goog-api-key"] = api_key
     timeout = float(endpoint.get("timeout_seconds") or 30.0)
     body = {"model": model, "input": input_text, "questions": questions}
-    estimated_tokens = max(1_000, len(json.dumps(body)) // 4 + 2_000)
-    _decision_wait_for_budget(
-        estimated_tokens,
-        int(endpoint.get("rpm_limit") or _DECISION_RPM_LIMIT),
-        int(endpoint.get("tpm_limit") or _DECISION_TPM_LIMIT),
-        int(endpoint.get("rpd_limit") or _DECISION_RPD_LIMIT),
-    )
+    # German text tokenizes at roughly 3.3 characters per token. The old
+    # //4 estimate could undercount enough to send two batches whose actual
+    # usage exceeded TPM, producing endless 429 retries.
+    estimated_tokens = max(1_000, len(json.dumps(body)) // 3 + 1_000)
+    rpm_limit = int(endpoint.get("rpm_limit") or _DECISION_RPM_LIMIT)
+    tpm_limit = int(endpoint.get("tpm_limit") or _DECISION_TPM_LIMIT)
+    rpd_limit = int(endpoint.get("rpd_limit") or _DECISION_RPD_LIMIT)
     response = None
     for attempt in range(4):
+        reservation = _decision_wait_for_budget(
+            estimated_tokens, rpm_limit, tpm_limit, rpd_limit
+        )
         try:
             response = httpx.post(
                 url,
@@ -4255,11 +4276,13 @@ def _decisions_genre_batch(
                 timeout=timeout,
             )
         except httpx.HTTPError as exc:
+            _decision_release_budget(reservation)
             logging.getLogger(__name__).warning(
                 "Decisions genre batch failed: %s", exc
             )
             return None
         if response.status_code == 429:
+            _decision_release_budget(reservation)
             retry_after = None
             headers_obj = getattr(response, "headers", None)
             if headers_obj is not None:
@@ -4274,26 +4297,36 @@ def _decisions_genre_batch(
             if delay <= 0:
                 delay = 15.0 * (attempt + 1)
             logging.getLogger(__name__).warning(
-                "Decisions genre batch rate limited (429); retrying in %.1fs",
+                "Decisions genre batch rate limited (429); retrying in %.1fs (%s)",
                 delay,
+                str(getattr(response, "text", ""))[:300],
             )
             if attempt == 3:
                 return None
             time.sleep(min(delay, 60.0))
             continue
         if response.status_code >= 400:
+            _decision_release_budget(reservation)
             logging.getLogger(__name__).warning(
                 "Decisions genre batch HTTP %s: %s",
                 response.status_code,
                 str(getattr(response, "text", ""))[:300],
             )
             return None
+        try:
+            payload = response.json()
+        except ValueError:
+            payload = None
+        usage = payload.get("usage") if isinstance(payload, dict) else None
+        actual_tokens = (
+            usage.get("total_tokens")
+            if isinstance(usage, dict)
+            else None
+        )
+        if isinstance(actual_tokens, (int, float)) and actual_tokens > 0:
+            _decision_adjust_budget(reservation, int(actual_tokens))
         break
     if response is None:
-        return None
-    try:
-        payload = response.json()
-    except ValueError:
         return None
     answers = payload.get("answers") if isinstance(payload, dict) else None
     if not isinstance(answers, dict) or not answers:
@@ -4470,7 +4503,10 @@ def _run_genre_prefill(
             unresolved: list[tuple[str, list[str], str]] = []
             for key, paths, label in items:
                 cached = service.library_metadata.llm_genre(key, model, prompt_version)
-                if cached is None:
+                # An empty result means the batch produced no confident genre.
+                # Treat it as unresolved so the next run retries it instead of
+                # silently keeping a 2,600-entry hole forever.
+                if not cached:
                     unresolved.append((key, paths, label))
                 else:
                     cached_items.append((key, paths, list(cached)))
