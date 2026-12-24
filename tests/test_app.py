@@ -875,6 +875,8 @@ def test_decisions_discrepancy_batch_reads_noul_probabilities(monkeypatch) -> No
     def fake_post(url, json=None, headers=None, timeout=None):
         assert json["questions"]["1__fits"]["type"] == "noul"
         assert json["questions"]["2__fits"]["type"] == "noul"
+        assert "XML-Metadatendatei" in json["input"]
+        assert ".txt/.log" in json["input"]
         return FakeResponse()
 
     monkeypatch.setattr(app_module.httpx, "post", fake_post)
@@ -893,6 +895,7 @@ def test_decisions_discrepancy_batch_reads_noul_probabilities(monkeypatch) -> No
 def test_discrepancy_context_contains_facts_not_derived_scores(monkeypatch) -> None:
     import avior_mediamanagement.app as app_module
 
+    long_description = " ".join(["Beschreibungstext"] * 150)
     monkeypatch.setattr(
         app_module,
         "_genre_sidecar_context",
@@ -900,7 +903,7 @@ def test_discrepancy_context_contains_facts_not_derived_scores(monkeypatch) -> N
             "title": "Der Film",
             "info_line": "Spielfilm Deutschland 2019",
             "description_meta_line": "Spielfilm Deutschland 2019",
-            "description": "Eine Beschreibung aus der Aufnahme.",
+            "description": long_description,
             "year": 2019,
             "duration": 90,
             "countries": ["Deutschland"],
@@ -930,6 +933,9 @@ def test_discrepancy_context_contains_facts_not_derived_scores(monkeypatch) -> N
         },
     )
     assert "Titel: Der Film" in context
+    assert f"Beschreibung: {long_description}" in context
+    assert "Info: Spielfilm Deutschland 2019" in context
+    assert "EPG:" not in context
     assert "NFO-Plot: Plot aus der NFO." in context
     assert "NFO-Laufzeit: 90 min" in context
     assert "Video-Laufzeit: 88 min" in context

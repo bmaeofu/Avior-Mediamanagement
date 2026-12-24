@@ -4058,7 +4058,7 @@ DEFAULT_GENRE_PROMPT = (
 )
 
 
-GENRE_PROMPT_REVISION = 3
+GENRE_PROMPT_REVISION = 4
 
 
 def genre_prompt_version(template: str) -> int:
@@ -4113,8 +4113,6 @@ def _genre_nfo_context(path: str) -> dict[str, object]:
 def _genre_context_parts(
     path: str,
     row: Mapping[str, object],
-    *,
-    description_limit: int = 1000,
 ) -> list[str]:
     sidecar = _genre_sidecar_context(path)
     nfo = _genre_nfo_context(path)
@@ -4132,8 +4130,8 @@ def _genre_context_parts(
         add("Titel", title)
     info = str(row.get("info_line") or sidecar.get("info_line") or "").strip()
     if info:
-        add("EPG", info[:200])
-    add("Genre (EPG)", sidecar.get("genre"))
+        add("Info", info[:200])
+    add("Genre (Info)", sidecar.get("genre"))
     countries = sidecar.get("countries") or []
     if isinstance(countries, (list, tuple)):
         add("Land", ", ".join(str(item) for item in countries if str(item).strip()))
@@ -4146,7 +4144,7 @@ def _genre_context_parts(
     add("Beschreibungs-Meta", sidecar.get("description_meta_line"))
     description = str(sidecar.get("description") or "").strip()
     if description:
-        add("Beschreibung", description[:description_limit])
+        add("Beschreibung", description)
     if nfo:
         nfo_title = str(nfo.get("title") or "").strip()
         nfo_year = str(nfo.get("year") or "").strip()
@@ -4403,7 +4401,7 @@ def _llm_genre_batch(
     return None
 
 
-DISCREPANCY_RECOMMENDATION_REVISION = 2
+DISCREPANCY_RECOMMENDATION_REVISION = 4
 
 
 def _discrepancy_context(path: str, row: Mapping[str, object]) -> str:
@@ -4424,11 +4422,11 @@ def _discrepancy_context(path: str, row: Mapping[str, object]) -> str:
             parts.append(f"{key}: {text}")
 
     add("Titel", sidecar.get("title"))
-    add("EPG", sidecar.get("info_line"))
+    add("Info", sidecar.get("info_line"))
     add("Beschreibungs-Meta", sidecar.get("description_meta_line"))
     description = str(sidecar.get("description") or "")
     if description:
-        add("Beschreibung", " ".join(description.split())[:1500])
+        add("Beschreibung", " ".join(description.split()))
     add("Jahr", sidecar.get("year") if sidecar.get("year") is not None else row.get("txt_year"))
     add(
         "Laufzeit",
@@ -4444,7 +4442,7 @@ def _discrepancy_context(path: str, row: Mapping[str, object]) -> str:
         add("NFO-Jahr", nfo.get("year"))
         nfo_plot = str(nfo.get("plot") or "")
         if nfo_plot:
-            add("NFO-Plot", nfo_plot[:1500])
+            add("NFO-Plot", nfo_plot)
         nfo_genres = nfo.get("genres") or []
         if nfo_genres:
             add("NFO-Genres", ", ".join(str(item) for item in nfo_genres))
@@ -4465,8 +4463,18 @@ def _discrepancy_recommendation_key(model: str, label: str) -> str:
 def _decisions_discrepancy_batch(
     endpoint: Mapping[str, object], labels: Sequence[str]
 ) -> dict[int, str] | None:
+    header = (
+        "Die NFO ist eine XML-Metadatendatei neben der Aufnahme. "
+        "Die Felder NFO-* stammen aus dieser Datei (Titel, Jahr, Plot, Genres, "
+        "Laufzeit). Die übrigen Felder stammen aus den DVBViewer-Sidecars "
+        ".txt/.log derselben Aufnahme (Titel, Info, Beschreibungs-Meta, "
+        "Beschreibung, Jahr, Laufzeit, Land); Video-Laufzeit ist die echte "
+        "Länge der Videodatei. Prüfe, ob NFO und Aufnahme denselben Film "
+        "beschreiben."
+    )
     input_text = "\n".join(
-        f"{index}. {label}" for index, label in enumerate(labels, start=1)
+        [header]
+        + [f"{index}. {label}" for index, label in enumerate(labels, start=1)]
     )
     questions: dict[str, object] = {}
     for index in range(1, len(labels) + 1):
@@ -4686,7 +4694,7 @@ def _run_genre_prefill(
                         row = rows.get(path) or {}
                         info = str(row.get("info_line") or "").strip()[:120]
                         stem = Path(path).stem
-                        episode_labels.append(f"{stem} [EPG: {info}]" if info else stem)
+                        episode_labels.append(f"{stem} [Info: {info}]" if info else stem)
                     series_name = names.get(key, key)
                     parts = [f"Serie: {series_name}", f"Episoden: {', '.join(episode_labels)}"]
                     if paths:
