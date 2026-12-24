@@ -166,6 +166,66 @@ def rescrape_recording(
     }
 
 
+def add_rating_recording(
+    recording: Path,
+    cfg: RunConfig | None = None,
+    *,
+    low_score_threshold: float | None = None,
+) -> dict[str, Any]:
+    """Run avior-dedup add_rating for one existing `.nfo` without scraping.
+
+    The original NFO bytes are restored if add_rating or parsing its result
+    fails. The low-score threshold is passed to the add_rating configuration.
+    """
+    nfo_path = recording.with_suffix(".nfo")
+    if not nfo_path.exists():
+        return _error(recording, None, "no .nfo beside the recording")
+    try:
+        old_bytes = nfo_path.read_bytes()
+        old_root = ET.fromstring(old_bytes)
+    except (OSError, ET.ParseError) as exc:
+        return _error(recording, None, f"cannot read .nfo: {exc}")
+    before = _snapshot_nfo(old_root)
+
+    run_cfg = cfg or RunConfig(
+        use_plot_similarity=True,
+        write_plot_comparison_data=True,
+        print_score=False,
+    )
+    if low_score_threshold is not None:
+        run_cfg.low_score_threshold = float(low_score_threshold)
+    run_cfg.use_plot_similarity = True
+    run_cfg.write_plot_comparison_data = True
+    run_cfg.print_score = False
+
+    if run_cfg.use_plot_similarity:
+        try:
+            ensure_llm_preflight(DEEPMODEL, timeout=LLM_TIMEOUT)
+        except Exception as exc:  # noqa: BLE001 - report preflight failure without touching the NFO
+            return _error(recording, before, str(exc))
+
+    out = io.StringIO()
+    log = io.StringIO()
+    try:
+        addrating2xmlfile(str(nfo_path), out, log, run_cfg)
+        new_root = ET.parse(nfo_path).getroot()
+        after = _snapshot_nfo(new_root)
+    except Exception as exc:  # noqa: BLE001 - restore the old NFO on any failure
+        _restore_nfo(nfo_path, old_bytes)
+        return _error(recording, before, str(exc))
+
+    return {
+        "ok": True,
+        "path": str(recording),
+        "tmdb_id": _int_tmdb_id(after),
+        "title": after.get("title"),
+        "year": after.get("year"),
+        "changed": before != after,
+        "before": before,
+        "after": after,
+    }
+
+
 def mark_nfo_ok(recording: Path) -> dict[str, Any]:
     """Mark an existing NFO as checked: `nfostatus = nfo file ok`."""
     nfo_path = recording.with_suffix(".nfo")

@@ -2,10 +2,12 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import {
   deleteScrapeNfos,
+  getScrapeAddRatingJob,
   getScrapeDiscrepancies,
   getScrapeRecommendationJob,
   getScrapeRescrapeJob,
   markScrapeNfosOk,
+  startScrapeAddRating,
   startScrapeRecommendations,
   startScrapeRescrape,
   type ScrapeDiscrepancyRow,
@@ -23,7 +25,7 @@ import type { DataTableColumn } from "../components/ui/types";
 import HousekeepingView from "./HousekeepingView.vue";
 import SectionHeader from "../components/ui/SectionHeader.vue";
 
-const { core, dialogs } = useAppState();
+const { core, dialogs, config } = useAppState();
 
 type MaintenanceSection = "discrepancies" | "clean";
 
@@ -63,6 +65,11 @@ const selectedKeys = ref<Set<string>>(new Set());
 const activePath = ref<string | null>(null);
 const rescrapeJob = ref<ScrapeRescrapeJob | null>(null);
 const rescrapePoll = ref<ReturnType<typeof setInterval> | null>(null);
+const addRatingJob = ref<ScrapeRescrapeJob | null>(null);
+const addRatingPoll = ref<ReturnType<typeof setInterval> | null>(null);
+const addRatingDialogOpen = ref(false);
+const addRatingThreshold = ref("12");
+const addRatingSubmitting = ref(false);
 const recommendationJob = ref<ScrapeRecommendationJob | null>(null);
 const recommendationPoll = ref<ReturnType<typeof setInterval> | null>(null);
 const lastRecommendationFound = ref(-1);
@@ -93,6 +100,16 @@ const rescrapeProgress = computed(() => {
   const job = rescrapeJob.value;
   if (!job) return "";
   return `${job.done}/${job.total}`;
+});
+const addRatingRunning = computed(() => Boolean(addRatingJob.value?.running));
+const addRatingProgress = computed(() => {
+  const job = addRatingJob.value;
+  if (!job) return "";
+  return `${job.done}/${job.total}`;
+});
+const addRatingThresholdValid = computed(() => {
+  const value = Number(addRatingThreshold.value.trim().replace(",", "."));
+  return Number.isFinite(value) && value > 0;
 });
 const recommendationRunning = computed(() => Boolean(recommendationJob.value?.running));
 const recommendationProgress = computed(() => {
@@ -183,6 +200,59 @@ async function startRescrape(): Promise<void> {
     rescrapePoll.value = setInterval(() => void pollRescrape(), 1000);
   } catch (err) {
     actionError.value = tServer(err instanceof Error ? err.message : String(err));
+  }
+}
+
+function stopAddRatingPoll(): void {
+  if (addRatingPoll.value !== null) {
+    clearInterval(addRatingPoll.value);
+    addRatingPoll.value = null;
+  }
+}
+
+async function pollAddRating(): Promise<void> {
+  try {
+    const job = await getScrapeAddRatingJob();
+    addRatingJob.value = job;
+    if (!job.running) {
+      stopAddRatingPoll();
+      await loadDiscrepancies();
+      if (job.error) {
+        actionError.value = tServer(job.error);
+      } else if (job.ok) {
+        actionMessage.value = t("{count} NFO file(s) updated by add_rating.", { count: job.ok });
+      }
+    }
+  } catch (err) {
+    stopAddRatingPoll();
+    actionError.value = tServer(err instanceof Error ? err.message : String(err));
+  }
+}
+
+function openAddRating(): void {
+  if (!selectedPaths.value.length) return;
+  actionError.value = null;
+  actionMessage.value = null;
+  const configured = config.config.value?.maintenance?.scrape?.low_score_threshold;
+  addRatingThreshold.value = String(configured ?? 12);
+  addRatingDialogOpen.value = true;
+}
+
+async function confirmAddRating(): Promise<void> {
+  if (!selectedPaths.value.length || !addRatingThresholdValid.value) return;
+  const threshold = Number(addRatingThreshold.value.trim().replace(",", "."));
+  addRatingSubmitting.value = true;
+  actionError.value = null;
+  actionMessage.value = null;
+  try {
+    addRatingJob.value = await startScrapeAddRating(selectedPaths.value, threshold);
+    addRatingDialogOpen.value = false;
+    stopAddRatingPoll();
+    addRatingPoll.value = setInterval(() => void pollAddRating(), 1000);
+  } catch (err) {
+    actionError.value = tServer(err instanceof Error ? err.message : String(err));
+  } finally {
+    addRatingSubmitting.value = false;
   }
 }
 
@@ -307,10 +377,12 @@ function selectSection(next: MaintenanceSection): void {
 onMounted(() => {
   void loadDiscrepancies();
   void pollRescrape();
+  void pollAddRating();
   void pollRecommendations();
 });
 onBeforeUnmount(() => {
   stopRescrapePoll();
+  stopAddRatingPoll();
   stopRecommendationPoll();
 });
 watch(rootQuery, () => void loadDiscrepancies());
@@ -380,6 +452,9 @@ watch(
         <span v-if="rescrapeRunning" class="dt-subtitle">
           {{ t("Rescraping {progress}", { progress: rescrapeProgress }) }}
         </span>
+        <span v-if="addRatingRunning" class="dt-subtitle">
+          {{ t("Add rating {progress}", { progress: addRatingProgress }) }}
+        </span>
         <span v-if="recommendationRunning" class="dt-subtitle">
           {{ t("Recommendations {progress}", { progress: recommendationProgress }) }}
         </span>
@@ -407,12 +482,22 @@ watch(
         <RowActionBtn
           tone="primary"
           icon="mdi-refresh"
-          :disabled="!hasSelection || rescrapeRunning"
+          :disabled="!hasSelection || rescrapeRunning || addRatingRunning"
           :loading="rescrapeRunning"
           :title="hasSelection ? t('Rescrape selected recordings') : t('Select rows first')"
           @click="startRescrape"
         >
           {{ t("Rescrape selected") }}
+        </RowActionBtn>
+        <RowActionBtn
+          tone="info"
+          icon="mdi-star-plus-outline"
+          :disabled="!hasSelection || rescrapeRunning || addRatingRunning"
+          :loading="addRatingRunning"
+          :title="hasSelection ? t('Run add_rating for the selected recordings') : t('Select rows first')"
+          @click="openAddRating"
+        >
+          {{ t("Add rating selected") }}
         </RowActionBtn>
         <RowActionBtn
           tone="success"
@@ -537,6 +622,45 @@ watch(
           </v-btn>
           <v-btn color="error" variant="flat" :loading="deleting" @click="confirmDelete">
             {{ t("Delete .nfo") }}
+          </v-btn>
+        </v-card-actions>
+      </v-card>
+    </v-dialog>
+
+    <v-dialog v-model="addRatingDialogOpen" max-width="560" persistent>
+      <v-card class="dialog-shell">
+        <v-card-title class="dialog-header">
+          {{ t("Add rating selected") }}
+        </v-card-title>
+        <v-card-text>
+          <p>
+            {{ t("Runs add_rating for {count} selected recording(s) without rescraping their NFOs.", { count: selectedPaths.length }) }}
+          </p>
+          <v-text-field
+            v-model="addRatingThreshold"
+            :label="t('Low score threshold')"
+            type="number"
+            min="0"
+            step="0.1"
+            density="compact"
+            hide-details="auto"
+            :hint="t('Passed to add_rating as low_score_threshold.')"
+            persistent-hint
+          />
+        </v-card-text>
+        <v-card-actions>
+          <v-spacer />
+          <v-btn variant="text" :disabled="addRatingSubmitting" @click="addRatingDialogOpen = false">
+            {{ t("Cancel") }}
+          </v-btn>
+          <v-btn
+            color="primary"
+            variant="flat"
+            :disabled="!addRatingThresholdValid || addRatingSubmitting"
+            :loading="addRatingSubmitting"
+            @click="confirmAddRating"
+          >
+            {{ t("Add rating") }}
           </v-btn>
         </v-card-actions>
       </v-card>
