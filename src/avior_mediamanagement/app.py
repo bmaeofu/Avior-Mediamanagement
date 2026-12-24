@@ -4403,14 +4403,17 @@ def _llm_genre_batch(
     return None
 
 
-DISCREPANCY_RECOMMENDATION_REVISION = 1
+DISCREPANCY_RECOMMENDATION_REVISION = 2
 
 
 def _discrepancy_context(path: str, row: Mapping[str, object]) -> str:
-    """Everything the LLM needs to judge whether one NFO fits its recording."""
+    """Factual recording and NFO data for the recommendation LLM.
+
+    Derived scores and statuses stay in the UI/database; the model must judge
+    from the actual metadata and descriptions only.
+    """
     sidecar = _genre_sidecar_context(path)
     nfo = _genre_nfo_context(path)
-    details = nfo_details(Path(path))
     parts = [f"Datei: {Path(path).name}"]
 
     def add(key: str, value: object) -> None:
@@ -4445,27 +4448,12 @@ def _discrepancy_context(path: str, row: Mapping[str, object]) -> str:
         nfo_genres = nfo.get("genres") or []
         if nfo_genres:
             add("NFO-Genres", ", ".join(str(item) for item in nfo_genres))
-    add("NFO-Status", row.get("nfo_status") if row.get("nfo_status") is not None else details.status)
-    add("NFO-Score", row.get("nfo_score") if row.get("nfo_score") is not None else details.score)
-    add(
-        "Plot-Sim",
-        row.get("plot_sim_score")
-        if row.get("plot_sim_score") is not None
-        else details.plot_sim_score,
-    )
-    add("Year-Diff", row.get("year_diff") if row.get("year_diff") is not None else details.year_diff)
-    add(
-        "NFO-Score-Typ",
-        row.get("nfo_score_type")
-        if row.get("nfo_score_type") is not None
-        else details.score_type,
-    )
     nfo_runtime = row.get("nfo_runtime")
     video_runtime = row.get("video_runtime")
-    if isinstance(nfo_runtime, (int, float)) and isinstance(video_runtime, (int, float)):
+    if isinstance(nfo_runtime, (int, float)):
         add("NFO-Laufzeit", f"{int(nfo_runtime)} min")
+    if isinstance(video_runtime, (int, float)):
         add("Video-Laufzeit", f"{int(video_runtime)} min")
-        add("Runtime-Diff", f"{int(nfo_runtime) - int(video_runtime)} min")
     return " | ".join(parts)
 
 

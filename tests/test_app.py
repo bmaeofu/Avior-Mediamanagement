@@ -890,6 +890,60 @@ def test_decisions_discrepancy_batch_reads_noul_probabilities(monkeypatch) -> No
     assert result == {1: "fits", 2: "mismatch"}
 
 
+def test_discrepancy_context_contains_facts_not_derived_scores(monkeypatch) -> None:
+    import avior_mediamanagement.app as app_module
+
+    monkeypatch.setattr(
+        app_module,
+        "_genre_sidecar_context",
+        lambda _path: {
+            "title": "Der Film",
+            "info_line": "Spielfilm Deutschland 2019",
+            "description_meta_line": "Spielfilm Deutschland 2019",
+            "description": "Eine Beschreibung aus der Aufnahme.",
+            "year": 2019,
+            "duration": 90,
+            "countries": ["Deutschland"],
+        },
+    )
+    monkeypatch.setattr(
+        app_module,
+        "_genre_nfo_context",
+        lambda _path: {
+            "title": "Der Film",
+            "year": "1903",
+            "plot": "Plot aus der NFO.",
+            "genres": ["Western"],
+        },
+    )
+    context = app_module._discrepancy_context(
+        "/media/tv/FilmeHD/Der Film.mkv",
+        {
+            "txt_year": 2019,
+            "nfo_status": "Check nfo file (year_difference=3)",
+            "nfo_score": 14.5,
+            "plot_sim_score": 0.8,
+            "year_diff": 3,
+            "nfo_score_type": "base",
+            "nfo_runtime": 90,
+            "video_runtime": 88,
+        },
+    )
+    assert "Titel: Der Film" in context
+    assert "NFO-Plot: Plot aus der NFO." in context
+    assert "NFO-Laufzeit: 90 min" in context
+    assert "Video-Laufzeit: 88 min" in context
+    for derived in (
+        "NFO-Status:",
+        "NFO-Score:",
+        "Plot-Sim:",
+        "Year-Diff:",
+        "NFO-Score-Typ:",
+        "Runtime-Diff:",
+    ):
+        assert derived not in context
+
+
 def test_scrape_recommendation_job_caches_results(monkeypatch) -> None:
     from types import SimpleNamespace
 
