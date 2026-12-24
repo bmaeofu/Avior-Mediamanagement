@@ -21,7 +21,7 @@ dependencies = [
   "itsdangerous>=2.1,<3",
   "PyYAML>=6,<7",
   "uvicorn[standard]>=0.30,<1",
-  "movie-metadata @ git+https://github.com/bmaeofu/movie_nfo_lib.git@v1.2.6",
+  "movie-metadata @ git+https://github.com/bmaeofu/movie_nfo_lib.git@v1.2.7",
   "avior-dedup @ git+https://github.com/bmaeofu/avior-dedup.git@80e4b1338ba6647e862a0d15395544b46b8b4217",
 ]
 
