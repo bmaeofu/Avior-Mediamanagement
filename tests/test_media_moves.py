@@ -2,8 +2,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from avior_mediamanagement import media_moves
-from avior_mediamanagement.media_moves import list_directories, move_recordings, save_last_move, undo_last_move
+from movie_metadata import moves as media_moves
+from movie_metadata.moves import list_directories, move_recordings, save_last_move, undo_last_move
 
 
 def test_movie_move_moves_only_movie_and_sidecars(tmp_path: Path) -> None:
@@ -144,14 +144,17 @@ def test_undo_rolls_back_files_if_a_sidecar_restore_fails(tmp_path: Path, monkey
     undo_file = tmp_path / "state" / "last-media-move.json"
     result = move_recordings([movie], target, root=root)
     save_last_move(undo_file, result)
-    original_move = media_moves.shutil.move
+    original_move = media_moves.safe_move_file
 
-    def fail_sidecar_restore(source_path, target_path):
-        if Path(source_path).name == sidecar.name and Path(source_path).parent == target:
-            raise OSError("simulated sidecar restore failure")
-        return original_move(source_path, target_path)
+    def fail_sidecar_restore(source_path, target_path, log):
+        if (
+            Path(source_path).name == sidecar.name
+            and Path(source_path).parent.resolve() == target.resolve()
+        ):
+            return False, "error"
+        return original_move(source_path, target_path, log)
 
-    monkeypatch.setattr(media_moves.shutil, "move", fail_sidecar_restore)
+    monkeypatch.setattr(media_moves, "safe_move_file", fail_sidecar_restore)
 
     undone = undo_last_move(undo_file, root=root)
 

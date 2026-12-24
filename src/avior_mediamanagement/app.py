@@ -350,7 +350,7 @@ from .auth_service import (
 from .oidc import OidcSettings
 from .marks import mark_candidates, nfo_tmdb_id
 from .scrape_rescrape import add_rating_recording, mark_nfo_ok, rescrape_recording
-from .media_moves import list_directories, move_recordings, save_last_move, undo_last_move
+from movie_metadata.moves import list_directories, move_recordings, save_last_move, undo_last_move
 from .media_marks import (
     SETTABLE_STATUSES,
     STATUSES as MOVIE_STATUSES,
