@@ -4401,7 +4401,7 @@ def _llm_genre_batch(
     return None
 
 
-DISCREPANCY_RECOMMENDATION_REVISION = 5
+DISCREPANCY_RECOMMENDATION_REVISION = 6
 
 
 def _discrepancy_context(path: str, row: Mapping[str, object]) -> str:
@@ -4467,10 +4467,13 @@ def _decisions_discrepancy_batch(
         "Die NFO ist eine XML-Metadatendatei neben der Aufnahme. "
         "Die Felder NFO-* stammen aus dieser Datei (Titel, Jahr, Plot, Genres, "
         "Laufzeit). Die übrigen Felder stammen aus den .txt/.log-Dateien neben "
-        "der Aufnahme (Titel, Info, Beschreibungs-Meta, "
-        "Beschreibung, Jahr, Laufzeit, Land); Video-Laufzeit ist die echte "
-        "Länge der Videodatei. Prüfe, ob NFO und Aufnahme denselben Film "
-        "beschreiben."
+        "der Aufnahme (Titel, Info, Beschreibungs-Meta, Beschreibung, Jahr, "
+        "Laufzeit, Land). Beschreibungs-Meta ist der Metadaten-Teil aus der "
+        "Beschreibung (z. B. Genre, Land, Jahr), Beschreibung der eigentliche "
+        "Beschreibungstext. Jahr, Laufzeit und Land sind die Angaben der "
+        "Aufnahme; NFO-Laufzeit ist die Laufzeit laut NFO und Video-Laufzeit "
+        "die tatsächliche Länge der Videodatei. Prüfe, ob NFO und Aufnahme "
+        "denselben Film beschreiben."
     )
     input_text = "\n".join(
         [header]

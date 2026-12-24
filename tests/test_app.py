@@ -877,6 +877,7 @@ def test_decisions_discrepancy_batch_reads_noul_probabilities(monkeypatch) -> No
         assert json["questions"]["2__fits"]["type"] == "noul"
         assert "XML-Metadatendatei" in json["input"]
         assert ".txt/.log" in json["input"]
+        assert "Metadaten-Teil aus der Beschreibung" in json["input"]
         assert "Sidecar" not in json["input"]
         return FakeResponse()
 
