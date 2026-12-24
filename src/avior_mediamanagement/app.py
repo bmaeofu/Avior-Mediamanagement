@@ -4426,6 +4426,7 @@ def _run_scrape_recommendations(
     llm_endpoints: Sequence[Mapping[str, object]],
 ) -> None:
     state = service.scrape_recommendation_job
+    logger = logging.getLogger(__name__)
     try:
         configured_endpoints = [
             configured
@@ -4438,41 +4439,40 @@ def _run_scrape_recommendations(
             limit=100000, sort="path"
         )
         rows = list(listing.get("rows") or [])
-        state.update(total=len(rows), done=0, found=0, failed=0, current=None)
+        total = len(rows)
+        state.update(total=total, done=0, found=0, failed=0, current=None)
         model = configured_endpoints[0].model
         pending: list[tuple[Mapping[str, object], str, str]] = []
-        cached = 0
-        for row in rows:
-            path = str(row["path"])
-            label = _discrepancy_context(path, row)
-            key = _discrepancy_recommendation_key(model, label)
-            if row.get("nfo_recommendation") in ("fits", "mismatch") and row.get(
-                "nfo_recommendation_key"
-            ) == key:
-                cached += 1
-                continue
-            pending.append((row, label, key))
-        state["done"] = cached
-        state["found"] = cached
-        logger = logging.getLogger(__name__)
-        for start in range(0, len(pending), 10):
-            chunk = pending[start : start + 10]
-            state["current"] = f"LLM {start // 10 + 1}"
+        processed = 0
+        found = 0
+        failed = 0
+        batch_number = 0
+
+        def flush_batch() -> None:
+            nonlocal processed, found, failed, batch_number
+            chunk = pending[:10]
+            del pending[:10]
+            if not chunk:
+                return
+            batch_number += 1
+            state["current"] = f"LLM {batch_number}"
             labels = [label for _row, label, _key in chunk]
             try:
                 parsed = _llm_discrepancy_batch(configured_endpoints, labels)
             except Exception as exc:  # noqa: BLE001 - one batch must not stop the job
                 logger.warning("Discrepancy-LLM batch failed: %s", exc)
                 parsed = None
-            state["done"] = cached + start + len(chunk)
+            processed += len(chunk)
+            state["done"] = processed
             state["current"] = None
             if parsed is None:
-                state["failed"] = int(state.get("failed") or 0) + len(chunk)
+                failed += len(chunk)
+                state["failed"] = failed
                 logger.warning(
                     "Discrepancy-LLM batch failed; %d entries stay unresolved",
                     len(chunk),
                 )
-                continue
+                return
             updates: list[dict[str, object]] = []
             for index, (row, _label, key) in enumerate(chunk, start=1):
                 recommendation = parsed.get(index)
@@ -4489,11 +4489,33 @@ def _run_scrape_recommendations(
             if updates:
                 service.library_metadata.update_recommendations_batch(updates)
                 service.library_metadata_worker.apply_rows(updates)
-                state["found"] = int(state.get("found") or 0) + len(updates)
-            if len(updates) < len(chunk):
-                state["failed"] = int(state.get("failed") or 0) + (
-                    len(chunk) - len(updates)
-                )
+                found += len(updates)
+                state["found"] = found
+            missing = len(chunk) - len(updates)
+            if missing:
+                failed += missing
+                state["failed"] = failed
+
+        for start in range(0, total, 10):
+            block = rows[start : start + 10]
+            state["current"] = f"Prepare {start + len(block)}/{total}"
+            for row in block:
+                path = str(row["path"])
+                label = _discrepancy_context(path, row)
+                key = _discrepancy_recommendation_key(model, label)
+                if row.get("nfo_recommendation") in ("fits", "mismatch") and row.get(
+                    "nfo_recommendation_key"
+                ) == key:
+                    processed += 1
+                    found += 1
+                    state["done"] = processed
+                    state["found"] = found
+                    continue
+                pending.append((row, label, key))
+                if len(pending) >= 10:
+                    flush_batch()
+        while pending:
+            flush_batch()
     except Exception as exc:  # noqa: BLE001 - report the failure on the job state
         state["error"] = str(exc)
     finally:

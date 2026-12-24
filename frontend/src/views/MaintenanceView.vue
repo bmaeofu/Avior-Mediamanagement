@@ -65,6 +65,7 @@ const rescrapeJob = ref<ScrapeRescrapeJob | null>(null);
 const rescrapePoll = ref<ReturnType<typeof setInterval> | null>(null);
 const recommendationJob = ref<ScrapeRecommendationJob | null>(null);
 const recommendationPoll = ref<ReturnType<typeof setInterval> | null>(null);
+const lastRecommendationFound = ref(-1);
 const markingOk = ref(false);
 const deleteConfirmOpen = ref(false);
 const deleting = ref(false);
@@ -97,7 +98,7 @@ const recommendationRunning = computed(() => Boolean(recommendationJob.value?.ru
 const recommendationProgress = computed(() => {
   const job = recommendationJob.value;
   if (!job) return "";
-  return `${job.done}/${job.total}`;
+  return `${job.done}/${job.total}${job.current ? ` · ${job.current}` : ""}`;
 });
 
 function playTooltip(row: ScrapeDiscrepancyRow | null): string {
@@ -212,6 +213,7 @@ function stopRecommendationPoll(): void {
     clearInterval(recommendationPoll.value);
     recommendationPoll.value = null;
   }
+  lastRecommendationFound.value = -1;
 }
 
 async function pollRecommendations(): Promise<void> {
@@ -222,6 +224,11 @@ async function pollRecommendations(): Promise<void> {
       stopRecommendationPoll();
       await loadDiscrepancies();
       if (job.error) actionError.value = tServer(job.error);
+      return;
+    }
+    if (job.found !== lastRecommendationFound.value) {
+      lastRecommendationFound.value = job.found;
+      await loadDiscrepancies();
     }
   } catch (err) {
     stopRecommendationPoll();
@@ -235,6 +242,7 @@ async function startRecommendations(): Promise<void> {
   try {
     recommendationJob.value = await startScrapeRecommendations();
     stopRecommendationPoll();
+    lastRecommendationFound.value = recommendationJob.value.found;
     recommendationPoll.value = setInterval(() => void pollRecommendations(), 2000);
   } catch (err) {
     actionError.value = tServer(err instanceof Error ? err.message : String(err));
