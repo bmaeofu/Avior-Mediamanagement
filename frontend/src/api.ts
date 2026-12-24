@@ -762,6 +762,21 @@ export function getScrapeRescrapeJob(): Promise<ScrapeRescrapeJob> {
   return request("/api/library/scrape-discrepancies/rescrape");
 }
 
+export function startScrapeAddRating(
+  paths: string[],
+  lowScoreThreshold: number,
+): Promise<ScrapeRescrapeJob> {
+  return request("/api/library/scrape-discrepancies/add-rating", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ paths, low_score_threshold: lowScoreThreshold }),
+  });
+}
+
+export function getScrapeAddRatingJob(): Promise<ScrapeRescrapeJob> {
+  return request("/api/library/scrape-discrepancies/add-rating");
+}
+
 export function deleteScrapeNfos(paths: string[]): Promise<{ deleted: string[]; errors: { path: string; error: string }[] }> {
   return request("/api/library/scrape-discrepancies/delete-nfo", {
     method: "POST",

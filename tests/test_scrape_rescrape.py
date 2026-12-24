@@ -122,6 +122,86 @@ def test_rescrape_restores_old_nfo_when_scraping_fails(
     assert nfo.read_text(encoding="utf-8") == old_xml
 
 
+def test_add_rating_recording_uses_existing_nfo_without_scraping(
+    tmp_path: Path, monkeypatch
+) -> None:
+    recording = tmp_path / "Film.mkv"
+    recording.write_bytes(b"video")
+    nfo = recording.with_suffix(".nfo")
+    nfo.write_text(
+        "<movie><title>Film</title><year>1999</year>"
+        "<nfo_score>8.0</nfo_score><nfostatus>Check nfo file</nfostatus></movie>",
+        encoding="utf-8",
+    )
+    calls: list[tuple[object, ...]] = []
+    monkeypatch.setattr(
+        scrape_rescrape,
+        "ensure_llm_preflight",
+        lambda model, timeout=None: calls.append(("preflight", model)) or "ok",
+    )
+    monkeypatch.setattr(
+        scrape_rescrape,
+        "create_missing_nfo_from_mkv",
+        lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("scraper called")),
+    )
+
+    def fake_add_rating(nfo_path, outfile, log_file, cfg):
+        calls.append(
+            (
+                "add_rating",
+                nfo_path,
+                cfg.use_plot_similarity,
+                cfg.write_plot_comparison_data,
+                cfg.print_score,
+                cfg.low_score_threshold,
+            )
+        )
+        tree = ET.parse(nfo_path)
+        root = tree.getroot()
+        root.find("nfo_score").text = "15.0"
+        tree.write(nfo_path, encoding="utf-8", xml_declaration=True)
+
+    monkeypatch.setattr(scrape_rescrape, "addrating2xmlfile", fake_add_rating)
+
+    result = scrape_rescrape.add_rating_recording(recording, low_score_threshold=18.5)
+
+    assert result["ok"] is True
+    assert result["before"]["nfo_score"] == 8.0
+    assert result["after"]["nfo_score"] == 15.0
+    assert calls == [
+        ("preflight", scrape_rescrape.DEEPMODEL),
+        ("add_rating", str(nfo), True, True, False, 18.5),
+    ]
+
+
+def test_add_rating_recording_reports_missing_nfo(tmp_path: Path) -> None:
+    result = scrape_rescrape.add_rating_recording(tmp_path / "Film.mkv")
+
+    assert result["ok"] is False
+    assert result["error"] == "no .nfo beside the recording"
+
+
+def test_add_rating_recording_restores_nfo_on_error(tmp_path: Path, monkeypatch) -> None:
+    recording = tmp_path / "Film.mkv"
+    recording.write_bytes(b"video")
+    nfo = recording.with_suffix(".nfo")
+    old_xml = "<movie><title>Film</title><nfo_score>8.0</nfo_score></movie>"
+    nfo.write_text(old_xml, encoding="utf-8")
+    monkeypatch.setattr(scrape_rescrape, "ensure_llm_preflight", lambda *args, **kwargs: "ok")
+
+    def fail_add_rating(nfo_path, outfile, log_file, cfg):
+        Path(nfo_path).write_text("<broken", encoding="utf-8")
+        raise RuntimeError("add_rating failed")
+
+    monkeypatch.setattr(scrape_rescrape, "addrating2xmlfile", fail_add_rating)
+
+    result = scrape_rescrape.add_rating_recording(recording)
+
+    assert result["ok"] is False
+    assert "add_rating failed" in result["error"]
+    assert nfo.read_text(encoding="utf-8") == old_xml
+
+
 def test_mark_nfo_ok_writes_lowercase_shared_library_status(tmp_path: Path) -> None:
     recording = tmp_path / "Film.mkv"
     recording.write_bytes(b"video")

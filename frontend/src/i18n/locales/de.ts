@@ -1102,6 +1102,16 @@ export const de: Record<string, string> = {
   "Rescrape selected": "Auswahl neu scrapen",
   "Rescraping {progress}": "Scrape läuft: {progress}",
   "Rescrape selected recordings": "Ausgewählte Aufnahmen neu scrapen",
+  "Add rating selected": "Bewertung für Auswahl aktualisieren",
+  "Add rating {progress}": "Bewertung läuft: {progress}",
+  "Run add_rating for the selected recordings": "add_rating für die ausgewählten Aufnahmen ausführen",
+  "Runs add_rating for {count} selected recording(s) without rescraping their NFOs.":
+    "Führt add_rating für {count} ausgewählte Aufnahme(n) aus, ohne deren NFOs neu zu scrapen.",
+  "Low score threshold": "Low-Score-Schwellenwert",
+  "Passed to add_rating as low_score_threshold.":
+    "Wird als low_score_threshold an add_rating übergeben.",
+  "Add rating": "Bewertung aktualisieren",
+  "{count} NFO file(s) updated by add_rating.": "{count} NFO-Datei(en) durch add_rating aktualisiert.",
   "Delete .nfo": ".nfo löschen",
   "Delete .nfo files?": ".nfo-Dateien löschen?",
   "Delete the .nfo files of the selected recordings": "Die .nfo-Dateien der ausgewählten Aufnahmen löschen",

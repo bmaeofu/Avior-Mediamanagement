@@ -775,6 +775,71 @@ def test_library_scrape_discrepancies_rescrape_and_delete_nfo(tmp_path: Path, mo
         assert saved["nfo_runtime"] is None
 
 
+def test_library_scrape_discrepancies_add_rating_job(tmp_path: Path, monkeypatch) -> None:
+    from avior_mediamanagement import app as app_module
+
+    movie_path = tmp_path / "Film.mkv"
+    movie_path.write_bytes(b"video")
+    movie_path.with_suffix(".nfo").write_text(
+        "<movie><title>Film</title><year>1999</year>"
+        "<nfo_score>8.0</nfo_score><nfostatus>Check nfo file</nfostatus></movie>",
+        encoding="utf-8",
+    )
+    movie = MovieFile(
+        path=movie_path,
+        canonical_key=normalize_title("Film"),
+        aliases=(),
+        year=1999,
+        log_status="unknown",
+        metadata=None,
+        duration_seconds=None,
+        width=None,
+        height=None,
+        audio_codecs=(),
+        audio_channels=(),
+        modified=movie_path.stat().st_mtime,
+    )
+    library = build_index(
+        (movie,),
+        scanned_roots=(str(tmp_path),),
+        root_counts={str(tmp_path): 1},
+    )
+    config_path = tmp_path / "config.yaml"
+    write_config(config_path)
+    calls: list[tuple[Path, float]] = []
+
+    def fake_add_rating(path, *, low_score_threshold):
+        calls.append((Path(path), low_score_threshold))
+        return {"ok": True, "path": str(path), "tmdb_id": 42}
+
+    monkeypatch.setattr(app_module, "add_rating_recording", fake_add_rating)
+    app = create_app(
+        config_path,
+        tmp_path / "state",
+        client=FakeDvbms(),
+        library_scanner=lambda _roots, **_kwargs: library,
+        start_scheduler=False,
+    )
+    service = app.state.timer_service
+    service.last_library = library
+    from fastapi.testclient import TestClient
+
+    with TestClient(app) as client:
+        client.post("/api/auth/login", json={"username": "admin", "password": "admin"})
+        started = client.post(
+            "/api/library/scrape-discrepancies/add-rating",
+            json={"paths": [movie_path.as_posix()], "low_score_threshold": 7.5},
+        )
+        assert started.status_code == 200
+        for _ in range(200):
+            job = client.get("/api/library/scrape-discrepancies/add-rating").json()
+            if not job["running"]:
+                break
+            time.sleep(0.01)
+        assert job["ok"] == 1
+        assert calls == [(movie_path, 7.5)]
+
+
 def test_library_scrape_discrepancies_mark_nfo_ok(tmp_path: Path, monkeypatch) -> None:
     import xml.etree.ElementTree as ET
 
