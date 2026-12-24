@@ -6,59 +6,69 @@ from pathlib import Path
 from avior_mediamanagement import scrape_rescrape
 
 
-def test_rescrape_builds_fresh_nfo_and_returns_before_after(tmp_path: Path, monkeypatch) -> None:
+def test_rescrape_runs_scraper_then_add_rating_for_single_recording(
+    tmp_path: Path, monkeypatch
+) -> None:
     recording = tmp_path / "Neuer Film 2020.mkv"
     recording.write_bytes(b"video")
     nfo = recording.with_suffix(".nfo")
-    nfo.write_text(
+    old_xml = (
         "<movie><title>Alter Film</title><year>1900</year>"
         "<uniqueid type=\"tmdb\">999</uniqueid>"
-        "<nfostatus>Check nfo file (year_difference=10)</nfostatus></movie>",
-        encoding="utf-8",
+        "<nfostatus>Check nfo file (year_difference=10)</nfostatus></movie>"
+    )
+    nfo.write_text(old_xml, encoding="utf-8")
+    calls: list[tuple[object, ...]] = []
+    monkeypatch.setattr(
+        scrape_rescrape,
+        "ensure_llm_preflight",
+        lambda model, timeout=None: calls.append(("preflight", model)) or "ok",
     )
     monkeypatch.setattr(
         scrape_rescrape,
-        "extract_txt_metadata",
-        lambda _base: {
-            "title": "Neuer Film",
-            "year": 2020,
-            "description": "Beschreibung aus dem EPG.",
-            "info_line": "Spielfilm Deutschland 2020",
-        },
+        "load_movie_genres",
+        lambda source: calls.append(("genres", source)) or ["Spielfilm"],
     )
     monkeypatch.setattr(
         scrape_rescrape,
-        "find_matching_candidate_single_query",
-        lambda *args, **kwargs: ({"id": 42, "title": "Neuer Film"}, 15.0),
-    )
-    monkeypatch.setattr(
-        scrape_rescrape,
-        "fetch_tmdb_movie_bundle",
-        lambda _id: {
-            "detail": {
-                "title": "Neuer Film",
-                "original_title": "New Film",
-                "year": "2020",
-                "release_date": "2020-01-02",
-                "runtime": 90,
-                "overview": "Neuer Plot",
-            },
-            "imdb_id": "tt123",
-            "tmdb_rating": 7.5,
-            "tmdb_votes": 100,
-        },
-    )
-    monkeypatch.setattr(
-        scrape_rescrape,
-        "fetch_omdb_imdb_data_with_fallback",
-        lambda *args, **kwargs: {},
+        "clear_marker",
+        lambda base: calls.append(("clear_marker", base)),
     )
 
-    def fake_persist(tree, nfo_path, base_path, root, outfile, log_file, cfg):
-        ET.ElementTree(root).write(nfo_path, encoding="utf-8", xml_declaration=True)
-        return True
+    def fake_scrape(mkv_path, outfile, log_file, cfg, movie_genres=None):
+        calls.append(
+            (
+                "scrape",
+                mkv_path,
+                cfg.use_plot_similarity,
+                cfg.delete_scrapefail_marker,
+                movie_genres,
+            )
+        )
+        assert not Path(mkv_path).with_suffix(".nfo").exists()
+        Path(mkv_path).with_suffix(".nfo").write_text(
+            "<movie><title>Neuer Film</title><year>2020</year>"
+            "<uniqueid type=\"tmdb\">42</uniqueid>"
+            "<nfostatus>created</nfostatus></movie>",
+            encoding="utf-8",
+        )
+        return scrape_rescrape.FileStatus.CREATED
 
-    monkeypatch.setattr(scrape_rescrape, "persist_nfo_and_refresh", fake_persist)
+    def fake_add_rating(nfo_path, outfile, log_file, cfg):
+        calls.append(
+            (
+                "add_rating",
+                nfo_path,
+                cfg.use_plot_similarity,
+                cfg.delete_scrapefail_marker,
+            )
+        )
+        tree = ET.parse(nfo_path)
+        ET.SubElement(tree.getroot(), "nfo_score").text = "14.5"
+        tree.write(nfo_path, encoding="utf-8", xml_declaration=True)
+
+    monkeypatch.setattr(scrape_rescrape, "create_missing_nfo_from_mkv", fake_scrape)
+    monkeypatch.setattr(scrape_rescrape, "addrating2xmlfile", fake_add_rating)
 
     result = scrape_rescrape.rescrape_recording(recording)
 
@@ -67,11 +77,47 @@ def test_rescrape_builds_fresh_nfo_and_returns_before_after(tmp_path: Path, monk
     assert result["before"]["title"] == "Alter Film"
     assert result["after"]["tmdb_id"] == "42"
     assert result["after"]["title"] == "Neuer Film"
+    assert result["after"]["nfo_score"] == 14.5
+    assert result["tmdb_id"] == 42
+    assert result["title"] == "Neuer Film"
+    assert result["year"] == "2020"
+    assert [call[0] for call in calls] == [
+        "preflight",
+        "genres",
+        "clear_marker",
+        "scrape",
+        "add_rating",
+    ]
+    assert calls[3][2:] == (True, True, ["Spielfilm"])
+    assert calls[4][2:] == (True, True)
     root = ET.parse(nfo).getroot()
     assert root.findtext("title") == "Neuer Film"
     assert root.findtext("year") == "2020"
     assert root.findtext("nfostatus") == "created"
-    assert root.findtext("nfostatus") != "Check nfo file (year_difference=10)"
+
+
+def test_rescrape_restores_old_nfo_when_scraping_fails(
+    tmp_path: Path, monkeypatch
+) -> None:
+    recording = tmp_path / "Film.mkv"
+    recording.write_bytes(b"video")
+    nfo = recording.with_suffix(".nfo")
+    old_xml = "<movie><title>Alt</title><nfostatus>Check nfo file</nfostatus></movie>"
+    nfo.write_text(old_xml, encoding="utf-8")
+    monkeypatch.setattr(scrape_rescrape, "ensure_llm_preflight", lambda *a, **k: "ok")
+    monkeypatch.setattr(scrape_rescrape, "load_movie_genres", lambda _source: [])
+    monkeypatch.setattr(scrape_rescrape, "clear_marker", lambda _base: None)
+    monkeypatch.setattr(
+        scrape_rescrape,
+        "create_missing_nfo_from_mkv",
+        lambda *a, **k: scrape_rescrape.FileStatus.FAILED,
+    )
+
+    result = scrape_rescrape.rescrape_recording(recording)
+
+    assert result["ok"] is False
+    assert "scraping failed" in result["error"]
+    assert nfo.read_text(encoding="utf-8") == old_xml
 
 
 def test_mark_nfo_ok_writes_lowercase_shared_library_status(tmp_path: Path) -> None:

@@ -1,120 +1,25 @@
-"""Rescrape one library recording's .nfo from its sidecars and TMDB.
+"""Rescrape one library recording with the avior-dedup scraper and add_rating.
 
-The heavy lifting (sidecar extraction, candidate search, plot comparison,
-TMDB/OMDb access and NFO persistence) stays in the shared ``movie_nfo_lib``.
-This module only wires the existing helpers together for the Maintenance tab.
+The scraper creates the missing `.nfo` from the recording's `.txt/.log` and
+TMDb/OMDb; `add_rating` then runs only for that generated `.nfo`. Both use the
+shared plot-comparison option. The target `.scrapefail` marker is cleared
+first, matching the scraper's `--delete-scrapefail-marker` option.
 """
 
 from __future__ import annotations
 
 import io
-import re
 import xml.etree.ElementTree as ET
-from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from movie_metadata.apis import fetch_omdb_imdb_data_with_fallback, fetch_tmdb_movie_bundle
-from movie_metadata.candidates import find_matching_candidate_single_query
-from movie_metadata.config import RunConfig
-from movie_metadata.metadata import extract_txt_metadata
-from movie_metadata.nfo_xml import (
-    find_insert_index_by_template,
-    insert_ratings_after_originaltitle,
-    load_and_populate_nfo_from_template,
-    persist_nfo_and_refresh,
-    set_default_to_highest_votes,
-    set_tag_text,
-    update_nfo_updated_date,
-    upsert_rating,
-    write_xml_tree,
-)
-from movie_metadata.text_utils import add_title_candidate_variants, strip_quality_tags
-
-
-def _replace_uniqueids(root: ET.Element, tmdb_id: int, imdb_id: str | None) -> bool:
-    existing = list(root.findall("uniqueid"))
-    old_id = root.find("id")
-    old = [
-        ((uid.get("type") or "").lower(), (uid.text or "").strip())
-        for uid in existing
-    ]
-    desired = [("tmdb", str(tmdb_id))]
-    if imdb_id:
-        desired.append(("imdb", str(imdb_id)))
-    if old == desired and old_id is None:
-        return False
-    if existing:
-        index = list(root).index(existing[0])
-        for elem in existing:
-            root.remove(elem)
-    elif old_id is not None:
-        index = list(root).index(old_id)
-    else:
-        index = find_insert_index_by_template(root, "uniqueid")
-        if index is None:
-            index = len(list(root))
-    if old_id is not None:
-        root.remove(old_id)
-    for offset, (kind, value) in enumerate(desired):
-        attrib = {"type": kind}
-        if kind == "tmdb":
-            attrib["default"] = "true"
-        uid = ET.Element("uniqueid", attrib)
-        uid.text = value
-        root.insert(index + offset, uid)
-    return True
-
-
-def _replace_ratings(
-    root: ET.Element,
-    *,
-    tmdb_rating: float | None,
-    tmdb_votes: int | None,
-    imdb_rating: float | None,
-    imdb_votes: int | None,
-) -> bool:
-    ratings_node = root.find("ratings")
-    old = ET.tostring(ratings_node, encoding="unicode") if ratings_node is not None else ""
-    if ratings_node is None:
-        ratings_node = insert_ratings_after_originaltitle(root)
-    for child in list(ratings_node):
-        ratings_node.remove(child)
-    if tmdb_rating and tmdb_votes:
-        upsert_rating(
-            ratings_node,
-            name="themoviedb",
-            max_value=10,
-            value=float(tmdb_rating),
-            votes=int(tmdb_votes),
-            is_default=False,
-        )
-    if imdb_rating and imdb_votes:
-        upsert_rating(
-            ratings_node,
-            name="imdb",
-            max_value=10,
-            value=float(imdb_rating),
-            votes=int(imdb_votes),
-            is_default=True,
-        )
-    return ET.tostring(ratings_node, encoding="unicode") != old
-
-
-def _title_candidates(recording: Path, txt_meta: dict[str, Any]) -> list[str]:
-    titles: list[str] = []
-    filename = strip_quality_tags(recording.stem)
-    for value in (
-        filename,
-        re.sub(r"\s*\(\d+[_-]\d+\)", "", filename).strip(),
-        txt_meta.get("title"),
-    ):
-        add_title_candidate_variants(titles, value)
-    info_line = str(txt_meta.get("info_line") or "")
-    match = re.search(r"\(([^)]*)\)", info_line)
-    if match:
-        add_title_candidate_variants(titles, match.group(1))
-    return titles
+from avior_dedup.add_rating.processing import addrating2xmlfile
+from avior_dedup.scraper import FileStatus, create_missing_nfo_from_mkv
+from avior_dedup.scraper.filters import load_movie_genres
+from avior_dedup.scraper.markers import clear_marker
+from movie_metadata.config import DEEPMODEL, LLM_TIMEOUT, RunConfig
+from movie_metadata.llm import ensure_llm_preflight
+from movie_metadata.nfo_xml import set_tag_text, update_nfo_updated_date, write_xml_tree
 
 
 def _nfo_number(root: ET.Element, tag: str) -> float | None:
@@ -161,168 +66,93 @@ def _snapshot_nfo(root: ET.Element) -> dict[str, Any]:
     }
 
 
-def _write_fresh_nfo(
-    base_path: str,
-    nfo_path: Path,
-    detail: dict[str, Any],
-    *,
-    tmdb_id: int,
-    imdb_id: str | None,
-    tmdb_rating: float | None,
-    tmdb_votes: int | None,
-    imdb_rating: float | None,
-    imdb_votes: int | None,
-    old_tmdb: str | None,
-    outfile: io.StringIO,
-    log_file: io.StringIO,
-    cfg: RunConfig,
-) -> ET.Element | None:
-    """Build a new NFO from the shared template, independent of the old file."""
-    root = load_and_populate_nfo_from_template(detail, imdb_id=imdb_id)
-    if root is None:
+def _int_tmdb_id(snapshot: dict[str, Any]) -> int | None:
+    try:
+        value = str(snapshot.get("tmdb_id") or "").strip()
+        return int(value) if value else None
+    except (TypeError, ValueError):
         return None
-    _replace_uniqueids(root, tmdb_id, imdb_id)
-    _replace_ratings(
-        root,
-        tmdb_rating=tmdb_rating,
-        tmdb_votes=tmdb_votes,
-        imdb_rating=imdb_rating,
-        imdb_votes=imdb_votes,
-    )
-    ratings = root.find("ratings")
-    if ratings is not None:
-        set_default_to_highest_votes(ratings)
-    set_tag_text(root, "nfostatus", "created", prefer_at_end=True)
-    set_tag_text(
-        root,
-        "rescrape_status",
-        f"rescrape success[manual] (old_tmdb={old_tmdb or '-'}, new_tmdb={tmdb_id})",
-        prefer_at_end=True,
-    )
-    set_tag_text(root, "rescrape_date", datetime.now().strftime("%Y-%m-%d"), prefer_at_end=True)
-    update_nfo_updated_date(root)
-    tree = ET.ElementTree(root)
-    if not persist_nfo_and_refresh(tree, str(nfo_path), base_path, root, outfile, log_file, cfg):
-        return None
-    return root
+
+
+def _restore_nfo(nfo_path: Path, old_bytes: bytes) -> None:
+    try:
+        nfo_path.write_bytes(old_bytes)
+    except OSError:
+        pass
+
+
+def _error(path: Path, before: dict[str, Any] | None, message: str) -> dict[str, Any]:
+    result: dict[str, Any] = {"ok": False, "path": str(path), "error": message}
+    if before is not None:
+        result["before"] = before
+    return result
 
 
 def rescrape_recording(recording: Path, cfg: RunConfig | None = None) -> dict[str, Any]:
-    """Replace one recording's `.nfo` with a freshly built shared-library NFO.
+    """Delete the old `.nfo`, scrape it again, then run add_rating for it.
 
-    The old NFO is read only for the before/after comparison; the new file is
-    generated from the recording's `.txt/.log` and TMDb/OMDb, not by mutating
-    the old XML.
+    A preflight failure leaves the old NFO untouched. Once the old NFO has been
+    removed, any scraper or add_rating failure restores its original bytes.
     """
     nfo_path = recording.with_suffix(".nfo")
     if not nfo_path.exists():
-        return {"ok": False, "path": str(recording), "error": "no .nfo beside the recording"}
-    base_path = str(recording.with_suffix(""))
-    txt_meta = extract_txt_metadata(base_path)
-    if txt_meta is None:
-        return {"ok": False, "path": str(recording), "error": "no .txt/.log metadata"}
+        return _error(recording, None, "no .nfo beside the recording")
     try:
-        old_tree = ET.parse(nfo_path)
+        old_root = ET.parse(nfo_path).getroot()
+        old_bytes = nfo_path.read_bytes()
     except (OSError, ET.ParseError) as exc:
-        return {"ok": False, "path": str(recording), "error": f"cannot read .nfo: {exc}"}
-    old_root = old_tree.getroot()
+        return _error(recording, None, f"cannot read .nfo: {exc}")
     before = _snapshot_nfo(old_root)
-    old_tmdb = str(before.get("tmdb_id") or "") or None
-    titles = _title_candidates(recording, txt_meta)
-    if not titles:
-        return {"ok": False, "path": str(recording), "error": "no search title"}
-    cfg = cfg or RunConfig(
+
+    run_cfg = cfg or RunConfig(
         use_plot_similarity=True,
         write_plot_comparison_data=True,
         print_score=False,
     )
-    outfile = io.StringIO()
-    log_file = io.StringIO()
-    best, _score = find_matching_candidate_single_query(
-        titles,
-        txt_meta.get("year"),
-        str(txt_meta.get("description") or ""),
-        outfile,
-        log_file,
-        cfg.plot_min_words,
-        base_path=base_path,
-        cfg=cfg,
-    )
-    if best is None:
-        return {
-            "ok": False,
-            "path": str(recording),
-            "error": "no matching TMDB candidate",
-            "before": before,
-            "log": outfile.getvalue()[-2000:],
-        }
-    tmdb_id = int(best["id"])
-    bundle = fetch_tmdb_movie_bundle(tmdb_id) or {}
-    detail = dict(bundle.get("detail") or {})
-    if not detail:
-        return {
-            "ok": False,
-            "path": str(recording),
-            "error": "no TMDB detail for the matching candidate",
-            "before": before,
-        }
-    imdb_id = bundle.get("imdb_id")
-    title = (detail.get("title") or best.get("title") or "").strip()
-    original_title = (detail.get("original_title") or best.get("original_title") or "").strip()
-    if title:
-        detail["title"] = title
-    if original_title:
-        detail["original_title"] = original_title
-    release_date = (detail.get("release_date") or best.get("release_date") or "").strip()
-    year = release_date[:4] if len(release_date) >= 4 else None
-    preferred_plot = (bundle.get("plot") or detail.get("overview") or "").strip()
-    if not preferred_plot:
-        preferred_plot = " ".join(str(txt_meta.get("description") or "").split())
-    if preferred_plot:
-        detail["overview"] = preferred_plot
-    omdb = fetch_omdb_imdb_data_with_fallback(
-        imdb_id,
-        title or None,
-        year or None,
-    )
-    if omdb:
-        if not imdb_id and omdb.get("imdb_id"):
-            imdb_id = omdb["imdb_id"]
-        imdb_rating = omdb.get("imdb_rating")
-        imdb_votes = omdb.get("imdb_votes")
-    else:
-        imdb_rating = None
-        imdb_votes = None
-    old_bytes = nfo_path.read_bytes()
+    run_cfg.use_plot_similarity = True
+    run_cfg.delete_scrapefail_marker = True
+    run_cfg.write_plot_comparison_data = True
+    run_cfg.print_score = False
+
+    if run_cfg.use_plot_similarity:
+        try:
+            ensure_llm_preflight(DEEPMODEL, timeout=LLM_TIMEOUT)
+        except Exception as exc:  # noqa: BLE001 - report preflight failure without touching the NFO
+            return _error(recording, before, str(exc))
+
+    base_path = str(recording.with_suffix(""))
+    movie_genres = load_movie_genres(str(recording.parent))
+    out = io.StringIO()
+    log = io.StringIO()
+    clear_marker(base_path)
     try:
         nfo_path.unlink()
     except OSError as exc:
-        return {"ok": False, "path": str(recording), "error": f"cannot remove old .nfo: {exc}"}
-    new_root = _write_fresh_nfo(
-        base_path,
-        nfo_path,
-        detail,
-        tmdb_id=tmdb_id,
-        imdb_id=imdb_id,
-        tmdb_rating=bundle.get("tmdb_rating"),
-        tmdb_votes=bundle.get("tmdb_votes"),
-        imdb_rating=imdb_rating,
-        imdb_votes=imdb_votes,
-        old_tmdb=old_tmdb,
-        outfile=outfile,
-        log_file=log_file,
-        cfg=cfg,
-    )
-    if new_root is None:
-        nfo_path.write_bytes(old_bytes)
-        return {"ok": False, "path": str(recording), "error": "could not write fresh .nfo"}
-    after = _snapshot_nfo(new_root)
+        return _error(recording, before, f"cannot remove old .nfo: {exc}")
+    try:
+        status = create_missing_nfo_from_mkv(
+            str(recording),
+            out,
+            log,
+            run_cfg,
+            movie_genres=movie_genres,
+        )
+        if status != FileStatus.CREATED or not nfo_path.exists():
+            _restore_nfo(nfo_path, old_bytes)
+            return _error(recording, before, f"scraping failed: {status.value}")
+        addrating2xmlfile(str(nfo_path), out, log, run_cfg)
+        new_root = ET.parse(nfo_path).getroot()
+        after = _snapshot_nfo(new_root)
+    except Exception as exc:  # noqa: BLE001 - restore the old NFO on any failure
+        _restore_nfo(nfo_path, old_bytes)
+        return _error(recording, before, str(exc))
+
     return {
         "ok": True,
         "path": str(recording),
-        "tmdb_id": tmdb_id,
-        "title": title,
-        "year": year,
+        "tmdb_id": _int_tmdb_id(after),
+        "title": after.get("title"),
+        "year": after.get("year"),
         "changed": before != after,
         "before": before,
         "after": after,
