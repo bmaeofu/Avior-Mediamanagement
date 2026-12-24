@@ -38,24 +38,13 @@ const loaded = ref(false);
 
 const filterKeys = [
   "path",
-  "year",
   "year_diff",
   "plot_sim_score",
   "nfo_score",
   "nfo_score_type",
+  "runtime_diff",
   "nfo_status",
   "nfo_recommendation",
-  "runtime_diff",
-  "nfo_year",
-  "txt_year",
-  "nfo_runtime",
-  "video_runtime",
-  "info_line",
-  "tmdb_id",
-  "genre",
-  "content_genres",
-  "resolution",
-  "log_status",
 ] as const;
 const filters = reactive<Record<string, string>>(
   Object.fromEntries(filterKeys.map((key) => [key, ""])),
@@ -83,25 +72,14 @@ const actionError = ref<string | null>(null);
 const actionMessage = ref<string | null>(null);
 
 const columns = computed<DataTableColumn<ScrapeDiscrepancyRow>[]>(() => [
-  { key: "path", label: t("Path"), sortBy: (row) => row.path, minWidth: "260px" },
-  { key: "year_diff", label: t("Year diff"), sortBy: (row) => row.year_diff, numeric: true, width: "100px" },
-  { key: "plot_sim_score", label: t("Plot similarity"), sortBy: (row) => row.plot_sim_score, numeric: true, width: "116px" },
-  { key: "nfo_score", label: t("NFO score"), sortBy: (row) => row.nfo_score, numeric: true, width: "116px" },
-  { key: "nfo_score_type", label: t("NFO score type"), sortBy: (row) => row.nfo_score_type, width: "116px" },
-  { key: "runtime_diff", label: t("Runtime diff"), sortBy: (row) => row.runtime_diff, numeric: true, width: "116px" },
-  { key: "nfo_status", label: t("NFO status"), sortBy: (row) => row.nfo_status, minWidth: "220px" },
-  { key: "nfo_recommendation", label: t("Recommendation"), sortBy: (row) => row.nfo_recommendation, minWidth: "210px" },
-  { key: "year", label: t("Year"), sortBy: (row) => row.year, numeric: true, width: "84px" },
-  { key: "nfo_year", label: t("NFO year"), sortBy: (row) => row.nfo_year, numeric: true, width: "104px" },
-  { key: "txt_year", label: t("TXT year"), sortBy: (row) => row.txt_year, numeric: true, width: "104px" },
-  { key: "nfo_runtime", label: t("NFO runtime"), sortBy: (row) => row.nfo_runtime, numeric: true, width: "120px" },
-  { key: "video_runtime", label: t("Video runtime"), sortBy: (row) => row.video_runtime, numeric: true, width: "120px" },
-  { key: "info_line", label: t("Info"), sortBy: (row) => row.info_line, minWidth: "180px" },
-  { key: "tmdb_id", label: t("TMDB ID"), sortBy: (row) => row.tmdb_id, width: "110px" },
-  { key: "genre", label: t("Media path"), sortBy: (row) => row.genre, width: "120px" },
-  { key: "content_genres", label: t("Genre"), sortBy: (row) => row.content_genres, minWidth: "140px" },
-  { key: "resolution", label: t("Resolution"), sortBy: (row) => row.resolution, width: "120px" },
-  { key: "log_status", label: t("Log"), sortBy: (row) => row.log_status, width: "100px" },
+  { key: "path", label: t("Path"), sortBy: (row) => row.path, width: "22%" },
+  { key: "year_diff", label: t("Year diff"), sortBy: (row) => row.year_diff, numeric: true, width: "7.2%" },
+  { key: "plot_sim_score", label: t("Plot similarity"), sortBy: (row) => row.plot_sim_score, numeric: true, width: "9.8%" },
+  { key: "nfo_score", label: t("NFO score"), sortBy: (row) => row.nfo_score, numeric: true, width: "8%" },
+  { key: "nfo_score_type", label: t("NFO score type"), sortBy: (row) => row.nfo_score_type, width: "9.6%" },
+  { key: "runtime_diff", label: t("Runtime diff"), sortBy: (row) => row.runtime_diff, numeric: true, width: "8.8%" },
+  { key: "nfo_status", label: t("NFO status"), sortBy: (row) => row.nfo_status, width: "13.5%" },
+  { key: "nfo_recommendation", label: t("Recommendation"), sortBy: (row) => row.nfo_recommendation, width: "17.5%" },
 ]);
 
 const selectedRow = computed<ScrapeDiscrepancyRow | null>(
@@ -471,6 +449,7 @@ watch(
 
       <DataTable
         v-if="!error"
+        class="scrape-table"
         :rows="rows"
         :columns="columns"
         row-key="path"
@@ -503,17 +482,16 @@ watch(
         <template #cell-path="{ row }">
           <PathBadge :path="row.path" />
         </template>
-        <template #cell-content_genres="{ row }">
-          <template v-if="row.content_genres?.length">
-            {{ row.content_genres.join(", ") }}
-          </template>
-          <span v-else class="dt-empty-val">-</span>
+
+        <template #cell-nfo_status="{ row }">
+          <span v-if="row.nfo_status" :title="row.nfo_status">{{ row.nfo_status }}</span>
+          <span v-else class="dt-empty-val">—</span>
         </template>
         <template #cell-nfo_recommendation="{ row }">
-          <span v-if="row.nfo_recommendation === 'fits'" class="rec-fit">
+          <span v-if="row.nfo_recommendation === 'fits'" class="rec-fit" :title="t('NFO matches .txt and .log')">
             {{ t("NFO matches .txt and .log") }}
           </span>
-          <span v-else-if="row.nfo_recommendation === 'mismatch'" class="rec-mismatch">
+          <span v-else-if="row.nfo_recommendation === 'mismatch'" class="rec-mismatch" :title="t('NFO is wrongly assigned')">
             {{ t("NFO is wrongly assigned") }}
           </span>
           <span v-else class="dt-empty-val">-</span>
@@ -585,5 +563,24 @@ watch(
 
 .rec-mismatch {
   color: var(--tone-error-fg, var(--error));
+}
+
+.scrape-table :deep(.dt-table) {
+  table-layout: fixed;
+}
+
+.scrape-table :deep(.dt-table thead th) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.scrape-table :deep(.dt-table tbody td) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.scrape-table :deep(.dt-table tbody td .path-badge) {
+  max-width: 100%;
 }
 </style>
