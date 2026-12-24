@@ -219,11 +219,7 @@ Environment variables (Komodo) override the YAML file, so a stack setting these 
 | `LLM_DECISION_MODEL` | falls back to chat | model for classification/decision tasks | `gemini-decision-2`, `gemini-decision-1` |
 | `LLM_DECISION_API` | `decisions` for `gemini-decision-*`, otherwise `openai` | protocol of the decision host; `decisions` posts to `/decisions` | `decisions` for Gemini Decision, `openai`/`ollama` for chat models |
 | `LLM_DECISION_API_KEY` | falls back to chat | bearer token of the decision host | the key from aistudio.google.com |
-| `LLM_DECISION_NUM_CTX` | model default | context window of the decision request | leave empty for a hosted model |
-| `LLM_DECISION_REASONING_EFFORT` | model default | reasoning budget of the decision model | `none` |
-| `LLM_DECISION_THINK` | unset | alias for the decision reasoning switch | leave empty when `..._REASONING_EFFORT` is set |
 | `LLM_DECISION_TIMEOUT_SECONDS` | 30 | first-attempt budget of the decision host | `30` |
-| `LLM_DECISION_SLOW_TIMEOUT_SECONDS` | 90 | retry budget of the decision host | `90` |
 | `LLM_DECISION_RPM` | `190` | requests per minute for the decision host; the free tier allows 200 | `200` |
 | `LLM_DECISION_TPM` | `48000` | tokens per minute for the decision host; the free tier allows 50,000 | `50000` |
 | `LLM_DECISION_RPD` | `10000` | requests per day for the decision host; the free tier allows 10,000 | `10000` |
@@ -231,11 +227,7 @@ Environment variables (Komodo) override the YAML file, so a stack setting these 
 | `LLM_DECISION_FALLBACK_MODEL` | unset | model of the second decision host | `gemini-decision-1` |
 | `LLM_DECISION_FALLBACK_API` | unset | protocol of the second decision host | `decisions` |
 | `LLM_DECISION_FALLBACK_API_KEY` | unset | bearer token of the second decision host | the key from aistudio.google.com |
-| `LLM_DECISION_FALLBACK_NUM_CTX` | unset | context window of the second decision host | leave empty for a hosted model |
-| `LLM_DECISION_FALLBACK_REASONING_EFFORT` | inherits the primary | reasoning budget of the second decision host | `none` |
-| `LLM_DECISION_FALLBACK_THINK` | unset | alias for the fallback reasoning switch | leave empty when the fallback effort is set |
 | `LLM_DECISION_FALLBACK_TIMEOUT_SECONDS` | inherits the primary | first-attempt budget of the fallback decision host | `30` |
-| `LLM_DECISION_FALLBACK_SLOW_TIMEOUT_SECONDS` | inherits the primary | retry budget of the fallback decision host | `90` |
 | `LLM_DECISION_FALLBACK_RPM` | inherits the primary | requests per minute for the fallback decision host | `200` |
 | `LLM_DECISION_FALLBACK_TPM` | inherits the primary | tokens per minute for the fallback decision host | `50000` |
 | `LLM_DECISION_FALLBACK_RPD` | inherits the primary | requests per day for the fallback decision host | `10000` |
