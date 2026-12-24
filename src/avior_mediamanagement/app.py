@@ -60,6 +60,7 @@ try:
 except Exception:  # noqa: BLE001 - the marker must not break the session
     _MOVIE_LIBRARY_VERSION = ""
 from movie_metadata.metadata import extract_txt_metadata
+from movie_metadata.llm_provider import ConfiguredEndpoint
 _CONTENT_HASH: str | None = None
 # The image writes the commit it was built from here; the checkout does too.
 _DEPLOY_FILES = (
@@ -4165,10 +4166,6 @@ def _genre_prompt(template: str | None, numbered: str) -> str:
     return base + "\n" + numbered
 
 
-_DECISION_RATE_LOCK = threading.Lock()
-_DECISION_RATE_EVENTS: list[list[float]] = []
-_DECISION_DAY: str | None = None
-_DECISION_DAY_REQUESTS = 0
 # Gemini Decision 1 and 2 share the Decisions API free-tier limits:
 # 200 RPM, 50,000 TPM, 10,000 RPD. Keep a margin under RPM/TPM when the
 # operator does not set LLM_DECISION_RPM/TPM/RPD explicitly.
@@ -4177,165 +4174,52 @@ _DECISION_TPM_LIMIT = 48_000
 _DECISION_RPD_LIMIT = 10_000
 
 
-def _decision_wait_for_budget(
-    tokens: int,
-    rpm_limit: int = _DECISION_RPM_LIMIT,
-    tpm_limit: int = _DECISION_TPM_LIMIT,
-    rpd_limit: int = _DECISION_RPD_LIMIT,
-) -> list[float]:
-    """Reserve room in the rolling Decisions API minute/day windows."""
-    global _DECISION_DAY, _DECISION_DAY_REQUESTS
-    tokens = max(1, min(int(tokens), tpm_limit))
-    while True:
-        with _DECISION_RATE_LOCK:
-            now = time.monotonic()
-            day = time.strftime("%Y-%m-%d", time.gmtime())
-            if day != _DECISION_DAY:
-                _DECISION_DAY = day
-                _DECISION_DAY_REQUESTS = 0
-            if _DECISION_DAY_REQUESTS >= rpd_limit:
-                raise RuntimeError("Decisions API daily request limit reached")
-            _DECISION_RATE_EVENTS[:] = [
-                event
-                for event in _DECISION_RATE_EVENTS
-                if now - event[0] < 60.0
-            ]
-            used = sum(event[1] for event in _DECISION_RATE_EVENTS)
-            if (
-                len(_DECISION_RATE_EVENTS) < rpm_limit
-                and used + tokens <= tpm_limit
-            ):
-                event = [now, float(tokens)]
-                _DECISION_RATE_EVENTS.append(event)
-                _DECISION_DAY_REQUESTS += 1
-                return event
-            if _DECISION_RATE_EVENTS:
-                wait = max(
-                    0.2, 60.0 - (now - _DECISION_RATE_EVENTS[0][0])
-                )
-            else:
-                wait = 0.5
-        time.sleep(min(wait, 5.0))
-
-
-def _decision_release_budget(event: list[float]) -> None:
-    """Drop a reservation that never consumed tokens (429/transport error)."""
-    with _DECISION_RATE_LOCK:
-        try:
-            _DECISION_RATE_EVENTS.remove(event)
-        except ValueError:
-            pass
-
-
-def _decision_adjust_budget(event: list[float], tokens: int) -> None:
-    """Replace the conservative estimate with the API's reported token usage."""
-    if tokens <= 0:
-        return
-    with _DECISION_RATE_LOCK:
-        event[1] = float(tokens)
-
-
-def _decision_api_answers(
-    endpoint: Mapping[str, object],
-    input_text: str,
-    questions: Mapping[str, object],
-    label: str,
-) -> dict[str, object] | None:
-    """POST one Decisions API batch and return its answers."""
+def _configured_decision_endpoint(
+    endpoint: Mapping[str, object] | ConfiguredEndpoint,
+) -> ConfiguredEndpoint | None:
+    if isinstance(endpoint, ConfiguredEndpoint):
+        return endpoint if endpoint.api == "decisions" else None
     base = str(endpoint.get("base_url") or "").rstrip("/")
     model = str(endpoint.get("model") or "")
     if not base or not model:
         return None
-    url = base if base.endswith("/decisions") else base + "/decisions"
-    headers = {"Content-Type": "application/json"}
-    api_key = str(endpoint.get("api_key") or "")
-    if api_key:
-        headers["x-goog-api-key"] = api_key
-    timeout = float(endpoint.get("timeout_seconds") or 30.0)
-    body = {"model": model, "input": input_text, "questions": questions}
-    estimated_tokens = max(1_000, len(json.dumps(body)) // 3 + 1_000)
-    rpm_limit = int(endpoint.get("rpm_limit") or _DECISION_RPM_LIMIT)
-    tpm_limit = int(endpoint.get("tpm_limit") or _DECISION_TPM_LIMIT)
-    rpd_limit = int(endpoint.get("rpd_limit") or _DECISION_RPD_LIMIT)
-    logger = logging.getLogger(__name__)
-    response = None
-    for attempt in range(4):
-        try:
-            reservation = _decision_wait_for_budget(
-                estimated_tokens, rpm_limit, tpm_limit, rpd_limit
-            )
-        except RuntimeError as exc:
-            logger.warning("%s skipped: %s", label, exc)
-            return None
-        try:
-            response = httpx.post(
-                url,
-                json=body,
-                headers=headers,
-                timeout=timeout,
-            )
-        except httpx.HTTPError as exc:
-            _decision_release_budget(reservation)
-            logger.warning("%s failed: %s", label, exc)
-            return None
-        if response.status_code == 429:
-            _decision_release_budget(reservation)
-            retry_after = None
-            headers_obj = getattr(response, "headers", None)
-            if headers_obj is not None:
-                try:
-                    retry_after = headers_obj.get("Retry-After")
-                except AttributeError:
-                    retry_after = None
-            try:
-                delay = float(retry_after) if retry_after is not None else 0.0
-            except (TypeError, ValueError):
-                delay = 0.0
-            if delay <= 0:
-                delay = 15.0 * (attempt + 1)
-            logger.warning(
-                "%s rate limited (429); retrying in %.1fs (%s)",
-                label,
-                delay,
-                str(getattr(response, "text", ""))[:300],
-            )
-            if attempt == 3:
-                return None
-            time.sleep(min(delay, 60.0))
-            continue
-        if response.status_code >= 400:
-            _decision_release_budget(reservation)
-            logger.warning(
-                "%s HTTP %s: %s",
-                label,
-                response.status_code,
-                str(getattr(response, "text", ""))[:300],
-            )
-            return None
-        try:
-            payload = response.json()
-        except ValueError:
-            payload = None
-        usage = payload.get("usage") if isinstance(payload, dict) else None
-        actual_tokens = (
-            usage.get("total_tokens")
-            if isinstance(usage, dict)
-            else None
+    return ConfiguredEndpoint(
+        api="decisions",
+        base_url=base,
+        model=model,
+        api_key=str(endpoint.get("api_key") or ""),
+        timeout=float(endpoint.get("timeout_seconds") or 30.0),
+        rpm=int(endpoint.get("rpm_limit") or _DECISION_RPM_LIMIT),
+        tpm=int(endpoint.get("tpm_limit") or _DECISION_TPM_LIMIT),
+        rpd=int(endpoint.get("rpd_limit") or _DECISION_RPD_LIMIT),
+    )
+
+
+def _decision_api_answers(
+    endpoint: Mapping[str, object] | ConfiguredEndpoint,
+    input_text: str,
+    questions: Mapping[str, object],
+    label: str,
+) -> dict[str, object] | None:
+    """POST one Decisions API batch through the shared library provider."""
+    configured = _configured_decision_endpoint(endpoint)
+    if configured is None:
+        return None
+    try:
+        return configured.decisions_batch(
+            input_text,
+            questions,
+            wait=True,
+            attempts=4,
         )
-        if isinstance(actual_tokens, (int, float)) and actual_tokens > 0:
-            _decision_adjust_budget(reservation, int(actual_tokens))
-        break
-    if response is None:
+    except RuntimeError as exc:
+        logging.getLogger(__name__).warning("%s failed: %s", label, exc)
         return None
-    answers = payload.get("answers") if isinstance(payload, dict) else None
-    if not isinstance(answers, dict) or not answers:
-        logger.warning("%s returned no answers", label)
-        return None
-    return answers
 
 
 def _decisions_genre_batch(
-    endpoint: Mapping[str, object], labels: Sequence[str]
+    endpoint: Mapping[str, object] | ConfiguredEndpoint,
+    labels: Sequence[str],
 ) -> dict[int, list[str]] | None:
     """Ask the Gemini Decisions API one yes/no question per genre and entry."""
     input_text = "\n".join(
@@ -4375,12 +4259,18 @@ def _decisions_genre_batch(
 
 
 def _llm_genre_batch(
-    endpoints: Sequence[Mapping[str, object]],
+    endpoints: Sequence[Mapping[str, object] | ConfiguredEndpoint],
     labels: Sequence[str],
     prompt: str,
 ) -> dict[int, list[str]] | None:
     """Run one genre batch over the configured decision/chat endpoints."""
     for endpoint in endpoints:
+        if isinstance(endpoint, ConfiguredEndpoint):
+            if endpoint.api == "decisions":
+                parsed = _decisions_genre_batch(endpoint, labels)
+                if parsed is not None:
+                    return parsed
+            continue
         if endpoint.get("api") == "decisions":
             parsed = _decisions_genre_batch(endpoint, labels)
             if parsed is not None:
@@ -4461,7 +4351,8 @@ def _discrepancy_recommendation_key(model: str, label: str) -> str:
 
 
 def _decisions_discrepancy_batch(
-    endpoint: Mapping[str, object], labels: Sequence[str]
+    endpoint: Mapping[str, object] | ConfiguredEndpoint,
+    labels: Sequence[str],
 ) -> dict[int, str] | None:
     header = (
         "Die NFO ist eine XML-Metadatendatei neben der Aufnahme. "
@@ -4515,10 +4406,14 @@ def _decisions_discrepancy_batch(
 
 
 def _llm_discrepancy_batch(
-    endpoints: Sequence[Mapping[str, object]], labels: Sequence[str]
+    endpoints: Sequence[Mapping[str, object] | ConfiguredEndpoint],
+    labels: Sequence[str],
 ) -> dict[int, str] | None:
     for endpoint in endpoints:
-        if endpoint.get("api") != "decisions":
+        if isinstance(endpoint, ConfiguredEndpoint):
+            if endpoint.api != "decisions":
+                continue
+        elif endpoint.get("api") != "decisions":
             continue
         parsed = _decisions_discrepancy_batch(endpoint, labels)
         if parsed is not None:
@@ -4532,14 +4427,19 @@ def _run_scrape_recommendations(
 ) -> None:
     state = service.scrape_recommendation_job
     try:
-        if not any(endpoint.get("api") == "decisions" for endpoint in llm_endpoints):
+        configured_endpoints = [
+            configured
+            for endpoint in llm_endpoints
+            if (configured := _configured_decision_endpoint(endpoint)) is not None
+        ]
+        if not configured_endpoints:
             raise RuntimeError("Kein Decisions-Endpunkt konfiguriert")
         listing = service.library_metadata.scrape_discrepancies(
             limit=100000, sort="path"
         )
         rows = list(listing.get("rows") or [])
         state.update(total=len(rows), done=0, found=0, failed=0, current=None)
-        model = str(llm_endpoints[0].get("model") or "")
+        model = configured_endpoints[0].model
         pending: list[tuple[Mapping[str, object], str, str]] = []
         cached = 0
         for row in rows:
@@ -4560,7 +4460,7 @@ def _run_scrape_recommendations(
             state["current"] = f"LLM {start // 10 + 1}"
             labels = [label for _row, label, _key in chunk]
             try:
-                parsed = _llm_discrepancy_batch(llm_endpoints, labels)
+                parsed = _llm_discrepancy_batch(configured_endpoints, labels)
             except Exception as exc:  # noqa: BLE001 - one batch must not stop the job
                 logger.warning("Discrepancy-LLM batch failed: %s", exc)
                 parsed = None
@@ -4605,7 +4505,7 @@ def _run_scrape_recommendations(
 def _run_genre_prefill(
     service,
     series_tv_genres: Mapping[str, Sequence[str]] | None = None,
-    llm_endpoints: list[dict[str, object]] | None = None,
+    llm_endpoints: Sequence[Mapping[str, object] | ConfiguredEndpoint] | None = None,
 ) -> None:
     """Write genres in the app process, which owns the metadata DB.
 
@@ -4680,10 +4580,25 @@ def _run_genre_prefill(
                 }
             )
 
-        model = str((llm_endpoints or [{}])[0].get("model") or "none")
+        configured_endpoints: list[Mapping[str, object] | ConfiguredEndpoint] = []
+        for endpoint in llm_endpoints or []:
+            if isinstance(endpoint, ConfiguredEndpoint):
+                configured_endpoints.append(endpoint)
+            elif endpoint.get("api") == "decisions":
+                configured = _configured_decision_endpoint(endpoint)
+                if configured is not None:
+                    configured_endpoints.append(configured)
+            else:
+                configured_endpoints.append(endpoint)
+        first_endpoint = (llm_endpoints or [{}])[0]
+        model = (
+            first_endpoint.model
+            if isinstance(first_endpoint, ConfiguredEndpoint)
+            else str(first_endpoint.get("model") or "none")
+        )
         processed_items = 0
         failed_items = 0
-        if llm_endpoints:
+        if configured_endpoints:
             # One item per unresolved series, plus one per unresolved film.
             # A KrimiHD folder is a filing decision, not the film's genre.
             items: list[tuple[str, list[str], str]] = []
@@ -4760,7 +4675,7 @@ def _run_genre_prefill(
                 labels = [label for _key, _paths, label in chunk]
                 state["current"] = f"LLM {start // 10 + 1}"
                 try:
-                    parsed = _llm_genre_batch(llm_endpoints, labels, prompt)
+                    parsed = _llm_genre_batch(configured_endpoints, labels, prompt)
                 except Exception as exc:  # noqa: BLE001 - one batch must not stop the job
                     logging.getLogger(__name__).warning("Genre-LLM batch failed: %s", exc)
                     parsed = None
@@ -4792,7 +4707,7 @@ def _run_genre_prefill(
         service.library_metadata.update_genres_batch(updates)
         state.update(
             running=False,
-            total=len(verdicts) + (len(items) if llm_endpoints else 0),
+            total=len(verdicts) + (len(items) if configured_endpoints else 0),
             done=len(verdicts) + processed_items,
             found=sum(1 for row in updates if row.get("genre_source") != "none"),
             failed=failed_items,

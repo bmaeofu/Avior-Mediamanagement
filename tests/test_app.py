@@ -11,6 +11,7 @@ from zoneinfo import ZoneInfo
 import httpx
 import pytest
 import yaml
+from movie_metadata import llm_provider
 
 pytestmark = pytest.mark.slow
 from avior_mediamanagement.registry import ManagedTimer, TimerOperation, timer_signature
@@ -881,7 +882,7 @@ def test_decisions_discrepancy_batch_reads_noul_probabilities(monkeypatch) -> No
         assert "Sidecar" not in json["input"]
         return FakeResponse()
 
-    monkeypatch.setattr(app_module.httpx, "post", fake_post)
+    monkeypatch.setattr(llm_provider.requests, "post", fake_post)
     result = app_module._decisions_discrepancy_batch(
         {
             "base_url": "https://generativelanguage.googleapis.com/v1beta",
@@ -993,7 +994,13 @@ def test_scrape_recommendation_job_caches_results(monkeypatch) -> None:
 
     app_module._run_scrape_recommendations(
         service,
-        [{"api": "decisions", "model": "gemini-decision-2"}],
+        [
+            {
+                "api": "decisions",
+                "base_url": "https://generativelanguage.googleapis.com/v1beta",
+                "model": "gemini-decision-2",
+            }
+        ],
     )
 
     assert calls and calls[0] == ["ctx:/media/tv/A.mkv", "ctx:/media/tv/B.mkv"]
@@ -6068,7 +6075,7 @@ def test_decisions_genre_batch_reads_noul_probabilities(monkeypatch) -> None:
         captured.update(url=url, json=json, headers=headers)
         return FakeResponse()
 
-    monkeypatch.setattr(app_module.httpx, "post", fake_post)
+    monkeypatch.setattr(llm_provider.requests, "post", fake_post)
     result = app_module._decisions_genre_batch(
         {
             "base_url": "https://generativelanguage.googleapis.com/v1beta",
@@ -6092,7 +6099,7 @@ def test_decisions_genre_batch_returns_none_on_http_error(monkeypatch) -> None:
         text = "bad decision request"
 
     monkeypatch.setattr(
-        app_module.httpx, "post", lambda *args, **kwargs: FakeResponse()
+        llm_provider.requests, "post", lambda *args, **kwargs: FakeResponse()
     )
     assert (
         app_module._decisions_genre_batch(
@@ -6147,7 +6154,7 @@ def test_genre_prefill_asks_llm_for_unresolved_film(monkeypatch) -> None:
     async def fake_chat(endpoints, messages):
         assert "Krimi-Sammlung" in messages[1]["content"]
         assert "Titel: Ein Film" in messages[1]["content"]
-        assert "Genre (EPG): Krimi" in messages[1]["content"]
+        assert "Genre (Info): Krimi" in messages[1]["content"]
         assert "Land: Deutschland" in messages[1]["content"]
         assert "Sender:" not in messages[1]["content"]
         assert "Beschreibung: Ein Krimi über einen Ermittler." in messages[1]["content"]
