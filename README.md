@@ -490,7 +490,7 @@ When a tool result fits within the character budget, the model receives the full
 
 ## Text files beside a recording
 
-Each recording can have four sibling files: `<name>.txt` (DVBMS metadata), `<name>.log` (recording log), `<name>.nfo`, and `<name>.plot.txt` (scraper output). Clicking RECINFO in the Media Library opens the available files and fetches each tab on demand. A fifth tab, Description, shows the plot extracted from `Description=` in the `.txt` file (with `|` converted to line breaks), falling back to the header paragraph of older `.log` files when no `.txt` exists.
+Each recording can have four sibling files: `<name>.txt` (DVBMS metadata), `<name>.log` (recording log), `<name>.nfo`, and `<name>.plot.txt` (scraper output). Older recordings whose log is named `<name>.mkv.log` are served as the `log` sidecar when `<name>.log` is missing; the same fallback applies to the Description tab and log metadata reads. Clicking RECINFO in the Media Library opens the available files and fetches each tab on demand. A fifth tab, Description, shows the plot extracted from `Description=` in the `.txt` file (with `|` converted to line breaks), falling back to the header paragraph of older `.log` files when no `.txt` exists.
 
 `GET /api/library/sidecar?path=...&kind=txt|log|nfo|plot|description` returns the file contents capped at 500 kB. The `path` must match a recording from the last library scan; any other path returns `404` so the endpoint cannot read arbitrary files.
 

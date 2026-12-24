@@ -488,6 +488,34 @@ def test_the_sidecars_of_a_recording_are_found_and_read(tmp_path: Path) -> None:
         read_sidecar(video, "nfo")
 
 
+def test_older_mkv_log_is_used_when_log_is_missing(tmp_path: Path) -> None:
+    from avior_mediamanagement.library import (
+        log_recorded_at,
+        read_sidecar,
+        sidecar_kinds,
+        sidecar_year,
+    )
+
+    video = tmp_path / "Alte Aufnahme.mkv"
+    video.write_bytes(b"")
+    (tmp_path / "Alte Aufnahme.mkv.log").write_text(
+        "arte HD 30.01.2010\n\n1492: Der Kolumbus-Effekt!\n20:15..21:45\n\n"
+        "Deutschland 2009\n\n"
+        "Die Reise des Kolumbus ver\u00e4ndert die Welt.\n\n20:10:04 Start\n",
+        encoding="latin-1",
+    )
+
+    assert sidecar_kinds(video) == ["log", "description"]
+    assert read_sidecar(video, "log").startswith("arte HD")
+    assert "Kolumbus" in read_sidecar(video, "description")
+    assert log_recorded_at(video) == "2010-01-30"
+    assert sidecar_year(video) == 2009
+
+    # When both exist, the current .log still wins over the older .mkv.log.
+    (tmp_path / "Alte Aufnahme.log").write_text("aktuelles Log", encoding="utf-8")
+    assert read_sidecar(video, "log") == "aktuelles Log"
+
+
 def test_a_sidecar_read_is_capped(tmp_path: Path) -> None:
     from avior_mediamanagement.library import read_sidecar
 

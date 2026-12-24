@@ -120,7 +120,7 @@ def warm_sidecar_cache(recording: Path) -> None:
     if _SIDECAR_CACHE is None:
         return
     base = str(recording.with_suffix(""))
-    for suffix in (".txt", ".log", ".nfo", ".plot.txt"):
+    for suffix in (".txt", ".log", ".mkv.log", ".nfo", ".plot.txt"):
         _SIDECAR_CACHE.get_or_read(Path(base + suffix))
 
 
@@ -318,6 +318,10 @@ SIDECAR_KINDS: dict[str, str] = {
     "plot": ".plot.txt",
 }
 
+# Older DVBViewer recordings name their log "<stem>.mkv.log"; it is the same
+# log and stands in when the current "<stem>.log" is missing.
+_LOG_SIDECAR_SUFFIXES: tuple[str, ...] = (".log", ".mkv.log")
+
 
 def sidecar_path(recording: Path, kind: str) -> Path | None:
     """The sidecar of one kind beside a recording, or None for an unknown kind."""
@@ -325,6 +329,11 @@ def sidecar_path(recording: Path, kind: str) -> Path | None:
     if suffix is None:
         return None
     base = recording.with_suffix("")
+    if kind == "log":
+        for candidate_suffix in _LOG_SIDECAR_SUFFIXES:
+            candidate = base.parent / (base.name + candidate_suffix)
+            if candidate.is_file():
+                return candidate
     return base.parent / (base.name + suffix)
 
 
@@ -341,7 +350,9 @@ def _description_from_log(recording: Path) -> str | None:
     country and year, and then the description - all before the first
     "HH:MM:SS Start" line. The longest paragraph of that header is the plot.
     """
-    log_path = recording.with_suffix(".log")
+    log_path = sidecar_path(recording, "log")
+    if log_path is None:
+        return None
     try:
         text = read_text_file(log_path)
     except OSError:
@@ -496,7 +507,9 @@ def _log_recorded_at(path: str, modified: float) -> str | None:
 
 def log_recorded_at(recording: Path) -> str | None:
     """The recording date from the .log, when no .txt states it."""
-    log_path = recording.with_suffix(".log")
+    log_path = sidecar_path(recording, "log")
+    if log_path is None:
+        return None
     try:
         modified = log_path.stat().st_mtime
     except OSError:
@@ -519,7 +532,7 @@ def _sidecar_year(base: str) -> int | None:
     The mtime of whichever sidecar exists keys the cache, so a rewritten .log
     invalidates it the same way a rewritten .txt does.
     """
-    for suffix in (".txt", ".log"):
+    for suffix in (".txt", ".log", ".mkv.log"):
         try:
             modified = Path(base + suffix).stat().st_mtime
         except OSError:
@@ -533,7 +546,7 @@ def _sidecar_year(base: str) -> int | None:
 def sidecar_fields(recording: Path) -> tuple[int | None, str | None, int | None]:
     """The cached release year, Info line and duration from a recording sidecar."""
     base = str(recording.with_suffix(""))
-    for suffix in (".txt", ".log"):
+    for suffix in (".txt", ".log", ".mkv.log"):
         try:
             modified = Path(base + suffix).stat().st_mtime
         except OSError:
@@ -792,7 +805,9 @@ def log_facts_for(
 ) -> LogFacts | None:
     """The same read for a path that never became a MovieFile: a row of the
     library index, which is name-only and stores no quality facts."""
-    log_path = recording.with_suffix(".log")
+    log_path = sidecar_path(recording, "log")
+    if log_path is None:
+        return None
     try:
         modified = log_path.stat().st_mtime
     except OSError:
