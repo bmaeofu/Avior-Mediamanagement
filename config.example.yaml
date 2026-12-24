@@ -465,6 +465,10 @@ llm:
 # Both paths live in the container; the compose file mounts the share as
 # /recording_pool. Nothing here is ever deleted.
 maintenance:
+  # Options for the Maintenance > Scrape Discrepancies rescrape action.
+  scrape:
+    # Low-score threshold passed to avior-dedup scraper and add_rating.
+    low_score_threshold: 12
   # One entry per pool folder. Each task scans its own folder and moves files
   # that the library already contains into its archive (default: <source>/_archive).
   # Broken recordings: shorter than the slot in the .txt by more than the

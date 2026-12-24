@@ -88,7 +88,12 @@ def _error(path: Path, before: dict[str, Any] | None, message: str) -> dict[str,
     return result
 
 
-def rescrape_recording(recording: Path, cfg: RunConfig | None = None) -> dict[str, Any]:
+def rescrape_recording(
+    recording: Path,
+    cfg: RunConfig | None = None,
+    *,
+    low_score_threshold: float | None = None,
+) -> dict[str, Any]:
     """Delete the old `.nfo`, scrape it again, then run add_rating for it.
 
     A preflight failure leaves the old NFO untouched. Once the old NFO has been
@@ -109,6 +114,8 @@ def rescrape_recording(recording: Path, cfg: RunConfig | None = None) -> dict[st
         write_plot_comparison_data=True,
         print_score=False,
     )
+    if low_score_threshold is not None:
+        run_cfg.low_score_threshold = float(low_score_threshold)
     run_cfg.use_plot_similarity = True
     run_cfg.delete_scrapefail_marker = True
     run_cfg.write_plot_comparison_data = True

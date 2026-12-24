@@ -591,6 +591,36 @@ maintenance:
     assert loaded.maintenance.pool("/recording_pool/b").archive_path == "/recording_pool/b/_archive"
 
 
+def test_scrape_low_score_threshold_is_read_from_maintenance_config(tmp_path: Path) -> None:
+    from avior_mediamanagement.config import load_config
+
+    config = tmp_path / "config.yaml"
+    config.write_text(
+        """
+server:
+  base_url: "http://dvbms:8089"
+quality:
+  resolution_min_improvement_percent: 20
+  audio_accuracy: "medium"
+timer:
+  max_open_timers_per_movie: 2
+  pre_minutes: 2
+  post_minutes: 2
+  recording_folder: "Auto"
+  recording_format: 2
+  priority: 50
+maintenance:
+  scrape:
+    low_score_threshold: 7.5
+""",
+        encoding="utf-8",
+    )
+
+    loaded = load_config(config)
+
+    assert loaded.maintenance.scrape.low_score_threshold == 7.5
+
+
 def test_a_pool_folder_may_not_appear_twice(tmp_path: Path) -> None:
     config = tmp_path / "config.yaml"
     config.write_text(

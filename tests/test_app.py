@@ -720,7 +720,7 @@ def test_library_scrape_discrepancies_rescrape_and_delete_nfo(tmp_path: Path, mo
     monkeypatch.setattr(
         app_module,
         "rescrape_recording",
-        lambda path: calls.append(str(path))
+        lambda path, **_kwargs: calls.append(str(path))
         or {"ok": True, "path": str(path), "tmdb_id": 1, "title": "Film", "year": "1999"},
     )
     app = create_app(

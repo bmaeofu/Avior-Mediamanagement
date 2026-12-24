@@ -4959,10 +4959,13 @@ def _refresh_nfo_metadata(service, paths: Sequence[str]) -> None:
 def _run_scrape_rescrape(service, paths: Sequence[str]) -> None:
     state = service.scrape_rescrape_job
     try:
+        threshold = float(service.config.maintenance.scrape.low_score_threshold)
         for value in paths:
             state["current"] = value
             try:
-                result = rescrape_recording(Path(value))
+                result = rescrape_recording(
+                    Path(value), low_score_threshold=threshold
+                )
             except Exception as exc:  # noqa: BLE001 - one bad file must not stop the batch
                 result = {"ok": False, "path": value, "error": str(exc)}
             state["results"].append(result)

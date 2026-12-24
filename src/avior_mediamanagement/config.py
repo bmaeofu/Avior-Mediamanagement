@@ -778,9 +778,18 @@ class ShortPoolConfig(PoolFolder):
         return values
 
 
+class ScrapeConfig(StrictModel):
+    """Options passed to the single-file scraper and add_rating rescrape."""
+
+    # Lowest accepted nfo score; avior-dedup uses it in both calls.
+    low_score_threshold: float = Field(default=12.0, gt=0)
+
+
 class MaintenanceConfig(StrictModel):
     """Housekeeping tasks. Every pool folder is one task with its own archive."""
 
+    # Rescrape selected passes this threshold to scraper and add_rating.
+    scrape: ScrapeConfig = ScrapeConfig()
     # Duplicates: the library already has the name Avior-Go would write.
     recording_pools: tuple[RecordingPoolConfig, ...] = ()
     # Broken recordings: recorded shorter than the slot in the .txt by more than

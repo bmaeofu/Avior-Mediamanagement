@@ -42,6 +42,7 @@ def test_rescrape_runs_scraper_then_add_rating_for_single_recording(
                 mkv_path,
                 cfg.use_plot_similarity,
                 cfg.delete_scrapefail_marker,
+                cfg.low_score_threshold,
                 movie_genres,
             )
         )
@@ -61,6 +62,7 @@ def test_rescrape_runs_scraper_then_add_rating_for_single_recording(
                 nfo_path,
                 cfg.use_plot_similarity,
                 cfg.delete_scrapefail_marker,
+                cfg.low_score_threshold,
             )
         )
         tree = ET.parse(nfo_path)
@@ -70,7 +72,7 @@ def test_rescrape_runs_scraper_then_add_rating_for_single_recording(
     monkeypatch.setattr(scrape_rescrape, "create_missing_nfo_from_mkv", fake_scrape)
     monkeypatch.setattr(scrape_rescrape, "addrating2xmlfile", fake_add_rating)
 
-    result = scrape_rescrape.rescrape_recording(recording)
+    result = scrape_rescrape.rescrape_recording(recording, low_score_threshold=17.5)
 
     assert result["ok"] is True
     assert result["before"]["tmdb_id"] == "999"
@@ -88,8 +90,8 @@ def test_rescrape_runs_scraper_then_add_rating_for_single_recording(
         "scrape",
         "add_rating",
     ]
-    assert calls[3][2:] == (True, True, ["Spielfilm"])
-    assert calls[4][2:] == (True, True)
+    assert calls[3][2:] == (True, True, 17.5, ["Spielfilm"])
+    assert calls[4][2:] == (True, True, 17.5)
     root = ET.parse(nfo).getroot()
     assert root.findtext("title") == "Neuer Film"
     assert root.findtext("year") == "2020"
