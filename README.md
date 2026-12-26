@@ -233,6 +233,8 @@ Environment variables (Komodo) override the YAML file, so a stack setting these 
 | `LLM_DECISION_FALLBACK_RPD` | inherits the primary | requests per day for the fallback decision host | `10000` |
 | `LLM_GENRE_PROMPT` | built-in | prompt template for the genre decision job; `{genres}` becomes the canonical genre list and `{items}` the numbered entries | custom instructions with `{genres}` and `{items}` |
 
+For plot-comparison rescrapes, `ensure_llm_preflight()` treats the configured `LLM_DECISION_*` endpoint as primary and verifies it with a small preflight request; if that fails, the local `OLLAMA_*` primary and fallback instances are preflighted and used. Without a functional model the rescrape reports an error and leaves the NFO untouched.
+
 With `auto`, the first free model in the catalog answers first; once one answers, it stays first for later turns. With an explicitly configured model, that model is always tried first. When it fails (429, 5xx, timeout), the chat tries the other free models from the catalog in catalog order. A catalog that cannot be reached leaves the primary chat host as the only endpoint; an explicit fallback still works as before.
 
 Measured on the live instance, the system prompt uses ~3,000 tokens and the tool schemas use ~1,500 tokens, leaving ~3,700 tokens in an 8k window for history and one tool result. Thirty messages plus 6,000 characters needed 9,211 tokens (112%), causing Ollama to truncate silently and mispair episode numbers with titles. Twelve messages plus 4,000 characters use 6,957 tokens (85%). Every request is trimmed to the endpoint's `num_ctx` before sending, so these limits act as upper bounds.
