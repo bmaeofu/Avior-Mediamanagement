@@ -2960,6 +2960,10 @@ def test_series_flag_is_decided_by_the_server_for_both_lists(tmp_path: Path) -> 
 
     assert decisions.json()[0]["is_series"] is True
     assert timers.json()["managed"][0]["is_series"] is True
+    # "Spielfilm" is a programme kind from the EPG Info line, independent of
+    # the episode marker that makes this row a series.
+    assert decisions.json()[0]["is_spielfilm"] is True
+    assert timers.json()["managed"][0]["is_spielfilm"] is True
 
 
 def test_the_scheduler_waits_for_the_next_epg_refresh(tmp_path: Path) -> None:

@@ -2660,6 +2660,7 @@ class TimerApplication:
             self.library_metadata_worker.set_library(index)
             self.pending_cache.invalidate()
             self.bump_timers()
+            self.bump_decisions()
             await asyncio.to_thread(
                 self.run_history.finish,
                 run_id,
@@ -5445,6 +5446,7 @@ def create_app(
                     if isinstance(entry, dict) and isinstance(entry.get("event"), EpgEvent)
                 ]
                 recurring = _recurring_titles((event.title, event.start) for event in events)
+                genres_by_series = service.series_genres()
                 result = []
                 for entry in decisions_snapshot:
                     view = _decision_view(entry)
@@ -5457,6 +5459,12 @@ def create_app(
                     encoded["is_series"] = marker or repeated
                     encoded["series_basis"] = (
                         "episode-marker" if marker else "recurring" if repeated else None
+                    )
+                    encoded["is_spielfilm"] = procedures_module.matches_programme_kind(
+                        event.title or "",
+                        event.subtitle or "",
+                        "spielfilm",
+                        genres_by_series,
                     )
                     folded_title = event.title.casefold().strip()
                     own_key = series_key(event.title, patterns)
@@ -5586,6 +5594,7 @@ def create_app(
                 for timer in timers
                 if timer.recording or timer.start > now
             )
+            genres_by_series = service.series_genres()
 
             def timer_view(timer: TimerRecord) -> dict[str, object]:
                 value = jsonable_encoder(timer)
@@ -5659,6 +5668,12 @@ def create_app(
                 value["audio"] = audio or "2.0"
                 value["audio_source"] = source or "assumed"
                 value["subtitle"] = payload.get("subtitle") or ""
+                value["is_spielfilm"] = procedures_module.matches_programme_kind(
+                    timer.title or "",
+                    str(value["subtitle"]),
+                    "spielfilm",
+                    genres_by_series,
+                )
                 # The plot: from the snapshot while the airing is in it, otherwise
                 # from the journal entry written when the timer was created.
                 value["description"] = (

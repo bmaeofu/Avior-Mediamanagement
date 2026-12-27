@@ -28,6 +28,7 @@ import {
   MAX_SUGGESTIONS,
   parseQuery,
   TYPING_PAUSE_MS,
+  type ProgrammeTypeFilter,
   type SearchTerm,
 } from "./formatters";
 import type { AppNotifications } from "./useAppNotifications";
@@ -145,7 +146,7 @@ export function useTimersState(deps: UseTimersStateDeps) {
   const capPage = ref(0);
 
   // Filters
-  const timerTypeFilter = ref<"all" | "series" | "films">("all");
+  const timerTypeFilter = ref<ProgrammeTypeFilter>("all");
   const timerChannelFilter = ref<string | null>(null);
   const timerTextFilter = ref<string>("");
   const debouncedTimerText = ref<string>("");
@@ -258,13 +259,17 @@ export function useTimersState(deps: UseTimersStateDeps) {
 
   const openManagedAll = computed(() =>
     timers.value.managed.filter(
-      (timer) => timer.open && matchesTypeFilter(timer.is_series, timerTypeFilter.value),
+      (timer) =>
+        timer.open &&
+        matchesTypeFilter(timer.is_series, timerTypeFilter.value, timer.is_spielfilm === true),
     ),
   );
 
   const openExternalAll = computed(() =>
     timers.value.external.filter(
-      (timer) => timer.open && matchesTypeFilter(timer.is_series, timerTypeFilter.value),
+      (timer) =>
+        timer.open &&
+        matchesTypeFilter(timer.is_series, timerTypeFilter.value, timer.is_spielfilm === true),
     ),
   );
 

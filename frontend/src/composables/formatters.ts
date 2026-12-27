@@ -125,8 +125,15 @@ export const RATING_FILTER_OPTIONS: string[] = Array.from({ length: 101 }, (_, i
   (index / 10).toFixed(1),
 );
 
-export function matchesTypeFilter(isSeries: boolean, filter: "all" | "series" | "films"): boolean {
+export type ProgrammeTypeFilter = "all" | "series" | "films" | "spielfilm";
+
+export function matchesTypeFilter(
+  isSeries: boolean,
+  filter: ProgrammeTypeFilter,
+  isSpielfilm = false,
+): boolean {
   if (filter === "all") return true;
+  if (filter === "spielfilm") return isSpielfilm;
   return filter === "series" ? isSeries : !isSeries;
 }
 

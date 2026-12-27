@@ -63,6 +63,8 @@ export interface DecisionResult {
   /** The library copy the plan compared against, if one exists. */
   copy_path?: string | null;
   is_series: boolean;
+  /** Programme kind "Spielfilm" from the EPG Info line, server-classified. */
+  is_spielfilm?: boolean;
   included: boolean;
   /** The title sits on the exclude list: no action is offered for it. */
   excluded?: boolean;
@@ -108,6 +110,8 @@ export interface TimerRecord {
   // and reason are unavailable.
   ownership: "matched" | "unmatched";
   is_series: boolean;
+  /** Programme kind "Spielfilm" from the EPG Info line, server-classified. */
+  is_spielfilm?: boolean;
 }
 
 export interface TimerResponse {

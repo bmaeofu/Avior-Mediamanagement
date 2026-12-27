@@ -801,7 +801,10 @@ PROCEDURES: list[dict[str, object]] = [
                 "type": "string",
                 "required": False,
                 "values": ["krimi", "spielfilm", "doku"],
-                "description": "Genre filter on the Info line.",
+                "description": (
+                    "Programme-kind filter on the Info line (spielfilm, krimi, doku), "
+                    "not a content genre."
+                ),
             },
             {
                 "name": "channel",
@@ -1037,13 +1040,17 @@ def series_genres(movies: Iterable[MovieFile]) -> dict[str, str]:
     }
 
 
-def _matches_airing(
+def matches_programme_kind(
     title: str,
     subtitle: str,
     kind: str | None,
     genres_by_series: Mapping[str, str] | None = None,
 ) -> bool:
-    """Genre of an airing: the Info line, the title, then the recorded series."""
+    """Whether an airing matches a programme-kind filter.
+
+    Decided by the Info line, the title, then the recorded series' directory;
+    shared by planned_recordings and the planning/timer lists.
+    """
     if not kind:
         return True
     if matches(title, kind=kind, subtitle=subtitle):
@@ -1133,7 +1140,7 @@ def lookup(
             event = entry.get("event")
             if not isinstance(event, EpgEvent):
                 continue
-            if not _matches_airing(
+            if not matches_programme_kind(
                 event.title or "", event.subtitle or "", kind, genres_by_series
             ):
                 continue
@@ -1160,7 +1167,7 @@ def lookup(
     if scope in {"all", "timer"}:
         for timer in timer_rows:
             title = str(timer.get("title") or "")
-            if not _matches_airing(
+            if not matches_programme_kind(
                 title, str(timer.get("subtitle") or ""), kind, genres_by_series
             ):
                 continue
@@ -3925,7 +3932,7 @@ def _planned_result(
         kept = [
             row
             for row, subtitle, title in genre_candidates
-            if _matches_airing(title, subtitle, kind, genres_by_series)
+            if matches_programme_kind(title, subtitle, kind, genres_by_series)
         ]
         if kept:
             rows = kept

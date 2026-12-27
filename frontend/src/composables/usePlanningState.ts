@@ -22,6 +22,7 @@ import {
   matchesTypeFilter,
   MAX_SUGGESTIONS,
   parseQuery,
+  type ProgrammeTypeFilter,
 } from "./formatters";
 import type { AppNotifications } from "./useAppNotifications";
 
@@ -79,6 +80,7 @@ export function usePlanningState(deps: UsePlanningStateDeps) {
   // Filters
   const typeOptions = computed(() => [
     { title: t("All types"), value: "all" },
+    { title: t("Spielfilm"), value: "spielfilm" },
     { title: t("Series only"), value: "series" },
     { title: t("Films only"), value: "films" },
   ]);
@@ -103,7 +105,7 @@ export function usePlanningState(deps: UsePlanningStateDeps) {
   const filterTo = ref<string>("");
   const filterMinMinutes = ref<string>("");
   const filterMaxMinutes = ref<string>("");
-  const decisionTypeFilter = ref<"all" | "series" | "films">("all");
+  const decisionTypeFilter = ref<ProgrammeTypeFilter>("all");
   const filterRuleAction = ref<string>("all");
   const filterTimerPlan = ref<string>("all");
 
@@ -185,7 +187,7 @@ export function usePlanningState(deps: UsePlanningStateDeps) {
 
     return decisions.value.filter((item) => {
       const day = (item.event.start || "").slice(0, 10);
-      if (!matchesTypeFilter(item.is_series, typeFilter)) return false;
+      if (!matchesTypeFilter(item.is_series, typeFilter, item.is_spielfilm === true)) return false;
       if (ruleFilter !== "all" && item.action !== ruleFilter) return false;
       if (planFilter !== "all" && item.timer_action !== planFilter) return false;
       if (channel && (item.event.channel_name || item.event.channel_id) !== channel) return false;

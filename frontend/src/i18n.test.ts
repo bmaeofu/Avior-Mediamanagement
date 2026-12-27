@@ -54,6 +54,7 @@ const COGNATE_ALLOWLIST = new Set([
   "Regex",
   "SD",
   "Scraper",
+  "Spielfilm",
   "Start",
   "Status",
   "TMDB",

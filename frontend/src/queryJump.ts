@@ -45,7 +45,7 @@ export interface PlanningPreset {
   channel: string | null;
   ruleAction: "all" | string;
   timerPlan: "all" | string;
-  type: "all" | "series" | "films";
+  type: "all" | "series" | "films" | "spielfilm";
 }
 
 export interface SeriesPreset {
@@ -742,11 +742,8 @@ function plannedRecordingsJump(
     else unsupported.push("channel");
   }
   const kind = textArg(args, "kind").toLowerCase();
-  if (kind === "spielfilm") preset.type = "films";
-  else if (kind === "krimi" || kind === "doku") unsupported.push("kind");
-  else if (kind && kind !== "serie" && kind !== "musik" && kind !== "unterhaltung") {
-    unsupported.push("kind");
-  }
+  if (kind === "spielfilm") preset.type = "spielfilm";
+  else if (kind) unsupported.push("kind");
   return { target: "planning", preset, unsupported };
 }
 

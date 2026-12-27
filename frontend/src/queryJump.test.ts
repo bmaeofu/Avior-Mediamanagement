@@ -349,7 +349,7 @@ describe("queryJumpFor", () => {
       from: "2026-12-01",
       to: "2026-12-07",
       channel: "Das Erste HD",
-      type: "films",
+      type: "spielfilm",
     });
   });
 
