@@ -465,6 +465,33 @@ def test_a_small_tool_result_is_passed_through_unchanged() -> None:
     assert json.loads(tool_content(result, 6000)) == result
 
 
+def test_plan_summary_counts_survive_a_tight_tool_budget() -> None:
+    result = {
+        "prevented_by_acceptable_copy": 2856,
+        "prevented_by_acceptable_copy_detail": {
+            "an existing copy already matches at 1280x720": 2847,
+        },
+        "prevented_by_timer_cap": 133,
+        "prevented_by_started_airing": 7,
+        "added": 256,
+        "kept": 1523,
+        "decisions": 14355,
+        "by_action": {"skip": 3091, "keep": 1523, "add": 256},
+        "skipped_by_reason": {"an existing copy already matches at 1280x720": 2847},
+        "reasons": {"new matching movie": 1500},
+        "freshness": {"stale": True, "reasons": ["the EPG snapshot is old"]},
+    }
+
+    parsed = json.loads(tool_content(result, 500))
+
+    assert parsed["prevented_by_acceptable_copy"] == 2856
+    assert parsed["prevented_by_acceptable_copy_detail"] == {
+        "an existing copy already matches at 1280x720": 2847,
+    }
+    assert parsed["decisions"] == 14355
+    assert parsed["freshness"]["stale"] is True
+
+
 def test_a_path_no_tool_delivered_is_marked_in_the_answer() -> None:
     """The check has to work on a path the model invented, not only on real ones."""
     result = {

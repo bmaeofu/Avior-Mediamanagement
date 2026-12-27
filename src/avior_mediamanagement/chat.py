@@ -207,6 +207,16 @@ _VIEW_KEYS = (
     "airing_count",
     "suggestions",
     "reason",
+    "prevented_by_acceptable_copy",
+    "prevented_by_acceptable_copy_detail",
+    "prevented_by_timer_cap",
+    "prevented_by_started_airing",
+    "added",
+    "kept",
+    "decisions",
+    "by_action",
+    "skipped_by_reason",
+    "reasons",
 )
 _ROW_KEYS = (
     "name",
