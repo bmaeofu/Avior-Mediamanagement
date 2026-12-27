@@ -13,6 +13,7 @@
  * cannot express is dropped; the table headers sort anyway.
  */
 
+import type { ProgrammeTypeFilter } from "./composables/formatters";
 import type {
   LibrarySortField,
   SeriesCatalogSortField,
@@ -45,7 +46,15 @@ export interface PlanningPreset {
   channel: string | null;
   ruleAction: "all" | string;
   timerPlan: "all" | string;
-  type: "all" | "series" | "films" | "spielfilm";
+  type: ProgrammeTypeFilter;
+}
+
+export interface TimersPreset {
+  title: string;
+  from: string;
+  to: string;
+  channel: string | null;
+  type: ProgrammeTypeFilter;
 }
 
 export interface SeriesPreset {
@@ -86,6 +95,7 @@ export type QueryJump =
   | { target: "overview"; preset: OverviewPreset; unsupported: string[] }
   | { target: "library"; preset: LibraryPreset; unsupported: string[] }
   | { target: "planning"; preset: PlanningPreset; unsupported: string[] }
+  | { target: "timers"; preset: TimersPreset; unsupported: string[] }
   | { target: "series"; preset: SeriesPreset; unsupported: string[] };
 
 export interface QueryCallLike {
@@ -717,13 +727,11 @@ function plannedRecordingsJump(
   const now = options.now ?? new Date();
   const from = textArg(args, "from") || localDay(now);
   const to = textArg(args, "to") || shiftDay(from, 6);
-  const preset: PlanningPreset = {
+  const preset: TimersPreset = {
     title: textArg(args, "q"),
     from,
     to,
     channel: null,
-    ruleAction: "all",
-    timerPlan: "all",
     type: "all",
   };
   const unsupported: string[] = [];
@@ -744,7 +752,7 @@ function plannedRecordingsJump(
   const kind = textArg(args, "kind").toLowerCase();
   if (kind === "spielfilm") preset.type = "spielfilm";
   else if (kind) unsupported.push("kind");
-  return { target: "planning", preset, unsupported };
+  return { target: "timers", preset, unsupported };
 }
 
 function lookupJump(args: Record<string, unknown>): QueryJump | null {

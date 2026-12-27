@@ -18,6 +18,7 @@ import {
   timerDurationMinutes,
   type TimerFilters,
 } from "../timerPolicy";
+import type { TimersPreset } from "../queryJump";
 import type { TimerRecord, TimerResponse } from "../types";
 import {
   errorMessage,
@@ -236,6 +237,27 @@ export function useTimersState(deps: UseTimersStateDeps) {
   const timerReasons = computed(() =>
     [...new Set(allTimers.value.map((timer) => timer.reason).filter(Boolean))].sort(),
   );
+
+  function openWithPreset(preset: TimersPreset): void {
+    if (textDebounceTimer) {
+      clearTimeout(textDebounceTimer);
+      textDebounceTimer = undefined;
+    }
+    timerList.value = "managed";
+    timerChannelFilter.value = preset.channel;
+    timerTextFilter.value = preset.title;
+    debouncedTimerText.value = preset.title;
+    timerFrom.value = preset.from;
+    timerTo.value = preset.to;
+    timerMinMinutes.value = "";
+    timerMaxMinutes.value = "";
+    timerReasonFilter.value = "";
+    timerYearFrom.value = "";
+    timerYearTo.value = "";
+    timerTypeFilter.value = preset.type;
+    timerPage.value = 0;
+    capPage.value = 0;
+  }
 
   function clearTimerFilters(): void {
     timerChannelFilter.value = emptyTimerFilters.channel;
@@ -550,6 +572,7 @@ export function useTimersState(deps: UseTimersStateDeps) {
     timerTextSuggestionItems,
     refreshTimerSuggestions,
     timerReasons,
+    openWithPreset,
     clearTimerFilters,
     timerGroups,
     unreportedCount,

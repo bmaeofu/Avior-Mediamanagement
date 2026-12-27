@@ -20,7 +20,7 @@ import { t, tn, tServer } from "../i18n";
 import { toolJumpFor, type QueryJump } from "../queryJump";
 import type { ChatMessage } from "../types";
 
-const { core, chat, overview, planning, library } = useAppState();
+const { core, chat, overview, planning, library, timers } = useAppState();
 
 interface MessageActions {
   label: string;
@@ -94,7 +94,9 @@ const messageActions = computed<MessageActions[]>(() =>
               ? t("Open in the Media Library")
               : jump.target === "series"
                 ? t("Open in the series area")
-                : t("Open in planning");
+                : jump.target === "timers"
+                  ? t("Open in timers")
+                  : t("Open in planning");
       }
     }
     return {
@@ -123,6 +125,11 @@ function openQueryJump(jump: QueryJump | null): void {
   if (jump.target === "series") {
     core.activeTab.value = "library";
     library.openSeriesWith(jump.preset);
+    return;
+  }
+  if (jump.target === "timers") {
+    core.activeTab.value = "timers";
+    timers.openWithPreset(jump.preset);
     return;
   }
   core.activeTab.value = "decisions";

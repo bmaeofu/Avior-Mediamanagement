@@ -342,7 +342,7 @@ describe("queryJumpFor", () => {
       },
       { channels: ["Das Erste HD", "ZDF HD"] },
     );
-    if (jump?.target !== "planning") throw new Error("expected planning");
+    if (jump?.target !== "timers") throw new Error("expected timers");
     expect(jump.unsupported).toEqual([]);
     expect(jump.preset).toMatchObject({
       title: "Tatort",
