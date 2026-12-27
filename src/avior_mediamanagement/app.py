@@ -3897,6 +3897,99 @@ def _recommend_films_entries(
     ]
 
 
+_FILM_DB_TEXT_FILTERS = (
+    "q",
+    "text",
+    "genre",
+    "land",
+    "regisseur",
+    "schauspieler",
+    "jahr",
+    "tmdb_min",
+    "tmdb_max",
+    "imdb_min",
+    "imdb_max",
+    "rating_min",
+    "status",
+    "medientyp",
+    "runtime_min",
+    "runtime_max",
+    "fehlt",
+    "sort",
+)
+_FILM_DB_SORTS = frozenset(
+    {
+        "zuletzt_hinzugefuegt",
+        "titel",
+        "jahr",
+        "bewertung",
+        "tmdb_bewertung",
+        "imdb_bewertung",
+        "laufzeit_aufsteigend",
+        "laufzeit_absteigend",
+    }
+)
+
+
+def _film_db_query_params(arguments: Mapping[str, object]) -> list[tuple[str, str]]:
+    """Map the film-database tool arguments to its collection query parameters."""
+    params: list[tuple[str, str]] = []
+    for key in _FILM_DB_TEXT_FILTERS:
+        value = arguments.get(key)
+        if value is None:
+            continue
+        if (
+            key in {"jahr", "rating_min", "runtime_min", "runtime_max",
+                    "tmdb_min", "tmdb_max", "imdb_min", "imdb_max"}
+            and isinstance(value, float)
+            and value.is_integer()
+        ):
+            text = str(int(value))
+        else:
+            text = str(value).strip()
+        if not text:
+            continue
+        params.append((key, text))
+    return params
+
+
+def _film_db_rows(
+    raw_rows: Sequence[object],
+    marks: Mapping[int, Mapping[str, object]],
+) -> list[dict[str, object]]:
+    """Compact film-database rows for the chat, with the account's marks."""
+    rows: list[dict[str, object]] = []
+    for raw in raw_rows:
+        if not isinstance(raw, Mapping):
+            continue
+        tmdb_id = raw.get("tmdb_id")
+        mark = marks.get(tmdb_id) if isinstance(tmdb_id, int) else None
+        cast: list[str] = []
+        raw_cast = raw.get("cast")
+        if isinstance(raw_cast, Sequence):
+            for member in raw_cast:
+                if isinstance(member, Mapping) and member.get("name"):
+                    cast.append(str(member["name"]))
+        rows.append(
+            {
+                "tmdb_id": tmdb_id,
+                "title": raw.get("titel"),
+                "year": raw.get("jahr"),
+                "media_type": raw.get("medientyp"),
+                "genres": raw.get("genres") or [],
+                "countries": raw.get("land") or [],
+                "directors": raw.get("regisseure") or [],
+                "cast": cast[:12],
+                "runtime_minutes": raw.get("laufzeit_minuten"),
+                "tmdb_rating": raw.get("tmdb_bewertung"),
+                "imdb_rating": raw.get("imdb_bewertung"),
+                "my_rating": (mark or {}).get("rating"),
+                "my_status": (mark or {}).get("status"),
+            }
+        )
+    return rows
+
+
 def _pending_content_genres(
     matches: Mapping[str, object],
     metadata_rows: Mapping[str, Mapping[str, object]],
@@ -7059,7 +7152,10 @@ def create_app(
         return await asyncio.to_thread(series_detail)
 
     async def run_chat_tool(
-        name: str, arguments: dict[str, object], username: str | None = None
+        name: str,
+        arguments: dict[str, object],
+        username: str | None = None,
+        user: User | None = None,
     ) -> dict[str, object]:
         """Run one procedure for the chat, with the service's own data."""
         today = datetime.now(ZoneInfo(service.config.timer.timezone)).date()
@@ -7094,6 +7190,31 @@ def create_app(
                 return float(str(value).strip().replace(",", "."))
             except (TypeError, ValueError):
                 return default
+
+        def optional_text(key: str) -> str | None:
+            value = arguments.get(key)
+            if value is None:
+                return None
+            text = str(value).strip()
+            return text or None
+
+        def optional_int(key: str) -> int | None:
+            value = arguments.get(key)
+            if value is None or str(value).strip() == "":
+                return None
+            try:
+                return int(str(value).strip())
+            except (TypeError, ValueError):
+                return None
+
+        def optional_float(key: str) -> float | None:
+            value = arguments.get(key)
+            if value is None or str(value).strip() == "":
+                return None
+            try:
+                return float(str(value).strip().replace(",", "."))
+            except (TypeError, ValueError):
+                return None
         if name == "service_status":
             state = service.status()
             estimate = service.cycle_estimate()
@@ -7198,13 +7319,117 @@ def create_app(
             result["freshness"] = service.freshness()
             return result
         if name == "library_search":
-            result = procedures_module.library_search(
-                movies,
-                query=str(arguments.get("q") or ""),
-                kind=(str(arguments["kind"]) if arguments.get("kind") else None),
-                limit=number(arguments.get("limit"), 50),
-                days=(number(arguments.get("days"), 0) or None) if arguments.get("days") else None,
-                episode_patterns=service.config.series.episode_patterns,
+            mark_status = optional_text("mark_status")
+            if mark_status is not None and mark_status not in (*MOVIE_STATUSES, "not_seen"):
+                return {
+                    "error": f"Unbekannter Status '{mark_status}'",
+                    "hint": f"Erlaubt: {', '.join((*MOVIE_STATUSES, 'not_seen'))}",
+                }
+            min_mark_rating = optional_float("min_mark_rating")
+            max_mark_rating = optional_float("max_mark_rating")
+            if mark_user := username:
+                if min_mark_rating is None and max_mark_rating is None:
+                    mark_rating_ids = None
+                else:
+                    mark_rating_ids = service.media_marks.ids_with_rating(
+                        mark_user,
+                        min_mark_rating if min_mark_rating is not None else 1,
+                        max_mark_rating if max_mark_rating is not None else 5,
+                    )
+            else:
+                mark_rating_ids = None
+            new_days: int | None = None
+            if mark_user is None or mark_status is None:
+                mark_status_ids = None
+            elif mark_status == "neu":
+                classified = frozenset(
+                    service.media_marks.ids_with_any_status(mark_user)
+                )
+                mark_status_ids = frozenset(service.works.all_ids()) - classified
+                new_days = service.config.media.new_window_days
+            elif mark_status == "not_seen":
+                mark_status_ids = None
+            else:
+                mark_status_ids = frozenset(
+                    service.media_marks.status_ids(mark_user, mark_status)
+                )
+            not_seen_status_by_path: dict[str, str | None] = {}
+            if mark_status == "not_seen" and mark_user is not None:
+                try:
+                    stated = service.media_marks.statuses_by_work_key(mark_user)
+                    all_paths = [movie.path.as_posix() for movie in movies]
+                    try:
+                        candidate_lists = service.mark_keys_many(
+                            [(movie.path.as_posix(), movie.modified) for movie in movies]
+                        )
+                    except Exception:  # noqa: BLE001 - the search survives without statuses
+                        candidate_lists = [[] for _ in all_paths]
+                    resolved = service.media_marks.resolve_many(
+                        mark_user, candidate_lists
+                    )
+                    not_seen_status_by_path = {
+                        path: stated.get(work_key)
+                        for path, work_key in zip(all_paths, resolved, strict=True)
+                    }
+                except Exception:  # noqa: BLE001 - search must survive a DB hiccup
+                    logging.getLogger(__name__).exception(
+                        "not-seen status derivation failed; chat search without it"
+                    )
+                    not_seen_status_by_path = {}
+            metadata_worker = service.library_metadata_worker
+            limit = max(1, min(500, number(arguments.get("limit"), 50)))
+            offset = max(0, number(arguments.get("offset"), 0))
+            days = optional_int("days")
+            sort = optional_text("sort") or "name"
+            min_rating = optional_float("min_rating")
+            max_rating = optional_float("max_rating")
+            min_tmdb_rating = optional_float("min_tmdb_rating")
+            max_tmdb_rating = optional_float("max_tmdb_rating")
+
+            def search() -> dict[str, object]:
+                with metadata_worker.lock:
+                    return procedures_module.library_search(
+                        movies,
+                        query=str(arguments.get("q") or ""),
+                        kind=optional_text("kind"),
+                        limit=limit,
+                        offset=offset,
+                        log_status=optional_text("log_status"),
+                        sort=sort,
+                        roots=service.config.media.search_paths,
+                        days=days,
+                        year_from=optional_int("year_from"),
+                        year_to=optional_int("year_to"),
+                        episode_patterns=service.config.series.episode_patterns,
+                        mark_status_ids=mark_status_ids,
+                        tmdb_of=service.works.tmdb_for,
+                        new_days=new_days,
+                        indexed_metadata=metadata_worker.rows,
+                        content_genre=optional_text("content_genre"),
+                        resolution_filter=optional_text("resolution"),
+                        audio_filter=optional_text("audio"),
+                        from_date=optional_text("from_date"),
+                        to_date=optional_text("to_date"),
+                        min_minutes=optional_int("min_minutes"),
+                        max_minutes=optional_int("max_minutes"),
+                        ratings=service.works.imdb_ratings(),
+                        series_ratings=service.series_ratings.all(),
+                        not_seen=mark_status == "not_seen",
+                        status_of_path=(
+                            not_seen_status_by_path.get
+                            if not_seen_status_by_path
+                            else None
+                        ),
+                        min_rating=min_rating,
+                        max_rating=max_rating,
+                        min_tmdb_rating=min_tmdb_rating,
+                        max_tmdb_rating=max_tmdb_rating,
+                        mark_rating_ids=mark_rating_ids,
+                    )
+
+            result = await asyncio.to_thread(search)
+            result = await asyncio.to_thread(
+                service.with_quality, result, username, read_metadata=False
             )
             result["freshness"] = service.freshness()
             result["scanned_at"] = (
@@ -7212,7 +7437,92 @@ def create_app(
                 if service.last_library_scanned_at
                 else None
             )
+            if ignored:
+                result["ignored_arguments"] = ignored
             return service.with_play_links(result)
+        if name == "film_db_search":
+            if user is None:
+                return {
+                    "error": "Anmeldung erforderlich",
+                    "hint": "Die Filmdatenbank ist nur für angemeldete Benutzer verfügbar.",
+                    "total": 0,
+                    "returned": 0,
+                    "rows": [],
+                }
+            if user.role == ROLE_RO:
+                return {
+                    "error": "Kein Zugriff auf die Filmdatenbank",
+                    "total": 0,
+                    "returned": 0,
+                    "rows": [],
+                }
+            query = _film_db_query_params(arguments)
+            for key, value in query:
+                if key == "status" and value not in MOVIE_STATUSES:
+                    return {
+                        "error": f"Unbekannter Status '{value}'",
+                        "hint": f"Erlaubt: {', '.join(MOVIE_STATUSES)}",
+                    }
+                if key == "medientyp" and value not in {"film", "serie"}:
+                    return {
+                        "error": f"Unbekannter Medientyp '{value}'",
+                        "hint": "Erlaubt: film, serie",
+                    }
+                if key == "sort" and value not in _FILM_DB_SORTS:
+                    return {
+                        "error": f"Unbekannte Sortierung '{value}'",
+                        "hint": f"Erlaubt: {', '.join(sorted(_FILM_DB_SORTS))}",
+                    }
+            limit = max(1, min(500, number(arguments.get("limit"), 30)))
+            offset = max(0, number(arguments.get("offset"), 0))
+            marked_query = movie_db_marks_filter(user, query)
+            rows_query = [
+                *marked_query,
+                ("limit", str(limit)),
+                ("offset", str(offset)),
+            ]
+            headers = auth.movie_db_user_headers(user)
+            try:
+                count_response, rows_response = await asyncio.gather(
+                    movie_db_client().get(
+                        "/api/collection/count", params=marked_query, headers=headers
+                    ),
+                    movie_db_client().get(
+                        "/api/collection", params=rows_query, headers=headers
+                    ),
+                )
+                count_response.raise_for_status()
+                rows_response.raise_for_status()
+                count_payload = count_response.json()
+                raw_rows = rows_response.json()
+                total = (
+                    int(count_payload.get("count", 0))
+                    if isinstance(count_payload, Mapping)
+                    else 0
+                )
+                if not isinstance(raw_rows, list):
+                    raw_rows = []
+            except (httpx.HTTPError, ValueError, TypeError) as exc:
+                return {
+                    "error": f"Filmdatenbank nicht erreichbar: {exc}",
+                    "hint": "Die Abfrage wurde nicht ausgeführt; versuche es später erneut.",
+                    "total": 0,
+                    "returned": 0,
+                    "rows": [],
+                }
+            marks = service.media_marks.mine(user.username)
+            rows = _film_db_rows(raw_rows, marks)
+            result = {
+                "total": total,
+                "returned": len(rows),
+                "limit": limit,
+                "offset": offset,
+                "rows": rows,
+            }
+            if ignored:
+                result["ignored_arguments"] = ignored
+            result["freshness"] = service.freshness()
+            return result
         if name == "mediathek_search":
             limit = max(1, min(100, number(arguments.get("limit"), 20)))
             min_rating = arguments.get("min_rating")
@@ -7512,7 +7822,7 @@ def create_app(
                 endpoints=endpoints,
                 messages=messages,
                 run_tool=lambda name, arguments: run_chat_tool(
-                    name, arguments, viewer_name
+                    name, arguments, viewer_name, viewer
                 ),
                 result_chars=config.llm.result_chars,
                 history=config.llm.history_messages,
@@ -8414,8 +8724,8 @@ def create_app(
         elif status in MOVIE_STATUSES:
             include = service.media_marks.status_ids(user.username, status)
         try:
-            minimum = int(rating_min)
-        except ValueError:
+            minimum = int(float(rating_min))
+        except (TypeError, ValueError):
             minimum = 0
         if 1 <= minimum <= 5:
             rated = set(service.media_marks.rated_ids(user.username, minimum))

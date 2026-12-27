@@ -33,6 +33,18 @@ def test_the_prompt_names_today_and_forbids_inventing_dates() -> None:
     assert "`planned_recordings`" in prompt
 
 
+def test_the_prompt_routes_film_database_and_audio_questions_to_tools() -> None:
+    prompt = system_prompt(datetime(2026, 12, 27, 12, 0, tzinfo=BERLIN))
+
+    assert "film_db_search" in prompt
+    assert "schauspieler" in prompt
+    assert 'audio="5.1"' in prompt or 'audio: "5.1"' in prompt
+    assert "content_genre" in prompt
+    assert "film_db_search" in {
+        entry["function"]["name"] for entry in tools_for(True)
+    }
+
+
 def test_the_prompt_names_the_tab_instead_of_a_json_key() -> None:
     """The operator was told to look "unter `newest`" - a field he cannot see."""
     prompt = system_prompt(datetime(2026, 10, 30, 21, 15, tzinfo=BERLIN))

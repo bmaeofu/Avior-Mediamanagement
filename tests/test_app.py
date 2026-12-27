@@ -5147,10 +5147,20 @@ def test_an_unreachable_avior_database_is_reported_as_error(tmp_path: Path) -> N
 # --- the film database ---------------------------------------------------------
 
 
-def _movie_db_app(tmp_path: Path, *, require_auth: bool = True):
+def _movie_db_app(tmp_path: Path, *, require_auth: bool = True, with_chat: bool = False):
     """The app with the login gate, and a film database replaced by a mock."""
     config_path = tmp_path / "config.yaml"
     write_config(config_path)
+    if with_chat:
+        data = yaml.safe_load(config_path.read_text(encoding="utf-8"))
+        data["llm"]["chat"] = {
+            "base_url": "https://chat.test/v1",
+            "model": "test-model",
+            "api": "openai",
+        }
+        config_path.write_text(
+            yaml.safe_dump(data, allow_unicode=True), encoding="utf-8"
+        )
     app = _app_factory(
         config_path,
         tmp_path / "state",
@@ -5716,6 +5726,176 @@ def test_the_proxy_translates_the_watch_status_filter_into_ids(tmp_path: Path) -
     assert fresh.url.params["exclude_ids"] == "11,12"
     assert "ids" not in fresh.url.params
     assert rating.url.params["ids"] == "-1"
+
+
+def test_chat_library_search_passes_every_media_library_filter(
+    tmp_path: Path, monkeypatch
+) -> None:
+    import json
+    import avior_mediamanagement.app as app_module
+    import avior_mediamanagement.procedures as procedures_module
+
+    app, _seen = _movie_db_app(tmp_path, with_chat=True)
+    captured: dict[str, object] = {}
+    original = procedures_module.library_search
+
+    def spy(*args, **kwargs):
+        captured.update(kwargs)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(procedures_module, "library_search", spy)
+
+    async def fake_chat(**kwargs):
+        result = await kwargs["run_tool"](
+            "library_search",
+            {
+                "audio": "5.1",
+                "content_genre": "Krimi",
+                "resolution": "1920x1080",
+                "kind": "krimi",
+                "log_status": "current",
+                "mark_status": "gesehen",
+                "min_mark_rating": 4,
+                "max_mark_rating": 5,
+                "min_rating": 7,
+                "max_rating": 9,
+                "min_tmdb_rating": 6,
+                "max_tmdb_rating": 8,
+                "year_from": 2010,
+                "year_to": 2025,
+                "from_date": "2026-01-01",
+                "to_date": "2026-12-31",
+                "min_minutes": 30,
+                "max_minutes": 120,
+                "sort": "audio-desc",
+            },
+        )
+        return {"reply": json.dumps(result), "tool_calls": [], "served_by": {}}
+
+    monkeypatch.setattr(app_module.chat_module, "chat", fake_chat)
+
+    async def scenario(web):
+        await web.post(
+            "/api/auth/login", json={"username": "admin", "password": "startpasswort-1"}
+        )
+        return await web.post(
+            "/api/chat", json={"messages": [{"role": "user", "content": "5.1 Krimi"}]}
+        )
+
+    response = asyncio.run(_run(app, scenario))
+    assert response.status_code == 200, response.text
+    assert captured["audio_filter"] == "5.1"
+    assert captured["content_genre"] == "Krimi"
+    assert captured["resolution_filter"] == "1920x1080"
+    assert captured["min_minutes"] == 30
+    assert captured["max_minutes"] == 120
+    assert captured["min_rating"] == 7
+    assert captured["max_rating"] == 9
+    assert captured["min_tmdb_rating"] == 6
+    assert captured["max_tmdb_rating"] == 8
+    assert captured["year_from"] == 2010
+    assert captured["year_to"] == 2025
+    assert captured["from_date"] == "2026-01-01"
+    assert captured["to_date"] == "2026-12-31"
+    assert captured["sort"] == "audio-desc"
+    assert captured["mark_status_ids"] is not None
+    assert captured["mark_rating_ids"] is not None
+
+
+def test_chat_film_db_search_uses_filters_marks_and_user_headers(
+    tmp_path: Path, monkeypatch
+) -> None:
+    import json
+    import avior_mediamanagement.app as app_module
+
+    app, _seen = _movie_db_app(tmp_path, with_chat=True)
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        if request.url.path == "/api/collection/count":
+            return httpx.Response(200, json={"count": 1})
+        if request.url.path == "/api/collection":
+            return httpx.Response(
+                200,
+                json=[
+                    {
+                        "tmdb_id": 27205,
+                        "titel": "Inception",
+                        "jahr": 2010,
+                        "medientyp": "film",
+                        "genres": ["Action", "Science Fiction"],
+                        "land": ["USA", "Großbritannien"],
+                        "regisseure": ["Christopher Nolan"],
+                        "autoren": ["Christopher Nolan"],
+                        "cast": [{"name": "Leonardo DiCaprio", "rolle": "Cobb"}],
+                        "laufzeit_minuten": 148,
+                        "tmdb_bewertung": 8.4,
+                        "imdb_bewertung": 8.8,
+                    }
+                ],
+            )
+        return httpx.Response(404)
+
+    app.state.movie_db = httpx.AsyncClient(
+        transport=httpx.MockTransport(handler), base_url="http://movie-db:3000"
+    )
+    service = app.state.timer_service
+    service.media_marks.set_status("admin", 27205, "gesehen")
+    service.media_marks.set_rating("admin", 27205, 4)
+
+    async def fake_chat(**kwargs):
+        result = await kwargs["run_tool"](
+            "film_db_search",
+            {
+                "schauspieler": "Leonardo DiCaprio",
+                "imdb_min": 8,
+                "status": "gesehen",
+                "rating_min": 4,
+                "medientyp": "film",
+                "sort": "imdb_bewertung",
+                "limit": 10,
+            },
+        )
+        return {"reply": json.dumps(result), "tool_calls": [], "served_by": {}}
+
+    monkeypatch.setattr(app_module.chat_module, "chat", fake_chat)
+
+    async def scenario(web):
+        await web.post(
+            "/api/auth/login", json={"username": "admin", "password": "startpasswort-1"}
+        )
+        return await web.post(
+            "/api/chat",
+            json={
+                "messages": [
+                    {
+                        "role": "user",
+                        "content": "In welchen Filmen spielt Leonardo DiCaprio mit?",
+                    }
+                ]
+            },
+        )
+
+    response = asyncio.run(_run(app, scenario))
+    assert response.status_code == 200, response.text
+    payload = json.loads(response.json()["reply"])
+    assert payload["total"] == 1
+    assert payload["rows"][0]["title"] == "Inception"
+    assert payload["rows"][0]["my_status"] == "gesehen"
+    assert payload["rows"][0]["my_rating"] == 4
+    collection = next(
+        request for request in seen if request.url.path == "/api/collection"
+    )
+    params = dict(collection.url.params)
+    assert params["schauspieler"] == "Leonardo DiCaprio"
+    assert params["imdb_min"] == "8"
+    assert params["medientyp"] == "film"
+    assert params["sort"] == "imdb_bewertung"
+    assert params["limit"] == "10"
+    assert params["ids"] == "27205"
+    assert "status" not in params
+    assert collection.headers["x-user-name"] == "admin"
 
 
 def test_the_marks_of_the_signed_in_account(tmp_path: Path) -> None:

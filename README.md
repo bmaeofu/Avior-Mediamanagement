@@ -151,7 +151,7 @@ Accounts and sessions are stored in `/state/users.sqlite`. Passwords use PBKDF2-
 
 ### Chat
 
-The Chat tab answers questions about planned recordings, the library, and service status. It calls the prepared read-only procedures and shows which procedure produced each answer so every reply is traceable.
+The Chat tab answers questions about planned recordings, the library, the film database, and service status. It calls the prepared read-only procedures and shows which procedure produced each answer so every reply is traceable. `film_db_search` queries the film database (`/movie-db/api/collection` and `/count` as the signed-in user) with every filter of its collection view: title, free text, actor, director, genre, country, year, TMDB/IMDb/own rating, watch status, media type, runtime, missing fields and sort. `library_search` supports every Media Library and Overview filter: media-path bucket (`kind`), canonical genre (`content_genre`), resolution, audio layout (`audio`, e.g. `5.1`/`2.0`), duration, release year, recording dates, IMDb/TMDB/own ratings, log status, mark status (`not_seen` supported), sort, limit and offset. The `query` library source additionally exposes `audio`, `audio_channels` (numeric track count, 6 for 5.1), `resolution`, `content_genres`, `mark_status`, `errors` and `film_db_tmdb_id`, so questions such as "Wieviele Filme sind in 5.1 Audio verfügbar" return filtered counts instead of an unfilterable-field error.
 
 Every turn is archived in `state/chats.sqlite`. The tab provides three controls: *New chat* opens a fresh thread while keeping the current one archived, *Continue chat* resumes a previous conversation, and *Delete chat* removes the open conversation after confirmation. The archive keeps the newest 100 threads, titled by their first question.
 
@@ -725,6 +725,9 @@ Chat:
 | "welche Spielfilme kamen diese Woche" | `library_search(kind="spielfilm", days=7)` |
 | "gibt es Wilsberg-Folgen von letzter Woche" | `library_search(q="wilsberg", days=7)` |
 | "läuft heute Tatort" | `lookup(q="tatort")` |
+| "Wieviele Filme sind in 5.1 Audio verfügbar" | `library_search(audio="5.1")`; `total` is the answer |
+| "In welchen Filmen spielt Michael Caine mit" | `film_db_search(schauspieler="Michael Caine")` |
+| "Filme aus Deutschland mit IMDb ab 8" | `film_db_search(land="Deutschland", imdb_min=8)` |
 
 ## Media Library tab
 

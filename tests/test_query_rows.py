@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -46,10 +47,14 @@ def test_library_rows_publish_the_scanned_fields(tmp_path: Path) -> None:
             "path": movie.path.as_posix(),
             "year": 2017,
             "genre": "Krimi",
+            "content_genres": "",
             "log_status": "ok",
             "width": 1920,
             "height": 1080,
+            "resolution": "1920x1080",
+            "audio": "5.1",
             "audio_channels": 6,
+            "errors": None,
             "duration_minutes": 45,
             "recorded_at": "2026-11-20T19:38:00",
             "recorded_year": 2026,
@@ -57,8 +62,39 @@ def test_library_rows_publish_the_scanned_fields(tmp_path: Path) -> None:
             "imdb_rating": None,
             "tmdb_rating": None,
             "rating": None,
+            "mark_status": None,
+            "film_db_tmdb_id": None,
         }
     ]
+
+
+def test_library_rows_prefer_indexed_audio_and_resolution() -> None:
+    movie = replace(
+        _movie("Ohne Scanqualitaet"),
+        width=None,
+        height=None,
+        audio_channels=(),
+    )
+    metadata = {
+        movie.path.as_posix(): {
+            "video_mtime": movie.modified,
+            "resolution": "1920x1080",
+            "audio": "5.1",
+            "log_status": "current",
+            "errors": 2,
+            "content_genres": '["Krimi"]',
+        }
+    }
+
+    row = procedures.library_query_rows([movie], metadata)[0]
+
+    assert row["resolution"] == "1920x1080"
+    assert (row["width"], row["height"]) == (1920, 1080)
+    assert row["audio"] == "5.1"
+    assert row["audio_channels"] == 6
+    assert row["log_status"] == "current"
+    assert row["errors"] == 2
+    assert row["content_genres"] == "Krimi"
 
 
 def test_library_rows_fall_back_to_the_file_fields() -> None:

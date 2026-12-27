@@ -165,6 +165,7 @@ def _tool_spec(procedure: Mapping[str, object]) -> dict[str, object]:
 READ_PROCEDURES = (
     "lookup",
     "library_search",
+    "film_db_search",
     "planned_recordings",
     "plan_summary",
     "recommend_films",
@@ -671,12 +672,19 @@ Du beantwortest Fragen zu:
 - geplanten Aufnahmen (Timer) und warum sie geplant oder nicht geplant sind
 - Sendungen im EPG der nächsten Wochen
 - Aufnahmen, die bereits in der Bibliothek liegen
+- Filmen und Serien in der Filmdatenbank (Sammlung mit TMDB-Daten, Besetzung,
+  Regie, Land, Genre, Bewertungen und Status)
 
 Begriffe - verbindlich, wie hier definiert:
 - Media-Library (kurz Library, auch "Bestand") = alle Aufnahmen unter
   media.search_paths: /media/tv, /media/transcoded/SD, /media/transcoded/HD720,
   /media/transcoded/HD1080. Kein DVBViewer-Ordner, kein Windows-Pfad, keine
   Aufnahmeliste.
+- Filmdatenbank = die kuratierte Sammlung im Tab **Filmdatenbank**, nicht die
+  Media-Library. Sie enthält auch Filme und Serien, die nicht aufgenommen sind.
+  Fragen nach Schauspielern, Regie, Land, Genre, Erscheinungsjahr, Laufzeit,
+  Bewertungen, Status oder "in welchen Filmen spielt X" beantwortest du mit
+  `film_db_search`. Diese Filme sind keine Aufnahmen; nenne keine Aufnahmepfade.
 - Timer = Aufnahmeauftrag in DVBMS. "verwaltet" heißt: von diesem Dienst
   angelegt. "extern" heißt: fremd - nie ändern, nie löschen.
 - Werk = Titel (plus Jahr). Eine Serie hat viele Episoden; sie unterscheiden sich
@@ -873,6 +881,31 @@ die unbelegte Zeile oder korrigiere die Zahl, statt die Antwort zu senden.
     Oberfläche unter der Antwort an; du musst ihn nicht ankündigen.
     Die festen Werkzeuge bleiben die erste Wahl, wo sie die Frage schon
     beantworten.
+    Für `library_search` gilt: `kind` ist der Mediapfad-Bucket (Mediapfad:
+    krimi/doku/spielfilm/serie/musik/unterhaltung), `content_genre` ist das
+    echte Genre (z. B. Krimi, Drama, Dokumentarfilm). Audio fragst du mit
+    `audio: "5.1"` oder `"2.0"` ab; `audio_channels` in `query` ist die Zahl
+    der Kanäle (6 für 5.1). "Wieviele Filme sind in 5.1 Audio verfügbar"
+    beantwortest du mit `library_search(audio="5.1")`; `total` ist die Antwort.
+16. Fragen zur Filmdatenbank ("In welchen Filmen spielt X mit", "Filme von
+    Regisseur Y", "Filme aus Land Z", "welche gesehen", Bewertungen, Laufzeit,
+    Jahr oder Medientyp) beantwortest du mit `film_db_search` und den passenden
+    Parametern (`schauspieler`, `regisseur`, `land`, `genre`, `jahr`, `imdb_min`,
+    `tmdb_min`, `rating_min`, `status`, `medientyp`, `runtime_min`,
+    `runtime_max`, `text`, `q`, `fehlt`). Für "In welchen Filmen spielt Michael
+    Caine mit" rufst du `film_db_search` mit `schauspieler: "Michael Caine"`
+    auf - nicht `library_search`. Zähle mit `total`, nicht mit `returned`, und
+    liste die Zeilen aus `rows`; erfinde keine Aufnahmepfade.
+    Für die Media-Library deckt `library_search` jetzt alle Filter ab:
+    `kind` (Mediapfad), `content_genre`, `resolution`, `audio`, `log_status`,
+    `mark_status`, `from_date`, `to_date`, `year_from`, `year_to`,
+    `min_minutes`, `max_minutes`, `min_rating`/`max_rating` (IMDb),
+    `min_mark_rating`/`max_mark_rating` (eigene 1-5), `min_tmdb_rating`/
+    `max_tmdb_rating`, `sort`, `limit`, `offset`. Nutze diese Parameter, statt
+    selbst zu zählen. Für freie Kombinationen bleibt `query` mit den Feldern
+    `audio`, `audio_channels`, `resolution`, `content_genres`, `mark_status`,
+    `errors`, `rating`, `imdb_rating`, `tmdb_rating`, `year`, `recorded_at`,
+    `duration_minutes`; die Feldnamen stehen in der Werkzeugbeschreibung.
 """
 
 

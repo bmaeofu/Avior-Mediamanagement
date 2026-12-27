@@ -212,6 +212,8 @@ def test_the_catalogue_documents_parameters_and_results() -> None:
     assert names == {
         "lookup",
         "library_search",
+        "mediathek_search",
+        "film_db_search",
         "planned_recordings",
         "plan_summary",
         "recommend_films",
@@ -222,7 +224,7 @@ def test_the_catalogue_documents_parameters_and_results() -> None:
         "query",
     }
     for procedure in catalogue():
-        assert procedure["path"].startswith("/api/")
+        assert procedure["path"].startswith(("/api/", "/movie-db/api/"))
         assert procedure["returns"], procedure["name"]
         if procedure["name"] not in {"service_status", "plan_summary"}:
             # A status or summary question has nothing to ask.
@@ -267,7 +269,7 @@ def test_the_api_serves_the_catalogue_and_the_library(tmp_path: Path) -> None:
     procedures_response, library_response, lookup_response, planned_response = asyncio.run(run())
 
     assert procedures_response.status_code == 200
-    assert len(procedures_response.json()["procedures"]) == 10
+    assert len(procedures_response.json()["procedures"]) == 12
     assert library_response.status_code == 200
     assert library_response.json()["total"] == 1
     assert library_response.json()["returned"] == 1
@@ -942,6 +944,40 @@ def test_library_search_falls_back_to_series_imdb_rating() -> None:
     assert by_title["Beta - Eins"]["imdb_rating"] == 7.0
     assert by_title["Beta - Eins"]["imdb_votes"] is None
     assert by_title["Alpha - Eins"]["imdb_rating"] == 8.4
+
+
+def test_library_search_filters_by_audio_layout_and_canonical_genre() -> None:
+    movies = [recording("Alpha"), recording("Beta"), recording("Gamma")]
+    indexed_metadata = {
+        movies[0].path.as_posix(): {
+            "audio": "5.1",
+            "content_genres": '["Krimi", "Drama"]',
+        },
+        movies[1].path.as_posix(): {
+            "audio": "2.0",
+            "content_genres": '["Dokumentarfilm"]',
+        },
+        movies[2].path.as_posix(): {
+            "audio": "5.1",
+            "content_genres": '["Action"]',
+        },
+    }
+
+    audio = library_search(
+        movies, audio_filter="5.1", indexed_metadata=indexed_metadata
+    )
+    assert audio["total"] == 2
+    assert {row["name"] for row in audio["recordings"]} == {"Alpha", "Gamma"}
+    assert {row["audio"] for row in audio["recordings"]} == {"5.1"}
+
+    genre = library_search(
+        movies,
+        content_genre="Krimi",
+        indexed_metadata=indexed_metadata,
+    )
+    assert genre["total"] == 1
+    assert genre["recordings"][0]["name"] == "Alpha"
+    assert genre["recordings"][0]["content_genres"] == ["Krimi", "Drama"]
 
 
 def test_library_search_not_seen_excludes_seen_recordings() -> None:

@@ -35,6 +35,7 @@ from .rules import (
     series_label,
 )
 from .library import MovieFile, normalize_title, sidecar_series_fields
+from .probe import audio_layout
 from .series_catalog import EpisodeGuide
 
 # The three sources a question can draw on.
@@ -315,13 +316,16 @@ PROCEDURES: list[dict[str, object]] = [
     {
         "name": "library_search",
         "path": "/api/library",
-        "summary": "Search the recordings the service holds.",
+        "summary": "Search the recordings the service holds with every Media-Library filter.",
         "description": (
-            "Searches the library index built by the last cycle: file name, "
-            "resolution, audio channels and log state. Recordings that are still "
-            "in the recording pool are included with log_status 'pending' and the "
-            "name Avior-Go will give them - say so in an answer ('recorded, not "
-            "yet in the library'). Read-only."
+            "Searches the library index built by the last cycle and supports every "
+            "filter of the Media Library and Overview: title, media-path bucket "
+            "(`kind`), canonical Genre (`content_genre`), resolution, audio layout "
+            "(`audio`, e.g. 5.1 or 2.0), duration, production year, recording date, "
+            "IMDb rating, TMDb rating, own 1-5 rating, log status, mark status and "
+            "sorting. Recordings that are still in the recording pool are included "
+            "with log_status 'pending' and the name Avior-Go will give them - say so "
+            "in an answer ('recorded, not yet in the library'). Read-only."
         ),
         "parameters": [
             {
@@ -329,16 +333,137 @@ PROCEDURES: list[dict[str, object]] = [
                 "type": "string",
                 "required": False,
                 "description": (
-                    "Title fragment, case-insensitive. Empty means no title filter - "
-                    "combine it with `kind` to count a genre."
+                    "Title fragment, case-insensitive. Empty means no title filter. "
+                    "Use `content_genre` for a real genre."
                 ),
             },
             {
                 "name": "kind",
                 "type": "string",
                 "required": False,
-                "values": ["krimi", "spielfilm", "doku"],
-                "description": "Genre filter on the recording's info line.",
+                "values": ["krimi", "doku", "spielfilm", "serie", "musik", "unterhaltung"],
+                "description": (
+                    "Media path bucket (Mediapfad), not a canonical genre. Values "
+                    "match the recording's directory/Info line, e.g. krimi or doku."
+                ),
+            },
+            {
+                "name": "content_genre",
+                "type": "string",
+                "required": False,
+                "description": (
+                    "Canonical genre from the Genre filter, e.g. Krimi, Drama, "
+                    "Dokumentarfilm, Science Fiction, Thriller, Action, Komödie. "
+                    "Case-insensitive exact match."
+                ),
+            },
+            {
+                "name": "resolution",
+                "type": "string",
+                "required": False,
+                "description": "Exact resolution as shown in the filter, e.g. 1920x1080 or 1280x720.",
+            },
+            {
+                "name": "audio",
+                "type": "string",
+                "required": False,
+                "values": ["5.1", "2.0", "1.0"],
+                "description": (
+                    "Audio layout of the recording, e.g. '5.1' or '2.0'. Use this "
+                    "for '5.1 Audio'; `audio_channels` in query is the numeric "
+                    "track count (6 for 5.1)."
+                ),
+            },
+            {
+                "name": "log_status",
+                "type": "string",
+                "required": False,
+                "values": ["current", "outdated", "missing", "unknown"],
+                "description": "Log state from the Avior log / library scan.",
+            },
+            {
+                "name": "from_date",
+                "type": "string",
+                "required": False,
+                "format": "YYYY-MM-DD",
+                "description": "Earliest recording date (broadcast date), inclusive.",
+            },
+            {
+                "name": "to_date",
+                "type": "string",
+                "required": False,
+                "format": "YYYY-MM-DD",
+                "description": "Latest recording date, inclusive.",
+            },
+            {
+                "name": "year_from",
+                "type": "integer",
+                "required": False,
+                "description": "Earliest production/release year of the work.",
+            },
+            {
+                "name": "year_to",
+                "type": "integer",
+                "required": False,
+                "description": "Latest production/release year of the work.",
+            },
+            {
+                "name": "min_minutes",
+                "type": "integer",
+                "required": False,
+                "description": "Shortest runtime in minutes, inclusive.",
+            },
+            {
+                "name": "max_minutes",
+                "type": "integer",
+                "required": False,
+                "description": "Longest runtime in minutes, inclusive.",
+            },
+            {
+                "name": "min_rating",
+                "type": "number",
+                "required": False,
+                "description": "Lowest IMDb rating 0-10, inclusive.",
+            },
+            {
+                "name": "max_rating",
+                "type": "number",
+                "required": False,
+                "description": "Highest IMDb rating 0-10, inclusive.",
+            },
+            {
+                "name": "min_mark_rating",
+                "type": "number",
+                "required": False,
+                "description": "Lowest own account rating 1-5 stars, inclusive.",
+            },
+            {
+                "name": "max_mark_rating",
+                "type": "number",
+                "required": False,
+                "description": "Highest own account rating 1-5 stars, inclusive.",
+            },
+            {
+                "name": "min_tmdb_rating",
+                "type": "number",
+                "required": False,
+                "description": "Lowest TMDb rating 0-10, inclusive.",
+            },
+            {
+                "name": "max_tmdb_rating",
+                "type": "number",
+                "required": False,
+                "description": "Highest TMDb rating 0-10, inclusive.",
+            },
+            {
+                "name": "mark_status",
+                "type": "string",
+                "required": False,
+                "values": ["neu", "schauen", "gesehen", "kein_interesse", "not_seen"],
+                "description": (
+                    "Account status filter: neu, schauen, gesehen, kein_interesse, "
+                    "or not_seen (negation of gesehen)."
+                ),
             },
             {
                 "name": "days",
@@ -347,7 +472,19 @@ PROCEDURES: list[dict[str, object]] = [
                 "description": (
                     "Only recordings whose file changed within this many days. Use "
                     "it for 'added this week' - without it the answer is the whole "
-                    "genre, not the new arrivals."
+                    "library, not the new arrivals."
+                ),
+            },
+            {
+                "name": "sort",
+                "type": "string",
+                "required": False,
+                "description": (
+                    "Result order: name, name-desc, year, year-desc, content_genre, "
+                    "content_genre-desc, log, log-desc, length, length-desc, "
+                    "resolution, resolution-desc, audio, audio-desc, errors, "
+                    "errors-desc, imdb, imdb-desc, recorded, recorded-desc, episode, "
+                    "episode-desc. Empty keeps name."
                 ),
             },
             {
@@ -357,10 +494,18 @@ PROCEDURES: list[dict[str, object]] = [
                 "default": 50,
                 "description": "Maximum recordings returned, 1 to 500.",
             },
+            {
+                "name": "offset",
+                "type": "integer",
+                "required": False,
+                "default": 0,
+                "description": "Number of matching recordings to skip before returning rows.",
+            },
         ],
         "returns": {
             "query": "the title fragment as given",
-            "kind": "the genre filter as given",
+            "kind": "the media-path bucket filter as given",
+            "content_genre": "the canonical genre filter as given",
             "total": "every recording that matches - answer counting questions with this",
             "returned": "how many rows the list below holds, capped by limit",
             "rendered": (
@@ -375,10 +520,19 @@ PROCEDURES: list[dict[str, object]] = [
                 {
                     "name": "file name without extension",
                     "path": "absolute path inside the container",
+                    "genre": "media-path bucket (Mediapfad)",
+                    "content_genres": "canonical genres of the recording",
+                    "year": "production year of the work",
                     "width": "pixels, null when the log did not state it",
                     "height": "pixels, null when the log did not state it",
+                    "resolution": "e.g. 1920x1080",
+                    "audio": "audio layout, e.g. 5.1 or 2.0",
                     "audio_channels": "channel counts per track",
+                    "errors": "recorded error count from the log",
+                    "imdb_rating": "IMDb rating 0-10 when known",
+                    "tmdb_rating": "TMDb rating 0-10 when known",
                     "log_status": "current, outdated, missing or unknown",
+                    "recorded_at": "recording date",
                     "duration_minutes": "runtime, null when unknown",
                 }
             ],
@@ -428,6 +582,184 @@ PROCEDURES: list[dict[str, object]] = [
                     "imdb_rating": "library IMDb rating or null",
                     "imdb_votes": "votes or null",
                     "url_website": "sender page for the offer",
+                }
+            ],
+        },
+    },
+    {
+        "name": "film_db_search",
+        "path": "/movie-db/api/collection",
+        "summary": "Search the film database (Filmdatenbank) with every filter of its collection view.",
+        "description": (
+            "Searches the curated film database - films and series with TMDB/IMDb "
+            "data, cast, directors, countries, genres, runtime, ratings and the "
+            "account's marks - not the Media Library recordings. Use this for "
+            "'In welchen Filmen spielt X mit' (schauspieler), films by a director "
+            "or from a country, genre collections, ratings, runtime, year, status "
+            "or type film/series. Results are film-database entries without "
+            "recording paths; never present them as recordings. Counts come from "
+            "`total`, rows from `rows`."
+        ),
+        "parameters": [
+            {
+                "name": "q",
+                "type": "string",
+                "required": False,
+                "description": "Title fragment, case-insensitive.",
+            },
+            {
+                "name": "text",
+                "type": "string",
+                "required": False,
+                "description": "Free-text search across title, directors, writers, cast and country.",
+            },
+            {
+                "name": "schauspieler",
+                "type": "string",
+                "required": False,
+                "description": "Actor name fragment in the cast. Use for 'In welchen Filmen spielt Michael Caine mit'.",
+            },
+            {
+                "name": "regisseur",
+                "type": "string",
+                "required": False,
+                "description": "Director name fragment.",
+            },
+            {
+                "name": "genre",
+                "type": "string",
+                "required": False,
+                "description": "Genre name, e.g. Drama, Krimi, Komödie, Science Fiction, Action, Dokumentarfilm.",
+            },
+            {
+                "name": "land",
+                "type": "string",
+                "required": False,
+                "description": "Country name, e.g. Deutschland, USA, Großbritannien.",
+            },
+            {
+                "name": "jahr",
+                "type": "integer",
+                "required": False,
+                "description": "Exact production/release year.",
+            },
+            {
+                "name": "tmdb_min",
+                "type": "number",
+                "required": False,
+                "description": "Lowest TMDB rating 0-10, inclusive.",
+            },
+            {
+                "name": "tmdb_max",
+                "type": "number",
+                "required": False,
+                "description": "Upper TMDB rating bound 0-10 (exclusive, like the film database's '<5' filter).",
+            },
+            {
+                "name": "imdb_min",
+                "type": "number",
+                "required": False,
+                "description": "Lowest IMDb rating 0-10, inclusive.",
+            },
+            {
+                "name": "imdb_max",
+                "type": "number",
+                "required": False,
+                "description": "Upper IMDb rating bound 0-10 (exclusive, like the film database's '<5' filter).",
+            },
+            {
+                "name": "rating_min",
+                "type": "number",
+                "required": False,
+                "description": "Lowest own account rating 1-5 stars, inclusive.",
+            },
+            {
+                "name": "status",
+                "type": "string",
+                "required": False,
+                "values": ["neu", "schauen", "gesehen", "kein_interesse"],
+                "description": "Account watch status: neu, schauen, gesehen or kein_interesse.",
+            },
+            {
+                "name": "medientyp",
+                "type": "string",
+                "required": False,
+                "values": ["film", "serie"],
+                "description": "Only films or only series.",
+            },
+            {
+                "name": "runtime_min",
+                "type": "integer",
+                "required": False,
+                "description": "Shortest runtime in minutes, inclusive.",
+            },
+            {
+                "name": "runtime_max",
+                "type": "integer",
+                "required": False,
+                "description": "Longest runtime in minutes, inclusive.",
+            },
+            {
+                "name": "fehlt",
+                "type": "string",
+                "required": False,
+                "description": (
+                    "Comma list of missing metadata fields: jahr, poster, overview, "
+                    "land, regisseure, autoren, cast, imdb_bewertung, laufzeit. "
+                    "Matches entries missing at least one of them."
+                ),
+            },
+            {
+                "name": "sort",
+                "type": "string",
+                "required": False,
+                "values": [
+                    "zuletzt_hinzugefuegt",
+                    "titel",
+                    "jahr",
+                    "bewertung",
+                    "tmdb_bewertung",
+                    "imdb_bewertung",
+                    "laufzeit_aufsteigend",
+                    "laufzeit_absteigend",
+                ],
+                "description": "Sort order of the film database list.",
+            },
+            {
+                "name": "limit",
+                "type": "integer",
+                "required": False,
+                "default": 30,
+                "description": "Maximum entries returned, 1 to 500.",
+            },
+            {
+                "name": "offset",
+                "type": "integer",
+                "required": False,
+                "default": 0,
+                "description": "Number of matching entries to skip before returning rows.",
+            },
+        ],
+        "returns": {
+            "total": "every matching film-database entry - answer counting questions with this",
+            "returned": "how many rows the list below holds, capped by limit",
+            "limit": "the applied limit",
+            "offset": "the applied offset",
+            "rows": [
+                {
+                    "tmdb_id": "TMDB id, negative for manual entries",
+                    "title": "title in the film database",
+                    "year": "release year or null",
+                    "media_type": "film or serie",
+                    "genres": "list of genre names",
+                    "countries": "list of countries",
+                    "directors": "list of directors",
+                    "cast": "first cast names",
+                    "runtime_minutes": "runtime in minutes or null",
+                    "tmdb_rating": "TMDB rating 0-10 or null",
+                    "imdb_rating": "IMDb rating 0-10 or null",
+                    "my_rating": "account's own rating 1-5 or null",
+                    "my_status": "account's status or null",
                 }
             ],
         },
@@ -2221,7 +2553,10 @@ def library_search(
     def audio_for(movie: MovieFile) -> str | None:
         row = metadata_for(movie)
         value = row.get("audio") if row is not None else None
-        return value if isinstance(value, str) else None
+        if isinstance(value, str) and value:
+            return value
+        channels = max(movie.audio_channels) if movie.audio_channels else 0
+        return audio_layout(channels)
 
     def errors_for(movie: MovieFile) -> int | None:
         row = metadata_for(movie)
@@ -2455,6 +2790,7 @@ def library_search(
         "query": query,
         "ignored_query": ignored_query,
         "kind": kind or "",
+        "content_genre": content_genre or "",
         "root": root or "",
         "log_status": log_status or "",
         "sort": sort,
@@ -3626,23 +3962,54 @@ def library_query_rows(
         work = (works_by_path or {}).get(movie.path.as_posix()) or {}
         tmdb_id = work.get("tmdb_id")
         own = (marks_by_tmdb or {}).get(int(tmdb_id)) if isinstance(tmdb_id, int) else None
+        row_data = row or {}
+        content_genres = values_from_stored(row_data.get("content_genres"))
+        resolution = row_data.get("resolution")
+        width, height = movie.width, movie.height
+        if isinstance(resolution, str) and resolution:
+            match = re.fullmatch(r"(\d{3,4})x(\d{3,4})", resolution)
+            if match:
+                width, height = int(match.group(1)), int(match.group(2))
+        else:
+            resolution = f"{width}x{height}" if width and height else None
+        audio = row_data.get("audio")
+        if not isinstance(audio, str) or not audio:
+            channels = max(movie.audio_channels) if movie.audio_channels else 0
+            audio = audio_layout(channels)
+        audio_channels = {"1.0": 1, "2.0": 2, "5.1": 6}.get(audio or "")
+        if audio_channels is None:
+            audio_channels = max(movie.audio_channels) if movie.audio_channels else None
+        log_status = row_data.get("log_status")
+        if not isinstance(log_status, str) or not log_status:
+            log_status = movie.log_status
+        errors = row_data.get("errors")
+        mark_status: str | None = None
+        if isinstance(tmdb_id, int):
+            status = (own or {}).get("status")
+            mark_status = str(status) if status else "neu"
         rows.append(
             {
                 "title": movie.search_name or movie.path.stem,
                 "path": movie.path.as_posix(),
                 "year": _library_year_for(movie, indexed_metadata),
                 "genre": _library_genre_for(movie, indexed_metadata, None),
-                "log_status": movie.log_status,
-                "width": movie.width,
-                "height": movie.height,
-                "audio_channels": max(movie.audio_channels) if movie.audio_channels else None,
+                "content_genres": ", ".join(content_genres),
+                "log_status": log_status,
+                "width": width,
+                "height": height,
+                "resolution": resolution,
+                "audio": audio,
+                "audio_channels": audio_channels,
+                "errors": int(errors) if isinstance(errors, int) else None,
                 "duration_minutes": minutes,
                 "recorded_at": recorded_at,
                 "recorded_year": recorded_year,
                 "modified": modified,
                 "imdb_rating": work.get("imdb_rating"),
-                "tmdb_rating": (row or {}).get("tmdb_rating"),
+                "tmdb_rating": row_data.get("tmdb_rating"),
                 "rating": (own or {}).get("rating"),
+                "mark_status": mark_status,
+                "film_db_tmdb_id": tmdb_id if isinstance(tmdb_id, int) else None,
             }
         )
     return rows

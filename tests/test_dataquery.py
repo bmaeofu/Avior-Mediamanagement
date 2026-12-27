@@ -279,6 +279,50 @@ def test_aggregate_needs_a_number_field() -> None:
         )
 
 
+def test_library_query_filters_audio_layout_and_canonical_genres() -> None:
+    rows = [
+        {
+            "title": "Surround",
+            "audio": "5.1",
+            "audio_channels": 6,
+            "content_genres": "Krimi, Drama",
+            "resolution": "1920x1080",
+            "mark_status": "gesehen",
+        },
+        {
+            "title": "Stereo",
+            "audio": "2.0",
+            "audio_channels": 2,
+            "content_genres": "Dokumentarfilm",
+            "resolution": "1280x720",
+            "mark_status": "neu",
+        },
+    ]
+    surround = dataquery.run_query(
+        rows,
+        source="library",
+        filters='[{"field": "audio", "op": "=", "value": "5.1"}]',
+    )
+    assert surround["total"] == 1
+    assert surround["rows"][0]["title"] == "Surround"
+
+    genre = dataquery.run_query(
+        rows,
+        source="library",
+        filters='[{"field": "content_genres", "op": "contains", "value": "Krimi"}]',
+    )
+    assert genre["total"] == 1
+    assert genre["rows"][0]["title"] == "Surround"
+
+    unseen = dataquery.run_query(
+        rows,
+        source="library",
+        filters='[{"field": "mark_status", "op": "=", "value": "neu"}]',
+    )
+    assert unseen["total"] == 1
+    assert unseen["rows"][0]["title"] == "Stereo"
+
+
 def test_the_schema_paragraph_names_every_source_and_operator() -> None:
     described = dataquery.describe()
     for source in dataquery.FIELDS:
