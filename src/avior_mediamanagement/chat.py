@@ -225,6 +225,8 @@ _ROW_KEYS = (
     "start",
     "channel",
     "genre",
+    "genres",
+    "types",
     "verdict",
     "reason",
     "in_library",
@@ -933,11 +935,14 @@ die unbelegte Zeile oder korrigiere die Zahl, statt die Antwort zu senden.
     Mediathek verfügbar?". Themen sind Sender-Kategorien, keine Inhaltsgenres
     der Filmdatenbank. Alle Suchfilter des Tabs sind verfügbar: `q` mit
     `channel:`, `topic:`, `title:`, `description:`, `!Ausschluss`, `|` und
-    Anführungszeichen; explizit `channel`, `topic`, `min_minutes`,
-    `max_minutes`, `min_rating`, `max_rating` (IMDb-Bewertung aus der
-    Media-Library), `future` (kommende Sendungen), `sort` (`recorded-desc`,
-    `recorded`, `title`, `title-desc`, `channel`, `topic`, `length`,
-    `length-desc`, `imdb-desc`, `imdb`) sowie `limit` und `offset`.
+    Anführungszeichen; explizit `channel`, `topic`, `genre` und `type` mit den
+    festen Listen aus dem Werkzeugschema (Genres z. B. Thriller, Krimi,
+    Fantasy, Science Fiction; Typen z. B. Spielfilm, Dokumentation),
+    `min_minutes`, `max_minutes`, `min_rating`, `max_rating` (IMDb-Bewertung
+    aus der Media-Library), `future` (kommende Sendungen), `sort`
+    (`recorded-desc`, `recorded`, `title`, `title-desc`, `channel`, `topic`,
+    `length`, `length-desc`, `imdb-desc`, `imdb`, `genres`, `genres-desc`,
+    `types`, `types-desc`) sowie `limit` und `offset`.
 16. Fragen zur Filmdatenbank ("In welchen Filmen spielt X mit", "Filme von
     Regisseur Y", "Filme aus Land Z", "welche gesehen", Bewertungen, Laufzeit,
     Jahr oder Medientyp) beantwortest du mit `film_db_search` und den passenden

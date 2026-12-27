@@ -31,8 +31,20 @@ const columns = computed<DataTableColumn<MediathekRow>[]>(() => [
     sortBy: (row) => row.channel || null,
     minWidth: "100px",
   },
-  { key: "topic", label: t("Topic"), sortBy: (row) => row.topic || null, minWidth: "160px" },
-  { key: "title", label: t("Title"), sortBy: (row) => row.title || null, minWidth: "260px" },
+   { key: "topic", label: t("Topic"), sortBy: (row) => row.topic || null, minWidth: "160px" },
+   {
+     key: "genres",
+     label: t("Genre"),
+     sortBy: (row) => (row.genres?.length ? row.genres.join(", ") : null),
+     minWidth: "120px",
+   },
+   {
+     key: "types",
+     label: t("Type"),
+     sortBy: (row) => (row.types?.length ? row.types.join(", ") : null),
+     minWidth: "120px",
+   },
+   { key: "title", label: t("Title"), sortBy: (row) => row.title || null, minWidth: "260px" },
   {
     key: "recorded",
     label: t("Recorded"),
@@ -101,7 +113,15 @@ function openInMpc(row: MediathekRow, url: string): void {
     @update:sort="(field: string) => emit('update:sort', field)"
     @row-click="(row: MediathekRow) => emit('row-click', row)"
   >
-    <template #cell-recorded="{ row }">
+     <template #cell-genres="{ row }">
+       <span v-if="row.genres?.length">{{ row.genres.join(", ") }}</span>
+       <span v-else class="dt-empty-val">—</span>
+     </template>
+     <template #cell-types="{ row }">
+       <span v-if="row.types?.length">{{ row.types.join(", ") }}</span>
+       <span v-else class="dt-empty-val">—</span>
+     </template>
+     <template #cell-recorded="{ row }">
       <template v-if="row.recorded_at">{{ core.formatDate(row.recorded_at) }}</template>
       <span v-else class="dt-empty-val">-</span>
     </template>

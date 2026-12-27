@@ -8,7 +8,12 @@ import {
   TablePager,
 } from "../components/ui";
 import MediathekResultsTable from "../components/MediathekResultsTable.vue";
-import { getMediathek, getMediathekChannels, getMediathekTopics } from "../api";
+import {
+  getMediathek,
+  getMediathekChannels,
+  getMediathekFilters,
+  getMediathekTopics,
+} from "../api";
 import { errorMessage, RATING_FILTER_OPTIONS } from "../composables/formatters";
 import { useRowSelection } from "../composables/useRowSelection";
 import { t } from "../i18n";
@@ -21,6 +26,8 @@ const TYPING_PAUSE_MS = 500;
 const query = ref("");
 const channel = ref<string | null>(null);
 const topic = ref<string | null>(null);
+const genre = ref<string | null>(null);
+const type = ref<string | null>(null);
 const minMinutes = ref("");
 const maxMinutes = ref("");
 const minRating = ref<string | null>(null);
@@ -38,6 +45,8 @@ const error = ref("");
 const loading = ref(false);
 const channels = ref<string[]>([]);
 const topics = ref<string[]>([]);
+const genres = ref<string[]>([]);
+const types = ref<string[]>([]);
 const helpOpen = ref(false);
 
 let timer: number | undefined;
@@ -59,6 +68,10 @@ const sortOptions = computed(() => [
   { value: "length-desc", title: t("Longest first") },
   { value: "imdb-desc", title: t("IMDb best first") },
   { value: "imdb", title: t("IMDb worst first") },
+  { value: "genres", title: t("Genre A-Z") },
+  { value: "genres-desc", title: t("Genre Z-A") },
+  { value: "types", title: t("Type A-Z") },
+  { value: "types-desc", title: t("Type Z-A") },
 ]);
 
 function effectiveQuery(): string {
@@ -79,7 +92,13 @@ async function loadTopics(selectedChannel: string | null): Promise<void> {
 
 async function loadOptions(): Promise<void> {
   try {
-    channels.value = (await getMediathekChannels()).channels;
+    const [channelResult, filterResult] = await Promise.all([
+      getMediathekChannels(),
+      getMediathekFilters(),
+    ]);
+    channels.value = channelResult.channels;
+    genres.value = filterResult.genres;
+    types.value = filterResult.types;
     await loadTopics(null);
   } catch (cause) {
     error.value = errorMessage(cause);
@@ -106,6 +125,8 @@ function search(resetPage = false): void {
         minRating: minRating.value ? Number(minRating.value) : null,
         maxRating: maxRating.value ? Number(maxRating.value) : null,
         future: future.value,
+        genre: genre.value,
+        type: type.value,
       });
       if (current !== sequence) return;
       rows.value = result.rows;
@@ -154,6 +175,8 @@ function reset(): void {
   query.value = "";
   channel.value = null;
   topic.value = null;
+  genre.value = null;
+  type.value = null;
   minMinutes.value = "";
   maxMinutes.value = "";
   minRating.value = null;
@@ -185,7 +208,7 @@ watch(channel, async (value) => {
   await loadTopics(value);
   search(true);
 });
-watch([query, topic, minMinutes, maxMinutes, future], () => search(true));
+watch([query, topic, genre, type, minMinutes, maxMinutes, future], () => search(true));
 onMounted(loadOptions);
 </script>
 
@@ -227,16 +250,34 @@ onMounted(loadOptions);
           clearable
           class="filter-medium"
         />
-        <v-combobox
-          v-model="topic"
-          :items="topics"
-          :label="t('Topic')"
-          density="compact"
-          hide-details
-          clearable
-          hide-no-data
-          class="filter-medium"
-        />
+         <v-combobox
+           v-model="topic"
+           :items="topics"
+           :label="t('Topic')"
+           density="compact"
+           hide-details
+           clearable
+           hide-no-data
+           class="filter-medium"
+         />
+         <v-select
+           v-model="genre"
+           :items="genres"
+           :label="t('Genre')"
+           density="compact"
+           hide-details
+           clearable
+           class="filter-medium"
+         />
+         <v-select
+           v-model="type"
+           :items="types"
+           :label="t('Type')"
+           density="compact"
+           hide-details
+           clearable
+           class="filter-medium"
+         />
         <v-text-field
           v-model="minMinutes"
           :label="t('Duration from')"

@@ -432,3 +432,211 @@ def test_arte_rows_keep_their_stream_urls() -> None:
     assert row["url_lq"] == "https://example.org/arte-low.mp4"
     assert row["url_cc"] == "https://example.org/arte.vtt"
     assert row["url"] == "https://example.org/arte-hd.mp4"
+
+
+def test_taxonomy_classifies_metadata_and_topic_into_fixed_values() -> None:
+    from avior_mediamanagement import mediathek_taxonomy as taxonomy
+
+    genres, types = taxonomy.classify_row(
+        {
+            "title": "Zufällig verheiratet - Spielfilm, USA 2008",
+            "topic": "Krimi und Thriller",
+            "description": "Thriller, Deutschland 2020 Auf ein romantisches Wochenende ...",
+        }
+    )
+    assert genres == ["Krimi", "Thriller"]
+    assert types == ["Spielfilm"]
+
+    genres, types = taxonomy.classify_row(
+        {
+            "title": "Die Pyramide - Fernsehfilm, Deutschland 2021",
+            "topic": "Tatort",
+            "description": "Doku über einen Fall ...",
+        }
+    )
+    assert genres == ["Dokumentarfilm", "Krimi"]
+    assert types == ["Dokumentation", "Fernsehfilm", "Serie"]
+
+    # Incidental words in a title are not genre metadata.
+    genres, types = taxonomy.classify_row(
+        {
+            "title": "Final Fantasy: Berliner Vize-Europameister",
+            "topic": "DER TAG in Berlin & Brandenburg",
+            "description": "Sport aus Berlin ...",
+        }
+    )
+    assert genres == []
+    assert types == ["Sport"]
+
+
+def test_taxonomy_filters_and_sorts_rows_with_missing_values_last() -> None:
+    from avior_mediamanagement import mediathek_taxonomy as taxonomy
+
+    rows = [
+        {"title": "Ohne", "topic": "", "description": ""},
+        {
+            "title": "Der Krimi - Spielfilm, Deutschland 2020",
+            "topic": "",
+            "description": "Krimi, Deutschland 2020 ...",
+        },
+        {
+            "title": "Der Film - Spielfilm, USA 2021",
+            "topic": "",
+            "description": "Thriller, USA 2021 ...",
+        },
+    ]
+    taxonomy.attach_rows(rows)
+    filtered = taxonomy.filter_rows(rows, genre="Thriller", program_type="Spielfilm")
+    assert [row["title"] for row in filtered] == ["Der Film - Spielfilm, USA 2021"]
+    assert [row["genres"] for row in taxonomy.sort_rows(rows, "genres")] == [
+        ["Krimi"],
+        ["Thriller"],
+        [],
+    ]
+    assert [row["title"] for row in taxonomy.sort_rows(rows, "genres-desc")] == [
+        "Der Film - Spielfilm, USA 2021",
+        "Der Krimi - Spielfilm, Deutschland 2020",
+        "Ohne",
+    ]
+
+
+def test_search_mediathek_forwards_fixed_filters_and_classifies_rows() -> None:
+    seen: dict[str, object] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        import json
+
+        seen["payload"] = json.loads(request.content)
+        return httpx.Response(
+            200,
+            json={
+                "result": {
+                    "results": [
+                        {
+                            "id": "1",
+                            "channel": "3Sat",
+                            "topic": "Spielfilm",
+                            "title": "Der Film - Spielfilm, Deutschland 2020",
+                            "description": "Thriller, Deutschland 2020 ...",
+                            "timestamp": 1735689600,
+                            "duration": 5400,
+                        }
+                    ],
+                    "queryInfo": {"totalResults": 1},
+                },
+                "err": None,
+            },
+        )
+
+    result = asyncio.run(
+        search_mediathek(
+            "http://mvw:8000",
+            "",
+            genre="Thriller",
+            program_type="Spielfilm",
+            limit=10,
+            transport=httpx.MockTransport(handler),
+        )
+    )
+
+    payload = seen["payload"]
+    assert {
+        "fields": ["topic", "title", "description"],
+        "query": "Thriller",
+    } in payload["queries"]
+    assert all(
+        entry["fields"] != ["topic", "title", "description"]
+        or entry["query"] != "Spielfilm"
+        for entry in payload["queries"]
+    )
+    row = result["rows"][0]
+    assert row["genres"] == ["Thriller"]
+    assert row["types"] == ["Spielfilm"]
+
+
+def test_mediathek_endpoint_validates_and_filters_by_taxonomy(tmp_path, monkeypatch) -> None:
+    import asyncio
+
+    import httpx
+
+    from avior_mediamanagement.app import create_app
+    from test_app import FakeAviorDb, FakeDvbms, empty_library, write_config
+
+    config = tmp_path / "config.yaml"
+    write_config(config)
+    app = create_app(
+        config,
+        tmp_path / "state",
+        client=FakeDvbms(),
+        avior_db=FakeAviorDb(),
+        library_scanner=empty_library,
+        start_scheduler=False,
+        require_auth=True,
+        environment={"ADMIN_PASSWORD": "testpass-1"},
+    )
+    app.state.users.set_password("admin", "testpass-1", must_change_password=False)
+
+    async def fake_search(base_url: str, query: str, **kwargs):
+        return {
+            "rows": [
+                {
+                    "title": "Der Film - Spielfilm, Deutschland 2020",
+                    "channel": "3Sat",
+                    "topic": "Spielfilm",
+                    "description": "Thriller, Deutschland 2020 ...",
+                    "recorded_at": "2026-12-27T20:15:00+00:00",
+                    "duration_minutes": 90,
+                    "imdb_rating": None,
+                    "imdb_votes": None,
+                    "url_website": "https://example.org/film",
+                },
+                {
+                    "title": "Doku - Fernsehfilm, Deutschland 2020",
+                    "channel": "3Sat",
+                    "topic": "Dokumentation",
+                    "description": "Doku ...",
+                    "recorded_at": "2026-12-27T18:15:00+00:00",
+                    "duration_minutes": 45,
+                    "imdb_rating": None,
+                    "imdb_votes": None,
+                    "url_website": "https://example.org/doku",
+                },
+            ],
+            "total": 2,
+            "returned": 2,
+            "warnings": [],
+            "sort": kwargs["sort"],
+            "limit": kwargs["limit"],
+            "offset": kwargs["offset"],
+        }
+
+    monkeypatch.setattr("avior_mediamanagement.app.search_mediathek", fake_search)
+
+    async def scenario() -> None:
+        async with app.router.lifespan_context(app):
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app), base_url="http://test"
+            ) as web:
+                await web.post(
+                    "/api/auth/login",
+                    json={"username": "admin", "password": "testpass-1"},
+                )
+                filters = await web.get("/api/mediathek/filters")
+                assert filters.status_code == 200
+                assert "Thriller" in filters.json()["genres"]
+                assert "Spielfilm" in filters.json()["types"]
+                assert (await web.get("/api/mediathek?genre=Unbekannt")).status_code == 400
+                assert (await web.get("/api/mediathek?type=Unbekannt")).status_code == 400
+                response = await web.get(
+                    "/api/mediathek?genre=Thriller&type=Spielfilm&limit=10"
+                )
+                assert response.status_code == 200
+                body = response.json()
+                assert body["total"] == 1
+                assert [row["title"] for row in body["rows"]] == [
+                    "Der Film - Spielfilm, Deutschland 2020"
+                ]
+                assert body["rows"][0]["genres"] == ["Thriller"]
+                assert body["rows"][0]["types"] == ["Spielfilm"]
+
+    asyncio.run(scenario())

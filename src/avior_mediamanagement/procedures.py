@@ -22,6 +22,7 @@ from pathlib import Path, PurePosixPath
 from typing import Callable, Iterable, Mapping, Sequence
 
 from . import dataquery
+from . import mediathek_taxonomy as mediathek_taxonomy
 from .domain import SKIP_AIRING_ENDED, SKIP_TIMER_MISSING_ON_AIR, EpgEvent
 from .content_genres import first_for_sort, values_from_stored
 from .genres import directory_genre, library_genre, matches
@@ -599,6 +600,28 @@ PROCEDURES: list[dict[str, object]] = [
                 ),
             },
             {
+                "name": "genre",
+                "type": "string",
+                "required": False,
+                "description": (
+                    "Fixed content-genre filter, classified locally after an MVW "
+                    "prefilter. Allowed: "
+                    + ", ".join(mediathek_taxonomy.GENRES)
+                    + "."
+                ),
+            },
+            {
+                "name": "type",
+                "type": "string",
+                "required": False,
+                "description": (
+                    "Fixed programme-type filter, classified locally after an MVW "
+                    "prefilter. Allowed: "
+                    + ", ".join(mediathek_taxonomy.TYPES)
+                    + "."
+                ),
+            },
+            {
                 "name": "min_minutes",
                 "type": "number",
                 "required": False,
@@ -635,8 +658,9 @@ PROCEDURES: list[dict[str, object]] = [
                 "required": False,
                 "default": "recorded-desc",
                 "description": (
-                    "Sort order: `recorded-desc`, `recorded`, `title`, `title-desc`, "
-                    "`channel`, `topic`, `length`, `length-desc`, `imdb-desc`, `imdb`."
+                     "Sort order: `recorded-desc`, `recorded`, `title`, `title-desc`, "
+                     "`channel`, `topic`, `length`, `length-desc`, `imdb-desc`, `imdb`, "
+                     "`genres`, `genres-desc`, `types`, `types-desc`."
                 ),
             },
             {
@@ -667,6 +691,8 @@ PROCEDURES: list[dict[str, object]] = [
                     "imdb_rating": "library IMDb rating or null",
                     "imdb_votes": "votes or null",
                     "url_website": "sender page for the offer",
+                    "genres": "fixed content genres classified from the offer metadata",
+                    "types": "fixed programme types classified from the offer metadata",
                 }
             ],
         },

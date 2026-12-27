@@ -16,6 +16,7 @@ import type {
   LibraryResponse,
   MetadataIndexProgress,
   PoolMoveResult,
+  MediathekFilterOptions,
   MediathekResponse,
   PoolTask,
   PoolTasks,
@@ -548,6 +549,8 @@ export function getMediathek(query: {
   minRating?: number | null;
   maxRating?: number | null;
   future?: boolean;
+  genre?: string | null;
+  type?: string | null;
 }): Promise<MediathekResponse> {
   const params = new URLSearchParams();
   params.set("q", query.q);
@@ -559,11 +562,17 @@ export function getMediathek(query: {
   if (query.minRating != null) params.set("min_rating", String(query.minRating));
   if (query.maxRating != null) params.set("max_rating", String(query.maxRating));
   if (query.future !== undefined) params.set("future", String(query.future));
+  if (query.genre) params.set("genre", query.genre);
+  if (query.type) params.set("type", query.type);
   return request(`/api/mediathek?${params.toString()}`);
 }
 
 export function getMediathekChannels(): Promise<{ channels: string[] }> {
   return request("/api/mediathek/channels");
+}
+
+export function getMediathekFilters(): Promise<MediathekFilterOptions> {
+  return request("/api/mediathek/filters");
 }
 
 export function getMediathekTopics(channel?: string | null): Promise<{ topics: string[] }> {

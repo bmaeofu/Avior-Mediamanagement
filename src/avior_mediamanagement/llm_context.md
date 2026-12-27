@@ -108,7 +108,7 @@ Ein Genre wird in dieser Reihenfolge bestimmt:
 | `planned_recordings` | welche Aufnahmen sind geplant, welche davon neu, welche trotz Kopie | DVBMS-Timer + Media-Library |
 | `plan_summary` | wie viele Sendungen wurden aus welchem Grund nicht geplant | `decisions.json` |
 | `library_search` | welche Aufnahmen gibt es (Titel, Mediapfad, echtes Genre, Auflösung, Audio 5.1/2.0, Dauer, Jahr, Aufnahmedatum, IMDb/TMDB/eigene Bewertung, Log-Status, Mark-Status) | `library-index.json` + Metadatenindex |
-| `mediathek_search` | welche Sendung ist in der Mediathek verfügbar (Suche mit `q` inkl. Feldpräfixen, `channel`, `topic` wie `Spielfilm`, Dauer, IMDb-Bewertung, `future`, Sortierung und Seiten) | MediathekViewWeb |
+| `mediathek_search` | welche Sendung ist in der Mediathek verfügbar (Suche mit `q` inkl. Feldpräfixen, `channel`, `topic` wie `Spielfilm`, feste Filter `genre`/`type`, Dauer, IMDb-Bewertung, `future`, Sortierung und Seiten) | MediathekViewWeb |
 | `film_db_search` | welche Filme/Serien gibt es in der Filmdatenbank (Schauspieler, Regie, Land, Genre, Jahr, Bewertung, Status, Laufzeit, Typ) | Filmdatenbank (`/movie-db`) |
 | `lookup` | gibt es das Werk, läuft es, ist es geplant | EPG-Snapshot + Library + Timer |
 | `recommend_films` | welche Filme ab einer IMDb-Bewertung lohnen, ohne vom Konto gesehene, vorgemerkte oder abgelehnte Titel | `works.sqlite` + `media-marks.sqlite` |

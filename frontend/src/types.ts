@@ -627,9 +627,24 @@ export interface MediathekRow {
   url_cc: string;
   imdb_rating: number | null;
   imdb_votes: number | null;
+  genres: string[];
+  types: string[];
 }
 
-export type MediathekSortField = "channel" | "topic" | "title" | "recorded" | "length" | "imdb";
+export type MediathekSortField =
+  | "channel"
+  | "topic"
+  | "title"
+  | "recorded"
+  | "length"
+  | "imdb"
+  | "genres"
+  | "types";
+
+export interface MediathekFilterOptions {
+  genres: string[];
+  types: string[];
+}
 
 export interface MediathekResponse {
   rows: MediathekRow[];

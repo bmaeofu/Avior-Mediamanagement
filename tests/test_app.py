@@ -5909,6 +5909,7 @@ def test_chat_mediathek_search_passes_topic_and_filters(
             {
                 "topic": "Spielfilm",
                 "channel": "3Sat",
+                "type": "Spielfilm",
                 "min_minutes": 80,
                 "max_minutes": 120,
                 "future": True,
@@ -5932,6 +5933,7 @@ def test_chat_mediathek_search_passes_topic_and_filters(
     assert response.status_code == 200, response.text
     assert captured["topic"] == "Spielfilm"
     assert captured["channel"] == "3Sat"
+    assert captured["program_type"] == "Spielfilm"
     assert captured["min_minutes"] == 80
     assert captured["max_minutes"] == 120
     assert captured["future"] is True
@@ -5941,6 +5943,7 @@ def test_chat_mediathek_search_passes_topic_and_filters(
     body = json.loads(response.json()["reply"])
     assert body["total"] == 1
     assert body["rows"][0]["topic"] == "Spielfilm"
+    assert body["rows"][0]["types"] == ["Spielfilm"]
     assert body["rows"][0]["imdb_rating"] == 7.5
 
 

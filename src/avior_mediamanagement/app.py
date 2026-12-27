@@ -344,10 +344,10 @@ from .mediathek import (
     MediathekError,
     attach_imdb_ratings,
     fetch_mediathek_options,
-    filter_and_sort_imdb,
     imdb_title_candidates,
     search_mediathek,
 )
+from . import mediathek_taxonomy as mediathek_taxonomy
 from .auth import ROLE_ADMIN, ROLE_RO, User, UserStore
 from .auth_service import (
     ACCESS as ACCESS,
@@ -5391,6 +5391,95 @@ def create_app(
             environment_values.get("MEDIATHEKVIEWWEB_URL") or "http://mediathekviewweb:8000"
         ).strip()
 
+    async def run_mediathek_search(
+        *,
+        query: str,
+        sort: str,
+        limit: int,
+        offset: int,
+        min_minutes: float | None = None,
+        max_minutes: float | None = None,
+        future: bool = False,
+        min_rating: float | None = None,
+        max_rating: float | None = None,
+        channel: str | None = None,
+        topic: str | None = None,
+        genre: str | None = None,
+        program_type: str | None = None,
+    ) -> dict[str, object]:
+        """Run one Mediathek query, including the local fixed filters."""
+        sort_field = sort.partition("-")[0]
+        imdb_sort = sort_field == "imdb"
+        taxonomy_sort = sort_field in {"genres", "types"}
+        local_imdb = (
+            imdb_sort or min_rating is not None or max_rating is not None
+        )
+        local_taxonomy = bool(genre or program_type or taxonomy_sort)
+        local = local_imdb or local_taxonomy
+        result = await search_mediathek(
+            mediathek_base_url(),
+            query,
+            sort=(
+                "recorded-desc"
+                if imdb_sort or taxonomy_sort
+                else sort
+            ),
+            limit=5000 if local else limit,
+            offset=0 if local else offset,
+            min_minutes=min_minutes,
+            max_minutes=max_minutes,
+            future=future,
+            channel=channel,
+            topic=topic,
+            genre=genre,
+            program_type=program_type,
+        )
+        ratings = await asyncio.to_thread(service.imdb_ratings_by_title)
+        rows = attach_imdb_ratings(result["rows"], ratings)
+        mediathek_taxonomy.attach_rows(rows)
+        if local:
+            selected = (
+                mediathek_taxonomy.filter_rows(
+                    rows, genre=genre, program_type=program_type
+                )
+                if genre or program_type
+                else rows
+            )
+            if min_rating is not None or max_rating is not None:
+                selected = [
+                    row
+                    for row in selected
+                    if row.get("imdb_rating") is not None
+                    and (min_rating is None or row["imdb_rating"] >= min_rating)
+                    and (max_rating is None or row["imdb_rating"] <= max_rating)
+                ]
+            if imdb_sort:
+                descending = sort.endswith("-desc")
+                present = [
+                    row
+                    for row in selected
+                    if row.get("imdb_rating") is not None
+                ]
+                missing = [
+                    row
+                    for row in selected
+                    if row.get("imdb_rating") is None
+                ]
+                present.sort(
+                    key=lambda row: float(row["imdb_rating"]), reverse=descending
+                )
+                selected = present + missing
+            elif taxonomy_sort:
+                selected = mediathek_taxonomy.sort_rows(selected, sort)
+            if local_taxonomy or min_rating is not None or max_rating is not None:
+                result["total"] = len(selected)
+            page_rows = selected[offset : offset + limit]
+            result["rows"] = page_rows
+            result["returned"] = len(page_rows)
+            result["limit"] = limit
+            result["offset"] = offset
+        return result
+
     @app.get("/api/mediathek")
     async def get_mediathek(
         request: Request,
@@ -5405,44 +5494,46 @@ def create_app(
         max_rating: float | None = None,
         channel: str | None = None,
         topic: str | None = None,
+        genre: str | None = None,
+        type: str | None = None,
     ):
         """Search MediathekViewWeb through the server, never from the browser."""
         if auth.current_user(request) is None:
             raise HTTPException(status_code=401, detail="Anmeldung erforderlich")
-        base_url = mediathek_base_url()
-        imdb_sort = sort.partition("-")[0] == "imdb"
-        local_imdb = imdb_sort or min_rating is not None or max_rating is not None
+        genre_value = mediathek_taxonomy.canonical_genre(genre) if genre else None
+        if genre and genre_value is None:
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    f"Unbekanntes Genre: {genre}; erlaubt: "
+                    + ", ".join(mediathek_taxonomy.GENRES)
+                ),
+            )
+        type_value = mediathek_taxonomy.canonical_type(type) if type else None
+        if type and type_value is None:
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    f"Unbekannter Typ: {type}; erlaubt: "
+                    + ", ".join(mediathek_taxonomy.TYPES)
+                ),
+            )
         try:
-            result = await search_mediathek(
-                base_url,
-                q,
-                sort="recorded-desc" if local_imdb else sort,
-                limit=5000 if local_imdb else limit,
-                offset=0 if local_imdb else offset,
+            return await run_mediathek_search(
+                query=q,
+                sort=sort,
+                limit=limit,
+                offset=offset,
                 min_minutes=min_minutes,
                 max_minutes=max_minutes,
                 future=future,
+                min_rating=min_rating,
+                max_rating=max_rating,
                 channel=channel,
                 topic=topic,
+                genre=genre_value,
+                program_type=type_value,
             )
-            ratings = await asyncio.to_thread(service.imdb_ratings_by_title)
-            attach_imdb_ratings(result["rows"], ratings)
-            if local_imdb:
-                rows, filtered_total = filter_and_sort_imdb(
-                    result["rows"],
-                    min_rating=min_rating,
-                    max_rating=max_rating,
-                    sort=sort,
-                    offset=offset,
-                    limit=limit,
-                )
-                if min_rating is not None or max_rating is not None:
-                    result["total"] = filtered_total
-                result["rows"] = rows
-                result["returned"] = len(result["rows"])
-                result["limit"] = limit
-                result["offset"] = offset
-            return result
         except MediathekError as exc:
             raise HTTPException(status_code=503, detail=str(exc)) from exc
         except httpx.HTTPStatusError as exc:
@@ -5460,6 +5551,13 @@ def create_app(
             return {"channels": await fetch_mediathek_options(mediathek_base_url(), "channels")}
         except (MediathekError, httpx.HTTPError) as exc:
             raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+    @app.get("/api/mediathek/filters")
+    async def get_mediathek_filters(request: Request):
+        """Fixed Mediathek genre and programme-type lists."""
+        if auth.current_user(request) is None:
+            raise HTTPException(status_code=401, detail="Anmeldung erforderlich")
+        return mediathek_taxonomy.filter_options()
 
     @app.get("/api/mediathek/topics")
     async def get_mediathek_topics(request: Request, channel: str | None = None):
@@ -7710,6 +7808,24 @@ def create_app(
             limit = max(1, min(100, number(arguments.get("limit"), 20)))
             offset = max(0, number(arguments.get("offset"), 0))
             sort = str(arguments.get("sort") or "recorded-desc").strip() or "recorded-desc"
+            genre_raw = str(arguments.get("genre") or "").strip()
+            genre_value = mediathek_taxonomy.canonical_genre(genre_raw) if genre_raw else None
+            if genre_raw and genre_value is None:
+                return {
+                    "error": f"Unbekanntes Genre '{genre_raw}'",
+                    "hint": "Erlaubt: " + ", ".join(mediathek_taxonomy.GENRES),
+                    "rows": [],
+                    "total": 0,
+                }
+            type_raw = str(arguments.get("type") or "").strip()
+            type_value = mediathek_taxonomy.canonical_type(type_raw) if type_raw else None
+            if type_raw and type_value is None:
+                return {
+                    "error": f"Unbekannter Typ '{type_raw}'",
+                    "hint": "Erlaubt: " + ", ".join(mediathek_taxonomy.TYPES),
+                    "rows": [],
+                    "total": 0,
+                }
             optional_numbers = {
                 key: (
                     decimal(arguments[key], 0.0)
@@ -7718,24 +7834,22 @@ def create_app(
                 )
                 for key in ("min_minutes", "max_minutes", "min_rating", "max_rating")
             }
-            min_rating = optional_numbers["min_rating"]
-            max_rating = optional_numbers["max_rating"]
-            local_imdb = sort.partition("-")[0] == "imdb" or min_rating is not None or max_rating is not None
             future_value = arguments.get("future")
             if isinstance(future_value, str):
                 future = future_value.strip().lower() in {"1", "true", "yes", "ja"}
             else:
                 future = bool(future_value)
             try:
-                result = await search_mediathek(
-                    mediathek_base_url(),
-                    str(arguments.get("q") or ""),
-                    sort="recorded-desc" if local_imdb else sort,
-                    limit=5000 if local_imdb else limit,
-                    offset=0 if local_imdb else offset,
+                result = await run_mediathek_search(
+                    query=str(arguments.get("q") or ""),
+                    sort=sort,
+                    limit=limit,
+                    offset=offset,
                     min_minutes=optional_numbers["min_minutes"],
                     max_minutes=optional_numbers["max_minutes"],
                     future=future,
+                    min_rating=optional_numbers["min_rating"],
+                    max_rating=optional_numbers["max_rating"],
                     channel=(
                         str(arguments["channel"]).strip()
                         if arguments.get("channel")
@@ -7746,24 +7860,12 @@ def create_app(
                         if arguments.get("topic")
                         else None
                     ),
+                    genre=genre_value,
+                    program_type=type_value,
                 )
             except (MediathekError, httpx.HTTPError) as exc:
                 return {"error": f"Mediathek nicht erreichbar: {exc}", "rows": [], "total": 0}
-            ratings = await asyncio.to_thread(service.imdb_ratings_by_title)
-            rows = attach_imdb_ratings(result["rows"], ratings)
-            if local_imdb:
-                rows, filtered_total = filter_and_sort_imdb(
-                    rows,
-                    min_rating=min_rating,
-                    max_rating=max_rating,
-                    sort=sort,
-                    offset=offset,
-                    limit=limit,
-                )
-                if min_rating is not None or max_rating is not None:
-                    result["total"] = filtered_total
-            else:
-                rows = rows[offset : offset + limit]
+            rows = result["rows"]
             return {
                 "total": result["total"],
                 "returned": len(rows),
@@ -7781,6 +7883,8 @@ def create_app(
                         "imdb_rating": row["imdb_rating"],
                         "imdb_votes": row["imdb_votes"],
                         "url_website": row["url_website"],
+                        "genres": row.get("genres", []),
+                        "types": row.get("types", []),
                     }
                     for row in rows
                 ],

@@ -16,9 +16,11 @@ from typing import Any
 
 import httpx
 
+from . import mediathek_taxonomy as taxonomy
 from .procedures import _query_terms
 
 ALL_FIELDS = ("channel", "topic", "title", "description")
+TAXONOMY_FIELDS = ("topic", "title", "description")
 SORT_FIELDS = {
     "name": "title",
     "channel": "channel",
@@ -94,6 +96,8 @@ def build_mediathek_queries(
     *,
     channel: str | None = None,
     topic: str | None = None,
+    genre: str | None = None,
+    program_type: str | None = None,
 ) -> tuple[list[dict[str, Any]], list[str], list[str]]:
     """Combine the free-text query with the view's channel and topic filters.
 
@@ -107,6 +111,14 @@ def build_mediathek_queries(
         if not text:
             continue
         entry = {"fields": [field], "query": text}
+        if entry not in queries:
+            queries.append(entry)
+    # MVW combines entries with different field sets with AND and entries
+    # sharing a field set with OR. The fixed genre/type aliases therefore form
+    # one OR-group over topic/title/description; a selected channel, topic or
+    # free-text query stays in its own group and still narrows the result.
+    for term in taxonomy.search_terms(genre=genre, program_type=program_type):
+        entry = {"fields": list(TAXONOMY_FIELDS), "query": term}
         if entry not in queries:
             queries.append(entry)
     return queries, excludes, warnings
@@ -242,6 +254,7 @@ def normalize_result(payload: dict[str, Any], excludes: Sequence[str] = ()) -> d
             }
         )
     info = result.get("queryInfo") or {}
+    taxonomy.attach_rows(rows)
     return {
         "rows": rows,
         "total": int(info.get("totalResults") or 0),
@@ -284,38 +297,79 @@ async def search_mediathek(
     future: bool = False,
     channel: str | None = None,
     topic: str | None = None,
+    genre: str | None = None,
+    program_type: str | None = None,
     transport: httpx.AsyncTransport | None = None,
 ) -> dict[str, Any]:
-    """Query MVW with only allow-listed fields and bounded pagination."""
-    queries, excludes, warnings = build_mediathek_queries(query, channel=channel, topic=topic)
+    """Query MVW with only allow-listed fields and bounded pagination.
+
+    MVW caps one page at 1000 rows. When a caller needs the larger candidate
+    set used by local filtering, this loops over pages in 1000-row steps.
+    """
+    queries, excludes, warnings = build_mediathek_queries(
+        query,
+        channel=channel,
+        topic=topic,
+        genre=genre,
+        program_type=program_type,
+    )
     sort_by, sort_order = _sort_parts(sort)
+    requested_limit = max(1, min(5000, int(limit)))
+    start_offset = max(0, min(100_000, int(offset)))
     payload: dict[str, Any] = {
         "queries": queries,
         "sortBy": sort_by,
         "sortOrder": sort_order,
         "future": future,
-        "offset": max(0, min(100_000, int(offset))),
-        "size": max(1, min(5000, int(limit))),
+        "offset": start_offset,
+        "size": requested_limit,
     }
     if min_minutes is not None:
         payload["duration_min"] = max(0, int(min_minutes)) * 60
     if max_minutes is not None:
         payload["duration_max"] = max(0, int(max_minutes)) * 60
 
+    rows: list[dict[str, Any]] = []
+    total = 0
+    query_info: dict[str, Any] = {}
+    first = True
+    request_offset = start_offset
+    remaining = requested_limit
     async with httpx.AsyncClient(
         base_url=base_url, timeout=10.0, trust_env=False, transport=transport
     ) as client:
-        response = await client.post("/api/query", json=payload)
-    if response.status_code == 503:
-        raise MediathekError("MediathekViewWeb is indexing; please retry")
-    response.raise_for_status()
-    result = normalize_result(response.json(), excludes)
-    result.update(
-        {
-            "warnings": warnings,
-            "sort": sort,
-            "limit": payload["size"],
-            "offset": payload["offset"],
-        }
-    )
-    return result
+        while remaining > 0:
+            page_size = min(1000, remaining)
+            page_payload = {**payload, "offset": request_offset, "size": page_size}
+            response = await client.post("/api/query", json=page_payload)
+            if response.status_code == 503:
+                raise MediathekError("MediathekViewWeb is indexing; please retry")
+            response.raise_for_status()
+            body = response.json()
+            if first:
+                page = normalize_result(body, excludes)
+                total = page["total"]
+                query_info = page["query_info"]
+                first = False
+            else:
+                page = normalize_result(body, excludes)
+            rows.extend(page["rows"])
+            raw_results = ((body.get("result") or {}).get("results")) or []
+            raw_count = len(raw_results)
+            if raw_count < page_size or raw_count == 0:
+                break
+            request_offset += raw_count
+            remaining -= raw_count
+            if total and request_offset >= total:
+                break
+    rows = rows[:requested_limit]
+    return {
+        "rows": rows,
+        "total": total,
+        "returned": len(rows),
+        "query_info": query_info,
+        "warnings": warnings,
+        "sort": sort,
+        "limit": requested_limit,
+        "offset": start_offset,
+    }
