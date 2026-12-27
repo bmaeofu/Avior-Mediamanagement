@@ -159,7 +159,7 @@ PROCEDURES: list[dict[str, object]] = [
         "parameters": [],
         "returns": {
             "prevented_by_acceptable_copy": "airings not recorded because an acceptable copy is in the library - this is the answer to that question",
-            "prevented_by_acceptable_copy_detail": "the same count split by resolution",
+            "prevented_by_acceptable_copy_detail": "the same count split by reason",
             "prevented_by_timer_cap": "airings not recorded because the movie already has its two timers",
             "prevented_by_started_airing": "airings that had already ended, or were on air without a timer",
             "added": "timers this plan creates",
@@ -2219,7 +2219,7 @@ def plan_summary(decisions: Iterable[Mapping[str, object]]) -> dict[str, object]
     copy_reasons = {
         reason: count
         for reason, count in skipped.items()
-        if reason.startswith("an existing copy already matches")
+        if _is_acceptable_copy_skip(reason)
     }
     return {
         "prevented_by_acceptable_copy": sum(copy_reasons.values()),
@@ -2235,6 +2235,21 @@ def plan_summary(decisions: Iterable[Mapping[str, object]]) -> dict[str, object]
         "skipped_by_reason": dict(skipped.most_common()),
         "reasons": dict(reasons.most_common(15)),
     }
+
+
+def _is_acceptable_copy_skip(reason: str) -> bool:
+    """Whether a skip reason says an existing copy keeps the airing out.
+
+    The planner phrases that verdict several ways: an exact or unknown-quality
+    match, a healthy copy at the airing's quality, and a better copy that Avior-Go
+    would keep instead of the new recording.
+    """
+    return (
+        reason == "acceptable existing movie"
+        or reason == "a copy at this quality is already in the library"
+        or reason.startswith("an existing copy already matches")
+        or reason.endswith("; discarded")
+    )
 
 
 def count_known_genres(

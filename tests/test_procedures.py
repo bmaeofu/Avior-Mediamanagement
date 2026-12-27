@@ -706,16 +706,38 @@ def test_the_plan_summary_counts_the_skip_reasons() -> None:
         [
             {"timer_action": "skip", "timer_reason": "an existing copy already matches at 1280x720"},
             {"timer_action": "skip", "timer_reason": "an existing copy already matches at 1280x720"},
+            {"timer_action": "skip", "timer_reason": "acceptable existing movie"},
+            {"timer_action": "skip", "timer_reason": "a copy at this quality is already in the library"},
+            {
+                "timer_action": "skip",
+                "timer_reason": (
+                    "existing copy is 5.1 at 1920x1080; the airing offers stereo "
+                    "at 1280x720; discarded"
+                ),
+            },
             {"timer_action": "skip", "timer_reason": "max_open_timers_per_movie reached"},
+            {
+                "timer_action": "skip",
+                "timer_reason": "another airing of this movie is the better recording",
+            },
             {"timer_action": "add", "timer_reason": "new matching movie"},
             {"timer_action": "keep", "timer_reason": "timer already scheduled"},
         ]
     )
 
-    assert summary["decisions"] == 5
-    assert summary["by_action"]["skip"] == 3
-    assert summary["skipped_by_reason"]["an existing copy already matches at 1280x720"] == 2
+    assert summary["decisions"] == 9
+    assert summary["by_action"]["skip"] == 7
+    assert summary["prevented_by_acceptable_copy"] == 5
+    assert summary["prevented_by_acceptable_copy_detail"] == {
+        "an existing copy already matches at 1280x720": 2,
+        "acceptable existing movie": 1,
+        "a copy at this quality is already in the library": 1,
+        "existing copy is 5.1 at 1920x1080; the airing offers stereo at 1280x720; discarded": 1,
+    }
     assert summary["skipped_by_reason"]["max_open_timers_per_movie reached"] == 1
+    assert (
+        summary["skipped_by_reason"]["another airing of this movie is the better recording"] == 1
+    )
     assert "add" in summary["by_action"]
 
 
