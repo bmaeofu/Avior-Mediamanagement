@@ -1923,7 +1923,7 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
               :disabled="!library.seriesName.value?.trim()"
               @click="library.onRefreshSeriesGuide()"
             >
-              {{ t("Refresh guide") }}
+              {{ t("Reload episode overview") }}
             </v-btn>
           </div>
         </FilterBar>
