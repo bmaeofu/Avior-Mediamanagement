@@ -1002,7 +1002,7 @@ export const de: Record<string, string> = {
   "Open in the overview": "In der Übersicht öffnen",
   "Open in planning": "In der Planung öffnen",
   "Open in timers": "Geplante Aufnahmen öffnen",
-  "Reload episode overview": "Folgenübersicht neu laden",
+  "Reload episode overview": "Staffel/Episoden Info laden",
   "Open in the series area": "Im Serien-Bereich öffnen",
   "Episodes from": "Folgen ab",
   "Episodes to": "Folgen bis",
