@@ -87,14 +87,17 @@ export interface ResourceState {
 }
 
 export interface MovieDbSearchRequest {
-  query: string;
+  query?: string;
+  filters?: Record<string, string>;
   nonce: number;
 }
 
 /** The film database iframe target; the nonce forces a reload on repeat clicks. */
 export function movieDbIframeSrc(search: MovieDbSearchRequest | null): string {
   if (search === null) return "/movie-db/";
-  const params = new URLSearchParams({ q: search.query, _: String(search.nonce) });
+  const params = new URLSearchParams(search.filters ?? {});
+  if (search.query) params.set("q", search.query);
+  params.set("_", String(search.nonce));
   return `/movie-db/?${params.toString()}`;
 }
 
@@ -147,6 +150,11 @@ export function useCoreData(deps: UseCoreDataDeps) {
 
   function openFilmInMovieDb(query: string): void {
     movieDbSearch.value = { query, nonce: Date.now() };
+    activeTab.value = "movie-db";
+  }
+
+  function openMovieDbWithFilters(filters: Record<string, string>): void {
+    movieDbSearch.value = { filters, nonce: Date.now() };
     activeTab.value = "movie-db";
   }
 
@@ -666,6 +674,7 @@ export function useCoreData(deps: UseCoreDataDeps) {
     activeTab,
     movieDbSearch,
     openFilmInMovieDb,
+    openMovieDbWithFilters,
     session,
     authReady,
     deployHash,

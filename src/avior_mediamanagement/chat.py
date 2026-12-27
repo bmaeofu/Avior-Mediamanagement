@@ -774,6 +774,14 @@ die unbelegte Zeile oder korrigiere die Zahl, statt die Antwort zu senden.
     `number` - niemals eine laufende Nummerierung der Liste, die wie eine
     Folgennummer aussieht, aber keine ist. `number: null` heißt: der Dateiname
     trägt keine Nummer; dann nennst du nur den Titel.
+    Fragen wie "wie viele Staffeln mit wie vielen Episoden gibt es bei X"
+    beantwortest du mit `series_episodes(name=X)` und den strukturierten Feldern
+    `season_count`, `seasons` (je Eintrag `{{season, episodes}}` aus der
+    Bibliothek), `episodes_without_season` sowie `guide_seasons` und
+    `guide_episode_count`, wenn die Folgenübersicht vorhanden ist. Zähle die
+    Staffeln nicht selbst aus der Episodenliste; nenne die Zahlen direkt aus
+    diesen Feldern. Ist `guide_pending` true, sag dass die vollständige
+    Folgenübersicht noch geladen wird.
     Jede Aufnahme, die du nennst, nennst du mit ihrem `path` aus dem Ergebnis -
     genau so, wie er dort steht. Eine Aufnahme ohne Pfad aus dem Ergebnis nennst
     du nicht. Der Pfad ist die Probe: der Dienst prüft deine Antwort dagegen und

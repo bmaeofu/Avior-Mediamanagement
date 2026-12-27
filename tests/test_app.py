@@ -4990,6 +4990,45 @@ def test_pending_view_filters_apply_resolution_audio_and_length() -> None:
     assert [row["name"] for row in by_audio_and_length["recordings"]] == ["film"]
 
 
+def test_a_row_with_null_audio_is_enriched_from_the_log(tmp_path: Path) -> None:
+    config_path = tmp_path / "config.yaml"
+    write_config(config_path)
+    app = create_app(
+        config_path,
+        tmp_path / "state",
+        client=FakeDvbms(),
+        library_scanner=empty_library,
+        start_scheduler=False,
+    )
+    video = tmp_path / "surround.mkv"
+    video.write_bytes(b"")
+    video.with_suffix(".log").write_text(
+        "Das Erste HD (AC3,deu) 09/11/2026\n"
+        "20:15:01 / 00:00:01 (~ 0,62 MB) PID 5356: AC3 Audio 5.1, 48 khz, 448 kbps\n"
+        "20:15:02 / 00:00:10 (~ 5 MB) Errors: 0\n",
+        encoding="utf-8",
+    )
+
+    async def run():
+        async with app.router.lifespan_context(app):
+            row = {
+                "name": "surround",
+                "path": str(video),
+                "resolution": "1280x720",
+                "duration_minutes": 90,
+                "year": 2020,
+                "recorded_at": "2026-11-09T20:15",
+                "errors": 0,
+                "log_status": "current",
+                "audio": None,
+            }
+            enriched = app.state.timer_service.with_quality({"recordings": [row]})
+            return enriched["recordings"][0]
+
+    row = asyncio.run(run())
+    assert row["audio"] == "5.1"
+
+
 def test_a_missing_log_falls_back_to_the_probe_for_quality(tmp_path) -> None:
     from avior_mediamanagement.probe import MediaFacts
 

@@ -40,6 +40,8 @@ def test_the_prompt_routes_film_database_and_audio_questions_to_tools() -> None:
     assert "schauspieler" in prompt
     assert 'audio="5.1"' in prompt or 'audio: "5.1"' in prompt
     assert "content_genre" in prompt
+    assert "season_count" in prompt
+    assert "guide_seasons" in prompt
     assert "film_db_search" in {
         entry["function"]["name"] for entry in tools_for(True)
     }

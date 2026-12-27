@@ -1635,6 +1635,53 @@ def test_library_series_deduplicates_year_variants_for_known_episode() -> None:
     )
     assert {row["season"] for row in nested["library"]} == {4}
 
+def test_series_episodes_reports_per_season_counts_and_guide_counts() -> None:
+    from avior_mediamanagement.config import load_config
+    from avior_mediamanagement.series_catalog import EpisodeGuide
+
+    patterns = load_config("config.example.yaml", {}).series.episode_patterns
+    library = [
+        replace(
+            recording("Babylon Berlin (1)"),
+            path=Path("/media/tv/SerienHD/Babylon Berlin/Staffel 1/Babylon Berlin (1).mkv"),
+        ),
+        replace(
+            recording("Babylon Berlin (2)"),
+            path=Path("/media/tv/SerienHD/Babylon Berlin/Staffel 1/Babylon Berlin (2).mkv"),
+        ),
+        replace(
+            recording("Babylon Berlin (3)"),
+            path=Path("/media/tv/SerienHD/Babylon Berlin/Staffel 2/Babylon Berlin (3).mkv"),
+        ),
+    ]
+    guide = EpisodeGuide.from_entries(
+        [
+            {"running": 1, "season": 1, "episode": 1, "title": "Ep eins"},
+            {"running": 2, "season": 1, "episode": 2, "title": "Ep zwei"},
+            {"running": 3, "season": 2, "episode": 1, "title": "Ep drei"},
+        ]
+    )
+
+    result = series_episodes(
+        "Babylon Berlin",
+        decisions=[],
+        timer_rows=[],
+        library=library,
+        patterns=patterns,
+        episode_guide=guide,
+        today=date(2026, 12, 27),
+    )
+
+    assert result["season_count"] == 2
+    assert result["seasons"] == [
+        {"season": 1, "episodes": 2},
+        {"season": 2, "episodes": 1},
+    ]
+    assert result["guide_seasons"] == result["seasons"]
+    assert result["guide_episode_count"] == 3
+    assert result["episodes_without_season"] == 0
+
+
 def test_library_series_hides_a_work_with_one_recording() -> None:
     """One recording is a film; only two distinct episodes make a series."""
     import avior_mediamanagement.procedures as procedures_module

@@ -31,7 +31,7 @@ import {
   resolutionScore,
   TYPING_PAUSE_MS,
 } from "./formatters";
-import type { SeriesPreset } from "../queryJump";
+import type { LibraryPreset, SeriesPreset } from "../queryJump";
 import type { MarksState } from "./useMarks";
 
 /** A cleared text field emits null, not ""; every filter read goes through here. */
@@ -1079,6 +1079,35 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
     void loadSeriesCatalog();
   }
 
+  function openLibraryWith(preset: LibraryPreset): void {
+    librarySection.value = "all";
+    libraryQuery.value = preset.query;
+    libraryFrom.value = preset.from;
+    libraryTo.value = preset.to;
+    libraryGenre.value = preset.genre;
+    libraryContentGenre.value = preset.contentGenre;
+    libraryResolution.value = preset.resolution;
+    libraryAudio.value = preset.audio;
+    libraryStatus.value = preset.logStatus;
+    libraryMarkStatus.value = preset.markStatus;
+    libraryMinMinutes.value = preset.minMinutes;
+    libraryMaxMinutes.value = preset.maxMinutes;
+    libraryYearFrom.value = preset.yearFrom;
+    libraryYearTo.value = preset.yearTo;
+    libraryMinRating.value = preset.minRating;
+    libraryMaxRating.value = preset.maxRating;
+    libraryMinOwnRating.value = preset.minOwnRating;
+    libraryMaxOwnRating.value = preset.maxOwnRating;
+    libraryMinTmdbRating.value = preset.minTmdbRating;
+    libraryMaxTmdbRating.value = preset.maxTmdbRating;
+    libraryOffset.value = 0;
+    suppressSortWatch = true;
+    librarySortField.value = preset.sortField;
+    librarySortDescending.value = preset.sortDescending;
+    suppressSortWatch = false;
+    void loadLibrary(true);
+  }
+
   function openSeriesWith(preset: SeriesPreset): void {
     librarySection.value = "series";
     seriesCatalogQuery.value = preset.query;
@@ -1470,6 +1499,7 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
     onSeriesCatalogFilterChange,
     onSeriesCatalogQuery,
     clearSeriesCatalogFilters,
+    openLibraryWith,
     openSeriesWith,
     seriesCatalogPage,
     openSeriesEpisodes,

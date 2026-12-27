@@ -44,7 +44,7 @@ npm run dev -w client          # Vite :5173, Proxy /api → :3000
 - `/api/auth/status` und `/api/auth/me` (nur noch Abfragen; kein Login, keine Nutzerverwaltung)
 - Jede Anfrage braucht die Kopfzeilen `x-user-id`, `x-user-name`, `x-user-email`, `x-user-groups` (vom Proxy der Hauptanwendung); ohne `x-user-id` → 401
 - `/api/admin/backfill` (Admin; `?force=1` = alle, `?omdb_limit=N` begrenzt OMDb-Aufrufe/Tag; reichert land/regisseure/autoren/cast/Bewertungen nach)
-- `/api/collection` (GET mit Filtern: `q, text, genre, land, regisseur, jahr, tmdb_min, imdb_min, medientyp, sort`; Marken-Filter kommen als `ids`/`exclude_ids` und die Sortierung `bewertung` als `order_ids` vom Proxy, der sie aus den Marken der Hauptanwendung berechnet; POST mit `{tmdb_id, medientyp, source?, tmdb_bewertung?, imdb_bewertung?}` + `?skip_omdb=1`; POST `/custom` für manuelle Einträge; GET `/facets` → `{laender, regisseure, jahre}`)
+- `/api/collection` (GET mit Filtern: `q, text, genre, land, regisseur, schauspieler, jahr, tmdb_min, tmdb_max, imdb_min, imdb_max, rating_min, status, medientyp, runtime_min, runtime_max, fehlt, sort`; Marken-Filter kommen als `ids`/`exclude_ids` und die Sortierung `bewertung` als `order_ids` vom Proxy, der sie aus den Marken der Hauptanwendung berechnet; POST mit `{tmdb_id, medientyp, source?, tmdb_bewertung?, imdb_bewertung?}` + `?skip_omdb=1`; POST `/custom` für manuelle Einträge; GET `/facets` → `{laender, regisseure, jahre, schauspieler, genres}`)
 - `/api/movies/:tmdbId/play` (Wiedergabe-URLs aus `datei_pfade`; ohne gespeicherten Pfad Live-Abfrage der Kodi-DB; Ziele/Templates in `server/src/playback.ts`)
 
 ## Deployment (unRAID + Komodo)

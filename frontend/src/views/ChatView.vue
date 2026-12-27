@@ -17,7 +17,7 @@ import {
   prettyResult,
 } from "../composables/useChatState";
 import { t, tn, tServer } from "../i18n";
-import { queryJumpFor, type QueryJump } from "../queryJump";
+import { toolJumpFor, type QueryJump } from "../queryJump";
 import type { ChatMessage } from "../types";
 
 const { core, chat, overview, planning, library } = useAppState();
@@ -27,6 +27,8 @@ interface MessageActions {
   hint: string;
   jump: QueryJump | null;
   handoff: string | null;
+  filmDb: Record<string, string> | null;
+  filmDbLabel: string;
 }
 
 // Every answer keeps its own jump: the tool calls of one turn are not visible
@@ -34,12 +36,26 @@ interface MessageActions {
 // operator asks something else. The buttons sit under their own answer.
 const messageActions = computed<MessageActions[]>(() =>
   chat.chatMessages.value.map((message: ChatMessage) => {
-    const empty: MessageActions = { label: "", hint: "", jump: null, handoff: null };
+    const empty: MessageActions = {
+      label: "",
+      hint: "",
+      jump: null,
+      handoff: null,
+      filmDb: null,
+      filmDbLabel: "",
+    };
     if (message.role !== "assistant") return empty;
     const calls = (message.tool_calls ?? []).filter((call) => call.ok);
-    const query = [...calls].reverse().find((call) => call.name === "query");
-    const jump = query
-      ? queryJumpFor(query, { channels: planning.decisionChannels.value })
+    const queryCall = [...calls].reverse().find((call) => call.name === "query");
+    const listCall =
+      queryCall ??
+      [...calls]
+        .reverse()
+        .find((call) =>
+          ["library_search", "planned_recordings", "lookup"].includes(call.name),
+        );
+    const jump = listCall
+      ? toolJumpFor(listCall, { channels: planning.decisionChannels.value })
       : null;
     const episodes = [...calls]
       .reverse()
@@ -47,6 +63,22 @@ const messageActions = computed<MessageActions[]>(() =>
     const handoff = episodes
       ? String(episodes.arguments.name ?? "").trim() || null
       : null;
+    const canOpenFilmDb = core.visibleTabs.value.some(
+      (tab) => tab.value === "movie-db",
+    );
+    const filmCall = canOpenFilmDb
+      ? [...calls].reverse().find((call) => call.name === "film_db_search")
+      : undefined;
+    let filmDb: Record<string, string> | null = null;
+    if (filmCall) {
+      const filters: Record<string, string> = {};
+      for (const [key, value] of Object.entries(filmCall.arguments ?? {})) {
+        if (key === "limit" || key === "offset" || value == null) continue;
+        const text = String(value).trim();
+        if (text) filters[key] = text;
+      }
+      if (Object.keys(filters).length) filmDb = filters;
+    }
     let label = "";
     let hint = "";
     if (jump) {
@@ -58,12 +90,21 @@ const messageActions = computed<MessageActions[]>(() =>
         label =
           jump.target === "overview"
             ? t("Open in the overview")
-            : jump.target === "series"
-              ? t("Open in the series area")
-              : t("Open in planning");
+            : jump.target === "library"
+              ? t("Open in the Media Library")
+              : jump.target === "series"
+                ? t("Open in the series area")
+                : t("Open in planning");
       }
     }
-    return { label, hint, jump, handoff };
+    return {
+      label,
+      hint,
+      jump,
+      handoff,
+      filmDb,
+      filmDbLabel: filmDb ? t("Open in the film database") : "",
+    };
   }),
 );
 
@@ -72,6 +113,11 @@ function openQueryJump(jump: QueryJump | null): void {
   if (jump.target === "overview") {
     core.activeTab.value = "overview";
     overview.openWithPreset(jump.preset);
+    return;
+  }
+  if (jump.target === "library") {
+    core.activeTab.value = "library";
+    library.openLibraryWith(jump.preset);
     return;
   }
   if (jump.target === "series") {
@@ -87,6 +133,11 @@ function openEpisodeHandoff(name: string | null): void {
   if (!name) return;
   core.activeTab.value = "library";
   library.openSeriesEpisodes(name);
+}
+
+function openFilmDb(filters: Record<string, string> | null): void {
+  if (!filters) return;
+  core.openMovieDbWithFilters(filters);
 }
 </script>
 
@@ -344,7 +395,8 @@ function openEpisodeHandoff(name: string | null): void {
               message.role === 'assistant' &&
               (messageActions[index].label ||
                 messageActions[index].hint ||
-                messageActions[index].handoff)
+                messageActions[index].handoff ||
+                messageActions[index].filmDb)
             "
             class="chat-tools chat-jump"
           >
@@ -370,6 +422,16 @@ function openEpisodeHandoff(name: string | null): void {
               @click="openEpisodeHandoff(messageActions[index].handoff)"
             >
               {{ t("Show episodes") }}
+            </v-btn>
+            <v-btn
+              v-if="messageActions[index].filmDb"
+              size="small"
+              variant="outlined"
+              rounded="pill"
+              prepend-icon="mdi-movie-open-star-outline"
+              @click="openFilmDb(messageActions[index].filmDb)"
+            >
+              {{ messageActions[index].filmDbLabel }}
             </v-btn>
           </div>
 

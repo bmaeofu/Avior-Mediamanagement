@@ -199,6 +199,7 @@ export const de: Record<string, string> = {
   "IANA timezone": "IANA-Zeitzone",
   "In the guide": "Im Programm",
   "In the library": "In der Bibliothek",
+  "Open in the Media Library": "In der Media Library öffnen",
   "Include list": "Include-Liste",
   Identity: "Identität",
   Include: "Aufnehmen",
@@ -997,6 +998,7 @@ export const de: Record<string, string> = {
 
   // Chat
   "Result from {name} — {summary}": "Ergebnis von {name} — {summary}",
+  "Open in the film database": "In der Filmdatenbank öffnen",
   "Open in the overview": "In der Übersicht öffnen",
   "Open in planning": "In der Planung öffnen",
   "Open in the series area": "Im Serien-Bereich öffnen",

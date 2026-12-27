@@ -13,7 +13,10 @@
  * cannot express is dropped; the table headers sort anyway.
  */
 
-import type { SeriesCatalogSortField } from "./composables/useLibraryState";
+import type {
+  LibrarySortField,
+  SeriesCatalogSortField,
+} from "./composables/useLibraryState";
 import type { GlobalSortField } from "./composables/useOverviewState";
 
 export interface OverviewPreset {
@@ -55,8 +58,33 @@ export interface SeriesPreset {
   sortDescending: boolean;
 }
 
+export interface LibraryPreset {
+  query: string;
+  from: string;
+  to: string;
+  genre: string | null;
+  contentGenre: string | null;
+  resolution: string | null;
+  audio: string | null;
+  logStatus: string | null;
+  markStatus: string | null;
+  minMinutes: string;
+  maxMinutes: string;
+  yearFrom: string;
+  yearTo: string;
+  minRating: string;
+  maxRating: string;
+  minOwnRating: string;
+  maxOwnRating: string;
+  minTmdbRating: string;
+  maxTmdbRating: string;
+  sortField: LibrarySortField | null;
+  sortDescending: boolean;
+}
+
 export type QueryJump =
   | { target: "overview"; preset: OverviewPreset; unsupported: string[] }
+  | { target: "library"; preset: LibraryPreset; unsupported: string[] }
   | { target: "planning"; preset: PlanningPreset; unsupported: string[] }
   | { target: "series"; preset: SeriesPreset; unsupported: string[] };
 
@@ -68,6 +96,8 @@ export interface QueryCallLike {
 export interface QueryJumpOptions {
   /** Channel names the Planning tab offers; a free-form channel does not map. */
   channels?: readonly string[];
+  /** Clock used for relative day filters in jump builders (tests pass a fixed date). */
+  now?: Date;
 }
 
 /** The genre words both the Overview and the query use. */
@@ -592,6 +622,192 @@ function planningJump(
   // The planning table sorts by its own headers; a query order is dropped, it
   // never changes which airings match.
   return { target: "planning", preset, unsupported };
+}
+
+function textArg(args: Record<string, unknown>, key: string): string {
+  return String(args[key] ?? "").trim();
+}
+
+function numericArg(args: Record<string, unknown>, key: string): string {
+  const value = args[key];
+  if (value === undefined || value === null || value === "") return "";
+  if (typeof value === "number" && Number.isFinite(value)) return String(value);
+  return String(value).trim();
+}
+
+const LIBRARY_SORTS: Record<string, { field: LibrarySortField; descending: boolean }> = {
+  name: { field: "title", descending: false },
+  "name-desc": { field: "title", descending: true },
+  episode: { field: "episode", descending: false },
+  "episode-desc": { field: "episode", descending: true },
+  year: { field: "year", descending: false },
+  "year-desc": { field: "year", descending: true },
+  genre: { field: "genre", descending: false },
+  "genre-desc": { field: "genre", descending: true },
+  content_genre: { field: "content_genre", descending: false },
+  "content_genre-desc": { field: "content_genre", descending: true },
+  log: { field: "log", descending: false },
+  "log-desc": { field: "log", descending: true },
+  length: { field: "length", descending: false },
+  "length-desc": { field: "length", descending: true },
+  duration: { field: "length", descending: true },
+  "duration-asc": { field: "length", descending: false },
+  resolution: { field: "resolution", descending: false },
+  "resolution-desc": { field: "resolution", descending: true },
+  audio: { field: "audio", descending: false },
+  "audio-desc": { field: "audio", descending: true },
+  errors: { field: "errors", descending: false },
+  "errors-desc": { field: "errors", descending: true },
+  imdb: { field: "imdb", descending: false },
+  "imdb-desc": { field: "imdb", descending: true },
+  recorded: { field: "recorded", descending: false },
+  "recorded-desc": { field: "recorded", descending: true },
+};
+
+function localDay(now: Date, offset = 0): string {
+  const value = new Date(now.getFullYear(), now.getMonth(), now.getDate() + offset);
+  const year = value.getFullYear();
+  const month = String(value.getMonth() + 1).padStart(2, "0");
+  const day = String(value.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
+function librarySearchJump(
+  args: Record<string, unknown>,
+  options: QueryJumpOptions,
+): QueryJump {
+  const now = options.now ?? new Date();
+  const days = smallInt(args.days, 0);
+  const fromDate = textArg(args, "from_date");
+  const preset: LibraryPreset = {
+    query: textArg(args, "q"),
+    from: fromDate || (days !== null && days > 0 ? localDay(now, -days) : ""),
+    to: textArg(args, "to_date"),
+    genre: textArg(args, "kind") || null,
+    contentGenre: textArg(args, "content_genre") || null,
+    resolution: textArg(args, "resolution") || null,
+    audio: textArg(args, "audio") || null,
+    logStatus: textArg(args, "log_status") || null,
+    markStatus: textArg(args, "mark_status") || null,
+    minMinutes: numericArg(args, "min_minutes"),
+    maxMinutes: numericArg(args, "max_minutes"),
+    yearFrom: numericArg(args, "year_from"),
+    yearTo: numericArg(args, "year_to"),
+    minRating: numericArg(args, "min_rating"),
+    maxRating: numericArg(args, "max_rating"),
+    minOwnRating: numericArg(args, "min_mark_rating"),
+    maxOwnRating: numericArg(args, "max_mark_rating"),
+    minTmdbRating: numericArg(args, "min_tmdb_rating"),
+    maxTmdbRating: numericArg(args, "max_tmdb_rating"),
+    sortField: null,
+    sortDescending: false,
+  };
+  const sort = LIBRARY_SORTS[textArg(args, "sort")];
+  if (sort) {
+    preset.sortField = sort.field;
+    preset.sortDescending = sort.descending;
+  }
+  return { target: "library", preset, unsupported: [] };
+}
+
+function plannedRecordingsJump(
+  args: Record<string, unknown>,
+  options: QueryJumpOptions,
+): QueryJump {
+  const now = options.now ?? new Date();
+  const from = textArg(args, "from") || localDay(now);
+  const to = textArg(args, "to") || shiftDay(from, 6);
+  const preset: PlanningPreset = {
+    title: textArg(args, "q"),
+    from,
+    to,
+    channel: null,
+    ruleAction: "all",
+    timerPlan: "all",
+    type: "all",
+  };
+  const unsupported: string[] = [];
+  const rawChannel = textArg(args, "channel");
+  if (rawChannel) {
+    const channels = options.channels ?? [];
+    const exact = channels.find(
+      (name) => name.toLowerCase() === rawChannel.toLowerCase(),
+    );
+    const partial = channels.filter((name) =>
+      name.toLowerCase().includes(rawChannel.toLowerCase()),
+    );
+    if (exact) preset.channel = exact;
+    else if (partial.length === 1) preset.channel = partial[0];
+    else if (channels.length === 0) preset.channel = rawChannel;
+    else unsupported.push("channel");
+  }
+  const kind = textArg(args, "kind").toLowerCase();
+  if (kind === "spielfilm") preset.type = "films";
+  else if (kind === "krimi" || kind === "doku") unsupported.push("kind");
+  else if (kind && kind !== "serie" && kind !== "musik" && kind !== "unterhaltung") {
+    unsupported.push("kind");
+  }
+  return { target: "planning", preset, unsupported };
+}
+
+function lookupJump(args: Record<string, unknown>): QueryJump | null {
+  const query = textArg(args, "q");
+  if (!query) return null;
+  const from = textArg(args, "from");
+  const to = textArg(args, "to");
+  const onlyMissing = args.only_missing === true || String(args.only_missing ?? "").toLowerCase() === "true";
+  const unsupported: string[] = [];
+  if (onlyMissing) unsupported.push("only_missing");
+  const scope = textArg(args, "scope") || "all";
+  if (scope === "epg") {
+    return {
+      target: "planning",
+      preset: {
+        title: query,
+        from,
+        to,
+        channel: null,
+        ruleAction: "all",
+        timerPlan: "all",
+        type: "all",
+      },
+      unsupported,
+    };
+  }
+  const preset: OverviewPreset = {
+    query,
+    from,
+    to,
+    genre: null,
+    minMinutes: "",
+    maxMinutes: "",
+    yearFrom: "",
+    yearTo: "",
+    minRating: "",
+    maxRating: "",
+    minOwnRating: "",
+    maxOwnRating: "",
+    minTmdbRating: "",
+    maxTmdbRating: "",
+    sortField: null,
+    sortDescending: false,
+  };
+  const kind = textArg(args, "kind").toLowerCase();
+  if (GENRES[kind]) preset.genre = kind;
+  return { target: "overview", preset, unsupported };
+}
+
+export function toolJumpFor(
+  call: QueryCallLike | null | undefined,
+  options: QueryJumpOptions = {},
+): QueryJump | null {
+  if (!call) return null;
+  if (call.name === "query") return queryJumpFor(call, options);
+  const args = call.arguments ?? {};
+  if (call.name === "library_search") return librarySearchJump(args, options);
+  if (call.name === "planned_recordings") return plannedRecordingsJump(args, options);
+  if (call.name === "lookup") return lookupJump(args);
+  return null;
 }
 
 export function queryJumpFor(

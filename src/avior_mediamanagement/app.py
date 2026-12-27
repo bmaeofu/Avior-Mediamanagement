@@ -3047,7 +3047,7 @@ class TimerApplication:
                 or not row.get("year")
                 or not row.get("recorded_at")
                 or "errors" not in row
-                or "audio" not in row
+                or not row.get("audio")
                 or str(row.get("log_status") or "").casefold() in {"", "unknown"}
             )
             if not needs:
@@ -7263,24 +7263,41 @@ def create_app(
         if name == "series_episodes":
             metadata_worker = service.library_metadata_worker
             timer_rows = await all_timer_rows()
+            series_name = str(arguments.get("name") or "")
+            patterns = service.config.series.episode_patterns
+            catalog_key = series_key(series_name, patterns)
+            guide = service.series_catalog.get(catalog_key)
+            if (
+                guide is None or guide.needs_refresh
+            ) and not service.series_catalog.is_pending(catalog_key):
+                asyncio.create_task(
+                    asyncio.to_thread(
+                        service.series_catalog.ensure, catalog_key, series_name
+                    )
+                )
 
             def series_detail():
                 with metadata_worker.lock:
                     return procedures_module.series_episodes(
-                        str(arguments.get("name") or ""),
+                        series_name,
                         decisions=service.last_decisions,
                         timer_rows=timer_rows,
                         library=movies,
-                        patterns=service.config.series.episode_patterns,
+                        patterns=patterns,
                         indexed_metadata=metadata_worker.rows,
+                        episode_guide=guide,
                         # 500 is the procedure's own cap: a chat answer about "the newest"
                         # needs the end of the list, and a default of 100 hid it.
                         limit=number(arguments.get("limit"), 500),
+                        # The container runs in UTC; "ahead" has to mean ahead of the
+                        # operator's day, not ahead of Greenwich.
                         today=today,
                     )
 
             result = await asyncio.to_thread(series_detail)
             result["freshness"] = service.freshness()
+            if guide is None or guide.needs_refresh:
+                result["guide_pending"] = True
             return service.with_play_links(result)
         if name == "include_broadcast":
             resolved = procedures_module.resolve_include(
@@ -7428,8 +7445,10 @@ def create_app(
                     )
 
             result = await asyncio.to_thread(search)
+            # Chat rows must carry the audio layout (5.1/2.0) even for
+            # recordings missing from the metadata index or still in the pool.
             result = await asyncio.to_thread(
-                service.with_quality, result, username, read_metadata=False
+                service.with_quality, result, username, read_metadata=True
             )
             result["freshness"] = service.freshness()
             result["scanned_at"] = (

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { queryJumpFor, type QueryCallLike } from "./queryJump";
+import { queryJumpFor, toolJumpFor, type QueryCallLike } from "./queryJump";
 
 function call(arguments_: Record<string, unknown>): QueryCallLike {
   return { name: "query", arguments: arguments_ };
@@ -273,6 +273,107 @@ describe("queryJumpFor", () => {
       queryJumpFor({ name: "lookup", arguments: { q: "x" } }),
     ).toBeNull();
     expect(queryJumpFor(call({ source: "unknown" }))).toBeNull();
+  });
+
+  it("maps library_search filters onto the Media Library view", () => {
+    const jump = toolJumpFor({
+      name: "library_search",
+      arguments: {
+        q: "Wilsberg",
+        kind: "krimi",
+        content_genre: "Krimi",
+        resolution: "1920x1080",
+        audio: "5.1",
+        log_status: "current",
+        mark_status: "not_seen",
+        from_date: "2026-01-01",
+        to_date: "2026-12-31",
+        year_from: 2015,
+        year_to: 2026,
+        min_minutes: 30,
+        max_minutes: 120,
+        min_rating: 7,
+        max_rating: 9,
+        min_mark_rating: 4,
+        max_mark_rating: 5,
+        min_tmdb_rating: 6,
+        max_tmdb_rating: 8,
+        sort: "audio-desc",
+      },
+    });
+    if (jump?.target !== "library") throw new Error("expected the library view");
+    expect(jump.unsupported).toEqual([]);
+    expect(jump.preset).toMatchObject({
+      query: "Wilsberg",
+      genre: "krimi",
+      contentGenre: "Krimi",
+      resolution: "1920x1080",
+      audio: "5.1",
+      logStatus: "current",
+      markStatus: "not_seen",
+      from: "2026-01-01",
+      to: "2026-12-31",
+      yearFrom: "2015",
+      yearTo: "2026",
+      minMinutes: "30",
+      maxMinutes: "120",
+      minRating: "7",
+      maxRating: "9",
+      minOwnRating: "4",
+      maxOwnRating: "5",
+      minTmdbRating: "6",
+      maxTmdbRating: "8",
+      sortField: "audio",
+      sortDescending: true,
+    });
+  });
+
+  it("maps planned_recordings onto the timer planning view", () => {
+    const jump = toolJumpFor(
+      {
+        name: "planned_recordings",
+        arguments: {
+          from: "2026-12-01",
+          to: "2026-12-07",
+          q: "Tatort",
+          channel: "Das Erste",
+          kind: "spielfilm",
+        },
+      },
+      { channels: ["Das Erste HD", "ZDF HD"] },
+    );
+    if (jump?.target !== "planning") throw new Error("expected planning");
+    expect(jump.unsupported).toEqual([]);
+    expect(jump.preset).toMatchObject({
+      title: "Tatort",
+      from: "2026-12-01",
+      to: "2026-12-07",
+      channel: "Das Erste HD",
+      type: "films",
+    });
+  });
+
+  it("maps lookup questions onto Overview or Planning", () => {
+    const overview = toolJumpFor({
+      name: "lookup",
+      arguments: { q: "Stralsund", kind: "krimi", from: "2026-01-01" },
+    });
+    if (overview?.target !== "overview") throw new Error("expected overview");
+    expect(overview.preset).toMatchObject({
+      query: "Stralsund",
+      genre: "krimi",
+      from: "2026-01-01",
+    });
+
+    const planning = toolJumpFor({
+      name: "lookup",
+      arguments: { q: "Tatort", scope: "epg", from: "2026-12-01" },
+    });
+    if (planning?.target !== "planning") throw new Error("expected planning");
+    expect(planning.preset).toMatchObject({
+      title: "Tatort",
+      from: "2026-12-01",
+    });
   });
 
   it("returns nothing when the filter is not valid JSON", () => {

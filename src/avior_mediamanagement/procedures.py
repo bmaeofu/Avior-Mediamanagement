@@ -175,10 +175,13 @@ PROCEDURES: list[dict[str, object]] = [
         "path": "/api/series-episodes",
         "summary": "Every episode of one series: in the library, planned, upcoming.",
         "description": (
-            "Answers 'is the film X in the media library' for a series and 'which "
-            "episodes of X exist'. The service reduces both sides to the series key "
-            "and returns three lists: library (recordings with path), planned "
-            "(timers), airing (upcoming broadcasts with their rule decision). "
+            "Answers 'is the film X in the media library' for a series, 'which "
+            "episodes of X exist' and 'how many seasons with how many episodes'. "
+            "The service reduces both sides to the series key, returns library "
+            "(recordings with path), planned (timers), airing (upcoming broadcasts "
+            "with their rule decision), and per-season counts in `seasons`, "
+            "`season_count`, `episodes_without_season` plus the cached guide "
+            "distribution in `guide_seasons`/`guide_episode_count` when available. "
             "Counting one list means answering from that list, not from memory."
         ),
         "parameters": [
@@ -202,6 +205,11 @@ PROCEDURES: list[dict[str, object]] = [
             "library_count": "episodes recorded",
             "planned_count": "episodes with a timer",
             "airing_count": "episodes still to air",
+            "seasons": "library episodes grouped by season: [{season, episodes}]",
+            "season_count": "number of seasons present in the library",
+            "episodes_without_season": "library rows whose season could not be determined",
+            "guide_seasons": "complete season/episode distribution from the cached episode guide, when available",
+            "guide_episode_count": "episodes in the cached guide, 0 when no guide is available",
             "library": "name, path and resolution per recording",
             "planned": "start, channel and title per timer",
             "airing": "start, channel, title, rule and plan per broadcast",
@@ -1868,6 +1876,33 @@ def series_episodes(
             str(row.get("episode") or "").casefold(),
         )
     )
+    season_totals: dict[int, int] = collections.defaultdict(int)
+    episodes_without_season = 0
+    for row in library_rows:
+        season = row.get("season")
+        if isinstance(season, int) and season > 0:
+            season_totals[season] += 1
+        else:
+            episodes_without_season += 1
+    seasons = [
+        {"season": season, "episodes": count}
+        for season, count in sorted(season_totals.items())
+    ]
+    guide_seasons: list[dict[str, int]] = []
+    if isinstance(episode_guide, EpisodeGuide):
+        guide_counts: dict[int, set[int]] = {}
+        for entry in episode_guide.entries:
+            try:
+                season = int(entry["season"])
+                episode = int(entry["episode"])
+            except (KeyError, TypeError, ValueError):
+                continue
+            if season > 0:
+                guide_counts.setdefault(season, set()).add(episode)
+        guide_seasons = [
+            {"season": season, "episodes": len(episodes)}
+            for season, episodes in sorted(guide_counts.items())
+        ]
 
     cap = max(1, min(limit, 500))
     start = max(0, offset)
@@ -1894,6 +1929,11 @@ def series_episodes(
         "library_count": len(library_rows),
         "planned_count": len(planned),
         "airing_count": len(airing),
+        "seasons": seasons,
+        "season_count": len(seasons),
+        "episodes_without_season": episodes_without_season,
+        "guide_seasons": guide_seasons,
+        "guide_episode_count": sum(entry["episodes"] for entry in guide_seasons),
         "library": library_page,
         "planned": planned_page,
         "airing": airing_page,
