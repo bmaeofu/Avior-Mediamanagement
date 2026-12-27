@@ -1915,6 +1915,16 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
             >
               {{ t("Show episodes") }}
             </v-btn>
+            <v-btn
+              v-if="isAdmin"
+              variant="outlined"
+              color="primary"
+              :loading="library.seriesGuideRefreshing.value"
+              :disabled="!library.seriesName.value?.trim()"
+              @click="library.onRefreshSeriesGuide()"
+            >
+              {{ t("Refresh guide") }}
+            </v-btn>
           </div>
         </FilterBar>
 

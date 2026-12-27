@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import time
 from pathlib import Path
 
 from avior_mediamanagement.series_catalog import (
+    GUIDE_REFRESH_SECONDS,
     EpisodeGuide,
     SeriesEpisodeCatalog,
     SeriesRatingCatalog,
@@ -618,7 +620,7 @@ def test_catalog_does_not_retry_checked_seasonless_guide(
             """
             INSERT INTO series_episode_guide
                 (series_key, name, source_url, episodes_json, fetched_at, season_checked)
-            VALUES (?, ?, ?, ?, 1, 1)
+            VALUES (?, ?, ?, ?, ?, 1)
             """,
             (
                 "seasonless",
@@ -627,6 +629,7 @@ def test_catalog_does_not_retry_checked_seasonless_guide(
                 __import__("json").dumps(
                     [{"running": 1, "season": 0, "episode": 1, "title": "Folge"}]
                 ),
+                time.time(),
             ),
         )
         connection.commit()
@@ -639,6 +642,62 @@ def test_catalog_does_not_retry_checked_seasonless_guide(
     assert guide is not None and guide.needs_refresh is False
     assert catalog.ensure("seasonless", "Seasonless") is False
     assert called == []
+
+
+def test_catalog_refreshes_guide_after_ttl_and_on_force(
+    tmp_path: Path, monkeypatch
+) -> None:
+    catalog = SeriesEpisodeCatalog(tmp_path / "library-metadata.sqlite")
+    entries = [{"running": 1, "season": 1, "episode": 1, "title": "Pilot"}]
+    with __import__("sqlite3").connect(catalog.path) as connection:
+        connection.execute(
+            """
+            INSERT INTO series_episode_guide
+                (series_key, name, source_url, episodes_json, fetched_at)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (
+                "pilot",
+                "Pilot",
+                "https://example.test/guide",
+                __import__("json").dumps(entries),
+                time.time(),
+            ),
+        )
+        connection.commit()
+    called: list[str] = []
+    monkeypatch.setattr(
+        "avior_mediamanagement.series_catalog.SOURCES",
+        (
+            (
+                "test",
+                lambda name, _timeout: (
+                    called.append(name),
+                    ("https://example.test/guide", entries),
+                )[1],
+            ),
+        ),
+    )
+
+    fresh = catalog.get("pilot")
+    assert fresh is not None and fresh.needs_refresh is False
+    assert catalog.ensure("pilot", "Pilot") is False
+    assert called == []
+
+    with __import__("sqlite3").connect(catalog.path) as connection:
+        connection.execute(
+            "UPDATE series_episode_guide SET fetched_at = ? WHERE series_key = ?",
+            (time.time() - GUIDE_REFRESH_SECONDS - 1, "pilot"),
+        )
+        connection.commit()
+    stale = catalog.get("pilot")
+    assert stale is not None and stale.needs_refresh is True
+    assert catalog.ensure("pilot", "Pilot") is True
+    assert called == ["Pilot"]
+    assert catalog.get("pilot").needs_refresh is False
+
+    assert catalog.ensure("pilot", "Pilot", force=True) is True
+    assert called == ["Pilot", "Pilot"]
 
 
 def test_find_series_url_prefers_exact_slug(monkeypatch) -> None:

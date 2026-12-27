@@ -419,6 +419,16 @@ export function getSeriesEpisodes(
   );
 }
 
+export function refreshSeriesGuide(
+  name: string,
+): Promise<{ refreshed: boolean; pending?: boolean; series: string; key: string }> {
+  return request("/api/library/series/guide-refresh", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ name }),
+  });
+}
+
 export interface LibraryQuery {
   q?: string;
   kind?: string | null;

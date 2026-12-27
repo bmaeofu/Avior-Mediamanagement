@@ -2708,6 +2708,34 @@ def test_the_library_filters_by_rating_from_the_works_copy(tmp_path: Path) -> No
     assert invalid.status_code == 400
 
 
+def test_series_episodes_flags_guide_for_unresolved_new_episode() -> None:
+    from avior_mediamanagement.series_catalog import EpisodeGuide
+
+    movie = replace(recording("SOKO 5113 - Unbekannt"), modified=1_000.0)
+    metadata = {
+        movie.path.as_posix(): {
+            "video_mtime": 1_000.0,
+            "recorded_at": "2026-11-02T20:15:00",
+        }
+    }
+    guide = EpisodeGuide.from_entries(
+        [{"season": 1, "episode": 1, "title": "Bekannt"}],
+        fetched_at=datetime(2026, 11, 1, 20, 15).timestamp(),
+    )
+    result = series_episodes(
+        "SOKO 5113",
+        decisions=[],
+        timer_rows=[],
+        library=[movie],
+        patterns=(),
+        indexed_metadata=metadata,
+        episode_guide=guide,
+        today=date(2026, 11, 2),
+    )
+
+    assert result["guide_needs_refresh"] is True
+
+
 def test_the_newest_recordings_follow_the_recording_date() -> None:
     """The episode number is not the recording date; a series is a trap here."""
     newer, older = (

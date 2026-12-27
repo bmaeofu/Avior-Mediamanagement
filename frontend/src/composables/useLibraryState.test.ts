@@ -32,6 +32,7 @@ vi.mock("../api", () => ({
     }
   },
   getSeriesEpisodes: vi.fn(),
+  refreshSeriesGuide: vi.fn(),
   moveLibrary: vi.fn(),
   rescanLibrary: vi.fn(),
   undoLibraryMove: vi.fn(),
@@ -223,6 +224,28 @@ describe("useLibraryState library sorting", () => {
     await vi.waitFor(() =>
       expect(state.librarySuggestionItems.value).toEqual(["Soko Leipzig"]),
     );
+  });
+
+  it("refreshing the guide forces the fetch and reloads the series", async () => {
+    vi.mocked(api.refreshSeriesGuide).mockResolvedValue({
+      refreshed: true,
+      pending: false,
+      series: "Alpha",
+      key: "alpha",
+    });
+    vi.mocked(api.getSeriesEpisodes).mockResolvedValue({
+      series: "Alpha",
+      library_count: 0,
+      library: [],
+    } as unknown as SeriesResponse);
+    const state = useLibraryState();
+    state.seriesName.value = "Alpha";
+
+    await state.onRefreshSeriesGuide();
+
+    expect(api.refreshSeriesGuide).toHaveBeenCalledWith("Alpha");
+    expect(api.getSeriesEpisodes).toHaveBeenCalled();
+    expect(state.seriesGuideRefreshing.value).toBe(false);
   });
 
   it("a cleared seriesLimit falls back to 100 and keeps the page count finite", () => {

@@ -795,6 +795,10 @@ SOURCES = (
     ("imdb.com", fetch_imdb),
 )
 
+# A cached guide is refreshed on its next view after this interval, so new
+# seasons eventually appear without a manual database edit.
+GUIDE_REFRESH_SECONDS = 7 * 24 * 60 * 60
+
 
 def _guide_title(tag: str, body: str) -> str:
     named = _ITEMPROP_NAME.search(body)
@@ -844,6 +848,7 @@ class EpisodeGuide:
     by_running: Mapping[int, tuple[int, int]]
     by_title: Mapping[str, tuple[tuple[int, int], ...]]
     needs_refresh: bool = False
+    fetched_at: float | None = None
 
     @classmethod
     def from_entries(
@@ -851,6 +856,7 @@ class EpisodeGuide:
         raw: object,
         *,
         needs_refresh: bool = False,
+        fetched_at: float | None = None,
     ) -> "EpisodeGuide | None":
         if not isinstance(raw, list):
             return None
@@ -884,6 +890,7 @@ class EpisodeGuide:
             by_running=by_running,
             by_title={key: tuple(pairs) for key, pairs in titles.items()},
             needs_refresh=needs_refresh,
+            fetched_at=fetched_at,
         )
 
     def lookup(
@@ -994,8 +1001,8 @@ class SeriesEpisodeCatalog:
     def get(self, series_key: str) -> EpisodeGuide | None:
         with sqlite3.connect(self.path) as connection:
             row = connection.execute(
-                "SELECT episodes_json, season_checked FROM series_episode_guide "
-                "WHERE series_key = ?",
+                "SELECT episodes_json, season_checked, fetched_at "
+                "FROM series_episode_guide WHERE series_key = ?",
                 (series_key,),
             ).fetchone()
         if row is None:
@@ -1006,23 +1013,40 @@ class SeriesEpisodeCatalog:
             return None
         if not isinstance(raw, list):
             return None
+        try:
+            fetched_at = float(row[2])
+        except (TypeError, ValueError):
+            fetched_at = None
         needs_refresh = any(
             not isinstance(item, dict) or "title" not in item for item in raw
         )
         if not needs_refresh and not _has_season_info(raw) and not bool(row[1]):
             needs_refresh = True
-        return EpisodeGuide.from_entries(raw, needs_refresh=needs_refresh)
+        if (
+            not needs_refresh
+            and fetched_at is not None
+            and time.time() - fetched_at >= GUIDE_REFRESH_SECONDS
+        ):
+            needs_refresh = True
+        return EpisodeGuide.from_entries(
+            raw, needs_refresh=needs_refresh, fetched_at=fetched_at
+        )
 
     def is_pending(self, series_key: str) -> bool:
         return series_key in self._pending
 
-    def ensure(self, series_key: str, name: str) -> bool:
-        """Fetch and store once. Returns True if a fetch was started now."""
+    def ensure(self, series_key: str, name: str, *, force: bool = False) -> bool:
+        """Fetch and store once. Returns True if a fetch was started now.
+
+        `force` skips the cache check for the explicit refresh button; a
+        pending fetch is still not started twice.
+        """
         if not series_key or not name:
             return False
-        existing = self.get(series_key)
-        if existing is not None and not existing.needs_refresh:
-            return False
+        if not force:
+            existing = self.get(series_key)
+            if existing is not None and not existing.needs_refresh:
+                return False
         with self._lock:
             if series_key in self._pending:
                 return False

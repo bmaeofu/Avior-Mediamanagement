@@ -1478,6 +1478,33 @@ def test_series_episodes_route_uses_txt_title_before_series_field(tmp_path: Path
         "Mikroben",
     }
 
+def test_series_guide_refresh_endpoint_forces_one_series(
+    tmp_path: Path, monkeypatch
+) -> None:
+    app, _seen = _movie_db_app(tmp_path)
+    calls: list[tuple[str, str, bool]] = []
+
+    def fake_ensure(key: str, name: str, *, force: bool = False) -> bool:
+        calls.append((key, name, force))
+        return True
+
+    monkeypatch.setattr(app.state.timer_service.series_catalog, "ensure", fake_ensure)
+
+    async def scenario(web):
+        await web.post(
+            "/api/auth/login", json={"username": "admin", "password": "startpasswort-1"}
+        )
+        return await web.post(
+            "/api/library/series/guide-refresh", json={"name": "Jenseits der Spree"}
+        )
+
+    response = asyncio.run(_run(app, scenario))
+
+    assert response.status_code == 200, response.text
+    assert response.json()["refreshed"] is True
+    assert calls == [("jenseitsderspree", "Jenseits der Spree", True)]
+
+
 def test_metadata_filter_marks_partial_results_until_backfill_finishes(tmp_path: Path) -> None:
     media = tmp_path / "media"
     media.mkdir()

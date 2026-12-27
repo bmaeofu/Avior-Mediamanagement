@@ -538,6 +538,12 @@ class SeriesRatingRequest(BaseModel):
     imdb_id: str | None = None
 
 
+class SeriesGuideRefreshRequest(BaseModel):
+    """Force-fetch the cached episode guide of one series."""
+
+    name: str
+
+
 class LibraryMarkScopeRequest(BaseModel):
     """Rating and watch status for every episode of a series or one season."""
 
@@ -6530,6 +6536,30 @@ def create_app(
         require_library_admin(request)
         return dict(service.series_rating_prefill)
 
+    @app.post("/api/library/series/guide-refresh")
+    async def post_library_series_guide_refresh(
+        payload: SeriesGuideRefreshRequest, request: Request
+    ):
+        """Force a fresh episode-guide fetch for one series."""
+        require_library_admin(request)
+        name = payload.name.strip()
+        if not name:
+            raise HTTPException(status_code=422, detail="name is required")
+        patterns = service.config.series.episode_patterns
+        key = series_key(name, patterns)
+        if not key:
+            raise HTTPException(status_code=422, detail="the name has no usable identity")
+        if service.series_catalog.is_pending(key):
+            return {"refreshed": False, "pending": True, "series": name, "key": key}
+        refreshed = await asyncio.to_thread(
+            service.series_catalog.ensure, key, name, force=True
+        )
+        if not refreshed:
+            raise HTTPException(
+                status_code=502, detail="Keine Episodenübersicht gefunden"
+            )
+        return {"refreshed": True, "pending": False, "series": name, "key": key}
+
     @app.get("/api/library/scrape-discrepancies")
     async def get_library_scrape_discrepancies(
         request: Request,
@@ -7135,12 +7165,6 @@ def create_app(
         # the running-number rows keep no season until a reload.
         catalog_key = series_key(name, patterns)
         guide = service.series_catalog.get(catalog_key)
-        if (guide is None or guide.needs_refresh) and not service.series_catalog.is_pending(
-            catalog_key
-        ):
-            asyncio.create_task(
-                asyncio.to_thread(service.series_catalog.ensure, catalog_key, name)
-            )
 
         def series_detail() -> dict[str, object]:
             with metadata_worker.lock:
@@ -7160,11 +7184,22 @@ def create_app(
                 )
             result["freshness"] = service.freshness()
             enriched = service.with_quality(service.with_play_links(result), mark_user)
-            if guide is None or guide.needs_refresh:
+            if (
+                guide is None
+                or guide.needs_refresh
+                or bool(result.pop("guide_needs_refresh", False))
+            ):
                 enriched["guide_pending"] = True
             return enriched
 
-        return await asyncio.to_thread(series_detail)
+        result = await asyncio.to_thread(series_detail)
+        if result.get("guide_pending") and not service.series_catalog.is_pending(
+            catalog_key
+        ):
+            asyncio.create_task(
+                asyncio.to_thread(service.series_catalog.ensure, catalog_key, name)
+            )
+        return result
 
     async def run_chat_tool(
         name: str,
@@ -7282,14 +7317,6 @@ def create_app(
             patterns = service.config.series.episode_patterns
             catalog_key = series_key(series_name, patterns)
             guide = service.series_catalog.get(catalog_key)
-            if (
-                guide is None or guide.needs_refresh
-            ) and not service.series_catalog.is_pending(catalog_key):
-                asyncio.create_task(
-                    asyncio.to_thread(
-                        service.series_catalog.ensure, catalog_key, series_name
-                    )
-                )
 
             def series_detail():
                 with metadata_worker.lock:
@@ -7311,8 +7338,20 @@ def create_app(
 
             result = await asyncio.to_thread(series_detail)
             result["freshness"] = service.freshness()
-            if guide is None or guide.needs_refresh:
+            if (
+                guide is None
+                or guide.needs_refresh
+                or bool(result.pop("guide_needs_refresh", False))
+            ):
                 result["guide_pending"] = True
+            if result.get("guide_pending") and not service.series_catalog.is_pending(
+                catalog_key
+            ):
+                asyncio.create_task(
+                    asyncio.to_thread(
+                        service.series_catalog.ensure, catalog_key, series_name
+                    )
+                )
             return service.with_play_links(result)
         if name == "include_broadcast":
             resolved = procedures_module.resolve_include(

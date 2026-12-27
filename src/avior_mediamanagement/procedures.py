@@ -1958,6 +1958,24 @@ def series_episodes(
     }
     if newest_recorded:
         result["newest_recorded"] = newest_recorded
+    if (
+        isinstance(episode_guide, EpisodeGuide)
+        and not episode_guide.needs_refresh
+        and episode_guide.fetched_at is not None
+    ):
+        for row in library_rows:
+            if row.get("season") is not None and row.get("episode_in_season") is not None:
+                continue
+            recorded_at = row.get("recorded_at")
+            if not isinstance(recorded_at, str) or not recorded_at:
+                continue
+            try:
+                recorded_moment = datetime.fromisoformat(recorded_at).timestamp()
+            except ValueError:
+                continue
+            if recorded_moment > episode_guide.fetched_at:
+                result["guide_needs_refresh"] = True
+                break
     # A count that is larger than the list is the trap that produced "the newest
     # episode is 937": the list had been cut at 100 rows, and its last row was
     # reported as the end of the series.

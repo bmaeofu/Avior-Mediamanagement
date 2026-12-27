@@ -14,6 +14,7 @@ import {
   startGenresPrefill,
   HttpRequestError,
   getSeriesEpisodes,
+  refreshSeriesGuide,
   moveLibrary,
   rescanLibrary,
   undoLibraryMove,
@@ -1233,6 +1234,28 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
     void onLoadSeries();
   }
 
+  const seriesGuideRefreshing = ref(false);
+
+  async function onRefreshSeriesGuide(): Promise<void> {
+    const name = (seriesName.value || seriesResult.value?.series || "").trim();
+    if (!name || seriesGuideRefreshing.value) return;
+    seriesGuideRefreshing.value = true;
+    seriesError.value = "";
+    if (seriesGuideRetryTimer !== null) {
+      window.clearTimeout(seriesGuideRetryTimer);
+      seriesGuideRetryTimer = null;
+    }
+    seriesGuidePolls = 0;
+    try {
+      await refreshSeriesGuide(name);
+      await onLoadSeries(false);
+    } catch (error) {
+      seriesError.value = errorMessage(error);
+    } finally {
+      seriesGuideRefreshing.value = false;
+    }
+  }
+
   // --- Safe media moves & undo (admin only) ---
   const libraryMove = ref<{ sources: string[]; series: boolean; label: string } | null>(null);
   const libraryMoveOpen = ref(false);
@@ -1518,6 +1541,8 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
     refreshSeriesSuggestions,
     onLoadSeries,
     useSuggestion,
+    seriesGuideRefreshing,
+    onRefreshSeriesGuide,
 
     // Safe media moves & undo
     libraryMove,
