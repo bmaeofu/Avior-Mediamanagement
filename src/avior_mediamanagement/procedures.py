@@ -556,7 +556,10 @@ PROCEDURES: list[dict[str, object]] = [
             "the broadcasters' streaming catalogue (MediathekViewWeb), not the Media-"
             "Library: a hit here is watchable online, not recorded and has no recording "
             "path. Never use library_search for a Mediathek question. Rows carry the "
-            "library's IMDb rating where the title is already in the library."
+            "library's IMDb rating where the title is already in the library. The "
+            "Mediathek has a broadcaster topic list; `Spielfilm` is a valid topic "
+            "(as are `Spielfilm-Highlights`, `Spielfilme` and `Spielfilme für Familien`) "
+            "and is not a film-database content genre."
         ),
         "parameters": [
             {
@@ -565,15 +568,83 @@ PROCEDURES: list[dict[str, object]] = [
                 "required": False,
                 "default": "",
                 "description": (
-                    "Optional title, topic or channel fragment; omit for the current "
-                    "Mediathek offers. A `channel:` prefix narrows to one sender."
+                    "Optional search text. Supports quoted phrases, `|` for OR, "
+                    "`!term` to exclude locally, and field prefixes `channel:`, "
+                    "`topic:`, `title:` and `description:` (for example "
+                    "`topic:Spielfilm`, `channel:3Sat`, `title:Tatort`). Omit for "
+                    "the current Mediathek offers; combine with the explicit "
+                    "channel, topic, duration, future and rating filters."
                 ),
+            },
+            {
+                "name": "channel",
+                "type": "string",
+                "required": False,
+                "description": (
+                    "Only offers from this sender as listed in the Mediathek channel "
+                    "list (e.g. `3Sat`, `ZDF`, `ARD`, `ARTE.DE`). This is a MVW "
+                    "sender name, not necessarily the EPG channel name."
+                ),
+            },
+            {
+                "name": "topic",
+                "type": "string",
+                "required": False,
+                "description": (
+                    "Only offers in this broadcaster topic as listed by MVW. "
+                    "Examples: `Spielfilm`, `Spielfilm-Highlights`, `Spielfilme`, "
+                    "`Spielfilme für Familien`, `Tatort`. Use `Spielfilm` for "
+                    "'Spielfilme in der Mediathek'; topics are sender-maintained "
+                    "categories, not content genres."
+                ),
+            },
+            {
+                "name": "min_minutes",
+                "type": "number",
+                "required": False,
+                "description": "Only offers at least this many minutes long.",
+            },
+            {
+                "name": "max_minutes",
+                "type": "number",
+                "required": False,
+                "description": "Only offers at most this many minutes long.",
             },
             {
                 "name": "min_rating",
                 "type": "number",
                 "required": False,
                 "description": "Only offers whose library IMDb rating is at least this (omit for any).",
+            },
+            {
+                "name": "max_rating",
+                "type": "number",
+                "required": False,
+                "description": "Only offers whose library IMDb rating is at most this (omit for any).",
+            },
+            {
+                "name": "future",
+                "type": "boolean",
+                "required": False,
+                "default": False,
+                "description": "Include upcoming broadcasts (default only offers already available).",
+            },
+            {
+                "name": "sort",
+                "type": "string",
+                "required": False,
+                "default": "recorded-desc",
+                "description": (
+                    "Sort order: `recorded-desc`, `recorded`, `title`, `title-desc`, "
+                    "`channel`, `topic`, `length`, `length-desc`, `imdb-desc`, `imdb`."
+                ),
+            },
+            {
+                "name": "offset",
+                "type": "integer",
+                "required": False,
+                "default": 0,
+                "description": "Number of matching offers to skip (use for later pages).",
             },
             {
                 "name": "limit",
@@ -585,6 +656,7 @@ PROCEDURES: list[dict[str, object]] = [
         ],
         "returns": {
             "total": "every offer that matches - answer counting questions with this",
+            "warnings": "terms MVW could not evaluate (e.g. unsupported field prefixes)",
             "rows": [
                 {
                     "title": "offer title as listed by the sender",

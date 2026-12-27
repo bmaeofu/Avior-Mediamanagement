@@ -5862,6 +5862,88 @@ def test_the_proxy_translates_the_watch_status_filter_into_ids(tmp_path: Path) -
     assert rating.url.params["ids"] == "-1"
 
 
+def test_chat_mediathek_search_passes_topic_and_filters(
+    tmp_path: Path, monkeypatch
+) -> None:
+    import json
+    import avior_mediamanagement.app as app_module
+
+    app, _seen = _movie_db_app(tmp_path, with_chat=True)
+    captured: dict[str, object] = {}
+
+    async def fake_search(base_url: str, query: str, **kwargs):
+        captured.update(base_url=base_url, query=query, **kwargs)
+        return {
+            "rows": [
+                {
+                    "title": "Der Film",
+                    "channel": "3Sat",
+                    "topic": "Spielfilm",
+                    "recorded_at": "2026-12-27T20:15:00+00:00",
+                    "duration_minutes": 95,
+                    "imdb_rating": 7.5,
+                    "imdb_votes": 100,
+                    "url_website": "https://example.org/film",
+                }
+            ],
+            "total": 1,
+            "returned": 1,
+            "warnings": [],
+            "sort": kwargs["sort"],
+            "limit": kwargs["limit"],
+            "offset": kwargs["offset"],
+        }
+
+    from avior_mediamanagement.mediathek import imdb_title_candidates
+
+    monkeypatch.setattr(app_module, "search_mediathek", fake_search)
+    monkeypatch.setattr(
+        app.state.timer_service,
+        "imdb_ratings_by_title",
+        lambda: {key: (7.5, 100) for key in imdb_title_candidates("Der Film")},
+    )
+
+    async def fake_chat(**kwargs):
+        result = await kwargs["run_tool"](
+            "mediathek_search",
+            {
+                "topic": "Spielfilm",
+                "channel": "3Sat",
+                "min_minutes": 80,
+                "max_minutes": 120,
+                "future": True,
+                "sort": "imdb-desc",
+                "limit": 5,
+            },
+        )
+        return {"reply": json.dumps(result), "tool_calls": [], "served_by": {}}
+
+    monkeypatch.setattr(app_module.chat_module, "chat", fake_chat)
+
+    async def scenario(web):
+        await web.post(
+            "/api/auth/login", json={"username": "admin", "password": "startpasswort-1"}
+        )
+        return await web.post(
+            "/api/chat", json={"messages": [{"role": "user", "content": "Spielfilm Mediathek"}]}
+        )
+
+    response = asyncio.run(_run(app, scenario))
+    assert response.status_code == 200, response.text
+    assert captured["topic"] == "Spielfilm"
+    assert captured["channel"] == "3Sat"
+    assert captured["min_minutes"] == 80
+    assert captured["max_minutes"] == 120
+    assert captured["future"] is True
+    assert captured["sort"] == "recorded-desc"
+    assert captured["limit"] == 5000
+    assert captured["offset"] == 0
+    body = json.loads(response.json()["reply"])
+    assert body["total"] == 1
+    assert body["rows"][0]["topic"] == "Spielfilm"
+    assert body["rows"][0]["imdb_rating"] == 7.5
+
+
 def test_chat_library_search_passes_every_media_library_filter(
     tmp_path: Path, monkeypatch
 ) -> None:

@@ -51,6 +51,9 @@ def test_the_prompt_routes_film_database_and_audio_questions_to_tools() -> None:
     }
     assert "Mediathek" in prompt
     assert "niemals mit `library_search`" in prompt
+    assert 'topic: "Spielfilm"' in prompt
+    assert "max_minutes" in prompt
+    assert 'keinen Spielfilm-/Genre-Filter' not in prompt
 
 
 def test_the_prompt_names_the_tab_instead_of_a_json_key() -> None:

@@ -340,7 +340,14 @@ from .reconcile import (
     reconcile_timers,
 )
 from .applog import ApplicationLog
-from .mediathek import MediathekError, attach_imdb_ratings, fetch_mediathek_options, imdb_title_candidates, search_mediathek
+from .mediathek import (
+    MediathekError,
+    attach_imdb_ratings,
+    fetch_mediathek_options,
+    filter_and_sort_imdb,
+    imdb_title_candidates,
+    search_mediathek,
+)
 from .auth import ROLE_ADMIN, ROLE_RO, User, UserStore
 from .auth_service import (
     ACCESS as ACCESS,
@@ -5396,6 +5403,8 @@ def create_app(
         future: bool = False,
         min_rating: float | None = None,
         max_rating: float | None = None,
+        channel: str | None = None,
+        topic: str | None = None,
     ):
         """Search MediathekViewWeb through the server, never from the browser."""
         if auth.current_user(request) is None:
@@ -5413,32 +5422,23 @@ def create_app(
                 min_minutes=min_minutes,
                 max_minutes=max_minutes,
                 future=future,
+                channel=channel,
+                topic=topic,
             )
             ratings = await asyncio.to_thread(service.imdb_ratings_by_title)
             attach_imdb_ratings(result["rows"], ratings)
             if local_imdb:
-                rows = result["rows"]
+                rows, filtered_total = filter_and_sort_imdb(
+                    result["rows"],
+                    min_rating=min_rating,
+                    max_rating=max_rating,
+                    sort=sort,
+                    offset=offset,
+                    limit=limit,
+                )
                 if min_rating is not None or max_rating is not None:
-                    rows = [
-                        row
-                        for row in rows
-                        if row["imdb_rating"] is not None
-                        and (min_rating is None or row["imdb_rating"] >= min_rating)
-                        and (max_rating is None or row["imdb_rating"] <= max_rating)
-                    ]
-                    result["total"] = len(rows)
-                if imdb_sort:
-                    descending = sort.endswith("-desc")
-                    rows = sorted(
-                        rows,
-                        key=lambda row: (
-                            row["imdb_rating"] is None,
-                            -(row["imdb_rating"] or 0.0)
-                            if descending
-                            else (row["imdb_rating"] or 0.0),
-                        ),
-                    )
-                result["rows"] = rows[offset : offset + limit]
+                    result["total"] = filtered_total
+                result["rows"] = rows
                 result["returned"] = len(result["rows"])
                 result["limit"] = limit
                 result["offset"] = offset
@@ -7708,26 +7708,69 @@ def create_app(
             return result
         if name == "mediathek_search":
             limit = max(1, min(100, number(arguments.get("limit"), 20)))
-            min_rating = arguments.get("min_rating")
+            offset = max(0, number(arguments.get("offset"), 0))
+            sort = str(arguments.get("sort") or "recorded-desc").strip() or "recorded-desc"
+            optional_numbers = {
+                key: (
+                    decimal(arguments[key], 0.0)
+                    if arguments.get(key) not in (None, "")
+                    else None
+                )
+                for key in ("min_minutes", "max_minutes", "min_rating", "max_rating")
+            }
+            min_rating = optional_numbers["min_rating"]
+            max_rating = optional_numbers["max_rating"]
+            local_imdb = sort.partition("-")[0] == "imdb" or min_rating is not None or max_rating is not None
+            future_value = arguments.get("future")
+            if isinstance(future_value, str):
+                future = future_value.strip().lower() in {"1", "true", "yes", "ja"}
+            else:
+                future = bool(future_value)
             try:
                 result = await search_mediathek(
                     mediathek_base_url(),
                     str(arguments.get("q") or ""),
-                    limit=5000 if min_rating is not None else limit,
-                    offset=0,
+                    sort="recorded-desc" if local_imdb else sort,
+                    limit=5000 if local_imdb else limit,
+                    offset=0 if local_imdb else offset,
+                    min_minutes=optional_numbers["min_minutes"],
+                    max_minutes=optional_numbers["max_minutes"],
+                    future=future,
+                    channel=(
+                        str(arguments["channel"]).strip()
+                        if arguments.get("channel")
+                        else None
+                    ),
+                    topic=(
+                        str(arguments["topic"]).strip()
+                        if arguments.get("topic")
+                        else None
+                    ),
                 )
             except (MediathekError, httpx.HTTPError) as exc:
                 return {"error": f"Mediathek nicht erreichbar: {exc}", "rows": [], "total": 0}
             ratings = await asyncio.to_thread(service.imdb_ratings_by_title)
             rows = attach_imdb_ratings(result["rows"], ratings)
-            if min_rating is not None:
-                rows = [
-                    row
-                    for row in rows
-                    if row["imdb_rating"] is not None and row["imdb_rating"] >= float(min_rating)
-                ]
+            if local_imdb:
+                rows, filtered_total = filter_and_sort_imdb(
+                    rows,
+                    min_rating=min_rating,
+                    max_rating=max_rating,
+                    sort=sort,
+                    offset=offset,
+                    limit=limit,
+                )
+                if min_rating is not None or max_rating is not None:
+                    result["total"] = filtered_total
+            else:
+                rows = rows[offset : offset + limit]
             return {
-                "total": len(rows) if min_rating is not None else result["total"],
+                "total": result["total"],
+                "returned": len(rows),
+                "limit": limit,
+                "offset": offset,
+                "sort": sort,
+                "warnings": result.get("warnings", []),
                 "rows": [
                     {
                         "title": row["title"],
@@ -7739,7 +7782,7 @@ def create_app(
                         "imdb_votes": row["imdb_votes"],
                         "url_website": row["url_website"],
                     }
-                    for row in rows[:limit]
+                    for row in rows
                 ],
                 "freshness": service.freshness(),
             }

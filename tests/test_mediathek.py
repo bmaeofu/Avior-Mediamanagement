@@ -8,7 +8,9 @@ from datetime import datetime, timezone
 import httpx
 
 from avior_mediamanagement.mediathek import (
+    build_mediathek_queries,
     fetch_mediathek_options,
+    filter_and_sort_imdb,
     normalize_result,
     search_mediathek,
     translate_query,
@@ -81,6 +83,86 @@ def test_result_rows_are_normalized_for_the_overview_table() -> None:
     assert row["url_sd"] == "https://example.org/video.mp4"
     assert row["url_lq"] == "https://example.org/sd.mp4"
     assert row["url_cc"] == "https://example.org/subtitle.vtt"
+
+
+def test_explicit_topic_and_channel_become_and_queries() -> None:
+    queries, excludes, warnings = build_mediathek_queries(
+        "Tatort",
+        channel="3Sat",
+        topic="Spielfilm",
+    )
+
+    assert {"fields": ["topic"], "query": "Spielfilm"} in queries
+    assert {"fields": ["channel"], "query": "3Sat"} in queries
+    assert {"fields": ["channel", "topic", "title", "description"], "query": "Tatort"} in queries
+    assert excludes == []
+    assert warnings == []
+
+
+def test_explicit_topic_and_channel_are_forwarded_with_duration_future_and_offset() -> None:
+    seen: dict[str, object] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        import json
+
+        seen["payload"] = json.loads(request.content)
+        return httpx.Response(
+            200,
+            json={"result": {"results": [], "queryInfo": {}}, "err": None},
+        )
+
+    asyncio.run(
+        search_mediathek(
+            "http://mvw:8000",
+            "",
+            channel="3Sat",
+            topic="Spielfilm",
+            min_minutes=80,
+            max_minutes=150,
+            future=True,
+            offset=20,
+            limit=10,
+            transport=httpx.MockTransport(handler),
+        )
+    )
+
+    payload = seen["payload"]
+    assert {"fields": ["topic"], "query": "Spielfilm"} in payload["queries"]
+    assert {"fields": ["channel"], "query": "3Sat"} in payload["queries"]
+    assert payload["duration_min"] == 4800
+    assert payload["duration_max"] == 9000
+    assert payload["future"] is True
+    assert payload["offset"] == 20
+    assert payload["size"] == 10
+
+
+def test_imdb_filter_and_sort_uses_the_library_rating() -> None:
+    rows = [
+        {"title": "Ohne", "imdb_rating": None},
+        {"title": "Gut", "imdb_rating": 8.0},
+        {"title": "Mittel", "imdb_rating": 6.0},
+        {"title": "Top", "imdb_rating": 9.0},
+    ]
+
+    page, total = filter_and_sort_imdb(
+        rows,
+        min_rating=6.0,
+        max_rating=8.5,
+        sort="imdb-desc",
+        offset=0,
+        limit=1,
+    )
+    assert total == 2
+    assert [row["title"] for row in page] == ["Gut"]
+
+    page, total = filter_and_sort_imdb(
+        rows,
+        sort="imdb",
+        offset=1,
+        limit=2,
+    )
+    assert total == 4
+    assert [row["title"] for row in page] == ["Gut", "Top"]
 
 
 def test_proxy_sends_an_allow_listed_payload_and_maps_errors() -> None:

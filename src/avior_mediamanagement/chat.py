@@ -926,9 +926,18 @@ die unbelegte Zeile oder korrigiere die Zahl, statt die Antwort zu senden.
     Media-Library. `mediathek_search` braucht keinen `q`, wenn kein Titel,
     Thema oder Sender genannt ist - lass `q` dann weg und nimm die Gesamtzahl
     aus `total` sowie die Zeilen aus `rows`. Nenne die Treffer Mediathek-
-    Angebote, nicht Aufnahmen, und nenne keine Aufnahmepfade. Das Werkzeug hat
-    keinen Spielfilm-/Genre-Filter; behaupte keine solche Filterung, sondern
-    sage, welche Angebote es aktuell listet.
+    Angebote, nicht Aufnahmen, und nenne keine Aufnahmepfade. Die Mediathek
+    hat eine Sender-Themenliste; `topic: "Spielfilm"` (ebenso
+    `Spielfilm-Highlights`, `Spielfilme`, `Spielfilme für Familien`) ist ein
+    gültiger Themenfilter und beantwortet "welche Spielfilme sind in der
+    Mediathek verfügbar?". Themen sind Sender-Kategorien, keine Inhaltsgenres
+    der Filmdatenbank. Alle Suchfilter des Tabs sind verfügbar: `q` mit
+    `channel:`, `topic:`, `title:`, `description:`, `!Ausschluss`, `|` und
+    Anführungszeichen; explizit `channel`, `topic`, `min_minutes`,
+    `max_minutes`, `min_rating`, `max_rating` (IMDb-Bewertung aus der
+    Media-Library), `future` (kommende Sendungen), `sort` (`recorded-desc`,
+    `recorded`, `title`, `title-desc`, `channel`, `topic`, `length`,
+    `length-desc`, `imdb-desc`, `imdb`) sowie `limit` und `offset`.
 16. Fragen zur Filmdatenbank ("In welchen Filmen spielt X mit", "Filme von
     Regisseur Y", "Filme aus Land Z", "welche gesehen", Bewertungen, Laufzeit,
     Jahr oder Medientyp) beantwortest du mit `film_db_search` und den passenden

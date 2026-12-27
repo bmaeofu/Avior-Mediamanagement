@@ -238,6 +238,20 @@ def test_the_catalogue_documents_parameters_and_results() -> None:
     assert {"q", "kind", "limit"} <= {
         parameter["name"] for parameter in library_entry["parameters"]
     }
+    mediathek_entry = next(entry for entry in catalogue() if entry["name"] == "mediathek_search")
+    assert {
+        "q",
+        "channel",
+        "topic",
+        "min_minutes",
+        "max_minutes",
+        "min_rating",
+        "max_rating",
+        "future",
+        "sort",
+        "offset",
+        "limit",
+    } <= {parameter["name"] for parameter in mediathek_entry["parameters"]}
 
 
 @pytest.mark.slow

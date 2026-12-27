@@ -89,6 +89,62 @@ def translate_query(query: str, max_chars: int = 200) -> tuple[list[dict[str, An
     return queries, excludes, warnings
 
 
+def build_mediathek_queries(
+    query: str,
+    *,
+    channel: str | None = None,
+    topic: str | None = None,
+) -> tuple[list[dict[str, Any]], list[str], list[str]]:
+    """Combine the free-text query with the view's channel and topic filters.
+
+    MVW combines entries in ``queries`` with AND. The channel and topic lists
+    of the Mediathek view are exact sender/thema values, so they become
+    one-field queries in the same payload as the Everything-style terms.
+    """
+    queries, excludes, warnings = translate_query(query)
+    for field, value in (("channel", channel), ("topic", topic)):
+        text = (value or "").strip()
+        if not text:
+            continue
+        entry = {"fields": [field], "query": text}
+        if entry not in queries:
+            queries.append(entry)
+    return queries, excludes, warnings
+
+
+def filter_and_sort_imdb(
+    rows: Sequence[dict[str, Any]],
+    *,
+    min_rating: float | None = None,
+    max_rating: float | None = None,
+    sort: str = "recorded-desc",
+    offset: int = 0,
+    limit: int = 100,
+) -> tuple[list[dict[str, Any]], int]:
+    """Filter and sort by the library IMDb rating, then return count and page."""
+    selected = list(rows)
+    if min_rating is not None or max_rating is not None:
+        selected = [
+            row
+            for row in selected
+            if row.get("imdb_rating") is not None
+            and (min_rating is None or row["imdb_rating"] >= min_rating)
+            and (max_rating is None or row["imdb_rating"] <= max_rating)
+        ]
+    if sort.partition("-")[0] == "imdb":
+        descending = sort.endswith("-desc")
+        selected.sort(
+            key=lambda row: (
+                row.get("imdb_rating") is None,
+                -(row["imdb_rating"] or 0.0)
+                if descending
+                else (row["imdb_rating"] or 0.0),
+            )
+        )
+    start = max(0, int(offset))
+    return selected[start : start + max(1, int(limit))], len(selected)
+
+
 def _sort_parts(sort: str) -> tuple[str, str]:
     field, _, direction = sort.partition("-")
     return SORT_FIELDS.get(field, "timestamp"), "desc" if direction == "desc" else "asc"
@@ -226,10 +282,12 @@ async def search_mediathek(
     min_minutes: float | None = None,
     max_minutes: float | None = None,
     future: bool = False,
+    channel: str | None = None,
+    topic: str | None = None,
     transport: httpx.AsyncTransport | None = None,
 ) -> dict[str, Any]:
     """Query MVW with only allow-listed fields and bounded pagination."""
-    queries, excludes, warnings = translate_query(query)
+    queries, excludes, warnings = build_mediathek_queries(query, channel=channel, topic=topic)
     sort_by, sort_order = _sort_parts(sort)
     payload: dict[str, Any] = {
         "queries": queries,
