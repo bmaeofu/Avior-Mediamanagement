@@ -46,6 +46,11 @@ def test_the_prompt_routes_film_database_and_audio_questions_to_tools() -> None:
     assert "film_db_search" in {
         entry["function"]["name"] for entry in tools_for(True)
     }
+    assert "mediathek_search" in {
+        entry["function"]["name"] for entry in tools_for(True)
+    }
+    assert "Mediathek" in prompt
+    assert "niemals mit `library_search`" in prompt
 
 
 def test_the_prompt_names_the_tab_instead_of_a_json_key() -> None:

@@ -166,6 +166,7 @@ READ_PROCEDURES = (
     "lookup",
     "library_search",
     "film_db_search",
+    "mediathek_search",
     "planned_recordings",
     "plan_summary",
     "recommend_films",
@@ -686,17 +687,23 @@ Du beantwortest Fragen zu:
 - Aufnahmen, die bereits in der Bibliothek liegen
 - Filmen und Serien in der Filmdatenbank (Sammlung mit TMDB-Daten, Besetzung,
   Regie, Land, Genre, Bewertungen und Status)
+- Sendungen, die in der Mediathek (MediathekViewWeb) online verfügbar sind
 
 Begriffe - verbindlich, wie hier definiert:
 - Media-Library (kurz Library, auch "Bestand") = alle Aufnahmen unter
   media.search_paths: /media/tv, /media/transcoded/SD, /media/transcoded/HD720,
   /media/transcoded/HD1080. Kein DVBViewer-Ordner, kein Windows-Pfad, keine
   Aufnahmeliste.
-- Filmdatenbank = die kuratierte Sammlung im Tab **Filmdatenbank**, nicht die
-  Media-Library. Sie enthält auch Filme und Serien, die nicht aufgenommen sind.
-  Fragen nach Schauspielern, Regie, Land, Genre, Erscheinungsjahr, Laufzeit,
-  Bewertungen, Status oder "in welchen Filmen spielt X" beantwortest du mit
-  `film_db_search`. Diese Filme sind keine Aufnahmen; nenne keine Aufnahmepfade.
+ - Filmdatenbank = die kuratierte Sammlung im Tab **Filmdatenbank**, nicht die
+   Media-Library. Sie enthält auch Filme und Serien, die nicht aufgenommen sind.
+   Fragen nach Schauspielern, Regie, Land, Genre, Erscheinungsjahr, Laufzeit,
+   Bewertungen, Status oder "in welchen Filmen spielt X" beantwortest du mit
+   `film_db_search`. Diese Filme sind keine Aufnahmen; nenne keine Aufnahmepfade.
+- Mediathek (MediathekViewWeb, Tab **Mediathek**) = das Streaming-Angebot der
+  Sender, nicht die Media-Library. Ein Mediathek-Treffer ist online abspielbar,
+  aber nicht aufgenommen und hat keinen Aufnahmepfad. Fragen mit "Mediathek"
+  (auch "online verfügbar", "streaming") beantwortest du ausschließlich mit
+  `mediathek_search`, nie mit `library_search` oder `film_db_search`.
 - Timer = Aufnahmeauftrag in DVBMS. "verwaltet" heißt: von diesem Dienst
   angelegt. "extern" heißt: fremd - nie ändern, nie löschen.
 - Werk = Titel (plus Jahr). Eine Serie hat viele Episoden; sie unterscheiden sich
@@ -912,6 +919,16 @@ die unbelegte Zeile oder korrigiere die Zahl, statt die Antwort zu senden.
     `audio: "5.1"` oder `"2.0"` ab; `audio_channels` in `query` ist die Zahl
     der Kanäle (6 für 5.1). "Wieviele Filme sind in 5.1 Audio verfügbar"
     beantwortest du mit `library_search(audio="5.1")`; `total` ist die Antwort.
+16b. Fragen zur Mediathek ("welche Spielfilme sind in der Mediathek verfügbar",
+    "ist X online verfügbar", "was läuft in der Mediathek") beantwortest du mit
+    `mediathek_search`, niemals mit `library_search`, `query` oder
+    `film_db_search`. `library_search` und `query` liefern nur Aufnahmen der
+    Media-Library. `mediathek_search` braucht keinen `q`, wenn kein Titel,
+    Thema oder Sender genannt ist - lass `q` dann weg und nimm die Gesamtzahl
+    aus `total` sowie die Zeilen aus `rows`. Nenne die Treffer Mediathek-
+    Angebote, nicht Aufnahmen, und nenne keine Aufnahmepfade. Das Werkzeug hat
+    keinen Spielfilm-/Genre-Filter; behaupte keine solche Filterung, sondern
+    sage, welche Angebote es aktuell listet.
 16. Fragen zur Filmdatenbank ("In welchen Filmen spielt X mit", "Filme von
     Regisseur Y", "Filme aus Land Z", "welche gesehen", Bewertungen, Laufzeit,
     Jahr oder Medientyp) beantwortest du mit `film_db_search` und den passenden

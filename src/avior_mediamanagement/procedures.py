@@ -553,16 +553,21 @@ PROCEDURES: list[dict[str, object]] = [
         "description": (
             "Answers 'is this available in the Mediathek', 'which films are streaming "
             "in the Mediathek right now' and similar availability questions. This is "
-            "the broadcasters' streaming catalogue, not the library: a hit here is "
-            "watchable online, not recorded. Rows carry the library's IMDb rating "
-            "where the title is already in the library."
+            "the broadcasters' streaming catalogue (MediathekViewWeb), not the Media-"
+            "Library: a hit here is watchable online, not recorded and has no recording "
+            "path. Never use library_search for a Mediathek question. Rows carry the "
+            "library's IMDb rating where the title is already in the library."
         ),
         "parameters": [
             {
                 "name": "q",
                 "type": "string",
-                "required": True,
-                "description": "Title fragment; a `channel:` prefix narrows to one sender.",
+                "required": False,
+                "default": "",
+                "description": (
+                    "Optional title, topic or channel fragment; omit for the current "
+                    "Mediathek offers. A `channel:` prefix narrows to one sender."
+                ),
             },
             {
                 "name": "min_rating",

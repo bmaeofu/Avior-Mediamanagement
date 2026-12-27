@@ -30,6 +30,11 @@ Die Aufnahmen liegen als `.mkv` mit `.txt`- und `.log`-Beischriften vor.
 "Library" meint hier ausschließlich diese vier Roots, nie die Aufnahmeliste von
 DVBViewer oder einen Ordner auf dem PC.
 
+Die **Mediathek** (MediathekViewWeb, Tab *Mediathek*) ist dagegen das
+Streaming-Angebot der Sender. Ein Mediathek-Treffer ist online abspielbar, aber
+keine Aufnahme und hat keinen Aufnahmepfad. Fragen zur Mediathek laufen über
+`mediathek_search`, niemals über `library_search`.
+
 ## 2. Sendungen, Timer, Plan
 
 | Begriff | Bedeutung |
