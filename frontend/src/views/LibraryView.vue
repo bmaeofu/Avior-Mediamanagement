@@ -1589,6 +1589,26 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
                 </RowActionBtn>
                 <RowActionBtn
                   tone="neutral"
+                  icon="mdi-format-list-numbered"
+                  :disabled="!isAdmin || (library.seriesGuidePrefill.value?.running ?? false)"
+                  :title="
+                    !isAdmin
+                      ? t('Admins only')
+                      : t('Load season and episode info for all series in the background')
+                  "
+                  @click="isAdmin && library.startSeriesGuidePrefill()"
+                >
+                  {{
+                    library.seriesGuidePrefill.value?.running
+                      ? t("Loading episode info {done}/{total}", {
+                          done: library.seriesGuidePrefill.value.done,
+                          total: library.seriesGuidePrefill.value.total,
+                        })
+                      : t("Prefill episode info")
+                  }}
+                </RowActionBtn>
+                <RowActionBtn
+                  tone="neutral"
                   icon="mdi-tag-multiple-outline"
                   :disabled="!isAdmin || (library.genrePrefill.value?.running ?? false)"
                   :title="

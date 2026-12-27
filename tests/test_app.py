@@ -1505,6 +1505,70 @@ def test_series_guide_refresh_endpoint_forces_one_series(
     assert calls == [("jenseitsderspree", "Jenseits der Spree", True)]
 
 
+def test_series_guide_prefill_endpoint_runs_in_background(
+    tmp_path: Path, monkeypatch
+) -> None:
+    import json
+    import sqlite3
+    import time
+    from types import SimpleNamespace
+
+    app, _seen = _movie_db_app(tmp_path)
+    service = app.state.timer_service
+    calls: list[str] = []
+
+    def fake_ensure(key: str, name: str, *, force: bool = False) -> bool:
+        calls.append(name)
+        return name != "Gamma"
+
+    monkeypatch.setattr(service.series_catalog, "ensure", fake_ensure)
+    with sqlite3.connect(service.series_catalog.path) as connection:
+        connection.execute(
+            "INSERT INTO series_episode_guide "
+            "(series_key, name, source_url, episodes_json, fetched_at, season_checked) "
+            "VALUES (?, ?, ?, ?, ?, ?)",
+            (
+                "alpha",
+                "Alpha",
+                "https://example.test/alpha",
+                json.dumps([{"season": 1, "episode": 1, "title": "Pilot"}]),
+                time.time(),
+                1,
+            ),
+        )
+        connection.commit()
+    fake_base = SimpleNamespace(
+        rows=(
+            {"key": "alpha", "name": "Alpha", "episodes": 4},
+            {"key": "beta", "name": "Beta", "episodes": 5},
+            {"key": "gamma", "name": "Gamma", "episodes": 9},
+        )
+    )
+    monkeypatch.setattr(service, "series_catalog_base", lambda: fake_base)
+
+    async def scenario(web):
+        await web.post(
+            "/api/auth/login", json={"username": "admin", "password": "startpasswort-1"}
+        )
+        started = await web.post("/api/library/series/guides/prefill")
+        deadline = time.monotonic() + 15
+        status = started
+        while time.monotonic() < deadline:
+            status = await web.get("/api/library/series/guides/prefill")
+            if not status.json()["running"]:
+                break
+            await asyncio.sleep(0.05)
+        return started, status
+
+    started, status = asyncio.run(_run(app, scenario))
+    assert started.status_code == 200, started.text
+    assert status.json()["total"] == 2
+    assert status.json()["done"] == 2
+    assert status.json()["found"] == 1
+    assert status.json()["failed"] == 1
+    assert sorted(calls) == ["Beta", "Gamma"]
+
+
 def test_metadata_filter_marks_partial_results_until_backfill_finishes(tmp_path: Path) -> None:
     media = tmp_path / "media"
     media.mkdir()

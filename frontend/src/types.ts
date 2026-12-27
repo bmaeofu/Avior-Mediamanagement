@@ -442,6 +442,8 @@ export interface SeriesRatingPrefillStatus {
   error: string | null;
 }
 
+export type SeriesGuidePrefillStatus = SeriesRatingPrefillStatus;
+
 export interface SeriesRatingSuggestionsResponse {
   name: string;
   suggestions: SeriesRatingSuggestion[];

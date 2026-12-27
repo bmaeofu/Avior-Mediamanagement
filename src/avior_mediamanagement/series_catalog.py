@@ -971,6 +971,7 @@ class SeriesEpisodeCatalog:
         self.timeout = timeout
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.Lock()
+        self._write_lock = threading.Lock()
         self._pending: set[str] = set()
         with sqlite3.connect(self.path) as connection:
             connection.execute(
@@ -1070,7 +1071,7 @@ class SeriesEpisodeCatalog:
             if found is None:
                 return False
             url, guide = found
-            with sqlite3.connect(self.path) as connection:
+            with self._write_lock, sqlite3.connect(self.path) as connection:
                 connection.execute(
                     """
                     INSERT INTO series_episode_guide

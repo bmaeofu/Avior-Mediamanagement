@@ -23,6 +23,8 @@ vi.mock("../api", () => ({
   getSeriesRatingSuggestions: vi.fn(),
   getSeriesRatingsPrefill: vi.fn(),
   startSeriesRatingsPrefill: vi.fn(),
+  getSeriesGuidesPrefill: vi.fn(),
+  startSeriesGuidesPrefill: vi.fn(),
   HttpRequestError: class HttpRequestError extends Error {
     status: number;
 

@@ -12,6 +12,7 @@ import threading
 import tempfile
 import traceback
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 import time
 import xml.etree.ElementTree as ET
@@ -1161,6 +1162,17 @@ class TimerApplication:
         }
 
         self.series_rating_prefill: dict[str, object] = {
+            "running": False,
+            "total": 0,
+            "done": 0,
+            "found": 0,
+            "failed": 0,
+            "current": None,
+            "started_at": None,
+            "finished_at": None,
+            "error": None,
+        }
+        self.series_guide_prefill: dict[str, object] = {
             "running": False,
             "total": 0,
             "done": 0,
@@ -4859,6 +4871,67 @@ def _run_genre_prefill(
         state.update(running=False, finished_at=time.time(), error=str(exc))
 
 
+def _run_series_guide_prefill(
+    service,
+    candidates: list[tuple[str, str]],
+) -> None:
+    """Fetch missing or stale episode guides for all series in the background.
+
+    Already fresh cached guides are skipped. Three workers overlap the network
+    waits; the guide store serialises its own SQLite writes.
+    """
+    state = service.series_guide_prefill
+    try:
+        todo: list[tuple[str, str]] = []
+        for key, name in candidates:
+            existing = service.series_catalog.get(key)
+            if existing is not None and not existing.needs_refresh:
+                continue
+            todo.append((key, name))
+        state.update(
+            running=True,
+            total=len(todo),
+            done=0,
+            found=0,
+            failed=0,
+            current=None,
+            started_at=time.time(),
+            finished_at=None,
+            error=None,
+        )
+        status_lock = threading.Lock()
+
+        def fetch_one(item: tuple[str, str]) -> None:
+            key, name = item
+            with status_lock:
+                state["current"] = name
+            try:
+                ok = service.series_catalog.ensure(key, name)
+            except Exception:  # noqa: BLE001 - one series must not stop the run
+                logging.getLogger(__name__).exception(
+                    "series guide prefill failed for %s", name
+                )
+                ok = False
+            with status_lock:
+                state["done"] = int(state["done"]) + 1
+                if ok:
+                    state["found"] = int(state["found"]) + 1
+                else:
+                    state["failed"] = int(state["failed"]) + 1
+                state["current"] = name
+
+        if todo:
+            with ThreadPoolExecutor(max_workers=3) as pool:
+                list(pool.map(fetch_one, todo))
+    except Exception as exc:  # noqa: BLE001 - reported in the status payload
+        logging.getLogger(__name__).exception("series guide prefill failed")
+        state["error"] = str(exc)
+    finally:
+        state["running"] = False
+        state["current"] = None
+        state["finished_at"] = time.time()
+
+
 def _run_series_rating_prefill(
     service,
     candidates: list[tuple[str, str]],
@@ -6535,6 +6608,43 @@ def create_app(
     async def get_library_series_ratings_prefill(request: Request):
         require_library_admin(request)
         return dict(service.series_rating_prefill)
+
+    @app.post("/api/library/series/guides/prefill")
+    async def post_library_series_guides_prefill(request: Request):
+        """Start (once) the background episode-guide prefill for all series."""
+        require_library_admin(request)
+        if service.series_guide_prefill.get("running"):
+            return dict(service.series_guide_prefill)
+        base = service.series_catalog_base()
+        if base is None:
+            raise HTTPException(status_code=409, detail="library has not been scanned yet")
+        candidates = [
+            (str(row["key"]), str(row["name"]))
+            for row in base.rows
+            if row.get("key") and row.get("name")
+        ]
+        service.series_guide_prefill.update(
+            running=True,
+            total=0,
+            done=0,
+            found=0,
+            failed=0,
+            current=None,
+            started_at=time.time(),
+            finished_at=None,
+            error=None,
+        )
+        threading.Thread(
+            target=_run_series_guide_prefill,
+            args=(service, candidates),
+            daemon=True,
+        ).start()
+        return dict(service.series_guide_prefill)
+
+    @app.get("/api/library/series/guides/prefill")
+    async def get_library_series_guides_prefill(request: Request):
+        require_library_admin(request)
+        return dict(service.series_guide_prefill)
 
     @app.post("/api/library/series/guide-refresh")
     async def post_library_series_guide_refresh(

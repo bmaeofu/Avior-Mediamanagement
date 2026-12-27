@@ -21,6 +21,7 @@ import type {
   PoolTasks,
   SeriesResponse,
   SeriesCatalogResponse,
+  SeriesGuidePrefillStatus,
   SeriesRatingPrefillStatus,
   SeriesRatingResponse,
   SeriesRatingSuggestionsResponse,
@@ -622,6 +623,14 @@ export function startSeriesRatingsPrefill(): Promise<SeriesRatingPrefillStatus> 
 
 export function getSeriesRatingsPrefill(): Promise<SeriesRatingPrefillStatus> {
   return request("/api/library/series/ratings/prefill");
+}
+
+export function startSeriesGuidesPrefill(): Promise<SeriesGuidePrefillStatus> {
+  return request("/api/library/series/guides/prefill", { method: "POST" });
+}
+
+export function getSeriesGuidesPrefill(): Promise<SeriesGuidePrefillStatus> {
+  return request("/api/library/series/guides/prefill");
 }
 
 export function getSeriesRatingSuggestions(

@@ -641,6 +641,9 @@ export const de: Record<string, string> = {
   "Admins only": "Nur für Administratoren",
   "Media path": "Mediapfad",
   "Prefill genres": "Genres vorbefüllen",
+  "Prefill episode info": "Staffel/Episoden Info laden",
+  "Loading episode info {done}/{total}": "Episodeninfo laden {done}/{total}",
+  "Load season and episode info for all series in the background": "Staffel- und Episodeninfos für alle Serien im Hintergrund laden",
   "Prefilling genres {done}/{total}": "Genres werden vorbefüllt {done}/{total}",
   "Fill real genres for unresolved films and series":
     "Echte Genres für noch nicht zugeordnete Filme und Serien ermitteln",

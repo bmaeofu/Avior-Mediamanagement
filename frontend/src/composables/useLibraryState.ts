@@ -11,6 +11,8 @@ import {
   getSeriesRatingSuggestions,
   getSeriesRatingsPrefill,
   startSeriesRatingsPrefill,
+  getSeriesGuidesPrefill,
+  startSeriesGuidesPrefill,
   startGenresPrefill,
   HttpRequestError,
   getSeriesEpisodes,
@@ -22,7 +24,7 @@ import {
 import { loadLibraryCache, saveLibraryCache } from "../bootCache";
 import { t } from "../i18n";
 import { metadataIndexPresentation } from "../metadataIndexPresentation";
-import type { GenresPrefillStatus, LibraryResponse, MetadataIndexProgress, SeriesCatalogResponse, SeriesCatalogRow, SeriesRatingPrefillStatus, SeriesRatingResponse, SeriesRatingSuggestion, SeriesResponse } from "../types";
+import type { GenresPrefillStatus, LibraryResponse, MetadataIndexProgress, SeriesCatalogResponse, SeriesCatalogRow, SeriesGuidePrefillStatus, SeriesRatingPrefillStatus, SeriesRatingResponse, SeriesRatingSuggestion, SeriesResponse } from "../types";
 import {
   AUDIO_FILTER_OPTIONS,
   OWN_RATING_FILTER_OPTIONS,
@@ -763,6 +765,8 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
   let seriesRatingPrefillTimer: ReturnType<typeof setInterval> | null = null;
   const genrePrefill = ref<GenresPrefillStatus | null>(null);
   let genrePrefillTimer: ReturnType<typeof setInterval> | null = null;
+  const seriesGuidePrefill = ref<SeriesGuidePrefillStatus | null>(null);
+  let seriesGuidePrefillTimer: ReturnType<typeof setInterval> | null = null;
   const seriesCatalogLoading = ref(false);
   const seriesCatalogError = ref("");
   const seriesCatalogMetadataPresentation = computed(() =>
@@ -979,6 +983,43 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
       genrePrefill.value = await startGenresPrefill();
       stopGenrePrefillPolling();
       genrePrefillTimer = setInterval(() => void pollGenrePrefill(), 5000);
+    } catch (error) {
+      seriesCatalogError.value = errorMessage(error);
+    }
+  }
+
+  function stopSeriesGuidePrefillPolling(): void {
+    if (seriesGuidePrefillTimer !== null) {
+      clearInterval(seriesGuidePrefillTimer);
+      seriesGuidePrefillTimer = null;
+    }
+  }
+
+  async function pollSeriesGuidePrefill(): Promise<void> {
+    try {
+      const status = await getSeriesGuidesPrefill();
+      seriesGuidePrefill.value = status;
+      if (!status.running) {
+        stopSeriesGuidePrefillPolling();
+        void loadSeriesCatalog();
+      }
+    } catch (error) {
+      seriesGuidePrefill.value = {
+        ...(seriesGuidePrefill.value ?? emptyPrefillStatus()),
+        running: false,
+      };
+      seriesCatalogError.value = errorMessage(error);
+      stopSeriesGuidePrefillPolling();
+    }
+  }
+
+  async function startSeriesGuidePrefill(): Promise<void> {
+    if (seriesGuidePrefill.value?.running) return;
+    seriesCatalogError.value = "";
+    try {
+      seriesGuidePrefill.value = await startSeriesGuidesPrefill();
+      stopSeriesGuidePrefillPolling();
+      seriesGuidePrefillTimer = setInterval(() => void pollSeriesGuidePrefill(), 5000);
     } catch (error) {
       seriesCatalogError.value = errorMessage(error);
     }
@@ -1395,6 +1436,7 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
   function dispose(): void {
     stopSeriesRatingPrefillPolling();
     stopGenrePrefillPolling();
+    stopSeriesGuidePrefillPolling();
     if (seriesGuideRetryTimer !== null) {
       window.clearTimeout(seriesGuideRetryTimer);
       seriesGuideRetryTimer = null;
@@ -1515,8 +1557,10 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
     seriesRatingError,
     seriesRatingPrefill,
     genrePrefill,
+    seriesGuidePrefill,
     startGenrePrefill,
     startSeriesRatingPrefill,
+    startSeriesGuidePrefill,
     loadSeriesRatingSuggestions,
     fetchSeriesRatingManually,
     onSeriesCatalogFilterChange,
