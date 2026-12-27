@@ -2730,6 +2730,14 @@ def test_the_newest_recordings_follow_the_recording_date() -> None:
             "recorded_at": "2020-01-01T20:15:00",
         },
     }
+    from avior_mediamanagement.series_catalog import EpisodeGuide
+
+    guide = EpisodeGuide.from_entries(
+        [
+            {"season": 6, "episode": 4, "title": "Der Neue"},
+            {"season": 6, "episode": 3, "title": "Betrogen"},
+        ]
+    )
     result = series_episodes(
         "SOKO 5113",
         decisions=[],
@@ -2737,6 +2745,7 @@ def test_the_newest_recordings_follow_the_recording_date() -> None:
         library=[newer, older],
         patterns=(),
         indexed_metadata=metadata,
+        episode_guide=guide,
         today=date(2026, 11, 1),
     )
 
@@ -2745,6 +2754,8 @@ def test_the_newest_recordings_follow_the_recording_date() -> None:
         "2020-01-01T20:15:00",
     ]
     assert result["newest_recorded"][0]["episode"] == "Der Neue"
+    assert result["newest_recorded"][0]["season"] == 6
+    assert result["newest_recorded"][0]["episode_in_season"] == 4
     assert all("recorded_at" in row for row in result["library"])
 
 

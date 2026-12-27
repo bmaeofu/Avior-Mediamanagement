@@ -229,6 +229,8 @@ _ROW_KEYS = (
     "in_library",
     "episode",
     "number",
+    "season",
+    "episode_in_season",
     "copies",
     "play",
     "path",
@@ -779,11 +781,16 @@ die unbelegte Zeile oder korrigiere die Zahl, statt die Antwort zu senden.
     beantwortest du mit `series_episodes`: `library_count` sind die vorhandenen
     Episoden (mit Pfad), `planned_count` die geplanten, `airing_count` die noch
     ausstehenden. Nenne die Zahl aus dem Feld; zähle die Liste nicht selbst nach.
-    Jede Library-Zeile trägt `number` (die Folgennummer aus dem Dateinamen, etwa
-    1000) und `episode` (den Titel). Fragt der Operator nach Nummern, nennst du
-    `number` - niemals eine laufende Nummerierung der Liste, die wie eine
-    Folgennummer aussieht, aber keine ist. `number: null` heißt: der Dateiname
-    trägt keine Nummer; dann nennst du nur den Titel.
+    Jede Library- und newest_recorded-Zeile trägt `number` (die Folgennummer aus
+    dem Dateinamen, etwa 1000) und `episode` (den Titel). Fragt der Operator nach
+    Nummern, nennst du `number` - niemals eine laufende Nummerierung der Liste,
+    die wie eine Folgennummer aussieht, aber keine ist. `number: null` heißt: der
+    Dateiname trägt keine Nummer; dann nennst du nur den Titel.
+    Jede Library- und newest_recorded-Zeile trägt außerdem `season` und
+    `episode_in_season` (Staffel und Episode innerhalb der Staffel). Nennst du
+    eine Folge mit Staffel-/Episodenangabe, schreibst du beides, z. B.
+    "Staffel 6, Episode 4". `number` ist die Produktions-/Dateinummer, niemals
+    die Episode innerhalb der Staffel.
     Fragen wie "wie viele Staffeln mit wie vielen Episoden gibt es bei X"
     beantwortest du mit `series_episodes(name=X)` und den strukturierten Feldern
     `season_count`, `seasons` (je Eintrag `{{season, episodes}}` aus der

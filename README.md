@@ -285,7 +285,10 @@ work from the Series tab's catalogue (`name`, `episodes`, `seasons`, `genre`,
 offers **"Open in the series area"** with the name and the episode/season
 bounds applied - the catalogue now filters by those counts too. A
 `series_episodes` answer offers **"Show episodes"**, which opens the episodes
-view with the series name already filled in.
+view with the series name already filled in. Library rows and `newest_recorded`
+carry `season` and `episode_in_season`, and the chat prompt requires naming both
+(e.g. "Staffel 6, Episode 4") when quoting an episode; `number` remains the
+production/file number, not the episode within the season.
 
 `recommend_films` answers "which films should I watch" by ranking library recordings using IMDb ratings scraped by the film database, excluding titles the signed-in account marked seen, wanted, or not interesting. Ratings come from the works list (`/api/collection/works`, stored in `state/works.sqlite`), so no `.nfo` file is read at query time. Unrated films are counted under `without_rating` and never guessed.
 

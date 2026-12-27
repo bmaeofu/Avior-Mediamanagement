@@ -42,6 +42,7 @@ def test_the_prompt_routes_film_database_and_audio_questions_to_tools() -> None:
     assert "content_genre" in prompt
     assert "season_count" in prompt
     assert "guide_seasons" in prompt
+    assert "episode_in_season" in prompt
     assert "film_db_search" in {
         entry["function"]["name"] for entry in tools_for(True)
     }
@@ -1096,9 +1097,17 @@ def test_a_trimmed_series_result_keeps_the_newest_recordings() -> None:
             for index in range(200)
         ],
         "newest_recorded": [
-            {"episode": "Der Neue", "number": 1, "recorded_at": "2026-11-01T20:15:00"}
+            {
+                "episode": "Der Neue",
+                "number": 1,
+                "season": 6,
+                "episode_in_season": 4,
+                "recorded_at": "2026-11-01T20:15:00",
+            }
         ],
     }
     parsed = json.loads(tool_content(result, 1500))
     assert parsed["truncated_for_model"] is True
     assert parsed["newest_recorded"][0]["episode"] == "Der Neue"
+    assert parsed["newest_recorded"][0]["season"] == 6
+    assert parsed["newest_recorded"][0]["episode_in_season"] == 4

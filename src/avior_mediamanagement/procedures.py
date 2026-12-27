@@ -1927,7 +1927,18 @@ def series_episodes(
         reverse=True,
     )
     newest_recorded = [
-        {name: row.get(name) for name in ("episode", "title", "number", "season", "recorded_at", "path")}
+        {
+            name: row.get(name)
+            for name in (
+                "episode",
+                "title",
+                "number",
+                "season",
+                "episode_in_season",
+                "recorded_at",
+                "path",
+            )
+        }
         for row in recorded_rows[:20]
     ]
     result: dict[str, object] = {
