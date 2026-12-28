@@ -209,6 +209,24 @@ describe("Sammlung", () => {
     expect(count.body).toEqual({ count: 2 });
   });
 
+  it.each(["sci Fi", "Sci-Fi", "SciFi", "Science-Fiction", "Science Fiction"])(
+    "finds science fiction films from 2021 through 2025 for %s",
+    async (genre) => {
+      db.prepare(`UPDATE movies SET jahr = 2021, genres = '["Science Fiction"]' WHERE tmdb_id = 27205`).run();
+      db.prepare(`UPDATE movies SET jahr = 2025, genres = '["Sci-Fi"]' WHERE tmdb_id = 157336`).run();
+      db.prepare(`UPDATE movies SET jahr = 2023, genres = '["Sci-Fi & Fantasy"]' WHERE tmdb_id = 1399`).run();
+      const filters = { genre, jahr_min: 2021, jahr_max: 2025, medientyp: "film" };
+      const list = await request(app).get("/api/collection").query(filters).set(anna).expect(200);
+      const count = await request(app).get("/api/collection/count").query(filters).set(anna).expect(200);
+      expect(list.body.map((movie: TmdbMovie) => movie.tmdb_id).sort((a: number, b: number) => a - b))
+        .toEqual([27205, 157336]);
+      expect(count.body.count).toBe(2);
+      const narrower = await request(app).get("/api/collection/count")
+        .query({ ...filters, jahr_min: 2022 }).set(anna).expect(200);
+      expect(narrower.body.count).toBe(1);
+    }
+  );
+
   it("filtert nach Land, Regisseur und Freitext und liefert Facetten", async () => {
     db.prepare(
       `UPDATE movies SET land = '["Deutschland","USA"]', regisseure = '["Christopher Nolan"]',

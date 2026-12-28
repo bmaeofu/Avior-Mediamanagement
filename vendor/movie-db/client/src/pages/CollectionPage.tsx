@@ -241,12 +241,14 @@ export default function CollectionPage() {
         <input placeholder={t("Alle Felder durchsuchen…")} value={text} onChange={(e) => setText(e.target.value)} />
         <select value={genre} onChange={(e) => setGenre(e.target.value)}>
           <option value="">{t("Alle Genres")}</option>
+          {genre && !genres.includes(genre) && <option value={genre}>{genre}</option>}
           {genres.map((g) => (
             <option key={g} value={g}>{g}</option>
           ))}
         </select>
         <select value={land} onChange={(e) => setLand(e.target.value)}>
           <option value="">{t("Alle Länder")}</option>
+          {land && !facets.laender.includes(land) && <option value={land}>{land}</option>}
           {facets.laender.map((l) => (
             <option key={l} value={l}>{l}</option>
           ))}

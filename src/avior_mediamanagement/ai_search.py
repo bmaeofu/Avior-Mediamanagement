@@ -116,6 +116,7 @@ class SearchRequest(BaseModel):
 def _prompt(view: str, now: datetime) -> str:
     if view == "movie-db":
         hints = ("land = Produktionsland, nicht Sprache. q = Titel, text = Volltext. "
+                 "Sci-Fi, Sci Fi und SciFi sind genre = Science Fiction, keine Titelbegriffe. "
                  "jahr für ein einzelnes Jahr, sonst jahr_min/jahr_max. rating_min/rating_max = eigene Sterne. "
                  "Ungesehen ist nicht neu und nicht schauen.")
     elif view == "mediathek":

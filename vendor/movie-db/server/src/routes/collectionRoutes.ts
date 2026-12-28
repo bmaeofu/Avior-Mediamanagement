@@ -134,7 +134,10 @@ function buildFilter(db: Database.Database, query: Record<string, unknown>): { w
     );
     params.text = `%${text}%`;
   }
-  if (genre) {
+  if (/^sci(?:ence)?[\s\p{Pd}]*fi(?:ction)?$/iu.test(genre)) {
+    // TMDb uses both spellings, including the combined TV genre "Sci-Fi & Fantasy".
+    where.push("(m.genres LIKE '%Science Fiction%' OR m.genres LIKE '%Sci-Fi%')");
+  } else if (genre) {
     where.push("m.genres LIKE @genre");
     params.genre = `%${genre}%`;
   }
