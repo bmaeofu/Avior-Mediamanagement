@@ -488,6 +488,9 @@ def seconds_until(now: datetime, moment: time_of_day) -> float:
 class ChatMessage(BaseModel):
     role: str
     content: str
+    tool_calls: list[dict[str, object]] = []
+    served_by: dict[str, object] = {}
+    took_seconds: float = 0.0
 
 
 class ChatRequest(BaseModel):
@@ -8177,7 +8180,13 @@ def create_app(
                 ),
             )
         messages = [
-            {"role": message.role, "content": message.content}
+            {
+                "role": message.role,
+                "content": message.content,
+                "tool_calls": message.tool_calls,
+                "served_by": message.served_by,
+                "took_seconds": message.took_seconds,
+            }
             for message in request.messages
             if message.content.strip()
         ]

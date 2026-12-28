@@ -51,6 +51,8 @@ def test_the_prompt_routes_film_database_and_audio_questions_to_tools() -> None:
     }
     assert "Mediathek" in prompt
     assert "niemals mit `library_search`" in prompt
+    assert "Rufe `mediathek_search` immer in diesem Zug auf" in prompt
+    assert "warum nicht gleich?" in prompt
     assert 'topic: "Spielfilm"' in prompt
     assert "max_minutes" in prompt
     assert 'keinen Spielfilm-/Genre-Filter' not in prompt
@@ -1094,6 +1096,96 @@ def test_a_fallback_keeps_query_when_the_turn_already_used_it(monkeypatch) -> No
     assert result["reply"] == "Antwort vom kleinen Modell"
     names = {entry["function"]["name"] for entry in records[0]["tools"]}
     assert "query" in names, "the conversation already contains a query call"
+
+
+def test_a_mediathek_question_without_a_tool_call_is_sent_back_once() -> None:
+    requests: list[dict[str, object]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        payload = json.loads(request.content)
+        requests.append(payload)
+        if len(requests) == 1:
+            return httpx.Response(
+                200,
+                json={
+                    "choices": [
+                        {
+                            "message": {
+                                "content": "In der Mediathek sind derzeit keine Fantasy-Filme verfügbar.",
+                                "tool_calls": [],
+                            }
+                        }
+                    ]
+                },
+            )
+        if len(requests) == 2:
+            return httpx.Response(
+                200,
+                json={
+                    "choices": [
+                        {
+                            "message": {
+                                "content": "",
+                                "tool_calls": [
+                                    {
+                                        "id": "call-1",
+                                        "type": "function",
+                                        "function": {
+                                            "name": "mediathek_search",
+                                            "arguments": '{"genre": "Fantasy"}',
+                                        },
+                                    }
+                                ],
+                            }
+                        }
+                    ]
+                },
+            )
+        return httpx.Response(
+            200,
+            json={
+                "choices": [
+                    {
+                        "message": {
+                            "content": "In der Mediathek gibt es 1 Fantasy-Angebot.",
+                            "tool_calls": [],
+                        }
+                    }
+                ]
+            },
+        )
+
+    async def run_tool(name: str, arguments: dict[str, object]) -> dict[str, object]:
+        assert name == "mediathek_search"
+        assert arguments == {"genre": "Fantasy"}
+        return {"total": 1, "rows": [{"title": "Beispiel", "channel": "ARD"}]}
+
+    async def run() -> dict[str, object]:
+        transport = httpx.MockTransport(handler)
+        async with httpx.AsyncClient(transport=transport) as client:
+            return await chat(
+                endpoints=[
+                    {
+                        "base_url": "http://model/v1",
+                        "model": "small",
+                        "api": "openai",
+                    }
+                ],
+                messages=[
+                    {
+                        "role": "user",
+                        "content": "Welche Fantasy Filme befinden sich in der Mediathek",
+                    }
+                ],
+                run_tool=run_tool,
+                client=client,
+            )
+
+    result = asyncio.run(run())
+
+    assert len(requests) == 3
+    assert result["tool_calls"][0]["name"] == "mediathek_search"
+    assert "1 Fantasy-Angebot" in result["reply"]
 
 
 def test_a_trimmed_series_result_keeps_the_newest_recordings() -> None:

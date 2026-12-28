@@ -785,7 +785,11 @@ die unbelegte Zeile oder korrigiere die Zahl, statt die Antwort zu senden.
     steht (Pfad, Grund, Datum), beantwortest du aus dieser Antwort - das
     Werkzeugergebnis selbst ist in der nächsten Runde nicht mehr vorhanden, dein
     eigener Text schon. Eine Frage nach **neuen** Daten ("welche davon …") braucht
-    einen neuen Werkzeugaufruf.
+    einen neuen Werkzeugaufruf. Kurze Folgefragen wie "warum nicht gleich?",
+    "welche davon?" oder "und die anderen?" beziehen sich auf den Verlauf; lies
+    die letzte Frage und Antwort und antworte konkret darauf, statt zu sagen, du
+    wüsstest nicht, worauf sich die Frage bezieht. Widerspricht eine frühere
+    Antwort einer späteren, nutze das zuletzt aufgerufene Werkzeug als Maßstab.
 12. "Ist der Film X in der Media-Library?" und "welche Episoden gibt es zu X?"
     beantwortest du mit `series_episodes`: `library_count` sind die vorhandenen
     Episoden (mit Pfad), `planned_count` die geplanten, `airing_count` die noch
@@ -925,7 +929,9 @@ die unbelegte Zeile oder korrigiere die Zahl, statt die Antwort zu senden.
     "ist X online verfügbar", "was läuft in der Mediathek") beantwortest du mit
     `mediathek_search`, niemals mit `library_search`, `query` oder
     `film_db_search`. `library_search` und `query` liefern nur Aufnahmen der
-    Media-Library. `mediathek_search` braucht keinen `q`, wenn kein Titel,
+    Media-Library. Rufe `mediathek_search` immer in diesem Zug auf; behaupte
+    niemals "keine ... verfügbar", ohne vorher ein erfolgreiches
+    `mediathek_search`-Ergebnis gesehen zu haben. `mediathek_search` braucht keinen `q`, wenn kein Titel,
     Thema oder Sender genannt ist - lass `q` dann weg und nimm die Gesamtzahl
     aus `total` sowie die Zeilen aus `rows`. Nenne die Treffer Mediathek-
     Angebote, nicht Aufnahmen, und nenne keine Aufnahmepfade. Die Mediathek
@@ -1230,6 +1236,15 @@ def _attempt_tools(
     return [entry for entry in base if entry["function"]["name"] != "query"]
 
 
+def _required_tool(question: str, tool_names: set[str]) -> str | None:
+    """A question that names a source must not be answered without its tool."""
+    text = (question or "").casefold()
+    if any(needle in text for needle in ("mediathek", "mediathekviewweb", "online verfügbar", "streaming")):
+        if "mediathek_search" in tool_names:
+            return "mediathek_search"
+    return None
+
+
 async def chat(
     *,
     endpoints: Sequence[Mapping[str, object]],
@@ -1259,6 +1274,7 @@ async def chat(
     tools = tools_for(allow_queries)
     # Set once the turn executes a query; a later failover keeps the tool.
     query_used = False
+    tool_forced = False
 
     conversation: list[dict[str, object]] = [
         {"role": "system", "content": system_prompt(now)}
@@ -1366,6 +1382,32 @@ async def chat(
             calls = choice.get("tool_calls") or []
             if not calls:
                 answer = (choice.get("content") or "").strip()
+                if not tool_forced:
+                    required = _required_tool(
+                        question,
+                        {
+                            str(entry.get("function", {}).get("name") or "")
+                            for entry in tools
+                            if isinstance(entry.get("function"), Mapping)
+                        },
+                    )
+                    if required and required not in {
+                        str(call.get("name") or "") for call in executed
+                    }:
+                        tool_forced = True
+                        conversation.append({"role": "assistant", "content": answer})
+                        conversation.append(
+                            {
+                                "role": "user",
+                                "content": (
+                                    "Du hast für diese Frage nicht das passende Werkzeug "
+                                    f"aufgerufen. Rufe jetzt `{required}` mit den passenden "
+                                    "Parametern auf und antworte danach ausschließlich aus "
+                                    "dem Ergebnis."
+                                ),
+                            }
+                        )
+                        continue
                 results = [call["result_value"] for call in executed if "result_value" in call]
                 wrong = misplaced_episodes(answer, results)
                 asked = unanswered_numbers(question, answer)
