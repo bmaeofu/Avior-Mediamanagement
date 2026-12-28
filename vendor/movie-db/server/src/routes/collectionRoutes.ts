@@ -90,6 +90,15 @@ function personMovieIds(db: Database.Database, column: "cast" | "regisseure", qu
   return ids;
 }
 
+function numericParam(value: unknown): number {
+  return typeof value === "string" && value.trim() !== "" ? Number(value) : NaN;
+}
+
+function yearParam(value: unknown): number | undefined {
+  const year = numericParam(value);
+  return Number.isInteger(year) && year >= 1888 && year <= 2100 ? year : undefined;
+}
+
 function buildFilter(db: Database.Database, query: Record<string, unknown>): { where: string[]; params: Record<string, unknown> } {
   const q = typeof query.q === "string" ? query.q.trim() : "";
   const text = typeof query.text === "string" ? query.text.trim() : "";
@@ -97,13 +106,15 @@ function buildFilter(db: Database.Database, query: Record<string, unknown>): { w
   const land = typeof query.land === "string" ? query.land.trim() : "";
   const regisseur = typeof query.regisseur === "string" ? query.regisseur.trim() : "";
   const schauspieler = typeof query.schauspieler === "string" ? query.schauspieler.trim() : "";
-  const jahrParam = typeof query.jahr === "string" ? query.jahr.trim() : "";
-  const tmdbMin = Number(query.tmdb_min);
-  const imdbMin = Number(query.imdb_min);
-  const tmdbMax = Number(query.tmdb_max);
-  const imdbMax = Number(query.imdb_max); 
-  const runtimeMin = Number(query.runtime_min);
-  const runtimeMax = Number(query.runtime_max);
+  const jahr = yearParam(query.jahr);
+  const jahrMin = yearParam(query.jahr_min);
+  const jahrMax = yearParam(query.jahr_max);
+  const tmdbMin = numericParam(query.tmdb_min);
+  const imdbMin = numericParam(query.imdb_min);
+  const tmdbMax = numericParam(query.tmdb_max);
+  const imdbMax = numericParam(query.imdb_max);
+  const runtimeMin = numericParam(query.runtime_min);
+  const runtimeMax = numericParam(query.runtime_max);
   const medientyp = typeof query.medientyp === "string" ? query.medientyp : "";
   // Die Hauptanwendung schickt die Treffer ihrer Marken-Filter als ID-Listen,
   // weil Bewertungen, Watch-Status und Notizen dort liegen.
@@ -139,10 +150,17 @@ function buildFilter(db: Database.Database, query: Record<string, unknown>): { w
     where.push("m.tmdb_id IN (SELECT value FROM json_each(@schauspieler))");
     params.schauspieler = JSON.stringify(personMovieIds(db, "cast", schauspieler));
   }
-  const jahr = Number(jahrParam);
-  if (jahrParam !== "" && Number.isInteger(jahr) && jahr >= 1888 && jahr <= 2100) {
+  if (jahr !== undefined) {
     where.push("m.jahr = @jahr");
     params.jahr = jahr;
+  }
+  if (jahrMin !== undefined) {
+    where.push("m.jahr >= @jahrMin");
+    params.jahrMin = jahrMin;
+  }
+  if (jahrMax !== undefined) {
+    where.push("m.jahr <= @jahrMax");
+    params.jahrMax = jahrMax;
   }
   if (Number.isFinite(tmdbMin) && tmdbMin >= 0 && tmdbMin <= 10) {
     where.push("m.tmdb_bewertung >= @tmdbMin");
@@ -153,11 +171,11 @@ function buildFilter(db: Database.Database, query: Record<string, unknown>): { w
     params.imdbMin = imdbMin;
   }
   if (Number.isFinite(tmdbMax) && tmdbMax >= 0 && tmdbMax <= 10) {
-    where.push("m.tmdb_bewertung < @tmdbMax");
+    where.push("m.tmdb_bewertung <= @tmdbMax");
     params.tmdbMax = tmdbMax;
   }
   if (Number.isFinite(imdbMax) && imdbMax >= 0 && imdbMax <= 10) {
-    where.push("m.imdb_bewertung < @imdbMax");
+    where.push("m.imdb_bewertung <= @imdbMax");
     params.imdbMax = imdbMax;
   }
   if (Number.isInteger(runtimeMin) && runtimeMin >= 0) {

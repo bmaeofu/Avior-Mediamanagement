@@ -5977,6 +5977,39 @@ def test_the_proxy_translates_the_watch_status_filter_into_ids(tmp_path: Path) -
     assert rating.url.params["ids"] == "-1"
 
 
+def test_movie_db_proxy_filters_list_and_count_by_personal_stars(tmp_path: Path) -> None:
+    app, seen = _movie_db_app(tmp_path)
+
+    async def scenario(web):
+        await web.post(
+            "/api/auth/login", json={"username": "admin", "password": "startpasswort-1"}
+        )
+        marks = app.state.timer_service.media_marks
+        for stars in range(1, 6):
+            marks.set_rating("admin", 10 + stars, stars)
+        marks.set_status("admin", 12, "gesehen")
+        marks.set_status("admin", 14, "gesehen")
+        marks.set_status("admin", 16, "gesehen")
+        marks.set_rating("other", 16, 3)
+
+        for filters, expected in (
+            ("rating_max=2", "11,12"),
+            ("rating_min=3.5", "14,15"),
+            ("rating_min=2&rating_max=4", "12,13,14"),
+            ("rating_min=3&rating_max=3", "13"),
+            ("rating_min=3.5&rating_max=3.9", "-1"),
+            ("status=gesehen&rating_max=3", "12"),
+            ("status=neu&rating_min=2&rating_max=4", "13"),
+        ):
+            for path in ("/api/collection", "/api/collection/count"):
+                response = await web.get(f"/movie-db{path}?sort=titel&{filters}")
+                assert response.status_code == 200
+                assert seen[-1].url.path == path
+                assert dict(seen[-1].url.params) == {"sort": "titel", "ids": expected}
+
+    asyncio.run(_run(app, scenario))
+
+
 def test_chat_mediathek_search_passes_topic_and_filters(
     tmp_path: Path, monkeypatch
 ) -> None:
@@ -6416,8 +6449,11 @@ def test_chat_film_db_search_uses_filters_marks_and_user_headers(
             {
                 "schauspieler": "Leonardo DiCaprio",
                 "imdb_min": 8,
+                "jahr_min": 2009,
+                "jahr_max": 2010,
                 "status": "gesehen",
                 "rating_min": 4,
+                "rating_max": 4,
                 "medientyp": "film",
                 "sort": "imdb_bewertung",
                 "limit": 10,
@@ -6456,6 +6492,8 @@ def test_chat_film_db_search_uses_filters_marks_and_user_headers(
     params = dict(collection.url.params)
     assert params["schauspieler"] == "Leonardo DiCaprio"
     assert params["imdb_min"] == "8"
+    assert params["jahr_min"] == "2009" and params["jahr_max"] == "2010"
+    assert "rating_max" not in params
     assert params["medientyp"] == "film"
     assert params["sort"] == "imdb_bewertung"
     assert params["limit"] == "10"

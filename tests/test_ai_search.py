@@ -61,6 +61,8 @@ def test_restrict_before_inference(monkeypatch, role, view, status):
     (ROLE_ADMIN, "timers", {"type": "spielfilm", "yearFrom": 2020, "reason": "replaces the existing copy"}),
     (ROLE_TI, "overview", {"programType": "Spielfilm", "resolution": "1920x1080", "audio": "5.1"}),
     (ROLE_TI, "movie-db", {"land": "Deutschland", "medientyp": "film", "jahr": 2001, "imdb_min": 7.5}),
+    (ROLE_ADMIN, "movie-db", {"jahr_min": 2000, "jahr_max": 2021, "rating_max": 4,
+                              "imdb_min": 7, "imdb_max": 7, "tmdb_max": 0, "runtime_min": 120}),
     (ROLE_ADMIN, "library", {"contentGenre": "Krimi", "markStatus": "not_seen", "minRating": 8, "sortField": "year", "sortDescending": False}),
     (ROLE_ADMIN, "series", {"minSeasons": "2", "minEpisodes": 10, "minOwnRating": 4.5}),
 ])
@@ -118,8 +120,10 @@ def test_search_fallback_and_unsupported(monkeypatch):
 
 
 @pytest.mark.parametrize("reply", [
-    {"filters": {"imdb_min": 7, "imdb_max": 7}, "unsupported": []},
-    {"filters": {"rating_max": 5}, "unsupported": []},
+    {"filters": {"imdb_min": 7, "imdb_max": 6}, "unsupported": []},
+    {"filters": {"rating_max": 6}, "unsupported": []},
+    {"filters": {"jahr_min": 2022, "jahr_max": 2021}, "unsupported": []},
+    {"filters": {"jahr": 2021, "jahr_min": 2022}, "unsupported": []},
     {"filters": {"jahr": 1887}, "unsupported": []},
     {"filters": {"status": "not_seen"}, "unsupported": []},
     {"filters": {"q": "Test"}, "unsupported": "not a list"},

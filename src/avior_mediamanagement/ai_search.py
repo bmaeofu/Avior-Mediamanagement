@@ -89,7 +89,8 @@ _FIELDS: dict[str, dict[str, str | tuple[str, ...]]] = {
         "sort": ("zuletzt_hinzugefuegt", "titel", "jahr", "bewertung", "tmdb_bewertung",
                  "imdb_bewertung", "laufzeit_aufsteigend", "laufzeit_absteigend"),
         "tmdb_min": _RATING, "tmdb_max": _RATING, "imdb_min": _RATING, "imdb_max": _RATING,
-        "rating_min": _STARS, "runtime_min": _MINUTES, "runtime_max": _MINUTES,
+        "jahr_min": _YEAR, "jahr_max": _YEAR, "rating_min": _STARS, "rating_max": _STARS,
+        "runtime_min": _MINUTES, "runtime_max": _MINUTES,
     },
 }
 _ALLOWED = {
@@ -114,8 +115,9 @@ class SearchRequest(BaseModel):
 
 def _prompt(view: str, now: datetime) -> str:
     if view == "movie-db":
-        hints = ("land = Produktionsland, nicht Sprache. q = Titel, text = Volltext. jahr nur ein Jahr. "
-                 "imdb_max und tmdb_max exklusiv. Ungesehen ist nicht neu und nicht schauen.")
+        hints = ("land = Produktionsland, nicht Sprache. q = Titel, text = Volltext. "
+                 "jahr für ein einzelnes Jahr, sonst jahr_min/jahr_max. rating_min/rating_max = eigene Sterne. "
+                 "Ungesehen ist nicht neu und nicht schauen.")
     elif view == "mediathek":
         hints = ("from/to = Ausstrahlung. future=true schließt künftige Sendungen ein, nicht ausschließlich. "
                  "Bei künftigen Daten future=true setzen.")
@@ -172,6 +174,8 @@ def _value(spec: str | tuple[str, ...], raw: object) -> str | bool:
 
 
 def _check_ranges(filters: dict[str, str | bool]) -> None:
+    if "jahr" in filters and ("jahr_min" in filters or "jahr_max" in filters):
+        raise ValueError("Mixed exact year and year range")
     for key, value in filters.items():
         if key == "from":
             if "to" in filters and str(value) > str(filters["to"]):
@@ -187,7 +191,7 @@ def _check_ranges(filters: dict[str, str | bool]) -> None:
             continue
         if upper in filters:
             low, high = float(value), float(filters[upper])
-            if low > high or (low == high and upper in ("imdb_max", "tmdb_max")):
+            if low > high:
                 raise ValueError("Empty range")
 
 

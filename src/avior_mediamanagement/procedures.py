@@ -810,6 +810,18 @@ PROCEDURES: list[dict[str, object]] = [
                 "description": "Exact production/release year.",
             },
             {
+                "name": "jahr_min",
+                "type": "integer",
+                "required": False,
+                "description": "Earliest release year, inclusive. Use year bounds instead of jahr for ranges.",
+            },
+            {
+                "name": "jahr_max",
+                "type": "integer",
+                "required": False,
+                "description": "Latest release year, inclusive.",
+            },
+            {
                 "name": "tmdb_min",
                 "type": "number",
                 "required": False,
@@ -819,7 +831,7 @@ PROCEDURES: list[dict[str, object]] = [
                 "name": "tmdb_max",
                 "type": "number",
                 "required": False,
-                "description": "Upper TMDB rating bound 0-10 (exclusive, like the film database's '<5' filter).",
+                "description": "Highest TMDB rating 0-10, inclusive.",
             },
             {
                 "name": "imdb_min",
@@ -831,13 +843,19 @@ PROCEDURES: list[dict[str, object]] = [
                 "name": "imdb_max",
                 "type": "number",
                 "required": False,
-                "description": "Upper IMDb rating bound 0-10 (exclusive, like the film database's '<5' filter).",
+                "description": "Highest IMDb rating 0-10, inclusive.",
             },
             {
                 "name": "rating_min",
                 "type": "number",
                 "required": False,
                 "description": "Lowest own account rating 1-5 stars, inclusive.",
+            },
+            {
+                "name": "rating_max",
+                "type": "number",
+                "required": False,
+                "description": "Highest own account rating 1-5 stars, inclusive.",
             },
             {
                 "name": "status",

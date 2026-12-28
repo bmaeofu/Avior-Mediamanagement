@@ -54,7 +54,6 @@ export const de: Record<string, string> = {
   "Apply": "Anwenden",
   "Not applied: {criteria}": "Nicht angewendet: {criteria}",
   "No filters recognized. Try a more specific search.": "Keine Filter erkannt. Bitte die Suche genauer formulieren.",
-  "Initial filters: {criteria}": "Ausgangsfilter: {criteria}",
   "Suggest rule": "Regel vorschlagen",
   "Suggest a film rule": "Filmregel vorschlagen",
   "Only your description goes to the model. The service checks the rule against the current EPG.": "Das Modell erhält nur deine Beschreibung. Der Dienst prüft die Regel am aktuellen EPG.",

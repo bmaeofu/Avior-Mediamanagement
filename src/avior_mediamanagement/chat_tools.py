@@ -51,11 +51,14 @@ _FILM_DB_TEXT_FILTERS = (
     "regisseur",
     "schauspieler",
     "jahr",
+    "jahr_min",
+    "jahr_max",
     "tmdb_min",
     "tmdb_max",
     "imdb_min",
     "imdb_max",
     "rating_min",
+    "rating_max",
     "status",
     "medientyp",
     "runtime_min",
@@ -85,7 +88,7 @@ def _film_db_query_params(arguments: Mapping[str, object]) -> list[tuple[str, st
         if value is None:
             continue
         if (
-            key in {"jahr", "rating_min", "runtime_min", "runtime_max",
+            key in {"jahr", "jahr_min", "jahr_max", "rating_min", "rating_max", "runtime_min", "runtime_max",
                     "tmdb_min", "tmdb_max", "imdb_min", "imdb_max"}
             and isinstance(value, float)
             and value.is_integer()

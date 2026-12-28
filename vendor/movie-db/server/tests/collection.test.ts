@@ -312,14 +312,29 @@ describe("Sammlung", () => {
     expect(imdb.body.map((m: any) => m.tmdb_id)).toEqual([27205]);
   });
 
-  it("filtert unterhalb einer Bewertung (tmdb_max/imdb_max)", async () => {
-    db.prepare("UPDATE movies SET tmdb_bewertung = 4.2, imdb_bewertung = 4.8 WHERE tmdb_id = 27205").run();
-    db.prepare("UPDATE movies SET tmdb_bewertung = 6.4, imdb_bewertung = 6.1 WHERE tmdb_id = 157336").run();
-    db.prepare("UPDATE movies SET tmdb_bewertung = 8.3, imdb_bewertung = NULL WHERE tmdb_id = 1399").run();
-    const tmdb = await request(app).get("/api/collection?tmdb_max=5").set(anna);
-    expect(tmdb.body.map((m: any) => m.tmdb_id)).toEqual([27205]);
-    const imdb = await request(app).get("/api/collection?imdb_max=5").set(anna);
-    expect(imdb.body.map((m: any) => m.tmdb_id)).toEqual([27205]);
+  it.each<[string, number[]]>([
+    ["jahr_min=2010&jahr_max=2010", [27205]],
+    ["jahr_min=2014", [157336]],
+    ["jahr_max=2010", [27205]],
+    ["jahr_min=1888&jahr_max=2100", [27205, 157336]],
+    ["jahr_min=2101&jahr_max=1887", [1399, 27205, 157336]],
+    ["jahr_min=2010.5&jahr_max=2013.5", [1399, 27205, 157336]],
+    ["tmdb_max=5", [27205]],
+    ["imdb_max=5", [27205, 157336]],
+    ["tmdb_min=6.4&tmdb_max=6.4", [157336]],
+    ["imdb_min=4.8&imdb_max=4.8", [27205]],
+    ["tmdb_max=0", [27205]],
+    ["imdb_max=0", [157336]],
+    ["jahr_min=&jahr_max=&tmdb_min=&imdb_min=%20&tmdb_max=%20&imdb_max=&runtime_min=&runtime_max=", [1399, 27205, 157336]],
+  ])("filtert Sammlung und Trefferzahl mit inklusiven Grenzen: %s", async (query, expected) => {
+    db.prepare("UPDATE movies SET tmdb_bewertung = 0, imdb_bewertung = 4.8 WHERE tmdb_id = 27205").run();
+    db.prepare("UPDATE movies SET tmdb_bewertung = 6.4, imdb_bewertung = 0 WHERE tmdb_id = 157336").run();
+    db.prepare("UPDATE movies SET jahr = NULL, tmdb_bewertung = NULL, imdb_bewertung = NULL WHERE tmdb_id = 1399").run();
+
+    const list = await request(app).get(`/api/collection?${query}`).set(anna).expect(200);
+    const count = await request(app).get(`/api/collection/count?${query}`).set(anna).expect(200);
+    expect(list.body.map((m: { tmdb_id: number }) => m.tmdb_id).sort((a: number, b: number) => a - b)).toEqual(expected);
+    expect(count.body.count).toBe(expected.length);
   });
 
   it("count liefert die Trefferzahl mit denselben Filtern", async () => {

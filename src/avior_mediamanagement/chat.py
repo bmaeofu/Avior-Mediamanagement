@@ -1205,8 +1205,9 @@ _MEDIATHEK = """16b. Fragen zur Mediathek ("welche Spielfilme sind in der Mediat
 _FILMS = """16. Fragen zur Filmdatenbank ("In welchen Filmen spielt X mit", "Filme von
     Regisseur Y", "Filme aus Land Z", "welche gesehen", Bewertungen, Laufzeit,
     Jahr oder Medientyp) beantwortest du mit `film_db_search` und den passenden
-    Parametern (`schauspieler`, `regisseur`, `land`, `genre`, `jahr`, `imdb_min`,
-    `tmdb_min`, `rating_min`, `status`, `medientyp`, `runtime_min`,
+    Parametern (`schauspieler`, `regisseur`, `land`, `genre`, `jahr` oder
+    `jahr_min`/`jahr_max`, `imdb_min`/`imdb_max`, `tmdb_min`/`tmdb_max`,
+    `rating_min`/`rating_max`, `status`, `medientyp`, `runtime_min`,
     `runtime_max`, `text`, `q`, `fehlt`). Für "In welchen Filmen spielt Michael
     Caine mit" rufst du `film_db_search` mit `schauspieler: "Michael Caine"`
     auf - nicht `library_search`. Zähle mit `total`, nicht mit `returned`, und

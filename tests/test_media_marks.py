@@ -174,7 +174,6 @@ def test_die_id_lookups_der_filter(tmp_path: Path) -> None:
 
     assert marks.status_ids("anna", "gesehen") == [1, 2]
     assert marks.ids_with_other_status("anna", "neu") == [1, 2, 3]
-    assert marks.rated_ids("anna", 3) == [1]
     assert marks.ids_by_average() == [1, 5, 2]
     marks.close()
 

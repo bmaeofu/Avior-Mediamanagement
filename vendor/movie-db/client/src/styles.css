@@ -75,7 +75,34 @@ input, select, textarea {
 }
 
 .filterbar { display: flex; gap: 0.5rem; flex-wrap: wrap; margin-bottom: 0.4rem; }
-.filterbar input { flex: 1; min-width: 180px; }
+.filterbar > input { flex: 1; min-width: 180px; }
+.range-filter { position: relative; display: flex; }
+.range-trigger {
+  position: relative; text-align: left; min-width: 7.5rem; width: 100%; white-space: nowrap;
+  padding: 0.8rem 1.8rem 0.25rem 0.6rem; font-variant-numeric: tabular-nums;
+}
+.range-trigger span {
+  position: absolute; top: -0.5em; left: 0.4rem; padding: 0 0.25rem;
+  background: linear-gradient(var(--bg) 50%, var(--card) 50%); color: #b7c3cd; font-size: 0.75rem;
+}
+.range-trigger:after {
+  content: ""; position: absolute; right: 0.65rem; top: 46%;
+  border: 0.3rem solid transparent; border-top-color: currentColor;
+}
+.range-trigger[aria-expanded=true] { border-color: var(--accent); }
+.range-trigger[aria-expanded=true] span { color: #8ed592; }
+.range-popup {
+  position: absolute; z-index: 5; top: calc(100% + 6px);
+  width: min(280px, 100vw - 16px); max-height: calc(100vh - 16px); overflow: auto;
+  background: var(--card); padding: 1rem; border: 1px solid #435260;
+  border-radius: 8px; box-shadow: 0 6px 22px #0007;
+  display: grid; gap: 0.75rem;
+}
+.range-popup.above { top: auto; bottom: calc(100% + 6px); }
+.range-popup label { display: grid; gap: 0.25rem; font-size: 0.85rem; }
+.range-popup input { min-width: 0; width: 100%; background: var(--bg); font-size: 1rem; }
+.range-popup input:invalid { border-color: var(--danger); }
+.range-actions { display: flex; gap: 0.5rem; justify-content: flex-end; }
 .stat { color: var(--muted); font-size: 0.85rem; margin: 0 0 1rem; }
 .actor-photo {
   width: 72px; height: 72px; border-radius: 50%; object-fit: cover;

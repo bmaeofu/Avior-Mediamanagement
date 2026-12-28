@@ -483,15 +483,6 @@ class MediaMarks:
             ).fetchall()
         return [int(row["tmdb_id"]) for row in rows]
 
-    def rated_ids(self, username: str, minimum: int) -> list[int]:
-        with self._lock:
-            rows = self._db.execute(
-                "SELECT tmdb_id FROM media_marks WHERE username = ? AND rating >= ?"
-                " AND tmdb_id IS NOT NULL ORDER BY tmdb_id",
-                (username, minimum),
-            ).fetchall()
-        return [int(row["tmdb_id"]) for row in rows]
-
     def ids_by_average(self) -> list[int]:
         with self._lock:
             rows = self._db.execute(

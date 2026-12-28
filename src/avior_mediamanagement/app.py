@@ -8169,33 +8169,43 @@ def create_app(
         """
         sentinel = "-1"  # keine positive TMDB-Kennung, also ein leeres Ergebnis
         status = next((value for key, value in query if key == "status" and value), "")
-        rating_min = next(
-            (value for key, value in query if key == "rating_min" and value), ""
-        )
+
+        def rating_bound(name: str) -> float | None:
+            raw = next((value for key, value in query if key == name and value), None)
+            if raw is None:
+                return None
+            try:
+                bound = float(raw)
+            except ValueError:
+                return None
+            return bound if 1 <= bound <= 5 else None
+
+        minimum = rating_bound("rating_min")
+        maximum = rating_bound("rating_max")
         sort = next((value for key, value in query if key == "sort" and value), "")
         rest = [
             (key, value)
             for key, value in query
-            if key not in {"status", "rating_min", "order_ids"}
+            if key not in {"status", "rating_min", "rating_max", "order_ids"}
         ]
         include: list[int] | None = None
-        if status in MOVIE_STATUSES and status == "neu":
+        rated = None
+        if minimum is not None or maximum is not None:
+            rated = service.media_marks.ids_with_rating(user.username, minimum or 1, maximum or 5)
+        if status == "neu":
+            # "neu" schließt alle Filme mit einem anderen Status aus.
             others = service.media_marks.ids_with_other_status(user.username, status)
-            if others:
+            if rated is not None:
+                include = sorted(rated.difference(others))
+            elif others:
                 rest.append(("exclude_ids", ",".join(str(entry) for entry in others)))
         elif status in MOVIE_STATUSES:
             include = service.media_marks.status_ids(user.username, status)
-        try:
-            minimum = int(float(rating_min))
-        except (TypeError, ValueError):
-            minimum = 0
-        if 1 <= minimum <= 5:
-            rated = set(service.media_marks.rated_ids(user.username, minimum))
-            # Zwei Filter zugleich schneiden sich; die Filmdatenbank bekommt das
-            # Ergebnis als eine Liste.
-            include = sorted(rated if include is None else rated.intersection(include))
+            if rated is not None:
+                include = [entry for entry in include if entry in rated]
+        elif rated is not None:
+            include = sorted(rated)
         if include is not None:
-            # "neu" ist die Abwesenheit einer Marke: dort zählt die Ausschlussliste.
             rest.append(
                 ("ids", ",".join(str(entry) for entry in include) or sentinel)
             )

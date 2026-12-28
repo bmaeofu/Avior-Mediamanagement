@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import RangeFilter from "../components/RangeFilter";
 import { useSearchParams } from "react-router-dom";
 import { api, ENRICH_FELD_LABELS, type EnrichField, type Movie } from "../api";
 import MovieCard from "../components/MovieCard";
@@ -8,47 +9,13 @@ import { withUserData } from "../userdata";
 import { t, useLocale } from "../i18n";
 
 const SEITENGROESSE = 60;
-const TMDB_OPTIONEN = ["8", "7.5", "7", "6.5", "6", "5.5", "5"];
-const IMDB_OPTIONEN = ["8", "7.5", "7", "6.5", "6", "5.5", "5"];
-const BENUTZER_OPTIONEN = ["5", "4.5", "4", "3.5", "3", "2.5", "2", "1.5", "1"];
-
-function ausWertebereich(
-  params: URLSearchParams,
-  minKey: string,
-  maxKey: string,
-  optionen: string[],
-): string {
-  const min = (params.get(minKey) ?? "").trim();
-  const max = (params.get(maxKey) ?? "").trim();
-  if (!min && max === "5") return "<5";
-  if (min && !max && optionen.includes(min)) return min;
-  return "";
-}
-
-function laufzeitAusParams(params: URLSearchParams): string {
-  const minRaw = (params.get("runtime_min") ?? "").trim();
-  const maxRaw = (params.get("runtime_max") ?? "").trim();
-  const min = minRaw ? Number(minRaw) : null;
-  const max = maxRaw ? Number(maxRaw) : null;
-  if (min === null && max === 15) return "<15";
-  if (min === 15 && max === 30) return "15-30";
-  if (min === 30 && max === 60) return "30-60";
-  if (min === 60 && max === 90) return "60-90";
-  if (min === 90 && max === 120) return "90-120";
-  if (min === 120 && max === 150) return "120-150";
-  if (min === 150 && max === null) return ">150";
-  return "";
-}
-
-const RAW_BOUND_KEYS = [
-  "tmdb_min",
-  "tmdb_max",
-  "imdb_min",
-  "imdb_max",
-  "rating_min",
-  "runtime_min",
-  "runtime_max",
-] as const;
+const ranges = {
+  jahr: { label: "Jahr", min: 1888, max: 2100, step: 1 },
+  tmdb: { label: "TMDb", min: 0, max: 10, step: 0.1 },
+  imdb: { label: "IMDb", min: 0, max: 10, step: 0.1 },
+  rating: { label: "Benutzerwertung", min: 1, max: 5, step: 0.5 },
+  runtime: { label: "Laufzeit", min: 0, max: 10080, step: 1 },
+};
 
 export default function CollectionPage() {
   useLocale();
@@ -69,32 +36,42 @@ export default function CollectionPage() {
   const [schauspielerInput, setSchauspielerInput] = useState(
     () => searchParams.get("schauspieler") ?? "",
   );
-  const [jahr, setJahr] = useState(() => searchParams.get("jahr") ?? "");
-  const [tmdbWert, setTmdbWert] = useState(() =>
-    ausWertebereich(searchParams, "tmdb_min", "tmdb_max", TMDB_OPTIONEN),
-  );
-  const [imdbWert, setImdbWert] = useState(() =>
-    ausWertebereich(searchParams, "imdb_min", "imdb_max", IMDB_OPTIONEN),
-  );
-  const [benutzerWert, setBenutzerWert] = useState(() =>
-    ausWertebereich(searchParams, "rating_min", "rating_max", BENUTZER_OPTIONEN),
-  );
   const [medientyp, setMedientyp] = useState(
     () => searchParams.get("medientyp") ?? "",
   );
   const [status, setStatus] = useState(() => searchParams.get("status") ?? "");
-  const [laufzeit, setLaufzeit] = useState(() => laufzeitAusParams(searchParams));
   const [sort, setSort] = useState(
     () => searchParams.get("sort") || "zuletzt_hinzugefuegt",
   );
-  const [rawFilters, setRawFilters] = useState<Record<string, string>>(() => {
-    const raw: Record<string, string> = {};
-    for (const key of RAW_BOUND_KEYS) {
-      const value = (searchParams.get(key) ?? "").trim();
-      if (value) raw[key] = value;
+  const [bounds, setBounds] = useState<Record<string, string>>(() => {
+    const initial: Record<string, string> = {};
+    for (const name of Object.keys(ranges)) {
+      for (const side of ["min", "max"]) {
+        const key = `${name}_${side}`;
+        const value = searchParams.get(key) || (name === "jahr" && searchParams.get("jahr"));
+        if (value) initial[key] = value;
+      }
     }
-    return raw;
+    return initial;
   });
+
+  function range(name: keyof typeof ranges) {
+    const { label, ...limits } = ranges[name];
+    const low = `${name}_min`;
+    const high = `${name}_max`;
+    return (
+      <RangeFilter label={t(label)} {...limits} unit={name === "runtime" ? t("Min.") : undefined}
+        from={bounds[low] ?? ""} to={bounds[high] ?? ""}
+        onChange={(from, to) => setBounds((previous) => {
+          const next = { ...previous };
+          if (from) next[low] = from;
+          else delete next[low];
+          if (to) next[high] = to;
+          else delete next[high];
+          return next;
+        })} />
+    );
+  }
   const [facets, setFacets] = useState<{
     laender: string[];
     regisseure: string[];
@@ -129,61 +106,42 @@ export default function CollectionPage() {
 
   // Alle Filter werden serverseitig ausgewertet; die Liste kommt seitenweise.
   const filters = useMemo(() => {
-    const f: Record<string, string> = { sort };
+    const f: Record<string, string> = { sort, ...bounds };
     if (q) f.q = q;
     if (text) f.text = text;
     if (genre) f.genre = genre;
     if (land) f.land = land;
     if (regisseur) f.regisseur = regisseur;
     if (schauspieler) f.schauspieler = schauspieler;
-    if (jahr) f.jahr = jahr;
-    if (tmdbWert === "<5") f.tmdb_max = "5";
-    else if (tmdbWert) f.tmdb_min = tmdbWert;
-    else {
-      if (rawFilters.tmdb_min) f.tmdb_min = rawFilters.tmdb_min;
-      if (rawFilters.tmdb_max) f.tmdb_max = rawFilters.tmdb_max;
-    }
-    if (imdbWert === "<5") f.imdb_max = "5";
-    else if (imdbWert) f.imdb_min = imdbWert;
-    else {
-      if (rawFilters.imdb_min) f.imdb_min = rawFilters.imdb_min;
-      if (rawFilters.imdb_max) f.imdb_max = rawFilters.imdb_max;
-    }
-    if (benutzerWert) f.rating_min = benutzerWert;
-    else if (rawFilters.rating_min) f.rating_min = rawFilters.rating_min;
-    if (laufzeit === "<15") f.runtime_max = "15";
-    else if (laufzeit === "15-30") { f.runtime_min = "15"; f.runtime_max = "30"; }
-    else if (laufzeit === "30-60") { f.runtime_min = "30"; f.runtime_max = "60"; }
-    else if (laufzeit === "60-90") { f.runtime_min = "60"; f.runtime_max = "90"; }
-    else if (laufzeit === "90-120") { f.runtime_min = "90"; f.runtime_max = "120"; }
-    else if (laufzeit === "120-150") { f.runtime_min = "120"; f.runtime_max = "150"; }
-    else if (laufzeit === ">150") f.runtime_min = "150";
-    else {
-      if (rawFilters.runtime_min) f.runtime_min = rawFilters.runtime_min;
-      if (rawFilters.runtime_max) f.runtime_max = rawFilters.runtime_max;
-    }
     if (medientyp) f.medientyp = medientyp;
     if (status) f.status = status;
     if (fehlt) f.fehlt = fehlt;
     return f;
-  }, [q, text, genre, land, regisseur, schauspieler, jahr, tmdbWert, imdbWert, benutzerWert, medientyp, status, laufzeit, sort, fehlt, rawFilters]);
+  }, [q, text, genre, land, regisseur, schauspieler, medientyp, status, sort, fehlt, bounds]);
   const filterKey = JSON.stringify(filters);
+  const requestId = useRef(0);
 
   const ladeSeite = useCallback(
     async (offset: number) => {
+      const id = ++requestId.current;
       setLadend(true);
       try {
         const [frisch, c] = await Promise.all([
           api.collection({ ...filters, limit: String(SEITENGROESSE), offset: String(offset) }),
           offset === 0 ? api.count(filters) : Promise.resolve(null),
         ]);
-        if (c) setCount(c.count);
+        if (id !== requestId.current) return;
         const mit = await withUserData(frisch);
+        if (id !== requestId.current) return;
+        if (c) setCount(c.count);
         setMovies((alt) => (offset === 0 ? mit : [...alt, ...mit]));
       } catch {
-        if (offset === 0) setMovies([]);
+        if (id === requestId.current && offset === 0) {
+          setMovies([]);
+          setCount(null);
+        }
       } finally {
-        setLadend(false);
+        if (id === requestId.current) setLadend(false);
       }
     },
     [filterKey]
@@ -234,15 +192,10 @@ export default function CollectionPage() {
     setRegisseurInput("");
     setSchauspielerInput("");
     setSchauspieler("");
-    setJahr("");
-    setTmdbWert("");
-    setImdbWert("");
-    setBenutzerWert("");
+    setBounds({});
     setMedientyp("");
     setStatus("");
-    setLaufzeit("");
     setSort("zuletzt_hinzugefuegt");
-    setRawFilters({});
   }
 
   function handleAdded(tmdbId: number, titel: string) {
@@ -257,32 +210,23 @@ export default function CollectionPage() {
     setRegisseurInput("");
     setSchauspielerInput("");
     setSchauspieler("");
-    setJahr("");
-    setTmdbWert("");
-    setImdbWert("");
-    setBenutzerWert("");
+    setBounds({});
     setMedientyp("");
     setStatus("");
-    setLaufzeit("");
     setSort("zuletzt_hinzugefuegt");
-    setRawFilters({});
   }
 
   const hasFilter =
     fehlt !== "" ||
-    Object.keys(rawFilters).length > 0 ||
+    Object.keys(bounds).length > 0 ||
     q !== "" ||
     text !== "" ||
     genre !== "" ||
     land !== "" ||
     regisseur !== "" ||
     schauspieler !== "" ||
-    jahr !== "" ||
-    tmdbWert !== "" ||
-    imdbWert !== "" ||
-    benutzerWert !== "" ||
+    status !== "" ||
     medientyp !== "" ||
-    laufzeit !== "" ||
     sort !== "zuletzt_hinzugefuegt";
 
   return (
@@ -354,32 +298,10 @@ export default function CollectionPage() {
             onError={(e) => ((e.target as HTMLImageElement).style.display = "none")}
           />
         )}
-        <select value={jahr} onChange={(e) => setJahr(e.target.value)}>
-          <option value="">{t("Alle Jahre")}</option>
-          {facets.jahre.map((y) => (
-            <option key={y} value={String(y)}>{y}</option>
-          ))}
-        </select>
-        <select value={tmdbWert} onChange={(e) => setTmdbWert(e.target.value)}>
-          <option value="">{t("TMDb egal")}</option>
-          {[8, 7.5, 7, 6.5, 6, 5.5, 5].map((v) => (
-            <option key={v} value={String(v)}>TMDb ≥ {v.toFixed(1).replace(".0", "")}</option>
-          ))}
-          <option value="<5">{t("TMDb")} &lt; 5</option>
-        </select>
-        <select value={imdbWert} onChange={(e) => setImdbWert(e.target.value)}>
-          <option value="">{t("IMDb egal")}</option>
-          {[8, 7.5, 7, 6.5, 6, 5.5, 5].map((v) => (
-            <option key={v} value={String(v)}>IMDb ≥ {v.toFixed(1).replace(".0", "")}</option>
-          ))}
-          <option value="<5">{t("IMDb")} &lt; 5</option>
-        </select>
-        <select value={benutzerWert} onChange={(e) => setBenutzerWert(e.target.value)}>
-          <option value="">{t("Benutzerwertung egal")}</option>
-          {[5, 4.5, 4, 3.5, 3, 2.5, 2, 1.5, 1].map((v) => (
-            <option key={v} value={String(v)}>Benutzer ≥ {v.toFixed(1).replace(".0", "")}</option>
-          ))}
-        </select>
+        {range("jahr")}
+        {range("tmdb")}
+        {range("imdb")}
+        {range("rating")}
         <select value={medientyp} onChange={(e) => setMedientyp(e.target.value)}>
           <option value="">{t("Filme & Serien")}</option>
           <option value="film">{t("Filme")}</option>
@@ -392,16 +314,7 @@ export default function CollectionPage() {
           <option value="gesehen">{t("Gesehen")}</option>
           <option value="kein_interesse">{t("Kein Interesse")}</option>
         </select>
-        <select value={laufzeit} onChange={(e) => setLaufzeit(e.target.value)}>
-          <option value="">{t("Laufzeit egal")}</option>
-          <option value="&lt;15">{t("Unter 15 Min.")}</option>
-          <option value="15-30">{t("15–30 Min.")}</option>
-          <option value="30-60">{t("30–60 Min.")}</option>
-          <option value="60-90">{t("60–90 Min.")}</option>
-          <option value="90-120">{t("90–120 Min.")}</option>
-          <option value="120-150">{t("120–150 Min.")}</option>
-          <option value="&gt;150">{t("Über 150 Min.")}</option>
-        </select>
+        {range("runtime")}
         <select value={sort} onChange={(e) => setSort(e.target.value)}>
           <option value="zuletzt_hinzugefuegt">{t("Zuletzt hinzugefügt")}</option>
           <option value="titel">{t("Titel A–Z")}</option>
