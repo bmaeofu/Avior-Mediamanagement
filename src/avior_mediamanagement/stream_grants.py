@@ -14,19 +14,16 @@ class Grant:
     path: Path
     file: stat_result
     expires: float
+    idle_until: float
     client: str | None = None
     active: int = 0
-    idle_until: float = 0
 
     def expired(self, now: float) -> bool:
-        return now >= self.expires or (
-            self.client is not None and not self.active and now >= self.idle_until
-        )
+        return now >= self.expires or (not self.active and now >= self.idle_until)
 
     def begin(self, client: str) -> None:
         if self.client is None:
             self.client = client
-            self.expires = monotonic() + StreamGrants.session_seconds
         self.active += 1
 
     def end(self) -> None:
@@ -38,17 +35,18 @@ class Grant:
 class StreamGrants:
     ttl_seconds = 60
     idle_seconds = 5 * 60
-    session_seconds = 6 * 60 * 60
 
     def __init__(self) -> None:
         self._grants: dict[str, Grant] = {}
 
-    def issue(self, username: str, created: str, path: Path, file: stat_result) -> str:
+    def issue(self, username: str, created: str, path: Path, file: stat_result, *, max_hours: int) -> str:
         now = monotonic()
         for key in [key for key, grant in self._grants.items() if grant.expired(now)]:
             del self._grants[key]
         token = secrets.token_urlsafe(32)
-        self._grants[token] = Grant(username, created, path, file, now + self.ttl_seconds)
+        self._grants[token] = Grant(
+            username, created, path, file, expires=now + max_hours * 3600, idle_until=now + self.ttl_seconds
+        )
         return token
 
     def lookup(self, token: str, client: str) -> Grant | None:

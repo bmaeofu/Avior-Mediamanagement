@@ -173,6 +173,34 @@ def test_window_is_half_open_in_service_timezone_for_issue_and_start(playback):
     run(app, scenario)
 
 
+@pytest.mark.parametrize("hours", [None, 2])
+def test_stream_maximum_age_from_issue(playback, monkeypatch, hours):
+    app, movie, _ = playback
+    now = 0.0
+    monkeypatch.setattr(stream_grants, "monotonic", lambda: now)
+    if hours is not None:
+        service = app.state.timer_service
+        settings = service.config.playback.model_validate({"stream_max_hours": hours})
+        service.config = service.config.model_copy(update={"playback": settings})
+
+    async def scenario(web):
+        nonlocal now
+        await login(app, web)
+        url = await issue(web, movie)
+        token = url.split("/")[-2]
+        store = app.state.timer_service.stream_grants
+        grant = store.lookup(token, "player")
+        now = 30
+        grant.begin("player")
+        now = (hours or 24) * 3600 - 1
+        assert store.lookup(token, "player") is grant
+        now += 1
+        assert store.lookup(token, "player") is None
+        grant.end()
+
+    run(app, scenario)
+
+
 def test_only_started_sessions_can_seek_after_window_and_expire_when_idle(playback, monkeypatch):
     app, movie, clock = playback
     now = 0.0
@@ -183,6 +211,7 @@ def test_only_started_sessions_can_seek_after_window_and_expire_when_idle(playba
         await login(app, web)
         url = await issue(web, movie)
         unused = await issue(web, movie)
+        assert unused != url
         assert (await web.get(unused, headers={"Range": "bytes=20-"})).status_code == 416
         assert (await web.get(url, headers={"Range": "bytes=0-1"})).content == b"vi"
         clock.instant = clock.instant.replace(hour=21)

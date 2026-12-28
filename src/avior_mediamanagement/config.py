@@ -680,6 +680,7 @@ class PlaybackConfig(StrictModel):
     """
 
     targets: tuple[PlayTarget, ...] = ()
+    stream_max_hours: int = Field(default=24, gt=0, strict=True)
 
     def urls_for(self, container_path: str | None) -> list[dict[str, str]]:
         links: list[dict[str, str]] = []
