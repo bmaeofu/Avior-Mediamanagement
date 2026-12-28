@@ -69,12 +69,6 @@ export interface AppConfig {
     reconciliation_interval_seconds: number;
     timezone: string;
   };
-  llm: {
-    enabled: boolean;
-    base_url?: string | null;
-    model?: string | null;
-    minimum_confidence?: number | null;
-  };
   // Housekeeping works on the share, not on /media: the pool folder DVBViewer
   // writes into and the folder a redundant recording is moved to.
   maintenance?: {
@@ -124,7 +118,9 @@ export function parseConfigYaml(source: string): AppConfig {
   for (const [index, rule] of filmRules.entries()) {
     requireRecordArray(rule.conditions, `film_rules[${index}].conditions`);
   }
-  const llm = requireRecord(parsed.llm ?? { enabled: false }, "llm");
+  // LLM settings are deployment environment only; drop any stale YAML block so
+  // a GUI save can never write model names or API keys back.
+  delete parsed.llm;
   const aviorGo = requireRecord(
     parsed.avior_go ?? { mongo_url: null, database: "Avior", timeout_seconds: 10 },
     "avior_go",
@@ -151,7 +147,6 @@ export function parseConfigYaml(source: string): AppConfig {
     film_rules: filmRules,
     quality,
     timer,
-    llm,
     avior_go: {
       mongo_url: mongoUrl as string | null,
       database: database.trim(),

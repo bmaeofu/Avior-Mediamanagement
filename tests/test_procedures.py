@@ -2610,9 +2610,6 @@ def test_the_chat_runs_a_query_over_the_service_rows(tmp_path: Path, monkeypatch
     config_path = tmp_path / "config.yaml"
     write_config(config_path)
     data = yaml.safe_load(config_path.read_text(encoding="utf-8"))
-    data["llm"] = {
-        "chat": {"base_url": "http://model.test/v1", "model": "test", "api": "openai"}
-    }
     data["playback"] = {
         "targets": [
             {
@@ -2631,7 +2628,19 @@ def test_the_chat_runs_a_query_over_the_service_rows(tmp_path: Path, monkeypatch
         by_name_key={movie.canonical_key: (movie,)},
         scanned_at=datetime(2026, 10, 29, 22, 30),
     )
-    app = create_app_with(tmp_path, FakeDvbms(), lambda roots, **_kwargs: library)
+    app = create_app(
+        config_path,
+        tmp_path / "state",
+        client=FakeDvbms(),
+        avior_db=None,
+        library_scanner=lambda roots, **_kwargs: library,
+        start_scheduler=False,
+        environment={
+            "LLM_CHAT_BASE_URL": "http://model.test/v1",
+            "LLM_CHAT_MODEL": "test",
+            "LLM_CHAT_API": "openai",
+        },
+    )
     seen: dict[str, object] = {}
 
     async def fake_chat(**kwargs):

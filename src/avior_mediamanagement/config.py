@@ -907,9 +907,12 @@ def load_config(path: str | Path, environ: Mapping[str, str] | None = None) -> A
         server["password"] = env["DVBMS_PASS"]
     data["server"] = server
 
-    # The model endpoint comes from the stack environment: it is a deployment
-    # detail, not part of the policy document.
-    llm = dict(data.get("llm") or {})
+    # LLM endpoints are deployment configuration and come from the process
+    # environment only. A stale YAML llm block is ignored on purpose: if it
+    # were merged, a missing environment variable would silently fall back to
+    # an old model or endpoint. The legacy classifier keeps its own env
+    # switches (LLM_ENABLED/LLM_MINIMUM_CONFIDENCE plus OLLAMA_*).
+    llm: dict[str, object] = {}
     if env.get("OLLAMA_BASE_URL"):
         llm["base_url"] = env["OLLAMA_BASE_URL"]
     if env.get("OLLAMA_MODEL"):
@@ -918,6 +921,13 @@ def load_config(path: str | Path, environ: Mapping[str, str] | None = None) -> A
         llm["fallback_base_url"] = env["OLLAMA_BASE_URL_FALLBACK"]
     if env.get("OLLAMA_MODEL_FALLBACK"):
         llm["fallback_model"] = env["OLLAMA_MODEL_FALLBACK"]
+    enabled = (env.get("LLM_ENABLED") or "").strip().lower()
+    if enabled in {"1", "true", "yes", "on"}:
+        llm["enabled"] = True
+    elif enabled in {"0", "false", "no", "off"}:
+        llm["enabled"] = False
+    if value := (env.get("LLM_MINIMUM_CONFIDENCE") or "").strip():
+        llm["minimum_confidence"] = value
     # The chat tab needs a model that calls tools and writes German prose; the
     # classifier only decides yes or no. Keeping them apart lets the chat use
     # the better model without changing the classification.
@@ -949,6 +959,10 @@ def load_config(path: str | Path, environ: Mapping[str, str] | None = None) -> A
         chat["timeout_seconds"] = value
     if value := chat_env("SLOW_TIMEOUT_SECONDS"):
         chat["slow_timeout_seconds"] = value
+    if value := chat_env("READY_TIMEOUT_SECONDS"):
+        chat["ready_timeout_seconds"] = value
+    if value := chat_env("LOAD_TIMEOUT_SECONDS"):
+        chat["load_timeout_seconds"] = value
     if value := chat_env("ORDER"):
         chat["preference"] = value
     # Off switches the free-form query procedure off for this instance, so it

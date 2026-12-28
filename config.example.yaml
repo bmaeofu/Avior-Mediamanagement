@@ -371,95 +371,10 @@ timer:
   parallel_deletes: 4
   timezone: "Europe/Berlin"
 
-llm:
-  enabled: false
-  # Character cap per tool result and message limit for conversation history.
-  # Both are bounded by the context window: measured against the running
-  # instance, the system prompt uses ~3,000 tokens and the tool schemas use
-  # ~1,500, leaving ~3,700 tokens in an 8k window. Thirty messages plus 6,000
-  # characters needed 9,211 tokens, causing Ollama to truncate silently so the
-  # model answered from half a payload. 12 and 4,000 use 6,957 (85 % of 8k).
-  result_chars: 4000
-  history_messages: 12
-  # The chat tab with its own primary and fallback. api: ollama is needed for
-  # num_ctx, because the OpenAI-compatible path ignores it. Leave the block out
-  # to fall back to OLLAMA_BASE_URL/OLLAMA_MODEL.
-  chat:
-    # Primary and fallback are just an ordered list: the first host that answers
-    # wins. For Gemini AI Studio's free tier, replace the pair with
-    #   base_url: "https://generativelanguage.googleapis.com/v1beta/openai"
-    #   model: "gemini-2.5-flash"
-    #   api: openai
-    # and put the key in LLM_CHAT_API_KEY; the local Ollama then moves into
-    # `fallback` (api: ollama). Swapping the two blocks restores local-first.
-    base_url: "http://192.168.178.65:11434"
-    model: "qwen3:8b"
-    api: ollama
-    # Bearer token of a hosted OpenAI-compatible host; null for Ollama.
-    api_key: null
-    # Measured on the live hosts (Ollama /api/ps, size_vram of the loaded model):
-    #   qwen3:8b, 5.6 GB weights   4096 -> 5.30 GB 100 % VRAM
-    #                              8192 -> 5.63 GB 100 %
-    #                             16384 -> 6.28 GB 100 %
-    #                             32768 -> 8.15 GB, only 6.37 GB in VRAM (78 %)
-    #   qwen3:8b-iq3_m, 3.9 GB     4096 -> 4.06 GB 100 %
-    #                              8192 -> 4.38 GB 100 %
-    #                             16384 -> 5.37 GB, only 4.67 GB in VRAM (87 %)
-    # The cache grows by roughly 80 KB per token, so a context above the ceiling
-    # is offloaded to system RAM and the answer slows down by a factor of ten.
-    num_ctx: 16384
-    # A reasoning model thinks 12-105 s before it answers; a tool call gains
-    # nothing from it. none is 3-30x faster with the same result.
-    reasoning: none
-    # Timeout for a host with no recorded latency yet. An average answer finishes
-    # in under ten seconds, so thirty seconds flags a busy or unloaded host; the
-    # service then tries the next host and names the responder in the reply.
-    # Once a host has answered, its own latency sets the budget (2.5x that value,
-    # at least 5 s, so a four-second host gets ten seconds) to keep slow list
-    # queries from timing out. Only when every host misses its budget does
-    # slow_timeout_seconds apply. With reasoning off (`reasoning: none`), the
-    # heaviest query (a hundred films over seven days) needs about 68 s; ninety
-    # leaves margin while still stopping a hung host.
-    # The readiness check ("ready?") runs before every turn: an idle host
-    # responds in well under a second, while five seconds separates it from a
-    # host loading a model or busy with another generation.
-    ready_timeout_seconds: 5
-    # When no host has the model loaded, the first host is asked to load it and
-    # gets this timeout (a 3.9 GB quantisation took 13 s).
-    load_timeout_seconds: 15
-    timeout_seconds: 30
-    slow_timeout_seconds: 90
-    # Whether the chat may run its own filtered/grouped queries over library,
-    # EPG decisions and timers. The fields and operators are allow-listed and
-    # the schema travels in the tool description, so no SQL or code runs. Turn
-    # it off (LLM_CHAT_ALLOW_QUERIES=false) for a small model that writes worse
-    # filters than the fixed procedures; every instance decides for itself.
-    allow_queries: true
-    fallback:
-      base_url: "http://fallback-host:11434"
-      model: "qwen3:8b-iq3_m"
-      api: ollama
-      # The smaller host runs out of VRAM above 8192 (see the table above).
-      num_ctx: 8192
-      reasoning: none
-      # The fallback may take over a turn, but it must not start a free-form
-      # query: measured with this model, one question produced broken tool JSON
-      # and the correction came back as prose instead of a tool call. A turn
-      # that already ran `query` on the primary keeps the tool for the fallback.
-      allow_queries: false
-  # Characters of one tool result the chat may send.
-  # Tool results are truncated at this length before being sent to the model.
-  # German averages 3.5 characters per token, so 6000 characters are ~1700 tokens,
-  # fitting safely in the 8192 context of the fallback. The primary at 16384 could
-  # accept twice as much, but one value must serve the smallest host.
-  result_chars: 6000
-  # How many messages of a continued conversation travel with the next turn. The
-  # client sends the whole thread; the bound exists because the context window is
-  # finite and a long chat plus a tool result would overflow it.
-  history_messages: 30
-  base_url: null
-  model: null
-  minimum_confidence: null
+# LLM configuration is deployment configuration and lives in the stack
+# environment only (LLM_CHAT_*, LLM_DECISION_*, OLLAMA_*, LLM_GENRE_PROMPT,
+# and LLM_ENABLED / LLM_MINIMUM_CONFIDENCE for the legacy classifier).
+# A YAML `llm` block here is ignored.
 # Housekeeping: the pool folder DVBViewer writes failed recordings into and the
 # folder a redundant recording is moved to. Leave source empty to hide the task.
 # Both paths live in the container; the compose file mounts the share as

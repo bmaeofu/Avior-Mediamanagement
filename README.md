@@ -145,7 +145,7 @@ Accounts and sessions are stored in `/state/users.sqlite`. Passwords use PBKDF2-
 - Timer ownership is verified by identity: the timer's GUID, its ID, a retired event identity recorded during an earlier edit (stored as an alias when a timer moves to a new EPG event), or the row's own event key. A signature match is used as a last resort only when unique. Storing retired event IDs as aliases prevents timers edited by this service from being misclassified as external timers when DVBMS retains the old event ID.
 - `timer.parallel_deletes`: number of obsolete timers deleted concurrently. Because DVBMS rewrites its timer database on every delete (~0.8 s each), four parallel deletes cut cleanup time to roughly a third. Every delete is verified against a refreshed timer list afterwards so an unanswered request stays pending. Set `1` for sequential deletes. Adds and edits always run sequentially because they configure PDC monitoring.
 - `timer.timezone`: IANA timezone used to interpret DVBMS local EPG times (default `Europe/Berlin`).
-- `llm`: disabled by default. When enabled, configure the model URL, model name, minimum confidence, and `LLM_API_KEY`. The classifier receives only EPG text and cannot call timer APIs.
+- LLM configuration lives in the stack environment only; a YAML `llm` block is ignored (see [Chat](#chat)). The legacy EPG classifier is enabled with `LLM_ENABLED=true`, the model URL/name from `OLLAMA_BASE_URL`/`OLLAMA_MODEL`, `LLM_MINIMUM_CONFIDENCE`, and `LLM_API_KEY`. The classifier receives only EPG text and cannot call timer APIs.
 - The Timers view shows open managed or external timers one list at a time, along with each timer's reason and movie cap. Every list displays the release year, and both the timer list and Media Library support year-range filtering (`Jahr von` / `Jahr bis`); timers sort in the browser while the Media Library sorts on the server. Both timer lists and EPG decisions can filter to series or standalone films. A title counts as a series when it matches `series.episode_patterns` or airs on at least three distinct days (catching unmarked recurring series like `SOKO Wismar` or `Terra X`), and the API reports which rule matched in `series_basis`. Unresolved identities remain explicit without a guessed cap, and EPG decisions distinguish deterministic rules from LLM classifications.
 - Existing-film identity is based on the filename, because Avior-Go derives the filename from title and Info line. For films, the release year refines matching: when both sides specify a year and the years differ, the airing is treated as a different film and planned. Series match by name alone because their Info line contains the episode name and a production year that is separate from episode identity. `movie_metadata.metadata.extract_txt_metadata()` reads country, year, and runtime from the matching `.txt` sidecar. A file that does not match by name never suppresses a timer.
 
@@ -155,15 +155,15 @@ The Chat tab answers questions about planned recordings, the library, the film d
 
 Every turn is archived in `state/chats.sqlite`. The tab provides three controls: *New chat* opens a fresh thread while keeping the current one archived, *Continue chat* resumes a previous conversation, and *Delete chat* removes the open conversation after confirmation. The archive keeps the newest 100 threads, titled by their first question.
 
-On each turn, the client sends the active conversation thread and the service forwards the newest `llm.history_messages` (default 30) to whichever endpoint answers, preserving context across mid-turn failovers. Previous answers keep their tool calls and attribution in the archive and in the client round trip, so follow-up questions and reloads retain the context. When a question explicitly names the Mediathek but the model answers without calling a tool, the service sends the turn back once and requires `mediathek_search` before accepting the reply, preventing a fabricated "nothing available" answer. An endpoint that timed out on the short pass and then answered on the long pass is no longer listed as unused. Gemini is not used as a fallback once another provider has produced tool calls in the same turn, because Gemini rejects foreign `functionCall` parts without its `thought_signature`; the active provider is retried on the long pass instead. Model load requests use `/api/generate` with an empty prompt and no conversation history, so loading a model does not displace an active chat.
+On each turn, the client sends the active conversation thread and the service forwards the newest `LLM_CHAT_HISTORY_MESSAGES` (default 12) to whichever endpoint answers, preserving context across mid-turn failovers. Previous answers keep their tool calls and attribution in the archive and in the client round trip, so follow-up questions and reloads retain the context. When a question explicitly names the Mediathek but the model answers without calling a tool, the service sends the turn back once and requires `mediathek_search` before accepting the reply, preventing a fabricated "nothing available" answer. An endpoint that timed out on the short pass and then answered on the long pass is no longer listed as unused. Gemini is not used as a fallback once another provider has produced tool calls in the same turn, because Gemini rejects foreign `functionCall` parts without its `thought_signature`; the active provider is retried on the long pass instead. Model load requests use `/api/generate` with an empty prompt and no conversation history, so loading a model does not displace an active chat.
 
 The How to ask button beside the heading opens a help panel listing what the assistant can answer (recordings, timer plan, EPG, and IMDb-ranked recommendations excluding works marked seen, wanted, or not interesting), what it does not do (general knowledge, guessing missing ratings, modifying timers without confirmation), and clickable example questions that populate the input field for editing.
 
-Before each turn, the service queries `/api/ps` on every configured host. Hosts that already have the target model loaded answer a "ready?" probe and the fastest responder wins; hosts loaded with a different model step aside to avoid swap delays. If no host has the model loaded, the first host is asked to load it within `llm.chat.load_timeout_seconds` (default 15 s; a 3.9 GB quantisation loaded in 13 s).
+Before each turn, the service queries `/api/ps` on every configured host. Hosts that already have the target model loaded answer a "ready?" probe and the fastest responder wins; hosts loaded with a different model step aside to avoid swap delays. If no host has the model loaded, the first host is asked to load it within `LLM_CHAT_LOAD_TIMEOUT_SECONDS` (default 15 s; a 3.9 GB quantisation loaded in 13 s).
 
-Context window sizes are chosen from live VRAM measurements: `qwen3:8b` (5.6 GB) fits 16,384 tokens at 100% VRAM and drops to 78% at 32,768; `qwen3:8b-iq3_m` (3.9 GB) fits 8,192 tokens at 100% VRAM and drops to 87% at 16,384. Because the KV cache grows by roughly 80 KB per token, exceeding the VRAM ceiling pushes layers into system RAM and slows responses sharply. That is why `config.example.yaml` assigns different `num_ctx` values to primary and fallback hosts.
+Context window sizes are chosen from live VRAM measurements: `qwen3:8b` (5.6 GB) fits 16,384 tokens at 100% VRAM and drops to 78% at 32,768; `qwen3:8b-iq3_m` (3.9 GB) fits 8,192 tokens at 100% VRAM and drops to 87% at 16,384. Because the KV cache grows by roughly 80 KB per token, exceeding the VRAM ceiling pushes layers into system RAM and slows responses sharply. That is why `LLM_CHAT_NUM_CTX` and `LLM_CHAT_FALLBACK_NUM_CTX` should be chosen for the respective host; `config.example.yaml` contains no LLM values.
 
-`llm.chat.ready_timeout_seconds` (default 5 s) limits the pre-turn readiness probe, whose winner is cached for 30 s. `llm.chat.timeout_seconds` (default 30 s) sets the first-attempt budget per host, and `llm.chat.slow_timeout_seconds` (default 90 s) sets the retry budget if every host misses the first attempt. Both assume reasoning is disabled; the heaviest query (a hundred films over seven days) ran in 68 s. Hosts with the model already in memory are tried first so an unloaded fallback does not add load latency when the primary is ready. Each reply names the host and model that answered (`served_by`).
+`LLM_CHAT_READY_TIMEOUT_SECONDS` (default 5 s) limits the pre-turn readiness probe, whose winner is cached for 30 s. `LLM_CHAT_TIMEOUT_SECONDS` (default 30 s) sets the first-attempt budget per host, and `LLM_CHAT_SLOW_TIMEOUT_SECONDS` (default 90 s) sets the retry budget if every host misses the first attempt. Both assume reasoning is disabled; the heaviest query (a hundred films over seven days) ran in 68 s. Hosts with the model already in memory are tried first so an unloaded fallback does not add load latency when the primary is ready. Each reply names the host and model that answered (`served_by`).
 
 The system prompt includes the current date and time so small models do not invent date ranges. Channel-specific questions route through `planned_recordings` with its `channel` parameter: the service filters the data and the model phrases the rows.
 
@@ -173,30 +173,26 @@ Questions about recently added recordings bypass model formatting: `library_sear
 
 Under an answer whose successful tool call was a filtered list view, the chat renders a jump button that opens the matching view with the same filters: `query` keeps its existing Overview/Planning/Series jump, `library_search` opens the Media Library **All** view with every Media-Library filter, `planned_recordings` opens Timers with title/date/channel and the real **Spielfilm** programme-kind filter (same EPG Info-line classification as the tool), `mediathek_search` opens the Mediathek tab with its query, channel, topic, genre, type, duration, IMDb, upcoming and sort filters applied, `film_db_search` opens Filmdatenbank with all collection filters in the iframe URL, `series_episodes` keeps its **Show episodes** handoff, and `lookup` opens Overview (or Planning for `scope="epg"`). The film database collection page now reads all filter query parameters (`q`, `text`, `genre`, `land`, `regisseur`, `schauspieler`, `jahr`, ratings, status, type, runtime, `fehlt`, `sort`) from its URL, so the jump shows the full matching list instead of only the truncated chat rows. For series season questions, `series_episodes` now returns `seasons` (`{season, episodes}` counts from the library), `season_count`, `episodes_without_season`, and the cached guide's `guide_seasons`/`guide_episode_count` (with `guide_pending` while a missing guide is being fetched).
 
-Configure primary and fallback hosts separately when they run different models or hardware:
+Configure primary and fallback hosts separately in the stack environment when they run different models or hardware:
 
-```yaml
-llm:
-  chat:
-    base_url: "http://192.168.178.65:11434"
-    model: "llama3.1:8b-instruct-q5_K_M"
-    api: openai
-    fallback:
-      base_url: "http://fallback-host:11434"
-      model: "llama3.1:8b-instruct-q3_K_L"
-      api: ollama
-      num_ctx: 8192
-  result_chars: 6000
+```bash
+LLM_CHAT_BASE_URL=http://192.168.178.65:11434
+LLM_CHAT_MODEL=llama3.1:8b-instruct-q5_K_M
+LLM_CHAT_API=openai
+LLM_CHAT_FALLBACK_BASE_URL=http://fallback-host:11434
+LLM_CHAT_FALLBACK_MODEL=llama3.1:8b-instruct-q3_K_L
+LLM_CHAT_FALLBACK_API=ollama
+LLM_CHAT_FALLBACK_NUM_CTX=8192
 ```
 
 `api: openai` posts to `/chat/completions`, while `api: ollama` posts to the native `/api/chat`. Only the native API honors `num_ctx` per request. Verified against Ollama: a 4,224-token prompt with `num_ctx: 512` through `/v1` still evaluated all 4,224 tokens, whereas `/api` rejected it with `"exceeds the available context size (512 tokens)"`.
 
-Environment variables (Komodo) override the YAML file, so a stack setting these needs no `chat` block in `config.yaml`:
+LLM configuration is read from the process environment only; a YAML `llm` block is ignored and is never returned or written back by the config API/GUI. Set complete endpoint pairs in Komodo (`LLM_CHAT_BASE_URL` and `LLM_CHAT_MODEL` together; the same for fallback and decision pairs):
 
 | Variable | Default | What it does | Set it to |
 |---|---|---|---|
-| `LLM_CHAT_BASE_URL` | from YAML | address of the primary chat host | `http://host:11434` or `https://generativelanguage.googleapis.com/v1beta/openai` |
-| `LLM_CHAT_MODEL` | from YAML | model that calls tools and writes German prose | `qwen3:8b`, `gemini-2.5-flash` |
+| `LLM_CHAT_BASE_URL` | unset | address of the primary chat host | `http://host:11434` or `https://generativelanguage.googleapis.com/v1beta/openai` |
+| `LLM_CHAT_MODEL` | unset | model that calls tools and writes German prose | `qwen3:8b`, `gemini-2.5-flash` |
 | `LLM_CHAT_API` | `openai` | `ollama` posts to `/api/chat` (the only path honoring `num_ctx`), `openai` to `/chat/completions` | `ollama` for a local host, `openai` for Gemini |
 | `LLM_CHAT_NUM_CTX` | model default | context window of the request, in tokens | `8192` (qwen3:8b VRAM: 4k 5.30 GB, 8k 5.63 GB, 16k 6.28 GB) |
 | `LLM_CHAT_API_KEY` | unset | bearer token of an OpenAI-compatible primary host | the key from aistudio.google.com |
@@ -204,6 +200,8 @@ Environment variables (Komodo) override the YAML file, so a stack setting these 
 | `LLM_CHAT_THINK` | unset | alias for the reasoning switch on the primary host; `false` maps to `none` | leave empty when `..._REASONING_EFFORT` is set |
 | `LLM_CHAT_TIMEOUT_SECONDS` | 30 | first-attempt budget of the primary host, in seconds | a hosted model answers in seconds; raise only for a slow host |
 | `LLM_CHAT_SLOW_TIMEOUT_SECONDS` | 90 | retry budget of the primary host | raise for very long list queries |
+| `LLM_CHAT_READY_TIMEOUT_SECONDS` | 5 | readiness-probe budget before each turn, in seconds | raise for a very slow cold host |
+| `LLM_CHAT_LOAD_TIMEOUT_SECONDS` | 15 | cold-load budget when no host has the model loaded | raise for a large local model |
 | `LLM_CHAT_FALLBACK_BASE_URL` | unset | address of the second host | `http://host2:11434` |
 | `LLM_CHAT_FALLBACK_MODEL` | unset | model of the second host; `auto` picks the first free tool-capable Chat-Completions model from the host's `/models` catalog | `qwen3:8b-iq3_m`, `auto` for `https://opencode.ai/zen/v1` |
 | `LLM_CHAT_FALLBACK_API` | unset | protocol of the second host, same values as the primary | `ollama` |
@@ -234,14 +232,19 @@ Environment variables (Komodo) override the YAML file, so a stack setting these 
 | `LLM_DECISION_FALLBACK_TPM` | inherits the primary | tokens per minute for the fallback decision host | `50000` |
 | `LLM_DECISION_FALLBACK_RPD` | inherits the primary | requests per day for the fallback decision host | `10000` |
 | `LLM_GENRE_PROMPT` | built-in | prompt template for the genre decision job; `{genres}` becomes the canonical genre list and `{items}` the numbered entries | custom instructions with `{genres}` and `{items}` |
+| `OLLAMA_BASE_URL` / `OLLAMA_MODEL` | unset | legacy EPG classifier endpoint (and chat fallback when no `LLM_CHAT_*` is set) | `http://host:11434`, `qwen3:8b` |
+| `OLLAMA_BASE_URL_FALLBACK` / `OLLAMA_MODEL_FALLBACK` | unset | legacy classifier fallback endpoint | `http://host2:11434`, `qwen3:8b-iq3_m` |
+| `LLM_ENABLED` | `false` | enable the legacy EPG classifier | `true` |
+| `LLM_MINIMUM_CONFIDENCE` | unset | minimum confidence of the legacy EPG classifier (0–1) | `0.6` |
+| `LLM_API_KEY` | unset | bearer token of the legacy classifier endpoint | key from the provider |
 
-For plot-comparison rescrapes, `ensure_llm_preflight()` treats the configured `LLM_DECISION_*` endpoint as primary and verifies it with a small preflight request; if that fails, the local `OLLAMA_*` primary and fallback instances are preflighted and used. Without a functional model the rescrape reports an error and leaves the NFO untouched.
+For plot-comparison rescrapes, `ensure_llm_preflight()` treats the configured `LLM_DECISION_*` endpoint as primary and verifies it with a small preflight request; if that fails, the local `OLLAMA_*` primary and fallback instances are preflighted and used. Without a functional model the rescrape reports an error and leaves the NFO untouched. The decision model only reads `LLM_DECISION_BASE_URL`, `_MODEL`, `_API`, `_API_KEY`, `_TIMEOUT_SECONDS`, `_RPM`, `_TPM`, `_RPD` and their fallback variants; `LLM_DECISION_*` reasoning/`num_ctx`/`slow_timeout` settings are not used by the Decisions API client.
 
 With `auto`, the first free model in the catalog answers first; once one answers, it stays first for later turns. With an explicitly configured model, that model is always tried first. When it fails (429, 5xx, timeout), the chat tries the other free models from the catalog in catalog order. A catalog that cannot be reached leaves the primary chat host as the only endpoint; an explicit fallback still works as before.
 
 Measured on the live instance, the system prompt uses ~3,000 tokens and the tool schemas use ~1,500 tokens, leaving ~3,700 tokens in an 8k window for history and one tool result. Thirty messages plus 6,000 characters needed 9,211 tokens (112%), causing Ollama to truncate silently and mispair episode numbers with titles. Twelve messages plus 4,000 characters use 6,957 tokens (85%). Every request is trimmed to a native Ollama endpoint's `num_ctx` before sending, so these limits act as upper bounds. OpenAI-compatible hosted endpoints are never trimmed by a stale Ollama `num_ctx` inherited from an older YAML; they keep their own larger context window and full conversation history.
 
-Without a `chat` block, the classifier's endpoints answer chat requests. If one endpoint fails, the next serves the turn and is named in `served_by`.
+Without `LLM_CHAT_*` endpoints, the legacy classifier endpoints (`OLLAMA_*`) answer chat requests. If one endpoint fails, the next serves the turn and is named in `served_by`.
 
 Measured through the live chat loop (three questions, native `/api/chat`, `num_ctx 8192`):
 
@@ -264,9 +267,8 @@ The model never starts a reconciliation directly: `offer_reconcile` displays a b
 
 `GET /api/procedures` serves the machine-readable catalogue of read-only procedures (`lookup`, `library_search`, `planned_recordings`, and `recommend_films`). Each entry includes its parameters and response schema so clients can read definitions from the running service and stay current. See `docs/procedures.md` for full examples and verdict rules (`planned`, `have_it`, `airing_not_planned`, `not_found`).
 
-With `llm.chat.allow_queries` (env `LLM_CHAT_ALLOW_QUERIES`) the chat is also offered `query`: a JSON filter/group/sort description over allow-listed fields of `library`, `epg` and `timer`, executed in the service (`src/avior_mediamanagement/dataquery.py`). There is no SQL and no code execution; operators, fields, aggregates and the row limit (200) are fixed, and an error names the valid choices so the model can correct itself. The fixed procedures stay the first choice where they answer the question. The
-flag exists per host: `llm.chat.fallback.allow_queries`
-(`LLM_CHAT_FALLBACK_ALLOW_QUERIES`) keeps the tool away from a small model that
+With `LLM_CHAT_ALLOW_QUERIES` (default `true`) the chat is also offered `query`: a JSON filter/group/sort description over allow-listed fields of `library`, `epg` and `timer`, executed in the service (`src/avior_mediamanagement/dataquery.py`). There is no SQL and no code execution; operators, fields, aggregates and the row limit (200) are fixed, and an error names the valid choices so the model can correct itself. The fixed procedures stay the first choice where they answer the question. The
+flag exists per host: `LLM_CHAT_FALLBACK_ALLOW_QUERIES` keeps the tool away from a small model that
 only takes over a failed turn - measured on `qwen3:8b-iq3_m`: one question
 produced broken tool JSON, the correction was answered with prose instead of a
 tool call.
@@ -774,7 +776,7 @@ The IMDb rating column is empty until populated on demand: with one series selec
 
 For a bulk fill, the Series header's `Prefill series ratings` button (admins) starts a background job (`POST /api/library/series/ratings/prefill`, progress via `GET` on the same path) that fetches ratings for unrated series with at least 4 episodes located only under `SerienHD`/`KrimiHD`; series spanning other genre roots and already-cached series are skipped, one failure does not stop the run, and the catalog reloads when it finishes. Clicking it again retries the still-missing series, then also via grounded title suggestions (tt ids from the name variants). Series still unresolved after that go through a second phase when a chat model is configured: the model proposes original/alternate IMDb titles in batches of ten, and each proposal is tried through the same exact-match lookup before anything is cached; series that still resolve nowhere stay unrated for the manual per-series dialog. The job runs inside the app process so the rating cache is written by its owner, never over the share.
 
-When no IMDb entry matches the series name, the button opens a manual-lookup dialog instead of failing: enter the title as listed on IMDb (original or alternate title) and fetch with it, or load suggestions and pick one. Suggestions come from the IMDb find and TVMaze for the name and its variants (colon/dash parts, cleaned forms), plus original/alternate titles proposed by the configured chat model (`llm.chat` / `LLM_CHAT_*`) when one is available; candidates grounded in a tt id show its Cinemeta rating. Picking a suggestion or a typed name fetches that title/tt id and caches the result under the series' own key.
+When no IMDb entry matches the series name, the button opens a manual-lookup dialog instead of failing: enter the title as listed on IMDb (original or alternate title) and fetch with it, or load suggestions and pick one. Suggestions come from the IMDb find and TVMaze for the name and its variants (colon/dash parts, cleaned forms), plus original/alternate titles proposed by the configured chat model (`LLM_CHAT_*`) when one is available; candidates grounded in a tt id show its Cinemeta rating. Picking a suggestion or a typed name fetches that title/tt id and caches the result under the series' own key.
 
 In All, every data column is sortable: click a header to sort ascending, click again for descending, or pick the field and direction in the toolbar. Title and release year sort on the server and determine which rows fill each page; genre, recorded date, resolution, length, log state, and error count come from per-row file metadata and sort the loaded rows. A status line below the filters states which sort scope is active. `total` is always the full count of matching recordings, while `returned` counts the rows on the current page.
 

@@ -385,14 +385,11 @@ def test_the_stack_environment_sets_the_chat_limits(tmp_path) -> None:
 
     config = tmp_path / "config.yaml"
     shutil.copy("config.example.yaml", config)
-    config.write_text(
-        config.read_text(encoding="utf-8").replace("result_chars: 4000", "result_chars: 9000"),
-        encoding="utf-8",
-    )
 
     loaded = load_config(
         config,
         {
+            "LLM_CHAT_BASE_URL": "http://a:11434",
             "LLM_CHAT_MODEL": "qwen3:8b",
             "LLM_CHAT_RESULT_CHARS": "4000",
             "LLM_CHAT_HISTORY_MESSAGES": "12",
@@ -481,6 +478,48 @@ def test_decision_model_alone_uses_the_decisions_endpoint(tmp_path) -> None:
         loaded.llm.decision.fallback.base_url
         == "https://generativelanguage.googleapis.com/v1beta"
     )
+
+
+def test_yaml_llm_is_ignored_and_env_is_the_only_source(tmp_path) -> None:
+    data = valid_config()
+    data["llm"] = {
+        "enabled": True,
+        "base_url": "http://yaml:11434",
+        "model": "yaml-model",
+        "minimum_confidence": 0.9,
+        "chat": {"base_url": "http://yaml:11434", "model": "yaml-chat", "api": "ollama"},
+    }
+    config_path = write_config(tmp_path, data)
+
+    ignored = load_config(config_path, {})
+    assert ignored.llm.enabled is False
+    assert ignored.llm.base_url is None
+    assert ignored.llm.model is None
+    assert ignored.llm.minimum_confidence is None
+    assert ignored.llm.chat is None
+
+    loaded = load_config(
+        config_path,
+        {
+            "LLM_CHAT_BASE_URL": "http://env:11434",
+            "LLM_CHAT_MODEL": "env-chat",
+            "LLM_CHAT_READY_TIMEOUT_SECONDS": "7",
+            "LLM_CHAT_LOAD_TIMEOUT_SECONDS": "21",
+            "LLM_ENABLED": "true",
+            "OLLAMA_BASE_URL": "http://legacy:11434",
+            "OLLAMA_MODEL": "legacy-model",
+            "LLM_MINIMUM_CONFIDENCE": "0.6",
+        },
+    )
+    assert loaded.llm.chat is not None
+    assert loaded.llm.chat.base_url == "http://env:11434"
+    assert loaded.llm.chat.model == "env-chat"
+    assert loaded.llm.chat.ready_timeout_seconds == 7
+    assert loaded.llm.chat.load_timeout_seconds == 21
+    assert loaded.llm.enabled is True
+    assert loaded.llm.base_url == "http://legacy:11434"
+    assert loaded.llm.model == "legacy-model"
+    assert loaded.llm.minimum_confidence == 0.6
 
 
 def test_the_fallback_inherits_the_reasoning_switch(tmp_path) -> None:
@@ -689,13 +728,27 @@ def test_the_chat_can_be_steered_entirely_from_the_environment(tmp_path) -> None
     # The free-form query procedure is on by default; one env var switches it
     # off for an instance whose model writes filters worse than the fixed tools.
     assert chat.allow_queries is True
-    switched_off = load_config(config, {"LLM_CHAT_ALLOW_QUERIES": "false"})
+    switched_off = load_config(
+        config,
+        {
+            "LLM_CHAT_BASE_URL": "http://a:11434",
+            "LLM_CHAT_MODEL": "qwen3:8b",
+            "LLM_CHAT_ALLOW_QUERIES": "false",
+        },
+    )
     assert switched_off.llm.chat is not None
     assert switched_off.llm.chat.allow_queries is False
     # The fallback has its own gate: it may take over a turn, but it must not
     # start a query of its own when the small model cannot write one.
     fallback_off = load_config(
-        config, {"LLM_CHAT_FALLBACK_ALLOW_QUERIES": "false"}
+        config,
+        {
+            "LLM_CHAT_BASE_URL": "http://a:11434",
+            "LLM_CHAT_MODEL": "qwen3:8b",
+            "LLM_CHAT_FALLBACK_BASE_URL": "http://b:11434",
+            "LLM_CHAT_FALLBACK_MODEL": "qwen3:8b-iq3_m",
+            "LLM_CHAT_FALLBACK_ALLOW_QUERIES": "false",
+        },
     )
     assert fallback_off.llm.chat is not None
     assert fallback_off.llm.chat.fallback is not None

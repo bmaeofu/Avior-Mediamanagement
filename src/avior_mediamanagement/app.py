@@ -24,6 +24,7 @@ from zoneinfo import ZoneInfo
 from typing import Callable, Iterable, Mapping, Sequence, cast, get_type_hints
 
 import httpx
+import yaml
 from urllib.parse import quote
 
 from fastapi import FastAPI, HTTPException, Query, Request, Response
@@ -1397,6 +1398,17 @@ class TimerApplication:
         return replaced
 
     async def update_config(self, content: str) -> AppConfig:
+        # The LLM block is environment configuration and must never be written
+        # into the policy document (neither by the GUI nor by an API client).
+        try:
+            parsed_content = yaml.safe_load(content)
+        except yaml.YAMLError:
+            parsed_content = None
+        if isinstance(parsed_content, dict) and "llm" in parsed_content:
+            parsed_content.pop("llm", None)
+            content = yaml.safe_dump(
+                parsed_content, allow_unicode=True, sort_keys=False
+            )
         self.config_path.parent.mkdir(parents=True, exist_ok=True)
         temporary_path: Path | None = None
         try:
@@ -2222,10 +2234,11 @@ class TimerApplication:
     def public_config(self) -> dict[str, object]:
         """The configuration as every role may read it: no credentials.
 
-        The DVBMS password and the user info of the Mongo URL are the two secrets
-        in this file; everything else is a fact about the deployment.
+        The DVBMS password, the user info of the Mongo URL and the complete LLM
+        block are deployment environment, never part of the policy document.
         """
         data = self.config.model_dump(mode="json")
+        data.pop("llm", None)
         server = data.get("server", {})
         if isinstance(server, dict):
             server.pop("password", None)

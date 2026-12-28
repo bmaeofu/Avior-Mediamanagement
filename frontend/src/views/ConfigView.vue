@@ -934,57 +934,6 @@ function conditionRows(value: unknown): number {
           </div>
         </v-card>
 
-        <v-card class="content-card" elevation="0">
-          <SectionHeader
-            :level="3"
-            :title="t('LLM settings')"
-            :eyebrow="t('Optional classifier')"
-          >
-            <template #actions>
-              <v-switch
-                v-model="config.config.value.llm.enabled"
-                :label="t('Enabled')"
-                color="primary"
-                hide-details
-                inset
-              />
-            </template>
-          </SectionHeader>
-          <div class="config-field-grid">
-            <v-text-field
-              v-model="config.config.value.llm.base_url"
-              :label="t('OpenAI-compatible base URL')"
-              :disabled="!config.config.value.llm.enabled"
-              density="compact"
-              hide-details="auto"
-            />
-            <v-text-field
-              v-model="config.config.value.llm.model"
-              :label="t('Model')"
-              :disabled="!config.config.value.llm.enabled"
-              density="compact"
-              hide-details="auto"
-            />
-            <v-text-field
-              v-model.number="config.config.value.llm.minimum_confidence"
-              type="number"
-              min="0"
-              max="1"
-              step="0.01"
-              :label="t('Minimum confidence')"
-              :disabled="!config.config.value.llm.enabled"
-              density="compact"
-              hide-details="auto"
-            />
-          </div>
-          <p class="muted small-note config-card-note">
-            {{
-              t(
-                "LLM credentials use the optional LLM_API_KEY environment secret. The classifier cannot mutate timers.",
-              )
-            }}
-          </p>
-        </v-card>
       </div>
 
       <v-card v-if="config.rawYamlActive.value" class="content-card yaml-card" elevation="0">

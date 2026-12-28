@@ -31,7 +31,6 @@ const publicConfig: AppConfig = {
     reconciliation_interval_seconds: 300,
     timezone: "Europe/Berlin",
   },
-  llm: { enabled: false },
 };
 
 describe("configuration editor helpers", () => {
@@ -95,7 +94,11 @@ describe("config round trip", () => {
       "timer: {max_open_timers_per_movie: 2, pre_minutes: 2, post_minutes: 2, recording_folder: Auto,",
       "  recording_format: 2, priority: 50, after_process: null, reconciliation_interval_seconds: 300,",
       "  timezone: Europe/Berlin}",
-      "llm: {enabled: false}",
+      "llm:",
+      "  chat:",
+      "    base_url: https://chat.test/v1",
+      "    model: secret-model",
+      "    api_key: secret-key",
     ].join("\n");
 
     const dumped = dumpConfig(parseConfigYaml(source));
@@ -104,5 +107,9 @@ describe("config round trip", () => {
     expect(dumped).toContain("series_prefixes");
     expect(dumped).toContain("series_banners");
     expect(dumped).toContain("exclude");
+    // LLM configuration belongs to the environment and is never written back.
+    expect(dumped).not.toContain("llm:");
+    expect(dumped).not.toContain("secret-model");
+    expect(dumped).not.toContain("secret-key");
   });
 });

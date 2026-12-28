@@ -2017,6 +2017,50 @@ def test_channels_endpoint_reports_whitelist_and_invalid_config_is_atomic(tmp_pa
     assert config_path.read_text(encoding="utf-8") == original
 
 
+def test_public_config_hides_llm_and_config_save_strips_it(tmp_path: Path) -> None:
+    config_path = tmp_path / "config.yaml"
+    write_config(config_path)
+    original = yaml.safe_load(config_path.read_text(encoding="utf-8"))
+    original["llm"] = {
+        "enabled": True,
+        "chat": {"base_url": "https://secret.test/v1", "model": "secret-model", "api_key": "secret-key"},
+        "decision": {"api_key": "decision-secret"},
+    }
+    config_path.write_text(yaml.safe_dump(original, allow_unicode=True), encoding="utf-8")
+    app = create_app(
+        config_path,
+        tmp_path / "state",
+        client=FakeDvbms(),
+        library_scanner=empty_library,
+        start_scheduler=False,
+        environment={
+            "LLM_CHAT_BASE_URL": "https://env.test/v1",
+            "LLM_CHAT_MODEL": "env-model",
+            "LLM_CHAT_API_KEY": "env-secret",
+        },
+    )
+
+    async def run():
+        async with app.router.lifespan_context(app):
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as web:
+                fetched = await web.get("/api/config")
+                body = fetched.json()
+                body["server"].pop("authenticated", None)
+                body["llm"] = {"chat": {"api_key": "should-not-save"}}
+                dumped = yaml.safe_dump(body, allow_unicode=True, sort_keys=False)
+                saved = await web.put("/api/config", json={"yaml": dumped})
+        return fetched, saved
+
+    fetched, saved = asyncio.run(run())
+    assert fetched.status_code == 200
+    assert "llm" not in fetched.json()
+    assert "env-secret" not in fetched.text
+    assert saved.status_code == 200
+    stored = yaml.safe_load(config_path.read_text(encoding="utf-8"))
+    assert "llm" not in stored
+    assert "llm" not in saved.json()["config"]
+
+
 def test_external_matching_timer_counts_toward_movie_cap(tmp_path: Path) -> None:
     config_path = tmp_path / "config.yaml"
     write_config(config_path)
@@ -5285,15 +5329,14 @@ def _movie_db_app(tmp_path: Path, *, require_auth: bool = True, with_chat: bool 
     """The app with the login gate, and a film database replaced by a mock."""
     config_path = tmp_path / "config.yaml"
     write_config(config_path)
+    environment = {"ADMIN_PASSWORD": "startpasswort-1"}
     if with_chat:
-        data = yaml.safe_load(config_path.read_text(encoding="utf-8"))
-        data["llm"]["chat"] = {
-            "base_url": "https://chat.test/v1",
-            "model": "test-model",
-            "api": "openai",
-        }
-        config_path.write_text(
-            yaml.safe_dump(data, allow_unicode=True), encoding="utf-8"
+        environment.update(
+            {
+                "LLM_CHAT_BASE_URL": "https://chat.test/v1",
+                "LLM_CHAT_MODEL": "test-model",
+                "LLM_CHAT_API": "openai",
+            }
         )
     app = _app_factory(
         config_path,
@@ -5303,7 +5346,7 @@ def _movie_db_app(tmp_path: Path, *, require_auth: bool = True, with_chat: bool 
         library_scanner=empty_library,
         start_scheduler=False,
         require_auth=require_auth,
-        environment={"ADMIN_PASSWORD": "startpasswort-1"},
+        environment=environment,
     )
     app.state.users.set_password("admin", "startpasswort-1", must_change_password=False)
     seen: list[httpx.Request] = []
@@ -6431,25 +6474,21 @@ def test_auto_fallback_remembers_the_model_that_answered(
     zen_models._success.clear()
     config_path = tmp_path / "config.yaml"
     write_config(config_path)
-    data = yaml.safe_load(config_path.read_text(encoding="utf-8"))
-    data["llm"]["chat"] = {
-        "base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
-        "model": "gemini-2.5-flash",
-        "api": "openai",
-        "fallback": {
-            "base_url": "https://opencode.ai/zen/v1",
-            "model": "auto",
-            "api": "openai",
-            "api_key": "oc_sk-test",
-        },
-    }
-    config_path.write_text(yaml.safe_dump(data, allow_unicode=True), encoding="utf-8")
     app = app_factory(
         config_path,
         tmp_path / "state",
         client=FakeDvbms(),
         library_scanner=empty_library,
         start_scheduler=False,
+        environment={
+            "LLM_CHAT_BASE_URL": "https://generativelanguage.googleapis.com/v1beta/openai",
+            "LLM_CHAT_MODEL": "gemini-2.5-flash",
+            "LLM_CHAT_API": "openai",
+            "LLM_CHAT_FALLBACK_BASE_URL": "https://opencode.ai/zen/v1",
+            "LLM_CHAT_FALLBACK_MODEL": "auto",
+            "LLM_CHAT_FALLBACK_API": "openai",
+            "LLM_CHAT_FALLBACK_API_KEY": "oc_sk-test",
+        },
     )
 
     async def fake_chat(**_kwargs):

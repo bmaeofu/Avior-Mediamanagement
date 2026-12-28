@@ -49,9 +49,13 @@ services:
       OLLAMA_BASE_URL_FALLBACK: ${OLLAMA_BASE_URL_FALLBACK:-}
       OLLAMA_MODEL: ${OLLAMA_MODEL:-}
       OLLAMA_MODEL_FALLBACK: ${OLLAMA_MODEL_FALLBACK:-}
+      # Legacy EPG classifier (separate from chat/decision).
+      LLM_ENABLED: ${LLM_ENABLED:-}
+      LLM_MINIMUM_CONFIDENCE: ${LLM_MINIMUM_CONFIDENCE:-}
       # --- Chat: primary host -------------------------------------------------
-      # Empty values keep the YAML. openai posts to /chat/completions, ollama to
-      # /api/chat (only the native API honours NUM_CTX per request).
+      # LLM settings come from this environment only; a YAML llm block is
+      # ignored. openai posts to /chat/completions, ollama to /api/chat (only
+      # the native API honours NUM_CTX per request).
       LLM_CHAT_BASE_URL: ${LLM_CHAT_BASE_URL:-}
       LLM_CHAT_MODEL: ${LLM_CHAT_MODEL:-}
       LLM_CHAT_API: ${LLM_CHAT_API:-}
@@ -68,6 +72,9 @@ services:
       # First attempt and retry budget of this host, in seconds.
       LLM_CHAT_TIMEOUT_SECONDS: ${LLM_CHAT_TIMEOUT_SECONDS:-}
       LLM_CHAT_SLOW_TIMEOUT_SECONDS: ${LLM_CHAT_SLOW_TIMEOUT_SECONDS:-}
+      # Readiness check and cold-load budgets of the primary host.
+      LLM_CHAT_READY_TIMEOUT_SECONDS: ${LLM_CHAT_READY_TIMEOUT_SECONDS:-}
+      LLM_CHAT_LOAD_TIMEOUT_SECONDS: ${LLM_CHAT_LOAD_TIMEOUT_SECONDS:-}
       # --- Chat: fallback host ------------------------------------------------
       LLM_CHAT_FALLBACK_BASE_URL: ${LLM_CHAT_FALLBACK_BASE_URL:-}
       LLM_CHAT_FALLBACK_MODEL: ${LLM_CHAT_FALLBACK_MODEL:-}
@@ -91,7 +98,7 @@ services:
       # turn whose query already ran on the primary.
       LLM_CHAT_FALLBACK_ALLOW_QUERIES: ${LLM_CHAT_FALLBACK_ALLOW_QUERIES:-false}
       # Characters of one tool result the chat sends to the model.
-      LLM_CHAT_RESULT_CHARS: ${LLM_CHAT_RESULT_CHARS:-6000}
+      LLM_CHAT_RESULT_CHARS: ${LLM_CHAT_RESULT_CHARS:-4000}
       # Conversation messages sent with the next turn.
       LLM_CHAT_HISTORY_MESSAGES: ${LLM_CHAT_HISTORY_MESSAGES:-12}
       # --- Decision model: genre prefill and other classification tasks -----
