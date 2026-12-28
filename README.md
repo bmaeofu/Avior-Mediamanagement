@@ -50,7 +50,7 @@ Inside a tab, the GUI also hides what the server refuses: **Run full cycle** in 
 
 ### Navigation and header
 
-The sidebar groups the tabs: Overview | Media (Media Library, Mediathek, Film database) | Recordings (Timer planning, Timers, History) | System (Maintenance, Configuration, Log, Accounts) | Chat. It lists only the tabs the role may open and leaves out empty groups. The menu button in the header collapses it to icons, and the browser remembers that choice. Up to 900 px width the sidebar is a drawer: the menu button opens it; choosing a tab, a click beside it, or Escape closes it.
+The sidebar groups the tabs: Overview | Media (Media Library, Mediathek, Film database, Chat) | Recordings (Timer planning, Timers, History) | System (Maintenance, Configuration, Log, Accounts). It lists only the tabs the role may open and leaves out empty groups. The menu button in the header collapses it to icons, and the browser remembers that choice. Up to 900 px width the sidebar is a drawer: the menu button opens it; choosing a tab, a click beside it, or Escape closes it.
 
 The header stays visible while scrolling. One field summarizes the connections: "All connected", or the first service that needs attention, errors before warnings. A click lists DVBMS, Avior DB, the last reconciliation, and the sidecar cache; a pending cache does not count as a fault. The account menu holds language, appearance, the playback target (when more than one exists), the commit and library version, and sign-out.
 

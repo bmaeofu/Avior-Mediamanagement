@@ -77,10 +77,9 @@ export interface NavGroup {
 
 const NAV_GROUPS: readonly { value: string; title: string; tabs: readonly string[] }[] = [
   { value: "overview", title: "", tabs: ["overview"] },
-  { value: "media", title: "Media", tabs: ["library", "mediathek", "movie-db"] },
+  { value: "media", title: "Media", tabs: ["library", "mediathek", "movie-db", "chat"] },
   { value: "recordings", title: "Recordings", tabs: ["decisions", "timers", "history"] },
   { value: "system", title: "System", tabs: ["maintenance", "configuration", "log", "users"] },
-  { value: "chat", title: "", tabs: ["chat"] },
 ];
 
 /** The sidebar groups with the given tabs; a group without any is left out. */

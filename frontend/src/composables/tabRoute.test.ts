@@ -17,7 +17,7 @@ describe("tab navigation", () => {
     const readOnly = navGroupsFor(
       NAV_TABS.filter((tab) => ["overview", "chat", "mediathek"].includes(tab.value)),
     );
-    expect(readOnly.map((group) => group.value)).toEqual(["overview", "media", "chat"]);
+    expect(readOnly.map((group) => group.value)).toEqual(["overview", "media"]);
   });
 });
 
