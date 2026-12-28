@@ -220,3 +220,8 @@ export function filterAndCapSuggestions(
   }
   return out;
 }
+
+/** A range-chip bound as the text the browser-side filters store. */
+export function filterText(value: string | number | null): string {
+  return value === null ? "" : String(value);
+}

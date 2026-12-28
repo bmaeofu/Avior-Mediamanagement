@@ -16,6 +16,16 @@ import type { ChannelAvailability } from "../types";
 
 const { core, config, dialogs } = useAppState();
 
+// Read-only fields stay selectable and copyable; mouse and keyboard act alike.
+const fieldDefaults = computed(() => {
+  const readonly = !config.configEditing.value;
+  return {
+    VTextField: { readonly },
+    VTextarea: { readonly },
+    VSelect: { readonly },
+  };
+});
+
 const CHANNEL_RENDER_CAP = 100;
 const channelFilterMode = ref<"selected" | "all" | null>(null);
 const channelSearch = ref("");
@@ -313,12 +323,11 @@ function conditionRows(value: unknown): number {
       </v-btn>
     </div>
 
+    <v-defaults-provider v-if="config.config.value" :defaults="fieldDefaults">
     <div
-      v-if="config.config.value"
       class="config-layout"
       :class="{
         'config-layout--single': !config.rawYamlActive.value,
-        'config-readonly': !config.configEditing.value,
       }"
     >
       <div class="config-sections view-stack">
@@ -524,9 +533,14 @@ function conditionRows(value: unknown): number {
               :label="t('Add a path under /media')"
               density="compact"
               hide-details
-              @keyup.enter="config.addSearchPath"
+              @keyup.enter="config.configEditing.value && config.addSearchPath()"
             />
-            <v-btn variant="tonal" prepend-icon="mdi-plus" @click="config.addSearchPath">
+            <v-btn
+              variant="tonal"
+              prepend-icon="mdi-plus"
+              :disabled="!config.configEditing.value"
+              @click="config.addSearchPath"
+            >
               {{ t("Add path") }}
             </v-btn>
           </div>
@@ -554,6 +568,7 @@ function conditionRows(value: unknown): number {
                 variant="tonal"
                 size="small"
                 prepend-icon="mdi-plus"
+                :disabled="!config.configEditing.value"
                 @click="onAddRule"
               >
                 {{ t("Add rule") }}
@@ -569,6 +584,7 @@ function conditionRows(value: unknown): number {
           </p>
           <v-text-field
             v-model="config.ruleSearch.value"
+            :readonly="false"
             :label="t('Filter rules by id, decision or value')"
             density="compact"
             hide-details
@@ -943,7 +959,12 @@ function conditionRows(value: unknown): number {
           :eyebrow="t('Advanced')"
         >
           <template #actions>
-            <v-btn size="small" variant="tonal" @click="config.applyYamlToForm">
+            <v-btn
+              size="small"
+              variant="tonal"
+              :disabled="!config.configEditing.value"
+              @click="config.applyYamlToForm"
+            >
               {{ t("Apply to form") }}
             </v-btn>
           </template>
@@ -968,6 +989,7 @@ function conditionRows(value: unknown): number {
           block
           color="primary"
           class="yaml-save-btn"
+          :disabled="!config.configEditing.value"
           prepend-icon="mdi-content-save-check-outline"
           :loading="config.saving.value"
           @click="config.saveConfirmation.value = true"
@@ -976,6 +998,7 @@ function conditionRows(value: unknown): number {
         </v-btn>
       </v-card>
     </div>
+    </v-defaults-provider>
 
     <v-skeleton-loader v-else type="article, article" />
 
@@ -1104,7 +1127,6 @@ function conditionRows(value: unknown): number {
 .rule-search {
   margin: 0 0 14px;
   max-width: 440px;
-  pointer-events: auto;
 }
 
 .channel-filter-bar {
@@ -1114,7 +1136,6 @@ function conditionRows(value: unknown): number {
   gap: 10px;
   flex-wrap: wrap;
   margin-bottom: 12px;
-  pointer-events: auto;
 }
 
 .channel-mode-toggle {
@@ -1132,7 +1153,7 @@ function conditionRows(value: unknown): number {
   border: none;
   background: transparent;
   color: var(--text-secondary);
-  font-size: 12.5px;
+  font-size: var(--text-sm);
   font-weight: 500;
   padding: 4px 10px;
   border-radius: calc(var(--radius-sm) - 2px);
@@ -1162,7 +1183,7 @@ function conditionRows(value: unknown): number {
 .channel-search-icon {
   position: absolute;
   left: 9px;
-  font-size: 16px;
+  font-size: var(--text-md);
   color: var(--text-muted);
   pointer-events: none;
 }
@@ -1175,7 +1196,7 @@ function conditionRows(value: unknown): number {
   border: 1px solid var(--border-input, var(--border-default));
   background: var(--bg-input, var(--bg-surface));
   color: var(--text-primary);
-  font-size: 13px;
+  font-size: var(--text-sm);
   outline: none;
 }
 
@@ -1192,7 +1213,7 @@ function conditionRows(value: unknown): number {
   border: 1px solid var(--border-subtle);
   background: var(--bg-surface);
   color: var(--text-primary);
-  font-size: 13.5px;
+  font-size: var(--text-sm);
   line-height: 1.3;
   cursor: pointer;
   user-select: none;
@@ -1228,7 +1249,6 @@ function conditionRows(value: unknown): number {
   display: flex;
   justify-content: flex-start;
   margin-top: 10px;
-  pointer-events: auto;
 }
 
 .channel-show-all-btn {
@@ -1236,7 +1256,7 @@ function conditionRows(value: unknown): number {
   border: 1px solid var(--border-default);
   background: var(--bg-elevated);
   color: var(--text-primary);
-  font-size: 12.5px;
+  font-size: var(--text-sm);
   font-weight: 500;
   padding: 5px 12px;
   border-radius: var(--radius-sm);
@@ -1292,7 +1312,7 @@ function conditionRows(value: unknown): number {
 
 .rule-read-id {
   font-weight: 600;
-  font-size: 14px;
+  font-size: var(--text-base);
   color: var(--text-primary);
   margin-right: 4px;
 }
@@ -1312,7 +1332,7 @@ function conditionRows(value: unknown): number {
   border-radius: var(--radius-sm);
   border: 1px solid var(--border-subtle);
   background: var(--bg-elevated);
-  font-size: 12.5px;
+  font-size: var(--text-sm);
   line-height: 1.4;
 }
 
@@ -1336,7 +1356,7 @@ function conditionRows(value: unknown): number {
 
 .rule-cond-chip__hint {
   color: var(--text-muted);
-  font-size: 12px;
+  font-size: var(--text-xs);
 }
 
 .rule-cond-help-btn {
@@ -1348,9 +1368,8 @@ function conditionRows(value: unknown): number {
   cursor: pointer;
   display: inline-flex;
   align-items: center;
-  font-size: 15px;
+  font-size: var(--text-md);
   line-height: 1;
-  pointer-events: auto;
 }
 
 .rule-cond-help-btn:hover {

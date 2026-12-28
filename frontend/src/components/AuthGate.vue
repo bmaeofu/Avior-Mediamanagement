@@ -295,7 +295,7 @@ async function submitNewPassword(): Promise<void> {
   margin-bottom: 16px;
 }
 .auth-head h1 {
-  font-size: 18px;
+  font-size: var(--text-lg);
   font-weight: 600;
   color: var(--text-primary, var(--ink));
 }
@@ -305,7 +305,7 @@ async function submitNewPassword(): Promise<void> {
 }
 .build-note {
   margin: 14px 0 0;
-  font-size: 11.5px;
+  font-size: var(--text-xs);
   color: var(--text-muted, var(--muted));
   text-align: center;
   font-variant-numeric: tabular-nums;

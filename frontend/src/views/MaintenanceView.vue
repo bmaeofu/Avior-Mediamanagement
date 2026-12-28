@@ -24,12 +24,17 @@ import RowActionBtn from "../components/ui/RowActionBtn.vue";
 import type { DataTableColumn } from "../components/ui/types";
 import HousekeepingView from "./HousekeepingView.vue";
 import SectionHeader from "../components/ui/SectionHeader.vue";
+import SubTabs from "../components/ui/SubTabs.vue";
 
 const { core, dialogs, config } = useAppState();
 
 type MaintenanceSection = "discrepancies" | "clean";
 
 const section = ref<MaintenanceSection>("discrepancies");
+const sectionTabs = computed(() => [
+  { value: "discrepancies" as const, label: t("Scrape Discrepancies") },
+  { value: "clean" as const, label: t("Clean recording drive") },
+]);
 const rows = ref<ScrapeDiscrepancyRow[]>([]);
 const total = ref(0);
 const loading = ref(false);
@@ -80,13 +85,13 @@ const actionError = ref<string | null>(null);
 const actionMessage = ref<string | null>(null);
 
 const columns = computed<DataTableColumn<ScrapeDiscrepancyRow>[]>(() => [
-  { key: "path", label: t("Path"), sortBy: (row) => row.path, width: "22%" },
-  { key: "year_diff", label: t("Year diff"), sortBy: (row) => row.year_diff, numeric: true, width: "7.2%" },
-  { key: "plot_sim_score", label: t("Plot similarity"), sortBy: (row) => row.plot_sim_score, numeric: true, width: "9.8%" },
-  { key: "nfo_score", label: t("NFO score"), sortBy: (row) => row.nfo_score, numeric: true, width: "8%" },
-  { key: "nfo_score_type", label: t("NFO score type"), sortBy: (row) => row.nfo_score_type, width: "9.6%" },
-  { key: "runtime_diff", label: t("Runtime diff"), sortBy: (row) => row.runtime_diff, numeric: true, width: "8.8%" },
-  { key: "nfo_status", label: t("NFO status"), sortBy: (row) => row.nfo_status, width: "13.5%" },
+  { key: "path", label: t("Path"), sortBy: (row) => row.path, width: "19%" },
+  { key: "year_diff", label: t("Year diff"), sortBy: (row) => row.year_diff, numeric: true, width: "9%" },
+  { key: "plot_sim_score", label: t("Plot similarity"), sortBy: (row) => row.plot_sim_score, numeric: true, width: "10.5%" },
+  { key: "nfo_score", label: t("NFO score"), sortBy: (row) => row.nfo_score, numeric: true, width: "7.5%" },
+  { key: "nfo_score_type", label: t("NFO score type"), sortBy: (row) => row.nfo_score_type, width: "9.5%" },
+  { key: "runtime_diff", label: t("Runtime diff"), sortBy: (row) => row.runtime_diff, numeric: true, width: "10%" },
+  { key: "nfo_status", label: t("NFO status"), sortBy: (row) => row.nfo_status, width: "14%" },
   { key: "nfo_recommendation", label: t("Recommendation"), sortBy: (row) => row.nfo_recommendation, width: "17.5%" },
 ]);
 
@@ -371,10 +376,6 @@ async function loadDiscrepancies(): Promise<void> {
   }
 }
 
-function selectSection(next: MaintenanceSection): void {
-  section.value = next;
-}
-
 onMounted(() => {
   void loadDiscrepancies();
   void pollRescrape();
@@ -398,9 +399,11 @@ watch(
 
 <template>
   <div class="view-stack">
+    <SubTabs v-model="section" :items="sectionTabs" :label="t('Maintenance')" />
+
     <SectionHeader
-      :title="t('Maintenance')"
-      :eyebrow="t('Scrape Discrepancies')"
+      v-if="section === 'discrepancies'"
+      :title="t('Scrape Discrepancies')"
       :help-text="t('Movies whose .nfo status starts with Check nfo file. The stored checks and the LLM recommendation help decide whether the NFO fits the .txt/.log; nothing changes automatically.')"
     >
       <template #actions>
@@ -416,34 +419,11 @@ watch(
       </template>
     </SectionHeader>
 
-    <div class="subtab-bar" role="tablist">
-      <button
-        type="button"
-        role="tab"
-        class="segmented-btn"
-        :class="{ active: section === 'discrepancies' }"
-        :aria-selected="section === 'discrepancies'"
-        @click="selectSection('discrepancies')"
-      >
-        {{ t("Scrape Discrepancies") }}
-      </button>
-      <button
-        type="button"
-        role="tab"
-        class="segmented-btn"
-        :class="{ active: section === 'clean' }"
-        :aria-selected="section === 'clean'"
-        @click="selectSection('clean')"
-      >
-        {{ t("Clean recording drive") }}
-      </button>
-    </div>
-
     <template v-if="section === 'discrepancies'">
       <div class="filter-bar">
         <v-text-field
           v-model="root"
-          class="filter-narrow"
+          class="filter-field"
           :label="t('Media path prefix')"
           density="compact"
           hide-details
@@ -579,7 +559,7 @@ watch(
 
         <template #cell-nfo_status="{ row }">
           <span v-if="row.nfo_status" :title="row.nfo_status">{{ row.nfo_status }}</span>
-          <span v-else class="dt-empty-val">—</span>
+          <span v-else class="dt-empty-val">-</span>
         </template>
         <template #cell-nfo_recommendation="{ row }">
           <span v-if="row.nfo_recommendation === 'fits'" class="rec-fit" :title="t('NFO matches .txt and .log')">
@@ -670,10 +650,8 @@ watch(
 </template>
 
 <style scoped>
-.subtab-bar {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
+.filter-bar > .filter-field {
+  max-width: 320px;
 }
 
 .action-bar {
@@ -686,7 +664,7 @@ watch(
 .delete-list {
   margin: 8px 0 0;
   padding-left: 18px;
-  font-size: 12px;
+  font-size: var(--text-xs);
   word-break: break-all;
 }
 
@@ -700,11 +678,12 @@ watch(
 
 .scrape-table :deep(.dt-table) {
   table-layout: fixed;
+  min-width: 1300px;
 }
 
 .scrape-table :deep(.dt-table thead th) {
-  overflow: hidden;
-  text-overflow: ellipsis;
+  padding-inline: 6px;
+  white-space: normal;
 }
 
 .scrape-table :deep(.dt-table tbody td) {

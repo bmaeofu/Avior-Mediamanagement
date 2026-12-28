@@ -9,6 +9,7 @@ import PlaybackTarget from "../PlaybackTarget.vue";
 import { StatusPill, type StatusTone } from "../ui";
 
 const { core } = useAppState();
+const isAdmin = computed(() => core.session.value?.role === "admin");
 const deployShort = computed(() => commitShort(core.deployHash.value, core.deployFullHash.value));
 const deployLink = computed(() =>
   commitUrl(core.deployFullHash.value, core.deploySource.value),
@@ -132,6 +133,7 @@ function onLocaleChange(value: Locale): void {
         </button>
 
         <button
+          v-if="isAdmin"
           type="button"
           class="capsule-btn capsule-btn--primary"
           :disabled="core.reconciling.value"
@@ -261,7 +263,7 @@ function onLocaleChange(value: Locale): void {
 }
 
 .brand-name {
-  font-size: 15px;
+  font-size: var(--text-md);
   font-weight: 600;
   letter-spacing: -0.015em;
   color: var(--text-primary, var(--ink));
@@ -278,7 +280,7 @@ function onLocaleChange(value: Locale): void {
   background: var(--bg-elevated, var(--surface-subtle));
   color: var(--text-muted, var(--muted));
   font-family: var(--font-mono);
-  font-size: 11.5px;
+  font-size: var(--text-xs);
   font-variant-numeric: tabular-nums;
   line-height: 1.3;
   white-space: nowrap;
@@ -315,7 +317,7 @@ function onLocaleChange(value: Locale): void {
   background: transparent;
   color: var(--text-secondary, var(--ink-secondary));
   font-family: var(--font-sans);
-  font-size: 12.5px;
+  font-size: var(--text-sm);
   font-weight: 500;
   min-height: 26px;
   padding: 3px 10px;
@@ -347,7 +349,7 @@ function onLocaleChange(value: Locale): void {
   background: var(--bg-control, var(--surface));
   color: var(--text-primary, var(--ink));
   font-family: var(--font-sans);
-  font-size: 12.5px;
+  font-size: var(--text-sm);
   font-weight: 500;
   line-height: 1.25;
   cursor: pointer;
@@ -385,7 +387,7 @@ function onLocaleChange(value: Locale): void {
 }
 
 .capsule-btn__icon {
-  font-size: 15px;
+  font-size: var(--text-md);
   line-height: 1;
 }
 
@@ -405,7 +407,7 @@ function onLocaleChange(value: Locale): void {
 }
 
 .account-trigger__icon {
-  font-size: 16px;
+  font-size: var(--text-md);
   color: var(--accent, var(--brand));
 }
 
@@ -422,7 +424,7 @@ function onLocaleChange(value: Locale): void {
 }
 
 .account-trigger__caret {
-  font-size: 16px;
+  font-size: var(--text-md);
   line-height: 1;
   color: var(--text-muted, var(--muted));
   transition: color 0.12s ease;
@@ -468,12 +470,12 @@ function onLocaleChange(value: Locale): void {
   }
 
   .brand-name {
-    font-size: 14px;
+    font-size: var(--text-base);
   }
 
   .segmented-btn {
     padding: 3px 8px;
-    font-size: 12px;
+    font-size: var(--text-xs);
   }
 
   .capsule-btn {

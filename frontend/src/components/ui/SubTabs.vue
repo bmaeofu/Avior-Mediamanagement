@@ -1,0 +1,44 @@
+<script setup lang="ts" generic="V extends string">
+/// The sub-tabs of a page. Every view puts them first, above its page header.
+defineProps<{
+  modelValue: V;
+  items: readonly { value: V; label: string }[];
+  label: string;
+}>();
+
+const emit = defineEmits<{
+  "update:modelValue": [value: V];
+}>();
+</script>
+
+<template>
+  <div class="subtab-bar">
+    <div class="segmented" role="tablist" :aria-label="label">
+      <button
+        v-for="item in items"
+        :key="item.value"
+        type="button"
+        role="tab"
+        class="segmented-btn"
+        :class="{ active: item.value === modelValue }"
+        :aria-selected="item.value === modelValue"
+        @click="emit('update:modelValue', item.value)"
+      >
+        {{ item.label }}
+      </button>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.subtab-bar {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.subtab-bar .segmented {
+  max-width: 100%;
+  overflow-x: auto;
+}
+</style>

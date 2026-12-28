@@ -73,7 +73,7 @@ const searchGuide = computed(() => (locale.value === "de" ? searchGuideDe : sear
 
 .search-help-title {
   padding: 0;
-  font-size: 16px;
+  font-size: var(--text-md);
   font-weight: 650;
   letter-spacing: -0.015em;
   color: var(--text-primary);
@@ -91,7 +91,7 @@ const searchGuide = computed(() => (locale.value === "de" ? searchGuideDe : sear
   background: var(--bg-code);
   color: var(--text-primary);
   font-family: var(--font-mono);
-  font-size: 12.5px;
+  font-size: var(--text-sm);
   line-height: 1.6;
   white-space: pre-wrap;
   overflow-wrap: anywhere;

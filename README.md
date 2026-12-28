@@ -43,12 +43,14 @@ The service defines three roles. The server enforces permissions on every endpoi
 | Role | May open |
 |---|---|
 | `admin` | all tabs, and is the only role that manages accounts |
-| `user_ti` | Overview, Chat, Timer planning, Timers, Filmdatenbank |
-| `user_ro` | Overview, Chat |
+| `user_ti` | Overview, Chat, Mediathek, Timer planning, Timers, Filmdatenbank |
+| `user_ro` | Overview, Chat, Mediathek |
+
+Inside a tab, the GUI also hides what the server refuses: **Run full cycle** in the header appears for `admin` only, and `user_ro` sees the Overview without its search card, because that role may not read `/api/library`. Chat answers offer `user_ro` no jump into that search.
 
 ### Media Library tables
 
-Recording Drive rows inherit the canonical genres from the first library copy with the same Avior name; the old bucket mapping remains a fallback when no such copy has genres. The Media Library, Overview, and Recording Drive tables keep the normal font size and cell padding. The Recorded column keeps the full date but puts the time on a second line, the IMDb column keeps rating, votes, and link together on one line with the film-database link on its own line below, and the mark-status column is labelled Status. These changes keep the wide tables readable without horizontal scrolling. The filter bars combine each from/to pair (recorded, duration, year, own rating, IMDb, TMDB, and in the Series tab episodes, seasons, and ratings) into one range chip: the chosen bounds stay visible on the chip, and a click opens both original controls in a popover with Clear/Done.
+Recording Drive rows inherit the canonical genres from the first library copy with the same Avior name; the old bucket mapping remains a fallback when no such copy has genres. The Media Library, Overview, and Recording Drive tables keep the normal font size and cell padding. The Recorded column keeps the full date but puts the time on a second line, the IMDb column keeps rating, votes, and link together on one line with the film-database link on its own line below, and the mark-status column is labelled Status. These changes keep the wide tables readable. Every filter bar (Overview, Media Library, Mediathek, Timer planning, Timers, Log) combines each from/to pair, such as date, duration, year, or rating, into one range chip: the chosen bounds stay visible on the chip, and a click opens both original controls in a popover with Clear/Done.
 
 ### Film database tab
 
@@ -439,7 +441,7 @@ metadata:
     end: "22:30"     # exclusive: exactly 22:30 is outside
 ```
 
-`enabled: false` is the default and keeps the previous behaviour (probe whenever needed). Times are interpreted in `timer.timezone`. `start == end` disables the restriction (whole day allowed); `start > end` means the window crosses midnight. Outside the window the library row stays pending (no `.mkv` read), and the next scan or view retries inside it. This gate covers automatic metadata enrichment and the GUI quality fallback; explicit Play/RECINFO/DATEIEN and the Clean Drive copy probe are user/one-off actions and are unaffected.
+`enabled: false` is the default and keeps the previous behaviour (probe whenever needed). Times are interpreted in `timer.timezone`. `start == end` disables the restriction (whole day allowed); `start > end` means the window crosses midnight. Outside the window the library row stays pending (no `.mkv` read), and the next scan or view retries inside it. This gate covers automatic metadata enrichment and the GUI quality fallback; explicit Play/Files and the Clean Drive copy probe are user/one-off actions and are unaffected.
 
 | Operation | EPG | Media Library | Array reads |
 | --- | --- | --- | --- |
@@ -447,7 +449,7 @@ metadata:
 | Apply rule change (`POST /api/replan`, defaults) | stored snapshot | last index | none in practice: planning compares library copies through their cached log facts (content in the DB, only the mtime `stat` touches the share) |
 | Rescan Library (GUI button, full or per-root) | - | walk of the selected roots, index replaced/merged | the walk `stat`s; enrichment again only for new/changed/missing rows (sidecars from cache, ffprobe only for unmarked gaps and only inside `metadata.probe_window` when enabled) |
 
-Everything else reads no file content from the array: search, filters, sorting, marks and the chat procedures answer from the index and metadata database. The exceptions are explicit user actions - Play and RECINFO/DATEIEN open the file or sidecar directly - plus two bounded fallbacks: the Clean Recording Drive pool scan probes a library copy with ffprobe only when neither the index nor its (cached) log states resolution/channels (`ProbeCache`, once per process), and the GUI quality fallback first copies complete values from the metadata cache and probes a displayed row only when both the row and its cached metadata lack quality and the row was never probed. Series Episodes and other views whose rows carry no log fields reuse year, recorded date, length, resolution, audio, log state and errors from the cache instead of reopening sidecars or the video.
+Everything else reads no file content from the array: search, filters, sorting, marks and the chat procedures answer from the index and metadata database. The exceptions are explicit user actions - Play and Files open the file or sidecar directly - plus two bounded fallbacks: the Clean Recording Drive pool scan probes a library copy with ffprobe only when neither the index nor its (cached) log states resolution/channels (`ProbeCache`, once per process), and the GUI quality fallback first copies complete values from the metadata cache and probes a displayed row only when both the row and its cached metadata lack quality and the row was never probed. Series Episodes and other views whose rows carry no log fields reuse year, recorded date, length, resolution, audio, log state and errors from the cache instead of reopening sidecars or the video.
 
 ### Configuration and lists
 
@@ -533,23 +535,31 @@ Every list uses the same control styles so actions are visually distinct from st
 | Control | Shape | Meaning |
 |---|---|---|
 | Play | filled (tonal), primary, with a play icon | starts the recording |
-| DESC | outlined, with a text icon | shows the plot from the `.txt`, the `.log` header, or the EPG |
-| RECINFO | outlined, with a document icon | shows the text files beside the recording, with the filename and full path at the top |
-| Files | outlined, with a document icon | shows the text files of the existing library copy compared by the planner (Timer plan only) |
+| Desc | outlined, with a text icon | shows the plot from the `.txt`, the `.log` header, or the EPG |
+| Files | outlined, with a document icon | shows the text files beside the recording, with the filename and full path at the top; in Timer planning and Timers, those of the existing library copy |
+| Files ex. | outlined, with a document icon | shows the text files of the library copy that matches a pool recording (Clean Recording Drive only) |
 | Move | outlined, with a folder icon | moves the recording or series folder to a first-level genre folder under `/media/tv` (`FilmeHD`, `KrimiHD`, etc.); in the Series catalog, one click moves the series directory with all episodes. The dialog closes as soon as the files are moved; the index rescan then runs in the background, so moved rows can keep showing their old paths until it finishes |
 | Exclude | outlined, red | removes the timer and excludes its series (Timers only) |
 | Clear filters | icon only, with a tooltip | resets every field in its filter bar |
 | `Scheduled` · `Recording` · `Completed` | pill-shaped chip | status indicator |
 
-On Overview search, Media Library, Timer planning, Timers, and Clean Recording Drive, row action buttons sit in each table header with a "Click on row to select" hint. All actions for that table stay visible in the header and render disabled (greyed out) until you click a row to select it; actions that do not apply to the selected row stay disabled (for example Play without a playback target, DESC without a plot, RECINFO or Files without a library copy, or Remove on a config-managed exclusion). Clicking the selected row again clears the selection. On Timer planning and Clean Recording Drive, clicking a row activates the single-item header buttons while the checkboxes continue to control multi-row batch actions. Other lists render a row button only when its target exists.
+On Overview search, Media Library, Timer planning, Timers, and Clean Recording Drive, row action buttons sit in each table header with a "Click on row to select" hint. All actions for that table stay visible in the header and render disabled (greyed out) until you click a row to select it; actions that do not apply to the selected row stay disabled (for example Play without a playback target, Desc without a plot, Files without a library copy, or Remove on a config-managed exclusion). Clicking the selected row again clears the selection. On Timer planning and Clean Recording Drive, clicking a row activates the single-item header buttons while the checkboxes continue to control multi-row batch actions. Other lists render a row button only when its target exists.
 
 A row already on a list displays its state in place of the action button: an included broadcast shows "In der Liste" where *Aufnehmen* would sit, and an excluded title shows the same state where *Ausschließen* would sit. The opposite action remains available so you can move the row to the other list.
 
-Plots stay behind the DESC button across every list, including candidate decisions, keeping table rows compact and scannable.
+Plots stay behind the Desc button across every list, including candidate decisions, keeping table rows compact and scannable.
 
 Each timer row displays the filename Avior-Go will write and, once a matching recording exists in the library, prints the full library path directly beneath it.
 
 The timer overview shows the stored timer start in its Timer start column and an audio layout in Audio (`5.1`, `5.0`, or `2.0`). The cell tooltip names the source of each value: the airing's EPG tags when present (3.8% of the snapshot; Das Erste 15%, arte 0%), otherwise an existing library copy of the work, otherwise other episodes of the same series, and otherwise stereo labeled as assumed. The State column is displayed only in search results, which also list completed timers; the main timer list shows open timers only and marks an active capture with an "Aufnahme" chip next to its title. The Reason column shows the current plan's verdict for that airing, falling back to the creation journal text only after the airing leaves the EPG snapshot. Every data column sorts ascending on the first click and descending on the second, with missing values sorted last in ascending order.
+
+Sub-tabs (Media Library, Timer planning, Timers, Maintenance) always sit at the top of the page, above its title. Each count appears once, beside the table it describes. An empty cell shows `-`, and a nonzero error count is red in every list.
+
+**Remove duplicate timers** asks for confirmation before it deletes, like the other timer deletions.
+
+While **Edit configuration** is off, the configuration fields and the YAML are read-only for mouse and keyboard; their text can still be selected and copied, and the rule search, channel filter, and content-code help keep working.
+
+In a table row, Space and Enter select the row only when the row itself has the focus; on a checkbox, button, or link inside the row they operate that control.
 
 ## Maintenance tab
 
@@ -592,7 +602,7 @@ Both maintenance views read from the last cycle's library index; run a cycle aft
 
 The verdict evaluates the library copy from its own `.log` file and probes the video stream only when no readable log exists. Because an AV1/Opus re-encode of an `AC3 Audio Stereo` broadcast can report 5.1 channels in its container stream, reading the recording log prevents re-encoded stream metadata from skewing the comparison.
 
-The Clean Recording Drive table header shows `Play new`, `Play ex.`, `RECINFO`, and `RECINFO EX.`; `Play ex.` requires a real library copy and uses the account's library playback mode. `Play new` still uses the configured recording-pool target. Because `/recording_pool` sits outside `/media`, add its prefix to `path_map`:
+The Clean Recording Drive table header shows `Play new`, `Play ex.`, `Files`, and `Files ex.`; `Play ex.` requires a real library copy and uses the account's library playback mode. `Play new` still uses the configured recording-pool target. Because `/recording_pool` sits outside `/media`, add its prefix to `path_map`:
 
 ```yaml
 playback:
@@ -671,7 +681,7 @@ Every visible Year column sorts ascending on the first click and descending on t
 
 The Media Library, Overview cross-search, timer list, timer plan, and chat search tools use the documented Everything-compatible syntax. The Series name field selects one series using substring suggestions.
 
-Each filter bar stays on a single row when viewport width permits, sizing fields to their content (four digits for years, date widths for `Von`/`Bis`, remaining space for titles) and using an icon for reset. Bars wrap cleanly without truncating labels only when controls exceed the available width. The timer and decision lists filter in the browser and support terms, `|`, `!`, quotes, and whole-name `*`/`?` wildcards; because `path:`, `ext:`, and `dm:` require file metadata, those terms are ignored on timer and decision lists.
+Each filter bar stays on a single row when viewport width permits, sizing fields to their content (one range chip per from/to pair, remaining space for titles) and using an icon for reset. Bars wrap cleanly without truncating labels only when controls exceed the available width. The timer and decision lists filter in the browser and support terms, `|`, `!`, quotes, and whole-name `*`/`?` wildcards; because `path:`, `ext:`, and `dm:` require file metadata, those terms are ignored on timer and decision lists.
 
 Overview cross-search and Media Library filter, count, and sort matches across the complete scanned library before pagination. Names and file times come from the scan snapshot, while recorded date/time, genre, sidecar release year and Info line, duration, resolution, audio layout, log state, and error counts come from the persistent metadata index. A background worker populates that index in bounded batches after a full reconciliation with a library scan (`scan_library=true`) or an explicit Media Library rescan. On startup, matching SQLite rows are restored without opening sidecars, leaving missing rows pending until an allowed scan runs. Both views distinguish active progress from pending work. Metadata-filtered totals remain approximate and metadata-based sorts provisional until enrichment finishes. Because metadata rows are keyed by path and video-file mtime, editing only a `.txt` or `.log` sidecar does not invalidate a row. When a recording log is missing or states no resolution/audio layout, only the missing resolution and audio fields are filled from `ffprobe`; a present log stays authoritative and the log state shown stays `missing`.
 The Overview cross-search tables show the same sortable resolution column as the Media Library.
@@ -783,7 +793,7 @@ Sources are probed in order until one returns episodes (`series_catalog.py`, `SO
 
 Cached guides expire after seven days (`GUIDE_REFRESH_SECONDS`) and reload in the background on the next view. A guide also reloads when the library contains an episode recorded after the guide was fetched that has no season/episode mapping yet. Administrators can force one series' guide from **Media Library → Series episodes → Staffel/Episoden Info laden** (`POST /api/library/series/guide-refresh` with `{"name": "..."}`). In the **Serien** catalog the same label starts a background prefill for all series (`POST /api/library/series/guides/prefill`, progress at `GET /api/library/series/guides/prefill`): fresh cached guides are skipped, missing or stale ones are fetched with three parallel workers, and the catalog reloads when the run finishes.
 
-The Series name field filters the catalog by case-insensitive substring (debounced 600 ms after the last keystroke), so `"bozen"` finds `"Der Bozen-Krimi"`. The chip beside the subviews shows the catalog count, displaying `"12 of 623 series"` when a filter is active.
+The Series name field filters the catalog by case-insensitive substring (debounced 600 ms after the last keystroke), so `"bozen"` finds `"Der Bozen-Krimi"`. The chip beside the page title shows the catalog count, displaying `"12 of 623 series"` when a filter is active.
 
 The Series catalog sorts Series, Genre, Seasons, Episodes, IMDb rating, User rating, Status, and Directory across all matching series before pagination. The User rating column shows the same median own-episode rating the range filter uses (`-` when the account has not rated any episode of the series). The Status column shows the account's watch status derived from its episode marks: the most frequent stated status (`schauen`, `gesehen`, `kein_interesse`) of the episodes' resolved work keys — including episodes marked under a name key without a TMDB id, as happens when a whole series is marked — or `neu` when the series has film-database works but none is classified yet; series without marks, a work, or an account show `-`. The Mark status filter matches through the same per-episode statuses, so a series marked “To watch” is found by that filter even when its episodes have no TMDB ids. Sorting by Status groups in that status order with unstatused series last. The Mark status dropdowns (Series catalog and All view, which share the options) also offer **Not seen**: the negation of `gesehen`, combinable with the rating ranges — e.g. IMDb from 8.0 plus Not seen lists highly rated series you have not seen yet (unrated/`neu` counts as not seen). Names and paths sort case-insensitively, counts sort numerically, and missing values sort last in ascending order. The Directory column lists the series folder, joining multiple paths with ` · ` when a series spans genre folders (`KrimiHD` and `DokHD`), and sorting by the first folder. Clicking a series row selects it and activates `Show episodes`, `Move`, and (for admins) `IMDb rating` in the table header, and the catalog maintains its own sort state. The filter-independent catalog snapshot is cached and reused across filter, sort, and page requests; a new library scan or metadata row change rebuilds it once.
 

@@ -10,6 +10,7 @@ export { default as RowOptionsMenu } from "./RowOptionsMenu.vue";
 export type { RowOptionItem } from "./RowOptionsMenu.vue";
 export { default as SectionHeader } from "./SectionHeader.vue";
 export { default as StatusPill } from "./StatusPill.vue";
+export { default as SubTabs } from "./SubTabs.vue";
 export { default as TablePager } from "./TablePager.vue";
 
 export type { DataTableColumn, StatusTone } from "./types";

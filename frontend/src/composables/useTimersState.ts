@@ -392,6 +392,8 @@ export function useTimersState(deps: UseTimersStateDeps) {
   const checkingRedundant = ref(false);
   const deletingRedundant = ref(false);
   const deleteRedundantDialog = ref(false);
+  const deleteDuplicatesDialog = ref(false);
+  const deletingDuplicates = ref(false);
   const deleteExternalDialog = ref(false);
   const deletingExternal = ref(false);
 
@@ -410,6 +412,7 @@ export function useTimersState(deps: UseTimersStateDeps) {
   }
 
   async function onDeleteDuplicates(): Promise<void> {
+    deletingDuplicates.value = true;
     try {
       const result = await deleteDuplicateTimers();
       const failed = result.failed.length
@@ -424,6 +427,9 @@ export function useTimersState(deps: UseTimersStateDeps) {
         t("Cleanup failed: {error}", { error: tServer(errorMessage(error)) }),
         true,
       );
+    } finally {
+      deletingDuplicates.value = false;
+      deleteDuplicatesDialog.value = false;
     }
   }
 
@@ -599,6 +605,8 @@ export function useTimersState(deps: UseTimersStateDeps) {
     checkingRedundant,
     deletingRedundant,
     deleteRedundantDialog,
+    deleteDuplicatesDialog,
+    deletingDuplicates,
     deleteExternalDialog,
     deletingExternal,
     onCheckRedundant,

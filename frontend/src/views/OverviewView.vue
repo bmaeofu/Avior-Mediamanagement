@@ -37,6 +37,8 @@ const timezone = computed(
   () => core.status.value?.timezone ?? config.config.value?.timer.timezone ?? "Europe/Berlin",
 );
 const isAdmin = computed(() => core.session.value?.role === "admin");
+// The server refuses /api/library to user_ro, so the search is not offered.
+const canSearchLibrary = computed(() => core.session.value?.role !== "user_ro");
 const canOpenMovieDb = computed(() =>
   core.visibleTabs.value.some((tab) => tab.value === "movie-db"),
 );
@@ -273,7 +275,7 @@ const globalPageSizes: number[] = [...overview.GLOBAL_PAGE_SIZES];
 const globalGenres: string[] = [...overview.globalGenres];
 
 onMounted(() => {
-  void overview.loadQualityFacets();
+  if (canSearchLibrary.value) void overview.loadQualityFacets();
 });
 
 function onGlobalLimitChange(value: number): void {
@@ -308,15 +310,6 @@ function onMediathekSort(field: string): void {
           }}</span>
           <span v-else>{{ t("Updating {areas} …", { areas: core.pendingLabel.value }) }}</span>
         </div>
-        <v-btn
-          color="primary"
-          prepend-icon="mdi-sync"
-          :loading="core.reconciling.value"
-          :title="t('Fetches the EPG, scans the library, applies the rules and writes the timers.')"
-          @click="core.runReconciliation"
-        >
-          {{ t("Run full cycle") }}
-        </v-btn>
       </template>
     </SectionHeader>
 
@@ -351,7 +344,7 @@ function onMediathekSort(field: string): void {
       </div>
     </v-alert>
 
-    <v-card class="content-card" elevation="0">
+    <v-card v-if="canSearchLibrary" class="content-card" elevation="0">
       <SectionHeader
         :level="3"
         :title="t('Library, recording drive and timers')"
@@ -790,7 +783,7 @@ function onMediathekSort(field: string): void {
                     <strong>{{ row.imdb_rating.toFixed(1) }}</strong>
                     <span v-if="row.imdb_votes" class="imdb-votes">({{ row.imdb_votes >= 1000 ? `${(row.imdb_votes / 1000).toFixed(1).replace(/\.0$/, "")}k` : row.imdb_votes }})</span>
                   </template>
-                  <span v-else class="dt-empty-val">—</span>
+                  <span v-else class="dt-empty-val">-</span>
                   <a
                     :href="`https://www.imdb.com/find/?q=${encodeURIComponent(row.name)}`"
                     target="_blank"
@@ -816,7 +809,10 @@ function onMediathekSort(field: string): void {
               <span v-else class="dt-empty-val">-</span>
             </template>
             <template #cell-errors="{ row }">
-              <template v-if="row.errors !== null && row.errors !== undefined">{{ row.errors }}</template>
+              <span
+                v-if="row.errors !== null && row.errors !== undefined"
+                :class="{ 'error-count': row.errors > 0 }"
+              >{{ row.errors }}</span>
               <span v-else class="dt-empty-val">-</span>
             </template>
             <template #cell-rating="{ row }">
@@ -1067,7 +1063,7 @@ function onMediathekSort(field: string): void {
                       dialogs.showTimerDescription(selectedTimerRow)
                     "
                   >
-                    {{ t("DESC") }}
+                    {{ t("Desc") }}
                   </RowActionBtn>
                   <RowActionBtn
                     tone="neutral"
@@ -1085,7 +1081,7 @@ function onMediathekSort(field: string): void {
                       dialogs.openSidecars(selectedTimerRow.existing)
                     "
                   >
-                    {{ t("RECINFO") }}
+                    {{ t("Files") }}
                   </RowActionBtn>
                   <RowActionBtn
                     tone="error"
@@ -1375,7 +1371,7 @@ function onMediathekSort(field: string): void {
 
 .imdb-votes {
   opacity: 0.75;
-  font-size: 0.85em;
+  font-size: var(--text-xs);
 }
 
 .imdb-cell {
@@ -1392,7 +1388,7 @@ function onMediathekSort(field: string): void {
 
 .recorded-time {
   color: var(--muted, #6b7a74);
-  font-size: 0.9em;
+  font-size: var(--text-sm);
 }
 
 .imdb-stack {
@@ -1463,7 +1459,7 @@ function onMediathekSort(field: string): void {
   text-overflow: ellipsis;
   white-space: nowrap;
   font-family: var(--font-mono);
-  font-size: 13px;
+  font-size: var(--text-sm);
   line-height: 1.4;
   color: var(--text-primary);
 }
@@ -1538,7 +1534,7 @@ function onMediathekSort(field: string): void {
 }
 
 .run-count-tile strong {
-  font-size: 20px;
+  font-size: var(--text-xl);
   font-weight: 650;
   line-height: 1.2;
   font-variant-numeric: tabular-nums;
@@ -1546,7 +1542,7 @@ function onMediathekSort(field: string): void {
 }
 
 .run-count-tile span {
-  font-size: 12px;
+  font-size: var(--text-xs);
   color: var(--text-muted, var(--muted));
 }
 
@@ -1600,7 +1596,7 @@ function onMediathekSort(field: string): void {
   border-radius: 4px;
   background: var(--tone-primary-bg);
   color: var(--tone-primary-fg);
-  font-size: 11px;
+  font-size: var(--text-xs);
   font-weight: 700;
 }
 .metric-foot-line {

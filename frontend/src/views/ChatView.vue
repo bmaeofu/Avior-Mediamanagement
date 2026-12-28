@@ -83,7 +83,9 @@ const messageActions = computed<MessageActions[]>(() =>
     }
     let label = "";
     let hint = "";
-    if (jump) {
+    const canOpenJump =
+      jump?.target !== "overview" || core.session.value?.role !== "user_ro";
+    if (jump && canOpenJump) {
       if (jump.unsupported.length) {
         hint = t("Not filterable there: {fields}", {
           fields: jump.unsupported.join(", "),
@@ -705,7 +707,7 @@ function openFilmDb(filters: Record<string, string> | null): void {
 
 .chat-help h4 {
   margin: 14px 0 4px;
-  font-size: 13px;
+  font-size: var(--text-sm);
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.04em;

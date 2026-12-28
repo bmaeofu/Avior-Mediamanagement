@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { computed } from "vue";
 import type { LogEntry } from "../api";
-import DateField from "../components/DateField.vue";
 import {
   DataTable,
   FilterBar,
+  RangeFilterChip,
   RowActionBtn,
   SectionHeader,
   StatusPill,
@@ -12,6 +12,7 @@ import {
   type DataTableColumn,
   type StatusTone,
 } from "../components/ui";
+import { filterText } from "../composables/formatters";
 import { useAppState } from "../composables/useAppState";
 import { t, tServer } from "../i18n";
 
@@ -134,17 +135,13 @@ function onPageChange(nextPage: number): void {
           clearable
           class="filter-wide"
         />
-        <DateField
-          :model-value="log.logSince.value"
-          :label="t('From')"
-          class="filter-date"
-          @update:model-value="onSinceChange"
-        />
-        <DateField
-          :model-value="log.logUntil.value"
-          :label="t('To')"
-          class="filter-date"
-          @update:model-value="onUntilChange"
+        <RangeFilterChip
+          :label="t('Date')"
+          kind="date"
+          :from="log.logSince.value"
+          :to="log.logUntil.value"
+          @update:from="(value) => onSinceChange(filterText(value))"
+          @update:to="(value) => onUntilChange(filterText(value))"
         />
         <div class="filter-actions">
           <v-btn

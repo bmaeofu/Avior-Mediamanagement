@@ -57,7 +57,7 @@ withDefaults(
 }
 
 .empty-box__icon {
-  font-size: 22px;
+  font-size: var(--text-xl);
   line-height: 1;
   opacity: 0.85;
 }
@@ -65,14 +65,14 @@ withDefaults(
 .empty-box__message {
   margin: 0;
   max-width: 420px;
-  font-size: 13.5px;
+  font-size: var(--text-sm);
   line-height: 1.5;
   color: var(--text-muted, var(--muted));
 }
 
 .empty-box--compact .empty-box__message {
   max-width: none;
-  font-size: 12.5px;
+  font-size: var(--text-sm);
 }
 
 .empty-box__action {

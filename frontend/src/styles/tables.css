@@ -193,7 +193,7 @@ th.dt-align-center .dt-sort-btn,
   align-items: center;
   justify-content: center;
   flex: none;
-  font-size: 16px;
+  font-size: var(--text-md);
   line-height: 1;
   opacity: 0.45;
   transition: opacity 0.12s ease, color 0.12s ease;
@@ -341,7 +341,7 @@ th.dt-align-center,
 .table-subtitle {
   display: block;
   color: var(--text-muted);
-  font-size: 12.5px;
+  font-size: var(--text-sm);
   line-height: 1.38;
   margin-top: 2px;
   overflow-wrap: anywhere;

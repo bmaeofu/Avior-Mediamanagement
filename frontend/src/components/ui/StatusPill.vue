@@ -36,7 +36,7 @@ withDefaults(
   min-height: 26px;
   padding: 3px 11px;
   border-radius: var(--radius-pill);
-  font-size: 12.5px;
+  font-size: var(--text-sm);
   font-weight: 500;
   line-height: 1.35;
   letter-spacing: 0;
@@ -56,7 +56,7 @@ withDefaults(
 }
 
 .status-pill__icon {
-  font-size: 14px;
+  font-size: var(--text-base);
   line-height: 1;
   flex: none;
 }

@@ -115,11 +115,11 @@ function openInMpc(row: MediathekRow, url: string): void {
   >
      <template #cell-genres="{ row }">
        <span v-if="row.genres?.length">{{ row.genres.join(", ") }}</span>
-       <span v-else class="dt-empty-val">—</span>
+       <span v-else class="dt-empty-val">-</span>
      </template>
      <template #cell-types="{ row }">
        <span v-if="row.types?.length">{{ row.types.join(", ") }}</span>
-       <span v-else class="dt-empty-val">—</span>
+       <span v-else class="dt-empty-val">-</span>
      </template>
      <template #cell-recorded="{ row }">
       <template v-if="row.recorded_at">{{ core.formatDate(row.recorded_at) }}</template>
@@ -135,7 +135,7 @@ function openInMpc(row: MediathekRow, url: string): void {
           <strong>{{ row.imdb_rating.toFixed(1) }}</strong>
           <span v-if="row.imdb_votes" class="imdb-votes">({{ formatVotes(row.imdb_votes) }})</span>
         </template>
-        <span v-else class="dt-empty-val">—</span>
+        <span v-else class="dt-empty-val">-</span>
         <a
           :href="`https://www.imdb.com/find/?q=${encodeURIComponent(imdbQuery(row.title || row.name))}`"
           target="_blank"
@@ -222,7 +222,7 @@ function openInMpc(row: MediathekRow, url: string): void {
 .stream-btn {
   min-width: 34px;
   padding: 0 6px;
-  font-size: 11px;
+  font-size: var(--text-xs);
   letter-spacing: 0.02em;
 }
 .imdb-cell {
@@ -232,6 +232,6 @@ function openInMpc(row: MediathekRow, url: string): void {
 }
 .imdb-votes {
   opacity: 0.75;
-  font-size: 0.85em;
+  font-size: var(--text-xs);
 }
 </style>

@@ -53,7 +53,7 @@ function choose(name: string): void {
   background: var(--bg-hover);
 }
 .target-link__caret {
-  font-size: 14px;
+  font-size: var(--text-base);
   line-height: 1;
   color: var(--text-muted, var(--muted));
   text-decoration: none;

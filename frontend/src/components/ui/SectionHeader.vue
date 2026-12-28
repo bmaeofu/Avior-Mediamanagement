@@ -103,14 +103,14 @@ withDefaults(
 }
 
 .sec-header--page .sec-header__title {
-  font-size: 20px;
+  font-size: var(--text-xl);
   font-weight: 700;
   letter-spacing: -0.02em;
   line-height: 1.25;
 }
 
 .sec-header--card .sec-header__title {
-  font-size: 15px;
+  font-size: var(--text-md);
   font-weight: 650;
   letter-spacing: -0.015em;
   line-height: 1.3;

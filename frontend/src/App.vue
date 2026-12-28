@@ -372,7 +372,7 @@ function onSuggestValues(payload: {
   min-height: 46px;
   padding: 0 14px;
   margin: 0;
-  font-size: 13.5px;
+  font-size: var(--text-sm);
   font-weight: 500;
   text-transform: none;
   letter-spacing: -0.005em;
@@ -421,7 +421,7 @@ function onSuggestValues(payload: {
 @media (max-width: 480px) {
   .nav-strip :deep(.v-tab.v-btn) {
     padding: 0 10px;
-    font-size: 13px;
+    font-size: var(--text-sm);
   }
 
   .nav-strip :deep(.v-tab.v-btn:first-child) {

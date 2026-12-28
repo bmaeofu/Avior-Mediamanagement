@@ -92,7 +92,7 @@ function onClick(event: MouseEvent): void {
   background: var(--bg-control, var(--surface));
   color: var(--text-primary, var(--ink-secondary));
   font-family: var(--font-sans);
-  font-size: 12.5px;
+  font-size: var(--text-sm);
   font-weight: 500;
   line-height: 1;
   white-space: nowrap;
@@ -120,7 +120,7 @@ function onClick(event: MouseEvent): void {
 }
 
 .row-action-btn__icon {
-  font-size: 14px;
+  font-size: var(--text-base);
   line-height: 1;
   flex: none;
 }

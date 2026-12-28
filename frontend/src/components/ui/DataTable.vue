@@ -205,6 +205,8 @@ function onRowClick(row: T, event: MouseEvent): void {
 
 function onRowKeydown(row: T, event: KeyboardEvent): void {
   if (!props.rowClickable) return;
+  // Keys pressed on a control inside the row belong to that control.
+  if (event.target !== event.currentTarget) return;
   if (event.key === "Enter" || event.key === " ") {
     event.preventDefault();
     emit("row-click", row, event);
@@ -315,7 +317,7 @@ function onRowKeydown(row: T, event: KeyboardEvent): void {
                   <span
                     v-if="row[col.key] === undefined || row[col.key] === null || row[col.key] === ''"
                     class="dt-empty-val"
-                  >—</span>
+                  >-</span>
                   <template v-else>{{ row[col.key] }}</template>
                 </slot>
               </td>

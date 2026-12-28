@@ -85,7 +85,7 @@ withDefaults(
   justify-content: space-between;
   gap: 8px;
   color: var(--text-secondary, var(--ink-secondary));
-  font-size: 12.5px;
+  font-size: var(--text-sm);
   font-weight: 500;
   letter-spacing: 0;
 }
@@ -95,13 +95,13 @@ withDefaults(
 }
 
 .kpi-card__icon {
-  font-size: 16px;
+  font-size: var(--text-md);
   color: var(--text-muted, var(--muted));
   flex-shrink: 0;
 }
 
 .metric-value {
-  font-size: 22px;
+  font-size: var(--text-xl);
   font-weight: 650;
   line-height: 1.2;
   letter-spacing: -0.02em;
@@ -111,13 +111,13 @@ withDefaults(
 }
 
 .metric-date {
-  font-size: 15px;
+  font-size: var(--text-md);
   font-weight: 600;
   letter-spacing: -0.01em;
 }
 
 .metric-foot {
-  font-size: 12px;
+  font-size: var(--text-xs);
   color: var(--text-muted, var(--muted));
   overflow-wrap: anywhere;
   line-height: 1.4;

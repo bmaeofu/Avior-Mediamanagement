@@ -134,7 +134,6 @@ export const de: Record<string, string> = {
   "Continue chat": "Chat fortsetzen",
   Copies: "Kopien",
   "Count matches": "Treffer zählen",
-  DESC: "BESCHR.",
   "DVB CONTENT CODES": "DVB-INHALTSCODES",
   Database: "Datenbank",
   Decimal: "Dezimal",
@@ -151,6 +150,11 @@ export const de: Record<string, string> = {
     "Beschreibe, was das Muster treffen soll, und gib ein oder zwei Beispiele. Ein lokales Modell entwirft das Muster; der Dienst kompiliert es und prüft jedes Beispiel, bevor du es übernimmst.",
   "Description of this airing": "Beschreibung dieser Sendung",
   Duration: "Dauer",
+  Date: "Datum",
+  "Mark status": "Markierungsstatus",
+  "Remove duplicate timers?": "Doppelte Timer entfernen?",
+  "Managed timers with the same channel, title and times are reduced to one each. Running recordings and external timers stay untouched.":
+    "Von verwalteten Timern mit gleichem Sender, Titel und gleichen Zeiten bleibt jeweils einer. Laufende Aufnahmen und fremde Timer bleiben unberührt.",
   "Duration from": "Dauer ab",
   "Duration to": "Dauer bis",
   "Reason": "Grund",
@@ -293,8 +297,8 @@ export const de: Record<string, string> = {
   "No upcoming airing in the snapshot.": "Kein kommender Sendetermin im Snapshot.",
   "Nothing on the include list. Pick a broadcast in the timer plan view.":
     "Nichts auf der Include-Liste. Wähle eine Sendung in der Ansicht Timer-Planung.",
-  'Nr. = the number from the file name. "—" means the file carries none; those rows sort last.':
-    "Nr. = die Nummer aus dem Dateinamen. „—“ bedeutet, die Datei trägt keine; solche Zeilen sortieren zuletzt.",
+  'Nr. = the number from the file name. "-" means the file carries none; those rows sort last.':
+    "Nr. = die Nummer aus dem Dateinamen. „-“ bedeutet, die Datei trägt keine; solche Zeilen sortieren zuletzt.",
   "One series, every episode": "Eine Serie, alle Folgen",
   "Optional classifier": "Optionaler Klassifizierer",
   "One row per cycle. Open a run to see its phase timings, its conflicts and the timer operations it performed.":
@@ -327,8 +331,7 @@ export const de: Record<string, string> = {
   Previous: "Zurück",
   Programme: "Sendung",
   "Programmed because": "Eingeplant, weil",
-  RECINFO: "DATEIEN",
-  "RECINFO EX.": "DATEIEN EX.",
+  "Files ex.": "Dateien (Bestand)",
   "Reconciliation runs": "Abgleich-Läufe",
   "Recorded by a timer": "Von einem Timer aufgenommen",
   RECORDINGS: "AUFNAHMEN",
@@ -743,7 +746,6 @@ export const de: Record<string, string> = {
   "outdated": "veraltet",
   "missing": "fehlt",
   "Clean recording drive": "Aufnahmeplatte aufräumen",
-  "Housekeeping": "Wartung",
   "Tasks that tidy the recording pool. Nothing is deleted: a recording the library already holds is moved into the archive folder, so a move can be undone by hand. Each task keeps its own section here as more are added.": "Aufgaben, die den Aufnahme-Pool aufräumen. Nichts wird gelöscht: Eine Aufnahme, die die Bibliothek bereits hat, wird in den Archivordner verschoben, sodass sich ein Verschieben von Hand rückgängig machen lässt. Jede Aufgabe behält hier ihren eigenen Abschnitt, wenn weitere dazukommen.",
   "{count} recording(s) in the pool": "{count} Aufnahme(n) im Pool",
   "TASK": "AUFGABE",
@@ -1095,10 +1097,10 @@ export const de: Record<string, string> = {
     "Gespeicherte Abweichungen zwischen .nfo und der Shared-Library-Extraktion aus .txt/.log: Jahresunterschied über 2 Jahre oder Laufzeitunterschied zwischen NFO und Video über 15 Minuten. Es wird nichts automatisch geändert.",
   "Movies whose .nfo status starts with Check nfo file. The stored checks and the LLM recommendation help decide whether the NFO fits the .txt/.log; nothing changes automatically.":
     "Filme, deren NFO-Status mit „Check nfo file“ beginnt. Die gespeicherten Prüfwerte und die LLM-Empfehlung zeigen, ob die NFO zu .txt/.log passt; es wird nichts automatisch geändert.",
-  "Year diff": "Jahresdifferenz",
+  "Year diff": "Jahresdiff.",
   "Plot similarity": "Plot-Ähnlichkeit",
   "NFO score type": "NFO-Score-Typ",
-  "Runtime diff": "Laufzeitdifferenz",
+  "Runtime diff": "Laufzeitdiff.",
   "NFO status": "NFO-Status",
   Recommendation: "Empfehlung",
   Recommendations: "Empfehlungen",

@@ -312,8 +312,7 @@ function startPoolMove(task: PoolTask, mode: "move" | "archive"): void {
 <template>
   <div class="view-stack housekeeping-view">
     <SectionHeader
-      :title="t('Housekeeping')"
-      :eyebrow="t('Clean recording drive')"
+      :title="t('Clean recording drive')"
       :help-text="t('Tasks that tidy the recording pools. Nothing is deleted: every match is moved into its archive folder, so a move can be undone by hand. Each configured folder is one task with its own directory.')"
     >
       <template #actions>
@@ -489,7 +488,7 @@ function startPoolMove(task: PoolTask, mode: "move" | "archive"): void {
             :title="recinfoTitle(task, activeRowFor(task))"
             @click="onOpenRecinfo(task)"
           >
-            {{ t("RECINFO") }}
+            {{ t("Files") }}
           </RowActionBtn>
           <RowActionBtn
             tone="neutral"
@@ -498,7 +497,7 @@ function startPoolMove(task: PoolTask, mode: "move" | "archive"): void {
             :title="recinfoExistingTitle(activeRowFor(task))"
             @click="onOpenRecinfoExisting(task)"
           >
-            {{ t("RECINFO EX.") }}
+            {{ t("Files ex.") }}
           </RowActionBtn>
           </div>
         </template>
@@ -592,7 +591,7 @@ function startPoolMove(task: PoolTask, mode: "move" | "archive"): void {
           </template>
 
           <template #cell-errors="{ row }">
-            <template v-if="row.errors !== null && row.errors !== undefined">{{ row.errors }}</template>
+            <span v-if="row.errors !== null && row.errors !== undefined" :class="{ 'error-count': row.errors > 0 }">{{ row.errors }}</span>
             <span v-else class="dt-empty-val">-</span>
           </template>
 
@@ -630,9 +629,7 @@ function startPoolMove(task: PoolTask, mode: "move" | "archive"): void {
           </template>
 
           <template #cell-library_errors="{ row }">
-            <template v-if="row.library_errors !== null && row.library_errors !== undefined">
-              {{ row.library_errors }}
-            </template>
+            <span v-if="row.library_errors !== null && row.library_errors !== undefined" :class="{ 'error-count': row.library_errors > 0 }">{{ row.library_errors }}</span>
             <span v-else class="dt-empty-val">-</span>
           </template>
         </DataTable>

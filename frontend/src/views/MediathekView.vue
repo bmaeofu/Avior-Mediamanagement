@@ -94,6 +94,13 @@ function setDurationBound(target: "min" | "max", value: unknown): void {
   else maxMinutes.value = text;
 }
 
+function setRatingBound(target: "min" | "max", value: string | number | null): void {
+  const text = value === null ? null : String(value);
+  if (target === "min") minRating.value = text;
+  else maxRating.value = text;
+  search(true);
+}
+
 function effectiveQuery(): string {
   const parts = [query.value.trim()];
   if (channel.value) parts.push(`channel:"${channel.value}"`);
@@ -358,25 +365,13 @@ onMounted(loadOptions);
           @update:from="(value) => setDurationBound('min', value)"
           @update:to="(value) => setDurationBound('max', value)"
         />
-        <v-select
-          v-model="minRating"
+        <RangeFilterChip
+          :label="t('IMDb')"
           :items="RATING_FILTER_OPTIONS"
-          :label="t('IMDb from')"
-          class="filter-narrow"
-          density="compact"
-          hide-details
-          clearable
-          @update:model-value="() => search(true)"
-        />
-        <v-select
-          v-model="maxRating"
-          :items="RATING_FILTER_OPTIONS"
-          :label="t('IMDb to')"
-          class="filter-narrow"
-          density="compact"
-          hide-details
-          clearable
-          @update:model-value="() => search(true)"
+          :from="minRating"
+          :to="maxRating"
+          @update:from="(value) => setRatingBound('min', value)"
+          @update:to="(value) => setRatingBound('max', value)"
         />
         <v-select
           :model-value="sortDescending ? `${sortField}-desc` : sortField"

@@ -93,7 +93,7 @@ const { library } = useAppState();
 .move-dialog-title {
   padding: 18px 24px 14px;
   border-bottom: 1px solid var(--border-subtle);
-  font-size: 17px;
+  font-size: var(--text-lg);
   font-weight: 650;
   line-height: 1.35;
   white-space: normal;

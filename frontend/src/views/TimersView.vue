@@ -1,17 +1,19 @@
 <script setup lang="ts">
 import { computed, watch } from "vue";
 import type { RedundantExternal } from "../api";
-import DateField from "../components/DateField.vue";
 import TimerTable from "../components/TimerTable.vue";
 import {
   ConfirmDialog,
   DataTable,
   FilterBar,
+  RangeFilterChip,
   RowActionBtn,
   SectionHeader,
   StatusPill,
+  SubTabs,
   type DataTableColumn,
 } from "../components/ui";
+import { filterText } from "../composables/formatters";
 import { useAppState } from "../composables/useAppState";
 import { useRowSelection } from "../composables/useRowSelection";
 import { t, tServer } from "../i18n";
@@ -25,6 +27,30 @@ type RedundantExample = RedundantExternal["examples"][number];
 const timezone = computed(
   () => core.status.value?.timezone ?? config.config.value?.timer.timezone ?? "Europe/Berlin",
 );
+
+function tabCount(shown: number, all?: number): string {
+  if (!timers.timersAvailable.value) return "?";
+  return all !== undefined && timers.timerFilterActive.value ? `${shown} / ${all}` : String(shown);
+}
+
+const timerTabs = computed(() => [
+  {
+    value: "managed" as const,
+    label: t("Managed · {count}", {
+      count: tabCount(timers.openManaged.value.length, timers.openManagedAll.value.length),
+    }),
+  },
+  {
+    value: "external" as const,
+    label: t("External · {count}", {
+      count: tabCount(timers.openExternal.value.length, timers.openExternalAll.value.length),
+    }),
+  },
+  {
+    value: "caps" as const,
+    label: t("Caps · {count}", { count: tabCount(timers.timerGroups.value.length) }),
+  },
+]);
 
 function timerRowKey(timer: TimerRecord): string {
   return timer.guid || timer.timer_id;
@@ -110,22 +136,17 @@ const capColumns = computed<DataTableColumn<TimerMovieGroup>[]>(() => [
 
 <template>
   <div class="view-stack timers-view">
+    <SubTabs
+      v-model="timers.timerList.value"
+      :items="timerTabs"
+      :label="t('Timer overview')"
+    />
+
     <SectionHeader
       :title="t('Scheduled timers')"
       :eyebrow="t('Live DVBMS timer list')"
       :help-text="t('Only confirmed app-managed timers are reconciled. Manual and legacy timers remain untouched.')"
-    >
-      <template #actions>
-        <StatusPill tone="neutral">
-          {{
-            t("{managed} managed · {external} external", {
-              managed: timers.timers.value.managed.length,
-              external: timers.timers.value.external.length,
-            })
-          }}
-        </StatusPill>
-      </template>
-    </SectionHeader>
+    />
 
     <v-card
       v-if="timers.timerList.value === 'managed' || timers.timerList.value === 'external'"
@@ -151,47 +172,34 @@ const capColumns = computed<DataTableColumn<TimerMovieGroup>[]>(() => [
           class="filter-wide"
           @update:search="(value) => timers.refreshTimerSuggestions(value ?? '')"
         />
-        <DateField v-model="timers.timerFrom.value" :label="t('From')" class="filter-date" />
-        <DateField v-model="timers.timerTo.value" :label="t('To')" class="filter-date" />
-        <v-text-field
-          v-model="timers.timerMinMinutes.value"
-          type="number"
-          min="0"
-          suffix="min"
-          :label="t('Duration from')"
-          class="filter-narrow"
-          density="compact"
-          hide-details
+        <RangeFilterChip
+          :label="t('Timer start')"
+          kind="date"
+          :from="timers.timerFrom.value"
+          :to="timers.timerTo.value"
+          @update:from="(value) => { timers.timerFrom.value = filterText(value); }"
+          @update:to="(value) => { timers.timerTo.value = filterText(value); }"
         />
-        <v-text-field
-          v-model="timers.timerMaxMinutes.value"
-          type="number"
-          min="0"
-          suffix="min"
-          :label="t('Duration to')"
-          class="filter-narrow"
-          density="compact"
-          hide-details
+        <RangeFilterChip
+          :label="t('Duration')"
+          kind="number"
+          unit="min"
+          :min="0"
+          :step="1"
+          :from="timers.timerMinMinutes.value"
+          :to="timers.timerMaxMinutes.value"
+          @update:from="(value) => { timers.timerMinMinutes.value = filterText(value); }"
+          @update:to="(value) => { timers.timerMaxMinutes.value = filterText(value); }"
         />
-        <v-text-field
-          v-model="timers.timerYearFrom.value"
-          type="number"
-          min="1888"
-          :label="t('Year from')"
-          class="filter-year"
-          density="compact"
-          hide-details
-          clearable
-        />
-        <v-text-field
-          v-model="timers.timerYearTo.value"
-          type="number"
-          min="1888"
-          :label="t('Year to')"
-          class="filter-year"
-          density="compact"
-          hide-details
-          clearable
+        <RangeFilterChip
+          :label="t('Year')"
+          kind="number"
+          :min="1888"
+          :step="1"
+          :from="timers.timerYearFrom.value"
+          :to="timers.timerYearTo.value"
+          @update:from="(value) => { timers.timerYearFrom.value = filterText(value); }"
+          @update:to="(value) => { timers.timerYearTo.value = filterText(value); }"
         />
         <v-combobox
           v-model="timers.timerReasonFilter.value"
@@ -398,53 +406,7 @@ const capColumns = computed<DataTableColumn<TimerMovieGroup>[]>(() => [
               class="type-filter"
             />
 
-            <div class="segmented" role="tablist" :aria-label="t('Timer overview')">
-              <button
-                type="button"
-                role="tab"
-                :aria-selected="timers.timerList.value === 'managed'"
-                :class="['segmented-btn', { active: timers.timerList.value === 'managed' }]"
-                @click="timers.timerList.value = 'managed'"
-              >
-                {{
-                  t("Managed · {count}", {
-                    count: timers.timersAvailable.value ? timers.openManaged.value.length : "?",
-                  })
-                }}<template v-if="timers.timersAvailable.value && timers.timerFilterActive.value">
-                  / {{ timers.openManagedAll.value.length }}</template
-                >
-              </button>
-              <button
-                type="button"
-                role="tab"
-                :aria-selected="timers.timerList.value === 'external'"
-                :class="['segmented-btn', { active: timers.timerList.value === 'external' }]"
-                @click="timers.timerList.value = 'external'"
-              >
-                {{
-                  t("External · {count}", {
-                    count: timers.timersAvailable.value ? timers.openExternal.value.length : "?",
-                  })
-                }}<template v-if="timers.timersAvailable.value && timers.timerFilterActive.value">
-                  / {{ timers.openExternalAll.value.length }}</template
-                >
-              </button>
-              <button
-                type="button"
-                role="tab"
-                :aria-selected="timers.timerList.value === 'caps'"
-                :class="['segmented-btn', { active: timers.timerList.value === 'caps' }]"
-                @click="timers.timerList.value = 'caps'"
-              >
-                {{
-                  t("Caps · {count}", {
-                    count: timers.timersAvailable.value ? timers.timerGroups.value.length : "?",
-                  })
-                }}
-              </button>
-            </div>
-
-            <v-btn size="small" variant="text" rounded="pill" @click="timers.onDeleteDuplicates()">
+            <v-btn size="small" variant="text" rounded="pill" @click="timers.deleteDuplicatesDialog.value = true">
               {{ t("Remove duplicate timers") }}
             </v-btn>
           </div>
@@ -485,7 +447,7 @@ const capColumns = computed<DataTableColumn<TimerMovieGroup>[]>(() => [
               dialogs.showTimerDescription(selectedTimer)
             "
           >
-            {{ t("DESC") }}
+            {{ t("Desc") }}
           </RowActionBtn>
           <RowActionBtn
             tone="neutral"
@@ -498,7 +460,7 @@ const capColumns = computed<DataTableColumn<TimerMovieGroup>[]>(() => [
             "
             @click="selectedTimer && selectedTimer.existing && dialogs.openSidecars(selectedTimer.existing)"
           >
-            {{ t("RECINFO") }}
+            {{ t("Files") }}
           </RowActionBtn>
           <RowActionBtn
             tone="error"
@@ -606,6 +568,18 @@ const capColumns = computed<DataTableColumn<TimerMovieGroup>[]>(() => [
       :loading="timers.deletingExternal.value"
       :max-width="540"
       @confirm="timers.onDeleteAllExternal()"
+    />
+
+    <!-- Remove duplicate managed timers dialog -->
+    <ConfirmDialog
+      v-model="timers.deleteDuplicatesDialog.value"
+      :title="t('Remove duplicate timers?')"
+      :message="t('Managed timers with the same channel, title and times are reduced to one each. Running recordings and external timers stay untouched.')"
+      :confirm-label="t('Delete timers')"
+      confirm-color="error"
+      :loading="timers.deletingDuplicates.value"
+      :max-width="520"
+      @confirm="timers.onDeleteDuplicates()"
     />
 
     <!-- Delete redundant external timers dialog -->

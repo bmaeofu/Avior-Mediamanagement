@@ -140,11 +140,7 @@ const historyColumns = computed<DataTableColumn<HistoryEntry>[]>(() => [
         :title="t('Run history')"
         :eyebrow="t('Reconciliation runs')"
         :help-text="t('One row per cycle. Open a run to see its phase timings, its conflicts and the timer operations it performed.')"
-      >
-        <template #actions>
-          <StatusPill tone="neutral">{{ t("{count} runs", { count: core.runs.value.length }) }}</StatusPill>
-        </template>
-      </SectionHeader>
+      />
 
       <v-card class="content-card table-card">
         <div class="table-card-header">
@@ -210,11 +206,7 @@ const historyColumns = computed<DataTableColumn<HistoryEntry>[]>(() => [
         :title="t('Timer operations')"
         :eyebrow="t('Persistent mutation journal')"
         :help-text="t('The newest entries of the durable journal across all runs. Sensitive payloads are not exposed.')"
-      >
-        <template #actions>
-          <StatusPill tone="neutral">{{ t("{count} entries", { count: core.history.value.length }) }}</StatusPill>
-        </template>
-      </SectionHeader>
+      />
 
       <v-card class="content-card table-card">
         <div class="table-card-header">

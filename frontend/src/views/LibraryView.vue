@@ -11,6 +11,7 @@ import {
   RowActionBtn,
   SectionHeader,
   StatusPill,
+  SubTabs,
   TablePager,
   type DataTableColumn,
   type StatusTone,
@@ -99,10 +100,6 @@ const librarySections = computed(() => [
   { value: "series" as const, label: t("Series") },
   { value: "series-episodes" as const, label: t("Series Episodes") },
 ]);
-
-function isLibrarySection(section: "all" | "series" | "series-episodes"): boolean {
-  return library.librarySection.value === section;
-}
 
 function toTone(color: string): StatusTone {
   switch (color) {
@@ -428,6 +425,12 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
 
 <template>
   <div class="library-view view-stack">
+    <SubTabs
+      v-model="library.librarySection.value"
+      :items="librarySections"
+      :label="t('Library view')"
+    />
+
     <v-alert
       v-if="isAdmin && library.libraryUndoAvailable.value"
       type="info"
@@ -478,33 +481,6 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
               when: core.formatDate(library.libraryResult.value?.scanned_at ?? core.status.value?.library_scanned_at ?? null),
             }) }}
           </span>
-          <div class="segmented" role="tablist" :aria-label="t('Library view')">
-            <button
-              v-for="tab in librarySections"
-              :key="tab.value"
-              type="button"
-              role="tab"
-              class="segmented-btn"
-              :class="{ active: isLibrarySection(tab.value) }"
-              :aria-selected="isLibrarySection(tab.value)"
-              @click="library.librarySection.value = tab.value"
-            >
-              {{ tab.label }}
-            </button>
-          </div>
-          <StatusPill tone="neutral">
-            {{
-              t("{count} recordings", {
-                count: `${library.libraryMetadataPresentation.value.countsPartial ? "~" : ""}${library.libraryResult.value?.total ?? 0}`,
-              })
-            }}
-            <template v-if="library.libraryResult.value?.scanned_at">
-              ·
-              {{
-                t("scanned {when}", { when: core.formatDate(library.libraryResult.value.scanned_at) })
-              }}
-            </template>
-          </StatusPill>
           <v-btn
             variant="outlined"
             color="primary"
@@ -966,7 +942,10 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
                   t("{shown} of {total} recordings", {
                     shown: library.libraryResult.value?.returned ?? 0,
                     total:
-                      (library.libraryResult.value?.total_exact === false ? "~" : "") +
+                      (library.libraryMetadataPresentation.value.countsPartial ||
+                    library.libraryResult.value?.total_exact === false
+                      ? "~"
+                      : "") +
                       (library.libraryResult.value?.total ?? 0).toLocaleString(dateLocaleTag()),
                   })
                 }}
@@ -1164,7 +1143,7 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
                     <strong>{{ row.imdb_rating.toFixed(1) }}</strong>
                     <span v-if="row.imdb_votes" class="imdb-votes">({{ row.imdb_votes >= 1000 ? `${(row.imdb_votes / 1000).toFixed(1).replace(/\.0$/, "")}k` : row.imdb_votes }})</span>
                   </template>
-                  <span v-else class="dt-empty-val">—</span>
+                  <span v-else class="dt-empty-val">-</span>
                   <a
                     :href="`https://www.imdb.com/find/?q=${encodeURIComponent(row.name)}`"
                     target="_blank"
@@ -1243,20 +1222,6 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
         "
       >
         <template #actions>
-          <div class="segmented" role="tablist" :aria-label="t('Library view')">
-            <button
-              v-for="tab in librarySections"
-              :key="tab.value"
-              type="button"
-              role="tab"
-              class="segmented-btn"
-              :class="{ active: isLibrarySection(tab.value) }"
-              :aria-selected="isLibrarySection(tab.value)"
-              @click="library.librarySection.value = tab.value"
-            >
-              {{ tab.label }}
-            </button>
-          </div>
           <StatusPill v-if="library.seriesCatalogResult.value" tone="neutral">
             <template v-if="library.seriesCatalogFilterActive.value">
               {{
@@ -1874,20 +1839,6 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
         "
       >
         <template #actions>
-          <div class="segmented" role="tablist" :aria-label="t('Library view')">
-            <button
-              v-for="tab in librarySections"
-              :key="tab.value"
-              type="button"
-              role="tab"
-              class="segmented-btn"
-              :class="{ active: isLibrarySection(tab.value) }"
-              :aria-selected="isLibrarySection(tab.value)"
-              @click="library.librarySection.value = tab.value"
-            >
-              {{ tab.label }}
-            </button>
-          </div>
           <StatusPill
             v-if="library.seriesResult.value && !library.seriesResult.value.reason"
             tone="neutral"
@@ -2054,7 +2005,7 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
               :eyebrow="t('In the library')"
               :subtitle="
                 t(
-                  'Nr. = the number from the file name. &quot;—&quot; means the file carries none; those rows sort last.',
+                  'Nr. = the number from the file name. &quot;-&quot; means the file carries none; those rows sort last.',
                 )
               "
             >
@@ -2339,7 +2290,7 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
 
 <style scoped>
 .scan-note {
-  font-size: 12px;
+  font-size: var(--text-xs);
   color: var(--muted, #6b7a74);
   white-space: nowrap;
   margin-right: 8px;
@@ -2347,7 +2298,7 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
 
 .imdb-votes {
   opacity: 0.75;
-  font-size: 0.85em;
+  font-size: var(--text-xs);
 }
 
 .imdb-cell {
@@ -2364,7 +2315,7 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
 
 .recorded-time {
   color: var(--muted, #6b7a74);
-  font-size: 0.9em;
+  font-size: var(--text-sm);
 }
 
 .imdb-stack {
@@ -2431,7 +2382,7 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
   border-radius: 4px;
   background: var(--tone-primary-bg);
   color: var(--tone-primary-fg);
-  font-size: 11px;
+  font-size: var(--text-xs);
   font-weight: 700;
 }
 </style>
