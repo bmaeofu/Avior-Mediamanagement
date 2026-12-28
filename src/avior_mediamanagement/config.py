@@ -514,7 +514,7 @@ class LlmConfig(StrictModel):
     # Separate model for classification/decision tasks (genre prefill). Falls
     # back to `chat` when unset, so existing deployments keep working.
     decision: "ChatConfig | None" = None
-    # Prompt template for the genre decision job. `{genres}` is replaced by
+    # Genre prompt for OpenAI/Ollama only. `{genres}` is replaced by
     # the canonical list and `{items}` by the numbered entries.
     genre_prompt: str | None = None
     # Measured against the running instance: the system prompt alone is ~3,000
@@ -560,7 +560,7 @@ class ChatEndpoint(StrictModel):
     # think: false to the native API and reasoning_effort: none to the
     # OpenAI-compatible one - the shared library does the same for its plot
     # comparison. None keeps the model's default.
-    reasoning: Literal["none", "minimal", "low", "medium", "high"] | None = None
+    reasoning: Literal["none", "minimal", "low", "medium", "high", "enabled"] | None = None
     # Whether this host may start a free-form `query`. None inherits the
     # chat's flag. A fallback that did not start the turn must not begin a
     # query: the measured small model wrote broken JSON and answered the
@@ -574,9 +574,6 @@ class ChatConfig(StrictModel):
     api: Literal["openai", "ollama", "decisions"] = "openai"
     # Bearer token of the primary host; the fallback carries its own.
     api_key: str | None = None
-    # Default budgets for a host that names none of its own.
-    timeout_seconds: float | None = Field(default=None, gt=0, le=600)
-    slow_timeout_seconds: float | None = Field(default=None, gt=0, le=900)
     # "configured" tries the primary first and the fallback only when it fails;
     # "fastest" reorders by readiness, which suits two local instances but
     # starves a hosted primary in favour of a warm local one.
@@ -587,7 +584,7 @@ class ChatConfig(StrictModel):
     # procedure, so every instance decides via LLM_CHAT_ALLOW_QUERIES.
     allow_queries: bool = True
     num_ctx: int | None = Field(default=None, ge=512, le=131072)
-    reasoning: Literal["none", "minimal", "low", "medium", "high"] | None = None
+    reasoning: Literal["none", "minimal", "low", "medium", "high", "enabled"] | None = None
     fallback: ChatEndpoint | None = None
     # Optional Decisions API rate limits (requests/minute, tokens/minute,
     # requests/day). None uses the free-tier guards in app.py.
@@ -616,16 +613,19 @@ class ChatConfig(StrictModel):
     def validate_endpoint(self) -> "ChatConfig":
         if bool(self.base_url) != bool(self.model):
             raise ValueError("chat needs both base_url and model, or neither")
-        # A fallback without its own setting uses the chat's: an operator who
-        # switches reasoning off means it for every host that answers, and a
-        # fallback that silently thinks for 12-105 s is the slowest surprise.
-        # The models are frozen, so the value is copied in, not assigned.
-        if self.fallback is not None and self.fallback.reasoning is None:
-            return self.model_copy(
-                update={
-                    "fallback": self.fallback.model_copy(update={"reasoning": self.reasoning})
-                }
-            )
+        if self.fallback is not None:
+            inherited = {
+                name: getattr(self, name)
+                for name in (
+                    "reasoning", "timeout_seconds", "slow_timeout_seconds",
+                    "rpm_limit", "tpm_limit", "rpd_limit",
+                )
+                if getattr(self.fallback, name) is None and getattr(self, name) is not None
+            }
+            if inherited:
+                return self.model_copy(
+                    update={"fallback": self.fallback.model_copy(update=inherited)}
+                )
         return self
 
     def primary(self) -> ChatEndpoint | None:
@@ -928,160 +928,53 @@ def load_config(path: str | Path, environ: Mapping[str, str] | None = None) -> A
         llm["enabled"] = False
     if value := (env.get("LLM_MINIMUM_CONFIDENCE") or "").strip():
         llm["minimum_confidence"] = value
-    # The chat tab needs a model that calls tools and writes German prose; the
-    # classifier only decides yes or no. Keeping them apart lets the chat use
-    # the better model without changing the classification.
-    chat = dict(llm.get("chat") or {})
 
-    def chat_env(name: str) -> str:
-        """One namespace for every chat host, hosted or local.
+    def endpoint_env(prefix: str, *, decisions: bool = False) -> dict[str, object]:
+        def setting(name: str) -> str:
+            return (env.get(prefix + name) or "").strip()
 
-        Provider-neutral because Gemini's OpenAI-compatible endpoint is not an
-        Ollama setting, and the operator sets these in the stack environment,
-        not in the YAML.
-        """
-        return (env.get("LLM_CHAT_" + name) or "").strip()
+        endpoint: dict[str, object] = {}
+        for name in (
+            "BASE_URL", "MODEL", "API", "API_KEY", "NUM_CTX",
+            "TIMEOUT_SECONDS", "SLOW_TIMEOUT_SECONDS",
+        ):
+            if value := setting(name):
+                endpoint[name.lower()] = value
+        # Tuning defaults (including Compose's FALLBACK_ALLOW_QUERIES) do
+        # not designate a second host or a second model.
+        if prefix.endswith("FALLBACK_") and not ("base_url" in endpoint or "model" in endpoint):
+            return {}
+        if decisions:
+            for name in ("RPM", "TPM", "RPD"):
+                if value := setting(name):
+                    endpoint[name.lower() + "_limit"] = value
+        elif value := setting("ALLOW_QUERIES"):
+            endpoint["allow_queries"] = value
+        effort = setting("REASONING_EFFORT").lower()
+        think = setting("THINK").lower()
+        if effort:
+            endpoint["reasoning"] = effort
+        elif think in {"false", "0", "no", "off"}:
+            endpoint["reasoning"] = "none"
+        elif think in {"true", "1", "yes", "on"}:
+            # Explicit native Ollama switch, not an OpenAI effort level.
+            endpoint["reasoning"] = "enabled"
+        return endpoint
 
-    if value := chat_env("BASE_URL"):
-        chat["base_url"] = value
-    if value := chat_env("MODEL"):
-        chat["model"] = value
-    if value := chat_env("API"):
-        chat["api"] = value
-    # A hosted, OpenAI-compatible host (Gemini's compatibility API) needs a
-    # bearer token; the local fallback needs none. One name per value: the key
-    # from AI Studio is set in LLM_CHAT_API_KEY like any other chat setting.
-    if value := chat_env("API_KEY"):
-        chat["api_key"] = value
-    if value := chat_env("NUM_CTX"):
-        chat["num_ctx"] = value
-    if value := chat_env("TIMEOUT_SECONDS"):
-        chat["timeout_seconds"] = value
-    if value := chat_env("SLOW_TIMEOUT_SECONDS"):
-        chat["slow_timeout_seconds"] = value
-    if value := chat_env("READY_TIMEOUT_SECONDS"):
-        chat["ready_timeout_seconds"] = value
-    if value := chat_env("LOAD_TIMEOUT_SECONDS"):
-        chat["load_timeout_seconds"] = value
-    if value := chat_env("ORDER"):
-        chat["preference"] = value
-    # Off switches the free-form query procedure off for this instance, so it
-    # is only offered to models that can write a structured filter.
-    if value := chat_env("ALLOW_QUERIES"):
-        chat["allow_queries"] = value
-    # "think: false" is what Ollama calls it; both spellings set the same field.
-    think = chat_env("THINK").lower()
-    if think in {"false", "0", "no", "off"}:
-        chat["reasoning"] = "none"
-    elif think in {"true", "1", "yes", "on"} and not chat.get("reasoning"):
-        chat["reasoning"] = None
-    # What one tool result may carry and how much of a thread travels along.
-    if value := chat_env("RESULT_CHARS"):
-        llm["result_chars"] = value
-    if value := chat_env("HISTORY_MESSAGES"):
-        llm["history_messages"] = value
-    # Same switch the shared library uses for its plot comparison: the chat has
-    # its own value, and OLLAMA_REASONING_EFFORT applies to both.
-    effort = chat_env("REASONING_EFFORT").lower()
-    if effort:
-        chat["reasoning"] = effort
-
-    fallback = dict(chat.get("fallback") or {})
-    if value := chat_env("FALLBACK_BASE_URL"):
-        fallback["base_url"] = value
-    if value := chat_env("FALLBACK_MODEL"):
-        fallback["model"] = value
-    if value := chat_env("FALLBACK_API"):
-        fallback["api"] = value
-    if value := chat_env("FALLBACK_API_KEY"):
-        fallback["api_key"] = value
-    if value := chat_env("FALLBACK_NUM_CTX"):
-        fallback["num_ctx"] = value
-    if value := chat_env("FALLBACK_TIMEOUT_SECONDS"):
-        fallback["timeout_seconds"] = value
-    if value := chat_env("FALLBACK_SLOW_TIMEOUT_SECONDS"):
-        fallback["slow_timeout_seconds"] = value
-    # The fallback may take over any turn, but it must not initiate a query of
-    # its own: set this to false for a small model, leave the primary alone.
-    if value := chat_env("FALLBACK_ALLOW_QUERIES"):
-        fallback["allow_queries"] = value
-    # The fallback inherits the chat's setting: an operator who switches reasoning
-    # off means it for every host that answers, and a fallback that silently
-    # thinks for 12-105 s is the slowest possible surprise.
-    fallback_think = chat_env("FALLBACK_THINK").lower()
-    fallback_effort = "none" if fallback_think in {"false", "0", "no", "off"} else ""
-    fallback_effort = (
-        chat_env("FALLBACK_REASONING_EFFORT") or fallback_effort or effort or ""
-    ).lower()
-    if fallback_effort:
-        fallback["reasoning"] = fallback_effort
-    if fallback:
+    chat = endpoint_env("LLM_CHAT_")
+    for name in ("READY_TIMEOUT_SECONDS", "LOAD_TIMEOUT_SECONDS", "ORDER"):
+        if value := (env.get("LLM_CHAT_" + name) or "").strip():
+            chat["preference" if name == "ORDER" else name.lower()] = value
+    for name in ("RESULT_CHARS", "HISTORY_MESSAGES"):
+        if value := (env.get("LLM_CHAT_" + name) or "").strip():
+            llm[name.lower()] = value
+    if fallback := endpoint_env("LLM_CHAT_FALLBACK_"):
         chat["fallback"] = fallback
     if chat:
         llm["chat"] = chat
 
-    decision = dict(llm.get("decision") or {})
-
-    def decision_env(name: str) -> str:
-        return (env.get("LLM_DECISION_" + name) or "").strip()
-
-    if value := decision_env("BASE_URL"):
-        decision["base_url"] = value
-    if value := decision_env("MODEL"):
-        decision["model"] = value
-    if value := decision_env("API"):
-        decision["api"] = value
-    if value := decision_env("API_KEY"):
-        decision["api_key"] = value
-    if value := decision_env("NUM_CTX"):
-        decision["num_ctx"] = value
-    if value := decision_env("TIMEOUT_SECONDS"):
-        decision["timeout_seconds"] = value
-    if value := decision_env("SLOW_TIMEOUT_SECONDS"):
-        decision["slow_timeout_seconds"] = value
-    if value := decision_env("RPM"):
-        decision["rpm_limit"] = value
-    if value := decision_env("TPM"):
-        decision["tpm_limit"] = value
-    if value := decision_env("RPD"):
-        decision["rpd_limit"] = value
-    think = decision_env("THINK").lower()
-    if think in {"false", "0", "no", "off"}:
-        decision["reasoning"] = "none"
-    elif think in {"true", "1", "yes", "on"} and not decision.get("reasoning"):
-        decision["reasoning"] = None
-    effort = decision_env("REASONING_EFFORT").lower()
-    if effort:
-        decision["reasoning"] = effort
-
-    decision_fallback = dict(decision.get("fallback") or {})
-    if value := decision_env("FALLBACK_BASE_URL"):
-        decision_fallback["base_url"] = value
-    if value := decision_env("FALLBACK_MODEL"):
-        decision_fallback["model"] = value
-    if value := decision_env("FALLBACK_API"):
-        decision_fallback["api"] = value
-    if value := decision_env("FALLBACK_API_KEY"):
-        decision_fallback["api_key"] = value
-    if value := decision_env("FALLBACK_NUM_CTX"):
-        decision_fallback["num_ctx"] = value
-    if value := decision_env("FALLBACK_TIMEOUT_SECONDS"):
-        decision_fallback["timeout_seconds"] = value
-    if value := decision_env("FALLBACK_SLOW_TIMEOUT_SECONDS"):
-        decision_fallback["slow_timeout_seconds"] = value
-    if value := decision_env("FALLBACK_RPM"):
-        decision_fallback["rpm_limit"] = value
-    if value := decision_env("FALLBACK_TPM"):
-        decision_fallback["tpm_limit"] = value
-    if value := decision_env("FALLBACK_RPD"):
-        decision_fallback["rpd_limit"] = value
-    fallback_think = decision_env("FALLBACK_THINK").lower()
-    fallback_effort = "none" if fallback_think in {"false", "0", "no", "off"} else ""
-    fallback_effort = (
-        decision_env("FALLBACK_REASONING_EFFORT") or fallback_effort or effort or ""
-    ).lower()
-    if fallback_effort:
-        decision_fallback["reasoning"] = fallback_effort
+    decision = endpoint_env("LLM_DECISION_", decisions=True)
+    decision_fallback = endpoint_env("LLM_DECISION_FALLBACK_", decisions=True)
     # A decision model configured without an explicit endpoint inherits the
     # chat's host (README: base_url/model fall back to chat). Gemini Decision
     # models live on the dedicated Decisions API, not on the OpenAI-compatible

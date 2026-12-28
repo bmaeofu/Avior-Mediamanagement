@@ -43,8 +43,10 @@ async def _turn(
     http: httpx.AsyncClient,
     endpoint: Mapping[str, object],
     conversation: Sequence[Mapping[str, object]],
-    tools: Sequence[Mapping[str, object]],
+    tools: Sequence[Mapping[str, object]] | None,
     timeout: float,
+    *,
+    slow_timeout: float | None = None,
 ) -> dict[str, object]:
     """One model turn, spoken in the dialect the endpoint understands.
 
@@ -54,83 +56,103 @@ async def _turn(
     is why a fallback instance with a small context needs the native one.
     """
     base = str(endpoint.get("base_url") or "").rstrip("/")
-    model = str(endpoint.get("model") or "")
-    if endpoint.get("api") == "ollama":
-        # The native API lives one level above /v1: both forms are accepted so a
-        # base URL can be shared with the OpenAI-compatible path.
-        if base.endswith("/v1"):
-            base = base[: -len("/v1")]
-    elif base.count("/") <= 2:
-        # "http://host:11434" does not include a path; the OpenAI-compatible endpoint is /v1.
-        base += "/v1"
-    if endpoint.get("api") == "ollama":
-        options: dict[str, object] = {"temperature": 0.2}
+    native = endpoint.get("api") == "ollama"
+    reasoning = endpoint.get("reasoning")
+    temperature = 0 if tools is None else 0.2
+    body: dict[str, object] = {
+        "model": str(endpoint.get("model") or ""),
+        "messages": conversation,
+    }
+    if tools is not None:
+        body["tools"] = tools
+    if native:
+        url = base.removesuffix("/v1") + "/api/chat"
+        headers = None
+        options: dict[str, object] = {"temperature": temperature}
         if endpoint.get("num_ctx"):
             options["num_ctx"] = int(endpoint["num_ctx"])
-        payload: dict[str, object] = {
-            "model": model,
-            "messages": conversation,
-            "tools": tools,
-            "stream": False,
-            "options": options,
-        }
-        if endpoint.get("reasoning"):
-            # Native Ollama knows only on and off; "none" is the off switch.
-            payload["think"] = endpoint["reasoning"] != "none"
-        response = await http.post(base + "/api/chat", json=payload, timeout=timeout)
-        if response.status_code == 400:
-            # Ollama answers 400 when it cannot parse the model's own tool call
-            # ("Value looks like object, but can't find closing '}' symbol").
-            # The generation is stochastic even at low temperature, so one
-            # repeat usually produces a valid call.
-            response = await http.post(base + "/api/chat", json=payload, timeout=timeout)
-        if response.status_code >= 400:
-            raise httpx.HTTPStatusError(
-                f"{response.status_code} {response.reason_phrase}: {response.text[:300]}",
-                request=response.request,
-                response=response,
-            )
-        message = response.json()["message"]
-        # Native shape, kept as received: the follow-up assistant message must
-        # repeat it verbatim, with the arguments as an object, or the next turn
-        # is rejected with "can't find closing '}' symbol".
-        return {
-            "content": message.get("content") or "",
-            "tool_calls": message.get("tool_calls") or [],
-        }
+        body["options"] = options
+        body["stream"] = False
+        if reasoning:
+            body["think"] = reasoning != "none"
+    else:
+        if base.count("/") <= 2:
+            base += "/v1"
+        url = base + "/chat/completions"
+        headers = _headers(endpoint)
+        body["temperature"] = temperature
+        if tools is not None:
+            body["tool_choice"] = "auto"
+        if reasoning and reasoning != "enabled":
+            body["reasoning_effort"] = reasoning
 
-    body: dict[str, object] = {
-        "model": model,
-        "messages": conversation,
-        "tools": tools,
-        "tool_choice": "auto",
-        "temperature": 0.2,
-    }
-    if endpoint.get("reasoning"):
-        # OpenAI-compatible servers spell it this way; models that cannot think
-        # reject the field, and the retry below drops it.
-        body["reasoning_effort"] = endpoint["reasoning"]
-    headers = _headers(endpoint)
-    response = await http.post(
-        base + "/chat/completions", json=body, headers=headers, timeout=timeout
-    )
-    if response.status_code == 400 and "reasoning_effort" in body:
-        # The field is our own addition and optional. Google answers a bare
-        # "Request contains an invalid argument." for the OpenAI spelling, so the
-        # body text cannot be the test: any 400 drops it and retries once.
-        body.pop("reasoning_effort", None)
-        response = await http.post(
-            base + "/chat/completions", json=body, headers=headers, timeout=timeout
-        )
-    if response.status_code >= 400:
-        # A bare "400 Bad Request" leaves the operator guessing which field the
-        # host rejected; the answer itself names it.
+    # Tool chat schedules its own slow pass across hosts. A single-host JSON
+    # request can spend one timeout retry, independent of the one 400 retry.
+    retry_tool_call = native and tools is not None
+    while True:
+        try:
+            response = await http.post(url, json=body, headers=headers, timeout=timeout)
+        except httpx.TimeoutException:
+            if slow_timeout is None:
+                raise
+            timeout, slow_timeout = slow_timeout, None
+            continue
+        if response.status_code == 400:
+            if "reasoning_effort" in body:
+                # Some hosts reject the field without naming it in the error.
+                del body["reasoning_effort"]
+                continue
+            if retry_tool_call:
+                # Ollama sometimes cannot parse its own generated tool call.
+                retry_tool_call = False
+                continue
+        break
+    if not 200 <= response.status_code < 300:
         raise httpx.HTTPStatusError(
             f"{response.status_code} {response.reason_phrase}: {response.text[:300]}",
             request=response.request,
             response=response,
         )
-    return response.json()["choices"][0]["message"]
+    try:
+        data = response.json()
+        message = data["message"] if native else data["choices"][0]["message"]
+    except (ValueError, KeyError, TypeError, IndexError) as exc:
+        raise httpx.DecodingError("Invalid chat response", request=response.request) from exc
+    if not isinstance(message, dict):
+        raise httpx.DecodingError("Invalid chat message", request=response.request)
+    if native and tools is not None:
+        # Keep native tool arguments as objects for the next turn.
+        return {
+            "content": message.get("content") or "",
+            "tool_calls": message.get("tool_calls") or [],
+        }
+    return message
+
+
+async def json_content(
+    endpoint: Mapping[str, object], messages: list[dict[str, object]]
+) -> str:
+    """Return one chat host's text or "" on failure. Callers parse the JSON
+    (including any Markdown fences) and decide whether to try another host.
+    """
+    if endpoint.get("api", "openai") not in ("openai", "ollama"):
+        return ""
+    if not endpoint.get("base_url") or not endpoint.get("model"):
+        return ""
+    try:
+        async with httpx.AsyncClient() as http:
+            message = await _turn(
+                http,
+                endpoint,
+                messages,
+                tools=None,
+                timeout=float(endpoint.get("timeout_seconds") or 20.0),
+                slow_timeout=float(endpoint.get("slow_timeout_seconds") or 90.0),
+            )
+    except (httpx.HTTPError, httpx.InvalidURL, ValueError, TypeError):
+        return ""
+    content = message.get("content")
+    return content if isinstance(content, str) and content.strip() else ""
 
 
 def _tool_spec(procedure: Mapping[str, object]) -> dict[str, object]:

@@ -5829,6 +5829,35 @@ def test_series_rating_endpoint_fetches_once_and_caches(tmp_path: Path, monkeypa
     assert calls == ["Bloch"]
 
 
+def test_title_suggestions_retry_invalid_json_only_on_configured_chat_hosts(tmp_path, monkeypatch):
+    import avior_mediamanagement.app as app_module
+
+    app, _ = _movie_db_app(tmp_path, with_chat=True)
+    endpoints = [{"model": "one", "api": "openai"}, {"model": "two", "api": "ollama"}]
+    monkeypatch.setattr(app_module, "chat_endpoints", lambda config, **kwargs: endpoints)
+    calls = []
+
+    async def content(endpoint, messages):
+        calls.append(endpoint["model"])
+        if endpoint["model"] == "one":
+            return "invalid"
+        if '"results"' in messages[-1]["content"]:
+            return '{"results":[{"index":1,"titles":["Original"]}]}'
+        return '{"titles":["Original"]}'
+
+    monkeypatch.setattr(app_module.chat_module, "json_content", content)
+    monkeypatch.setattr(app_module.series_catalog_module, "rating_title_suggestions", lambda *_: [])
+
+    async def scenario(web):
+        await web.post("/api/auth/login", json={"username": "admin", "password": "startpasswort-1"})
+        response = await web.get("/api/library/series/rating-suggestions", params={"name": "Serie"})
+        assert response.json()["llm_titles"] == ["Original"]
+        assert await app_module._llm_suggested_titles_batch(endpoints, ["Serie"]) == {"Serie": ["Original"]}
+
+    asyncio.run(_run(app, scenario))
+    assert calls == ["one", "two", "one", "two"]
+
+
 def test_series_rating_endpoint_manual_query_and_suggestions(
     tmp_path: Path, monkeypatch
 ) -> None:
@@ -6720,6 +6749,9 @@ def test_auto_fallback_expands_into_free_model_endpoints(
         "hy4-flash-free",
     ]
     assert all(entry["api_key"] == "oc_sk-test" for entry in endpoints[1:])
+    assert [entry["model"] for entry in chat_endpoints(config, for_job=True)] == [
+        "gemini-2.5-flash", "big-pickle",
+    ]
 
     zen_models.remember_success("https://opencode.ai/zen/v1", "hy4-flash-free")
     endpoints = chat_endpoints(config)
@@ -6767,6 +6799,12 @@ def test_an_explicit_fallback_keeps_its_model_first(
         "gemini-2.5-flash",
         "hy4-flash-free",
         "big-pickle",
+    ]
+    monkeypatch.setattr(zen_models, "fetch_free_models", lambda *_: pytest.fail("unexpected catalog"))
+    from avior_mediamanagement.app import decision_endpoints
+
+    assert [entry["model"] for entry in decision_endpoints(config)] == [
+        "gemini-2.5-flash", "hy4-flash-free",
     ]
 
 
@@ -6980,11 +7018,11 @@ def test_genre_prefill_skips_cached_series_and_film_context(tmp_path, monkeypatc
     endpoints = [{"api": "openai", "base_url": "https://primary", "model": "m"}]
     txt, nfo, prompts = [], [], []
 
-    async def chat(endpoints, messages):
+    async def chat(endpoint, messages):
         prompts.append(messages[1]["content"])
         return '{"1":{"genres":["Drama"]},"2":{"genres":["Krimi"]}}'
 
-    monkeypatch.setattr(app_module, "_llm_chat_content", chat)
+    monkeypatch.setattr(app_module.chat_module, "json_content", chat)
     monkeypatch.setattr(app_module, "_genre_sidecar_context", lambda path: txt.append(path) or {})
     monkeypatch.setattr(app_module, "_genre_nfo_context", lambda path: nfo.append(path) or {})
     app_module._run_genre_prefill(service, {}, endpoints)
@@ -7007,11 +7045,11 @@ def test_genre_prefill_retries_cached_empty_llm_result(tmp_path, monkeypatch) ->
     endpoints = [primary, {**primary, "model": "fallback"}]
     replies = iter(['{"1":{"genres":["unknown"]}}', '{"1":{"genres":["Drama"]}}'])
 
-    async def chat(endpoints, messages):
-        assert endpoints == [primary]
+    async def chat(endpoint, messages):
+        assert endpoint == primary
         return next(replies)
 
-    monkeypatch.setattr(app_module, "_llm_chat_content", chat)
+    monkeypatch.setattr(app_module.chat_module, "json_content", chat)
     app_module._run_genre_prefill(service, {}, endpoints)
     assert service.genre_prefill["failed"] == 0
     assert written[0]["genre_checked"] == 1
@@ -7039,12 +7077,12 @@ def test_genre_prefill_retries_only_missing_and_caches_actual_provider(tmp_path,
             for key in questions if key != "2__g1" and not key.startswith("3__")
         }
 
-    async def chat(endpoints, messages):
+    async def chat(endpoint, messages):
         calls.append(messages[1]["content"])
         return '{"1":{"genres":["Krimi"]},"3":{"genres":["Action"]}}'
 
     monkeypatch.setattr(app_module, "_decision_api_answers", decisions)
-    monkeypatch.setattr(app_module, "_llm_chat_content", chat)
+    monkeypatch.setattr(app_module.chat_module, "json_content", chat)
     app_module._run_genre_prefill(service, {}, [primary, fallback])
     assert calls == ["1. Film: A\n2. Film: B\n3. Film: C", "1. Film: B\n2. Film: C"]
     assert service.genre_prefill["failed"] == 1
@@ -7076,15 +7114,15 @@ def test_genre_prefill_does_not_reuse_another_chat_protocol(tmp_path, monkeypatc
     fallback = {**primary, "api": "ollama"}
     calls = []
 
-    async def chat(endpoints, messages):
-        calls.extend(endpoints)
+    async def chat(endpoint, messages):
+        calls.append(endpoint)
         if len(calls) == 1:
             raise RuntimeError("offline")
-        if endpoints == [fallback]:
+        if endpoint == fallback:
             return '{"1":{"genres":["Krimi"]}}'
         return '{"1":{"genres":["Drama"]}}'
 
-    monkeypatch.setattr(app_module, "_llm_chat_content", chat)
+    monkeypatch.setattr(app_module.chat_module, "json_content", chat)
     app_module._run_genre_prefill(service, {}, [primary, fallback])
     app_module._run_genre_prefill(service, {}, [primary])
     assert calls == [primary, fallback, primary]
@@ -7204,7 +7242,7 @@ def test_genre_prefill_asks_llm_for_unresolved_film(monkeypatch) -> None:
         assert "NFO-Plot" not in messages[1]["content"]
         return '{"1": {"genres": ["Krimi", "Drama"]}}'
 
-    monkeypatch.setattr(app_module, "_llm_chat_content", fake_chat)
+    monkeypatch.setattr(app_module.chat_module, "json_content", fake_chat)
     monkeypatch.setattr(app_module, "grounded_genres", lambda *args, **kwargs: {})
     monkeypatch.setattr(
         app_module,
@@ -7271,13 +7309,13 @@ def test_genre_prefill_does_not_cache_failed_llm_batch(tmp_path, monkeypatch) ->
     fallback = {**primary, "model": "other"}
     calls = []
 
-    async def chat(endpoints, messages):
-        calls.extend(endpoints)
-        if endpoints == [primary]:
+    async def chat(endpoint, messages):
+        calls.append(endpoint)
+        if endpoint == primary:
             return '{"1":{"genres":["Drama"]}'
         return ""
 
-    monkeypatch.setattr(app_module, "_llm_chat_content", chat)
+    monkeypatch.setattr(app_module.chat_module, "json_content", chat)
     app_module._run_genre_prefill(service, {}, [primary, fallback])
     assert calls == [primary, fallback]
     assert written == []

@@ -28,6 +28,8 @@ Timer creation and reconciliation run automatically. The GUI handles configurati
 
 3. Edit `/mnt/user/appdata/avior_mediamanagement/config/config.yaml` or configure the service in the GUI after the first start. Set `server.base_url` to a DVBMS URL accessible from inside the container. Set `avior_go.mongo_url` to `mongodb://192.168.178.75:27017`, keep `database: "Avior"`, and verify the container can connect to port `27017`. On every reconciliation, the service reads the `name_exclude` and `sub_exclude` collections directly (field `Name`). Add exact DVBMS channel IDs to `channels`, populate `film_rules`, confirm `/media/tv` and `/media/transcoded`, and review the quality, timer-cap, padding, recording, timezone, and reconciliation settings. Empty channel or rule lists, or an unset Mongo URL, disable automatic scheduling.
 
+   **Operational configuration:** `/mnt/user/appdata/avior_mediamanagement/config/config.yaml` is the only file to edit for a running installation. The repository copy is a potentially stale snapshot, not a deployment source. After an authorized live change, copy the sanitized configuration back to the repository, excluding credentials and tokens. Model settings belong in the Compose/Komodo environment and playback mode belongs in the user database. Neither requires editing the live YAML.
+
 4. Deploy the stack. The container is named `avior-mediamanagement`; inspect it with `docker logs avior-mediamanagement` and `docker exec -it avior-mediamanagement sh`, then open `http://<unraid-host>:10015`. On restart, the service waits one `timer.reconciliation_interval_seconds` if `state/last-run.json` records a prior run, or reconciles immediately if that file is absent. Only the Overview buttons or a `POST` to `/api/reconcile` or `/api/replan` trigger an immediate cycle; config saves, exclusions, and inclusions are stored and applied on the next scheduled cycle. See *Driving the service from the command line* for the HTTP endpoints and request bodies. Check Overview for connection, scanned-root, API, and timer-operation status.
 
 Compose mounts the user share `/mnt/user/media` at `/media` with a read-only base mount; the `tv`, `tv_sd`, and `transcoded` subtrees are mounted writable on top so admins can run library moves (the move endpoints are admin-only). Configuration lives at `/config`, SQLite state at `/state`. Outside those explicit admin moves, existing movies, logs, and sidecars are never modified. The application scans configured roots recursively and considers only `.mkv` files for planning.
@@ -194,23 +196,23 @@ LLM configuration is read from the process environment only; a YAML `llm` block 
 | `LLM_CHAT_BASE_URL` | unset | address of the primary chat host | `http://host:11434` or `https://generativelanguage.googleapis.com/v1beta/openai` |
 | `LLM_CHAT_MODEL` | unset | model that calls tools and writes German prose | `qwen3:8b`, `gemini-2.5-flash` |
 | `LLM_CHAT_API` | `openai` | `ollama` posts to `/api/chat` (the only path honoring `num_ctx`), `openai` to `/chat/completions` | `ollama` for a local host, `openai` for Gemini |
-| `LLM_CHAT_NUM_CTX` | model default | context window of the request, in tokens | `8192` (qwen3:8b VRAM: 4k 5.30 GB, 8k 5.63 GB, 16k 6.28 GB) |
+| `LLM_CHAT_NUM_CTX` | model default | native Ollama context window, in tokens | `8192` (qwen3:8b VRAM: 4k 5.30 GB, 8k 5.63 GB, 16k 6.28 GB) |
 | `LLM_CHAT_API_KEY` | unset | bearer token of an OpenAI-compatible primary host | the key from aistudio.google.com |
 | `LLM_CHAT_REASONING_EFFORT` | model default | reasoning budget; `none` maps to `think: false` (Ollama); for an OpenAI-compatible host the value is passed as `reasoning_effort` and dropped again if the host rejects it | `none` for a local reasoning model, empty for a hosted one |
-| `LLM_CHAT_THINK` | unset | alias for the reasoning switch on the primary host; `false` maps to `none` | leave empty when `..._REASONING_EFFORT` is set |
+| `LLM_CHAT_THINK` | unset | alias for the reasoning switch on the primary host; `false` maps to `none`; `true` explicitly enables native Ollama thinking | leave empty when `..._REASONING_EFFORT` is set |
 | `LLM_CHAT_TIMEOUT_SECONDS` | 30 | first-attempt budget of the primary host, in seconds | a hosted model answers in seconds; raise only for a slow host |
 | `LLM_CHAT_SLOW_TIMEOUT_SECONDS` | 90 | retry budget of the primary host | raise for very long list queries |
 | `LLM_CHAT_READY_TIMEOUT_SECONDS` | 5 | readiness-probe budget before each turn, in seconds | raise for a very slow cold host |
 | `LLM_CHAT_LOAD_TIMEOUT_SECONDS` | 15 | cold-load budget when no host has the model loaded | raise for a large local model |
 | `LLM_CHAT_FALLBACK_BASE_URL` | unset | address of the second host | `http://host2:11434` |
 | `LLM_CHAT_FALLBACK_MODEL` | unset | model of the second host; `auto` picks the first free tool-capable Chat-Completions model from the host's `/models` catalog | `qwen3:8b-iq3_m`, `auto` for `https://opencode.ai/zen/v1` |
-| `LLM_CHAT_FALLBACK_API` | unset | protocol of the second host, same values as the primary | `ollama` |
+| `LLM_CHAT_FALLBACK_API` | `openai` | protocol of the second host, same values as the primary | `ollama` |
 | `LLM_CHAT_FALLBACK_NUM_CTX` | unset | context window of the second host | `8192` |
 | `LLM_CHAT_FALLBACK_API_KEY` | unset | bearer token of the second host, when it needs one | leave empty for a local Ollama |
 | `LLM_CHAT_FALLBACK_REASONING_EFFORT` | inherits the primary | reasoning budget of the second host | `none` |
 | `LLM_CHAT_FALLBACK_THINK` | unset | alias for the fallback's reasoning switch | leave empty when the fallback effort is set |
 | `LLM_CHAT_FALLBACK_TIMEOUT_SECONDS` | inherits the primary | first-attempt budget of the fallback host | `60` for a slower local model |
-| `LLM_CHAT_FALLBACK_ALLOW_QUERIES` | inherits the chat | may the fallback host start a free-form `query`; a turn it only takes over keeps the tool if the primary already ran a query | `false` for a small local model |
+| `LLM_CHAT_FALLBACK_ALLOW_QUERIES` | `false` in Compose; otherwise inherits the chat | may the fallback host start a free-form `query`; a turn it only takes over keeps the tool if the primary already ran a query | `false` for a small local model |
 | `LLM_CHAT_FALLBACK_SLOW_TIMEOUT_SECONDS` | inherits the primary | retry budget of the fallback host | `120` for a slower local model |
 | `LLM_CHAT_RESULT_CHARS` | `4000` | maximum characters of one tool result sent to the model, shared by both | `4000`; requests are trimmed to `num_ctx` regardless |
 | `LLM_CHAT_HISTORY_MESSAGES` | `12` | maximum conversation messages sent with the next turn, shared by both | `12` |
@@ -223,10 +225,10 @@ LLM configuration is read from the process environment only; a YAML `llm` block 
 | `LLM_DECISION_RPM` | `190` | requests per minute for the decision host; the free tier allows 200 | `200` |
 | `LLM_DECISION_TPM` | `48000` | tokens per minute for the decision host; the free tier allows 50,000 | `50000` |
 | `LLM_DECISION_RPD` | `10000` | requests per day for the decision host; the free tier allows 10,000 | `10000` |
-| `LLM_DECISION_FALLBACK_BASE_URL` | unset | address of the second decision host | `https://generativelanguage.googleapis.com/v1beta` |
-| `LLM_DECISION_FALLBACK_MODEL` | unset | model of the second decision host | `gemini-decision-1` |
-| `LLM_DECISION_FALLBACK_API` | unset | protocol of the second decision host | `decisions` |
-| `LLM_DECISION_FALLBACK_API_KEY` | unset | bearer token of the second decision host | the key from aistudio.google.com |
+| `LLM_DECISION_FALLBACK_BASE_URL` | native Gemini URL for Decisions; otherwise primary or chat host | address of the second decision host | `https://generativelanguage.googleapis.com/v1beta` |
+| `LLM_DECISION_FALLBACK_MODEL` | primary model when a fallback URL is set | model of the second decision host | `gemini-decision-1` |
+| `LLM_DECISION_FALLBACK_API` | `decisions` for `gemini-decision-*`, otherwise `openai` | protocol of the second decision host | `decisions` |
+| `LLM_DECISION_FALLBACK_API_KEY` | inherits the decision key, then the chat key | bearer token of the second decision host | the key from aistudio.google.com |
 | `LLM_DECISION_FALLBACK_TIMEOUT_SECONDS` | inherits the primary | first-attempt budget of the fallback decision host | `30` |
 | `LLM_DECISION_FALLBACK_RPM` | inherits the primary | requests per minute for the fallback decision host | `200` |
 | `LLM_DECISION_FALLBACK_TPM` | inherits the primary | tokens per minute for the fallback decision host | `50000` |
@@ -238,9 +240,20 @@ LLM configuration is read from the process environment only; a YAML `llm` block 
 | `LLM_MINIMUM_CONFIDENCE` | unset | minimum confidence of the legacy EPG classifier (0–1) | `0.6` |
 | `LLM_API_KEY` | unset | bearer token of the legacy classifier endpoint | key from the provider |
 
-For plot-comparison rescrapes, `ensure_llm_preflight()` treats the configured `LLM_DECISION_*` endpoint as primary and verifies it with a small preflight request; if that fails, the local `OLLAMA_*` primary and fallback instances are preflighted and used. Without a functional model the rescrape reports an error and leaves the NFO untouched. The decision model only reads `LLM_DECISION_BASE_URL`, `_MODEL`, `_API`, `_API_KEY`, `_TIMEOUT_SECONDS`, `_RPM`, `_TPM`, `_RPD` and their fallback variants; `LLM_DECISION_*` reasoning/`num_ctx`/`slow_timeout` settings are not used by the Decisions API client.
+For plot-comparison rescrapes, `ensure_llm_preflight()` treats the configured `LLM_DECISION_*` endpoint as primary and verifies it with a small preflight request; if that fails, the local `OLLAMA_*` primary and fallback instances are preflighted and used. Without a functional model the rescrape reports an error and leaves the NFO untouched.
+
+The native Decisions client uses the endpoint, model, key, timeout and RPM/TPM/RPD budgets. It does not accept chat templates, context size, thinking options or a slow chat retry. For genre requests using `openai` or `ollama`, use `LLM_DECISION_` or `LLM_DECISION_FALLBACK_` with the following suffixes. Title suggestions use the corresponding `LLM_CHAT_` host settings. Neither request includes chat tools.
+
+| Suffix | Applies to | Effect |
+| --- | --- | --- |
+| `NUM_CTX` | Ollama | Native context size in tokens; unset uses the model default. |
+| `THINK` | Ollama | Boolean thinking switch. Explicit reasoning effort takes precedence. |
+| `REASONING_EFFORT` | OpenAI, Ollama | OpenAI sends `reasoning_effort` and drops it on rejection. Ollama maps `none` to off and other efforts to on. |
+| `SLOW_TIMEOUT_SECONDS` | OpenAI, Ollama | Budget for one timeout retry (default 90 seconds). A fallback inherits the primary timeout budgets unless overridden. |
 
 With `auto`, the first free model in the catalog answers first; once one answers, it stays first for later turns. With an explicitly configured model, that model is always tried first. When it fails (429, 5xx, timeout), the chat tries the other free models from the catalog in catalog order. A catalog that cannot be reached leaves the primary chat host as the only endpoint; an explicit fallback still works as before.
+
+This catalog rotation applies only to interactive chat. Title suggestions and genre jobs use the configured primary and fallback, not additional catalog models. If the chat fallback is explicitly `auto`, these jobs use only its first selected model.
 
 Measured on the live instance, the system prompt uses ~3,000 tokens and the tool schemas use ~1,500 tokens, leaving ~3,700 tokens in an 8k window for history and one tool result. Thirty messages plus 6,000 characters needed 9,211 tokens (112%), causing Ollama to truncate silently and mispair episode numbers with titles. Twelve messages plus 4,000 characters use 6,957 tokens (85%). Every request is trimmed to a native Ollama endpoint's `num_ctx` before sending, so these limits act as upper bounds. OpenAI-compatible hosted endpoints are never trimmed by a stale Ollama `num_ctx` inherited from an older YAML; they keep their own larger context window and full conversation history.
 

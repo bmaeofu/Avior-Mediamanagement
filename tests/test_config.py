@@ -404,6 +404,62 @@ def test_the_stack_environment_sets_the_chat_limits(tmp_path) -> None:
     assert loaded.llm.chat.reasoning == "none"
 
 
+@pytest.mark.parametrize("prefix", ["LLM_CHAT_", "LLM_DECISION_"])
+def test_tuning_options_do_not_create_a_fallback(tmp_path, prefix) -> None:
+    config = write_config(tmp_path, valid_config())
+    llm = load_config(config, {
+        prefix + "BASE_URL": "http://primary:11434",
+        prefix + "MODEL": "local",
+        prefix + "REASONING_EFFORT": "none",
+        prefix + "FALLBACK_SLOW_TIMEOUT_SECONDS": "120",
+        "LLM_CHAT_FALLBACK_ALLOW_QUERIES": "false",  # Compose default
+    }).llm
+    hosts = llm.chat if prefix == "LLM_CHAT_" else llm.decision
+    assert hosts is not None
+    assert hosts.fallback is None
+
+
+@pytest.mark.parametrize("prefix", ["LLM_CHAT_", "LLM_DECISION_"])
+def test_fallback_inherits_budgets_but_can_enable_ollama_thinking(tmp_path, prefix) -> None:
+    config = write_config(tmp_path, valid_config())
+    llm = load_config(config, {
+        prefix + "BASE_URL": "http://primary:11434",
+        prefix + "MODEL": "primary",
+        prefix + "REASONING_EFFORT": "none",
+        prefix + "TIMEOUT_SECONDS": "14",
+        prefix + "SLOW_TIMEOUT_SECONDS": "72",
+        prefix + "FALLBACK_BASE_URL": "http://fallback:11434",
+        prefix + "FALLBACK_MODEL": "small",
+        prefix + "FALLBACK_API": "ollama",
+        prefix + "FALLBACK_THINK": "true",
+        prefix + "FALLBACK_NUM_CTX": "8192",
+    }).llm
+    hosts = llm.chat if prefix == "LLM_CHAT_" else llm.decision
+    assert hosts is not None and hosts.fallback is not None
+    assert hosts.fallback.timeout_seconds == 14
+    assert hosts.fallback.slow_timeout_seconds == 72
+    assert hosts.fallback.reasoning == "enabled"
+    assert hosts.fallback.num_ctx == 8192
+
+
+def test_decision_fallback_overrides_only_its_own_limits(tmp_path) -> None:
+    config = write_config(tmp_path, valid_config())
+    decision = load_config(config, {
+        "LLM_DECISION_MODEL": "gemini-decision-2",
+        "LLM_DECISION_RPM": "12",
+        "LLM_DECISION_TPM": "8000",
+        "LLM_DECISION_RPD": "90",
+        "LLM_DECISION_TIMEOUT_SECONDS": "10",
+        "LLM_DECISION_FALLBACK_MODEL": "gemini-decision-1",
+        "LLM_DECISION_FALLBACK_TPM": "4000",
+    }).llm.decision
+    assert decision is not None and decision.fallback is not None
+    assert decision.fallback.rpm_limit == 12
+    assert decision.fallback.tpm_limit == 4000
+    assert decision.fallback.rpd_limit == 90
+    assert decision.fallback.timeout_seconds == 10
+
+
 def test_decision_model_env_overrides_and_fallback(tmp_path) -> None:
     import shutil
 

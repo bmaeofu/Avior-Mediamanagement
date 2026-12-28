@@ -568,7 +568,7 @@ def test_llm_suggested_titles_batch_parses_results(monkeypatch) -> None:
             {"index": 9, "titles": ["ignored"]},
         ]})
 
-    monkeypatch.setattr(app_module, "_llm_chat_content", fake_content)
+    monkeypatch.setattr(app_module.chat_module, "json_content", fake_content)
     result = asyncio.run(
         app_module._llm_suggested_titles_batch(
             [{"base_url": "http://llm.test", "model": "m"}],

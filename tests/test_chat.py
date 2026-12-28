@@ -14,6 +14,7 @@ import pytest
 
 from avior_mediamanagement.chat import (
     chat,
+    json_content,
     misplaced_episodes,
     system_prompt,
     tool_content,
@@ -234,6 +235,116 @@ def test_the_chat_sends_the_dated_prompt_to_the_model() -> None:
     system = question["messages"][0]
     assert system["role"] == "system"
     assert "30.10.2026" in system["content"]
+
+
+def _json_request(monkeypatch, endpoint, handler) -> str:
+    client = httpx.AsyncClient
+    monkeypatch.setattr(
+        httpx, "AsyncClient", lambda **kw: client(transport=httpx.MockTransport(handler), **kw)
+    )
+    return asyncio.run(json_content(endpoint, [{"role": "user", "content": "JSON"}]))
+
+
+def test_json_openai_drops_rejected_reasoning_even_on_the_slow_retry(monkeypatch) -> None:
+    attempts = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert str(request.url) == "https://host/v1/chat/completions"
+        assert request.headers["authorization"] == "Bearer token"
+        body = json.loads(request.content)
+        attempts.append((request.extensions["timeout"]["read"], body.pop("reasoning_effort", None)))
+        assert body == {
+            "model": "chosen",
+            "messages": [{"role": "user", "content": "JSON"}],
+            "temperature": 0,
+        }
+        if len(attempts) == 1:
+            return httpx.Response(400)
+        if len(attempts) == 2:
+            raise httpx.ReadTimeout("busy")
+        return httpx.Response(200, json={"choices": [{"message": {"content": '{"id":1}'}}]})
+
+    endpoint = {
+        "api": "openai", "base_url": "https://host/", "model": "chosen", "api_key": "token",
+        "num_ctx": 2000, "reasoning": "low", "timeout_seconds": 4, "slow_timeout_seconds": 12,
+    }
+    assert _json_request(monkeypatch, endpoint, handler) == '{"id":1}'
+    assert attempts == [(4, "low"), (4, None), (12, None)]
+
+
+@pytest.mark.parametrize(
+    ("reasoning", "think"), [("none", False), ("enabled", True), ("high", True)]
+)
+def test_json_ollama_uses_native_context_and_thinking(monkeypatch, reasoning, think) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert str(request.url) == "http://local/api/chat"
+        assert json.loads(request.content) == {
+            "model": "local-model",
+            "messages": [{"role": "user", "content": "JSON"}],
+            "options": {"temperature": 0, "num_ctx": 8192},
+            "think": think,
+            "stream": False,
+        }
+        return httpx.Response(200, json={"message": {"content": '{"titles":["A"]}'}})
+
+    endpoint = {
+        "api": "ollama", "base_url": "http://local/v1/", "model": "local-model",
+        "num_ctx": 8192, "reasoning": reasoning,
+    }
+    assert _json_request(monkeypatch, endpoint, handler) == '{"titles":["A"]}'
+
+
+def test_json_openai_does_not_send_an_ollama_thinking_switch(monkeypatch) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        assert "reasoning_effort" not in body and "think" not in body
+        return httpx.Response(200, json={"choices": [{"message": {"content": "{}"}}]})
+
+    endpoint = {"base_url": "https://host", "model": "chosen", "reasoning": "enabled"}
+    assert _json_request(monkeypatch, endpoint, handler) == "{}"
+
+
+def test_json_never_posts_to_native_decisions(monkeypatch) -> None:
+    endpoint = {"api": "decisions", "base_url": "https://host", "model": "gemini-decision"}
+    assert _json_request(monkeypatch, endpoint, lambda _: pytest.fail("unexpected POST")) == ""
+
+
+@pytest.mark.parametrize(
+    ("api", "failure", "budgets"),
+    [
+        ("openai", "timeout", [3, 10]),
+        ("openai", "bad_request", [3, 3]),
+        ("ollama", "bad_request", [3]),
+        ("openai", "connection", [3]),
+        ("openai", "empty_choices", [3]),
+        ("openai", "not_json", [3]),
+        ("ollama", "non_text", [3]),
+    ],
+)
+def test_json_failure_stops_at_the_endpoint_budget(monkeypatch, api, failure, budgets) -> None:
+    attempts = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        attempts.append(request.extensions["timeout"]["read"])
+        assert len(attempts) <= len(budgets)
+        if failure == "timeout":
+            raise httpx.ReadTimeout("busy")
+        if failure == "connection":
+            raise httpx.ConnectError("offline")
+        if failure == "bad_request":
+            return httpx.Response(400)
+        if failure == "empty_choices":
+            return httpx.Response(200, json={"choices": []})
+        if failure == "not_json":
+            return httpx.Response(200, text="unavailable")
+        return httpx.Response(200, json={"message": {"content": ["invalid"]}})
+
+    endpoint = {
+        "api": api, "base_url": "http://host", "model": "chosen", "reasoning": "none",
+        "timeout_seconds": 3, "slow_timeout_seconds": 10,
+    }
+    assert _json_request(monkeypatch, endpoint, handler) == ""
+    assert attempts == budgets
 
 
 async def _no_tool(name: str, arguments: dict[str, object]) -> dict[str, object]:

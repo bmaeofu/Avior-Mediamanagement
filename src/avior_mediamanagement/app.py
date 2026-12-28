@@ -758,8 +758,8 @@ def _library_series_keys(
     return from_episodes, from_folders
 
 
-def chat_endpoints(config: AppConfig) -> list[dict[str, object]]:
-    """Configured chat endpoints: primary first, fallback candidates after it."""
+def chat_endpoints(config: AppConfig, *, for_job: bool = False) -> list[dict[str, object]]:
+    """Only interactive chat rotates through additional catalog models."""
     chat_config = config.llm.chat
     endpoints: list[dict[str, object]] = []
     primary = chat_config.primary() if chat_config is not None else None
@@ -792,14 +792,14 @@ def chat_endpoints(config: AppConfig) -> list[dict[str, object]]:
             "slow_timeout_seconds": fallback.slow_timeout_seconds,
             "allow_queries": fallback.allow_queries,
         }
-        if fallback.api == "openai":
+        if fallback.api == "openai" and (not for_job or fallback.model == "auto"):
             free = zen_models.fetch_free_models(fallback.base_url, fallback.api_key)
             candidates = zen_models.fallback_candidates(
                 fallback.base_url, fallback.model, free
             )
             # `auto` with an unreachable catalog has no candidate: the primary
             # still answers. An explicit model keeps its one endpoint.
-            for model in candidates:
+            for model in candidates[:1] if for_job else candidates:
                 endpoints.append({**template, "model": model})
         else:
             endpoints.append({**template, "model": fallback.model})
@@ -818,7 +818,7 @@ def decision_endpoints(config: AppConfig) -> list[dict[str, object]]:
     """Configured decision endpoints; falls back to the chat endpoints."""
     decision = config.llm.decision
     if decision is None or (decision.primary() is None and decision.fallback is None):
-        return chat_endpoints(config)
+        return chat_endpoints(config, for_job=True)
     endpoints: list[dict[str, object]] = []
     primary = decision.primary()
     if primary is not None:
@@ -4098,56 +4098,22 @@ def _prefill_rating_candidates(base) -> list[tuple[str, str]]:
     return candidates
 
 
-async def _llm_chat_content(
-    endpoints: list[dict[str, object]], messages: list[dict[str, object]]
-) -> str:
-    """First successful chat reply over the configured endpoints, else ""."""
-    async with httpx.AsyncClient(timeout=60.0) as http:
-        for endpoint in endpoints:
-            base = str(endpoint.get("base_url") or "").rstrip("/")
-            model = str(endpoint.get("model") or "")
-            if not base or not model:
-                continue
-            budget = float(endpoint.get("timeout_seconds") or 20.0)
-            try:
-                if endpoint.get("api") == "ollama":
-                    if base.endswith("/v1"):
-                        base = base[: -len("/v1")]
-                    payload: dict[str, object] = {
-                        "model": model,
-                        "messages": messages,
-                        "stream": False,
-                        "options": {"temperature": 0},
-                    }
-                    if endpoint.get("reasoning") == "none":
-                        payload["think"] = False
-                    response = await http.post(
-                        base + "/api/chat", json=payload, timeout=budget
-                    )
-                    content = (
-                        str(response.json().get("message", {}).get("content") or "")
-                        if response.status_code < 400
-                        else ""
-                    )
-                else:
-                    if base.count("/") <= 2:
-                        base += "/v1"
-                    response = await http.post(
-                        base + "/chat/completions",
-                        json={"model": model, "messages": messages, "temperature": 0},
-                        headers=chat_module._headers(endpoint),
-                        timeout=budget,
-                    )
-                    content = (
-                        str(response.json()["choices"][0]["message"].get("content") or "")
-                        if response.status_code < 400
-                        else ""
-                    )
-            except Exception:  # noqa: BLE001 - next endpoint may still answer
-                continue
-            if content.strip():
-                return content
-    return ""
+async def _title_results(
+    endpoints: Sequence[Mapping[str, object]], messages: list[dict[str, object]], field: str,
+) -> list:
+    """Try only the configured chat hosts; an explicit empty list is a valid reply."""
+    for endpoint in endpoints:
+        content = await chat_module.json_content(endpoint, messages)
+        match = re.search(r"\{.*\}", content, re.DOTALL)
+        if match is None:
+            continue
+        try:
+            body = json.loads(match.group(0))
+        except ValueError:
+            continue
+        if isinstance(body, dict) and isinstance(body.get(field), list):
+            return body[field]
+    return []
 
 
 def _parse_llm_genres(text: str, count: int) -> dict[int, list[str]]:
@@ -4190,7 +4156,7 @@ async def _llm_suggested_titles_batch(
     if not endpoints or not names:
         return {}
     numbered = "\n".join(f"{index}. {name}" for index, name in enumerate(names, start=1))
-    content = await _llm_chat_content(
+    results = await _title_results(
         endpoints,
         [
             {"role": "system", "content": "Antworte ausschließlich mit JSON."},
@@ -4207,30 +4173,19 @@ async def _llm_suggested_titles_batch(
                 ),
             },
         ],
+        "results",
     )
-    match = re.search(r"\{.*\}", content, re.DOTALL)
-    if match is None:
-        return {}
-    try:
-        results = json.loads(match.group(0)).get("results")
-    except (ValueError, AttributeError):
-        return {}
     by_name: dict[str, list[str]] = {}
-    if isinstance(results, list):
-        for item in results:
-            if not isinstance(item, dict):
-                continue
-            index = item.get("index")
-            titles = item.get("titles")
-            if not isinstance(index, int) or not 1 <= index <= len(names) or not isinstance(titles, list):
-                continue
-            cleaned = [
-                str(title).strip()[:120]
-                for title in titles
-                if isinstance(title, str) and str(title).strip()
-            ][:4]
-            if cleaned:
-                by_name[names[index - 1]] = cleaned
+    for item in results:
+        if not isinstance(item, dict):
+            continue
+        index = item.get("index")
+        titles = item.get("titles")
+        if type(index) is not int or not 1 <= index <= len(names) or not isinstance(titles, list):
+            continue
+        cleaned = [title.strip()[:120] for title in titles if isinstance(title, str) and title.strip()][:4]
+        if cleaned:
+            by_name[names[index - 1]] = cleaned
     return by_name
 
 
@@ -4506,8 +4461,8 @@ def _llm_genre_batch(
                     f"{index}. {labels[i - 1]}" for index, i in enumerate(pending, start=1)
                 )
                 answer = asyncio.run(
-                    _llm_chat_content(
-                        [dict(endpoint)],
+                    chat_module.json_content(
+                        endpoint,
                         [
                             {"role": "system", "content": "Antworte ausschließlich mit JSON."},
                             {"role": "user", "content": _genre_prompt(provider.template, numbered)},
@@ -6925,7 +6880,7 @@ def create_app(
         )
         threading.Thread(
             target=_run_series_rating_prefill,
-            args=(service, _prefill_rating_candidates(base), _chat_endpoints(), base),
+            args=(service, _prefill_rating_candidates(base), chat_endpoints(service.config, for_job=True), base),
             daemon=True,
         ).start()
         return dict(service.series_rating_prefill)
@@ -7217,7 +7172,7 @@ def create_app(
         clean_name = name.strip()
         if not clean_name:
             raise HTTPException(status_code=422, detail="name is required")
-        endpoints = _chat_endpoints()
+        endpoints = chat_endpoints(service.config, for_job=True)
         llm_titles: list[str] = []
         if endpoints:
             try:
@@ -8227,9 +8182,6 @@ def create_app(
             return result
         return {"error": f"unknown procedure: {name}"}
 
-    def _chat_endpoints() -> list[dict[str, object]]:
-        """Configured chat endpoints (primary, then fallback); empty if none."""
-        return chat_endpoints(service.config)
 
     def _decision_endpoints() -> list[dict[str, object]]:
         """Configured decision endpoints; falls back to the chat endpoints."""
@@ -8253,73 +8205,8 @@ def create_app(
                 ),
             },
         ]
-        async with httpx.AsyncClient(timeout=30.0) as http:
-            for endpoint in endpoints:
-                base = str(endpoint.get("base_url") or "").rstrip("/")
-                model = str(endpoint.get("model") or "")
-                if not base or not model:
-                    continue
-                budget = float(endpoint.get("timeout_seconds") or 20.0)
-                try:
-                    if endpoint.get("api") == "ollama":
-                        if base.endswith("/v1"):
-                            base = base[: -len("/v1")]
-                        payload: dict[str, object] = {
-                            "model": model,
-                            "messages": messages,
-                            "stream": False,
-                            "options": {"temperature": 0},
-                        }
-                        if endpoint.get("reasoning") == "none":
-                            payload["think"] = False
-                        response = await http.post(
-                            base + "/api/chat", json=payload, timeout=budget
-                        )
-                        content = (
-                            str(response.json().get("message", {}).get("content") or "")
-                            if response.status_code < 400
-                            else ""
-                        )
-                    else:
-                        if base.count("/") <= 2:
-                            base += "/v1"
-                        headers = chat_module._headers(endpoint)
-                        response = await http.post(
-                            base + "/chat/completions",
-                            json={
-                                "model": model,
-                                "messages": messages,
-                                "temperature": 0,
-                            },
-                            headers=headers,
-                            timeout=budget,
-                        )
-                        content = (
-                            str(
-                                response.json()["choices"][0]["message"].get("content")
-                                or ""
-                            )
-                            if response.status_code < 400
-                            else ""
-                        )
-                except Exception:  # noqa: BLE001 - next endpoint, then no LLM titles
-                    continue
-                match = re.search(r"\{.*\}", content, re.DOTALL)
-                if match is None:
-                    continue
-                try:
-                    titles = json.loads(match.group(0)).get("titles")
-                except (ValueError, AttributeError):
-                    continue
-                if isinstance(titles, list):
-                    cleaned = [
-                        str(title).strip()[:120]
-                        for title in titles
-                        if isinstance(title, str) and str(title).strip()
-                    ]
-                    if cleaned:
-                        return cleaned[:5]
-        return []
+        titles = await _title_results(endpoints, messages, "titles")
+        return [title.strip()[:120] for title in titles if isinstance(title, str) and title.strip()][:5]
 
     @app.post("/api/chat")
     async def post_chat(request: ChatRequest, http_request: Request):
@@ -8328,14 +8215,11 @@ def create_app(
         viewer_name = viewer.username if viewer is not None else None
         config = service.config
         chat_config = config.llm.chat
-        endpoints = _chat_endpoints()
+        endpoints = [entry for entry in chat_endpoints(config) if entry["api"] != "decisions"]
         if not endpoints:
             raise HTTPException(
                 status_code=400,
-                detail=(
-                    "no chat model configured: set llm.chat (or LLM_CHAT_BASE_URL "
-                    "and LLM_CHAT_MODEL)"
-                ),
+                detail="no chat model configured: set LLM_CHAT_BASE_URL and LLM_CHAT_MODEL",
             )
         messages = [
             {
