@@ -548,6 +548,18 @@ _CHARS_PER_TOKEN = 3.4
 _WINDOW_SHARE = 0.8
 
 
+def _context_window(endpoint: Mapping[str, object] | None) -> int | None:
+    """Only native Ollama requests have a num_ctx we can control.
+
+    A hosted OpenAI-compatible host keeps its own large context; a stale
+    num_ctx inherited from the local YAML must not trim its history.
+    """
+    if endpoint is None or endpoint.get("api") != "ollama":
+        return None
+    value = endpoint.get("num_ctx")
+    return int(value) if value else None
+
+
 def fit_conversation(
     conversation: list[dict[str, object]],
     tools: Sequence[Mapping[str, object]],
@@ -1349,7 +1361,11 @@ async def chat(
             # The window is known per endpoint, so the request is trimmed to fit it
             # automatically. Trimming keeps the
             # newest turns, which is what a follow-up refers to.
-            fit_conversation(conversation, tools, ordered[active].get("num_ctx") if ordered else None)
+            fit_conversation(
+                conversation,
+                tools,
+                _context_window(ordered[active] if ordered else None),
+            )
             choice: dict[str, object] | None = None
             chosen_tools = tools
             last_error: Exception | None = None
@@ -1534,7 +1550,7 @@ async def chat(
                             result_chars,
                             conversation,
                             chosen_tools,
-                            ordered[active].get("num_ctx"),
+                            _context_window(ordered[active] if ordered else None),
                         ),
                     ),
                 }

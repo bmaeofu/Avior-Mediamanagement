@@ -1189,6 +1189,65 @@ def test_a_mediathek_question_without_a_tool_call_is_sent_back_once() -> None:
     assert "1 Fantasy-Angebot" in result["reply"]
 
 
+def test_hosted_model_keeps_history_when_stale_ollama_num_ctx_is_configured() -> None:
+    seen: list[dict[str, object]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(json.loads(request.content))
+        return httpx.Response(
+            200,
+            json={
+                "choices": [
+                    {
+                        "message": {
+                            "content": "Die sechs Angebote wurden bereits geprüft.",
+                            "tool_calls": [],
+                        }
+                    }
+                ]
+            },
+        )
+
+    async def run() -> dict[str, object]:
+        transport = httpx.MockTransport(handler)
+        async with httpx.AsyncClient(transport=transport) as client:
+            return await chat(
+                endpoints=[
+                    {
+                        "base_url": "http://hosted/v1",
+                        "model": "nvidia/nemotron",
+                        "api": "openai",
+                        "num_ctx": 512,
+                    }
+                ],
+                messages=[
+                    {
+                        "role": "user",
+                        "content": "Welche Science Fiction Filme gibt es in der Mediathek",
+                    },
+                    {
+                        "role": "assistant",
+                        "content": "In der Mediathek gibt es 6 Science-Fiction-Angebote.",
+                    },
+                    {"role": "user", "content": "Bitte nochmals prüfen"},
+                ],
+                run_tool=lambda name, arguments: _no_tool(name, arguments),
+                client=client,
+            )
+
+    result = asyncio.run(run())
+
+    assert "bereits geprüft" in result["reply"]
+    messages = seen[0]["messages"]
+    assert [message["role"] for message in messages if message["role"] != "system"] == [
+        "user",
+        "assistant",
+        "user",
+    ]
+    assert "Science Fiction" in messages[1]["content"]
+    assert messages[-1]["content"] == "Bitte nochmals prüfen"
+
+
 def test_a_host_that_answers_after_a_short_timeout_is_not_listed_as_skipped() -> None:
     calls = 0
 
