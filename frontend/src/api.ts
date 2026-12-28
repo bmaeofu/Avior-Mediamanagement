@@ -530,6 +530,14 @@ export function getLibrary(query: LibraryQuery = {}): Promise<LibraryResponse> {
   return request(`/api/library?${params.toString()}`);
 }
 
+export function createLibraryStreamToken(path: string): Promise<{ url: string; expires_in: number }> {
+  return request("/api/library/stream-token", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ path }),
+  });
+}
+
 export function getGenresPrefill(): Promise<GenresPrefillStatus> {
   return request("/api/library/genres/prefill");
 }

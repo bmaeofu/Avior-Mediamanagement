@@ -1,5 +1,6 @@
 import { computed, ref, shallowRef, watch, type Ref, type ShallowRef } from "vue";
 import {
+  createLibraryStreamToken,
   getChannels,
   getExclusions,
   getHistory,
@@ -36,6 +37,7 @@ import {
   playUrlForTarget,
 } from "./formatters";
 import { withinPlayWindow } from "../playWindow";
+import { streamPlaybackTarget } from "../streamPlayback";
 import {
   formatCalendarDate,
   formatServiceDateOnly,
@@ -234,36 +236,57 @@ export function useCoreData(deps: UseCoreDataDeps) {
     if (url && typeof window !== "undefined") window.location.href = url;
   }
 
-  async function playLibraryGuarded(row: { play?: { name: string; url: string }[] }): Promise<void> {
-    if (withinPlayWindow(new Date(), session.value?.play_window_start, session.value?.play_window_end)) {
-      play(row);
-      return;
-    }
-    // The window may have been changed since this session was loaded (the
-    // Accounts tab writes it server-side); refresh once before refusing.
-    try {
-      await auth.initSession();
-    } catch {
-      // Keep the cached values when the refresh itself fails.
-    }
-    const start = session.value?.play_window_start;
-    const end = session.value?.play_window_end;
-    if (withinPlayWindow(new Date(), start, end)) {
-      play(row);
-      return;
-    }
-    notifications.showNotice(
-      t("Playback from the Media Library is only possible between {start} and {end}.", {
-        start: start ?? "19:00",
-        end: end ?? "22:30",
-      }),
-      "warning",
-    );
+  type Recording = { path?: string; play?: { name: string; url: string }[] };
+  type Existing = { library_path?: string; library_play?: Recording["play"] };
+  const httpPlayMode = computed(() => session.value?.play_mode === "http");
+
+  function canPlayLibrary(row: Recording): boolean {
+    return httpPlayMode.value ? Boolean(row.path) : Boolean(playUrl(row));
   }
 
-  function playLibrary(row: { library_play?: { name: string; url: string }[] }): void {
-    const url = libraryPlayUrl(row);
-    if (url && typeof window !== "undefined") window.location.href = url;
+  function canPlayExisting(row: Existing): boolean {
+    return Boolean(row.library_path && (httpPlayMode.value || libraryPlayUrl(row)));
+  }
+
+  function insideWindow(): boolean {
+    const user = session.value;
+    return withinPlayWindow(new Date(), user?.play_window_start, user?.play_window_end, user?.play_timezone);
+  }
+
+  async function playLibraryGuarded(row: Recording): Promise<void> {
+    // The server checks HTTP starts against the live account and its own clock.
+    if (!httpPlayMode.value && !insideWindow()) {
+      try {
+        await auth.initSession();
+      } catch {
+        // Keep the cached window if refreshing it fails.
+      }
+    }
+    if (httpPlayMode.value) {
+      if (!row.path) return;
+      try {
+        const { url } = await createLibraryStreamToken(row.path);
+        window.location.href = streamPlaybackTarget(url, window.location.origin, navigator.userAgent);
+      } catch (error) {
+        notifications.showNotice(t(errorMessage(error)), "error");
+      }
+    } else if (insideWindow()) {
+      play(row);
+    } else {
+      notifications.showNotice(
+        t("Playback from the Media Library is only possible between {start} and {end}.", {
+          start: session.value?.play_window_start ?? "19:00",
+          end: session.value?.play_window_end ?? "22:30",
+        }),
+        "warning",
+      );
+    }
+  }
+
+  async function playLibrary(row: Existing): Promise<void> {
+    if (row.library_path) {
+      await playLibraryGuarded({ path: row.library_path, play: row.library_play });
+    }
   }
 
   // --- Derived status / channel / root computeds ---
@@ -711,6 +734,9 @@ export function useCoreData(deps: UseCoreDataDeps) {
     playbackTarget,
     playTarget: playbackTarget,
     playTargetNames,
+    httpPlayMode,
+    canPlayLibrary,
+    canPlayExisting,
     playUrl,
     libraryPlayUrl,
     play,

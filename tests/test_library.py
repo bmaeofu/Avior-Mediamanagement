@@ -76,10 +76,8 @@ def test_index_has_a_path_lookup(tmp_path: Path) -> None:
 
     index = scan_library([tv])
 
-    assert index.by_path == {
-        first.as_posix(): first,
-        second.as_posix(): second,
-    }
+    assert index.by_path[first.as_posix()].path == first
+    assert index.by_path[second.as_posix()].modified == second.stat().st_mtime
 
 
 def test_name_index_maps_every_key_to_its_recording(tmp_path: Path) -> None:

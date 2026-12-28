@@ -349,7 +349,9 @@ from .mediathek import (
     search_mediathek,
 )
 from . import mediathek_taxonomy as mediathek_taxonomy
-from .auth import ROLE_ADMIN, ROLE_RO, User, UserStore
+from .auth import ROLE_ADMIN, ROLE_RO, ROLE_TI, User, UserStore, within_play_window
+from .stream_grants import Playback, StreamGrants
+from .streaming import StreamManager
 from .auth_service import (
     ACCESS as ACCESS,
     AuthService,
@@ -418,7 +420,7 @@ if exist "%dir%\dvbplay.ps1" goto web
 >> "%dir%\dvbplayweb.ps1" echo }
 >> "%dir%\dvbplayweb.ps1" echo $video = $pairs['url']
 >> "%dir%\dvbplayweb.ps1" echo $sub = $pairs['sub']
->> "%dir%\dvbplayweb.ps1" echo Write-Log ('URL=' + $video + ' SUB=' + $sub)
+>> "%dir%\dvbplayweb.ps1" echo Write-Log 'Webstream angefordert'
 >> "%dir%\dvbplayweb.ps1" echo $player = $null
 >> "%dir%\dvbplayweb.ps1" echo foreach ($candidate in @('C:\Program Files\MPC-HC\mpc-hc64.exe', 'C:\Program Files\MPC-HC64\mpc-hc64.exe', 'C:\Program Files\MPC-HC\mpc-hc.exe', 'C:\Program Files (x86)\MPC-HC\mpc-hc.exe')) {
 >> "%dir%\dvbplayweb.ps1" echo if (Test-Path -LiteralPath $candidate) { $player = $candidate; break }
@@ -440,12 +442,12 @@ if exist "%dir%\dvbplay.ps1" goto web
 >> "%dir%\dvbplayweb.ps1" echo $playerArgs += '/sub'
 >> "%dir%\dvbplayweb.ps1" echo $playerArgs += $subFile
 >> "%dir%\dvbplayweb.ps1" echo Write-Log ('SUBFILE=' + $subFile)
->> "%dir%\dvbplayweb.ps1" echo } catch { Write-Log ('SUBFEHLER: ' + $_.Exception.Message) }
+>> "%dir%\dvbplayweb.ps1" echo } catch { Write-Log 'Untertitel nicht verfügbar' }
 >> "%dir%\dvbplayweb.ps1" echo }
 >> "%dir%\dvbplayweb.ps1" echo $playerArgs += $video
 >> "%dir%\dvbplayweb.ps1" echo Start-Process -FilePath $player -ArgumentList $playerArgs
 >> "%dir%\dvbplayweb.ps1" echo Write-Log 'MPC-HC gestartet'
->> "%dir%\dvbplayweb.ps1" echo } catch { Write-Log ('AUSNAHME: ' + $_.Exception.Message); exit 3 }
+>> "%dir%\dvbplayweb.ps1" echo } catch { Write-Log 'Webstream konnte nicht gestartet werden'; exit 3 }
 :register
 reg add "HKCU\Software\Classes\dvbplay" /ve /d "URL:dvbplay Protocol" /f >nul
 reg add "HKCU\Software\Classes\dvbplay" /v "URL Protocol" /d "" /f >nul
@@ -499,6 +501,10 @@ class ChatRequest(BaseModel):
     # Continue an archived conversation. Absent starts a new one, whose id comes
     # back in the response and is sent along with every later turn.
     chat_id: str | None = None
+
+
+class StreamTokenRequest(BaseModel):
+    path: str
 
 
 class LibraryRescanRequest(BaseModel):
@@ -1280,6 +1286,8 @@ class TimerApplication:
         self.phase_detail: str = ""
         self.phase_since: datetime | None = None
         self._closed = False
+        self.stream_manager = StreamManager()
+        self.stream_grants = StreamGrants()
 
     def bump_decisions(self) -> None:
         """Invalidate the cached decision list after anything that changes it."""
@@ -1346,6 +1354,7 @@ class TimerApplication:
         if self._closed:
             return
         self._closed = True
+        await self.stream_manager.close()
         await self.library_metadata_worker.stop()
         if self.llm is not None and hasattr(self.llm, "close"):
             await self.llm.close()
@@ -2776,7 +2785,8 @@ class TimerApplication:
         library = self.last_library
         if library is None or not path:
             return None
-        return library.by_path.get(path)
+        movie = library.by_path.get(path)
+        return movie.path if movie else None
 
     def path_exists(self, path: str) -> bool:
         """Does this path name a recording in the index?
@@ -5262,9 +5272,10 @@ def _refresh_nfo_metadata(service, paths: Sequence[str]) -> None:
             worker_rows = dict(worker.rows)
     rows: list[dict[str, object]] = []
     for value in paths:
-        path = library.by_path.get(value)
-        if path is None:
+        movie = library.by_path.get(value)
+        if movie is None:
             continue
+        path = movie.path
         known = worker_rows.get(value) or {}
         video_mtime = known.get("video_mtime")
         if video_mtime is None:
@@ -5459,6 +5470,7 @@ def create_app(
             tracked_clients=lambda: _LOGIN_TRACKED_CLIENTS,
         ),
         password_policy_getter=lambda: service.config.auth.password,
+        play_timezone_getter=lambda: service.config.timer.timezone,
         deploy_marker=lambda: deploy_hash(environment),
         deploy_full_marker=lambda: deploy_full_hash(environment),
         deploy_source_marker=lambda: str(deploy_info(environment)["deploy_source"]),
@@ -6125,6 +6137,81 @@ def create_app(
         return {"procedures": procedures_module.catalogue()}
 
 
+
+    def authorize_stream(user: User | None) -> User:
+        if not auth.require_auth or user is None or user.role not in {ROLE_ADMIN, ROLE_TI} or (
+            user.play_mode != "http" or user.must_change_password or auth.is_password_expired(user)
+        ):
+            raise HTTPException(status_code=403, detail="HTTP-Wiedergabe nicht erlaubt")
+        now = datetime.now(ZoneInfo(service.config.timer.timezone)).time()
+        if not within_play_window(now, user.play_window_start, user.play_window_end):
+            raise HTTPException(
+                status_code=403,
+                detail=f"Wiedergabe nur von {user.play_window_start} bis {user.play_window_end} Uhr möglich",
+            )
+        return user
+
+    def stream_file(value: str):
+        library = service.last_library
+        if library is None:
+            raise HTTPException(status_code=409, detail="Medienbibliothek noch nicht eingelesen")
+        movie = library.by_path.get(value)
+        if movie is None:
+            movie = next((entry for entry in service.pending_movies() if entry.path.as_posix() == value), None)
+        if movie is not None:
+            path = movie.path
+            try:
+                info = path.stat(follow_symlinks=False)
+                if stat.S_ISREG(info.st_mode) and info.st_mtime == movie.modified and path.resolve() == path.absolute():
+                    return path, info
+            except OSError:
+                pass
+        raise HTTPException(status_code=404, detail="Aufnahme nicht gefunden oder geändert")
+
+    @app.post("/api/library/stream-token")
+    async def stream_token(payload: StreamTokenRequest, request: Request):
+        user = authorize_stream(auth.current_user(request))
+        path, info = await asyncio.to_thread(stream_file, payload.path)
+        grants = service.stream_grants
+        token = grants.issue(user.username, user.created_at, path, info)
+        return JSONResponse(
+            {"url": f"/api/library/stream/{token}", "expires_in": grants.ttl_seconds},
+            headers={"Cache-Control": "no-store"},
+        )
+
+    @app.api_route("/api/library/stream/{token}", methods=["HEAD", "GET"])
+    async def library_stream(token: str, request: Request):
+        grants = service.stream_grants
+        grant = grants.lookup(token)
+        unavailable = HTTPException(status_code=404, detail="Stream nicht gefunden oder abgelaufen")
+        if grant is None:
+            raise unavailable
+        # A player may close its initial format probe and immediately reopen
+        # the URL while the first remux is still being reaped.
+        if grant.active and request.method == "GET":
+            try:
+                await asyncio.wait_for(grant.released.wait(), timeout=grants.reconnect_seconds)
+            except TimeoutError:
+                raise unavailable from None
+        path, info = await asyncio.to_thread(stream_file, grant.path.as_posix())
+        if not os.path.samestat(info, grant.file) or info.st_mtime_ns != grant.file.st_mtime_ns or info.st_size != grant.file.st_size:
+            raise unavailable
+        user = authorize_stream(await asyncio.to_thread(auth.users.get, grant.username))
+        if user.created_at != grant.account_created or grants.lookup(token) is not grant:
+            raise unavailable
+        headers = {"Cache-Control": "no-store", "Accept-Ranges": "none"}
+        if request.headers.get("range", "bytes=0-") != "bytes=0-":
+            raise HTTPException(status_code=416, detail="Spulen nicht unterstützt", headers=headers)
+        if request.method == "HEAD":
+            return Response(media_type="video/mp2t", headers=headers)
+        if not grants.start(token, grant):
+            raise unavailable
+        try:
+            stream = await service.stream_manager.response(user.username, path)
+        except BaseException:
+            grants.finish(token, grant, completed=True)
+            raise
+        return Playback(grants, token, grant, stream)
 
     @app.get("/api/library")
     async def get_library(

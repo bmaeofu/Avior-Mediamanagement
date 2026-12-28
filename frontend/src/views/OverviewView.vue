@@ -77,7 +77,8 @@ watch(
 
 function playTooltip(row: { path: string; play?: { name: string; url: string }[] } | null): string {
   if (!row) return t("Select a row first");
-  return core.playUrl(row) ? row.path : t("No playback target is configured");
+  if (core.canPlayLibrary(row)) return row.path;
+  return core.httpPlayMode.value ? t("The recording path is missing") : t("No playback target is configured");
 }
 
 function toTone(color: string): StatusTone {
@@ -638,7 +639,7 @@ function onMediathekSort(field: string): void {
                   <RowActionBtn
                     tone="primary"
                     icon="mdi-play"
-                    :disabled="!selectedLibraryRow || !core.playUrl(selectedLibraryRow)"
+                    :disabled="!selectedLibraryRow || !core.canPlayLibrary(selectedLibraryRow)"
                     :title="playTooltip(selectedLibraryRow)"
                     @click="selectedLibraryRow && core.playLibraryGuarded(selectedLibraryRow)"
                   >
@@ -858,9 +859,9 @@ function onMediathekSort(field: string): void {
                   <RowActionBtn
                     tone="primary"
                     icon="mdi-play"
-                    :disabled="!selectedRecordingRow || !core.playUrl(selectedRecordingRow)"
+                    :disabled="!selectedRecordingRow || !core.canPlayLibrary(selectedRecordingRow)"
                     :title="playTooltip(selectedRecordingRow)"
-                    @click="selectedRecordingRow && core.play(selectedRecordingRow)"
+                    @click="selectedRecordingRow && core.playLibraryGuarded(selectedRecordingRow)"
                   >
                     {{ t("Play") }}
                   </RowActionBtn>

@@ -1,27 +1,34 @@
 /// The daily window in which a Media Library film may be started (per user).
 
 export const DEFAULT_PLAY_WINDOW = { start: "19:00", end: "22:30" } as const;
+export const DEFAULT_PLAY_TIMEZONE = "Europe/Berlin";
 
-function toMinutes(value: string | null | undefined): number | null {
-  if (!value) return null;
-  const match = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(value);
-  if (!match) return null;
-  return Number(match[1]) * 60 + Number(match[2]);
+const clockTime = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
+
+export function playWindowBounds(start?: string | null, end?: string | null) {
+  const from = start && clockTime.test(start) ? start : DEFAULT_PLAY_WINDOW.start;
+  const until = end && clockTime.test(end) ? end : DEFAULT_PLAY_WINDOW.end;
+  return from < until ? { start: from, end: until } : { ...DEFAULT_PLAY_WINDOW };
 }
 
-/**
- * Whether `now` lies inside the play window [start, end).
- * A missing or malformed window never locks anyone out (fail open);
- * the default window applies otherwise.
- */
+/// Compare zero-padded HH:MM in the service zone, including start but not end.
 export function withinPlayWindow(
   now: Date,
   start?: string | null,
   end?: string | null,
+  timeZone = DEFAULT_PLAY_TIMEZONE,
 ): boolean {
-  const startMinutes = toMinutes(start) ?? toMinutes(DEFAULT_PLAY_WINDOW.start);
-  const endMinutes = toMinutes(end) ?? toMinutes(DEFAULT_PLAY_WINDOW.end);
-  if (startMinutes === null || endMinutes === null || startMinutes >= endMinutes) return true;
-  const current = now.getHours() * 60 + now.getMinutes();
-  return current >= startMinutes && current < endMinutes;
+  const bounds = playWindowBounds(start, end);
+  try {
+    const current = new Intl.DateTimeFormat("en-GB", {
+      timeZone,
+      hourCycle: "h23",
+      hour: "2-digit",
+      minute: "2-digit",
+    }).format(now);
+    return current >= bounds.start && current < bounds.end;
+  } catch (error) {
+    if (error instanceof RangeError) return false;
+    throw error;
+  }
 }

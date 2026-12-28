@@ -69,6 +69,9 @@ export const serverEnFromDe: Record<string, string> = {
   "Anmeldung erforderlich": "Sign-in required",
   "Admin-Berechtigung erforderlich": "Administrator privileges required",
   "Benutzername oder Passwort ist falsch": "Invalid username or password",
+  "Unbekannter Wiedergabemodus.": "Unknown playback mode.",
+  "Die Zeit muss im Format HH:MM vorliegen.": "Enter the time in HH:MM format.",
+  "Der Start des Zeitfensters muss vor dem Ende liegen.": "The play window must start before it ends.",
   "Admin-Token ist ungültig": "Invalid admin token",
   "Zu viele Fehlversuche; bitte später erneut versuchen":
     "Too many failed attempts; please try again later",

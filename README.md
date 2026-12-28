@@ -579,7 +579,7 @@ Both maintenance views read from the last cycle's library index; run a cycle aft
 
 The verdict evaluates the library copy from its own `.log` file and probes the video stream only when no readable log exists. Because an AV1/Opus re-encode of an `AC3 Audio Stereo` broadcast can report 5.1 channels in its container stream, reading the recording log prevents re-encoded stream metadata from skewing the comparison.
 
-The Clean Recording Drive table header shows `Play new`, `Play ex.`, `RECINFO`, and `RECINFO EX.`; selecting a row enables the play buttons whenever a playback target maps that row's path. Because `/recording_pool` sits outside `/media`, add its prefix to `path_map`:
+The Clean Recording Drive table header shows `Play new`, `Play ex.`, `RECINFO`, and `RECINFO EX.`; `Play ex.` requires a real library copy and uses the account's library playback mode. `Play new` still uses the configured recording-pool target. Because `/recording_pool` sits outside `/media`, add its prefix to `path_map`:
 
 ```yaml
 playback:
@@ -833,6 +833,20 @@ Enter a series name to display three views built from the same series key used b
 A recording named `Serie - Folge` and an airing named `Serie (716)` group into the same series view, and each library row includes playback links for the configured targets.
 
 ## Play a recording on the client
+
+Only administrators can change an account's Media Library playback mode in **Accounts**. Existing and new accounts default to **SMB**. The mode and daily start window live in the user database, not YAML. The session reports both bounds and `timer.timezone`; a start is allowed at the opening minute but not at the closing minute. The default is 19:00–22:30. Invalid legacy settings fall back to that window; new settings must use `HH:MM` with the start before the end. Without authentication, HTTP playback is disabled.
+
+### HTTP playback
+
+Windows uses MPC-HC via `dvbplayweb://`; Android uses a VLC intent. FFmpeg starts at the beginning and copies the first supported video track (excluding cover art) and all compatible audio tracks into MPEG-TS. H.264 with German and English AAC tracks is supported. Subtitles are omitted. No seeking, transcoding or automatic SMB fallback is available. If no video can be remuxed, playback fails before the response starts.
+
+The service allows two remuxes per account and eight overall. It waits up to 15 seconds for first data, stops a stalled source after 60 seconds and releases processes on disconnect or shutdown.
+
+An authenticated administrator or timer planner with HTTP enabled can request a start via `POST /api/library/stream-token` for a current indexed or pending recording. The relative URL uses the browser's origin, not the DVBMS address. Treat it as a secret. Only `HEAD` and `GET` on the exact stream URL are cookie-free. An unused grant expires after 60 seconds. `HEAD` does not start playback. A player that drops its initial probe may reconnect once within five seconds of the first start. After completion, use Play again. Each start rechecks the account, file and window. A running film may finish after the window closes.
+
+**Update the Windows helper:** download and run `/api/play-helper.cmd` again, even if MPC-HC is already registered. Older handlers logged the full URL. The replacement leaves the SMB handler intact. Use HTTPS beyond the local host. At the external reverse proxy, disable access logging, request tracing, caching and response buffering for `/api/library/stream/` and exclude the URL from error logs. The application cannot redact logs written by an upstream proxy.
+
+### SMB playback
 
 Browsers cannot launch local executables directly, so the UI links to a custom URL scheme registered on the client OS:
 

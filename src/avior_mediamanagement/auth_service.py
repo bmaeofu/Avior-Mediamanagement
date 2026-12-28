@@ -11,6 +11,7 @@ import asyncio
 import hashlib
 import hmac
 import json
+import re
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -73,6 +74,7 @@ ACCESS: dict[str, dict[str, frozenset[str]]] = {
         "/api/config": frozenset({"GET"}),
         "/api/channels": frozenset({"GET"}),
         "/api/library": frozenset({"GET"}),
+        "/api/library/stream-token": frozenset({"POST"}),
         "/api/library/metadata-progress": frozenset({"GET"}),
         # Marks belong to the account that set them, so planners write their own.
         "/api/library/marks": frozenset({"GET", "POST"}),
@@ -134,10 +136,14 @@ class RoleUpdate(BaseModel):
     role: str
 
 
+class PlayModeUpdate(BaseModel):
+    play_mode: str
+
 
 class PlayWindowUpdate(BaseModel):
     play_window_start: str
     play_window_end: str
+
 
 class UserCreate(BaseModel):
     username: str
@@ -306,6 +312,7 @@ class AuthService:
         require_auth: bool = True,
         throttle: LoginThrottle | None = None,
         password_policy_getter: Callable[[], PasswordPolicy] | None = None,
+        play_timezone_getter: Callable[[], str] | None = None,
         deploy_marker: Callable[[], str] | None = None,
         deploy_full_marker: Callable[[], str] | None = None,
         deploy_source_marker: Callable[[], str] | None = None,
@@ -341,6 +348,7 @@ class AuthService:
         self.throttle = throttle or LoginThrottle()
         self.require_auth = require_auth
         self._password_policy_getter = password_policy_getter or PasswordPolicy
+        self._play_timezone_getter = play_timezone_getter or (lambda: "Europe/Berlin")
         self._deploy_marker = deploy_marker or (lambda: "")
         self._deploy_full_marker = deploy_full_marker or self._deploy_marker
         self._deploy_source_marker = deploy_source_marker or (lambda: "")
@@ -430,6 +438,10 @@ class AuthService:
     async def enforce_access(self, request: Request, call_next):
         """HTTP middleware enforcing authentication, role rules, and password expiry."""
         if not self.require_auth:
+            return await call_next(request)
+        if request.method in {"GET", "HEAD"} and re.fullmatch(
+            r"/api/library/stream/[A-Za-z0-9_-]{43}", request.url.path
+        ):
             return await call_next(request)
         path = request.url.path.rstrip("/") or "/"
         if (
@@ -535,9 +547,17 @@ class AuthService:
             "must_change_password": user.must_change_password or self.is_password_expired(user),
             "password_changed_at": user.password_changed_at or None,
             "password_expires_in_days": expires_in_days,
+            "play_mode": user.play_mode if self.require_auth else "smb",
+            "play_timezone": self._play_timezone_getter(),
             "play_window_start": user.play_window_start,
             "play_window_end": user.play_window_end,
         }
+
+    def session_payload(self, user: User | None) -> dict[str, object]:
+        payload: dict[str, object] = {"authenticated": user is not None, **self.build_auth_marker()}
+        if user is not None:
+            payload.update(self.user_payload(user))
+        return payload
 
     def build_auth_marker(self) -> dict[str, str]:
         return {
@@ -586,13 +606,7 @@ def create_auth_router(
             )
         auth.throttle.clear(client)
         token = auth.users.open_session(user)
-        answer = JSONResponse(
-            {
-                "authenticated": True,
-                **auth.build_auth_marker(),
-                **auth.user_payload(user),
-            }
-        )
+        answer = JSONResponse(auth.session_payload(user))
         auth.set_session_cookie(answer, token)
         return answer
 
@@ -615,13 +629,7 @@ def create_auth_router(
             raise HTTPException(status_code=401, detail="Admin-Token ist ungültig")
         auth.throttle.clear(client)
         session_token = auth.users.open_session_for(auth.token_session_key)
-        answer = JSONResponse(
-            {
-                "authenticated": True,
-                **auth.build_auth_marker(),
-                **auth.user_payload(auth.token_admin_user),
-            }
-        )
+        answer = JSONResponse(auth.session_payload(auth.token_admin_user))
         auth.set_session_cookie(answer, session_token)
         return answer
 
@@ -634,11 +642,7 @@ def create_auth_router(
 
     @router.get("/api/auth/me")
     async def get_me(request: Request):
-        user = auth.current_user(request)
-        marker = auth.build_auth_marker()
-        if user is None:
-            return {"authenticated": False, **marker}
-        return {"authenticated": True, **marker, **auth.user_payload(user)}
+        return auth.session_payload(auth.current_user(request))
 
     @router.post("/api/auth/password")
     async def post_password(payload: PasswordChange, http_request: Request):
@@ -667,13 +671,7 @@ def create_auth_router(
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         # Changing a password drops all sessions for the account; hand this browser a
         # fresh cookie so the page stays signed in.
-        answer = JSONResponse(
-            {
-                "authenticated": True,
-                **auth.build_auth_marker(),
-                **auth.user_payload(updated),
-            }
-        )
+        answer = JSONResponse(auth.session_payload(updated))
         auth.set_session_cookie(answer, auth.users.open_session(updated))
         return answer
 
@@ -808,6 +806,16 @@ def create_auth_router(
     async def post_user_role(username: str, payload: RoleUpdate):
         try:
             updated = auth.users.set_role(username, payload.role)
+        except AuthError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        return {"user": auth.user_payload(updated) | {"created_at": updated.created_at}}
+
+    @router.post("/api/users/{username}/play-mode")
+    async def post_user_play_mode(username: str, payload: PlayModeUpdate):
+        if not auth.require_auth:
+            raise HTTPException(status_code=403, detail="Anmeldung erforderlich")
+        try:
+            updated = auth.users.set_play_mode(username, payload.play_mode)
         except AuthError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         return {"user": auth.user_payload(updated) | {"created_at": updated.created_at}}

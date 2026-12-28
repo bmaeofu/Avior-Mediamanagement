@@ -1,6 +1,9 @@
 /// Accounts and the browser session cookie.
 
+import { DEFAULT_PLAY_TIMEZONE, playWindowBounds } from "./playWindow";
+
 export type Role = "admin" | "user_ti" | "user_ro";
+export type PlayMode = "smb" | "http";
 
 /// What a role is called on screen. The identifiers stay as they are in the
 /// environment, the database and the OIDC groups; only the label is readable.
@@ -31,8 +34,10 @@ export interface SessionUser {
   password_changed_at?: string | null;
   /// Days until the password expires; null means it never expires.
   password_expires_in_days?: number | null;
+  play_mode?: PlayMode;
   play_window_start?: string;
   play_window_end?: string;
+  play_timezone?: string;
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
@@ -60,8 +65,13 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 export async function fetchSession(): Promise<SessionUser | null> {
   const answer = await fetch("/api/auth/me", { headers: { Accept: "application/json" } });
   if (!answer.ok) return null;
-  const body = (await answer.json()) as { authenticated?: boolean } & Partial<SessionUser>;
+  const body = (await answer.json()) as { authenticated?: boolean } & SessionUser;
   if (!body.authenticated || !body.username || !body.role) return null;
+  return sessionUser(body);
+}
+
+function sessionUser(body: SessionUser): SessionUser {
+  const window = playWindowBounds(body.play_window_start, body.play_window_end);
   return {
     username: body.username,
     role: body.role,
@@ -73,8 +83,10 @@ export async function fetchSession(): Promise<SessionUser | null> {
     deploy_full: body.deploy_full,
     deploy_source: body.deploy_source,
     library: body.library,
-    play_window_start: body.play_window_start,
-    play_window_end: body.play_window_end,
+    play_mode: body.play_mode === "http" ? "http" : "smb",
+    play_window_start: window.start,
+    play_window_end: window.end,
+    play_timezone: body.play_timezone || DEFAULT_PLAY_TIMEZONE,
   };
 }
 
@@ -83,16 +95,7 @@ export async function login(username: string, password: string): Promise<Session
     method: "POST",
     body: JSON.stringify({ username, password }),
   });
-  return {
-    username: body.username,
-    role: body.role,
-    must_change_password: body.must_change_password,
-    source: body.source,
-    deploy: body.deploy,
-    deploy_full: body.deploy_full,
-    deploy_source: body.deploy_source,
-    library: body.library,
-  };
+  return sessionUser(body);
 }
 
 export async function loginWithToken(token: string): Promise<SessionUser> {
@@ -100,16 +103,7 @@ export async function loginWithToken(token: string): Promise<SessionUser> {
     method: "POST",
     body: JSON.stringify({ token }),
   });
-  return {
-    username: body.username,
-    role: body.role,
-    must_change_password: Boolean(body.must_change_password),
-    source: body.source,
-    deploy: body.deploy,
-    deploy_full: body.deploy_full,
-    deploy_source: body.deploy_source,
-    library: body.library,
-  };
+  return sessionUser(body);
 }
 
 export async function logout(): Promise<void> {
@@ -186,6 +180,14 @@ export async function setRole(username: string, role: Role): Promise<SessionUser
   const body = await request<{ user: SessionUser }>(
     `/api/users/${encodeURIComponent(username)}/role`,
     { method: "POST", body: JSON.stringify({ role }) },
+  );
+  return body.user;
+}
+
+export async function setPlayMode(username: string, mode: PlayMode): Promise<SessionUser> {
+  const body = await request<{ user: SessionUser }>(
+    `/api/users/${encodeURIComponent(username)}/play-mode`,
+    { method: "POST", body: JSON.stringify({ play_mode: mode }) },
   );
   return body.user;
 }

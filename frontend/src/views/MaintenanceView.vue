@@ -120,7 +120,8 @@ const recommendationProgress = computed(() => {
 
 function playTooltip(row: ScrapeDiscrepancyRow | null): string {
   if (!row) return t("Select a row first");
-  return core.playUrl(row) ? row.path : t("No playback target is configured");
+  if (core.canPlayLibrary(row)) return row.path;
+  return core.httpPlayMode.value ? t("The recording path is missing") : t("No playback target is configured");
 }
 
 function toggleRow(key: string | number, _row: ScrapeDiscrepancyRow, checked: boolean): void {
@@ -464,7 +465,7 @@ watch(
         <RowActionBtn
           tone="primary"
           icon="mdi-play"
-          :disabled="!selectedRow || !core.playUrl(selectedRow)"
+          :disabled="!selectedRow || !core.canPlayLibrary(selectedRow)"
           :title="playTooltip(selectedRow)"
           @click="playSelected"
         >

@@ -227,9 +227,10 @@ function playNewTitle(entry: ShortRow | null): string {
 
 function playExistingTitle(entry: ShortRow | null): string {
   if (!entry) return t("Select a row first");
-  return core.libraryPlayUrl(entry)
-    ? `${t("Play existing")}: ${entry.library_path ?? ""}`
-    : t("The library holds no copy of this recording");
+  if (!entry.library_path?.trim()) return t("The library holds no copy of this recording");
+  return core.canPlayExisting(entry)
+    ? `${t("Play existing")}: ${entry.library_path}`
+    : t("No playback target is configured");
 }
 
 function recinfoTitle(task: PoolTask, entry: ShortRow | null): string {
@@ -254,7 +255,7 @@ function onPlayNew(task: PoolTask): void {
 
 function onPlayExisting(task: PoolTask): void {
   const entry = activeRowFor(task);
-  if (entry && core.libraryPlayUrl(entry)) core.playLibrary(entry);
+  if (entry && core.canPlayExisting(entry)) void core.playLibrary(entry);
 }
 
 function onOpenRecinfo(task: PoolTask): void {
@@ -475,7 +476,7 @@ function startPoolMove(task: PoolTask, mode: "move" | "archive"): void {
           <RowActionBtn
             tone="neutral"
             icon="mdi-play-box-outline"
-            :disabled="!activeRowFor(task) || !core.libraryPlayUrl(activeRowFor(task)!)"
+            :disabled="!activeRowFor(task) || !core.canPlayExisting(activeRowFor(task)!)"
             :title="playExistingTitle(activeRowFor(task))"
             @click="onPlayExisting(task)"
           >

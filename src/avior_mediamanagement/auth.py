@@ -20,7 +20,7 @@ import secrets
 import re
 import sqlite3
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, time, timedelta, timezone
 from pathlib import Path
 from typing import Sequence
 
@@ -43,6 +43,28 @@ MINIMUM_PASSWORD_LENGTH = 8
 DEFAULT_ADMIN_USERNAME = "admin"
 DEFAULT_ADMIN_PASSWORD = "admin"
 
+_DEFAULT_PLAY_WINDOW = ("19:00", "22:30")
+_PLAY_TIME = re.compile(r"(?:[01][0-9]|2[0-3]):[0-5][0-9]")
+_USER_COLUMNS = (
+    "username, role, must_change_password, created_at, source, password_changed_at,"
+    " subject, email, groups, play_window_start, play_window_end, play_mode"
+)
+
+
+def _play_window(start: str, end: str) -> tuple[str, str]:
+    """Repair individual legacy bounds, then reject an empty or inverted window."""
+    if not _PLAY_TIME.fullmatch(start or ""):
+        start = _DEFAULT_PLAY_WINDOW[0]
+    if not _PLAY_TIME.fullmatch(end or ""):
+        end = _DEFAULT_PLAY_WINDOW[1]
+    return (start, end) if start < end else _DEFAULT_PLAY_WINDOW
+
+
+def within_play_window(now: time, start: str, end: str) -> bool:
+    """Check a service-local wall time against the daily [start, end) window."""
+    start, end = _play_window(start, end)
+    return start <= f"{now.hour:02}:{now.minute:02}" < end
+
 
 class AuthError(Exception):
     """A request the account rules refuse, with the text the caller shows."""
@@ -62,8 +84,9 @@ class User:
     email: str = ""
     groups: tuple[str, ...] = ()
     # Daily window in which this account may start a Media Library film.
-    play_window_start: str = "19:00"
-    play_window_end: str = "22:30"
+    play_window_start: str = _DEFAULT_PLAY_WINDOW[0]
+    play_window_end: str = _DEFAULT_PLAY_WINDOW[1]
+    play_mode: str = "smb"
 
     def identity(self) -> str:
         """Stable key for services behind this app: the provider subject, else the account."""
@@ -183,7 +206,8 @@ class UserStore:
                     must_change_password INTEGER NOT NULL DEFAULT 1,
                     created_at TEXT NOT NULL,
                     play_window_start TEXT NOT NULL DEFAULT '19:00',
-                    play_window_end TEXT NOT NULL DEFAULT '22:30'
+                    play_window_end TEXT NOT NULL DEFAULT '22:30',
+                    play_mode TEXT NOT NULL DEFAULT 'smb'
                 );
                 CREATE TABLE IF NOT EXISTS sessions (
                     token TEXT PRIMARY KEY,
@@ -224,6 +248,10 @@ class UserStore:
             if "play_window_end" not in columns:
                 connection.execute(
                     "ALTER TABLE users ADD COLUMN play_window_end TEXT NOT NULL DEFAULT '22:30'"
+                )
+            if "play_mode" not in columns:
+                connection.execute(
+                    "ALTER TABLE users ADD COLUMN play_mode TEXT NOT NULL DEFAULT 'smb'"
                 )
 
     def _connect(self) -> sqlite3.Connection:
@@ -269,9 +297,7 @@ class UserStore:
     def get(self, username: str) -> User | None:
         with self._connect() as connection:
             row = connection.execute(
-                "SELECT username, role, must_change_password, created_at, source,"
-                " password_changed_at, subject, email, groups, play_window_start,"
-                " play_window_end FROM users WHERE username = ?",
+                f"SELECT {_USER_COLUMNS} FROM users WHERE username = ?",
                 (username,),
             ).fetchone()
         return self._user(row) if row else None
@@ -279,16 +305,26 @@ class UserStore:
     def list(self) -> list[User]:
         with self._connect() as connection:
             rows = connection.execute(
-                "SELECT username, role, must_change_password, created_at, source,"
-                " password_changed_at, subject, email, groups, play_window_start,"
-                " play_window_end FROM users ORDER BY username"
+                f"SELECT {_USER_COLUMNS} FROM users ORDER BY username"
             ).fetchall()
         return [self._user(row) for row in rows]
 
+    def set_play_mode(self, username: str, mode: str) -> User:
+        if mode not in ("smb", "http"):
+            raise AuthError("Unbekannter Wiedergabemodus.")
+        with self._connect() as connection:
+            cursor = connection.execute(
+                "UPDATE users SET play_mode = ? WHERE username = ?", (mode, username)
+            )
+            if cursor.rowcount == 0:
+                raise AuthError(f"Den Benutzer {username} gibt es nicht.")
+        user = self.get(username)
+        assert user is not None
+        return user
+
     def set_play_window(self, username: str, start: str, end: str) -> User:
         """Set the daily Media Library play window (HH:MM, start before end)."""
-        pattern = r"([01]\d|2[0-3]):[0-5]\d"
-        if not re.fullmatch(pattern, start or "") or not re.fullmatch(pattern, end or ""):
+        if not _PLAY_TIME.fullmatch(start or "") or not _PLAY_TIME.fullmatch(end or ""):
             raise AuthError("Die Zeit muss im Format HH:MM vorliegen.")
         if not start < end:
             raise AuthError("Der Start des Zeitfensters muss vor dem Ende liegen.")
@@ -373,9 +409,7 @@ class UserStore:
     def verify(self, username: str, password: str) -> User | None:
         with self._connect() as connection:
             row = connection.execute(
-                "SELECT username, password, role, must_change_password, created_at,"
-                " source, password_changed_at, subject, email, groups"
-                " FROM users WHERE username = ?",
+                f"SELECT password, {_USER_COLUMNS} FROM users WHERE username = ?",
                 (username,),
             ).fetchone()
         if row is None or not _verify_password(password, row["password"]):
@@ -489,6 +523,10 @@ class UserStore:
     @staticmethod
     def _user(row: sqlite3.Row) -> User:
         keys = set(row.keys())
+        start, end = _play_window(
+            row["play_window_start"] if "play_window_start" in keys else "",
+            row["play_window_end"] if "play_window_end" in keys else "",
+        )
         return User(
             username=row["username"],
             role=row["role"],
@@ -501,14 +539,9 @@ class UserStore:
             subject=(row["subject"] if "subject" in keys else "") or "",
             email=(row["email"] if "email" in keys else "") or "",
             groups=_stored_groups(row["groups"] if "groups" in keys else None),
-            play_window_start=(
-                row["play_window_start"] if "play_window_start" in keys else ""
-            )
-            or "19:00",
-            play_window_end=(
-                row["play_window_end"] if "play_window_end" in keys else ""
-            )
-            or "22:30",
+            play_window_start=start,
+            play_window_end=end,
+            play_mode="http" if "play_mode" in keys and row["play_mode"] == "http" else "smb",
         )
 
     # --- sessions -----------------------------------------------------------

@@ -90,7 +90,8 @@ watch(
 
 function playTooltip(row: { path: string; play?: { name: string; url: string }[] } | null): string {
   if (!row) return t("Select a row first");
-  return core.playUrl(row) ? row.path : t("No playback target is configured");
+  if (core.canPlayLibrary(row)) return row.path;
+  return core.httpPlayMode.value ? t("The recording path is missing") : t("No playback target is configured");
 }
 
 const librarySections = computed(() => [
@@ -746,7 +747,7 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
             @update:model-value="(value) => onLibraryPageSizeChange(Number(value))"
           />
           <PlaybackTarget
-            v-if="core.playTargetNames.value.length"
+            v-if="!core.httpPlayMode.value && core.playTargetNames.value.length"
             v-model="core.playbackTarget.value"
             :targets="core.playTargetNames.value"
           />
@@ -900,7 +901,7 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
                 <RowActionBtn
                   tone="primary"
                   icon="mdi-play"
-                  :disabled="!selectedLibraryRow || !core.playUrl(selectedLibraryRow)"
+                  :disabled="!selectedLibraryRow || !core.canPlayLibrary(selectedLibraryRow)"
                   :title="playTooltip(selectedLibraryRow)"
                   @click="selectedLibraryRow && core.playLibraryGuarded(selectedLibraryRow)"
                 >
@@ -1018,9 +1019,9 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
                   <RowActionBtn
                     tone="primary"
                     icon="mdi-play"
-                    :disabled="!selectedPendingRow || !core.playUrl(selectedPendingRow)"
+                    :disabled="!selectedPendingRow || !core.canPlayLibrary(selectedPendingRow)"
                     :title="playTooltip(selectedPendingRow)"
-                    @click="selectedPendingRow && core.play(selectedPendingRow)"
+                    @click="selectedPendingRow && core.playLibraryGuarded(selectedPendingRow)"
                   >
                     {{ t("Play") }}
                   </RowActionBtn>
@@ -1985,7 +1986,7 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
       </v-card>
 
       <v-alert
-        v-if="!(config.config.value?.playback?.targets ?? []).length"
+        v-if="!core.httpPlayMode.value && !(config.config.value?.playback?.targets ?? []).length"
         type="info"
         variant="tonal"
         density="compact"
@@ -2060,7 +2061,7 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
                   <RowActionBtn
                     tone="primary"
                     icon="mdi-play"
-                    :disabled="!selectedSeriesEpisodeRow || !core.playUrl(selectedSeriesEpisodeRow)"
+                    :disabled="!selectedSeriesEpisodeRow || !core.canPlayLibrary(selectedSeriesEpisodeRow)"
                     :title="playTooltip(selectedSeriesEpisodeRow)"
                     @click="selectedSeriesEpisodeRow && core.playLibraryGuarded(selectedSeriesEpisodeRow)"
                   >
@@ -2154,7 +2155,7 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
                   }}
                 </StatusPill>
                 <PlaybackTarget
-                  v-if="core.playTargetNames.value.length"
+                  v-if="!core.httpPlayMode.value && core.playTargetNames.value.length"
                   v-model="core.playbackTarget.value"
                   :targets="core.playTargetNames.value"
                 />

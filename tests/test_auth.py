@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import sqlite3
+from datetime import time
 from pathlib import Path
 
 import httpx
@@ -19,6 +20,7 @@ from avior_mediamanagement.auth import (
     AuthError,
     UserStore,
     _hash_password,
+    within_play_window,
 )
 
 from tests.test_app import FakeAviorDb, FakeDvbms, empty_library, write_config
@@ -507,6 +509,109 @@ def test_only_an_admin_manages_accounts(tmp_path: Path) -> None:
     assert removed.status_code == 200
 
 
+def test_existing_accounts_keep_their_window_and_start_in_smb_mode(tmp_path: Path) -> None:
+    path = tmp_path / "users.sqlite"
+    with sqlite3.connect(path) as db:
+        db.execute(
+            "CREATE TABLE users (username TEXT PRIMARY KEY, password TEXT, role TEXT,"
+            " must_change_password INTEGER, created_at TEXT, play_window_start TEXT,"
+            " play_window_end TEXT)"
+        )
+        db.execute(
+            "INSERT INTO users VALUES ('reader', ?, ?, 0, '', '08:00', '10:00')",
+            (_hash_password("reader-pass"), ROLE_RO),
+        )
+    store = UserStore(path)
+    reader = store.verify("reader", "reader-pass")
+    assert reader is not None
+    assert (reader.play_mode, reader.play_window_start, reader.play_window_end) == (
+        "smb", "08:00", "10:00"
+    )
+    store.set_play_mode("reader", "http")
+    assert UserStore(path).list()[0].play_mode == "http"
+    assert store.set_play_mode("reader", "smb").play_mode == "smb"
+
+
+def test_play_window_is_half_open_and_normalizes_legacy_bounds(tmp_path: Path) -> None:
+    assert within_play_window(time(8), "08:00", "10:00")
+    assert within_play_window(time(9, 59, 59), "08:00", "10:00")
+    assert not within_play_window(time(10), "08:00", "10:00")
+    assert not within_play_window(time(7, 59), "08:00", "10:00")
+    path = tmp_path / "users.sqlite"
+    store = UserStore(path)
+    store.create("reader", "reader-pass", ROLE_RO)
+    for start, end, expected in (
+        ("", "21:00", ("19:00", "21:00")),
+        ("18:00", "24:00", ("18:00", "22:30")),
+        ("10:00", "10:00", ("19:00", "22:30")),
+        ("23:00", "02:00", ("19:00", "22:30")),
+        ("9:00", "21:60", ("19:00", "22:30")),
+    ):
+        with pytest.raises(AuthError):
+            store.set_play_window("reader", start, end)
+        with sqlite3.connect(path) as db:
+            db.execute("UPDATE users SET play_window_start = ?, play_window_end = ?", (start, end))
+        reader = store.get("reader")
+        assert reader is not None
+        assert (reader.play_window_start, reader.play_window_end) == expected
+        assert within_play_window(time.fromisoformat(expected[0]), start, end)
+        assert not within_play_window(time.fromisoformat(expected[1]), start, end)
+        assert not within_play_window(time(12), start, end)
+
+
+def test_play_mode_requires_admin_and_reaches_login_and_session(tmp_path: Path) -> None:
+    app = make_app(tmp_path)
+    for role in (ROLE_RO, ROLE_TI):
+        app.state.users.create(role, "reader-pass", role, must_change_password=False)
+    app.state.users.set_play_window(ROLE_RO, "08:00", "10:00")
+
+    async def scenario(web):
+        for role in (ROLE_RO, ROLE_TI):
+            login = await web.post(
+                "/api/auth/login", json={"username": role, "password": "reader-pass"}
+            )
+            assert login.json()["play_mode"] == "smb"
+            denied = await web.post(f"/api/users/{role}/play-mode", json={"play_mode": "http"})
+            assert denied.status_code == 403
+            await web.post("/api/auth/logout")
+        await web.post("/api/auth/login", json={"username": "admin", "password": ADMIN_PASSWORD})
+        for username, mode in ((ROLE_RO, "HTTP"), ("missing", "http")):
+            invalid = await web.post(f"/api/users/{username}/play-mode", json={"play_mode": mode})
+            assert invalid.status_code == 422
+        updated = await web.post(f"/api/users/{ROLE_RO}/play-mode", json={"play_mode": "http"})
+        assert updated.json()["user"]["play_mode"] == "http"
+        await web.post("/api/auth/logout")
+        login = await web.post(
+            "/api/auth/login", json={"username": ROLE_RO, "password": "reader-pass"}
+        )
+        for response in (login, await web.get("/api/auth/me")):
+            session = response.json()
+            assert session["play_mode"] == "http"
+            assert session["play_window_start"] == "08:00"
+            assert session["play_window_end"] == "10:00"
+            assert session["play_timezone"] == "Europe/Berlin"
+
+    run(app, scenario)
+
+
+def test_auth_disabled_does_not_offer_http_playback(tmp_path: Path) -> None:
+    from avior_mediamanagement.auth_service import AuthService
+    from avior_mediamanagement.oidc import OidcSettings
+
+    store = UserStore(tmp_path / "users.sqlite")
+    store.create("reader", "reader-pass", ROLE_RO)
+    reader = store.set_play_mode("reader", "http")
+    auth = AuthService(
+        users=store,
+        oidc_settings=OidcSettings.from_environment({}),
+        require_auth=False,
+        play_timezone_getter=lambda: "Asia/Tokyo",
+    )
+    payload = auth.user_payload(reader)
+    assert payload["play_mode"] == "smb"
+    assert payload["play_timezone"] == "Asia/Tokyo"
+
+
 @pytest.mark.slow
 def test_an_admin_sets_the_per_user_play_window(tmp_path: Path) -> None:
     app = make_app(tmp_path)
@@ -871,6 +976,12 @@ def test_admin_token_signs_in_and_invalidates_on_rotation(
     assert good.status_code == 200
     assert good.json()["role"] == ROLE_ADMIN
     assert good.json()["source"] == "token"
+    for response in (good, me):
+        session = response.json()
+        assert session["play_mode"] == "smb"
+        assert session["play_window_start"] == "19:00"
+        assert session["play_window_end"] == "22:30"
+        assert session["play_timezone"] == "Europe/Berlin"
     assert me.json()["authenticated"] is True
     assert me.json()["role"] == ROLE_ADMIN
     assert users_resp.status_code == 200

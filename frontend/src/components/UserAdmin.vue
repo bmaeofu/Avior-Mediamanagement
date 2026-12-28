@@ -14,13 +14,16 @@ import {
   roleLabel,
   savePasswordPolicy,
   setRole,
+  setPlayMode,
   setPlayWindow,
   type PasswordPolicy,
+  type PlayMode,
   type Role,
   type SessionUser,
 } from "../auth";
 import { APP_STATE_KEY } from "../composables/useAppState";
 import { t, tServer } from "../i18n";
+import { playWindowBounds } from "../playWindow";
 import {
   ConfirmDialog,
   DataTable,
@@ -67,6 +70,11 @@ const roles = computed(() =>
   })),
 );
 
+const playModes = computed(() => [
+  { title: "SMB", value: "smb" },
+  { title: t("HTTP stream"), value: "http" },
+] as const);
+
 function roleTone(value: Role): StatusTone {
   if (value === "admin") return "primary";
   if (value === "user_ti") return "info";
@@ -100,6 +108,12 @@ const accountColumns = computed<DataTableColumn<SessionUser>[]>(() => [
     sortBy: (user) => user.password_expires_in_days ?? null,
   },
   {
+    key: "play_mode",
+    label: t("Playback mode"),
+    minWidth: "160px",
+    sortBy: (user) => user.play_mode ?? "smb",
+  },
+  {
     key: "play_window",
     label: t("Play window"),
     nowrap: true,
@@ -115,7 +129,7 @@ async function load(): Promise<void> {
     playWindowDrafts.value = Object.fromEntries(
       users.value.map((user) => [
         user.username,
-        { start: user.play_window_start ?? "19:00", end: user.play_window_end ?? "22:30" },
+        playWindowBounds(user.play_window_start, user.play_window_end),
       ]),
     );
     policy.value = await fetchPasswordPolicy();
@@ -127,23 +141,35 @@ async function load(): Promise<void> {
   }
 }
 
-async function savePlayWindow(user: SessionUser): Promise<void> {
+function savePlayWindow(user: SessionUser): void {
   const draft = playWindowDrafts.value[user.username];
   if (!draft) return;
+  void savePlayback(
+    () => setPlayWindow(user.username, draft.start, draft.end),
+    t("Play window saved for {name}.", { name: user.username }),
+  );
+}
+
+function savePlayMode(user: SessionUser, mode: PlayMode): void {
+  if (mode === (user.play_mode ?? "smb")) return;
+  void savePlayback(
+    () => setPlayMode(user.username, mode),
+    t("Playback mode saved for {name}.", { name: user.username }),
+  );
+}
+
+async function savePlayback(save: () => Promise<SessionUser>, message: string): Promise<void> {
   error.value = "";
   notice.value = "";
   busy.value = true;
   try {
-    const updated = await setPlayWindow(user.username, draft.start, draft.end);
-    users.value = users.value.map((entry) =>
-      entry.username === updated.username ? { ...entry, ...updated } : entry,
-    );
+    const updated = await save();
+    const row = users.value.find((entry) => entry.username === updated.username);
+    if (row) Object.assign(row, updated);
     if (updated.username === currentUsername.value) {
-      // The guard reads the session snapshot; refresh it so the new
-      // window applies without a re-login.
-      void appState?.core.initSession();
+      await appState?.core.initSession();
     }
-    notice.value = t("Play window saved for {name}.", { name: user.username });
+    notice.value = message;
   } catch (caught) {
     error.value = caught instanceof Error ? caught.message : String(caught);
   } finally {
@@ -357,6 +383,19 @@ onMounted(load);
           {{ expiryLabel(row) }}
         </template>
 
+        <template #cell-play_mode="{ row }">
+          <v-select
+            :model-value="row.play_mode ?? 'smb'"
+            :items="playModes"
+            :disabled="busy"
+            density="compact"
+            hide-details
+            variant="plain"
+            :aria-label="t('Playback mode for {name}', { name: row.username })"
+            @update:model-value="(value) => value && savePlayMode(row, value)"
+          />
+        </template>
+
         <template #cell-play_window="{ row }">
           <span class="play-window-cell">
             <input
@@ -372,7 +411,7 @@ onMounted(load);
               type="time"
               :aria-label="t('Play window end')"
             />
-            <RowActionBtn icon="mdi-content-save-outline" :title="t('Save')" @click="savePlayWindow(row)">
+            <RowActionBtn icon="mdi-content-save-outline" :disabled="busy" :title="t('Save')" @click="savePlayWindow(row)">
               {{ t("Save") }}
             </RowActionBtn>
           </span>
