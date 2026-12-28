@@ -42,9 +42,12 @@ import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
-from collections.abc import Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
+from functools import wraps
 from html import unescape
 from pathlib import Path
 
@@ -311,10 +314,11 @@ def _markdown_text(value: str) -> str:
 
 def _imdb_series_id(markdown: str, name: str) -> str | None:
     wanted = episode_title_key(name)
-    for match in _IMDB_TITLE_LINK.finditer(markdown):
-        if episode_title_key(match.group("title")) == wanted:
-            return match.group("id")
-    return None
+    ids = {
+        match.group("id") for match in _IMDB_TITLE_LINK.finditer(markdown)
+        if wanted and episode_title_key(_markdown_text(match.group("title"))) == wanted
+    }
+    return next(iter(ids)) if len(ids) == 1 else None
 
 
 def fetch_imdb(
@@ -403,6 +407,65 @@ def parse_imdb_rating(markdown: str) -> tuple[float, int | None] | None:
                                        if anchor else markdown))
 
 
+@dataclass
+class _RatingRun:
+    cache: dict
+    episodes: Mapping[str, Iterable[str]]
+
+
+_rating_run: ContextVar[_RatingRun | None] = ContextVar("rating_run", default=None)
+
+
+@contextmanager
+def rating_lookup_run(
+    episode_titles: Mapping[str, Iterable[str]] | None = None,
+) -> Iterator[None]:
+    """Share compact provider results, including misses, for one serial job."""
+    token = _rating_run.set(_RatingRun({}, episode_titles or {}))
+    try:
+        yield
+    finally:
+        _rating_run.reset(token)
+
+
+def _once_per_run(fetch):
+    @wraps(fetch)
+    def lookup(*args, **kwargs):
+        run = _rating_run.get()
+        if run is None:
+            return fetch(*args, **kwargs)
+        key = (fetch, args, tuple(kwargs.items()))
+        if key not in run.cache:
+            run.cache[key] = fetch(*args, **kwargs)
+        return run.cache[key]
+
+    return lookup
+
+
+@dataclass(frozen=True)
+class _SeriesHit:
+    label: str
+    imdb_id: str | None
+    year: str = ""
+    original: str = ""
+    tmdb_id: int | None = None
+    maze_id: int | None = None
+
+
+def _year(value: object) -> str:
+    match = re.match(r"(?:19|20)\d{2}\b", str(value))
+    return match[0] if match else ""
+
+
+def _title_and_year(name: str) -> tuple[str, str]:
+    match = re.fullmatch(r"(.+?)\s*[\[(]((?:19|20)\d{2})[\])]", name.strip())
+    return (match[1], match[2]) if match else (name.strip(), "")
+
+
+def _tt_id(value: object) -> str | None:
+    return value if isinstance(value, str) and re.fullmatch(r"tt\d+", value) else None
+
+
 def _omdb_rating_from_payload(data: object) -> dict[str, object] | None:
     if not isinstance(data, dict) or data.get("Response") != "True":
         return None
@@ -439,78 +502,71 @@ def _omdb_get(params: str, timeout: float) -> dict[str, object] | None:
     return data if isinstance(data, dict) else None
 
 
-def _omdb_rating_by_title(name: str, timeout: float) -> dict[str, object] | None:
-    """OMDb exact-title lookup (``t=``), then an exact-title search hit (``s=``)."""
-    quoted = urllib.parse.quote(name)
-    by_title = _omdb_rating_from_payload(
-        _omdb_get(f"t={quoted}&type=series", timeout)
-    )
-    if by_title is not None:
-        return by_title
-    search = _omdb_get(f"s={quoted}&type=series", timeout)
-    entries = search.get("Search") if isinstance(search, dict) else None
-    if isinstance(entries, list):
-        for entry in entries:
-            if (
-                isinstance(entry, dict)
-                and str(entry.get("Title") or "").casefold() == name.casefold()
-                and entry.get("imdbID")
-            ):
-                return _omdb_rating_by_id(str(entry["imdbID"]), timeout)
-    return None
+@_once_per_run
+def _omdb_matches(name: str, timeout: float) -> list[_SeriesHit]:
+    # The t= endpoint returns one preferred hit even for remakes.
+    search = _omdb_get(f"s={urllib.parse.quote(name)}&type=series", timeout)
+    entries = search.get("Search") if search else None
+    if not isinstance(entries, list):
+        return []
+    hits = [
+        _SeriesHit(str(row["Title"]), _tt_id(row.get("imdbID")), _year(row.get("Year")))
+        for row in entries if isinstance(row, dict) and row.get("Title")
+        and row.get("Type", "series") == "series"
+    ]
+    total = str(search.get("totalResults", ""))
+    if total.isdigit() and int(total) > len(entries):
+        # A partial page cannot establish uniqueness.
+        hits.append(_SeriesHit(name, None))
+    return hits
 
 
 def _omdb_rating_by_id(series_id: str, timeout: float) -> dict[str, object] | None:
-    return _omdb_rating_from_payload(_omdb_get(f"i={series_id}", timeout))
-
-
-def _exact_tv_id(name: str, key: str, timeout: float) -> int | None:
-    """TMDB TV id via exact name/original_name search, else None."""
-    try:
-        results = json.loads(
-            _get(
-                "https://api.themoviedb.org/3/search/tv?query="
-                + urllib.parse.quote(name)
-                + f"&include_adult=false&api_key={key}",
-                timeout,
-            )
-        ).get("results")
-    except (urllib.error.URLError, OSError, TimeoutError, ValueError, AttributeError):
+    data = _omdb_get(f"i={series_id}", timeout)
+    if not data or data.get("imdbID") != series_id or data.get("Type", "series") != "series":
         return None
-    if not isinstance(results, list):
-        return None
-    wanted = name.casefold()
-    for result in results:
-        if not isinstance(result, dict):
-            continue
-        labels = {
-            str(result.get("name") or "").casefold(),
-            str(result.get("original_name") or "").casefold(),
-        }
-        if wanted in labels and result.get("id"):
-            return int(result["id"])
-    return None
+    return _omdb_rating_from_payload(data)
 
 
-def _tmdb_imdb_id(name: str, timeout: float) -> str | None:
-    """IMDb tt id via TMDB TV search by exact name/original_name, else None."""
+@_once_per_run
+def _tmdb_matches(name: str, timeout: float) -> list[_SeriesHit]:
     key = os.getenv("TMDB_API_KEY", "").strip()
     if not key:
-        return None
-    tmdb_id = _exact_tv_id(name, key, timeout)
-    if tmdb_id is None:
-        return None
+        return []
     try:
-        external = json.loads(
-            _get(
-                f"https://api.themoviedb.org/3/tv/{tmdb_id}/external_ids?api_key={key}",
-                timeout,
-            )
+        data = json.loads(_get(
+            "https://api.themoviedb.org/3/search/tv?query="
+            + urllib.parse.quote(name) + f"&include_adult=false&api_key={key}",
+            timeout,
+        ))
+    except (OSError, ValueError):
+        return []
+    if not isinstance(data, dict) or not isinstance(data.get("results"), list):
+        return []
+    hits = [
+        _SeriesHit(
+            str(row.get("name") or ""), None, _year(row.get("first_air_date")),
+            str(row.get("original_name") or ""), tmdb_id=int(row["id"]),
         )
-    except (urllib.error.URLError, OSError, TimeoutError, ValueError):
+        for row in data["results"]
+        if isinstance(row, dict) and str(row.get("id")).isdigit()
+    ]
+    if isinstance(data.get("total_pages"), int) and data["total_pages"] > 1:
+        hits.append(_SeriesHit(name, None))
+    return hits
+
+
+@_once_per_run
+def _tmdb_imdb_id(tmdb_id: int, timeout: float) -> str | None:
+    key = os.getenv("TMDB_API_KEY", "").strip()
+    try:
+        external = json.loads(_get(
+            f"https://api.themoviedb.org/3/tv/{tmdb_id}/external_ids?api_key={key}",
+            timeout,
+        ))
+    except (OSError, ValueError):
         return None
-    imdb_id = external.get("imdb_id") if isinstance(external, dict) else None
-    return str(imdb_id) if imdb_id else None
+    return _tt_id(external.get("imdb_id")) if isinstance(external, dict) else None
 
 
 def fetch_tv_genres(name: str, timeout: float) -> list[str] | None:
@@ -518,9 +574,15 @@ def fetch_tv_genres(name: str, timeout: float) -> list[str] | None:
     key = os.getenv("TMDB_API_KEY", "").strip()
     if not key:
         return None
-    tmdb_id = _exact_tv_id(name, key, timeout)
-    if tmdb_id is None:
+    title, year = _title_and_year(name)
+    ids = {
+        hit.tmdb_id for hit in _tmdb_matches(title, timeout)
+        if title.casefold() in (hit.label.casefold(), hit.original.casefold())
+        and (not year or hit.year == year)
+    }
+    if len(ids) != 1 or None in ids:
         return None
+    tmdb_id = ids.pop()
     try:
         details = json.loads(
             _get(f"https://api.themoviedb.org/3/tv/{tmdb_id}?api_key={key}", timeout)
@@ -538,12 +600,18 @@ def fetch_tv_genres(name: str, timeout: float) -> list[str] | None:
     return names or None
 
 
+@_once_per_run
 def _cinemeta_rating(series_id: str, timeout: float) -> dict[str, object] | None:
     """IMDb rating from Cinemeta's meta for a tt id (no vote count there)."""
     try:
-        meta = json.loads(
+        data = json.loads(
             _get(f"https://v3-cinemeta.strem.io/meta/series/{series_id}.json", timeout)
-        ).get("meta") or {}
+        )
+        meta = data.get("meta") if isinstance(data, dict) else None
+        if not isinstance(meta, dict) or meta.get("id", series_id) != series_id:
+            return None
+        if meta.get("type", "series") != "series":
+            return None
         rating = float(meta["imdbRating"])
     except (urllib.error.URLError, OSError, TimeoutError, ValueError, KeyError, TypeError):
         return None
@@ -557,8 +625,8 @@ def _cinemeta_rating(series_id: str, timeout: float) -> dict[str, object] | None
     }
 
 
-def _tvmaze_matches(name: str, timeout: float) -> list[dict[str, object]]:
-    """TVMaze search hits as ``{label, imdb_id}`` (imdb_id may be missing)."""
+@_once_per_run
+def _tvmaze_matches(name: str, timeout: float) -> list[_SeriesHit]:
     try:
         results = json.loads(
             _get(
@@ -571,27 +639,49 @@ def _tvmaze_matches(name: str, timeout: float) -> list[dict[str, object]]:
         return []
     if not isinstance(results, list):
         return []
-    matches: list[dict[str, object]] = []
+    matches = []
     for item in results:
         show = item.get("show") if isinstance(item, dict) else None
         if not isinstance(show, dict) or not show.get("name"):
             continue
-        matches.append(
-            {
-                "label": str(show["name"]),
-                "imdb_id": str((show.get("externals") or {}).get("imdb") or "") or None,
-            }
-        )
+        external = show.get("externals")
+        matches.append(_SeriesHit(
+            str(show["name"]),
+            _tt_id(external.get("imdb")) if isinstance(external, dict) else None,
+            _year(show.get("premiered")),
+            maze_id=show.get("id") if isinstance(show.get("id"), int) else None,
+        ))
     return matches
 
 
-def _tvmaze_imdb_id(name: str, timeout: float) -> str | None:
-    """IMDb tt id from TVMaze by exact series-name match, else None."""
-    wanted = name.casefold()
-    for match in _tvmaze_matches(name, timeout):
-        if str(match["label"]).casefold() == wanted and match.get("imdb_id"):
-            return str(match["imdb_id"])
-    return None
+@_once_per_run
+def _imdb_matches(name: str, timeout: float) -> list[_SeriesHit]:
+    try:
+        search = _get_imdb(_IMDB_FIND.format(urllib.parse.quote(name)), timeout)
+    except (OSError, ValueError):
+        return []
+    hits = []
+    for match in _IMDB_TITLE_LINK.finditer(search):
+        title, year = _title_and_year(_markdown_text(match.group("title")))
+        if not year:
+            suffix = re.match(r"[^)]*\)\s*\(?((?:19|20)\d{2})\b", search[match.end():match.end()+100])
+            year = suffix[1] if suffix else ""
+        hits.append(_SeriesHit(title, match.group("id"), year))
+    return hits
+
+
+@_once_per_run
+def _maze_episode_keys(maze_id: int, timeout: float) -> set[str]:
+    try:
+        rows = json.loads(_get(f"https://api.tvmaze.com/shows/{maze_id}/episodes", timeout))
+    except (OSError, ValueError):
+        return set()
+    if not isinstance(rows, list):
+        return set()
+    return {
+        episode_title_key(row["name"]) for row in rows
+        if isinstance(row, dict) and isinstance(row.get("name"), str)
+    }
 
 
 def _suggestion_match(wanted: str, label: str) -> bool:
@@ -642,6 +732,7 @@ def _name_variants(name: str) -> list[str]:
     return result
 
 
+@rating_lookup_run()
 def rating_title_suggestions(
     name: str,
     timeout: float,
@@ -676,24 +767,21 @@ def rating_title_suggestions(
         )
 
     for variant in _name_variants(name):
-        try:
-            search = _get_imdb(_IMDB_FIND.format(urllib.parse.quote(variant)), timeout)
-        except (urllib.error.URLError, OSError, TimeoutError, ValueError):
-            search = ""
-        for match in _IMDB_TITLE_LINK.finditer(search):
-            label = _markdown_text(match.group("title"))
-            if _suggestion_match(variant, label):
-                add(variant, label, match.group("id"), "imdb")
-        for match in _tvmaze_matches(variant, timeout):
-            label = str(match["label"])
-            if _suggestion_match(variant, label):
-                add(variant, label, match.get("imdb_id"), "tvmaze")
+        for source, fetch in (("imdb", _imdb_matches), ("tvmaze", _tvmaze_matches)):
+            for hit in fetch(variant, timeout):
+                if _suggestion_match(variant, hit.label):
+                    label = f"{hit.label} ({hit.year})" if hit.year else hit.label
+                    add(variant, label, hit.imdb_id, source)
     if isinstance(llm_names, (list, tuple)):
         for llm_name in llm_names:
             if not isinstance(llm_name, str) or not llm_name.strip():
                 continue
             title = llm_name.strip()[:120]
-            add(title, title, _tvmaze_imdb_id(title, timeout), "llm")
+            ids = {
+                hit.imdb_id for hit in _tvmaze_matches(title, timeout)
+                if hit.label.casefold() == title.casefold()
+            }
+            add(title, title, ids.pop() if len(ids) == 1 else None, "llm")
 
     candidates.sort(
         key=lambda item: (
@@ -711,11 +799,14 @@ def rating_title_suggestions(
     return candidates
 
 
+@_once_per_run
 def fetch_rating_by_imdb_id(
     series_id: str, timeout: float
 ) -> dict[str, object] | None:
     """One series' IMDb rating by tt id: OMDB first (when keyed), then the
     IMDb page, then Cinemeta."""
+    if not _tt_id(series_id):
+        return None
     by_omdb = _omdb_rating_by_id(series_id, timeout)
     if by_omdb is not None:
         return by_omdb
@@ -737,38 +828,80 @@ def fetch_rating_by_imdb_id(
     return _cinemeta_rating(series_id, timeout)
 
 
-def fetch_imdb_rating(
-    name: str, timeout: float
-) -> dict[str, object] | None:
-    """One series' IMDb rating by exact title search.
+def _resolve_rating_id(
+    name: str, timeout: float, variants: Iterable[str], episode_titles: Iterable[str],
+) -> str | None:
+    """Search terms discover candidates; only the library identity verifies them."""
+    title, year = _title_and_year(name)
+    wanted = title.casefold()
+    if not wanted:
+        return None
+    years: dict[str, set[str]] = {}
+    maze: dict[str, int] = {}
+    alternatives: set[str] = set()
+    for query in dict.fromkeys([title, *variants]):
+        for search in (_omdb_matches, _tmdb_matches, _imdb_matches, _tvmaze_matches):
+            for hit in search(query, timeout):
+                if year and hit.year and year != hit.year:
+                    continue
+                labels = (hit.label.casefold(), hit.original.casefold())
+                if hit.maze_id and hit.imdb_id:
+                    maze[hit.imdb_id] = hit.maze_id
+                if wanted not in labels:
+                    if query.casefold() in labels and hit.maze_id and hit.imdb_id:
+                        if not year or hit.year == year:
+                            alternatives.add(hit.imdb_id)
+                    continue
+                imdb_id = _tmdb_imdb_id(hit.tmdb_id, timeout) if hit.tmdb_id else hit.imdb_id
+                if not imdb_id:
+                    # An ungrounded homonym or truncated page prevents proof.
+                    return None
+                years.setdefault(imdb_id, set()).add(hit.year)
+            if query == title and year and len(years) == 1:
+                series_id = next(iter(years))
+                if year in years[series_id]:
+                    return series_id
+        # A looser search must not erase ambiguity in the original result.
+        # If direct lookup failed, compare *all* alternate search terms.
+        if query == title and years:
+            break
 
-    Order: OMDB API by title (when ``OMDB_API_KEY`` is set), TMDB name →
-    tt id → OMDB/Cinemeta, then the Jina-reader IMDb page with TVMaze →
-    Cinemeta fallback (IMDb currently human-checks the reader from some
-    networks).
-    """
-    by_omdb = _omdb_rating_by_title(name, timeout)
-    if by_omdb is not None:
-        return by_omdb
-    tmdb_id = _tmdb_imdb_id(name, timeout)
-    if tmdb_id is not None:
-        by_tmdb = fetch_rating_by_imdb_id(tmdb_id, timeout)
-        if by_tmdb is not None:
-            return by_tmdb
-    series_id: str | None = None
-    try:
-        search = _get_imdb(_IMDB_FIND.format(urllib.parse.quote(name)), timeout)
-        series_id = _imdb_series_id(search, name)
-    except (urllib.error.URLError, OSError, TimeoutError, ValueError):
-        series_id = None
-    if series_id is not None:
-        by_id = fetch_rating_by_imdb_id(series_id, timeout)
-        if by_id is not None:
-            return by_id
-    tvmaze_id = _tvmaze_imdb_id(name, timeout)
-    if tvmaze_id is not None and tvmaze_id != series_id:
-        return _cinemeta_rating(tvmaze_id, timeout)
-    return None
+    if len(years) == 1:
+        series_id = next(iter(years))
+        return series_id if not year or year in years[series_id] else None
+
+    # A translated title can be corroborated by the actual recording titles.
+    # Require two distinct non-generic episodes, and compare every homonym.
+    possible = set(years) or alternatives
+    if not possible or not possible.issubset(maze):
+        return None
+    local = {
+        key for text in episode_titles if (key := episode_title_key(text))
+        and not re.fullmatch(r"(?:pilot|(?:episode|folge|teil) ?\d+|\d+)", key)
+    }
+    if len(local) < 2:
+        return None
+    verified = []
+    for series_id in possible:
+        remote = _maze_episode_keys(maze[series_id], timeout)
+        if not remote:
+            return None
+        if len(local.intersection(remote)) >= 2:
+            if not year or not years or year in years[series_id]:
+                verified.append(series_id)
+    return verified[0] if len(verified) == 1 else None
+
+
+def fetch_imdb_rating(
+    name: str,
+    timeout: float,
+    *,
+    variants: Iterable[str] = (),
+    episode_titles: Iterable[str] = (),
+) -> dict[str, object] | None:
+    """Rate only a verified series identity, never a preferred search hit."""
+    series_id = _resolve_rating_id(name, timeout, variants, episode_titles)
+    return fetch_rating_by_imdb_id(series_id, timeout) if series_id else None
 
 
 def _has_season_info(entries: list[dict[str, object]]) -> bool:
@@ -1212,84 +1345,46 @@ class SeriesRatingCatalog:
         instead of the series name; ``imdb_id`` (``tt…``) skips the search.
         The result is always cached under the series' own key and name.
         """
-        if not series_key or not name:
-            return None
-        cached = self.get(series_key)
-        if cached is not None:
-            return cached
-        try:
-            if imdb_id:
-                found = fetch_rating_by_imdb_id(imdb_id, self.timeout)
-            else:
-                found = fetch_imdb_rating(query_name or name, self.timeout)
-        except (urllib.error.URLError, OSError, TimeoutError, ValueError):
-            return None
-        if found is None:
-            return None
-        return self._store_found(series_key, name, found)
+        return self._fetch_verified(series_key, name, (), query_name, imdb_id)
 
     def fetch_and_store_with_candidates(
         self, series_key: str, name: str
     ) -> dict[str, object] | None:
-        """Bulk-prefill fetch: direct lookup first, then grounded suggestions.
-
-        Only candidates carrying a tt id are fetched by id (plus at most three
-        query-only variants by name), so a merely similar title can never
-        attach another series' rating; unresolved series stay unrated for the
-        manual per-series dialog.
-        """
-        cached = self.get(series_key)
-        if cached is not None:
-            return cached
-        direct = self.fetch_and_store(series_key, name)
-        if direct is not None:
-            return direct
-        try:
-            candidates = rating_title_suggestions(name, self.timeout)
-        except Exception:  # noqa: BLE001 - suggestions are best-effort in bulk
-            return None
-        query_attempts = 0
-        for candidate in candidates:
-            imdb_id = candidate.get("imdb_id")
-            found = None
-            try:
-                if imdb_id:
-                    found = fetch_rating_by_imdb_id(str(imdb_id), self.timeout)
-                elif query_attempts < 3 and str(candidate.get("query") or "") not in ("", name):
-                    query_attempts += 1
-                    found = fetch_imdb_rating(str(candidate["query"]), self.timeout)
-            except (urllib.error.URLError, OSError, TimeoutError, ValueError):
-                found = None
-            if found is not None:
-                return self._store_found(series_key, name, found)
-        return None
+        """Try deterministic variants without previewing or rating suggestions."""
+        return self._fetch_verified(series_key, name, _name_variants(name))
 
     def fetch_and_store_with_titles(
         self, series_key: str, name: str, titles: object
     ) -> dict[str, object] | None:
-        """Fetch by alternate/original titles (e.g. LLM proposals), in order.
+        """LLM proposals are search terms, never assertions of identity."""
+        if not isinstance(titles, (list, tuple)):
+            return None
+        variants = [title.strip() for title in titles[:4] if isinstance(title, str) and title.strip()]
+        if not variants:
+            return None
+        # The second phase may add evidence, not discard competing first-phase hits.
+        return self._fetch_verified(series_key, name, [*_name_variants(name), *variants])
 
-        Each title goes through the exact-match lookup; the first grounded
-        hit is cached under the series' own key. Used by the bulk prefill for
-        series whose own name found nothing.
-        """
+    def _fetch_verified(
+        self, series_key: str, name: str, variants: Iterable[str],
+        query_name: str | None = None, imdb_id: str | None = None,
+    ) -> dict[str, object] | None:
         if not series_key or not name:
             return None
         cached = self.get(series_key)
         if cached is not None:
             return cached
-        if not isinstance(titles, (list, tuple)):
-            return None
-        for title in titles[:4]:
-            if not isinstance(title, str) or not title.strip() or title.strip() == name:
-                continue
-            try:
-                found = fetch_imdb_rating(title.strip(), self.timeout)
-            except (urllib.error.URLError, OSError, TimeoutError, ValueError):
-                found = None
-            if found is not None:
-                return self._store_found(series_key, name, found)
-        return None
+        run = _rating_run.get()
+        episodes = run.episodes.get(series_key, ()) if run else ()
+        if imdb_id:
+            found = fetch_rating_by_imdb_id(imdb_id, self.timeout)
+        elif query_name or not (variants or episodes):
+            found = fetch_imdb_rating(query_name or name, self.timeout)
+        else:
+            found = fetch_imdb_rating(
+                name, self.timeout, variants=variants, episode_titles=episodes
+            )
+        return self._store_found(series_key, name, found) if found else None
 
     def _store_found(
         self, series_key: str, name: str, found: Mapping[str, object]

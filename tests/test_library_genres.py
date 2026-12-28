@@ -152,14 +152,32 @@ def test_content_genre_options_come_from_the_whole_index(tmp_path: Path) -> None
     assert index.content_genres() == ["Drama", "Krimi"]
 
 
-def test_llm_genre_cache_is_per_model(tmp_path: Path) -> None:
+def test_llm_genre_cache_batches_by_model_and_version(tmp_path: Path, monkeypatch) -> None:
+    import sqlite3
     from avior_mediamanagement.library_metadata import LibraryMetadataIndex
 
     index = LibraryMetadataIndex(tmp_path / "meta.sqlite")
-    assert index.llm_genre("tatort", "modell-a") is None
-    index.set_llm_genre("tatort", "modell-a", ["Krimi"])
-    assert index.llm_genre("tatort", "modell-a") == ["Krimi"]
-    assert index.llm_genre("tatort", "modell-b") is None
+    keys = [f"series-{i}" for i in range(1100)]
+    statements = []
+    connect = sqlite3.connect
+
+    def traced_connect(path):
+        connection = connect(path)
+        connection.set_trace_callback(statements.append)
+        return connection
+
+    monkeypatch.setattr(sqlite3, "connect", traced_connect)
+    index.set_llm_genres_batch([
+        *((key, "model-a", ["Krimi"], 1) for key in keys),
+        (keys[0], "model-b", ["Drama"], 1),
+        (keys[0], "model-a", [], 2),
+    ])
+    assert statements.count("COMMIT") == 1
+    assert index.llm_genres_many(keys, "model-a", 1) == {key: ["Krimi"] for key in keys}
+    assert sum(sql.startswith("SELECT") for sql in statements) <= 3
+    assert index.llm_genres_many(keys[:2], "model-b", 1) == {keys[0]: ["Drama"]}
+    assert index.llm_genres_many(keys[:2], "model-a", 2) == {keys[0]: []}
+    assert index.llm_genres_many(keys[:2], "model-b", 2) == {}
 
 
 def test_stored_genres_survive_the_metadata_round_trip(tmp_path: Path) -> None:

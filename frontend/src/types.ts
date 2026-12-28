@@ -433,6 +433,7 @@ export interface GenresPrefillStatus {
 }
 
 export interface SeriesRatingPrefillStatus {
+  phase?: "direct" | "alternatives" | "complete" | null;
   running: boolean;
   total: number;
   done: number;

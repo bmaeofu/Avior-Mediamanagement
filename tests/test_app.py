@@ -5684,13 +5684,46 @@ def test_prefill_rating_candidates_selects_serien_krimi_series_with_four_plus() 
     assert _prefill_rating_candidates(base) == [("alpha", "Alpha")]
 
 
+def test_rating_prefill_counts_misses_in_each_phase(monkeypatch):
+    from types import SimpleNamespace
+    import avior_mediamanagement.app as app_module
+
+    state = {}
+    progress = []
+
+    def unresolved(key, name, *titles):
+        progress.append((state["phase"], state["done"], state["total"], name))
+        return None
+
+    async def alternatives(_endpoints, names):
+        return {name: [name + " Original"] for name in names}
+
+    monkeypatch.setattr(app_module, "_llm_suggested_titles_batch", alternatives)
+    service = SimpleNamespace(
+        series_rating_prefill=state,
+        series_ratings=SimpleNamespace(
+            all=lambda: {"cached": {}},
+            fetch_and_store_with_candidates=unresolved,
+            fetch_and_store_with_titles=unresolved,
+        ),
+    )
+    app_module._run_series_rating_prefill(
+        service, [("cached", "Cached"), ("a", "Alpha"), ("b", "Beta")], [{"model": "test"}]
+    )
+    assert progress == [
+        ("direct", 0, 2, "Alpha"), ("direct", 1, 2, "Beta"),
+        ("alternatives", 0, 2, "Alpha"), ("alternatives", 1, 2, "Beta"),
+    ]
+    assert (state["done"], state["total"], state["failed"], state["found"]) == (2, 2, 2, 0)
+
+
 def test_series_rating_prefill_endpoint_runs_in_background(
     tmp_path: Path, monkeypatch
 ) -> None:
     import time
     from types import SimpleNamespace
 
-    app, _seen = _movie_db_app(tmp_path)
+    app, _seen = _movie_db_app(tmp_path, with_chat=True)
     service = app.state.timer_service
     calls: list[str] = []
 
@@ -5701,7 +5734,7 @@ def test_series_rating_prefill_endpoint_runs_in_background(
         return None
 
     def member(root: str, name: str, index: int):
-        return SimpleNamespace(path=f"/media/tv/{root}/{name}/Ep{index}.mkv")
+        return SimpleNamespace(path=f"/media/tv/{root}/{name}/Ep{index}.mkv", episode=f"Ep{index}")
 
     fake_base = SimpleNamespace(
         rows=(
@@ -5734,8 +5767,6 @@ def test_series_rating_prefill_endpoint_runs_in_background(
     monkeypatch.setattr(
         "avior_mediamanagement.app._llm_suggested_titles_batch", fake_llm_batch
     )
-    object.__setattr__(service.config.llm, "base_url", "http://llm.test")
-    object.__setattr__(service.config.llm, "model", "test-model")
 
     async def scenario(web):
         await web.post(
@@ -6936,6 +6967,38 @@ def _genre_job(tmp_path, monkeypatch, *titles):
     return service, written
 
 
+def test_genre_prefill_skips_cached_series_and_film_context(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    import avior_mediamanagement.app as app_module
+
+    service, written = _genre_job(tmp_path, monkeypatch, "Pilot", "Finale", "Film")
+    pilot, finale, film = service.library_metadata_worker.rows
+    service.series_catalog_base = lambda: SimpleNamespace(
+        rows=[{"key": "show", "name": "Show"}],
+        members={"show": [SimpleNamespace(path=pilot), SimpleNamespace(path=finale)]},
+    )
+    endpoints = [{"api": "openai", "base_url": "https://primary", "model": "m"}]
+    txt, nfo, prompts = [], [], []
+
+    async def chat(endpoints, messages):
+        prompts.append(messages[1]["content"])
+        return '{"1":{"genres":["Drama"]},"2":{"genres":["Krimi"]}}'
+
+    monkeypatch.setattr(app_module, "_llm_chat_content", chat)
+    monkeypatch.setattr(app_module, "_genre_sidecar_context", lambda path: txt.append(path) or {})
+    monkeypatch.setattr(app_module, "_genre_nfo_context", lambda path: nfo.append(path) or {})
+    app_module._run_genre_prefill(service, {}, endpoints)
+    assert prompts == ["1. Serie: Show | Episoden: Pilot, Finale\n2. Film: Film"]
+    assert txt == nfo == [pilot, film]
+    assert [row["content_genres"] for row in written] == ['["Drama"]', '["Drama"]', '["Krimi"]']
+
+    app_module._run_genre_prefill(service, {}, endpoints)
+    assert not service.genre_prefill["error"]
+    assert written[3:] == written[:3]
+    assert len(prompts) == 1
+    assert txt == nfo == [pilot, film]
+
+
 def test_genre_prefill_retries_cached_empty_llm_result(tmp_path, monkeypatch) -> None:
     import avior_mediamanagement.app as app_module
 
@@ -6953,10 +7016,10 @@ def test_genre_prefill_retries_cached_empty_llm_result(tmp_path, monkeypatch) ->
     assert service.genre_prefill["failed"] == 0
     assert written[0]["genre_checked"] == 1
     assert written[0]["content_genres"] == "[]"
-    assert service.library_metadata.llm_genre(
-        written[0]["path"], app_module._provider_identity(primary),
-        app_module.genre_prompt_version("{items}"),
-    ) == []
+    path = written[0]["path"]
+    assert service.library_metadata.llm_genres_many(
+        [path], app_module._provider_identity(primary), app_module.genre_prompt_version("{items}"),
+    ) == {path: []}
     app_module._run_genre_prefill(service, {}, endpoints)
     assert written[1]["content_genres"] == '["Drama"]'
 
@@ -6986,10 +7049,11 @@ def test_genre_prefill_retries_only_missing_and_caches_actual_provider(tmp_path,
     assert calls == ["1. Film: A\n2. Film: B\n3. Film: C", "1. Film: B\n2. Film: C"]
     assert service.genre_prefill["failed"] == 1
     assert [row["content_genres"] for row in written] == ['["Drama"]', '["Krimi"]']
-    lookup = service.library_metadata.llm_genre
+    lookup = service.library_metadata.llm_genres_many
     version = app_module.genre_prompt_version("{items}")
-    assert lookup(written[1]["path"], app_module._provider_identity(fallback), version) == ["Krimi"]
-    assert lookup(written[1]["path"], app_module._provider_identity(primary), version) is None
+    path = written[1]["path"]
+    assert lookup([path], app_module._provider_identity(fallback), version) == {path: ["Krimi"]}
+    assert lookup([path], app_module._provider_identity(primary), app_module._GENRE_QUESTIONS_REVISION) == {}
 
     # Successful fallback verdicts stay usable; only C still needs a verdict.
     calls.clear()
@@ -7177,8 +7241,8 @@ def test_genre_prefill_asks_llm_for_unresolved_film(monkeypatch) -> None:
             llm=SimpleNamespace(genre_prompt=None),
         ),
         library_metadata=SimpleNamespace(
-            llm_genre=lambda *args: None,
-            set_llm_genre=lambda *args: cached.append(args),
+            llm_genres_many=lambda *args: {},
+            set_llm_genres_batch=cached.extend,
             update_genres_batch=lambda rows: written.extend(rows),
         ),
         genre_prefill={"running": True},
@@ -7220,7 +7284,7 @@ def test_genre_prefill_does_not_cache_failed_llm_batch(tmp_path, monkeypatch) ->
     assert service.genre_prefill["running"] is False
     assert service.genre_prefill["failed"] == 1
     for endpoint in calls:
-        assert service.library_metadata.llm_genre(
-            (tmp_path / "Film.mkv").as_posix(), app_module._provider_identity(endpoint),
+        assert service.library_metadata.llm_genres_many(
+            [(tmp_path / "Film.mkv").as_posix()], app_module._provider_identity(endpoint),
             app_module.genre_prompt_version("{items}"),
-        ) is None
+        ) == {}

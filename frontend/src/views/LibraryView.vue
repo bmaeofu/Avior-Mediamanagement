@@ -1598,7 +1598,9 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
                 >
                   {{
                     library.seriesRatingPrefill.value?.running
-                      ? t("Prefilling ratings {done}/{total}", {
+                      ? t(library.seriesRatingPrefill.value.phase === "alternatives"
+                          ? "Checking alternate titles {done}/{total}"
+                          : "Prefilling ratings {done}/{total}", {
                           done: library.seriesRatingPrefill.value.done,
                           total: library.seriesRatingPrefill.value.total,
                         })

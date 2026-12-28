@@ -1179,6 +1179,7 @@ class TimerApplication:
         }
 
         self.series_rating_prefill: dict[str, object] = {
+            "phase": None,
             "running": False,
             "total": 0,
             "done": 0,
@@ -4845,12 +4846,23 @@ def _run_genre_prefill(
         if providers:
             # One item per unresolved series, plus one per unresolved film.
             # A KrimiHD folder is a filing decision, not the film's genre.
-            items: list[tuple[str, list[str], str]] = []
+            items: dict[str, list[str]] = {}
             if base is not None:
                 for key, records in base.members.items():
                     paths = [record.path for record in records]
-                    if any(path in verdicts for path in paths):
-                        continue
+                    if paths and not any(path in verdicts for path in paths):
+                        items[key] = paths
+            series_paths = {path for paths in items.values() for path in paths}
+            for movie in library.movies:
+                path = movie.path.as_posix()
+                if path not in verdicts and path not in series_paths:
+                    items[path] = [path]
+
+            def label_for(key: str) -> str:
+                paths = items[key]
+                first = paths[0]
+                first_row = rows.get(first) or {}
+                if base is not None and key in base.members:
                     episode_labels: list[str] = []
                     for path in paths[:8]:
                         row = rows.get(path) or {}
@@ -4859,23 +4871,13 @@ def _run_genre_prefill(
                         episode_labels.append(f"{stem} [Info: {info}]" if info else stem)
                     series_name = names.get(key, key)
                     parts = [f"Serie: {series_name}", f"Episoden: {', '.join(episode_labels)}"]
-                    if paths:
-                        first = paths[0]
-                        first_row = rows.get(first) or {}
-                        series_title = str(first_row.get("txt_series") or "").strip()
-                        if series_title:
-                            parts.append(f"Serien-Titel: {series_title}")
-                        parts.extend(_genre_context_parts(first, first_row))
-                    items.append((key, paths, " | ".join(parts)))
-            series_paths = {path for _key, paths, _label in items for path in paths}
-            for movie in library.movies:
-                path = movie.path.as_posix()
-                if path in verdicts or path in series_paths:
-                    continue
-                row = rows.get(path) or {}
-                parts = [f"Film: {movie.path.stem}"]
-                parts.extend(_genre_context_parts(path, row))
-                items.append((path, [path], " | ".join(parts)))
+                    series_title = str(first_row.get("txt_series") or "").strip()
+                    if series_title:
+                        parts.append(f"Serien-Titel: {series_title}")
+                else:
+                    parts = [f"Film: {Path(first).stem}"]
+                parts.extend(_genre_context_parts(first, first_row))
+                return " | ".join(parts)
 
             state.update(
                 total=len(verdicts) + len(items),
@@ -4884,47 +4886,54 @@ def _run_genre_prefill(
             )
 
             def record_genres(paths: list[str], values: list[str]) -> None:
+                stored = stored_from_values(values)
                 for path in paths:
                     row = rows.get(path) or {}
                     updates.append(
                         {
                             "path": path,
                             "video_mtime": row.get("video_mtime"),
-                            "content_genres": stored_from_values(values),
+                            "content_genres": stored,
                             "genre_source": "llm" if values else "none",
                             "genre_checked": 1,
                         }
                     )
 
-            unresolved: list[tuple[str, list[str], str]] = []
-            for key, paths, label in items:
-                for provider in providers:
-                    cached = service.library_metadata.llm_genre(
-                        key, provider.identity, provider.version
-                    )
+            unresolved = list(items)
+            for provider in providers:
+                if not unresolved:
+                    break
+                cached = service.library_metadata.llm_genres_many(
+                    unresolved, provider.identity, provider.version
+                )
+                if not cached:
+                    continue
+                missing = []
+                for key in unresolved:
+                    values = cached.get(key)
                     # Explicit unknown is checked for this job only.
-                    if cached:
-                        record_genres(paths, cached)
+                    if values:
+                        record_genres(items[key], values)
                         processed_items += 1
-                        break
-                else:
-                    unresolved.append((key, paths, label))
+                    else:
+                        missing.append(key)
+                unresolved = missing
             state["done"] = len(verdicts) + processed_items
             for start in range(0, len(unresolved), 10):
                 chunk = unresolved[start : start + 10]
-                labels = [label for _key, _paths, label in chunk]
+                labels = [label_for(key) for key in chunk]
                 state["current"] = f"LLM {start // 10 + 1}"
                 parsed = _llm_genre_batch(providers, labels)
                 processed_items += len(chunk)
                 state["done"] = len(verdicts) + processed_items
                 state["current"] = None
                 failed_items += len(chunk) - len(parsed)
+                verdict_batch = []
                 for index, (values, provider) in parsed.items():
-                    key, paths, _label = chunk[index - 1]
-                    service.library_metadata.set_llm_genre(
-                        key, provider.identity, values, provider.version
-                    )
-                    record_genres(paths, values)
+                    key = chunk[index - 1]
+                    verdict_batch.append((key, provider.identity, values, provider.version))
+                    record_genres(items[key], values)
+                service.library_metadata.set_llm_genres_batch(verdict_batch)
 
         if service.last_library is not library:
             latest = service.last_library
@@ -5020,21 +5029,24 @@ def _run_series_rating_prefill(
     service,
     candidates: list[tuple[str, str]],
     llm_endpoints: list[dict[str, object]] | None = None,
+    base: procedures_module.SeriesCatalogBase | None = None,
 ) -> None:
-    """Fetch missing ratings one by one in a background thread (in-process,
-    so the live database is written by its owner, never over the share).
+    """Use the same catalog snapshot for candidate selection and corroboration."""
+    episodes = {
+        key: tuple(record.episode for record in base.members.get(key, ()) if record.episode)
+        for key, _ in candidates
+    } if base else {}
+    with series_catalog_module.rating_lookup_run(episode_titles=episodes):
+        _fill_series_ratings(service, candidates, llm_endpoints)
 
-    Phase 1 is the direct + deterministic-candidate lookup. Series still
-    unresolved then go through phase 2: the chat model proposes original /
-    alternate titles in batches of ten, and each proposal is tried through
-    the same exact-match lookup before anything is cached.
-    """
+
+def _fill_series_ratings(service, candidates, llm_endpoints) -> None:
     state = service.series_rating_prefill
     try:
         cached = service.series_ratings.all()
         todo = [(key, name) for key, name in candidates if key not in cached]
         state.update(
-            running=True, total=len(todo), done=0, found=0, failed=0,
+            running=True, phase="direct", total=len(todo), done=0, found=0, failed=0,
             current=None, started_at=time.time(), finished_at=None, error=None,
         )
         unresolved: list[tuple[str, str]] = []
@@ -5049,11 +5061,12 @@ def _run_series_rating_prefill(
                 result = None
             if result is not None:
                 state["found"] = int(state["found"]) + 1
-                state["done"] = int(state["done"]) + 1
             else:
                 unresolved.append((key, name))
+            state["done"] += 1
             time.sleep(0.25)
         if unresolved and llm_endpoints:
+            state.update(phase="alternatives", total=len(unresolved), done=0, current=None)
             for start in range(0, len(unresolved), 10):
                 batch = unresolved[start:start + 10]
                 try:
@@ -5088,8 +5101,8 @@ def _run_series_rating_prefill(
                     state["done"] = int(state["done"]) + 1
                     time.sleep(0.25)
         else:
-            state["failed"] = int(state["failed"]) + len(unresolved)
-            state["done"] = int(state["done"]) + len(unresolved)
+            state["failed"] = len(unresolved)
+        state.update(phase="complete", total=len(todo), done=len(todo))
     except Exception as exc:  # noqa: BLE001 - reported in the status payload
         logging.getLogger(__name__).exception("series rating prefill failed")
         state["error"] = str(exc)
@@ -6871,13 +6884,16 @@ def create_app(
             raise HTTPException(status_code=422, detail="key and name are required")
         if imdb_id is not None and re.fullmatch(r"tt\d+", imdb_id) is None:
             raise HTTPException(status_code=422, detail="imdb_id must be a tt id")
-        result = await asyncio.to_thread(
-            service.series_ratings.fetch_and_store,
-            key,
-            name,
-            query_name,
-            imdb_id,
-        )
+        def fetch_rating():
+            if query_name or imdb_id:
+                return service.series_ratings.fetch_and_store(key, name, query_name, imdb_id)
+            base = service.series_catalog_base()
+            members = base.members.get(key, ()) if base else ()
+            episodes = tuple(record.episode for record in members if record.episode)
+            with series_catalog_module.rating_lookup_run(episode_titles={key: episodes}):
+                return service.series_ratings.fetch_and_store(key, name)
+
+        result = await asyncio.to_thread(fetch_rating)
         if result is None:
             raise HTTPException(
                 status_code=404,
@@ -6904,12 +6920,12 @@ def create_app(
         if base is None:
             raise HTTPException(status_code=409, detail="library has not been scanned yet")
         service.series_rating_prefill.update(
-            running=True, total=0, done=0, found=0, failed=0,
+            running=True, phase="direct", total=0, done=0, found=0, failed=0,
             current=None, started_at=time.time(), finished_at=None, error=None,
         )
         threading.Thread(
             target=_run_series_rating_prefill,
-            args=(service, _prefill_rating_candidates(base), _chat_endpoints()),
+            args=(service, _prefill_rating_candidates(base), _chat_endpoints(), base),
             daemon=True,
         ).start()
         return dict(service.series_rating_prefill)

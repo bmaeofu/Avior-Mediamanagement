@@ -3164,6 +3164,7 @@ def _common_directory(directories: set[str]) -> str | None:
 @dataclass(frozen=True, slots=True)
 class SeriesCatalogRecord:
     genre: str
+    episode: str
     content_genres: tuple[str, ...]
     year: int | None
     recorded_date: str | None
@@ -3279,6 +3280,7 @@ def series_catalog_base(
         members.setdefault(key, []).append(
             SeriesCatalogRecord(
                 genre=genre,
+                episode=episode,
                 content_genres=content_values,
                 year=year,
                 recorded_date=recorded_date,

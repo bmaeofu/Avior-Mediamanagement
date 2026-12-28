@@ -454,41 +454,47 @@ class LibraryMetadataIndex:
                     values,
                 )
 
-    def llm_genre(
-        self, series_key: str, model: str, prompt_version: int = 1
-    ) -> list[str] | None:
-        """A cached LLM verdict for one series key or path and model, if any."""
+    def llm_genres_many(
+        self, keys: Sequence[str], model: str, prompt_version: int
+    ) -> dict[str, list[str]]:
+        """Load verdicts for one provider/version; [] means explicit unknown."""
+        if not keys:
+            return {}
+        found: dict[str, list[str]] = {}
         with closing(sqlite3.connect(self.path)) as connection:
-            row = connection.execute(
-                "SELECT genres FROM library_genre_llm WHERE series_key = ?"
-                " AND model = ? AND prompt_version = ?",
-                (series_key, model, prompt_version),
-            ).fetchone()
-        return json.loads(str(row[0])) if row is not None else None
+            for start in range(0, len(keys), 500):
+                chunk = keys[start : start + 500]
+                placeholders = ", ".join("?" for _ in chunk)
+                rows = connection.execute(
+                    "SELECT series_key, genres FROM library_genre_llm"
+                    f" WHERE series_key IN ({placeholders})"
+                    " AND model = ? AND prompt_version = ?",
+                    (*chunk, model, prompt_version),
+                )
+                for key, genres in rows:
+                    found[key] = json.loads(genres)
+        return found
 
-    def set_llm_genre(
-        self,
-        series_key: str,
-        model: str,
-        values: Sequence[str],
-        prompt_version: int = 1,
+    def set_llm_genres_batch(
+        self, verdicts: Sequence[tuple[str, str, Sequence[str], int]]
     ) -> None:
-        """Cache a verdict; an empty list records an honest 'unknown'."""
+        """Commit a batch with the provider and version that answered each item."""
         from datetime import datetime, timezone
 
+        if not verdicts:
+            return
+        now = datetime.now(timezone.utc).isoformat()
+        values = (
+            (key, model, version, json.dumps(genres, ensure_ascii=False), now)
+            for key, model, genres, version in verdicts
+        )
         with closing(sqlite3.connect(self.path)) as connection:
             with connection:
-                connection.execute(
+                connection.executemany(
                     "INSERT OR REPLACE INTO library_genre_llm"
                     " (series_key, model, prompt_version, genres, created_at)"
                     " VALUES (?, ?, ?, ?, ?)",
-                    (
-                        series_key,
-                        model,
-                        prompt_version,
-                        json.dumps(list(values), ensure_ascii=False),
-                        datetime.now(timezone.utc).isoformat(),
-                    ),
+                    values,
                 )
 
     def update_genres_batch(self, rows: Sequence[Mapping[str, object]]) -> None:

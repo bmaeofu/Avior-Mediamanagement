@@ -1,8 +1,12 @@
 from __future__ import annotations
 
+import json
 import time
 from pathlib import Path
 
+import pytest
+
+from avior_mediamanagement import series_catalog
 from avior_mediamanagement.series_catalog import (
     GUIDE_REFRESH_SECONDS,
     EpisodeGuide,
@@ -230,15 +234,19 @@ def test_imdb_human_check_short_circuits_later_calls(monkeypatch) -> None:
     assert len(find_calls) == 1
 
 
-def test_fetch_imdb_rating_uses_omdb_by_title_first(monkeypatch) -> None:
+def test_fetch_imdb_rating_uses_omdb_search_then_verified_id(monkeypatch) -> None:
     import json as _json
 
     monkeypatch.setenv("OMDB_API_KEY", "test-omdb-key")
     calls: list[str] = []
 
     def fake_get(url: str, _timeout: float) -> str:
+        if "omdbapi.com" not in url:
+            raise OSError("offline")
         calls.append(url)
-        assert "omdbapi.com" in url and "t=Suits" in url
+        if "s=Suits" in url:
+            return json.dumps({"Search": [{"Title": "Suits", "imdbID": "tt1632701"}]})
+        assert "i=tt1632701" in url
         return _json.dumps({
             "Response": "True", "Title": "Suits", "imdbID": "tt1632701",
             "imdbRating": "8.4", "imdbVotes": "123,456",
@@ -251,7 +259,7 @@ def test_fetch_imdb_rating_uses_omdb_by_title_first(monkeypatch) -> None:
         "votes": 123456,
         "source_url": "https://www.imdb.com/title/tt1632701/",
     }
-    assert len(calls) == 1
+    assert len(calls) == 2
 
 
 def test_fetch_imdb_rating_tmdb_resolves_then_omdb_by_id(monkeypatch) -> None:
@@ -355,67 +363,196 @@ def test_series_rating_catalog_manual_query_and_imdb_id(
     assert fetch_rating_by_imdb_id is not None
 
 
-def test_series_rating_catalog_candidates_fallback_by_tt_id(
-    tmp_path: Path, monkeypatch
-) -> None:
-    monkeypatch.setattr(
-        "avior_mediamanagement.series_catalog.fetch_imdb_rating",
-        lambda _name, _timeout: None,
-    )
-    monkeypatch.setattr(
-        "avior_mediamanagement.series_catalog.rating_title_suggestions",
-        lambda _name, _timeout, _llm=(): [
-            {
-                "query": "Der Pass",
-                "label": "Der Pass",
-                "imdb_id": "tt6905756",
-                "source": "tvmaze",
-                "imdb_rating": None,
-                "imdb_votes": None,
-            }
-        ],
-    )
-    monkeypatch.setattr(
-        "avior_mediamanagement.series_catalog.fetch_rating_by_imdb_id",
-        lambda series_id, _timeout: {
-            "imdb_id": series_id,
-            "rating": 8.0,
-            "votes": None,
-            "source_url": f"https://www.imdb.com/title/{series_id}/",
-        },
-    )
-    catalog = SeriesRatingCatalog(tmp_path / "library-metadata.sqlite")
-    result = catalog.fetch_and_store_with_candidates("der-pass", "Der Pass")
-    assert result is not None and result["imdb_rating"] == 8.0
-    assert catalog.get("der-pass") == result
+@pytest.mark.parametrize("provider", ["imdb", "omdb", "tmdb", "tvmaze", "conflict"])
+def test_rating_homonyms_remain_manual(tmp_path, monkeypatch, provider):
+    monkeypatch.setenv("OMDB_API_KEY", "key")
+    monkeypatch.setenv("TMDB_API_KEY", "key")
+    ids = ["tt1111111", "tt2222222"]
+
+    def fake_get(url, timeout):
+        if "/find/" in url and provider in {"imdb", "conflict"}:
+            return "\n".join(
+                f"[Bridge](https://www.imdb.com/title/{i}/)"
+                for i in (ids if provider == "imdb" else ids[:1])
+            )
+        if "omdbapi.com/?s=" in url and provider == "omdb":
+            return json.dumps({"Search": [{"Title": "Bridge", "imdbID": i} for i in ids]})
+        if "/search/tv?" in url and provider == "tmdb":
+            return json.dumps({"results": [
+                {"id": n, "name": label, "original_name": "Bridge"}
+                for n, label in enumerate(["Brücke", "Pont"], 1)
+            ]})
+        if "/external_ids" in url:
+            return json.dumps({"imdb_id": ids[0 if "/tv/1/" in url else 1]})
+        if "/search/shows?" in url and provider in {"tvmaze", "conflict"}:
+            return json.dumps([
+                {"show": {"name": "Bridge", "externals": {"imdb": i}}}
+                for i in (ids if provider == "tvmaze" else ids[1:])
+            ])
+        if any(i in url for i in ids):
+            pytest.fail(f"rated an ambiguous candidate via {url}")
+        raise OSError("offline")
+
+    monkeypatch.setattr(series_catalog, "_get", fake_get)
+    catalog = SeriesRatingCatalog(tmp_path / "ratings.sqlite")
+    with series_catalog.rating_lookup_run():
+        assert catalog.fetch_and_store("bridge", "Bridge") is None
+        assert catalog.fetch_and_store_with_candidates("bridge", "Bridge") is None
+        assert catalog.fetch_and_store_with_titles("bridge", "Bridge", ["Brücke"]) is None
+    assert catalog.all() == {}
 
 
-def test_series_rating_catalog_with_titles_tries_in_order(
-    tmp_path: Path, monkeypatch
-) -> None:
-    tried: list[str] = []
+def test_rating_year_survives_candidate_lookup_and_manual_id(tmp_path, monkeypatch):
+    monkeypatch.delenv("OMDB_API_KEY", raising=False)
+    monkeypatch.delenv("TMDB_API_KEY", raising=False)
 
-    def fake_fetch(name: str, _timeout: float):
-        tried.append(name)
-        if name == "Pagan Peak":
-            return {
-                "imdb_id": "tt6905756",
-                "rating": 8.0,
-                "votes": None,
-                "source_url": "https://www.imdb.com/title/tt6905756/",
-            }
-        return None
+    def fake_get(url, timeout):
+        if "/search/shows?q=Bridge" in url:
+            return json.dumps([
+                {"show": {"name": "Bridge", "premiered": f"{year}-01-01",
+                          "externals": {"imdb": i}}}
+                for year, i in [(1999, "tt1111111"), (2018, "tt2222222")]
+            ])
+        if "cinemeta" in url:
+            return json.dumps({"meta": {"imdbRating": "8.0"}})
+        raise OSError("offline")
 
-    monkeypatch.setattr(
-        "avior_mediamanagement.series_catalog.fetch_imdb_rating", fake_fetch
-    )
-    catalog = SeriesRatingCatalog(tmp_path / "library-metadata.sqlite")
-    result = catalog.fetch_and_store_with_titles(
-        "der-pass", "Der Pass", ["Wrong Title", "Pagan Peak", "Later"]
-    )
-    assert result is not None and result["imdb_rating"] == 8.0
-    assert tried == ["Wrong Title", "Pagan Peak"]
-    assert catalog.get("der-pass") == result
+    monkeypatch.setattr(series_catalog, "_get", fake_get)
+    catalog = SeriesRatingCatalog(tmp_path / "ratings.sqlite")
+    assert catalog.fetch_and_store_with_candidates("other", "Bridge (2010)") is None
+    assert catalog.fetch_and_store("new", "Bridge (2018)")["imdb_id"] == "tt2222222"
+    assert catalog.fetch_and_store("old", "Bridge", imdb_id="tt1111111")["imdb_id"] == "tt1111111"
+
+
+def test_rating_variants_need_original_title_and_unique_id(tmp_path, monkeypatch):
+    monkeypatch.setenv("TMDB_API_KEY", "key")
+    monkeypatch.delenv("OMDB_API_KEY", raising=False)
+    rated = []
+
+    def fake_get(url, timeout):
+        if "/search/tv?" in url and "query=Pagan" in url:
+            return json.dumps({"results": [
+                {"id": 123, "name": "Pagan Peak", "original_name": "Der Pass"}
+            ]})
+        if "/tv/123/external_ids" in url:
+            return json.dumps({"imdb_id": "tt6905756"})
+        if "/search/shows?" in url:
+            return json.dumps([{"show": {"name": "Pass", "externals": {"imdb": "tt1111111"}}}])
+        if "cinemeta" in url:
+            rated.append(url)
+            return json.dumps({"meta": {"imdbRating": "8.0"}})
+        raise OSError("offline")
+
+    monkeypatch.setattr(series_catalog, "_get", fake_get)
+    catalog = SeriesRatingCatalog(tmp_path / "ratings.sqlite")
+    assert catalog.fetch_and_store_with_candidates("spin", "Pass: Berlin") is None
+    assert catalog.fetch_and_store_with_titles("spin", "Pass: Berlin", ["Pass", "Pagan Peak"]) is None
+    assert rated == []
+    result = catalog.fetch_and_store_with_titles("der-pass", "Der Pass", ["Pass", "Pagan Peak"])
+    assert result["imdb_id"] == "tt6905756"
+    assert len(rated) == 1
+
+
+def test_rating_multiple_verified_llm_titles_stay_manual(tmp_path, monkeypatch):
+    monkeypatch.setenv("TMDB_API_KEY", "key")
+    monkeypatch.delenv("OMDB_API_KEY", raising=False)
+
+    def fake_get(url, timeout):
+        for number, name in enumerate(("Bridge", "Pont"), 1):
+            if f"query={name}&" in url:
+                return json.dumps({"results": [
+                    {"id": number, "name": name, "original_name": "Die Brücke"}
+                ]})
+            if f"/tv/{number}/external_ids" in url:
+                return json.dumps({"imdb_id": f"tt000000{number}"})
+        if "cinemeta" in url or "/title/tt" in url:
+            pytest.fail("ambiguous aliases must not trigger a rating preview")
+        raise OSError("offline")
+
+    monkeypatch.setattr(series_catalog, "_get", fake_get)
+    catalog = SeriesRatingCatalog(tmp_path / "ratings.sqlite")
+    with series_catalog.rating_lookup_run():
+        for titles in (["Bridge", "Pont"], ["Pont", "Bridge"]):
+            assert catalog.fetch_and_store_with_titles("bridge", "Die Brücke", titles) is None
+    assert catalog.all() == {}
+
+
+def test_rating_rejects_mismatched_provider_payload(monkeypatch):
+    monkeypatch.setenv("OMDB_API_KEY", "key")
+
+    def fake_get(url, timeout):
+        if "omdbapi.com" in url:
+            return json.dumps({"Response": "True", "Type": "series",
+                               "imdbID": "tt2222222", "imdbRating": "8.0"})
+        if "cinemeta" in url:
+            return json.dumps({"meta": {"id": "tt2222222", "imdbRating": "8.0"}})
+        raise OSError("offline")
+
+    monkeypatch.setattr(series_catalog, "_get", fake_get)
+    assert fetch_rating_by_imdb_id("tt1111111", 8.0) is None
+
+
+def test_rating_episode_titles_distinguish_homonyms(tmp_path, monkeypatch):
+    monkeypatch.delenv("OMDB_API_KEY", raising=False)
+    monkeypatch.delenv("TMDB_API_KEY", raising=False)
+
+    def fake_get(url, timeout):
+        if "/search/shows?" in url:
+            return json.dumps([
+                {"show": {"id": n, "name": "Bridge", "externals": {"imdb": i}}}
+                for n, i in enumerate(["tt1111111", "tt2222222"], 1)
+            ])
+        if "/shows/1/episodes" in url:
+            return json.dumps([{"name": "The Road"}, {"name": "The Sea"}])
+        if "/shows/2/episodes" in url:
+            return json.dumps([{"name": "Riverside"}, {"name": "A Red House"}])
+        if "cinemeta" in url:
+            return json.dumps({"meta": {"imdbRating": "8.0"}})
+        raise OSError("offline")
+
+    monkeypatch.setattr(series_catalog, "_get", fake_get)
+    catalog = SeriesRatingCatalog(tmp_path / "ratings.sqlite")
+    with series_catalog.rating_lookup_run(episode_titles={
+        "one": ["Riverside"], "two": ["Riverside", "A Red House"],
+    }):
+        assert catalog.fetch_and_store("one", "Bridge") is None
+        result = catalog.fetch_and_store("two", "Bridge")
+        assert result["imdb_id"] == "tt2222222"
+
+
+def test_rating_lookup_run_deduplicates_hits_misses_and_failures(monkeypatch):
+    monkeypatch.delenv("OMDB_API_KEY", raising=False)
+    monkeypatch.delenv("TMDB_API_KEY", raising=False)
+    calls = []
+
+    def fake_get(url, timeout):
+        calls.append(url)
+        if "/search/shows?" in url:
+            return json.dumps([{"show": {"name": "Bridge", "externals": {"imdb": "tt1111111"}}}])
+        if "cinemeta" in url:
+            return json.dumps({"meta": {"imdbRating": "8.0"}})
+        raise OSError("offline")
+
+    monkeypatch.setattr(series_catalog, "_get", fake_get)
+    monkeypatch.setattr(series_catalog, "_IMDB_BLOCKED", False)
+
+    def sample():
+        assert fetch_imdb_rating("Bridge", 8.0)["rating"] == 8.0
+        assert fetch_imdb_rating("Missing", 8.0) is None
+
+    sample()
+    sample()
+    baseline = len(calls)
+    calls.clear()
+    with series_catalog.rating_lookup_run():
+        sample()
+        sample()
+    assert baseline == 12
+    assert len(calls) == len(set(calls)) == 6
+    assert sum("cinemeta" in url for url in calls) == 1
+    with series_catalog.rating_lookup_run():
+        sample()
+    assert len(calls) == baseline
 
 
 def test_llm_suggested_titles_batch_parses_results(monkeypatch) -> None:
