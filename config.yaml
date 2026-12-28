@@ -1,270 +1,916 @@
-# Avior Mediamanagement configuration for the live UNRAID installation.
-#
-# This file is a versioned reference of a working deployment, kept so the
-# configuration survives a lost local copy. It is NOT deployed automatically:
-# Compose mounts the directory, it does not create the file. Copy it manually to
-#   \\UMS\appdata\avior_mediamanagement\config\config.yaml
-# (host path /mnt/user/appdata/avior_mediamanagement/config/config.yaml) and keep it
-# owned by PUID:PGID. Use config.example.yaml as the starting point for a new
-# installation; this file contains the channel IDs for one specific setup.
-#
-# Store secrets in the Komodo stack environment.
-
+# DVBViewer Media Server (DVBMS) connection. Keep credentials in the container environment (DVBMS_USER, DVBMS_PASS).
 server:
-  # DVBViewer Media Server runs on a Windows VM at a fixed LAN address. There is
-  # no "dvbms" DNS entry inside the container, only on other hosts, so the IP is
-  # used directly. Verified: /api/version.html reports 3.3.1.0 and
-  # /api/getchannelsxml.html returns the 22 HD channels.
-  base_url: "http://192.168.178.103:8089"
+  # HTTP(S) base URL of DVBViewer Media Server, reachable from inside the container.
+  base_url: http://192.168.178.103:8089
+  # DVBMS login name for Basic authentication; null when authentication is not used.
   username: null
-
-# DVBMS refreshes its own EPG every twelve hours, so a full fetch on every
-# reconciliation wastes time. Events are stored in /state/epg.sqlite and
-# reused until this interval has elapsed; a restart reads the stored copy.
-epg:
-  refresh_interval_seconds: 43200
-
-avior_go:
-  mongo_url: "mongodb://192.168.178.75:27017"
-  database: "Avior"
-  timeout_seconds: 10
-
+# Library playback. Administrators choose SMB or HTTP and the allowed start window per account.
+playback:
+  # Maximum HTTP URL lifetime in hours from each click on Play. Seeking does not extend it.
+  stream_max_hours: 24
+  # Minutes without an active transfer after playback starts; 0 disables this limit and allows long pauses.
+  # Unused URLs expire 60 seconds after issue.
+  stream_idle_minutes: 0
+  # SMB player targets; each target appears as a named button in the library.
+  targets:
+  # Target name shown in the playback menu.
+  - name: desktop
+    # URL scheme template; {{path}} is replaced by the mapped client path.
+    template: dvbplay://{{path}}
+    # Map container path prefixes to paths on the client. Entries are checked in order; the first matching prefix is replaced.
+    path_map:
+      /media: 192.168.178.75/media
+      /recording_pool: 192.168.178.75/recording_pool
+  - name: android
+    template: intent://{{path}}#Intent;scheme=smb;type=video/x-matroska;package=org.videolan.vlc;end
+    path_map:
+      /media: 192.168.178.75/media
+      /recording_pool: 192.168.178.75/recording_pool
+# Media library and recording identification. Paths are container paths.
 media:
-  # Only the active transcode roots. `/media/transcoded` itself is excluded on
-  # purpose: it also contains working directories (tobescraped, failed, check,
-  # Highrated, Lowrated, zerorated) whose files are not finished library copies.
+  # Library directories to scan for existing recordings; each must stay under /media.
   search_paths:
-    - "/media/tv"
-    - "/media/transcoded/SD"
-    - "/media/transcoded/HD720"
-    - "/media/transcoded/HD1080"
-  # Resolution and audio layout are read from the current-format .log to avoid
-  # running ffprobe on every file. Audio classification follows avior-dedup:
-  # only the first audio_start_window_seconds after "Start" decide multichannel
-  # vs stereo, and the last AC3 audio state line in that window wins.
+  - /media/tv
+  - /media/transcoded/SD
+  - /media/transcoded/HD720
+  - /media/transcoded/HD1080
+  # Working folders with new recordings; shown in Media Library search when not in the library, never used for planning.
+  pending_paths:
+  - /recording_pool/debug
+  - /recording_pool/GNTM
+  - /recording_pool/InsufficientLengthData
+  - /recording_pool/Manual
+  - /recording_pool/NewFileTooShort
+  - /recording_pool/OldFileBetter
+  - /recording_pool/re_encode
+  - /recording_pool/rec_too_short
+  - /recording_pool/recording
+  - /recording_pool/TooManyErrors
+  # How resolution and audio layout are read from a recording's .log file.
   log_quality:
-    resolution_pattern: '\b(\d{3,4}x\d{3,4})\b'
+    # Regular expression with one capture group, applied to video lines in the log.
+    resolution_pattern: \b(\d{3,4}x\d{3,4})\b
+    # Only this many seconds after Start decide audio layout; the last AC3 state in that window wins.
     audio_start_window_seconds: 25
-  # Titles not matched by any rule are still checked when a copy exists in the
-  # library: a copy that fails the quality policy is recorded again, while an
-  # acceptable copy is kept. Keep this enabled so a broken copy of an unlisted
-  # title can still be replaced.
+  # Broadcaster phrases prepended to recording filenames but omitted by the EPG; case-insensitive regexes matched at the start.
+  series_prefixes:
+  - terra\s*x\s*-\s*
+  - ^erlebnis\s+erde\s*-?\s*
+  - ^abenteuer\s+wildnis\s*-?\s*
+  - ^heiter\s+bis\s+t[oö]dlich
+  # Series titles placed before or after the episode name in recording filenames; regexes matched at either end.
+  series_banners:
+  - 42\s*-\s*Die\s+Antwort\s+auf\s+fast\s+alles
+  # Evaluate airings whose film already exists in the library regardless of film rules.
   refresh_known_recordings: true
-
-# Episode markers as they occur in the EPG title of this installation.
-# These differ from movie_nfo_lib filename patterns on purpose: file names cannot
-# contain "/", so Avior-Go encodes "episode 2 of 4" as "(2_4)". EPG titles use
-# "(2/4)" and also include five-digit daily-soap counters such as "Rote Rosen (4402)".
-# Validated against 922 unique EPG titles: 370 numbered titles detected, no
-# false positives. Order matters; the first match wins.
-series:
-  episode_patterns:
-    - name: "sxxexx"          # S01E02 / S01_E01
-      pattern: '(?:^|[\s(\-])[Ss]\d{1,2}[\s_]?[Ee]\d{1,2}(?:[\s)\-_]|$)'
-    - name: "folge-gesamt"    # (2/4) - episode 2 of 4
-      pattern: '\s*\(\s*\d{1,6}\s*/\s*\d{1,6}\s*\)\s*$'
-    - name: "folge"           # (74), (4402) - plain episode counter
-      pattern: '\s*\(\s*\d{1,6}\s*\)\s*$'
-    - name: "staffel-folge"   # Staffel 2, Folge 10
-      pattern: '[Ss]taffel\s*\d+[^)]*[Ff]olge\s*\d+'
-    - name: "nxn"             # 2x07
-      pattern: '\b\d{1,2}x\d{1,2}\b'
-    - name: "folge-textlich"  # Folge 5 / Episode 3 / Kapitel 16
-      pattern: '\b(?:[Ff]olge|[Ee]pisode|[Ee]p\.?|[Kk]apitel)\s+\d+'
-
-# Explicit HD whitelist read from GET /api/getchannelsxml.html?group=HD.
-# The API returns NDR FS HH twice (nr 10 and 13, same channel ID); the
-# duplicate is collapsed into one entry, as the design requires.
+  # Whole-word keywords grouped by genre; each mapping key is a genre name such as doku or musik.
+  genre_keywords:
+    doku:
+    - mit offenen augen
+    - expedition
+    - welt der tiere
+    - mythen
+    - schätze der
+    - erlebnisreisen
+    - mythos
+    - die ernährungs-docs
+    - mit dem zug
+    - das universum
+    - planet e.
+    - mysterien
+    - streetphilosophy
+    - taylors welt der tiere
+    - gernstl
+    - länder-menschen-abenteuer
+    - the true story of
+    - die grossen mythen
+    - planet
+    - wildnis
+    - verrückt nach camping
+    - aufgedeckt
+    - garten
+    musik:
+    - br-klassik
+    - back on stage
+    - jazz
+# Electronic programme guide cache fetched from DVBMS.
+epg:
+  # Seconds between full EPG fetches from DVBMS; default is 43200 (12 hours).
+  refresh_interval_seconds: 43200
+  # Optional regex to keep only matching EPG titles; null keeps all programmes.
+  title_filter: null
+# DVBMS channels eligible for recording. An empty list disables automatic scheduling.
 channels:
-  - channel_id: "2359890582722193469"
-    epg_id: "562954315180093"
-    name: "Das Erste HD (AC3,deu)"
-  - channel_id: "2359890548429040486"
-    epg_id: "562954314656614"
-    name: "ZDF HD (AC3,deu)"
-  - channel_id: "2359890608498550869"
-    epg_id: "562954315573333"
-    name: "BR Fernsehen Süd HD (AC3,deu)"
-  - channel_id: "2359890544160287630"
-    epg_id: "562954314591118"
-    name: "3sat HD (AC3,deu)"
-  - channel_id: "2359890582722586686"
-    epg_id: "562954315180094"
-    name: "arte HD (deu)"
-  - channel_id: "2359890548442147706"
-    epg_id: "562954314656634"
-    name: "zdf_neo HD (AC3,deu)"
-  - channel_id: "2359890544173394850"
-    epg_id: "562954314591138"
-    name: "ZDFinfo HD (AC3,deu)"
-  - channel_id: "2359890668641855624"
-    epg_id: "562954316490888"
-    name: "ONE HD (AC3,deu)"
-  - channel_id: "2359890668642510985"
-    epg_id: "562954316490889"
-    name: "ARD alpha HD (AC3,deu)"
-  - channel_id: "2359890544166841240"
-    epg_id: "562954314591128"
-    name: "KiKA HD (AC3,deu)"
-  - channel_id: "2359890608499861593"
-    epg_id: "562954315573337"
-    name: "NDR FS HH HD (AC3,deu)"
-  - channel_id: "2359890582723504191"
-    epg_id: "562954315180095"
-    name: "SWR BW HD (AC3,deu)"
-  - channel_id: "2359890763127203955"
-    epg_id: "562954317932659"
-    name: "hr-fernsehen HD (AC3,deu)"
-  - channel_id: "2359890763124582511"
-    epg_id: "562954317932655"
-    name: "rbb Berlin HD (AC3,deu)"
-  - channel_id: "2359890590984466092"
-    epg_id: "562954315329196"
-    name: "WDR HD Köln (AC3,deu)"
-  - channel_id: "2359890763125893232"
-    epg_id: "562954317932656"
-    name: "MDR Sachsen HD (AC3,deu)"
-  - channel_id: "2359890668643166346"
-    epg_id: "562954316490890"
-    name: "SR Fernsehen HD (AC3,deu)"
-  - channel_id: "2359890531170652978"
-    epg_id: "562954314388274"
-    name: "ServusTV HD Deutschland (AC3,ger)"
-  - channel_id: "2359890608502220891"
-    epg_id: "562954315573339"
-    name: "phoenix HD (deu)"
-  - channel_id: "2359890728433439340"
-    epg_id: "562954317419116"
-    name: "ANIXE HD"
-  - channel_id: "2359890668641200263"
-    epg_id: "562954316490887"
-    name: "tagesschau24 HD (AC3,deu)"
-
-# Excludes are evaluated before includes and win regardless of order.
-# Validated against 2530 real EPG events from Das Erste/ZDF/arte (2026-10-20..11-18)
-# with the live image library. With `llm.enabled: false`, unmatched events stay
-# unresolved and produce no timer, so these rules alone decide scheduling.
-film_rules:
-  # Anything the Media Server tags as a feature film (content code 16).
-  - id: "spielfilm-genre"
-    decision: "include"
-    mode: "all"
-    enabled: true
-    conditions:
-      - field: "content_code"
-        operator: "equals"
-        value: "16"
-
-  # Series episodes include an episode marker recognised by series.episode_patterns.
-  # A title search names the series; episodes are matched by name.
-  # See the keyword-driven rules below; individual series rules are only needed when
-  # a series must be split out of its keyword group.
-
-  # --- Keyword-driven series, derived from move_transcoded title_genre_rules ---
-  # Keyword lists group known series in one place per genre, keeping the rule
-  # list compact. `mode: all` means "keyword AND episode marker"; Magazin-Sonderausgaben
-  # without a marker are not recorded.
-  # Generic crime detection, independent of any series name.
-  # The ZDF/ARD EPG puts a genre header in the FIRST description line
-  # ("Krimiserie, Deutschland 2023", "Krimikomödie, ...", "Krimireihe, ...").
-  # Matching only that header avoids false hits from body text such as
-  # "* Milliarden an Kriminelle?" (Report Mainz) or
-  # "True Crime gehört ebenso zu ..." (hallo deutschland).
-  - id: "krimi-generic"
-    decision: "include"
-    mode: "any"
-    enabled: true
-    conditions:
-      - field: "description"
-        operator: "regex"
-        value: '^Krimi\w*,\s'
-      - field: "title"
-        operator: "regex"
-        value: '\bkrimi|\bkripo|detektiv|tatort'
-      - field: "subtitle"
-        operator: "regex"
-        value: '\bkrimi|\bkripo|detektiv|tatort'
-
-  # Additional crime brand names whose genre header does not use the word "Krimi".
-  - id: "krimi-brand"
-    decision: "include"
-    mode: "any"
-    enabled: true
-    conditions:
-      - field: "title"
-        operator: "regex"
-        value: 'soko |polizeiruf|die rosenheim-cops|morden im norden|hubert (?:und|ohne) staller|wapo |watzmann ermittelt|maria wern|nord bei nordwest|ein starkes team|harter brocken|kommissar|rentnercops|mord mit aussicht|heiter bis tödlich|nordisch herb|fuchs und gans|die füchsin|harry wild|der letzte zeuge|miss marple|mord im mittsommer|mord auf shetland|inspector barnaby|inspector morse|sherlock|death in paradise|murdoch mysteries|brokenwood|adam dalgliesh|signora volpe|sister boniface|the bletchley circle|paris police 1900|professor t|copstories|tschugger|oxen|north shore|a good girl|zwischen den zeilen|dan sommerdahl|der tatortreiniger|the rookie|detektiv rockford|wataha|notruf hafenkante|der staatsanwalt|die chefin|letzte spur berlin|großstadtrevier|die straßen von berlin'
-
-  - id: "serie-ard-keywords"
-    decision: "include"
-    mode: "all"
-    enabled: true
-    conditions:
-      - field: "title"
-        operator: "regex"
-        value: 'die bergretter|der bergdoktor|doktor ballouz|die eifelpraxis|frühling|der winzerkönig|weissensee|diese drombuschs|die kanzlei|marie fängt feuer|kreuzfahrt ins glück|charité|das traumschiff|das traumhotel|bettys diagnose|praxis mit meerblick|in aller freundschaft|tierärztin dr\. mertens|dr\. nice|inga lindström|der tatortreiniger|grantchester|die heiland'
-
-  # Public-broadcaster documentary series (Terra X, Quarks, planet e. ...).
-  # These use content codes 112/128 and omit episode counters from the title;
-  # the individual episode name lives in the subtitle. Requiring `episode == false`
-  # keeps anthology specials (e.g. "Terra X: 40 Jahre") out.
-  - id: "doku-keywords"
-    decision: "include"
-    mode: "all"
-    enabled: true
-    conditions:
-      - field: "title"
-        operator: "regex"
-        value: 'terra x|quarks|planet e\.|scobel|leschs kosmos|wissen macht ah|alpha-centauri|total phänomenal|gut zu wissen|42 - die antwort|stadt land kunst|360° geo reportage|die nordstory|die nordreportage|die grossen rätsel|die grossen mythen|mysterien des altertums|ancient apocalypse|criminal planet|im visier|täterjagd|aufgedeckt|rätselhafte phänomene'
-
-  # Children's and quiz programming that content code 16 does not separate.
-  - id: "keine-kinder-und-quiz"
-    decision: "exclude"
-    mode: "any"
-    enabled: true
-    conditions:
-      - field: "title"
-        operator: "regex"
-        value: 'Tigerenten Club|Shaun das Schaf|Arthur und die Freunde|Nils Holgersson|Die Pfefferkörner|Elefant, Tiger|Seelöwe|Tiere bis unters Dach|Nina und die wilden Tiere|Panda, Gorilla|Tierdetektive'
-      - field: "title"
-        operator: "regex"
-        value: 'Wer weiß denn sowas|Gefragt - Gejagt|Meister des Alltags|Quizduell-Olymp|Rote Rosen|Sturm der Liebe|hallo deutschland|Report Mainz'
-      - field: "title"
-        operator: "contains"
-        value: "Trickfilm"
-
-  # Genres Avior-Go already excludes from quality processing; recording them is wasted space.
-  - id: "keine-ausgeschlossenen-genres"
-    decision: "exclude"
-    mode: "any"
-    enabled: true
-    conditions:
-      - field: "subtitle"
-        operator: "contains"
-        value: "Dokumentarischer"
-
-quality:
-  resolution_min_improvement_percent: 20
-  audio_accuracy: "medium"
-
-timer:
-  max_open_timers_per_movie: 2
+# Exact DVBMS channel ID used when creating timers.
+- channel_id: '2359890582722193469'
+  # DVBMS EPG channel ID used to read programme data.
+  epg_id: '562954315180093'
+  # Display name of the channel in this application.
+  name: Das Erste HD (AC3,deu)
+  # Vertical broadcast resolution: 576, 720, 1080, 1088 or 2160; null when unknown.
+  resolution: 720
+  # Extra recording minutes before the scheduled start; overrides timer.pre_minutes.
+  pre_minutes: 2
+  # Extra recording minutes after the scheduled end; overrides timer.post_minutes.
+  post_minutes: 2
+  # Start and stop by EPG running status when PDC is available; overrides timer.epg_timing.
+  epg_timing: true
+  # Recording format for this channel: ts, mpeg or audio (DVBMS 2/1/0); overrides timer.recording_format.
+  recording_format: ts
+  # Audio-only channel: records as audio and skips the after-recording task.
+  radio: false
+- channel_id: '2359890548429040486'
+  epg_id: '562954314656614'
+  name: ZDF HD (AC3,deu)
+  resolution: 720
   pre_minutes: 2
   post_minutes: 2
-  # "Auto" follows the DVBMS default recording folder; adjust to your AVIOR-Go path.
-  recording_folder: "Auto"
-  # 2 = TS (uncompressed, AVIOR-Go transcodes afterwards).
-  recording_format: 2
-  priority: 50
-  # Must match the DVBMS post-processing profile name; set null to disable.
-  after_process: "avior_transcode"
-  reconciliation_interval_seconds: 300
-  timezone: "Europe/Berlin"
-
-# Disabled: unmatched events stay unresolved. Enable only after configuring
-# base_url, model, and LLM_API_KEY.
-llm:
+  epg_timing: true
+  recording_format: ts
+  radio: false
+- channel_id: '2359890608498550869'
+  epg_id: '562954315573333'
+  name: BR Fernsehen Süd HD (AC3,deu)
+  resolution: 720
+  pre_minutes: 2
+  post_minutes: 2
+  epg_timing: true
+  recording_format: ts
+  radio: false
+- channel_id: '2359890544160287630'
+  epg_id: '562954314591118'
+  name: 3sat HD (AC3,deu)
+  resolution: 720
+  pre_minutes: 2
+  post_minutes: 2
+  epg_timing: true
+  recording_format: ts
+  radio: false
+- channel_id: '2359890582722586686'
+  epg_id: '562954315180094'
+  name: arte HD (deu)
+  resolution: 720
+  pre_minutes: 2
+  post_minutes: 2
+  epg_timing: true
+  recording_format: ts
+  radio: false
+- channel_id: '2359890548442147706'
+  epg_id: '562954314656634'
+  name: zdf_neo HD (AC3,deu)
+  resolution: 720
+  pre_minutes: 2
+  post_minutes: 2
+  epg_timing: true
+  recording_format: ts
+  radio: false
+- channel_id: '2359890544173394850'
+  epg_id: '562954314591138'
+  name: ZDFinfo HD (AC3,deu)
+  resolution: 720
+  pre_minutes: 2
+  post_minutes: 2
+  epg_timing: true
+  recording_format: ts
+  radio: false
+- channel_id: '2359890668641855624'
+  epg_id: '562954316490888'
+  name: ONE HD (AC3,deu)
+  resolution: 720
+  pre_minutes: 2
+  post_minutes: 2
+  epg_timing: true
+  recording_format: ts
+  radio: false
+- channel_id: '2359890668642510985'
+  epg_id: '562954316490889'
+  name: ARD alpha HD (AC3,deu)
+  resolution: 720
+  pre_minutes: 2
+  post_minutes: 2
+  epg_timing: true
+  recording_format: ts
+  radio: false
+- channel_id: '2359890544166841240'
+  epg_id: '562954314591128'
+  name: KiKA HD (AC3,deu)
+  resolution: 720
+  pre_minutes: 2
+  post_minutes: 2
+  epg_timing: true
+  recording_format: ts
+  radio: false
+- channel_id: '2359890608499861593'
+  epg_id: '562954315573337'
+  name: NDR FS HH HD (AC3,deu)
+  resolution: 720
+  pre_minutes: 2
+  post_minutes: 2
+  epg_timing: true
+  recording_format: ts
+  radio: false
+- channel_id: '2359890582723504191'
+  epg_id: '562954315180095'
+  name: SWR BW HD (AC3,deu)
+  resolution: 720
+  pre_minutes: 2
+  post_minutes: 2
+  epg_timing: true
+  recording_format: ts
+  radio: false
+- channel_id: '2359890763127203955'
+  epg_id: '562954317932659'
+  name: hr-fernsehen HD (AC3,deu)
+  resolution: 720
+  pre_minutes: 2
+  post_minutes: 2
+  epg_timing: true
+  recording_format: ts
+  radio: false
+- channel_id: '2359890763124582511'
+  epg_id: '562954317932655'
+  name: rbb Berlin HD (AC3,deu)
+  resolution: 720
+  pre_minutes: 2
+  post_minutes: 2
+  epg_timing: true
+  recording_format: ts
+  radio: false
+- channel_id: '2359890590984466092'
+  epg_id: '562954315329196'
+  name: WDR HD Köln (AC3,deu)
+  resolution: 720
+  pre_minutes: 2
+  post_minutes: 2
+  epg_timing: true
+  recording_format: ts
+  radio: false
+- channel_id: '2359890763125893232'
+  epg_id: '562954317932656'
+  name: MDR Sachsen HD (AC3,deu)
+  resolution: 720
+  pre_minutes: 2
+  post_minutes: 2
+  epg_timing: true
+  recording_format: ts
+  radio: false
+- channel_id: '2359890668643166346'
+  epg_id: '562954316490890'
+  name: SR Fernsehen HD (AC3,deu)
+  resolution: 720
+  pre_minutes: 2
+  post_minutes: 2
+  epg_timing: true
+  recording_format: ts
+  radio: false
+- channel_id: '2359890531170652978'
+  epg_id: '562954314388274'
+  name: DF1. früher ServusTV HD Deutschland (AC3,ger)
+  resolution: 1080
+  pre_minutes: 2
+  post_minutes: 2
+  epg_timing: true
+  recording_format: ts
+  radio: false
+- channel_id: '2359890608502220891'
+  epg_id: '562954315573339'
+  name: phoenix HD (deu)
+  resolution: 720
+  pre_minutes: 2
+  post_minutes: 2
+  epg_timing: true
+  recording_format: ts
+  radio: false
+- channel_id: '2359890728433439340'
+  epg_id: '562954317419116'
+  name: ANIXE HD
+  resolution: 1080
+  pre_minutes: 2
+  post_minutes: 2
+  epg_timing: true
+  recording_format: ts
+  radio: false
+- channel_id: '2359890668641200263'
+  epg_id: '562954316490887'
+  name: tagesschau24 HD (AC3,deu)
+  resolution: 720
+  pre_minutes: 2
+  post_minutes: 2
+  epg_timing: true
+  recording_format: ts
+  radio: false
+- channel_id: '2359890960378446941'
+  epg_id: '562954320954461'
+  name: ProSieben (AC3)
+  resolution: 576
+  pre_minutes: 2
+  post_minutes: 2
+  epg_timing: true
+  recording_format: ts
+  radio: false
+- channel_id: '2359890960361669724'
+  epg_id: '562954320954460'
+  name: SAT.1 (AC3)
+  resolution: 576
+  pre_minutes: 2
+  post_minutes: 2
+  epg_timing: true
+  recording_format: ts
+  radio: false
+- channel_id: '2359890883042225891'
+  epg_id: '562954319769315'
+  name: RTL Television (AC3)
+  resolution: 576
+  pre_minutes: 2
+  post_minutes: 2
+  epg_timing: true
+  recording_format: ts
+  radio: false
+# Automated recording rules evaluated against each EPG airing. Only enabled rules apply; exclusions beat inclusions.
+film_rules:
+# Unique rule identifier shown in logs and the interface.
+- id: beispiel-alle-tonspuren
+  # include records matching airings; exclude blocks them regardless of include rules.
+  decision: include
+  # Condition combination: all requires every condition, any requires at least one.
+  mode: any
+  # Set false to disable this rule without deleting it.
   enabled: false
-  base_url: null
-  model: null
-  minimum_confidence: null
+  # Set true to record every audio track for airings matched by this rule; omit to inherit timer.all_audio_tracks.
+  all_audio_tracks: true
+  # Conditions tested on EPG fields; at least one condition is required.
+  conditions:
+  # EPG field to test: title, subtitle, description, content_code, channel_id, start, weekday, episode_number or season.
+  - field: content_code
+    # Comparison operator: equals, contains, not_contains, begins_with, ends_with, regex, at_least or at_most.
+    operator: equals
+    # Non-empty value compared with the field; regex values must be valid regular expressions.
+    value: '16'
+- id: beispiel-wochentag
+  decision: include
+  mode: all
+  enabled: false
+  conditions:
+  - field: title
+    operator: contains
+    value: Die Sendung mit der Maus
+  - field: weekday
+    operator: regex
+    value: ^(sat|sun)$
+- id: iaf-nur-ab-1000
+  decision: exclude
+  mode: all
+  enabled: true
+  conditions:
+  - field: title
+    operator: contains
+    value: In aller Freundschaft (
+  - field: title
+    operator: regex
+    value: \(\s*\d{1,3}\s*\)\s*$
+- id: in-aller-freundschaft
+  decision: include
+  mode: all
+  conditions:
+  - field: title
+    operator: contains
+    value: In aller Freundschaft (
+  - field: episode_number
+    operator: at_least
+    value: '1000'
+  enabled: true
+- id: iaf-nur-ab-s29
+  decision: exclude
+  mode: all
+  enabled: true
+  conditions:
+  - field: title
+    operator: contains
+    value: In aller Freundschaft (
+  - field: season
+    operator: at_most
+    value: '28'
+- id: in-aller-freundschaft-s29
+  decision: include
+  mode: all
+  conditions:
+  - field: title
+    operator: contains
+    value: In aller Freundschaft (
+  - field: season
+    operator: at_least
+    value: '29'
+  enabled: true
+- id: DF1 ehemals ServusTV-nur-manuell
+  decision: exclude
+  mode: any
+  conditions:
+  - field: channel_id
+    operator: equals
+    value: '2359890531170652978'
+  enabled: true
+- id: kika-nur-manuell
+  decision: exclude
+  mode: any
+  conditions:
+  - field: channel_id
+    operator: equals
+    value: '2359890544166841240'
+  enabled: true
+- id: phoenix-nur-manuell
+  decision: exclude
+  mode: any
+  conditions:
+  - field: channel_id
+    operator: equals
+    value: '2359890608502220891'
+  enabled: true
+- id: prosieben-ac3-nur-manuell
+  decision: exclude
+  mode: any
+  conditions:
+  - field: channel_id
+    operator: equals
+    value: '2359890960378446941'
+  enabled: true
+- id: sat1-ac3-nur-manuell
+  decision: exclude
+  mode: any
+  conditions:
+  - field: channel_id
+    operator: equals
+    value: '2359890960361669724'
+  enabled: true
+- id: rtl-ac3-nur-manuell
+  decision: exclude
+  mode: any
+  conditions:
+  - field: channel_id
+    operator: equals
+    value: '2359890883042225891'
+  enabled: true
+- id: spielfilm-genre
+  decision: include
+  mode: all
+  conditions:
+  - field: content_code
+    operator: equals
+    value: '16'
+  enabled: true
+- id: krimi-generic
+  decision: include
+  mode: any
+  conditions:
+  - field: description
+    operator: regex
+    value: ^Krimi\w*,\s
+  - field: title
+    operator: regex
+    value: \bkrimi|\bkripo|detektiv|tatort
+  - field: subtitle
+    operator: regex
+    value: \bkrimi|\bkripo|detektiv|tatort
+  enabled: true
+- id: krimi-brand
+  decision: include
+  mode: any
+  conditions:
+  - field: title
+    operator: regex
+    value: soko |polizeiruf|die rosenheim-cops|morden im norden|hubert (?:und|ohne)
+      staller|wapo |watzmann ermittelt|maria wern|nord bei nordwest|ein starkes team|harter
+      brocken|kommissar|rentnercops|mord mit aussicht|heiter bis tödlich|nordisch
+      herb|fuchs und gans|die füchsin|harry wild|der letzte zeuge|miss marple|mord
+      im mittsommer|mord auf shetland|inspector barnaby|inspector morse|sherlock|death
+      in paradise|murdoch mysteries|brokenwood|adam dalgliesh|signora volpe|sister
+      boniface|the bletchley circle|paris police 1900|professor t|copstories|tschugger|oxen|north
+      shore|a good girl|zwischen den zeilen|dan sommerdahl|der tatortreiniger|the
+      rookie|detektiv rockford|wataha|notruf hafenkante|der staatsanwalt|die chefin|letzte
+      spur berlin|großstadtrevier|die straßen von berlin
+  enabled: true
+- id: serie-ard-keywords
+  decision: include
+  mode: all
+  conditions:
+  - field: title
+    operator: regex
+    value: ^(?:die bergretter|der bergdoktor|doktor ballouz|die eifelpraxis|frühling|der
+      winzerkönig|weissensee|diese drombuschs|die kanzlei|marie fängt feuer|kreuzfahrt
+      ins glück|charité|das traumschiff|das traumhotel|bettys diagnose|praxis mit
+      meerblick|tierärztin dr\. mertens|dr\. nice|inga lindström|der tatortreiniger|grantchester|die
+      heiland)
+  enabled: true
+- id: doku-keywords
+  decision: include
+  mode: all
+  conditions:
+  - field: title
+    operator: regex
+    value: re:|terra x|quarks|planet e\.|scobel|leschs kosmos|wissen macht ah|alpha-centauri|total
+      phänomenal|gut zu wissen|42 - die antwort|stadt land kunst|360° geo reportage|die
+      nordstory|die nordreportage|die grossen rätsel|die grossen mythen|mysterien
+      des altertums|ancient apocalypse|criminal planet|im visier|täterjagd|aufgedeckt|rätselhafte
+      phänomene
+  enabled: true
+- id: doku-und-kultur-generic
+  decision: include
+  mode: any
+  conditions:
+  - field: content_code
+    operator: equals
+    value: '96'
+  - field: content_code
+    operator: equals
+    value: '112'
+  - field: content_code
+    operator: equals
+    value: '128'
+  - field: content_code
+    operator: equals
+    value: '144'
+  enabled: true
+- id: doku-keywords-generic
+  decision: include
+  mode: any
+  conditions:
+  - field: title
+    operator: regex
+    value: (?:dokumentation|\bdoku\w*|reportage|film\ von|dokumentarfilm|documentary|mit\
+      offenen\ karten|wissen\ aktuell|thomas\ junker|unentdeckt|wanderparadies|konquistadoren|kesslers\
+      exp|frontmen|the\ day\ the\ rock\ star\ died|irischer\ kompass|stille\ wasser|spiele\
+      der\ welt|schnittgut|naturparadiese|momente\ der\ geschichte|viens\ jouer\ avec\
+      nous|traumhäuser|trauminseln|traumrouten|traumorte|traumseen|traumstrände|traumgärten|total\
+      phänomenal|puls\ reportage|schätze\ der|die\ pioniere\ amerikas|verrückt\ nach\
+      camping|jung\ \&\ hungrig|mein\ darm|meilensteine|mein\ körper|gut\ zu\ wissen|gernstl|erlebnisreisen|die\
+      entstehung\ der\ erde|down\ the\ road|das\ war\ dann\ mal\ weg|criminal\ planet|aufgedeckt|rätselhafte\
+      phänomene|zahlen\ schreiben\ geschichte|totally\ phenomenal|taylors\ welt\ der\
+      tiere|wissen\ macht\ ah|planet\ schule|\bscobel\w*|österreichs\ bergdörfer|länder\-menschen\-abenteuer|die\
+      nordstory|afrika\ von\ oben|geo\ reportage|360°\ geo\ reportage|erlebnis\ erde|die\
+      ernährungs\-docs|die\ sieben\ grossten|die\ alpen|campus\ talks|der\ untergang\
+      antiker\ völker|der\ blaue\ planet|aus\ dem\ feuer\ geboren|verschwörungen|von\
+      wurzeln\ und\ stämmen|the\ true\ story\ of|im\ visier\ \-\ wahre\ verbrechen|handwerkskunst!|dinge\
+      erklärt|die\ nordreportage|die\ glorreichen\ 10|die\ grossen\ rätsel|die\ grossen\
+      mythen|die\ gesundmacher|das\ universum|berühmt\ und\ berüchtigt|ancient\ apocalypse|aktiv\
+      und\ gesund|alpha\-centauri|zu\ tisch|welt\ der\ tiere|wasserparadiese\ in\
+      europa|into\ the\ blue|traumorouten|traumziele|telekolleg|täterjagd|streetphilosophy|space\
+      night|schätze\ der\ welt|sagenhaft|\bquarks\w*|planet\ e\.|plan\ b:|naturwunder|\bmythos\w*|mysterien\
+      des\ altertums|mit\ offenen\ augen|mit\ dem\ zug|mit\ dem\ rad|medizin\ in\
+      fernen\ ländern|leschs\ kosmos|länder\ \-\ menschen\ \-\ abenteuer|terra\ x|stadt\
+      land\ kunst|cirque\ du\ soleil|da\ will\ ich\ hin|welt\-städte|die\ antwort\
+      auf\ fast\ alles|zora\ kocht's\ einfach|das\ schaffst\ du\ nie|vertreibung\
+      \-\ odsun|dokureihe|doku\-reihe|dokuserie|doku\-serie|dokumentarreihe|\bterra\w*|\bgeo\b|geolog\w*|geograph\w*|\bplanet\w*|universum|\bnatur\w*|wildnis|\bozean\w*|\btraum\w*|\bgarten\w*|abenteuer|expedition|\bwissen\w*|welt\
+      der|erlebnis|schätze|nordstory|\bmythen\w*|weltfestival|faszination|\bwunder\w*|\bpuls\w*|\bprognose\w*|\bklimawandel\w*|\bversorgung\w*|\blebensmittel\w*|\blandwirtschaft\w*|kesslers|geschichte\
+      der|\barktis\w*|eisige\ welten)
+  - field: description
+    operator: contains
+    value: dokumentation|reportage|film von|dokumentarfilm|documentary|mit offenen
+      karten|wissen aktuell|thomas junker|unentdeckt|wanderparadies|konquistadoren|kesslers
+      exp|frontmen|the day the rock star died|irischer kompass|stille wasser|spiele
+      der welt|schnittgut|naturparadiese|momente der geschichte|viens jouer avec nous|traumhäuser|trauminseln|traumrouten|traumorte|traumseen|traumstrände|traumgärten|total
+      phänomenal|puls reportage|schätze der|die pioniere amerikas|verrückt nach camping|jung
+      & hungrig|mein darm|meilensteine|mein körper|gut zu wissen|gernstl|erlebnisreisen|die
+      entstehung der erde|down the road|das war dann mal weg|criminal planet|aufgedeckt|rätselhafte
+      phänomene|zahlen schreiben geschichte|totally phenomenal|taylors welt der tiere|wissen
+      macht ah|planet schule|österreichs bergdörfer|länder-menschen-abenteuer|die
+      nordstory|afrika von oben|geo reportage|360° geo reportage|erlebnis erde|die
+      ernährungs-docs|die sieben grossten|die alpen|campus talks|der untergang antiker
+      völker|der blaue planet|aus dem feuer geboren|verschwörungen|von wurzeln und
+      stämmen|the true story of|im visier - wahre verbrechen|handwerkskunst!|dinge
+      erklärt|die nordreportage|die glorreichen 10|die grossen rätsel|die grossen
+      mythen|die gesundmacher|das universum|berühmt und berüchtigt|ancient apocalypse|aktiv
+      und gesund|alpha-centauri|zu tisch|welt der tiere|wasserparadiese in europa|into
+      the blue|traumorouten|traumziele|telekolleg|täterjagd|streetphilosophy|space
+      night|schätze der welt|sagenhaft|planet e.|plan b:|naturwunder|mysterien des
+      altertums|mit offenen augen|mit dem zug|mit dem rad|medizin in fernen ländern|leschs
+      kosmos|länder - menschen - abenteuer|terra x|stadt land kunst|cirque du soleil|da
+      will ich hin|welt-städte|die antwort auf fast alles|zora kocht's einfach|das
+      schaffst du nie|vertreibung - odsun|dokureihe|doku-reihe|dokuserie|doku-serie|dokumentarreihe|universum|wildnis|abenteuer|expedition|welt
+      der|erlebnis|schätze|nordstory|faszination|kesslers|geschichte der|eisige welten
+  - field: description
+    operator: regex
+    value: (?:\bdoku\w*|\bscobel\w*|\bquarks\w*|\bmythos\w*|\bterra\w*|\bgeo\b|geolog\w*|geograph\w*|\bplanet\w*|\bnatur\w*|\bozean\w*|\btraum\w*|\bgarten\w*|\bwissen\w*|\bmythen\w*|\bwunder\w*|\bpuls\w*|\bprognose\w*|\bklimawandel\w*|\bversorgung\w*|\blebensmittel\w*|\blandwirtschaft\w*|\barktis\w*)
+  enabled: true
+- id: doku-natur-und-koerper
+  decision: include
+  mode: any
+  conditions:
+  - field: title
+    operator: regex
+    value: ^wildes\s+\S
+  - field: title
+    operator: contains
+    value: im bauch von
+  - field: title
+    operator: contains
+    value: artenvielfalt
+  - field: title
+    operator: contains
+    value: unser körper
+  - field: subtitle
+    operator: contains
+    value: im bauch von
+  - field: subtitle
+    operator: contains
+    value: artenvielfalt
+  - field: subtitle
+    operator: contains
+    value: unser körper
+  enabled: true
+- id: serie-42-die-antwort
+  decision: include
+  mode: any
+  conditions:
+  - field: subtitle
+    operator: contains
+    value: 42 - Die Antwort
+  enabled: true
+- id: musik-keywords
+  decision: include
+  mode: any
+  conditions:
+  - field: title
+    operator: regex
+    value: (?:musik|konzert|livekonzert|opern|bigband|jazztage|gesangswettbewerb|musical|sinfonie|symphonie|philharmoni|liveübertragung|rockpalast|dirigiert|br\-klassik|in\
+      concert|last\ night\ of\ the\ proms|new\ pop\ festival|musik\ festival|crossroads|jazzline|schönsten\
+      hits\ der|aufzeichnung\ aus|back\ on\ stage|br\ retro\ back\ on\ stage|heimatsound\
+      concerts|\boper\b|crossroads\ festival|jazz|orchester|orchestra|philharmon|\bbach\w*|beethoven|monteverdi|mozart|schubert|chopin|brahms|haydn|schumann|liszt|debussy|ravel|tschaikowsky|händel|vivaldi|mendelssohn|wagner|mahler|bruckner|strawinsky|bartok|rachmaninow|scarlatti|telemann|purcell|grieg|goldberg|variationen|live\s+at|\brock\w*)
+  - field: description
+    operator: contains
+    value: musik|konzert|livekonzert|opern|bigband|jazztage|gesangswettbewerb|musical|sinfonie|symphonie|philharmoni|liveübertragung|rockpalast|dirigiert|br-klassik|in
+      concert|last night of the proms|new pop festival|musik festival|crossroads|jazzline|schönsten
+      hits der|aufzeichnung aus|back on stage|br retro back on stage|heimatsound concerts|crossroads
+      festival|jazz|orchester|orchestra|philharmon|beethoven|monteverdi|mozart|schubert|chopin|brahms|haydn|schumann|liszt|debussy|ravel|tschaikowsky|händel|vivaldi|mendelssohn|wagner|mahler|bruckner|strawinsky|bartok|rachmaninow|scarlatti|telemann|purcell|grieg|goldberg|variationen|rocknacht|rockkonzert|rockfestival|rocklegenden|rockklassiker|rockgeschichte|rockshow|rockabend
+  - field: description
+    operator: regex
+    value: (?:\boper\b|\bbach\w*|live\s+at)
+  - field: subtitle
+    operator: regex
+    value: (?:musik|konzert|livekonzert|opern|bigband|jazztage|gesangswettbewerb|musical|sinfonie|symphonie|philharmoni|liveübertragung|rockpalast|dirigiert|br\-klassik|in\
+      concert|last\ night\ of\ the\ proms|new\ pop\ festival|musik\ festival|crossroads|jazzline|schönsten\
+      hits\ der|aufzeichnung\ aus|back\ on\ stage|br\ retro\ back\ on\ stage|heimatsound\
+      concerts|\boper\b|crossroads\ festival|jazz|orchester|orchestra|philharmon|\bbach\w*|beethoven|monteverdi|mozart|schubert|chopin|brahms|haydn|schumann|liszt|debussy|ravel|tschaikowsky|händel|vivaldi|mendelssohn|wagner|mahler|bruckner|strawinsky|bartok|rachmaninow|scarlatti|telemann|purcell|grieg|goldberg|variationen|live\s+at|\brock\w*)
+  enabled: true
+- id: krimi-keywords
+  decision: include
+  mode: any
+  conditions:
+  - field: title
+    operator: regex
+    value: (?:krimi|krimiserie|polizeiserie|mordkommission|kriminalfilm|crime|tatort|soko|polizeiruf\
+      110|the\ rookie|inspector\ barnaby|heiter\ bis\ tödlich|die\ rosenheim\-cops|mord\
+      mit\ aussicht|der\ kommissar\ und\ die\ alpen|der\ dicke|sherlock|dan\ sommerdahl|die\
+      füchsin|harry\ wild|harter\ brocken|ein\ starkes\ team|death\ in\ paradise|murdoch\
+      mysteries|detektiv\ rockford|mord\ auf\ shetland|kommissar|der\ kommissar|kommissar\
+      wisting|kommissar\ bäckström|der\ letzte\ zeuge|nord\ bei\ nordwest|brokenwood|adam\
+      dalgliesh|signora\ volpe|morden\ im\ norden|hubert\ und\ staller|agatha\ christie|nordisch\
+      herb|rentnercops|wapo\ elbe|wapo\ duisburg|wapo\ berlin|wapo\ bodensee|watzmann\
+      ermittelt|mord\ im\ mittsommer|miss\ marple|fuchs\ und\ gans|maria\ wern|miss\
+      fishers|sister\ boniface\ mysteries|the\ bletchley\ circle|wataha|paris\ police\
+      1900|zwischen\ den\ zeilen|tschugger|professor\ t|mord\ in\ bester\ gesellschaft|a\
+      good\ girl's\ guide\ to\ murder|oxen|north\ shore|copstories|polizeiruf|mord|detektiv|ermittler|verbrechen|inspector|police)
+  - field: description
+    operator: contains
+    value: krimi|krimiserie|polizeiserie|mordkommission|kriminalfilm|crime|tatort|soko|polizeiruf
+      110|the rookie|inspector barnaby|heiter bis tödlich|die rosenheim-cops|mord
+      mit aussicht|der kommissar und die alpen|der dicke|sherlock|dan sommerdahl|die
+      füchsin|harry wild|harter brocken|ein starkes team|death in paradise|murdoch
+      mysteries|detektiv rockford|mord auf shetland|kommissar|der kommissar|kommissar
+      wisting|kommissar bäckström|der letzte zeuge|nord bei nordwest|brokenwood|adam
+      dalgliesh|signora volpe|morden im norden|hubert und staller|agatha christie|nordisch
+      herb|rentnercops|wapo elbe|wapo duisburg|wapo berlin|wapo bodensee|watzmann
+      ermittelt|mord im mittsommer|miss marple|fuchs und gans|maria wern|miss fishers|sister
+      boniface mysteries|the bletchley circle|wataha|paris police 1900|zwischen den
+      zeilen|tschugger|professor t|mord in bester gesellschaft|a good girl's guide
+      to murder|oxen|north shore|copstories|polizeiruf|mord|detektiv|ermittler|verbrechen|inspector|police
+  enabled: true
+- id: film-keywords
+  decision: include
+  mode: any
+  conditions:
+  - field: title
+    operator: regex
+    value: (?:spielfilm|fernsehfilm|liebesfilm|kinofilm|animationsfilm|zeichentrickfilm|abenteuerfilm|melodram|klassixs\
+      \-\ die\ grossen\ dramen\ in\ jungen\ kurzfilmen)
+  - field: subtitle
+    operator: regex
+    value: (?:spielfilm|fernsehfilm|liebesfilm|kinofilm|animationsfilm|zeichentrickfilm|abenteuerfilm|melodram|klassixs\
+      \-\ die\ grossen\ dramen\ in\ jungen\ kurzfilmen)
+  - field: description
+    operator: contains
+    value: spielfilm|fernsehfilm|liebesfilm|kinofilm|animationsfilm|zeichentrickfilm|abenteuerfilm|melodram|klassixs
+      - die grossen dramen in jungen kurzfilmen
+  enabled: true
+- id: keine-reise-und-verkaufsformate
+  decision: exclude
+  mode: all
+  conditions:
+  - field: channel_id
+    operator: equals
+    value: '2359890728433439340'
+  - field: title
+    operator: regex
+    value: reisen mit|anixe auf reisen|infomercial|teleshopping|kreta\.de
+  enabled: true
+- id: keine-kinder-und-quiz
+  decision: exclude
+  mode: any
+  conditions:
+  - field: title
+    operator: regex
+    value: Tigerenten Club|Shaun das Schaf|Arthur und die Freunde|Nils Holgersson|Die
+      Pfefferkörner|Elefant, Tiger|Seelöwe|Tiere bis unters Dach|Nina und die wilden
+      Tiere|Panda, Gorilla|Tierdetektive
+  - field: title
+    operator: regex
+    value: Wer weiß denn sowas|Gefragt - Gejagt|Meister des Alltags|Quizduell-Olymp|Rote
+      Rosen|Sturm der Liebe|hallo deutschland|Report Mainz
+  - field: title
+    operator: contains
+    value: Trickfilm
+  - field: content_code
+    operator: equals
+    value: '80'
+  - field: title
+    operator: contains
+    value: Unser Sandmännchen|Die Sendung mit der Maus|Sesamstraße|Wissen macht Ah!|Die
+      Sendung mit dem Elefanten|Edgar, das Super-Karibu|Checker Tobi|Anna und die
+      wilden Tiere|Pia und die wilde Natur
+  enabled: true
+- id: keine-ausgeschlossenen-genres
+  decision: exclude
+  mode: any
+  conditions:
+  - field: subtitle
+    operator: contains
+    value: Dokumentarischer
+  enabled: true
+- id: kein Länderspiegel
+  decision: exclude
+  mode: any
+  conditions:
+  - field: title
+    operator: contains
+    value: Länderspiegel
+  enabled: true
+- id: film-rule-1792937013452
+  decision: exclude
+  mode: any
+  conditions:
+  - field: title
+    operator: begins_with
+    value: MDR SACHSEN-ANHALT
+  enabled: true
+- id: kein Goldene Henne
+  decision: exclude
+  mode: any
+  conditions:
+  - field: title
+    operator: begins_with
+    value: Goldene Henne
+  enabled: true
+- id: kein WISO
+  decision: exclude
+  mode: any
+  conditions:
+  - field: title
+    operator: begins_with
+    value: WISO
+  enabled: true
+- id: GRIPS & TELEKOLLEG
+  decision: include
+  mode: any
+  conditions:
+  - field: title
+    operator: begins_with
+    value: GRIPS
+  - field: title
+    operator: begins_with
+    value: TELEKOLLEG
+  enabled: true
+- id: Biwak nonstop
+  decision: include
+  mode: any
+  enabled: true
+  conditions:
+  - field: title
+    operator: contains
+    value: Biwak nonstop
+# Series recognition and recording behavior.
+series:
+  # Ordered episode-marker patterns for EPG titles; the first matching pattern wins.
+  episode_patterns:
+  # Unique name of this episode pattern.
+  - name: sxxexx
+    # Regular expression used to detect the episode marker in a title.
+    pattern: (?:^|[\s(\-])[Ss]\d{1,2}[\s_/]?[Ee]\d{1,2}(?:[\s)\-_]|$)
+  - name: folge-gesamt
+    pattern: \s*\(\s*\d{1,6}\s*/\s*\d{1,6}\s*\)\s*$
+  - name: folge
+    pattern: \s*\(\s*\d{1,6}\s*\)\s*$
+  - name: staffel-folge
+    pattern: '[Ss]taffel\s*\d+[^)]*[Ff]olge\s*\d+'
+  - name: nxn
+    pattern: \b\d{1,2}x\d{1,2}\b
+  - name: folge-textlich
+    pattern: \b(?:[Ff]olge|[Ee]pisode|[Ee]p\.?|[Kk]apitel)\s+\d+
+  # Record missing episodes of series already in the library even without a film rule.
+  record_missing_episodes: true
+  # Series and magazines that are never recorded, independent of film rules.
+  exclude: []
+# Quality comparison for existing recordings.
+quality:
+  # Minimum pixel-count increase in percent for an airing to count as better resolution.
+  resolution_min_improvement_percent: 20
+  # Accepted audio accuracy levels: low, medium or high.
+  audio_accuracy: medium
+# Default DVBMS timer settings and automatic scheduling.
+timer:
+  # Maximum number of open timers for the same film.
+  max_open_timers_per_movie: 2
+  # Default extra minutes recorded before the scheduled start.
+  pre_minutes: 2
+  # Default extra minutes recorded after the scheduled end.
+  post_minutes: 2
+  # DVBMS recording folder for new timers.
+  recording_folder: Auto
+  # Default recording format: ts, mpeg or audio (DVBMS values 2, 1, 0).
+  recording_format: ts
+  # Timer priority in DVBMS, from 0 to 100.
+  priority: 50
+  # DVBMS after-recording task name; null disables the task.
+  after_process: avior_transcode
+  # Record every audio track by default; false records only the primary audio track defined for the channel.
+  all_audio_tracks: false
+  # Start and stop by EPG running status when the airing includes a PDC time.
+  epg_timing: true
+  # Minimum seconds between automatic reconciliation cycles and retry delay after a failure.
+  reconciliation_interval_seconds: 300
+  # IANA time zone used to interpret DVBMS EPG times and local schedules.
+  timezone: Europe/Berlin
+  # Daily local start time for the automatic cycle (HH:MM); null uses the EPG-driven interval schedule.
+  schedule_at: '23:30'
+# Read-only Avior MongoDB used during reconciliation for exclusion lists and quality actions.
+avior_go:
+  # MongoDB connection URL; unset disables automatic scheduling.
+  mongo_url: mongodb://192.168.178.75:27017
+  # Database name holding the Avior collections; normally Avior.
+  database: Avior
+  # MongoDB connection timeout in seconds.
+  timeout_seconds: 10
+# Housekeeping for recording pool folders; files are moved, never deleted.
+maintenance:
+  # Short recordings: compare actual duration with the planned slot in the .txt file. Each entry becomes a task card.
+  short_pools:
+  # Pool folder scanned by this task.
+  - source: /recording_pool/NewFileTooShort
+    # Destination of the archive action; defaults to <source>/_archive.
+    archive: /recording_pool/.Recycle.Bin/NewFileTooShort
+    # Destination of the second action; short pools default to /recording_pool/re_encode, duplicate pools to /recording_pool/Manual.
+    move_target: /recording_pool/Manual
+    # Inclusive planned-length bands; flag a recording when the shortfall exceeds the allowed minutes.
+    tolerance:
+    # Inclusive upper bound of planned duration for this band in minutes; omit on the final catch-all band.
+    - below_minutes: 10
+      # Maximum tolerated shortfall in minutes for this band.
+      minutes: 2
+    - below_minutes: 60
+      minutes: 3
+    - below_minutes: 90
+      minutes: 4
+    - below_minutes: 120
+      minutes: 5
+    - minutes: 6
+  - source: /recording_pool/rec_too_short
+    archive: /recording_pool/.Recycle.Bin/rec_too_short
+    move_target: /recording_pool/Manual
+    tolerance:
+    - below_minutes: 10
+      minutes: 2
+    - below_minutes: 60
+      minutes: 3
+    - below_minutes: 90
+      minutes: 4
+    - below_minutes: 120
+      minutes: 5
+    - minutes: 6
+  # Duplicate recordings: match pool filenames against library names. Each entry has source, archive and move_target.
+  recording_pools:
+  - source: /recording_pool/TooManyErrors
+    archive: /recording_pool/.Recycle.Bin/TooManyErrors
+    move_target: /recording_pool/Manual
+# Password policy for local accounts. The Accounts tab rewrites this block when the policy is saved.
+auth:
+  # Password rules enforced for local accounts; this is not a login credential.
+  password:
+    # Minimum password length, from 8 to 128 characters.
+    min_length: 12
+    # Require at least one letter.
+    require_letter: true
+    # Require at least one digit.
+    require_digit: true
+    # Require at least one character from allowed_symbols.
+    require_symbol: true
+    # Characters accepted as symbols; duplicate characters are ignored.
+    allowed_symbols: +-*/=!?.,;:_()[]{}@#%&$
+    # Days before a password must be changed; 0 means passwords never expire.
+    max_age_days: 0
