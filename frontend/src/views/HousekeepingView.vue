@@ -312,9 +312,12 @@ function startPoolMove(task: PoolTask, mode: "move" | "archive"): void {
 <template>
   <div class="view-stack housekeeping-view">
     <SectionHeader
-      :title="t('Clean recording drive')"
+      :title="t('Maintenance')"
       :help-text="t('Tasks that tidy the recording pools. Nothing is deleted: every match is moved into its archive folder, so a move can be undone by hand. Each configured folder is one task with its own directory.')"
     >
+      <template #tabs>
+        <slot name="tabs" />
+      </template>
       <template #actions>
         <v-btn
           color="primary"
@@ -459,48 +462,48 @@ function startPoolMove(task: PoolTask, mode: "move" | "archive"): void {
           <PathBadge :label="t('Recycle bin')" :path="task.archive || t('not configured')" max-width="min(460px, 100%)" />
           <PathBadge v-if="task.move_target" :label="t('Move to')" :path="task.move_target" max-width="min(460px, 100%)" />
         </div>
+      </div>
 
-        <template v-if="task.ready">
-          <p class="table-select-hint">{{ t("Click on row to select") }}</p>
-          <div class="table-header-actions">
-          <RowActionBtn
-            tone="primary"
-            icon="mdi-play"
-            :disabled="!activeRowFor(task) || !core.playUrl(activeRowFor(task)!)"
-            :title="playNewTitle(activeRowFor(task))"
-            @click="onPlayNew(task)"
-          >
-            {{ t("Play new") }}
-          </RowActionBtn>
-          <RowActionBtn
-            tone="neutral"
-            icon="mdi-play-box-outline"
-            :disabled="!activeRowFor(task) || !core.canPlayExisting(activeRowFor(task)!)"
-            :title="playExistingTitle(activeRowFor(task))"
-            @click="onPlayExisting(task)"
-          >
-            {{ t("Play ex.") }}
-          </RowActionBtn>
-          <RowActionBtn
-            tone="neutral"
-            icon="mdi-file-document-multiple-outline"
-            :disabled="!activeRowFor(task)?.path"
-            :title="recinfoTitle(task, activeRowFor(task))"
-            @click="onOpenRecinfo(task)"
-          >
-            {{ t("Files") }}
-          </RowActionBtn>
-          <RowActionBtn
-            tone="neutral"
-            icon="mdi-file-document-multiple-outline"
-            :disabled="!activeRowFor(task)?.library_path"
-            :title="recinfoExistingTitle(activeRowFor(task))"
-            @click="onOpenRecinfoExisting(task)"
-          >
-            {{ t("Files ex.") }}
-          </RowActionBtn>
-          </div>
-        </template>
+      <div v-if="task.ready" class="table-card-header pool-actions-bar">
+        <p class="table-select-hint">{{ t("Click on row to select") }}</p>
+        <div class="table-header-actions">
+        <RowActionBtn
+          tone="primary"
+          icon="mdi-play"
+          :disabled="!activeRowFor(task) || !core.playUrl(activeRowFor(task)!)"
+          :title="playNewTitle(activeRowFor(task))"
+          @click="onPlayNew(task)"
+        >
+          {{ t("Play new") }}
+        </RowActionBtn>
+        <RowActionBtn
+          tone="neutral"
+          icon="mdi-play-box-outline"
+          :disabled="!activeRowFor(task) || !core.canPlayExisting(activeRowFor(task)!)"
+          :title="playExistingTitle(activeRowFor(task))"
+          @click="onPlayExisting(task)"
+        >
+          {{ t("Play ex.") }}
+        </RowActionBtn>
+        <RowActionBtn
+          tone="neutral"
+          icon="mdi-file-document-multiple-outline"
+          :disabled="!activeRowFor(task)?.path"
+          :title="recinfoTitle(task, activeRowFor(task))"
+          @click="onOpenRecinfo(task)"
+        >
+          {{ t("Files") }}
+        </RowActionBtn>
+        <RowActionBtn
+          tone="neutral"
+          icon="mdi-file-document-multiple-outline"
+          :disabled="!activeRowFor(task)?.library_path"
+          :title="recinfoExistingTitle(activeRowFor(task))"
+          @click="onOpenRecinfoExisting(task)"
+        >
+          {{ t("Files ex.") }}
+        </RowActionBtn>
+        </div>
       </div>
 
       <div v-if="task.reason" class="pool-alert-wrap">
@@ -737,6 +740,10 @@ function startPoolMove(task: PoolTask, mode: "move" | "archive"): void {
 </template>
 
 <style scoped>
+.pool-header.table-card-header {
+  position: static;
+}
+
 .pool-header {
   display: flex;
   flex-direction: column;

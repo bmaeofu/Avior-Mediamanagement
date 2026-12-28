@@ -11,6 +11,7 @@ import {
 } from "./components/dialogs";
 import MarkEditorDialog from "./components/dialogs/MarkEditorDialog.vue";
 import SeriesMarkDialog from "./components/dialogs/SeriesMarkDialog.vue";
+import AppSidebar from "./components/layout/AppSidebar.vue";
 import AppTopbar from "./components/layout/AppTopbar.vue";
 import RunBand from "./components/layout/RunBand.vue";
 import { ConfirmDialog } from "./components/ui";
@@ -95,137 +96,122 @@ function onSuggestValues(payload: {
       <div class="app-frame">
         <AppTopbar />
 
-        <nav class="nav-strip" :aria-label="t('Primary navigation')">
-          <div class="nav-strip__inner">
-            <v-tabs
-              v-model="core.activeTab.value"
-              class="section-tabs"
-              color="primary"
-              slider-color="primary"
-              align-tabs="start"
-              show-arrows
+        <div class="app-body">
+          <AppSidebar />
+
+          <div class="page-main">
+            <RunBand />
+
+            <v-alert
+              v-if="notifications.problemList.value.length"
+              class="message-alert"
+              type="warning"
+              variant="tonal"
+              density="comfortable"
             >
-              <v-tab
-                v-for="tab in core.visibleTabs.value"
-                :key="tab.value"
-                :value="tab.value"
-                :prepend-icon="tab.icon"
+              <div class="alert-title">{{ t("Some service data could not be refreshed.") }}</div>
+              <div
+                v-for="problem in notifications.problemList.value"
+                :key="problem.area"
+                class="alert-line"
               >
-                {{ t(tab.title) }}
-              </v-tab>
-            </v-tabs>
-          </div>
-        </nav>
-
-        <main class="page-main">
-          <RunBand />
-
-          <v-alert
-            v-if="notifications.problemList.value.length"
-            class="message-alert"
-            type="warning"
-            variant="tonal"
-            density="comfortable"
-          >
-            <div class="alert-title">{{ t("Some service data could not be refreshed.") }}</div>
-            <div
-              v-for="problem in notifications.problemList.value"
-              :key="problem.area"
-              class="alert-line"
-            >
-              <strong>{{ t(AREA_LABELS[problem.area] ?? problem.area) }}:</strong> {{ tServer(problem.message) }}
-              <span v-if="core.lastUpdated.value[problem.area]">
-                {{ t("Last successful refresh: {when}.", { when: core.formatDate(core.lastUpdated.value[problem.area]) }) }}
-              </span>
-              <span v-else> {{ t("No successful response yet.") }}</span>
-            </div>
-          </v-alert>
-
-          <v-snackbar
-            v-model="notifications.actionSnackbar.value"
-            :color="notifications.actionError.value ? 'error' : 'success'"
-            :timeout="notifications.notice.value.timeout"
-            location="top"
-          >
-            {{ notifications.actionMessage.value }}
-          </v-snackbar>
-
-          <v-alert
-            v-if="config.successMessage.value"
-            class="message-alert"
-            type="success"
-            variant="tonal"
-            closable
-            @click:close="config.successMessage.value = ''"
-          >
-            {{ config.successMessage.value }}
-          </v-alert>
-
-          <v-alert
-            v-if="core.status.value?.last_error"
-            type="error"
-            variant="tonal"
-            class="run-error"
-            density="compact"
-          >
-            <div class="run-error-title">{{ tServer(core.status.value.last_error) }}</div>
-            <v-expansion-panels
-              v-if="core.status.value.last_error_detail"
-              variant="accordion"
-              class="error-detail"
-            >
-              <v-expansion-panel :title="t('Details')" elevation="0">
-                <v-expansion-panel-text>
-                  <pre class="error-trace">{{ core.status.value.last_error_detail }}</pre>
-                </v-expansion-panel-text>
-              </v-expansion-panel>
-            </v-expansion-panels>
-          </v-alert>
-
-          <v-overlay :model-value="core.initialLoading.value" class="boot-overlay" persistent>
-            <div class="boot-card">
-              <div class="boot-head">
-                <v-progress-circular indeterminate color="primary" size="28" width="3" />
-                <div class="boot-text">
-                  <strong>{{ t("Loading the data") }}</strong>
-                  <span class="muted small-note">
-                    {{ t("Each line is one area; a failure stays readable here and in the log.") }}
-                  </span>
-                </div>
+                <strong>{{ t(AREA_LABELS[problem.area] ?? problem.area) }}:</strong> {{ tServer(problem.message) }}
+                <span v-if="core.lastUpdated.value[problem.area]">
+                  {{ t("Last successful refresh: {when}.", { when: core.formatDate(core.lastUpdated.value[problem.area]) }) }}
+                </span>
+                <span v-else> {{ t("No successful response yet.") }}</span>
               </div>
-              <ul class="boot-list">
-                <li
-                  v-for="area in core.bootAreas.value"
-                  :key="area.key"
-                  :class="`boot-line-${area.state}`"
-                >
-                  <v-icon
-                    :icon="
-                      area.state === 'done'
-                        ? 'mdi-check-circle-outline'
-                        : area.state === 'error'
-                          ? 'mdi-alert-circle-outline'
-                          : 'mdi-progress-clock'
-                    "
-                    size="14"
-                  />
-                  <span class="boot-area">{{ area.label }}</span>
-                  <span class="boot-meta">{{ area.state === "loading" ? "…" : `${area.ms} ms` }}</span>
-                  <span v-if="area.error" class="boot-error">{{ tServer(area.error) }}</span>
-                </li>
-              </ul>
+            </v-alert>
+
+            <v-snackbar
+              v-model="notifications.actionSnackbar.value"
+              :color="notifications.actionError.value ? 'error' : 'success'"
+              :timeout="notifications.notice.value.timeout"
+              location="top"
+            >
+              {{ notifications.actionMessage.value }}
+            </v-snackbar>
+
+            <v-alert
+              v-if="config.successMessage.value"
+              class="message-alert"
+              type="success"
+              variant="tonal"
+              closable
+              @click:close="config.successMessage.value = ''"
+            >
+              {{ config.successMessage.value }}
+            </v-alert>
+
+            <v-alert
+              v-if="core.status.value?.last_error"
+              type="error"
+              variant="tonal"
+              class="run-error"
+              density="compact"
+            >
+              <div class="run-error-title">{{ tServer(core.status.value.last_error) }}</div>
+              <v-expansion-panels
+                v-if="core.status.value.last_error_detail"
+                variant="accordion"
+                class="error-detail"
+              >
+                <v-expansion-panel :title="t('Details')" elevation="0">
+                  <v-expansion-panel-text>
+                    <pre class="error-trace">{{ core.status.value.last_error_detail }}</pre>
+                  </v-expansion-panel-text>
+                </v-expansion-panel>
+              </v-expansion-panels>
+            </v-alert>
+
+            <v-overlay :model-value="core.initialLoading.value" class="boot-overlay" persistent>
+              <div class="boot-card">
+                <div class="boot-head">
+                  <v-progress-circular indeterminate color="primary" size="28" width="3" />
+                  <div class="boot-text">
+                    <strong>{{ t("Loading the data") }}</strong>
+                    <span class="muted small-note">
+                      {{ t("Each line is one area; a failure stays readable here and in the log.") }}
+                    </span>
+                  </div>
+                </div>
+                <ul class="boot-list">
+                  <li
+                    v-for="area in core.bootAreas.value"
+                    :key="area.key"
+                    :class="`boot-line-${area.state}`"
+                  >
+                    <v-icon
+                      :icon="
+                        area.state === 'done'
+                          ? 'mdi-check-circle-outline'
+                          : area.state === 'error'
+                            ? 'mdi-alert-circle-outline'
+                            : 'mdi-progress-clock'
+                      "
+                      size="14"
+                    />
+                    <span class="boot-area">{{ area.label }}</span>
+                    <span class="boot-meta">{{ area.state === "loading" ? "…" : `${area.ms} ms` }}</span>
+                    <span v-if="area.error" class="boot-error">{{ tServer(area.error) }}</span>
+                  </li>
+                </ul>
+              </div>
+            </v-overlay>
+
+            <div class="content-window">
+              <!-- These two keep their filters in the view itself. -->
+              <KeepAlive :include="['MediathekView', 'MaintenanceView']">
+                <component :is="activeTabComponent" />
+              </KeepAlive>
             </div>
-          </v-overlay>
 
-          <div class="content-window">
-            <component :is="activeTabComponent" />
+            <footer class="page-footer">
+              <span>{{ t("Last refresh: {when}", { when: core.formatDate(core.lastUpdated.value.status) }) }}</span>
+              <span>{{ t("Automatic timer policy · Europe/Berlin configurable · media mounted read-only") }}</span>
+            </footer>
           </div>
-
-          <footer class="page-footer">
-            <span>{{ t("Last refresh: {when}", { when: core.formatDate(core.lastUpdated.value.status) }) }}</span>
-            <span>{{ t("Automatic timer policy · Europe/Berlin configurable · media mounted read-only") }}</span>
-          </footer>
-        </main>
+        </div>
       </div>
 
       <MarkEditorDialog />
@@ -344,53 +330,10 @@ function onSuggestValues(payload: {
   overflow-x: clip;
 }
 
-.nav-strip {
-  min-height: 46px;
-  background: var(--bg-canvas, var(--surface));
-  border-bottom: 1px solid var(--border-subtle, var(--border));
-  max-width: 100%;
-  overflow: hidden;
-}
-
-.nav-strip__inner {
-  max-width: 1520px;
-  margin: 0 auto;
-  padding: 0 24px;
-}
-
-.nav-strip :deep(.section-tabs) {
-  border-bottom: 0;
-  margin: 0;
-}
-
-.nav-strip :deep(.v-slide-group__content) {
-  gap: 4px;
-}
-
-.nav-strip :deep(.v-tab.v-btn) {
-  height: 46px;
-  min-height: 46px;
-  padding: 0 14px;
-  margin: 0;
-  font-size: var(--text-sm);
-  font-weight: 500;
-  text-transform: none;
-  letter-spacing: -0.005em;
-  color: var(--text-secondary, var(--ink-secondary));
-}
-
-.nav-strip :deep(.v-tab.v-btn:first-child) {
-  padding-left: 12px;
-}
-
-.nav-strip :deep(.v-tab.v-tab--selected) {
-  color: var(--accent, var(--brand));
-  font-weight: 600;
-}
-
-.nav-strip :deep(.v-tab__slider) {
-  height: 2px;
-  background: var(--accent, var(--brand));
+.app-body {
+  flex: 1 1 auto;
+  display: flex;
+  min-width: 0;
 }
 
 .page-main {
@@ -409,23 +352,8 @@ function onSuggestValues(payload: {
 }
 
 @media (max-width: 720px) {
-  .nav-strip__inner {
-    padding: 0 14px;
-  }
-
   .page-main {
     padding: 14px 14px 24px;
-  }
-}
-
-@media (max-width: 480px) {
-  .nav-strip :deep(.v-tab.v-btn) {
-    padding: 0 10px;
-    font-size: var(--text-sm);
-  }
-
-  .nav-strip :deep(.v-tab.v-btn:first-child) {
-    padding-left: 10px;
   }
 }
 </style>

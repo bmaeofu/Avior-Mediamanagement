@@ -1,11 +1,11 @@
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { roleLabel } from "../../auth";
 import { useAppState } from "../../composables/useAppState";
+import { useSidebar } from "../../composables/useSidebar";
 import { useTheme, type ThemePreference } from "../../composables/useTheme";
 import { LOCALES, locale, setLocale, t, type Locale } from "../../i18n";
 import { commitShort, commitUrl } from "../../deploy";
-import PlaybackTarget from "../PlaybackTarget.vue";
 import { StatusPill, type StatusTone } from "../ui";
 
 const { core } = useAppState();
@@ -22,100 +22,103 @@ const THEME_OPTIONS: { value: ThemePreference; label: string; title: string }[] 
   { value: "dark", label: "Dark", title: "Dark appearance" },
 ];
 
+const { collapsed, drawerOpen, isDrawer, toggleSidebar } = useSidebar();
+const sidebarOpen = computed(() => (isDrawer.value ? drawerOpen.value : !collapsed.value));
+
+const statusTone = computed(() => core.serviceProblem.value?.tone ?? "success");
+const statusText = computed(() => core.serviceProblem.value?.text ?? t("All connected"));
+const statusIcon = computed(() =>
+  core.serviceProblem.value ? "mdi-alert-circle" : "mdi-check-circle",
+);
+
+/// The sidebar and the table action bars stick below the header, so they need
+/// its real height.
+const header = ref<HTMLElement | null>(null);
+let headerObserver: ResizeObserver | undefined;
+onMounted(() => {
+  headerObserver = new ResizeObserver(() => {
+    const height = header.value?.offsetHeight ?? 0;
+    if (height) document.documentElement.style.setProperty("--app-head-h", `${height}px`);
+  });
+  if (header.value) headerObserver.observe(header.value);
+});
+onBeforeUnmount(() => headerObserver?.disconnect());
+
 function onLocaleChange(value: Locale): void {
   setLocale(value);
 }
 </script>
 
 <template>
-  <header class="app-topbar">
+  <header ref="header" class="app-topbar">
     <div class="app-topbar__inner">
       <div class="header-brand">
+        <button
+          id="sidebar-toggle"
+          type="button"
+          class="capsule-btn capsule-btn--icon"
+          aria-controls="app-sidebar"
+          :aria-expanded="sidebarOpen"
+          :title="t(sidebarOpen ? 'Collapse navigation' : 'Expand navigation')"
+          :aria-label="t(sidebarOpen ? 'Collapse navigation' : 'Expand navigation')"
+          @click="toggleSidebar()"
+        >
+          <i class="mdi mdi-menu capsule-btn__icon" aria-hidden="true" />
+        </button>
         <div class="brand">
           <span class="brand-mark" aria-hidden="true">
             <v-icon icon="mdi-television-play" size="17" />
           </span>
           <div class="brand-copy">
             <span class="brand-name">{{ t("Avior Mediamanagement") }}</span>
-            <span
-              v-if="core.deployHash.value || core.libraryVersion.value"
-              class="build-pill"
-              :title="core.deployFullHash.value || `${t('Deploy')} · ${t('Library version')}`"
-            >
-              <template v-if="core.deployHash.value">{{ t("Commit") }} <a v-if="deployLink" class="build-link" :href="deployLink" target="_blank" rel="noopener noreferrer">{{ deployShort }}</a><template v-else>{{ deployShort }}</template></template>
-              <template v-if="core.deployHash.value && core.libraryVersion.value"> · </template>
-              <template v-if="core.libraryVersion.value">{{ t("Library") }} {{ core.libraryVersion.value }}</template>
-            </span>
           </div>
         </div>
-        <span class="divider desktop-only" aria-hidden="true" />
-      </div>
-
-      <div class="header-status">
-        <StatusPill
-          :tone="core.connectionColor.value as StatusTone"
-          icon="mdi-lan-connect"
-        >
-          {{ t("DVBMS {state}", { state: core.connectionLabel.value }) }}
-        </StatusPill>
-        <StatusPill
-          :tone="core.aviorColor.value as StatusTone"
-          icon="mdi-database-cog-outline"
-        >
-          {{ t("Avior DB {state}", { state: core.aviorLabel.value }) }}
-        </StatusPill>
-        <StatusPill
-          :tone="core.statusColor.value as StatusTone"
-          icon="mdi-circle-medium"
-        >
-          {{ t(core.status.value?.status ?? "not-run") }}
-        </StatusPill>
-        <StatusPill
-          :tone="core.cacheColor.value as StatusTone"
-          icon="mdi-database-outline"
-        >
-          {{ core.cacheLabel.value }}
-        </StatusPill>
       </div>
 
       <div class="header-tools">
-        <PlaybackTarget
-          v-if="core.playTargetNames.value.length > 1"
-          v-model="core.playbackTarget.value"
-          :targets="core.playTargetNames.value"
-        />
-
-        <div class="segmented" role="group" :aria-label="t('Language')">
-          <button
-            v-for="entry in LOCALES"
-            :key="entry.value"
-            type="button"
-            class="segmented-btn"
-            :class="{ active: locale === entry.value }"
-            :aria-pressed="locale === entry.value"
-            :title="entry.label"
-            @click="onLocaleChange(entry.value)"
-          >
-            {{ entry.short }}
-          </button>
-        </div>
-
-        <div class="segmented theme-segmented" role="group" :aria-label="t('Appearance')">
-          <button
-            v-for="opt in THEME_OPTIONS"
-            :key="opt.value"
-            type="button"
-            class="segmented-btn"
-            :class="{ active: themePreference === opt.value }"
-            :aria-pressed="themePreference === opt.value"
-            :title="t(opt.title)"
-            @click="setThemePreference(opt.value)"
-          >
-            {{ t(opt.label) }}
-          </button>
-        </div>
-
-        <span class="divider desktop-only" aria-hidden="true" />
+        <v-menu location="bottom end" offset="6" :close-on-content-click="false">
+          <template #activator="{ props: menuProps }">
+            <button
+              type="button"
+              class="capsule-btn status-trigger"
+              v-bind="menuProps"
+              :aria-label="t('Connection status: {state}', { state: statusText })"
+            >
+              <i
+                :class="['mdi', statusIcon, 'capsule-btn__icon', `status-trigger--${statusTone}`]"
+                aria-hidden="true"
+              />
+              <span class="wide-only">{{ statusText }}</span>
+              <i class="mdi mdi-chevron-down account-trigger__caret" aria-hidden="true" />
+            </button>
+          </template>
+          <v-card class="header-menu" elevation="0">
+            <StatusPill
+              wrap
+              :tone="core.connectionColor.value as StatusTone"
+              icon="mdi-lan-connect"
+            >
+              {{ t("DVBMS {state}", { state: core.connectionLabel.value }) }}
+            </StatusPill>
+            <StatusPill
+              wrap
+              :tone="core.aviorColor.value as StatusTone"
+              icon="mdi-database-cog-outline"
+            >
+              {{ t("Avior DB {state}", { state: core.aviorLabel.value }) }}
+            </StatusPill>
+            <StatusPill wrap :tone="core.statusColor.value as StatusTone" icon="mdi-sync">
+              {{ t("Last reconciliation") }}: {{ t(core.status.value?.status ?? "not-run") }}
+            </StatusPill>
+            <StatusPill
+              wrap
+              :tone="core.cacheColor.value as StatusTone"
+              icon="mdi-database-outline"
+            >
+              {{ core.cacheLabel.value }}
+            </StatusPill>
+          </v-card>
+        </v-menu>
 
         <button
           type="button"
@@ -138,6 +141,7 @@ function onLocaleChange(value: Locale): void {
           class="capsule-btn capsule-btn--primary"
           :disabled="core.reconciling.value"
           :title="t('Fetches the EPG, scans the library, applies the rules and writes the timers.')"
+          :aria-label="t('Run full cycle')"
           @click="core.runReconciliation()"
         >
           <i
@@ -145,12 +149,12 @@ function onLocaleChange(value: Locale): void {
             :class="{ 'is-spinning': core.reconciling.value }"
             aria-hidden="true"
           />
-          <span>{{ t("Run full cycle") }}</span>
+          <span class="wide-only">{{ t("Run full cycle") }}</span>
+          <span class="phone-only">{{ t("Run") }}</span>
         </button>
 
         <template v-if="core.session.value">
-          <span class="divider desktop-only" aria-hidden="true" />
-          <v-menu location="bottom end" offset="6">
+          <v-menu location="bottom end" offset="6" :close-on-content-click="false">
             <template #activator="{ props: menuProps }">
               <button
                 type="button"
@@ -159,25 +163,79 @@ function onLocaleChange(value: Locale): void {
                 :aria-label="core.session.value.username"
               >
                 <i class="mdi mdi-account-circle-outline account-trigger__icon" aria-hidden="true" />
-                <span class="account-trigger__name">{{ core.session.value.username }}</span>
-                <span class="account-trigger__role">{{ t(roleLabel(core.session.value.role)) }}</span>
+                <span class="account-trigger__name wide-only">{{ core.session.value.username }}</span>
                 <i class="mdi mdi-chevron-down account-trigger__caret" aria-hidden="true" />
               </button>
             </template>
-            <v-list density="compact" min-width="200">
-              <v-list-item
-                :title="core.session.value.username"
-                :subtitle="t(roleLabel(core.session.value.role))"
-                prepend-icon="mdi-account-circle-outline"
-                :ripple="false"
-              />
-              <v-divider />
-              <v-list-item
-                :title="t('Sign out')"
-                prepend-icon="mdi-logout"
-                @click="core.signOut()"
-              />
-            </v-list>
+            <v-card class="header-menu" elevation="0">
+              <div class="header-menu__account">
+                <strong>{{ core.session.value.username }}</strong>
+                <span>{{ t(roleLabel(core.session.value.role)) }}</span>
+              </div>
+              <div class="header-menu__row">
+                <span>{{ t("Language") }}</span>
+                <div class="segmented" role="group" :aria-label="t('Language')">
+                  <button
+                    v-for="entry in LOCALES"
+                    :key="entry.value"
+                    type="button"
+                    class="segmented-btn"
+                    :class="{ active: locale === entry.value }"
+                    :aria-pressed="locale === entry.value"
+                    :title="entry.label"
+                    @click="onLocaleChange(entry.value)"
+                  >
+                    {{ entry.short }}
+                  </button>
+                </div>
+              </div>
+              <div class="header-menu__row">
+                <span>{{ t("Appearance") }}</span>
+                <div class="segmented" role="group" :aria-label="t('Appearance')">
+                  <button
+                    v-for="opt in THEME_OPTIONS"
+                    :key="opt.value"
+                    type="button"
+                    class="segmented-btn"
+                    :class="{ active: themePreference === opt.value }"
+                    :aria-pressed="themePreference === opt.value"
+                    :title="t(opt.title)"
+                    @click="setThemePreference(opt.value)"
+                  >
+                    {{ t(opt.label) }}
+                  </button>
+                </div>
+              </div>
+              <div v-if="core.playTargetNames.value.length > 1" class="header-menu__row">
+                <span>{{ t("Playback") }}</span>
+                <div class="segmented" role="group" :aria-label="t('Playback')">
+                  <button
+                    v-for="name in core.playTargetNames.value"
+                    :key="name"
+                    type="button"
+                    class="segmented-btn"
+                    :class="{ active: core.playbackTarget.value === name }"
+                    :aria-pressed="core.playbackTarget.value === name"
+                    @click="core.playbackTarget.value = name"
+                  >
+                    {{ name }}
+                  </button>
+                </div>
+              </div>
+              <span
+                v-if="core.deployHash.value || core.libraryVersion.value"
+                class="build-pill"
+                :title="core.deployFullHash.value || `${t('Deploy')} · ${t('Library version')}`"
+              >
+                <template v-if="core.deployHash.value">{{ t("Commit") }} <a v-if="deployLink" class="build-link" :href="deployLink" target="_blank" rel="noopener noreferrer">{{ deployShort }}</a><template v-else>{{ deployShort }}</template></template>
+                <template v-if="core.deployHash.value && core.libraryVersion.value"> · </template>
+                <template v-if="core.libraryVersion.value">{{ t("Library") }} {{ core.libraryVersion.value }}</template>
+              </span>
+              <button type="button" class="capsule-btn" @click="core.signOut()">
+                <i class="mdi mdi-logout capsule-btn__icon" aria-hidden="true" />
+                {{ t("Sign out") }}
+              </button>
+            </v-card>
           </v-menu>
         </template>
       </div>
@@ -198,19 +256,15 @@ function onLocaleChange(value: Locale): void {
 }
 
 .app-topbar__inner {
-  max-width: 1520px;
-  margin: 0 auto;
   min-height: 54px;
-  padding: 6px 24px;
+  padding: 6px 14px;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 10px 14px;
-  flex-wrap: wrap;
 }
 
 .header-brand,
-.header-status,
 .header-tools {
   display: flex;
   align-items: center;
@@ -222,15 +276,8 @@ function onLocaleChange(value: Locale): void {
   flex-shrink: 0;
 }
 
-.header-status {
-  flex: 1 1 auto;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
 .header-tools {
   flex-shrink: 0;
-  flex-wrap: wrap;
   justify-content: flex-end;
   gap: 8px;
 }
@@ -293,13 +340,6 @@ function onLocaleChange(value: Locale): void {
 .build-link:hover,
 .build-link:focus-visible {
   color: var(--accent, currentColor);
-}
-
-.divider {
-  width: 1px;
-  height: 18px;
-  background: var(--border-subtle, var(--border));
-  flex-shrink: 0;
 }
 
 .segmented {
@@ -418,11 +458,6 @@ function onLocaleChange(value: Locale): void {
   white-space: nowrap;
 }
 
-.account-trigger__role {
-  color: var(--text-muted, var(--muted));
-  font-weight: 400;
-}
-
 .account-trigger__caret {
   font-size: var(--text-md);
   line-height: 1;
@@ -434,61 +469,83 @@ function onLocaleChange(value: Locale): void {
   color: var(--text-primary, var(--ink));
 }
 
-@media (max-width: 1120px) {
-  .desktop-only {
+.status-trigger--success {
+  color: var(--tone-success-fg);
+}
+
+.status-trigger--warning {
+  color: var(--tone-warning-fg);
+}
+
+.status-trigger--error {
+  color: var(--tone-error-fg);
+}
+
+.header-menu {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
+  width: 300px;
+  max-width: calc(100vw - 24px);
+  padding: 14px;
+}
+
+.header-menu__account,
+.header-menu__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: var(--text-sm);
+}
+
+.header-menu .build-pill {
+  align-self: flex-start;
+  white-space: normal;
+}
+
+.status-trigger .wide-only {
+  max-width: 260px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.phone-only {
+  display: none;
+}
+
+@media (max-width: 900px) {
+  .wide-only {
     display: none;
+  }
+
+  .phone-only {
+    display: inline;
   }
 }
 
 @media (max-width: 720px) {
   .app-topbar__inner {
-    padding: 8px 14px;
-    gap: 8px;
-  }
-
-  .header-tools {
-    flex-shrink: 1;
-    max-width: 100%;
-    justify-content: flex-start;
+    padding: 6px 10px;
     gap: 6px;
   }
 
-  .build-pill,
-  .account-trigger__role {
-    display: none;
-  }
-
-  .theme-segmented .segmented-btn {
-    padding: 3px 8px;
-  }
-}
-
-@media (max-width: 480px) {
-  .app-topbar__inner {
-    padding: 8px 14px;
+  .header-tools {
     gap: 6px;
   }
 
   .brand-name {
-    font-size: var(--text-base);
-  }
-
-  .segmented-btn {
-    padding: 3px 8px;
-    font-size: var(--text-xs);
+    display: none;
   }
 
   .capsule-btn {
-    min-height: 34px;
-    padding: 4px 10px;
+    min-height: 40px;
   }
 
   .capsule-btn--icon {
-    width: 34px;
-  }
-
-  .account-trigger__name {
-    max-width: 96px;
+    width: 40px;
   }
 }
 </style>

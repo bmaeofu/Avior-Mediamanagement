@@ -221,6 +221,25 @@ export function filterAndCapSuggestions(
   return out;
 }
 
+/** `from–to`, `≥ from` or `≤ to` with the unit; empty when neither bound is set. */
+export function rangeSummary(
+  from: string | number | null,
+  to: string | number | null,
+  unit = "",
+): string {
+  const display = (value: string | number | null): string => {
+    const text = String(value ?? "");
+    const date = /^(\d{4})-(\d{2})-(\d{2})$/.exec(text);
+    return date ? `${date[3]}.${date[2]}.${date[1]}` : text;
+  };
+  const lower = display(from);
+  const upper = display(to);
+  const suffix = unit ? ` ${unit}` : "";
+  if (lower && upper) return `${lower}–${upper}${suffix}`;
+  if (lower) return `≥ ${lower}${suffix}`;
+  return upper ? `≤ ${upper}${suffix}` : "";
+}
+
 /** A range-chip bound as the text the browser-side filters store. */
 export function filterText(value: string | number | null): string {
   return value === null ? "" : String(value);

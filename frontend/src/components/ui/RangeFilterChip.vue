@@ -4,6 +4,7 @@
 /// stays visible in the chip and reachable with the keyboard.
 import { computed, ref } from "vue";
 
+import { rangeSummary } from "../../composables/formatters";
 import DateField from "../DateField.vue";
 import { t } from "../../i18n";
 
@@ -53,15 +54,7 @@ function display(value: RangeValue): string {
   return parts ? `${parts[2]}.${parts[1]}.${parts[0]}` : String(value ?? "");
 }
 
-const fullSummary = computed(() => {
-  const from = display(props.from);
-  const to = display(props.to);
-  const unit = props.unit ? ` ${props.unit}` : "";
-  if (from && to) return `${from}–${to}${unit}`;
-  if (from) return `≥ ${from}${unit}`;
-  if (to) return `≤ ${to}${unit}`;
-  return "—";
-});
+const fullSummary = computed(() => rangeSummary(props.from, props.to, props.unit) || "—");
 
 const summary = computed(() => {
   if (props.kind !== "date") return fullSummary.value;

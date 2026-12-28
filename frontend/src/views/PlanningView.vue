@@ -14,6 +14,7 @@ import {
   type DataTableColumn,
   type StatusTone,
 } from "../components/ui";
+import { activeRange, activeValue, setFilters } from "../composables/activeFilters";
 import { actionColor, dateLocaleTag, decisionKey, decisionRuntime, filterText } from "../composables/formatters";
 import { useAppState } from "../composables/useAppState";
 import type { DecisionSortField } from "../composables/usePlanningState";
@@ -54,6 +55,21 @@ const includeSelection = useRowSelection<IncludeRow>(
 const exclusionSelection = useRowSelection<ExcludedSeries>(
   () => core.exclusions.value,
   (row) => row.key,
+);
+
+function optionTitle(options: { title: string; value: string }[], value: string): string {
+  return options.find((option) => option.value === value)?.title ?? value;
+}
+
+const activeFilters = computed(() =>
+  setFilters([
+    activeValue(t("Channel"), planning.filterChannel),
+    activeRange(t("Date"), planning.filterFrom, planning.filterTo),
+    activeValue(t("Timer plan"), planning.filterTimerPlan, { empty: "all", text: (value) => optionTitle(planning.timerPlanOptions.value, value) }),
+    activeRange(t("Duration"), planning.filterMinMinutes, planning.filterMaxMinutes, { unit: "min", more: true }),
+    activeValue(t("Type"), planning.decisionTypeFilter, { empty: "all", text: (value) => optionTitle(planning.typeOptions.value, value), more: true }),
+    activeValue(t("Rule decision"), planning.filterRuleAction, { empty: "all", text: (value) => optionTitle(planning.ruleActionOptions.value, value), more: true }),
+  ]),
 );
 
 const planSections = computed(() => [
@@ -288,15 +304,15 @@ const exclusionColumns = computed<DataTableColumn<ExcludedSeries>[]>(() => [
 
 <template>
   <div class="view-stack planning-view">
-    <SubTabs v-model="planning.planSection.value" :items="planSections" :label="t('Planning')" />
-
     <!-- Candidate decisions -->
     <template v-if="planning.planSection.value === 'decisions'">
       <SectionHeader
-        :title="t('Candidate decisions')"
-        :eyebrow="t('Complete EPG snapshot')"
+        :title="t('Timer planning')"
         :help-text="t('Rule explanations and the automatic timer-plan outcome for every reviewed event.')"
       >
+        <template #tabs>
+          <SubTabs v-model="planning.planSection.value" :items="planSections" :label="t('Planning')" />
+        </template>
         <template #actions>
           <div v-if="core.includes.value.length" class="heading-include">
             <span class="muted small-note">
@@ -311,16 +327,7 @@ const exclusionColumns = computed<DataTableColumn<ExcludedSeries>[]>(() => [
 
       <v-card class="content-card">
         <AiSearch view="planning" :apply="planning.openWithPreset" />
-        <FilterBar>
-          <v-select
-            v-model="planning.filterChannel.value"
-            :items="planning.decisionChannels.value"
-            :label="t('Channel')"
-            clearable
-            density="compact"
-            hide-details
-            class="filter-select"
-          />
+        <FilterBar :active="activeFilters" @clear="planning.clearDecisionFilters()">
           <v-combobox
             v-model="planning.filterTitle.value"
             :items="planning.decisionSearchSuggestions.value"
@@ -333,6 +340,15 @@ const exclusionColumns = computed<DataTableColumn<ExcludedSeries>[]>(() => [
             @update:model-value="planning.onDecisionText"
             @blur="planning.decisionTyping.value = false"
           />
+          <v-select
+            v-model="planning.filterChannel.value"
+            :items="planning.decisionChannels.value"
+            :label="t('Channel')"
+            clearable
+            density="compact"
+            hide-details
+            class="filter-select"
+          />
           <RangeFilterChip
             :label="t('Date')"
             kind="date"
@@ -340,37 +356,6 @@ const exclusionColumns = computed<DataTableColumn<ExcludedSeries>[]>(() => [
             :to="planning.filterTo.value"
             @update:from="(value) => { planning.filterFrom.value = filterText(value); }"
             @update:to="(value) => { planning.filterTo.value = filterText(value); }"
-          />
-          <RangeFilterChip
-            :label="t('Duration')"
-            kind="number"
-            unit="min"
-            :min="0"
-            :step="1"
-            :from="planning.filterMinMinutes.value"
-            :to="planning.filterMaxMinutes.value"
-            @update:from="(value) => { planning.filterMinMinutes.value = filterText(value); }"
-            @update:to="(value) => { planning.filterMaxMinutes.value = filterText(value); }"
-          />
-          <v-select
-            v-model="planning.decisionTypeFilter.value"
-            :items="planning.typeOptions.value"
-            item-title="title"
-            item-value="value"
-            :label="t('Type')"
-            density="compact"
-            hide-details
-            class="filter-select"
-          />
-          <v-select
-            v-model="planning.filterRuleAction.value"
-            :items="planning.ruleActionOptions.value"
-            item-title="title"
-            item-value="value"
-            :label="t('Rule decision')"
-            density="compact"
-            hide-details
-            class="filter-select"
           />
           <v-select
             v-model="planning.filterTimerPlan.value"
@@ -382,16 +367,51 @@ const exclusionColumns = computed<DataTableColumn<ExcludedSeries>[]>(() => [
             hide-details
             class="filter-select"
           />
-          <div class="filter-actions">
-            <v-btn
-              icon="mdi-filter-remove-outline"
-              variant="text"
-              size="small"
-              :title="t('Clear filters')"
-              :aria-label="t('Clear filters')"
-              @click="planning.clearDecisionFilters()"
+          <template #more>
+            <RangeFilterChip
+              :label="t('Duration')"
+              kind="number"
+              unit="min"
+              :min="0"
+              :step="1"
+              :from="planning.filterMinMinutes.value"
+              :to="planning.filterMaxMinutes.value"
+              @update:from="(value) => { planning.filterMinMinutes.value = filterText(value); }"
+              @update:to="(value) => { planning.filterMaxMinutes.value = filterText(value); }"
             />
-          </div>
+            <v-select
+              v-model="planning.decisionTypeFilter.value"
+              :items="planning.typeOptions.value"
+              item-title="title"
+              item-value="value"
+              :label="t('Type')"
+              density="compact"
+              hide-details
+              class="filter-select"
+            />
+            <v-select
+              v-model="planning.filterRuleAction.value"
+              :items="planning.ruleActionOptions.value"
+              item-title="title"
+              item-value="value"
+              :label="t('Rule decision')"
+              density="compact"
+              hide-details
+              class="filter-select"
+            />
+          </template>
+          <template #actions>
+            <div class="filter-actions">
+              <v-btn
+                icon="mdi-filter-remove-outline"
+                variant="text"
+                size="small"
+                :title="t('Clear filters')"
+                :aria-label="t('Clear filters')"
+                @click="planning.clearDecisionFilters()"
+              />
+            </div>
+          </template>
         </FilterBar>
 
         <p class="filter-note muted small-note">
@@ -598,10 +618,13 @@ const exclusionColumns = computed<DataTableColumn<ExcludedSeries>[]>(() => [
     <!-- Include list -->
     <template v-else-if="planning.planSection.value === 'includes'">
       <SectionHeader
-        :title="t('Broadcasts recorded without a rule')"
-        :eyebrow="t('Include list')"
+        :title="t('Timer planning')"
         :help-text="t('One row per title, alphabetically. An included broadcast is recorded whatever the rules decide, except when its series is excluded.')"
-      />
+      >
+        <template #tabs>
+          <SubTabs v-model="planning.planSection.value" :items="planSections" :label="t('Planning')" />
+        </template>
+      </SectionHeader>
 
       <div v-if="planning.includeError.value || planning.includeNotice.value" class="alert-row">
         <v-alert v-if="planning.includeError.value" type="error" variant="tonal" density="compact">
@@ -685,9 +708,13 @@ const exclusionColumns = computed<DataTableColumn<ExcludedSeries>[]>(() => [
     <!-- Exclude list -->
     <template v-else>
       <SectionHeader
-        :title="t('Exclude list')"
+        :title="t('Timer planning')"
         :subtitle="t('An excluded name is never scheduled, whichever rule would match. A deleted exclusion makes it eligible again on the next cycle.')"
-      />
+      >
+        <template #tabs>
+          <SubTabs v-model="planning.planSection.value" :items="planSections" :label="t('Planning')" />
+        </template>
+      </SectionHeader>
 
       <div v-if="planning.exclusionError.value || planning.exclusionNotice.value" class="alert-row">
         <v-alert v-if="planning.exclusionError.value" type="error" variant="tonal" density="compact">

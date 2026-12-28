@@ -13,6 +13,7 @@ import {
   SubTabs,
   type DataTableColumn,
 } from "../components/ui";
+import { activeRange, activeValue, setFilters } from "../composables/activeFilters";
 import { filterText } from "../composables/formatters";
 import { useAppState } from "../composables/useAppState";
 import { useRowSelection } from "../composables/useRowSelection";
@@ -26,6 +27,16 @@ type RedundantExample = RedundantExternal["examples"][number];
 
 const timezone = computed(
   () => core.status.value?.timezone ?? config.config.value?.timer.timezone ?? "Europe/Berlin",
+);
+
+const activeFilters = computed(() =>
+  setFilters([
+    activeValue(t("Channel"), timers.timerChannelFilter),
+    activeRange(t("Timer start"), timers.timerFrom, timers.timerTo),
+    activeRange(t("Duration"), timers.timerMinMinutes, timers.timerMaxMinutes, { unit: "min", more: true }),
+    activeRange(t("Year"), timers.timerYearFrom, timers.timerYearTo, { more: true }),
+    activeValue(t("Reason"), timers.timerReasonFilter, { more: true }),
+  ]),
 );
 
 function tabCount(shown: number, all?: number): string {
@@ -136,32 +147,20 @@ const capColumns = computed<DataTableColumn<TimerMovieGroup>[]>(() => [
 
 <template>
   <div class="view-stack timers-view">
-    <SubTabs
-      v-model="timers.timerList.value"
-      :items="timerTabs"
-      :label="t('Timer overview')"
-    />
-
     <SectionHeader
-      :title="t('Scheduled timers')"
-      :eyebrow="t('Live DVBMS timer list')"
+      :title="t('Timers')"
       :help-text="t('Only confirmed app-managed timers are reconciled. Manual and legacy timers remain untouched.')"
-    />
+    >
+      <template #tabs>
+        <SubTabs v-model="timers.timerList.value" :items="timerTabs" :label="t('Timer overview')" />
+      </template>
+    </SectionHeader>
 
     <v-card
       v-if="timers.timerList.value === 'managed' || timers.timerList.value === 'external'"
       class="content-card"
     >
-      <FilterBar>
-        <v-combobox
-          v-model="timers.timerChannelFilter.value"
-          :items="timers.timerChannels.value"
-          :label="t('Channel')"
-          clearable
-          density="compact"
-          hide-details
-          class="filter-select"
-        />
+      <FilterBar :active="activeFilters" @clear="timers.clearTimerFilters()">
         <v-combobox
           v-model="timers.timerTextFilter.value"
           :items="timers.timerTextSuggestionItems.value"
@@ -172,6 +171,15 @@ const capColumns = computed<DataTableColumn<TimerMovieGroup>[]>(() => [
           class="filter-wide"
           @update:search="(value) => timers.refreshTimerSuggestions(value ?? '')"
         />
+        <v-combobox
+          v-model="timers.timerChannelFilter.value"
+          :items="timers.timerChannels.value"
+          :label="t('Channel')"
+          clearable
+          density="compact"
+          hide-details
+          class="filter-select"
+        />
         <RangeFilterChip
           :label="t('Timer start')"
           kind="date"
@@ -180,47 +188,51 @@ const capColumns = computed<DataTableColumn<TimerMovieGroup>[]>(() => [
           @update:from="(value) => { timers.timerFrom.value = filterText(value); }"
           @update:to="(value) => { timers.timerTo.value = filterText(value); }"
         />
-        <RangeFilterChip
-          :label="t('Duration')"
-          kind="number"
-          unit="min"
-          :min="0"
-          :step="1"
-          :from="timers.timerMinMinutes.value"
-          :to="timers.timerMaxMinutes.value"
-          @update:from="(value) => { timers.timerMinMinutes.value = filterText(value); }"
-          @update:to="(value) => { timers.timerMaxMinutes.value = filterText(value); }"
-        />
-        <RangeFilterChip
-          :label="t('Year')"
-          kind="number"
-          :min="1888"
-          :step="1"
-          :from="timers.timerYearFrom.value"
-          :to="timers.timerYearTo.value"
-          @update:from="(value) => { timers.timerYearFrom.value = filterText(value); }"
-          @update:to="(value) => { timers.timerYearTo.value = filterText(value); }"
-        />
-        <v-combobox
-          v-model="timers.timerReasonFilter.value"
-          :items="timers.timerReasons.value"
-          :label="t('Reason')"
-          clearable
-          density="compact"
-          hide-details
-          class="filter-field"
-        />
-        <div class="filter-actions">
-          <v-btn
-            icon="mdi-filter-remove-outline"
-            variant="text"
-            size="small"
-            :disabled="!timers.timerFilterActive.value"
-            :title="t('Clear filters')"
-            :aria-label="t('Clear filters')"
-            @click="timers.clearTimerFilters()"
+        <template #more>
+          <RangeFilterChip
+            :label="t('Duration')"
+            kind="number"
+            unit="min"
+            :min="0"
+            :step="1"
+            :from="timers.timerMinMinutes.value"
+            :to="timers.timerMaxMinutes.value"
+            @update:from="(value) => { timers.timerMinMinutes.value = filterText(value); }"
+            @update:to="(value) => { timers.timerMaxMinutes.value = filterText(value); }"
           />
-        </div>
+          <RangeFilterChip
+            :label="t('Year')"
+            kind="number"
+            :min="1888"
+            :step="1"
+            :from="timers.timerYearFrom.value"
+            :to="timers.timerYearTo.value"
+            @update:from="(value) => { timers.timerYearFrom.value = filterText(value); }"
+            @update:to="(value) => { timers.timerYearTo.value = filterText(value); }"
+          />
+          <v-combobox
+            v-model="timers.timerReasonFilter.value"
+            :items="timers.timerReasons.value"
+            :label="t('Reason')"
+            clearable
+            density="compact"
+            hide-details
+            class="filter-field"
+          />
+        </template>
+        <template #actions>
+          <div class="filter-actions">
+            <v-btn
+              icon="mdi-filter-remove-outline"
+              variant="text"
+              size="small"
+              :disabled="!timers.timerFilterActive.value"
+              :title="t('Clear filters')"
+              :aria-label="t('Clear filters')"
+              @click="timers.clearTimerFilters()"
+            />
+          </div>
+        </template>
       </FilterBar>
       <p class="filter-note muted small-note">
         {{

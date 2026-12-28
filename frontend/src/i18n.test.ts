@@ -53,6 +53,7 @@ const COGNATE_ALLOWLIST = new Set([
   "Scraper",
   "Spielfilm",
   "Start",
+  "System",
   "Status",
   "TMDB",
   "Timer",

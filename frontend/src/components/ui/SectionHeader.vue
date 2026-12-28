@@ -27,6 +27,8 @@ withDefaults(
           <span v-if="eyebrow" class="eyebrow">{{ eyebrow }}</span>
         </component>
 
+        <slot name="tabs" />
+
         <v-menu v-if="helpText" location="bottom start" offset="6" :close-on-content-click="false">
           <template #activator="{ props: menuProps }">
             <v-btn
@@ -146,7 +148,8 @@ withDefaults(
   gap: 8px;
   flex-wrap: wrap;
   justify-content: flex-end;
-  flex: 0 0 auto;
+  flex: 0 1 auto;
+  min-width: 0;
 }
 
 .info-card {

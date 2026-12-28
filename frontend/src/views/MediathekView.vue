@@ -15,6 +15,7 @@ import {
   getMediathekFilters,
   getMediathekTopics,
 } from "../api";
+import { activeRange, activeValue, setFilters } from "../composables/activeFilters";
 import { errorMessage, RATING_FILTER_OPTIONS } from "../composables/formatters";
 import { useAppState } from "../composables/useAppState";
 import { useRowSelection } from "../composables/useRowSelection";
@@ -65,6 +66,19 @@ const selection = useRowSelection<MediathekRow>(() => rows.value, (row) => row.i
 const selected = selection.selectedRow;
 const pageCount = computed(() => Math.max(1, Math.ceil(total.value / limit.value)));
 
+// Clearing a value triggers the search through the watchers below.
+const activeFilters = computed(() =>
+  setFilters([
+    activeValue(t("Channel"), channel),
+    activeValue(t("Genre"), genre),
+    activeRange(t("Aired"), fromDate, toDate),
+    activeValue(t("Topic"), topic, { more: true }),
+    activeValue(t("Type"), type, { more: true }),
+    activeRange(t("Duration"), minMinutes, maxMinutes, { unit: "min", more: true }),
+    activeRange(t("IMDb"), minRating, maxRating, { empty: null, after: () => search(true), more: true }),
+    activeValue(t("Include upcoming"), future, { empty: false, text: () => t("Yes"), more: true }),
+  ]),
+);
 
 const sortOptions = computed(() => [
   { value: "recorded-desc", title: t("Newest first") },
@@ -303,7 +317,7 @@ onMounted(loadOptions);
 
     <v-card class="content-card" elevation="0">
       <AiSearch view="mediathek" :apply="applyPreset" />
-      <FilterBar>
+      <FilterBar :active="activeFilters" @clear="reset">
         <v-text-field
           v-model="query"
           :label="t('Search')"
@@ -322,34 +336,15 @@ onMounted(loadOptions);
           clearable
           class="filter-medium"
         />
-         <v-combobox
-           v-model="topic"
-           :items="topics"
-           :label="t('Topic')"
-           density="compact"
-           hide-details
-           clearable
-           hide-no-data
-           class="filter-medium"
-         />
-         <v-select
-           v-model="genre"
-           :items="genres"
-           :label="t('Genre')"
-           density="compact"
-           hide-details
-           clearable
-           class="filter-medium"
-         />
-         <v-select
-           v-model="type"
-           :items="types"
-           :label="t('Type')"
-           density="compact"
-           hide-details
-           clearable
-           class="filter-medium"
-         />
+        <v-select
+          v-model="genre"
+          :items="genres"
+          :label="t('Genre')"
+          density="compact"
+          hide-details
+          clearable
+          class="filter-medium"
+        />
         <RangeFilterChip
           :label="t('Aired')"
           kind="date"
@@ -358,39 +353,64 @@ onMounted(loadOptions);
           @update:from="(value) => setDateBound('from', value)"
           @update:to="(value) => setDateBound('to', value)"
         />
-        <RangeFilterChip
-          :label="t('Duration')"
-          kind="number"
-          unit="min"
-          :min="0"
-          :step="1"
-          :from="minMinutes"
-          :to="maxMinutes"
-          @update:from="(value) => setDurationBound('min', value)"
-          @update:to="(value) => setDurationBound('max', value)"
-        />
-        <RangeFilterChip
-          :label="t('IMDb')"
-          :items="RATING_FILTER_OPTIONS"
-          :from="minRating"
-          :to="maxRating"
-          @update:from="(value) => setRatingBound('min', value)"
-          @update:to="(value) => setRatingBound('max', value)"
-        />
-        <v-select
-          :model-value="sortDescending ? `${sortField}-desc` : sortField"
-          :items="sortOptions"
-          :label="t('Sort')"
-          density="compact"
-          hide-details
-          class="filter-medium"
-          @update:model-value="onSortPreset"
-        />
-        <v-checkbox v-model="future" :label="t('Include upcoming')" density="compact" hide-details />
-        <RowActionBtn icon="mdi-magnify" tone="primary" @click="search(true)">
-          {{ t("Search") }}
-        </RowActionBtn>
-        <RowActionBtn icon="mdi-close" @click="reset">{{ t("Reset") }}</RowActionBtn>
+        <template #more>
+          <v-combobox
+            v-model="topic"
+            :items="topics"
+            :label="t('Topic')"
+            density="compact"
+            hide-details
+            clearable
+            hide-no-data
+            class="filter-medium"
+          />
+          <v-select
+            v-model="type"
+            :items="types"
+            :label="t('Type')"
+            density="compact"
+            hide-details
+            clearable
+            class="filter-medium"
+          />
+          <RangeFilterChip
+            :label="t('Duration')"
+            kind="number"
+            unit="min"
+            :min="0"
+            :step="1"
+            :from="minMinutes"
+            :to="maxMinutes"
+            @update:from="(value) => setDurationBound('min', value)"
+            @update:to="(value) => setDurationBound('max', value)"
+          />
+          <RangeFilterChip
+            :label="t('IMDb')"
+            :items="RATING_FILTER_OPTIONS"
+            :from="minRating"
+            :to="maxRating"
+            @update:from="(value) => setRatingBound('min', value)"
+            @update:to="(value) => setRatingBound('max', value)"
+          />
+          <v-select
+            :model-value="sortDescending ? `${sortField}-desc` : sortField"
+            :items="sortOptions"
+            :label="t('Sort')"
+            density="compact"
+            hide-details
+            class="filter-medium"
+            @update:model-value="onSortPreset"
+          />
+          <v-checkbox v-model="future" :label="t('Include upcoming')" density="compact" hide-details />
+        </template>
+        <template #actions>
+          <div class="filter-actions">
+            <RowActionBtn icon="mdi-magnify" tone="primary" @click="search(true)">
+              {{ t("Search") }}
+            </RowActionBtn>
+            <RowActionBtn icon="mdi-close" @click="reset">{{ t("Reset") }}</RowActionBtn>
+          </div>
+        </template>
       </FilterBar>
     </v-card>
 

@@ -14,6 +14,7 @@ import { useMarks } from "./useMarks";
 import { useOverviewState } from "./useOverviewState";
 import { usePlanningState } from "./usePlanningState";
 import { useSharedDialogs } from "./useSharedDialogs";
+import { useTabRoute } from "./useTabRoute";
 import { useTimersState } from "./useTimersState";
 
 /**
@@ -55,6 +56,7 @@ export function createAppState() {
   const sharedConfigError = ref("");
 
   let onConfigHydratedHook: ((cfg: AppConfig) => void) | undefined;
+  let onHydratedHook: (() => void) | undefined;
 
   const core = useCoreData({
     notifications,
@@ -66,6 +68,7 @@ export function createAppState() {
     timers: sharedTimers,
     hydrateLibraryFromCache: () => library.hydrateLibraryFromCache(),
     onConfigHydrated: (cfg) => onConfigHydratedHook?.(cfg),
+    onHydrated: () => onHydratedHook?.(),
     onSignedIn: () => {
       void library.refreshLibraryUndo();
     },
@@ -226,6 +229,9 @@ export function createAppState() {
     timers,
     log,
     chat,
+    setOnHydrated: (hook: () => void) => {
+      onHydratedHook = hook;
+    },
     dispose,
   };
 }
@@ -241,6 +247,13 @@ export const APP_STATE_KEY: InjectionKey<AppState> = Symbol("avior-app-state");
 export function provideAppState(): AppState {
   const state = createAppState();
   provide(APP_STATE_KEY, state);
+
+  const route = useTabRoute({
+    activeTab: state.core.activeTab,
+    visibleTabs: state.core.visibleTabs,
+    session: state.core.session,
+  });
+  state.setOnHydrated(route.start);
 
   // Keep Vuetify locale synchronized with i18n locale
   const vuetifyLocale = useLocale();

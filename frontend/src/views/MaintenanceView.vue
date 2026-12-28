@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
+import { computed, onActivated, onBeforeUnmount, onDeactivated, reactive, ref, watch } from "vue";
 import {
   deleteScrapeNfos,
   getScrapeAddRatingJob,
@@ -377,36 +377,34 @@ async function loadDiscrepancies(): Promise<void> {
   }
 }
 
-onMounted(() => {
+// Kept alive between tabs: reload on every visit, poll only while visible.
+onActivated(() => {
   void loadDiscrepancies();
   void pollRescrape();
   void pollAddRating();
   void pollRecommendations();
 });
-onBeforeUnmount(() => {
+function stopPolls(): void {
   stopRescrapePoll();
   stopAddRatingPoll();
   stopRecommendationPoll();
-});
+}
+onDeactivated(stopPolls);
+onBeforeUnmount(stopPolls);
 watch(rootQuery, () => void loadDiscrepancies());
 watch(filtersQuery, () => void loadDiscrepancies());
-watch(
-  () => core.activeTab.value,
-  (tab) => {
-    if (tab === "maintenance" && !loaded.value) void loadDiscrepancies();
-  },
-);
 </script>
 
 <template>
   <div class="view-stack">
-    <SubTabs v-model="section" :items="sectionTabs" :label="t('Maintenance')" />
-
     <SectionHeader
       v-if="section === 'discrepancies'"
-      :title="t('Scrape Discrepancies')"
+      :title="t('Maintenance')"
       :help-text="t('Movies whose .nfo status starts with Check nfo file. The stored checks and the LLM recommendation help decide whether the NFO fits the .txt/.log; nothing changes automatically.')"
     >
+      <template #tabs>
+        <SubTabs v-model="section" :items="sectionTabs" :label="t('Maintenance')" />
+      </template>
       <template #actions>
         <v-btn
           color="primary"
@@ -586,7 +584,11 @@ watch(
       </p>
     </template>
 
-    <HousekeepingView v-else />
+    <HousekeepingView v-else>
+      <template #tabs>
+        <SubTabs v-model="section" :items="sectionTabs" :label="t('Maintenance')" />
+      </template>
+    </HousekeepingView>
 
     <v-dialog v-model="deleteConfirmOpen" max-width="640" persistent>
       <v-card class="dialog-shell">
@@ -660,7 +662,17 @@ watch(
   max-width: 320px;
 }
 
+@media (min-height: 600px) {
+  .action-bar {
+    position: sticky;
+    top: var(--app-head-h, 54px);
+    z-index: 5;
+  }
+}
+
 .action-bar {
+  padding-block: 8px;
+  background: var(--bg-sidebar);
   display: flex;
   align-items: center;
   flex-wrap: wrap;

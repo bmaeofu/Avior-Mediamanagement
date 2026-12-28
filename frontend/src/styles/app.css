@@ -540,35 +540,6 @@ h3 {
   color: var(--text-primary);
 }
 
-/* Primary navigation tabs */
-.section-tabs {
-  border-bottom: 1px solid var(--border-subtle);
-  margin-bottom: 14px;
-}
-
-.section-tabs .v-tab.v-btn {
-  height: 44px;
-  min-height: 44px;
-  padding-inline: 12px;
-  font-size: var(--text-base);
-  font-weight: 600;
-  text-transform: none;
-  letter-spacing: 0;
-  color: var(--text-secondary);
-}
-
-.section-tabs .v-tab.v-tab--selected {
-  color: var(--accent);
-}
-
-.section-tabs .v-tab .v-icon {
-  font-size: var(--text-lg);
-}
-
-.section-tabs .v-tab .v-btn__content {
-  text-transform: none;
-}
-
 .content-window {
   overflow: visible;
 }
@@ -705,7 +676,8 @@ h3 {
 .v-card.table-card,
 .table-card {
   padding: 0 !important;
-  overflow: hidden !important;
+  /* clip, not hidden: the sticky action bar needs the page as its scroller. */
+  overflow: clip !important;
   border: 1px solid var(--border-subtle) !important;
   border-radius: var(--radius-md) !important;
   background: var(--bg-surface) !important;
@@ -726,6 +698,28 @@ h3 {
   gap: 10px 16px;
   padding: 16px 22px 14px;
   border-bottom: 1px solid var(--border-subtle);
+}
+
+/* The row actions stay in reach while the page scrolls. A low window, such as a
+   phone held sideways, keeps its height for the rows instead. */
+@media (min-height: 600px) {
+  .table-card > .table-card-header,
+  .pool-hits > .table-card-header {
+    position: sticky;
+    top: var(--app-head-h, 54px);
+    z-index: 5;
+    background: var(--bg-surface);
+  }
+}
+
+/* Leaves room for the action bar, so the column titles stay visible below it. */
+.table-card .dt-scroll,
+.table-card .table-scroll {
+  max-height: max(320px, calc(100vh - 320px));
+}
+
+.table-card:has(> .pool-hits) > .table-card-header {
+  position: static;
 }
 
 .table-card > .sec-header {

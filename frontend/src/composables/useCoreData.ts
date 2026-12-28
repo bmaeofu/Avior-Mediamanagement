@@ -68,6 +68,30 @@ export interface NavTab {
   icon: string;
 }
 
+export interface NavGroup {
+  value: string;
+  /** Empty for a page that stands on its own. */
+  title: string;
+  tabs: NavTab[];
+}
+
+const NAV_GROUPS: readonly { value: string; title: string; tabs: readonly string[] }[] = [
+  { value: "overview", title: "", tabs: ["overview"] },
+  { value: "media", title: "Media", tabs: ["library", "mediathek", "movie-db"] },
+  { value: "recordings", title: "Recordings", tabs: ["decisions", "timers", "history"] },
+  { value: "system", title: "System", tabs: ["maintenance", "configuration", "log", "users"] },
+  { value: "chat", title: "", tabs: ["chat"] },
+];
+
+/** The sidebar groups with the given tabs; a group without any is left out. */
+export function navGroupsFor(tabs: readonly NavTab[]): NavGroup[] {
+  return NAV_GROUPS.map((group) => ({
+    value: group.value,
+    title: group.title,
+    tabs: group.tabs.flatMap((value) => tabs.filter((tab) => tab.value === value)),
+  })).filter((group) => group.tabs.length > 0);
+}
+
 export const NAV_TABS: readonly NavTab[] = [
   { value: "overview", title: "Overview", icon: "mdi-view-dashboard-outline" },
   { value: "configuration", title: "Configuration", icon: "mdi-tune-variant" },
@@ -130,6 +154,8 @@ export interface UseCoreDataDeps {
   configError: Ref<string>;
   timers: ShallowRef<TimerResponse>;
   hydrateLibraryFromCache: () => Promise<void>;
+  /** Runs once the cached state is in place, before the first refresh. */
+  onHydrated?: () => void;
   onConfigHydrated?: (cfg: AppConfig) => void;
   onSignedIn?: (user: SessionUser) => void;
 }
@@ -310,6 +336,20 @@ export function useCoreData(deps: UseCoreDataDeps) {
   const connectionLabel = computed(() => {
     if (notifications.apiErrors.value.channels) return t("Unavailable");
     return channelApiAvailable.value ? t("Connected") : t("Checking");
+  });
+
+  /** The first service that needs attention, or null when all are fine. */
+  const serviceProblem = computed<{ text: string; tone: "error" | "warning" } | null>(() => {
+    const services = [
+      { text: t("DVBMS {state}", { state: connectionLabel.value }), tone: connectionColor.value },
+      { text: t("Avior DB {state}", { state: aviorLabel.value }), tone: aviorColor.value },
+      { text: `${t("Last reconciliation")}: ${t(status.value?.status ?? "not-run")}`, tone: statusColor.value },
+    ];
+    for (const tone of ["error", "warning"] as const) {
+      const found = services.find((service) => service.tone === tone);
+      if (found) return { text: found.text, tone };
+    }
+    return null;
   });
 
   const connectionColor = computed(() => {
@@ -557,6 +597,7 @@ export function useCoreData(deps: UseCoreDataDeps) {
       loadBootCache(),
       deps.hydrateLibraryFromCache(),
     ]);
+    deps.onHydrated?.();
     if (cached) {
       if (cached.status) applyStatusIfChanged(cached.status as StatusResponse);
       if (cached.channels) channels.value = cached.channels as ChannelAvailability[];
@@ -756,6 +797,7 @@ export function useCoreData(deps: UseCoreDataDeps) {
     scannedRootSet,
     connectionLabel,
     connectionColor,
+    serviceProblem,
     aviorLabel,
     aviorColor,
     statusColor,

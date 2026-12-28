@@ -15,6 +15,7 @@ import {
   type DataTableColumn,
   type StatusTone,
 } from "../components/ui";
+import { activeRange, activeValue, setFilters } from "../composables/activeFilters";
 import {
   canonicalGenreFromBucket,
   dateLocaleTag,
@@ -37,6 +38,28 @@ const dateLocale = computed(() => dateLocaleTag());
 const timezone = computed(
   () => core.status.value?.timezone ?? config.config.value?.timer.timezone ?? "Europe/Berlin",
 );
+function markText(value: string | null): string {
+  return marks.markStatusFilters.value.find((option) => option.value === value)?.title ?? "";
+}
+
+const activeFilters = computed(() => {
+  const after = overview.onGlobalFilter;
+  return setFilters([
+    activeValue(t("Genre"), overview.libraryContentGenre, { after }),
+    activeValue(t("Status"), overview.globalMarkStatus, { text: markText, after }),
+    activeRange(t("Recorded"), overview.globalFrom, overview.globalTo, { after }),
+    activeValue(t("Media path"), overview.globalGenre, { more: true, after }),
+    activeValue(t("Type"), overview.globalMediathekType, { more: true, after }),
+    activeValue(t("Resolution"), overview.globalResolution, { more: true, after }),
+    activeValue(t("Audio"), overview.globalAudio, { more: true, after }),
+    activeRange(t("Duration"), overview.globalMinMinutes, overview.globalMaxMinutes, { unit: "min", more: true, after }),
+    activeRange(t("Year"), overview.globalYearFrom, overview.globalYearTo, { more: true, after }),
+    activeRange(t("Own rating"), overview.globalMinOwnRating, overview.globalMaxOwnRating, { more: true, after }),
+    activeRange(t("IMDb"), overview.globalMinRating, overview.globalMaxRating, { more: true, after }),
+    activeRange(t("TMDB"), overview.globalMinTmdbRating, overview.globalMaxTmdbRating, { more: true, after }),
+  ]);
+});
+
 const isAdmin = computed(() => core.session.value?.role === "admin");
 // The server refuses /api/library to user_ro, so the search is not offered.
 const canSearchLibrary = computed(() => core.session.value?.role !== "user_ro");
@@ -353,7 +376,7 @@ function onMediathekSort(field: string): void {
       />
 
       <AiSearch view="overview" :apply="overview.openWithPreset" />
-      <FilterBar class="global-filters">
+      <FilterBar class="global-filters" :active="activeFilters" @clear="overview.clearGlobalFilters">
         <v-text-field
           :model-value="overview.globalQuery.value"
           :label="t('Title, series or file name')"
@@ -364,6 +387,28 @@ function onMediathekSort(field: string): void {
           prepend-inner-icon="mdi-magnify"
           :loading="overview.globalLoading.value"
           @update:model-value="overview.onGlobalQuery"
+        />
+        <v-select
+          v-model="overview.libraryContentGenre.value"
+          :items="overview.globalContentGenres.value"
+          :label="t('Genre')"
+          class="filter-genre"
+          density="compact"
+          hide-details
+          clearable
+          @update:model-value="overview.onGlobalFilter"
+        />
+        <v-select
+          v-model="overview.globalMarkStatus.value"
+          class="filter-status"
+          :items="marks.markStatusFilters.value"
+          item-title="title"
+          item-value="value"
+          :label="t('Status')"
+          density="compact"
+          hide-details
+          clearable
+          @update:model-value="overview.onGlobalFilter"
         />
         <RangeFilterChip
           :label="t('Recorded')"
@@ -383,181 +428,163 @@ function onMediathekSort(field: string): void {
             }
           "
         />
-        <v-select
-          v-model="overview.globalGenre.value"
-          :items="globalGenres"
-          :label="t('Media path')"
-          class="filter-genre"
-          density="compact"
-          hide-details
-          clearable
-          @update:model-value="overview.onGlobalFilter"
-        />
-        <v-select
-          v-model="overview.libraryContentGenre.value"
-          :items="overview.globalContentGenres.value"
-          :label="t('Genre')"
-          class="filter-genre"
-          density="compact"
-          hide-details
-          clearable
-          @update:model-value="overview.onGlobalFilter"
-        />
-        <v-select
-          v-model="overview.globalMediathekType.value"
-          :items="overview.globalProgramTypes.value"
-          :label="t('Type')"
-          class="filter-genre"
-          density="compact"
-          hide-details
-          clearable
-          @update:model-value="overview.onGlobalFilter"
-        />
-        <v-select
-          v-model="overview.globalResolution.value"
-          :items="overview.globalResolutions.value"
-          :label="t('Resolution')"
-          class="filter-genre"
-          density="compact"
-          hide-details
-          clearable
-          @update:model-value="overview.onGlobalFilter"
-        />
-        <v-select
-          v-model="overview.globalAudio.value"
-          :items="overview.globalAudios.value"
-          :label="t('Audio')"
-          class="filter-genre"
-          density="compact"
-          hide-details
-          clearable
-          @update:model-value="overview.onGlobalFilter"
-        />
-        <RangeFilterChip
-          :label="t('Duration')"
-          kind="number"
-          unit="min"
-          :min="0"
-          :step="1"
-          :from="overview.globalMinMinutes.value"
-          :to="overview.globalMaxMinutes.value"
-          @update:from="
-            (value) => {
-              assignFilter(overview.globalMinMinutes, value);
-              overview.onGlobalFilter();
-            }
-          "
-          @update:to="
-            (value) => {
-              assignFilter(overview.globalMaxMinutes, value);
-              overview.onGlobalFilter();
-            }
-          "
-        />
-        <RangeFilterChip
-          :label="t('Year')"
-          :items="overview.globalYears.value"
-          :from="overview.globalYearFrom.value"
-          :to="overview.globalYearTo.value"
-          @update:from="
-            (value) => {
-              assignFilter(overview.globalYearFrom, value);
-              overview.onGlobalFilter();
-            }
-          "
-          @update:to="
-            (value) => {
-              assignFilter(overview.globalYearTo, value);
-              overview.onGlobalFilter();
-            }
-          "
-        />
-        <RangeFilterChip
-          :label="t('Own rating')"
-          :items="overview.ownRatingOptions"
-          :from="overview.globalMinOwnRating.value"
-          :to="overview.globalMaxOwnRating.value"
-          @update:from="
-            (value) => {
-              assignFilter(overview.globalMinOwnRating, value);
-              overview.onGlobalFilter();
-            }
-          "
-          @update:to="
-            (value) => {
-              assignFilter(overview.globalMaxOwnRating, value);
-              overview.onGlobalFilter();
-            }
-          "
-        />
-        <RangeFilterChip
-          :label="t('IMDb')"
-          :items="overview.ratingOptions"
-          :from="overview.globalMinRating.value"
-          :to="overview.globalMaxRating.value"
-          @update:from="
-            (value) => {
-              assignFilter(overview.globalMinRating, value);
-              overview.onGlobalFilter();
-            }
-          "
-          @update:to="
-            (value) => {
-              assignFilter(overview.globalMaxRating, value);
-              overview.onGlobalFilter();
-            }
-          "
-        />
-        <RangeFilterChip
-          :label="t('TMDB')"
-          :items="overview.ratingOptions"
-          :from="overview.globalMinTmdbRating.value"
-          :to="overview.globalMaxTmdbRating.value"
-          @update:from="
-            (value) => {
-              assignFilter(overview.globalMinTmdbRating, value);
-              overview.onGlobalFilter();
-            }
-          "
-          @update:to="
-            (value) => {
-              assignFilter(overview.globalMaxTmdbRating, value);
-              overview.onGlobalFilter();
-            }
-          "
-        />
-        <v-select
-          v-model="overview.globalMarkStatus.value"
-          class="filter-status"
-          :items="marks.markStatusFilters.value"
-          item-title="title"
-          item-value="value"
-          :label="t('Status')"
-          density="compact"
-          hide-details
-          clearable
-          @update:model-value="overview.onGlobalFilter"
-        />
-        <v-select
-          :model-value="overview.globalLimit.value"
-          class="filter-narrow"
-          :items="globalPageSizes"
-          :label="t('Rows')"
-          density="compact"
-          hide-details
-          @update:model-value="(value) => onGlobalLimitChange(Number(value))"
-        />
-        <div class="filter-actions">
-          <SearchHelp />
-          <v-btn
-            icon="mdi-filter-remove-outline"
-            variant="text"
-            size="small"
-            :title="t('Clear filters')"
-            :aria-label="t('Clear filters')"
-            @click="overview.clearGlobalFilters"
+        <template #more>
+          <v-select
+            v-model="overview.globalGenre.value"
+            :items="globalGenres"
+            :label="t('Media path')"
+            class="filter-genre"
+            density="compact"
+            hide-details
+            clearable
+            @update:model-value="overview.onGlobalFilter"
           />
-        </div>
+          <v-select
+            v-model="overview.globalMediathekType.value"
+            :items="overview.globalProgramTypes.value"
+            :label="t('Type')"
+            class="filter-genre"
+            density="compact"
+            hide-details
+            clearable
+            @update:model-value="overview.onGlobalFilter"
+          />
+          <v-select
+            v-model="overview.globalResolution.value"
+            :items="overview.globalResolutions.value"
+            :label="t('Resolution')"
+            class="filter-genre"
+            density="compact"
+            hide-details
+            clearable
+            @update:model-value="overview.onGlobalFilter"
+          />
+          <v-select
+            v-model="overview.globalAudio.value"
+            :items="overview.globalAudios.value"
+            :label="t('Audio')"
+            class="filter-genre"
+            density="compact"
+            hide-details
+            clearable
+            @update:model-value="overview.onGlobalFilter"
+          />
+          <RangeFilterChip
+            :label="t('Duration')"
+            kind="number"
+            unit="min"
+            :min="0"
+            :step="1"
+            :from="overview.globalMinMinutes.value"
+            :to="overview.globalMaxMinutes.value"
+            @update:from="
+              (value) => {
+                assignFilter(overview.globalMinMinutes, value);
+                overview.onGlobalFilter();
+              }
+            "
+            @update:to="
+              (value) => {
+                assignFilter(overview.globalMaxMinutes, value);
+                overview.onGlobalFilter();
+              }
+            "
+          />
+          <RangeFilterChip
+            :label="t('Year')"
+            :items="overview.globalYears.value"
+            :from="overview.globalYearFrom.value"
+            :to="overview.globalYearTo.value"
+            @update:from="
+              (value) => {
+                assignFilter(overview.globalYearFrom, value);
+                overview.onGlobalFilter();
+              }
+            "
+            @update:to="
+              (value) => {
+                assignFilter(overview.globalYearTo, value);
+                overview.onGlobalFilter();
+              }
+            "
+          />
+          <RangeFilterChip
+            :label="t('Own rating')"
+            :items="overview.ownRatingOptions"
+            :from="overview.globalMinOwnRating.value"
+            :to="overview.globalMaxOwnRating.value"
+            @update:from="
+              (value) => {
+                assignFilter(overview.globalMinOwnRating, value);
+                overview.onGlobalFilter();
+              }
+            "
+            @update:to="
+              (value) => {
+                assignFilter(overview.globalMaxOwnRating, value);
+                overview.onGlobalFilter();
+              }
+            "
+          />
+          <RangeFilterChip
+            :label="t('IMDb')"
+            :items="overview.ratingOptions"
+            :from="overview.globalMinRating.value"
+            :to="overview.globalMaxRating.value"
+            @update:from="
+              (value) => {
+                assignFilter(overview.globalMinRating, value);
+                overview.onGlobalFilter();
+              }
+            "
+            @update:to="
+              (value) => {
+                assignFilter(overview.globalMaxRating, value);
+                overview.onGlobalFilter();
+              }
+            "
+          />
+          <RangeFilterChip
+            :label="t('TMDB')"
+            :items="overview.ratingOptions"
+            :from="overview.globalMinTmdbRating.value"
+            :to="overview.globalMaxTmdbRating.value"
+            @update:from="
+              (value) => {
+                assignFilter(overview.globalMinTmdbRating, value);
+                overview.onGlobalFilter();
+              }
+            "
+            @update:to="
+              (value) => {
+                assignFilter(overview.globalMaxTmdbRating, value);
+                overview.onGlobalFilter();
+              }
+            "
+          />
+          <v-select
+            :model-value="overview.globalLimit.value"
+            class="filter-narrow"
+            :items="globalPageSizes"
+            :label="t('Rows')"
+            density="compact"
+            hide-details
+            @update:model-value="(value) => onGlobalLimitChange(Number(value))"
+          />
+        </template>
+        <template #actions>
+          <div class="filter-actions">
+            <SearchHelp />
+            <v-btn
+              icon="mdi-filter-remove-outline"
+              variant="text"
+              size="small"
+              :title="t('Clear filters')"
+              :aria-label="t('Clear filters')"
+              @click="overview.clearGlobalFilters"
+            />
+          </div>
+        </template>
       </FilterBar>
 
       <v-alert

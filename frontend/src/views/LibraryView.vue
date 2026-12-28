@@ -17,6 +17,7 @@ import {
   type DataTableColumn,
   type StatusTone,
 } from "../components/ui";
+import { activeRange, activeValue, setFilters } from "../composables/activeFilters";
 import { actionColor, dateLocaleTag, resolutionScore } from "../composables/formatters";
 import { useAppState } from "../composables/useAppState";
 import type { LibrarySortField, SeriesCatalogSortField } from "../composables/useLibraryState";
@@ -112,6 +113,44 @@ function playTooltip(row: { path: string; play?: { name: string; url: string }[]
   if (core.canPlayLibrary(row)) return row.path;
   return core.httpPlayMode.value ? t("The recording path is missing") : t("No playback target is configured");
 }
+
+function markText(value: string | null): string {
+  return marks.markStatusFilters.value.find((option) => option.value === value)?.title ?? "";
+}
+
+const activeLibraryFilters = computed(() => {
+  const after = () => void library.loadLibrary(true);
+  return setFilters([
+    activeValue(t("Genre"), library.libraryContentGenre, { after }),
+    activeValue(t("Mark status"), library.libraryMarkStatus, { text: markText, after }),
+    activeRange(t("Recorded"), library.libraryFrom, library.libraryTo, { after }),
+    activeValue(t("Media path"), library.libraryGenre, { more: true, after }),
+    activeValue(t("Type"), library.libraryProgramType, { more: true, after }),
+    activeValue(t("Resolution"), library.libraryResolution, { more: true, after }),
+    activeValue(t("Audio"), library.libraryAudio, { more: true, after }),
+    activeRange(t("Duration"), library.libraryMinMinutes, library.libraryMaxMinutes, { unit: "min", more: true, after }),
+    activeRange(t("Year"), library.libraryYearFrom, library.libraryYearTo, { more: true, after }),
+    activeRange(t("Own rating"), library.libraryMinOwnRating, library.libraryMaxOwnRating, { more: true, after }),
+    activeRange(t("IMDb"), library.libraryMinRating, library.libraryMaxRating, { more: true, after }),
+    activeRange(t("TMDB"), library.libraryMinTmdbRating, library.libraryMaxTmdbRating, { more: true, after }),
+    activeValue(t("Log status"), library.libraryStatus, { text: (value) => tServer(value), more: true, after }),
+  ]);
+});
+
+const activeSeriesFilters = computed(() => {
+  const after = library.onSeriesCatalogFilterChange;
+  return setFilters([
+    activeValue(t("Genre"), library.seriesCatalogContentGenre, { after }),
+    activeValue(t("Mark status"), library.seriesCatalogMarkStatus, { text: markText, after }),
+    activeRange(t("Recorded"), library.seriesCatalogFrom, library.seriesCatalogTo, { after }),
+    activeValue(t("Media path"), library.seriesCatalogGenre, { more: true, after }),
+    activeRange(t("Year"), library.seriesCatalogYearFrom, library.seriesCatalogYearTo, { more: true, after }),
+    activeRange(t("Episodes"), library.seriesCatalogMinEpisodes, library.seriesCatalogMaxEpisodes, { more: true, after }),
+    activeRange(t("Seasons"), library.seriesCatalogMinSeasons, library.seriesCatalogMaxSeasons, { more: true, after }),
+    activeRange(t("IMDb rating"), library.seriesCatalogImdbRatingFrom, library.seriesCatalogImdbRatingTo, { more: true, after }),
+    activeRange(t("User rating"), library.seriesCatalogUserRatingFrom, library.seriesCatalogUserRatingTo, { more: true, after }),
+  ]);
+});
 
 const librarySections = computed(() => [
   { value: "all" as const, label: t("All") },
@@ -443,12 +482,6 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
 
 <template>
   <div class="library-view view-stack">
-    <SubTabs
-      v-model="library.librarySection.value"
-      :items="librarySections"
-      :label="t('Library view')"
-    />
-
     <v-alert
       v-if="isAdmin && library.libraryUndoAvailable.value"
       type="info"
@@ -483,13 +516,15 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
     <div v-if="library.librarySection.value === 'all'" class="view-stack">
       <SectionHeader
         :title="t('Media Library')"
-        :eyebrow="t('The recording index')"
         :help-text="
           t(
             'Every recording the last scan found under the configured roots. A background metadata index fills in sidecar and log fields for filters, ordering and recorded dates.',
           )
         "
       >
+        <template #tabs>
+          <SubTabs v-model="library.librarySection.value" :items="librarySections" :label="t('Library view')" />
+        </template>
         <template #actions>
           <span
             v-if="library.libraryResult.value?.scanned_at || core.status.value?.library_scanned_at"
@@ -540,7 +575,7 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
 
       <v-card class="content-card" elevation="0">
         <AiSearch view="library" :apply="(preset) => library.openLibraryWith(preset, false)" />
-        <FilterBar>
+        <FilterBar :active="activeLibraryFilters" @clear="library.clearLibraryFilters">
           <v-combobox
             v-model="library.libraryQuery.value"
             :items="library.librarySuggestionItems.value"
@@ -553,6 +588,28 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
             class="filter-wide"
             @update:search="(value) => library.refreshLibrarySuggestions(value ?? '')"
             @keyup.enter="library.loadLibrary(true)"
+          />
+          <v-combobox
+            v-model="library.libraryContentGenre.value"
+            :items="library.libraryContentGenreOptions.value"
+            :label="t('Genre')"
+            class="filter-genre"
+            density="compact"
+            hide-details
+            clearable
+            @update:model-value="library.loadLibrary(true)"
+          />
+          <v-select
+            v-model="library.libraryMarkStatus.value"
+            class="filter-status"
+            :items="marks.markStatusFilters.value"
+            item-title="title"
+            item-value="value"
+            :label="t('Mark status')"
+            density="compact"
+            hide-details
+            clearable
+            @update:model-value="library.loadLibrary(true)"
           />
           <RangeFilterChip
             :label="t('Recorded')"
@@ -572,203 +629,185 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
               }
             "
           />
-          <v-combobox
-            v-model="library.libraryGenre.value"
-            :items="library.libraryGenres.value"
-            :label="t('Media path')"
-            class="filter-genre"
-            density="compact"
-            hide-details
-            clearable
-            @update:model-value="library.loadLibrary(true)"
-          />
-          <v-combobox
-            v-model="library.libraryContentGenre.value"
-            :items="library.libraryContentGenreOptions.value"
-            :label="t('Genre')"
-            class="filter-genre"
-            density="compact"
-            hide-details
-            clearable
-            @update:model-value="library.loadLibrary(true)"
-          />
-          <v-select
-            v-model="library.libraryProgramType.value"
-            :items="library.libraryProgramTypes.value"
-            :label="t('Type')"
-            class="filter-genre"
-            density="compact"
-            hide-details
-            clearable
-            @update:model-value="library.loadLibrary(true)"
-          />
-          <v-select
-            v-model="library.libraryResolution.value"
-            :items="library.libraryResolutions.value"
-            :label="t('Resolution')"
-            class="filter-genre"
-            density="compact"
-            hide-details
-            clearable
-            @update:model-value="library.loadLibrary(true)"
-          />
-          <v-select
-            v-model="library.libraryAudio.value"
-            :items="library.libraryAudios.value"
-            :label="t('Audio')"
-            class="filter-genre"
-            density="compact"
-            hide-details
-            clearable
-            @update:model-value="library.loadLibrary(true)"
-          />
-          <RangeFilterChip
-            :label="t('Duration')"
-            kind="number"
-            unit="min"
-            :min="0"
-            :step="1"
-            :from="library.libraryMinMinutes.value"
-            :to="library.libraryMaxMinutes.value"
-            @update:from="
-              (value) => {
-                assignFilter(library.libraryMinMinutes, value);
-                library.loadLibrary(true);
-              }
-            "
-            @update:to="
-              (value) => {
-                assignFilter(library.libraryMaxMinutes, value);
-                library.loadLibrary(true);
-              }
-            "
-          />
-          <RangeFilterChip
-            :label="t('Year')"
-            :items="library.libraryYears.value"
-            :from="library.libraryYearFrom.value"
-            :to="library.libraryYearTo.value"
-            @update:from="
-              (value) => {
-                assignFilter(library.libraryYearFrom, value);
-                library.loadLibrary(true);
-              }
-            "
-            @update:to="
-              (value) => {
-                assignFilter(library.libraryYearTo, value);
-                library.loadLibrary(true);
-              }
-            "
-          />
-          <RangeFilterChip
-            :label="t('Own rating')"
-            :items="library.ownRatingOptions"
-            :from="library.libraryMinOwnRating.value"
-            :to="library.libraryMaxOwnRating.value"
-            @update:from="
-              (value) => {
-                assignFilter(library.libraryMinOwnRating, value);
-                library.loadLibrary(true);
-              }
-            "
-            @update:to="
-              (value) => {
-                assignFilter(library.libraryMaxOwnRating, value);
-                library.loadLibrary(true);
-              }
-            "
-          />
-          <RangeFilterChip
-            :label="t('IMDb')"
-            :items="library.ratingOptions"
-            :from="library.libraryMinRating.value"
-            :to="library.libraryMaxRating.value"
-            @update:from="
-              (value) => {
-                assignFilter(library.libraryMinRating, value);
-                library.loadLibrary(true);
-              }
-            "
-            @update:to="
-              (value) => {
-                assignFilter(library.libraryMaxRating, value);
-                library.loadLibrary(true);
-              }
-            "
-          />
-          <RangeFilterChip
-            :label="t('TMDB')"
-            :items="library.ratingOptions"
-            :from="library.libraryMinTmdbRating.value"
-            :to="library.libraryMaxTmdbRating.value"
-            @update:from="
-              (value) => {
-                assignFilter(library.libraryMinTmdbRating, value);
-                library.loadLibrary(true);
-              }
-            "
-            @update:to="
-              (value) => {
-                assignFilter(library.libraryMaxTmdbRating, value);
-                library.loadLibrary(true);
-              }
-            "
-          />
-          <v-select
-            v-model="library.libraryStatus.value"
-            :items="library.libraryLogStatuses.value"
-            :label="t('Log status')"
-            class="filter-select"
-            density="compact"
-            hide-details
-            clearable
-            @update:model-value="library.loadLibrary(true)"
-          />
-          <v-select
-            v-model="library.libraryMarkStatus.value"
-            class="filter-status"
-            :items="marks.markStatusFilters.value"
-            item-title="title"
-            item-value="value"
-            :label="t('Mark status')"
-            density="compact"
-            hide-details
-            clearable
-            @update:model-value="library.loadLibrary(true)"
-          />
-          <v-select
-            :model-value="library.libraryLimit.value"
-            class="filter-narrow"
-            :items="LIBRARY_PAGE_SIZES"
-            :label="t('Rows')"
-            density="compact"
-            hide-details
-            @update:model-value="(value) => onLibraryPageSizeChange(Number(value))"
-          />
-          <PlaybackTarget
-            v-if="!core.httpPlayMode.value && core.playTargetNames.value.length"
-            v-model="core.playbackTarget.value"
-            :targets="core.playTargetNames.value"
-          />
-          <div class="filter-actions">
-            <v-btn
-              color="primary"
-              :loading="library.libraryLoading.value"
-              @click="library.loadLibrary(true)"
-            >
-              {{ t("Search") }}
-            </v-btn>
-            <SearchHelp />
-            <v-btn
-              icon="mdi-filter-remove-outline"
-              variant="text"
-              size="small"
-              :title="t('Clear filters')"
-              :aria-label="t('Clear filters')"
-              @click="library.clearLibraryFilters"
+          <template #more>
+            <v-combobox
+              v-model="library.libraryGenre.value"
+              :items="library.libraryGenres.value"
+              :label="t('Media path')"
+              class="filter-genre"
+              density="compact"
+              hide-details
+              clearable
+              @update:model-value="library.loadLibrary(true)"
             />
-          </div>
+            <v-select
+              v-model="library.libraryProgramType.value"
+              :items="library.libraryProgramTypes.value"
+              :label="t('Type')"
+              class="filter-genre"
+              density="compact"
+              hide-details
+              clearable
+              @update:model-value="library.loadLibrary(true)"
+            />
+            <v-select
+              v-model="library.libraryResolution.value"
+              :items="library.libraryResolutions.value"
+              :label="t('Resolution')"
+              class="filter-genre"
+              density="compact"
+              hide-details
+              clearable
+              @update:model-value="library.loadLibrary(true)"
+            />
+            <v-select
+              v-model="library.libraryAudio.value"
+              :items="library.libraryAudios.value"
+              :label="t('Audio')"
+              class="filter-genre"
+              density="compact"
+              hide-details
+              clearable
+              @update:model-value="library.loadLibrary(true)"
+            />
+            <RangeFilterChip
+              :label="t('Duration')"
+              kind="number"
+              unit="min"
+              :min="0"
+              :step="1"
+              :from="library.libraryMinMinutes.value"
+              :to="library.libraryMaxMinutes.value"
+              @update:from="
+                (value) => {
+                  assignFilter(library.libraryMinMinutes, value);
+                  library.loadLibrary(true);
+                }
+              "
+              @update:to="
+                (value) => {
+                  assignFilter(library.libraryMaxMinutes, value);
+                  library.loadLibrary(true);
+                }
+              "
+            />
+            <RangeFilterChip
+              :label="t('Year')"
+              :items="library.libraryYears.value"
+              :from="library.libraryYearFrom.value"
+              :to="library.libraryYearTo.value"
+              @update:from="
+                (value) => {
+                  assignFilter(library.libraryYearFrom, value);
+                  library.loadLibrary(true);
+                }
+              "
+              @update:to="
+                (value) => {
+                  assignFilter(library.libraryYearTo, value);
+                  library.loadLibrary(true);
+                }
+              "
+            />
+            <RangeFilterChip
+              :label="t('Own rating')"
+              :items="library.ownRatingOptions"
+              :from="library.libraryMinOwnRating.value"
+              :to="library.libraryMaxOwnRating.value"
+              @update:from="
+                (value) => {
+                  assignFilter(library.libraryMinOwnRating, value);
+                  library.loadLibrary(true);
+                }
+              "
+              @update:to="
+                (value) => {
+                  assignFilter(library.libraryMaxOwnRating, value);
+                  library.loadLibrary(true);
+                }
+              "
+            />
+            <RangeFilterChip
+              :label="t('IMDb')"
+              :items="library.ratingOptions"
+              :from="library.libraryMinRating.value"
+              :to="library.libraryMaxRating.value"
+              @update:from="
+                (value) => {
+                  assignFilter(library.libraryMinRating, value);
+                  library.loadLibrary(true);
+                }
+              "
+              @update:to="
+                (value) => {
+                  assignFilter(library.libraryMaxRating, value);
+                  library.loadLibrary(true);
+                }
+              "
+            />
+            <RangeFilterChip
+              :label="t('TMDB')"
+              :items="library.ratingOptions"
+              :from="library.libraryMinTmdbRating.value"
+              :to="library.libraryMaxTmdbRating.value"
+              @update:from="
+                (value) => {
+                  assignFilter(library.libraryMinTmdbRating, value);
+                  library.loadLibrary(true);
+                }
+              "
+              @update:to="
+                (value) => {
+                  assignFilter(library.libraryMaxTmdbRating, value);
+                  library.loadLibrary(true);
+                }
+              "
+            />
+            <v-select
+              v-model="library.libraryStatus.value"
+              :items="library.libraryLogStatuses.value"
+              :label="t('Log status')"
+              class="filter-select"
+              density="compact"
+              hide-details
+              clearable
+              @update:model-value="library.loadLibrary(true)"
+            />
+            <v-select
+              :model-value="library.libraryLimit.value"
+              class="filter-narrow"
+              :items="LIBRARY_PAGE_SIZES"
+              :label="t('Rows')"
+              density="compact"
+              hide-details
+              @update:model-value="(value) => onLibraryPageSizeChange(Number(value))"
+            />
+            <PlaybackTarget
+              v-if="!core.httpPlayMode.value && core.playTargetNames.value.length"
+              v-model="core.playbackTarget.value"
+              :targets="core.playTargetNames.value"
+            />
+          </template>
+          <template #actions>
+            <div class="filter-actions">
+              <v-btn
+                color="primary"
+                :loading="library.libraryLoading.value"
+                @click="library.loadLibrary(true)"
+              >
+                {{ t("Search") }}
+              </v-btn>
+              <SearchHelp />
+              <v-btn
+                icon="mdi-filter-remove-outline"
+                variant="text"
+                size="small"
+                :title="t('Clear filters')"
+                :aria-label="t('Clear filters')"
+                @click="library.clearLibraryFilters"
+              />
+            </div>
+          </template>
         </FilterBar>
 
         <p class="filter-note">
@@ -1237,14 +1276,16 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
 
     <div v-else-if="library.librarySection.value === 'series'" class="view-stack">
       <SectionHeader
-        :title="t('Series')"
-        :eyebrow="t('Recorded series')"
+        :title="t('Media Library')"
         :help-text="
           t(
             'Each recognized series appears once. Episode counts deduplicate year variants; seasons come from the episode marker, or from a folder named Staffel/Season/S01 when the marker is a bare counter.',
           )
         "
       >
+        <template #tabs>
+          <SubTabs v-model="library.librarySection.value" :items="librarySections" :label="t('Library view')" />
+        </template>
         <template #actions>
           <StatusPill v-if="library.seriesCatalogResult.value" tone="neutral">
             <template v-if="library.seriesCatalogFilterActive.value">
@@ -1270,7 +1311,7 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
 
       <v-card class="content-card" elevation="0">
         <AiSearch view="series" :apply="library.openSeriesWith" />
-        <FilterBar>
+        <FilterBar :active="activeSeriesFilters" @clear="library.clearSeriesCatalogFilters">
           <v-text-field
             v-model="library.seriesCatalogQuery.value"
             class="filter-wide"
@@ -1282,16 +1323,6 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
             @update:model-value="library.onSeriesCatalogQuery"
           />
           <v-combobox
-            v-model="library.seriesCatalogGenre.value"
-            :items="library.seriesCatalogResult.value?.genres ?? []"
-            :label="t('Media path')"
-            density="compact"
-            hide-details
-            clearable
-            class="filter-genre"
-            @update:model-value="library.onSeriesCatalogFilterChange"
-          />
-          <v-combobox
             v-model="library.seriesCatalogContentGenre.value"
             :items="library.seriesCatalogResult.value?.content_genre_options ?? []"
             :label="t('Genre')"
@@ -1300,102 +1331,6 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
             clearable
             class="filter-genre"
             @update:model-value="library.onSeriesCatalogFilterChange"
-          />
-          <RangeFilterChip
-            :label="t('Year')"
-            kind="number"
-            :min="1888"
-            :step="1"
-            :from="library.seriesCatalogYearFrom.value"
-            :to="library.seriesCatalogYearTo.value"
-            @update:from="
-              (value) => {
-                assignFilter(library.seriesCatalogYearFrom, value);
-                library.onSeriesCatalogFilterChange();
-              }
-            "
-            @update:to="
-              (value) => {
-                assignFilter(library.seriesCatalogYearTo, value);
-                library.onSeriesCatalogFilterChange();
-              }
-            "
-          />
-          <RangeFilterChip
-            :label="t('Episodes')"
-            kind="number"
-            :min="1"
-            :step="1"
-            :from="library.seriesCatalogMinEpisodes.value"
-            :to="library.seriesCatalogMaxEpisodes.value"
-            @update:from="
-              (value) => {
-                assignFilter(library.seriesCatalogMinEpisodes, value);
-                library.onSeriesCatalogFilterChange();
-              }
-            "
-            @update:to="
-              (value) => {
-                assignFilter(library.seriesCatalogMaxEpisodes, value);
-                library.onSeriesCatalogFilterChange();
-              }
-            "
-          />
-          <RangeFilterChip
-            :label="t('Seasons')"
-            kind="number"
-            :min="1"
-            :step="1"
-            :from="library.seriesCatalogMinSeasons.value"
-            :to="library.seriesCatalogMaxSeasons.value"
-            @update:from="
-              (value) => {
-                assignFilter(library.seriesCatalogMinSeasons, value);
-                library.onSeriesCatalogFilterChange();
-              }
-            "
-            @update:to="
-              (value) => {
-                assignFilter(library.seriesCatalogMaxSeasons, value);
-                library.onSeriesCatalogFilterChange();
-              }
-            "
-          />
-          <RangeFilterChip
-            :label="t('IMDb rating')"
-            :items="library.ratingOptions"
-            :from="library.seriesCatalogImdbRatingFrom.value"
-            :to="library.seriesCatalogImdbRatingTo.value"
-            @update:from="
-              (value) => {
-                assignFilter(library.seriesCatalogImdbRatingFrom, value);
-                library.onSeriesCatalogFilterChange();
-              }
-            "
-            @update:to="
-              (value) => {
-                assignFilter(library.seriesCatalogImdbRatingTo, value);
-                library.onSeriesCatalogFilterChange();
-              }
-            "
-          />
-          <RangeFilterChip
-            :label="t('User rating')"
-            :items="library.ownRatingOptions"
-            :from="library.seriesCatalogUserRatingFrom.value"
-            :to="library.seriesCatalogUserRatingTo.value"
-            @update:from="
-              (value) => {
-                assignFilter(library.seriesCatalogUserRatingFrom, value);
-                library.onSeriesCatalogFilterChange();
-              }
-            "
-            @update:to="
-              (value) => {
-                assignFilter(library.seriesCatalogUserRatingTo, value);
-                library.onSeriesCatalogFilterChange();
-              }
-            "
           />
           <v-select
             v-model="library.seriesCatalogMarkStatus.value"
@@ -1427,25 +1362,135 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
               }
             "
           />
-          <v-select
-            :model-value="library.seriesCatalogLimit.value"
-            class="filter-narrow"
-            :items="LIBRARY_PAGE_SIZES"
-            :label="t('Rows')"
-            density="compact"
-            hide-details
-            @update:model-value="(value) => onSeriesCatalogPageSizeChange(Number(value))"
-          />
-          <div class="filter-actions">
-            <v-btn
-              icon="mdi-filter-remove-outline"
-              variant="text"
-              size="small"
-              :title="t('Clear filters')"
-              :aria-label="t('Clear filters')"
-              @click="library.clearSeriesCatalogFilters"
+          <template #more>
+            <v-combobox
+              v-model="library.seriesCatalogGenre.value"
+              :items="library.seriesCatalogResult.value?.genres ?? []"
+              :label="t('Media path')"
+              density="compact"
+              hide-details
+              clearable
+              class="filter-genre"
+              @update:model-value="library.onSeriesCatalogFilterChange"
             />
-          </div>
+            <RangeFilterChip
+              :label="t('Year')"
+              kind="number"
+              :min="1888"
+              :step="1"
+              :from="library.seriesCatalogYearFrom.value"
+              :to="library.seriesCatalogYearTo.value"
+              @update:from="
+                (value) => {
+                  assignFilter(library.seriesCatalogYearFrom, value);
+                  library.onSeriesCatalogFilterChange();
+                }
+              "
+              @update:to="
+                (value) => {
+                  assignFilter(library.seriesCatalogYearTo, value);
+                  library.onSeriesCatalogFilterChange();
+                }
+              "
+            />
+            <RangeFilterChip
+              :label="t('Episodes')"
+              kind="number"
+              :min="1"
+              :step="1"
+              :from="library.seriesCatalogMinEpisodes.value"
+              :to="library.seriesCatalogMaxEpisodes.value"
+              @update:from="
+                (value) => {
+                  assignFilter(library.seriesCatalogMinEpisodes, value);
+                  library.onSeriesCatalogFilterChange();
+                }
+              "
+              @update:to="
+                (value) => {
+                  assignFilter(library.seriesCatalogMaxEpisodes, value);
+                  library.onSeriesCatalogFilterChange();
+                }
+              "
+            />
+            <RangeFilterChip
+              :label="t('Seasons')"
+              kind="number"
+              :min="1"
+              :step="1"
+              :from="library.seriesCatalogMinSeasons.value"
+              :to="library.seriesCatalogMaxSeasons.value"
+              @update:from="
+                (value) => {
+                  assignFilter(library.seriesCatalogMinSeasons, value);
+                  library.onSeriesCatalogFilterChange();
+                }
+              "
+              @update:to="
+                (value) => {
+                  assignFilter(library.seriesCatalogMaxSeasons, value);
+                  library.onSeriesCatalogFilterChange();
+                }
+              "
+            />
+            <RangeFilterChip
+              :label="t('IMDb rating')"
+              :items="library.ratingOptions"
+              :from="library.seriesCatalogImdbRatingFrom.value"
+              :to="library.seriesCatalogImdbRatingTo.value"
+              @update:from="
+                (value) => {
+                  assignFilter(library.seriesCatalogImdbRatingFrom, value);
+                  library.onSeriesCatalogFilterChange();
+                }
+              "
+              @update:to="
+                (value) => {
+                  assignFilter(library.seriesCatalogImdbRatingTo, value);
+                  library.onSeriesCatalogFilterChange();
+                }
+              "
+            />
+            <RangeFilterChip
+              :label="t('User rating')"
+              :items="library.ownRatingOptions"
+              :from="library.seriesCatalogUserRatingFrom.value"
+              :to="library.seriesCatalogUserRatingTo.value"
+              @update:from="
+                (value) => {
+                  assignFilter(library.seriesCatalogUserRatingFrom, value);
+                  library.onSeriesCatalogFilterChange();
+                }
+              "
+              @update:to="
+                (value) => {
+                  assignFilter(library.seriesCatalogUserRatingTo, value);
+                  library.onSeriesCatalogFilterChange();
+                }
+              "
+            />
+            <v-select
+              :model-value="library.seriesCatalogLimit.value"
+              class="filter-narrow"
+              :items="LIBRARY_PAGE_SIZES"
+              :label="t('Rows')"
+              density="compact"
+              hide-details
+              @update:model-value="(value) => onSeriesCatalogPageSizeChange(Number(value))"
+            />
+          </template>
+          <template #actions>
+            <div class="filter-actions">
+              <v-btn
+                icon="mdi-filter-remove-outline"
+                variant="text"
+                size="small"
+                :title="t('Clear filters')"
+                :aria-label="t('Clear filters')"
+                @click="library.clearSeriesCatalogFilters"
+              />
+            </div>
+          </template>
         </FilterBar>
 
         <p class="filter-note">
@@ -1861,14 +1906,16 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
 
     <div v-if="library.librarySection.value === 'series-episodes'" class="view-stack">
       <SectionHeader
-        :title="t('Series Episodes')"
-        :eyebrow="t('One series, every episode')"
+        :title="t('Media Library')"
         :help-text="
           t(
             'What the library holds, what a timer records, what airs next — grouped by the same series key the planner uses, so a file called &quot;Serie - Folge&quot; and an airing called &quot;Serie (716)&quot; land in the same list.',
           )
         "
       >
+        <template #tabs>
+          <SubTabs v-model="library.librarySection.value" :items="librarySections" :label="t('Library view')" />
+        </template>
         <template #actions>
           <StatusPill
             v-if="library.seriesResult.value && !library.seriesResult.value.reason"
