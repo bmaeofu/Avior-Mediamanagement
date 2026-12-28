@@ -11,8 +11,14 @@ from datetime import datetime
 from avior_mediamanagement.domain import Decision, EpgEvent, TimerOptions, TimerRecord
 from avior_mediamanagement.planner import DesiredTimerSet, TimerIntent
 from avior_mediamanagement.dvbms import DvbmsError
-from avior_mediamanagement.registry import TimerOperation, TimerRegistry
-from avior_mediamanagement.reconcile import delete_finished_timers, reconcile_timers
+from avior_mediamanagement.registry import ManagedTimer, TimerOperation, TimerRegistry, timer_signature
+from avior_mediamanagement.reconcile import (
+    TimerOwnerIndex,
+    _TimerIndex,
+    _timer_for_owner,
+    delete_finished_timers,
+    reconcile_timers,
+)
 
 
 def event(event_id: str = "event-1", pdc: str = "pdc-1", start: datetime | None = None) -> EpgEvent:
@@ -1142,4 +1148,395 @@ def test_a_manual_timer_for_the_same_broadcast_is_left_alone(tmp_path) -> None:
     asyncio.run(reconcile_timers(client, registry, desired, options()))
 
     assert "manual-1" in [current.timer_id for current in client.timers]
+
+# --- Unique timer ownership (plan section 1) --------------------------------
+#
+# A managed row may refer to its live timer through a GUID, a timer id, the
+# current event key, any historical alias or - last - a unique signature. A
+# tier with more than one candidate never decides the match, and no resolution
+# picks a candidate by the order of the aliases.
+
+_RETIRED_GUID = "{guid-40}"
+_STALE_SIGNATURE = "channel-1|long retired airing|2001-01-01T20:00:00|2001-01-01T21:30:00"
+_LATE = datetime(2026, 10, 21, 22, 0)
+
+
+def _slot(event_id: str, pdc: str) -> str:
+    return f"channel-1|{event_id}|{pdc}"
+
+
+def _live(timer_id: str, event_id: str, pdc: str, start: datetime | None = None) -> TimerRecord:
+    return timer(event(event_id=event_id, pdc=pdc, start=start), timer_id)
+
+
+def _owner(**overrides) -> ManagedTimer:
+    base = ManagedTimer(
+        event_key=_slot("event-1", "pdc-1"),
+        movie_key="allesgelogen:2024",
+        timer_signature=timer_signature(timer(event())),
+        timer_guid="{guid-41}",
+        timer_id="41",
+        event_aliases=(),
+        status="active",
+    )
+    return replace(base, **overrides)
+
+
+def _resolved(timers, owner):
+    """The three owner lookups must always agree on the same timer object."""
+    direct = _timer_for_owner(owner, timers)
+    assert _TimerIndex(timers).find_owner(owner) is direct
+    assert TimerOwnerIndex(timers).find(owner) is direct
+    return direct
+
+
+@pytest.mark.parametrize(
+    "timers, owner, expected_id",
+    [
+        # A GUID outranks a slot key that two live timers share.
+        pytest.param(
+            [_live("41", "event-1", "pdc-1"), _live("42", "event-1", "pdc-1")],
+            _owner(timer_id=None, timer_signature=_STALE_SIGNATURE),
+            "41",
+            id="guid-beats-ambiguous-slot",
+        ),
+        pytest.param(
+            [_live("41", "event-1", "pdc-1"), _live("50", "event-2", "pdc-2", _LATE)],
+            _owner(
+                timer_guid=_RETIRED_GUID,
+                timer_id="50",
+                event_key=_slot("event-9", "pdc-9"),
+                timer_signature=_STALE_SIGNATURE,
+            ),
+            "50",
+            id="timer-id",
+        ),
+        pytest.param(
+            [_live("41", "event-1", "pdc-1"), _live("50", "event-2", "pdc-2", _LATE)],
+            _owner(
+                timer_guid=_RETIRED_GUID,
+                timer_id="999",
+                event_key=_slot("event-2", "pdc-2"),
+                timer_signature=_STALE_SIGNATURE,
+            ),
+            "50",
+            id="current-slot-key",
+        ),
+        # Only one alias matches live; both orders of the alias tuple resolve it.
+        pytest.param(
+            [_live("41", "event-1", "pdc-1"), _live("50", "event-2", "pdc-2", _LATE)],
+            _owner(
+                timer_guid=None,
+                timer_id=None,
+                event_key=_slot("event-9", "pdc-9"),
+                event_aliases=(_slot("event-9", "pdc-9"), _slot("event-2", "pdc-2")),
+                timer_signature=_STALE_SIGNATURE,
+            ),
+            "50",
+            id="alias-order-one",
+        ),
+        pytest.param(
+            [_live("41", "event-1", "pdc-1"), _live("50", "event-2", "pdc-2", _LATE)],
+            _owner(
+                timer_guid=None,
+                timer_id=None,
+                event_key=_slot("event-9", "pdc-9"),
+                event_aliases=(_slot("event-2", "pdc-2"), _slot("event-9", "pdc-9")),
+                timer_signature=_STALE_SIGNATURE,
+            ),
+            "50",
+            id="alias-order-two",
+        ),
+        # An unambiguous signature is the last resort and still resolves.
+        pytest.param(
+            [_live("41", "event-1", "pdc-1"), _live("50", "event-2", "pdc-2", _LATE)],
+            _owner(
+                timer_guid=None,
+                timer_id=None,
+                event_key=_slot("event-9", "pdc-9"),
+                event_aliases=(_slot("event-8", "pdc-8"),),
+                timer_signature=timer_signature(_live("50", "event-2", "pdc-2", _LATE)),
+            ),
+            "50",
+            id="unique-signature",
+        ),
+        # Two aliases that hit different timers stay unresolved - in both
+        # orders, because a match must never depend on the alias sequence.
+        pytest.param(
+            [_live("41", "event-1", "pdc-1"), _live("50", "event-2", "pdc-2", _LATE)],
+            _owner(
+                timer_guid=None,
+                timer_id=None,
+                event_key=_slot("event-9", "pdc-9"),
+                event_aliases=(_slot("event-1", "pdc-1"), _slot("event-2", "pdc-2")),
+                timer_signature=_STALE_SIGNATURE,
+            ),
+            None,
+            id="ambiguous-alias-order-one",
+        ),
+        pytest.param(
+            [_live("41", "event-1", "pdc-1"), _live("50", "event-2", "pdc-2", _LATE)],
+            _owner(
+                timer_guid=None,
+                timer_id=None,
+                event_key=_slot("event-9", "pdc-9"),
+                event_aliases=(_slot("event-2", "pdc-2"), _slot("event-1", "pdc-1")),
+                timer_signature=_STALE_SIGNATURE,
+            ),
+            None,
+            id="ambiguous-alias-order-two",
+        ),
+        # An ambiguous alias tier falls through to the signature tier.
+        pytest.param(
+            [_live("41", "event-1", "pdc-1"), _live("50", "event-2", "pdc-2", _LATE)],
+            _owner(
+                timer_guid=None,
+                timer_id=None,
+                event_key=_slot("event-9", "pdc-9"),
+                event_aliases=(_slot("event-1", "pdc-1"), _slot("event-2", "pdc-2")),
+                timer_signature=timer_signature(_live("50", "event-2", "pdc-2", _LATE)),
+            ),
+            "50",
+            id="ambiguous-alias-rescued-by-signature",
+        ),
+        pytest.param(
+            [_live("41", "event-1", "pdc-1"), _live("42", "event-1", "pdc-1")],
+            _owner(timer_guid=None, timer_id=None, timer_signature=_STALE_SIGNATURE),
+            None,
+            id="ambiguous-slot-key",
+        ),
+        pytest.param(
+            [_live("50", "event-2", "pdc-2", _LATE), _live("51", "event-2", "pdc-2", _LATE)],
+            _owner(
+                timer_guid=None,
+                timer_id=None,
+                event_key=_slot("event-9", "pdc-9"),
+                timer_signature=timer_signature(_live("50", "event-2", "pdc-2", _LATE)),
+            ),
+            None,
+            id="duplicate-signature",
+        ),
+        pytest.param(
+            [_live("41", "event-1", "pdc-1"), _live("50", "event-2", "pdc-2", _LATE)],
+            _owner(
+                timer_guid=_RETIRED_GUID,
+                timer_id="999",
+                event_key=_slot("event-9", "pdc-9"),
+                timer_signature=_STALE_SIGNATURE,
+            ),
+            None,
+            id="nothing-matches",
+        ),
+    ],
+)
+def test_owner_lookup_resolves_only_unique_identities(timers, owner, expected_id) -> None:
+    current = _resolved(timers, owner)
+    assert (current.timer_id if current is not None else None) == expected_id
+
+
+def _seed_owner(
+    tmp_path,
+    event_key: str,
+    aliases: list[str],
+    committed: TimerRecord,
+    movie_key: str = "allesgelogen:2024",
+    start: datetime | None = None,
+    stop: datetime | None = None,
+) -> TimerRegistry:
+    """One committed registry row whose identity was `committed` at seed time."""
+    registry = TimerRegistry(tmp_path / "timer-state.sqlite")
+    payload = json.dumps(
+        {
+            "movie_key": movie_key,
+            "start": (start or datetime(2026, 1, 1, 20, 15)).isoformat(),
+            "stop": (stop or datetime(2026, 1, 1, 21, 45)).isoformat(),
+            "reason": "rule match",
+            "event_aliases": list(aliases),
+        }
+    )
+    operation = TimerOperation("seed", event_key, movie_key, "add", payload)
+    registry.record_pending(operation)
+    registry.commit_operation("seed", committed)
+    return registry
+
+
+def test_an_ambiguous_alias_owner_is_never_deleted_but_reported(tmp_path) -> None:
+    """Two live timers under the historical aliases: no delete, a conflict, and
+    the registry row stays for manual resolution."""
+    retired = _live("40", "event-9", "pdc-9", datetime(2026, 10, 14, 20, 15))
+    registry = _seed_owner(
+        tmp_path,
+        _slot("event-9", "pdc-9"),
+        [_slot("event-1", "pdc-1"), _slot("event-2", "pdc-2")],
+        retired,
+    )
+    client = StatefulDvbms(
+        [_live("41", "event-1", "pdc-1"), _live("50", "event-2", "pdc-2", _LATE)]
+    )
+
+    result = asyncio.run(reconcile_timers(client, registry, DesiredTimerSet((), ()), options()))
+
+    assert client.deleted_ids == []
+    assert result.deleted == 0
+    assert result.conflicts == [f"ambiguous timer ownership for {_slot('event-9', 'pdc-9')}"]
+    assert len(registry.load_managed_timers()) == 1
+    assert len(client.timers) == 2
+
+
+def test_competing_registry_rows_do_not_delete_the_shared_timer(tmp_path) -> None:
+    """Two rows claiming one live timer: the conflict is reported, nothing is
+    deleted and both rows survive."""
+    shared = _live("41", "event-1", "pdc-1")
+    registry = TimerRegistry(tmp_path / "timer-state.sqlite")
+    for key in (_slot("event-1", "pdc-1"), _slot("event-2", "pdc-2")):
+        operation = TimerOperation(
+            "seed" + key,
+            key,
+            "allesgelogen:2024",
+            "add",
+            json.dumps(
+                {
+                    "movie_key": "allesgelogen:2024",
+                    "start": datetime(2026, 1, 1, 20, 15).isoformat(),
+                    "stop": datetime(2026, 1, 1, 21, 45).isoformat(),
+                    "reason": "rule match",
+                    "event_aliases": [],
+                }
+            ),
+        )
+        registry.record_pending(operation)
+        registry.commit_operation("seed" + key, shared)
+    client = StatefulDvbms([shared])
+
+    result = asyncio.run(reconcile_timers(client, registry, DesiredTimerSet((), ()), options()))
+
+    assert client.deleted_ids == []
+    assert result.deleted == 0
+    assert sorted(result.conflicts) == [
+        f"ambiguous timer ownership for {_slot('event-1', 'pdc-1')}",
+        f"ambiguous timer ownership for {_slot('event-2', 'pdc-2')}",
+    ]
+    assert len(registry.load_managed_timers()) == 2
+    assert [current.timer_id for current in client.timers] == ["41"]
+
+
+def test_competing_registry_rows_do_not_edit_or_replace_the_shared_timer(tmp_path) -> None:
+    """The plan still wants the movie recorded, but with two owners on one
+    timer the cycle edits and adds nothing instead of guessing."""
+    shared = _live("41", "event-1", "pdc-1")
+    registry = TimerRegistry(tmp_path / "timer-state.sqlite")
+    for key in (_slot("event-1", "pdc-1"), _slot("event-2", "pdc-2")):
+        operation = TimerOperation(
+            "seed" + key,
+            key,
+            "allesgelogen:2024",
+            "add",
+            json.dumps(
+                {
+                    "movie_key": "allesgelogen:2024",
+                    "start": datetime(2026, 1, 1, 20, 15).isoformat(),
+                    "stop": datetime(2026, 1, 1, 21, 45).isoformat(),
+                    "reason": "rule match",
+                    "event_aliases": [],
+                }
+            ),
+        )
+        registry.record_pending(operation)
+        registry.commit_operation("seed" + key, shared)
+    client = StatefulDvbms([shared])
+    desired = DesiredTimerSet(
+        (
+            TimerIntent(
+                event_key=_slot("event-1", "pdc-1"),
+                movie_key="allesgelogen:2024",
+                action="keep",
+                event=event(),
+                timer_id=None,
+                reason="rule match",
+            ),
+        ),
+        (),
+    )
+
+    result = asyncio.run(reconcile_timers(client, registry, desired, options()))
+
+    assert client.edit_calls == 0
+    assert client.add_calls == 0
+    assert client.deleted_ids == []
+    assert any("ambiguous timer ownership" in line for line in result.conflicts)
+    assert [current.timer_id for current in client.timers] == ["41"]
+    assert len(registry.load_managed_timers()) == 2
+
+
+def test_an_ambiguous_signature_pair_is_never_edited(tmp_path) -> None:
+    """Two identical live timers share the owner's signature: no edit, no add,
+    the pair stays untouched and the conflict is reported."""
+    retired = _live("40", "event-9", "pdc-9")
+    registry = _seed_owner(tmp_path, _slot("event-9", "pdc-9"), [], retired)
+    client = StatefulDvbms([_live("41", "event-1", "pdc-1"), _live("42", "event-1", "pdc-1")])
+    desired = DesiredTimerSet(
+        (
+            TimerIntent(
+                event_key=_slot("event-1", "pdc-1"),
+                movie_key="allesgelogen:2024",
+                action="keep",
+                event=event(),
+                timer_id=None,
+                reason="rule match",
+            ),
+        ),
+        (),
+    )
+
+    result = asyncio.run(reconcile_timers(client, registry, desired, options()))
+
+    assert client.edit_calls == 0
+    assert client.add_calls == 0
+    assert client.deleted_ids == []
+    assert any("ambiguous timer ownership" in line for line in result.conflicts)
+    assert sorted(current.timer_id for current in client.timers) == ["41", "42"]
+    assert len(registry.load_managed_timers()) == 1
+
+
+def test_a_running_timer_found_through_an_alias_is_never_deleted(tmp_path) -> None:
+    """The owner's key was retired, the alias finds the live timer - and the
+    running recording is still protected by the freeze window and its airing."""
+    moment = datetime.now().replace(second=0, microsecond=0)
+    retired = _live("40", "event-9", "pdc-9", datetime(2026, 10, 14, 20, 15))
+    registry = _seed_owner(
+        tmp_path,
+        _slot("event-9", "pdc-9"),
+        [_slot("event-1", "pdc-1")],
+        retired,
+        start=moment - timedelta(minutes=10),
+        stop=moment + timedelta(minutes=90),
+    )
+    running = replace(
+        _live("41", "event-1", "pdc-1"),
+        start=moment - timedelta(minutes=5),
+        stop=moment + timedelta(minutes=85),
+    )
+    client = StatefulDvbms([running])
+
+    result = asyncio.run(reconcile_timers(client, registry, DesiredTimerSet((), ()), options()))
+
+    assert client.deleted_ids == []
+    assert result.deleted == 0
+    assert [current.timer_id for current in client.timers] == ["41"]
+    assert len(registry.load_managed_timers()) == 1
+
+
+def test_a_retired_owner_with_one_unique_signature_timer_is_deleted(tmp_path) -> None:
+    """Uniqueness still cuts both ways: GUID, id and key are gone, exactly one
+    live timer carries the stored signature - that timer is resolved and goes."""
+    retired = _live("40", "event-9", "pdc-9")
+    registry = _seed_owner(tmp_path, _slot("event-9", "pdc-9"), [], retired)
+    client = StatefulDvbms([_live("41", "event-1", "pdc-1")])
+
+    result = asyncio.run(reconcile_timers(client, registry, DesiredTimerSet((), ()), options()))
+
+    assert client.deleted_ids == ["41"]
+    assert result.deleted == 1
+    assert registry.load_managed_timers() == []
+    assert client.timers == []
 

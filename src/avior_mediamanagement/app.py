@@ -1736,13 +1736,20 @@ class TimerApplication:
             # Then follow a timer whose identity drifted: the row still names the
             # broadcast, the stored id no longer exists. Without this the timer
             # looks foreign and the plan schedules a second one for it.
-            reclaimed = self.registry.reclaim_ownership(timers)
+            ownership_conflicts: list[str] = []
+            reclaimed = self.registry.reclaim_ownership(timers, ownership_conflicts)
             self.timers_reclaimed = len(reclaimed)
             if reclaimed:
                 logging.getLogger(__name__).info(
                     "reclaimed %d timer(s) whose stored id had drifted: %s",
                     len(reclaimed),
                     ", ".join(f"{old_id or 'none'}->{new_id}" for _key, old_id, new_id in reclaimed[:10]),
+                )
+            if ownership_conflicts:
+                logging.getLogger(__name__).warning(
+                    "%d ambiguous timer assignment(s) left untouched: %s",
+                    len(ownership_conflicts),
+                    "; ".join(ownership_conflicts[:10]),
                 )
             managed_ids = self.registry.managed_timer_ids_for(timers)
 
@@ -1872,6 +1879,7 @@ class TimerApplication:
                 self._phase("commit", "nothing to reconcile")
                 started = time.perf_counter()
                 self.last_report = ReconcileReport()
+            self.last_report.conflicts.extend(ownership_conflicts)
             timings["commit"] = time.perf_counter() - started
             self.last_phase_timings = timings
             self.last_status = "ok"

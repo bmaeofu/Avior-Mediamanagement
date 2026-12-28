@@ -94,7 +94,9 @@ def test_an_ambiguous_candidate_is_not_adopted(tmp_path) -> None:
     one = replace(timer(), timer_id="99", guid="{a}")
     two = replace(timer(), timer_id="100", guid="{b}")
 
-    assert registry.reclaim_ownership([one, two]) == []
+    conflicts: list[str] = []
+    assert registry.reclaim_ownership([one, two], conflicts) == []
+    assert conflicts == ["channel-1|event-1|pdc-1: 2 unclaimed live timers match"]
 
 
 def test_a_live_row_is_left_alone(tmp_path) -> None:
@@ -110,6 +112,138 @@ def test_a_live_row_is_left_alone(tmp_path) -> None:
     registry.commit_operation("op-1", timer())
 
     assert registry.reclaim_ownership([timer()]) == []
+
+
+def test_a_duplicate_timer_beside_the_live_owner_is_not_adopted(tmp_path) -> None:
+    """A second live timer under the row's identity must not steal its assignment."""
+    registry = TimerRegistry(tmp_path / "timer-state.sqlite")
+    operation = TimerOperation(
+        operation_id="op-1",
+        event_key="channel-1|event-1|pdc-1",
+        movie_key="allesgelogen",
+        action="add",
+        payload_json=json.dumps({"event_aliases": []}),
+    )
+    registry.record_pending(operation)
+    registry.commit_operation("op-1", timer())
+    duplicate = replace(timer(), timer_id="99", guid="{duplicate-guid}")
+
+    conflicts: list[str] = []
+    assert registry.reclaim_ownership([timer(), duplicate], conflicts) == []
+
+    assert conflicts and "duplicate live timer" in conflicts[0]
+    managed = registry.load_managed_timers()
+    assert managed[0].timer_id == "41"
+    assert registry.managed_timer_ids_for([timer(), duplicate]) == {"41", "99"}
+
+def test_an_unowned_timer_with_a_payload_is_adopted_once(tmp_path) -> None:
+    """The payload pass restores a row from the add we sent, movie key included."""
+    registry = TimerRegistry(tmp_path / "timer-state.sqlite")
+    operation = TimerOperation(
+        operation_id="op-1",
+        event_key="channel-1|event-1|pdc-1",
+        movie_key="allesgelogen",
+        action="add",
+        payload_json=json.dumps({"movie_key": "allesgelogen", "event_aliases": []}),
+    )
+    registry.record_pending(operation)
+    registry.commit_operation("op-1", timer())
+    # The row is gone but our payload still records the broadcast.
+    with registry._connect() as connection:
+        connection.execute(
+            "DELETE FROM managed_timers WHERE event_key = ?", (operation.event_key,)
+        )
+
+    conflicts: list[str] = []
+    reclaimed = registry.reclaim_ownership([timer()], conflicts)
+
+    assert reclaimed == [(operation.event_key, "", "41")]
+    assert conflicts == []
+    managed = registry.load_managed_timers()
+    assert len(managed) == 1
+    assert managed[0].event_key == operation.event_key
+    assert managed[0].movie_key == "allesgelogen"
+    assert managed[0].timer_id == "41"
+
+def test_two_unowned_timers_for_one_payload_key_are_a_conflict(tmp_path) -> None:
+    """Two timers answering to one payload: adopting either would be a guess."""
+    registry = TimerRegistry(tmp_path / "timer-state.sqlite")
+    operation = TimerOperation(
+        operation_id="op-1",
+        event_key="channel-1|event-1|pdc-1",
+        movie_key="allesgelogen",
+        action="add",
+        payload_json=json.dumps({"movie_key": "allesgelogen", "event_aliases": []}),
+    )
+    registry.record_pending(operation)
+    registry.commit_operation("op-1", timer())
+    with registry._connect() as connection:
+        connection.execute(
+            "DELETE FROM managed_timers WHERE event_key = ?", (operation.event_key,)
+        )
+    other = replace(timer(), timer_id="99", guid="{b}")
+
+    conflicts: list[str] = []
+    assert registry.reclaim_ownership([timer(), other], conflicts) == []
+    assert conflicts and "2 unclaimed timers" in conflicts[0]
+    assert registry.load_managed_timers() == []
+
+def test_competing_rows_for_one_timer_conflict_in_both_orders(tmp_path) -> None:
+    """Two rows answer to one live timer: neither wins, whatever their order."""
+    import sqlite3
+
+    drifted = TimerRecord(
+        timer_id="99",
+        guid="{drifted}",
+        channel_id="c1",
+        event_id="drift",
+        pdc=None,
+        start=datetime(2026, 11, 8, 20, 15),
+        stop=datetime(2026, 11, 8, 21, 45),
+        title="Terra X",
+        source=None,
+        recording=False,
+    )
+    for first, second in (("c1|a|", "c1|b|"), ("c1|b|", "c1|a|")):
+        path = tmp_path / f"registry-{first.replace('|', '-')}.sqlite"
+        registry = TimerRegistry(path)
+        with sqlite3.connect(path) as connection:
+            for event_key in (first, second):
+                connection.execute(
+                    "INSERT INTO managed_timers(event_key, movie_key, timer_signature, timer_guid, "
+                    "timer_id, event_aliases, status, updated_at) VALUES (?, 'terrax', 'stale', "
+                    "'{guid}', '41', '[\"c1|drift|\"]', 'active', '2026-10-27T08:42:16')",
+                    (event_key,),
+                )
+
+        conflicts: list[str] = []
+        assert registry.prune_duplicate_owners([drifted]) == 0
+        assert registry.reclaim_ownership([drifted], conflicts) == []
+        assert conflicts and "matches several registry rows" in conflicts[0]
+        owners = registry.load_managed_timers()
+        assert {owner.event_key for owner in owners} == {"c1|a|", "c1|b|"}
+        assert all(owner.timer_id == "41" for owner in owners)
+
+def test_a_row_is_reclaimed_by_signature_alone(tmp_path) -> None:
+    """Keys drifted completely; only the broadcast identity still matches."""
+    registry = TimerRegistry(tmp_path / "timer-state.sqlite")
+    operation = TimerOperation(
+        operation_id="op-1",
+        event_key="channel-1|event-1|pdc-1",
+        movie_key="allesgelogen",
+        action="add",
+        payload_json=json.dumps({"event_aliases": []}),
+    )
+    registry.record_pending(operation)
+    registry.commit_operation("op-1", timer())
+    moved = replace(timer(), timer_id="99", guid="{moved}", event_id="moved", pdc="moved")
+
+    conflicts: list[str] = []
+    reclaimed = registry.reclaim_ownership([moved], conflicts)
+
+    assert reclaimed == [("channel-1|event-1|pdc-1", "41", "99")]
+    assert conflicts == []
+    assert registry.managed_timer_ids_for([moved]) == {"99"}
 
 
 def test_pending_add_commits_managed_timer_and_survives_restart(tmp_path) -> None:

@@ -229,7 +229,9 @@ class TimerRegistry:
             or _slot_key(timer) in owner_keys
         }
 
-    def reclaim_ownership(self, timers: Sequence[TimerRecord]) -> list[tuple[str, str, str]]:
+    def reclaim_ownership(
+        self, timers: Sequence[TimerRecord], conflicts: list[str] | None = None
+    ) -> list[tuple[str, str, str]]:
         """Re-point rows whose stored timer is gone onto the live timer it names.
 
         DVBMS reassigns event ids and PDC values when its EPG updates. An edit
@@ -240,8 +242,10 @@ class TimerRegistry:
 
         A row is reclaimed only when exactly one live timer answers to its event
         key, one of its aliases or its signature, and no other row claims that
-        timer. Anything ambiguous stays as it is: a wrong adoption would let the
-        planner edit a foreign timer.
+        timer, and no live row still owns that timer's identity. Anything
+        ambiguous stays as it is: a wrong adoption would let the planner edit a
+        foreign timer. Cases left untouched are appended to `conflicts` when the
+        caller passes a list, so it can report them instead of guessing.
 
         The second pass adopts a timer no row claims at all when the registry
         still has a payload for its event key: that payload is the record of
@@ -252,37 +256,88 @@ class TimerRegistry:
         if not timers:
             return []
         live = {timer.timer_id: timer for timer in timers if timer.timer_id}
-        claimed: set[str] = set()
         reclaimed: list[tuple[str, str, str]] = []
         with self._connect() as connection:
             rows = connection.execute(
                 "SELECT event_key, timer_id, event_aliases, timer_signature FROM managed_timers"
             ).fetchall()
             claimed = {row["timer_id"] for row in rows if row["timer_id"]}
+            # Identities a row with a still-live timer owns, current or
+            # historical: another live timer under such an identity is a
+            # duplicate airing of a broadcast this service already tracks, not
+            # an orphan free for adoption.
+            live_keys: set[str] = set()
+            for row in rows:
+                if row["timer_id"] and row["timer_id"] in live:
+                    live_keys.add(row["event_key"])
+                    try:
+                        live_keys.update(
+                            alias for alias in json.loads(row["event_aliases"] or "[]") if alias
+                        )
+                    except (TypeError, ValueError):
+                        pass
+            signatures = {
+                timer.timer_id: timer_signature(timer) for timer in timers if timer.timer_id
+            }
+            slots = {timer.timer_id: _slot_key(timer) for timer in timers if timer.timer_id}
+
+            # Match every orphaned row before adopting anything, so a timer that
+            # two rows could claim surfaces as a conflict instead of being
+            # decided by row order.
+            orphan_rows = []
+            candidates_by_row: dict[str, list[TimerRecord]] = {}
             for row in rows:
                 if row["timer_id"] and row["timer_id"] in live:
                     continue
                 wanted = {row["event_key"]}
                 try:
-                    wanted.update(json.loads(row["event_aliases"] or "[]"))
+                    wanted.update(
+                        alias for alias in json.loads(row["event_aliases"] or "[]") if alias
+                    )
                 except (TypeError, ValueError):
                     pass
-                candidates = [
+                orphan_rows.append(row)
+                candidates_by_row[row["event_key"]] = [
                     timer
                     for timer in timers
                     if timer.timer_id
                     and timer.timer_id not in claimed
+                    and slots[timer.timer_id] not in live_keys
                     and (
-                        _slot_key(timer) in wanted
+                        slots[timer.timer_id] in wanted
                         or (
                             row["timer_signature"]
-                            and timer_signature(timer) == row["timer_signature"]
+                            and signatures[timer.timer_id] == row["timer_signature"]
                         )
                     )
                 ]
-                if len(candidates) != 1:
+            rows_per_timer: dict[str, list[str]] = {}
+            for event_key, candidates in candidates_by_row.items():
+                for timer in candidates:
+                    rows_per_timer.setdefault(timer.timer_id, []).append(event_key)
+            contested = {
+                timer_id
+                for timer_id, event_keys in rows_per_timer.items()
+                if len(event_keys) > 1
+            }
+            if conflicts is not None:
+                for timer_id, event_keys in sorted(rows_per_timer.items()):
+                    if len(event_keys) > 1:
+                        conflicts.append(
+                            f"timer {timer_id} matches several registry rows: "
+                            + ", ".join(sorted(event_keys))
+                        )
+            for row in orphan_rows:
+                adoptable = candidates_by_row[row["event_key"]]
+                if len(adoptable) > 1:
+                    if conflicts is not None:
+                        conflicts.append(
+                            f"{row['event_key']}: {len(adoptable)} unclaimed live timers match"
+                        )
                     continue
-                timer = candidates[0]
+                if not adoptable or adoptable[0].timer_id in contested:
+                    continue
+                timer = adoptable[0]
                 connection.execute(
                     "UPDATE managed_timers SET timer_id = ?, timer_guid = ?, "
                     "timer_signature = ?, updated_at = ? WHERE event_key = ?",
@@ -295,9 +350,16 @@ class TimerRegistry:
                     ),
                 )
                 claimed.add(timer.timer_id)
+                # The row now owns this timer under its own identity too.
+                live_keys.add(row["event_key"])
                 reclaimed.append((row["event_key"], row["timer_id"] or "", timer.timer_id))
 
-            # Second pass: a timer with no row at all, but with a payload we wrote.
+            # Second pass: a timer with no row at all, but with a payload we
+            # wrote. Only a key no live row still owns is actually orphaned, and
+            # only when exactly one unclaimed timer answers to the payload: two
+            # timers under the same identity are a duplicate airing, and
+            # re-pointing a live row at one of them would trade a working
+            # assignment for a guess.
             unclaimed = [timer for timer in timers if timer.timer_id and timer.timer_id not in claimed]
             if unclaimed:
                 payloads = {
@@ -306,11 +368,30 @@ class TimerRegistry:
                         "SELECT event_key, payload_json FROM timer_payloads"
                     )
                 }
-                now = datetime.now(timezone.utc).isoformat()
+                timers_by_key: dict[str, list[TimerRecord]] = {}
                 for timer in unclaimed:
-                    key = _slot_key(timer)
+                    timers_by_key.setdefault(slots[timer.timer_id], []).append(timer)
+                now = datetime.now(timezone.utc).isoformat()
+                for key, matching in timers_by_key.items():
                     raw = payloads.get(key)
                     if raw is None:
+                        continue
+                    if key in live_keys:
+                        if conflicts is not None:
+                            conflicts.append(
+                                f"{key}: duplicate live timer beside the assigned one"
+                            )
+                        continue
+                    if key in candidates_by_row:
+                        continue
+                    if len(matching) != 1:
+                        if conflicts is not None:
+                            conflicts.append(
+                                f"{key}: {len(matching)} unclaimed timers answer to our payload"
+                            )
+                        continue
+                    timer = matching[0]
+                    if timer.timer_id in rows_per_timer:
                         continue
                     try:
                         payload = json.loads(raw)
@@ -329,10 +410,7 @@ class TimerRegistry:
                     connection.execute(
                         "INSERT INTO managed_timers("
                         "event_key, movie_key, timer_signature, timer_guid, timer_id, "
-                        "event_aliases, status, updated_at) VALUES (?, ?, ?, ?, ?, ?, 'active', ?) "
-                        "ON CONFLICT(event_key) DO UPDATE SET timer_id = excluded.timer_id, "
-                        "timer_guid = excluded.timer_guid, timer_signature = excluded.timer_signature, "
-                        "movie_key = excluded.movie_key, updated_at = excluded.updated_at",
+                        "event_aliases, status, updated_at) VALUES (?, ?, ?, ?, ?, ?, 'active', ?)",
                         (
                             key,
                             movie_key,
@@ -358,7 +436,7 @@ class TimerRegistry:
         live = {timer.timer_id: timer_signature(timer) for timer in timers}
         with self._connect() as connection:
             rows = connection.execute(
-                "SELECT event_key, timer_id, timer_signature, updated_at FROM managed_timers"
+                "SELECT event_key, timer_id, timer_signature FROM managed_timers"
             ).fetchall()
             groups: dict[str, list] = {}
             for row in rows:
@@ -369,10 +447,10 @@ class TimerRegistry:
                 if len(entries) < 2:
                     continue
                 signature = live.get(timer_id)
-                keep = next(
-                    (entry for entry in entries if entry["timer_signature"] == signature),
-                    max(entries, key=lambda entry: entry["updated_at"] or ""),
-                )
+                matches = [entry for entry in entries if entry["timer_signature"] == signature]
+                if len(matches) != 1:
+                    continue
+                keep = matches[0]
                 doomed.extend(
                     entry["event_key"] for entry in entries if entry["event_key"] != keep["event_key"]
                 )

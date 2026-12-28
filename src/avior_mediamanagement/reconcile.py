@@ -139,6 +139,12 @@ async def reconcile_timers(
         nonlocal managed_snapshot
         managed_snapshot = None
 
+    ownership = cache.index().owners
+    by_id, disputed = ownership.claims(managed_timers())
+    disputed_movies = {owner.movie_key for owner in managed_timers() if owner.event_key in disputed}
+    for key in sorted(disputed):
+        report.conflicts.append(f"ambiguous timer ownership for {key}")
+    blocked_event_keys.update(disputed)
     consecutive_add_failures = 0
     last_add_error = ""
     for intent in intents:
@@ -146,6 +152,8 @@ async def reconcile_timers(
         if event is None:
             continue
         event_key = intent.event_key
+        if event_key in disputed or intent.movie_key in disputed_movies:
+            continue
         if event_key in blocked_event_keys:
             report.conflicts.append(f"pending timer operation needs reconciliation for {event.title}")
             blocked_movie_keys.add(intent.movie_key)
@@ -154,7 +162,7 @@ async def reconcile_timers(
         live_timers = await cache.get()
         current = _timer_for_intent(intent, live_timers, cache.index())
         if current is not None:
-            owner = _managed_record_for_timer(current, managed_timers())
+            owner = by_id.get(current.timer_id)
             if owner is None:
                 # An external timer suppresses a duplicate but is never adopted.
                 report.skipped += 1
@@ -515,7 +523,11 @@ async def _delete_owned_timer(
     protected_until: Mapping[str, datetime] | None = None,
 ) -> bool:
     live_timers = await client.get_timers()
-    current = _timer_for_owner(owner, live_timers)
+    index = TimerOwnerIndex(live_timers)
+    _, disputed = index.claims(registry.load_managed_timers())
+    if owner.event_key in disputed:
+        return False
+    current = index.find(owner)
     if current is None:
         _commit_delete(registry, owner)
         return True
@@ -564,8 +576,9 @@ async def delete_finished_timers(
         return 0
     live = await client.get_timers()
     finished: list[ManagedTimer] = []
+    index = TimerOwnerIndex(live)
     for owner in owners:
-        current = _timer_for_owner(owner, live)
+        current = index.find(owner)
         if current is None or current.recording:
             continue
         if current.stop > now:
@@ -617,8 +630,14 @@ async def _delete_owned_timers(
     # it has executed the request. The refreshed list decides, and its answer is
     # remembered for the conflict message.
     unanswered: dict[str, str] = {}
+    index = TimerOwnerIndex(live)
+    _, disputed = index.claims(registry.load_managed_timers())
     for owner in owners:
-        current = _timer_for_owner(owner, live)
+        if owner.event_key in disputed:
+            failed.append(owner)
+            conflicts.append(f"ambiguous timer ownership for {owner.event_key}")
+            continue
+        current = index.find(owner)
         if current is None:
             _commit_delete(registry, owner)
             deleted += 1
@@ -733,59 +752,19 @@ class _TimerIndex:
         # Keyed by channel and day, not by title: find() accepts a prefix, and a
         # title in the key made the lookup miss every entry.
         self._by_title: dict[tuple[str, object], list[TimerRecord]] = {}
-        self._by_guid: dict[str, list[TimerRecord]] = {}
-        self._by_id: dict[str, list[TimerRecord]] = {}
-        self._by_signature: dict[str, list[TimerRecord]] = {}
-        self._by_slot: dict[str, list[TimerRecord]] = {}
+        self.owners = TimerOwnerIndex(timers)
         for timer in timers:
             if timer.event_id:
                 self._by_event_id.setdefault(timer.event_id, timer)
             if timer.pdc:
                 self._by_pdc.setdefault(timer.pdc, timer)
             self._by_title.setdefault((timer.channel_id, timer.start.date()), []).append(timer)
-            if timer.guid:
-                self._by_guid.setdefault(timer.guid, []).append(timer)
-            if timer.timer_id:
-                self._by_id.setdefault(timer.timer_id, []).append(timer)
-            signature = timer_signature(timer)
-            if signature:
-                self._by_signature.setdefault(signature, []).append(timer)
-            self._by_slot.setdefault(_slot_key_for(timer), []).append(timer)
 
     def find_by_timer_id(self, timer_id: str) -> TimerRecord | None:
-        matches = self._by_id.get(timer_id)
-        return matches[0] if matches else None
+        return self.owners.by_id(timer_id)
 
     def find_owner(self, owner: ManagedTimer) -> TimerRecord | None:
-        """The live timer a managed owner refers to.
-
-        A match must be unique, because guessing between two candidates would
-        risk editing the wrong recording.
-        """
-        if owner.timer_guid:
-            matches = self._by_guid.get(owner.timer_guid)
-            if matches and len(matches) == 1:
-                return matches[0]
-        if owner.timer_id:
-            matches = self._by_id.get(owner.timer_id)
-            if matches and len(matches) == 1:
-                return matches[0]
-        if owner.event_key:
-            matches = self._by_slot.get(owner.event_key)
-            if matches and len(matches) == 1:
-                return matches[0]
-        # An identity this service retired itself: the row moved to the new EPG
-        # event, the timer stayed behind under the old one. Only an alias we
-        # wrote counts - a signature hit could be a foreign timer.
-        for alias in owner.event_aliases:
-            matches = self._by_slot.get(alias)
-            if matches and len(matches) == 1:
-                return matches[0]
-        if owner.timer_signature:
-            matches = self._by_signature.get(owner.timer_signature)
-            if matches and len(matches) == 1:
-                return matches[0]
-        return None
+        return self.owners.find(owner)
 
     def find(self, event: EpgEvent) -> TimerRecord | None:
         if event.event_id:
@@ -1022,29 +1001,11 @@ def _still_within_its_airing(
 
 
 def _timer_for_owner(owner: ManagedTimer, timers: Sequence[TimerRecord]) -> TimerRecord | None:
-    if owner.timer_guid:
-        by_guid = [timer for timer in timers if timer.guid == owner.timer_guid]
-        if len(by_guid) == 1:
-            return by_guid[0]
-    if owner.timer_id:
-        by_id = [timer for timer in timers if timer.timer_id == owner.timer_id]
-        if len(by_id) == 1:
-            return by_id[0]
-    if owner.event_key:
-        by_key = [timer for timer in timers if _slot_key_for(timer) == owner.event_key]
-        if len(by_key) == 1:
-            return by_key[0]
-    aliases = set(owner.event_aliases)
-    if aliases:
-        by_alias = [timer for timer in timers if _slot_key_for(timer) in aliases]
-        if len(by_alias) == 1:
-            return by_alias[0]
-    by_signature = [timer for timer in timers if _timer_signature(timer) == owner.timer_signature]
-    return by_signature[0] if len(by_signature) == 1 else None
+    return TimerOwnerIndex(timers).find(owner)
 
 
 class TimerOwnerIndex:
-    """Pre-indexed O(1) lookup with exact parity to `_timer_for_owner`."""
+    """Resolve each identity tier independently, treating all aliases as one tier."""
 
     def __init__(self, timers: Sequence[TimerRecord]) -> None:
         self._by_guid: dict[str, list[TimerRecord]] = {}
@@ -1057,46 +1018,36 @@ class TimerOwnerIndex:
             if timer.timer_id:
                 self._by_id.setdefault(timer.timer_id, []).append(timer)
             self._by_slot.setdefault(_slot_key_for(timer), []).append(timer)
-            self._by_signature.setdefault(_timer_signature(timer), []).append(timer)
+            self._by_signature.setdefault(timer_signature(timer), []).append(timer)
+
+    def by_id(self, timer_id: str) -> TimerRecord | None:
+        hits = self._by_id.get(timer_id)
+        return hits[0] if hits and len(hits) == 1 else None
+
+    def _tiers(self, owner: ManagedTimer):
+        yield self._by_guid.get(owner.timer_guid or "", ())
+        yield self._by_id.get(owner.timer_id or "", ())
+        yield self._by_slot.get(owner.event_key, ())
+        if owner.event_aliases:
+            yield [timer for key in set(owner.event_aliases) for timer in self._by_slot.get(key, ())]
+        yield self._by_signature.get(owner.timer_signature, ())
 
     def find(self, owner: ManagedTimer) -> TimerRecord | None:
-        if owner.timer_guid:
-            by_guid = self._by_guid.get(owner.timer_guid)
-            if by_guid and len(by_guid) == 1:
-                return by_guid[0]
-        if owner.timer_id:
-            by_id = self._by_id.get(owner.timer_id)
-            if by_id and len(by_id) == 1:
-                return by_id[0]
-        if owner.event_key:
-            by_key = self._by_slot.get(owner.event_key)
-            if by_key and len(by_key) == 1:
-                return by_key[0]
-        if owner.event_aliases:
-            matched_alias: TimerRecord | None = None
-            count = 0
-            for alias in set(owner.event_aliases):
-                hits = self._by_slot.get(alias)
-                if not hits:
-                    continue
-                count += len(hits)
-                if count > 1:
-                    break
-                matched_alias = hits[0]
-            if count == 1:
-                return matched_alias
-        by_signature = self._by_signature.get(owner.timer_signature)
-        return by_signature[0] if by_signature and len(by_signature) == 1 else None
+        return next((hits[0] for hits in self._tiers(owner) if len(hits) == 1), None)
 
-
-def _managed_record_for_timer(timer: TimerRecord, owners: Sequence[ManagedTimer]) -> ManagedTimer | None:
-    matches = [
-        owner for owner in owners
-        if (owner.timer_guid and owner.timer_guid == timer.guid)
-        or (owner.timer_id and owner.timer_id == timer.timer_id)
-        or owner.timer_signature == _timer_signature(timer)
-    ]
-    return matches[0] if len(matches) == 1 else None
+    def claims(self, owners: Sequence[ManagedTimer]) -> tuple[dict[str, ManagedTimer], set[str]]:
+        claimed: dict[str, ManagedTimer] = {}
+        disputed: set[str] = set()
+        for owner in owners:
+            timer = self.find(owner)
+            if timer is None:
+                if any(self._tiers(owner)):
+                    disputed.add(owner.event_key)
+                continue
+            previous = claimed.setdefault(timer.timer_id, owner)
+            if previous != owner or self.by_id(timer.timer_id) is None:
+                disputed.update((previous.event_key, owner.event_key))
+        return {key: owner for key, owner in claimed.items() if owner.event_key not in disputed}, disputed
 
 
 def _reusable_managed_timer(
@@ -1164,12 +1115,6 @@ def _event_payload(event: EpgEvent, movie_key: str, reason: str = "") -> dict[st
     }
 
 
-def _timer_signature(timer: TimerRecord) -> str:
-    return "|".join(
-        (timer.channel_id, normalize_title(timer.title), timer.start.isoformat(), timer.stop.isoformat())
-    )
-
-
 def _timer_identity(timer: TimerRecord) -> tuple[str, ...]:
     """What makes two DVBMS timers the same broadcast."""
     if timer.event_id or timer.pdc:
@@ -1190,18 +1135,18 @@ def _duplicate_api_timers(
     owners = registry.load_managed_timers()
     if not owners:
         return []
-    managed_ids: set[str] = set()
-    managed_identities: set[tuple[str, ...]] = set()
-    for owner in owners:
-        current = _timer_for_owner(owner, live)
-        if current is None:
-            continue
-        managed_ids.add(current.timer_id)
-        managed_identities.add(_timer_identity(current))
+    index = TimerOwnerIndex(live)
+    managed_ids, disputed = index.claims(owners)
+    protected = {
+        timer.timer_id for owner in owners if owner.event_key in disputed
+        for hits in index._tiers(owner) for timer in hits
+    }
+    managed_identities = {_timer_identity(timer) for timer in live if timer.timer_id in managed_ids}
     return [
         timer
         for timer in live
         if timer.timer_id not in managed_ids
+        and timer.timer_id not in protected
         and (timer.source or "").casefold() == "api"
         and _timer_identity(timer) in managed_identities
     ]
