@@ -14,6 +14,7 @@
  */
 
 import type { ProgrammeTypeFilter } from "./composables/formatters";
+import type { MediathekSortField } from "./types";
 import type {
   LibrarySortField,
   SeriesCatalogSortField,
@@ -57,6 +58,21 @@ export interface TimersPreset {
   type: ProgrammeTypeFilter;
 }
 
+export interface MediathekPreset {
+  query: string;
+  channel: string | null;
+  topic: string | null;
+  genre: string | null;
+  type: string | null;
+  minMinutes: string;
+  maxMinutes: string;
+  minRating: string;
+  maxRating: string;
+  future: boolean;
+  sortField: MediathekSortField;
+  sortDescending: boolean;
+}
+
 export interface SeriesPreset {
   query: string;
   minEpisodes: string;
@@ -97,6 +113,7 @@ export type QueryJump =
   | { target: "library"; preset: LibraryPreset; unsupported: string[] }
   | { target: "planning"; preset: PlanningPreset; unsupported: string[] }
   | { target: "timers"; preset: TimersPreset; unsupported: string[] }
+  | { target: "mediathek"; preset: MediathekPreset; unsupported: string[] }
   | { target: "series"; preset: SeriesPreset; unsupported: string[] };
 
 export interface QueryCallLike {
@@ -724,6 +741,48 @@ function librarySearchJump(
   return { target: "library", preset, unsupported: [] };
 }
 
+const MEDIATHEK_SORTS: Record<string, { field: MediathekSortField; descending: boolean }> = {
+  recorded: { field: "recorded", descending: false },
+  "recorded-desc": { field: "recorded", descending: true },
+  title: { field: "title", descending: false },
+  "title-desc": { field: "title", descending: true },
+  channel: { field: "channel", descending: false },
+  topic: { field: "topic", descending: false },
+  length: { field: "length", descending: false },
+  "length-desc": { field: "length", descending: true },
+  imdb: { field: "imdb", descending: false },
+  "imdb-desc": { field: "imdb", descending: true },
+  genres: { field: "genres", descending: false },
+  "genres-desc": { field: "genres", descending: true },
+  types: { field: "types", descending: false },
+  "types-desc": { field: "types", descending: true },
+};
+
+function mediathekSearchJump(args: Record<string, unknown>): QueryJump {
+  const sort = MEDIATHEK_SORTS[textArg(args, "sort")];
+  const futureValue = args.future;
+  const future =
+    typeof futureValue === "string"
+      ? futureValue.trim().toLowerCase() === "true" ||
+        futureValue.trim().toLowerCase() === "1"
+      : futureValue === true;
+  const preset: MediathekPreset = {
+    query: textArg(args, "q"),
+    channel: textArg(args, "channel") || null,
+    topic: textArg(args, "topic") || null,
+    genre: textArg(args, "genre") || null,
+    type: textArg(args, "type") || null,
+    minMinutes: numericArg(args, "min_minutes"),
+    maxMinutes: numericArg(args, "max_minutes"),
+    minRating: numericArg(args, "min_rating"),
+    maxRating: numericArg(args, "max_rating"),
+    future,
+    sortField: sort?.field ?? "recorded",
+    sortDescending: sort?.descending ?? true,
+  };
+  return { target: "mediathek", preset, unsupported: [] };
+}
+
 function plannedRecordingsJump(
   args: Record<string, unknown>,
   options: QueryJumpOptions,
@@ -815,6 +874,7 @@ export function toolJumpFor(
   const args = call.arguments ?? {};
   if (call.name === "library_search") return librarySearchJump(args, options);
   if (call.name === "planned_recordings") return plannedRecordingsJump(args, options);
+  if (call.name === "mediathek_search") return mediathekSearchJump(args);
   if (call.name === "lookup") return lookupJump(args);
   return null;
 }

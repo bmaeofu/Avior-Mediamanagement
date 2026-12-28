@@ -200,6 +200,7 @@ export const de: Record<string, string> = {
   "In the guide": "Im Programm",
   "In the library": "In der Bibliothek",
   "Open in the Media Library": "In der Media Library öffnen",
+  "Open in the Mediathek": "In der Mediathek öffnen",
   "Include list": "Include-Liste",
   Identity: "Identität",
   Include: "Aufnehmen",

@@ -353,6 +353,41 @@ describe("queryJumpFor", () => {
     });
   });
 
+  it("maps mediathek_search onto the Mediathek tab filters", () => {
+    const jump = toolJumpFor({
+      name: "mediathek_search",
+      arguments: {
+        q: "Dune",
+        channel: "3Sat",
+        topic: "Spielfilm",
+        genre: "Science Fiction",
+        type: "Spielfilm",
+        min_minutes: 80,
+        max_minutes: 180,
+        min_rating: 6,
+        max_rating: 9,
+        future: true,
+        sort: "length-desc",
+      },
+    });
+    if (jump?.target !== "mediathek") throw new Error("expected the Mediathek");
+    expect(jump.unsupported).toEqual([]);
+    expect(jump.preset).toMatchObject({
+      query: "Dune",
+      channel: "3Sat",
+      topic: "Spielfilm",
+      genre: "Science Fiction",
+      type: "Spielfilm",
+      minMinutes: "80",
+      maxMinutes: "180",
+      minRating: "6",
+      maxRating: "9",
+      future: true,
+      sortField: "length",
+      sortDescending: true,
+    });
+  });
+
   it("maps lookup questions onto Overview or Planning", () => {
     const overview = toolJumpFor({
       name: "lookup",

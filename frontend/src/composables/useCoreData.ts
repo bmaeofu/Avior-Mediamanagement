@@ -14,6 +14,7 @@ import {
   replan,
 } from "../api";
 import { type Role, type SessionUser } from "../auth";
+import type { MediathekPreset } from "../queryJump";
 import { loadBootCache, saveBootCache } from "../bootCache";
 import { sanitizePublicConfig, type AppConfig } from "../config";
 import { t } from "../i18n";
@@ -92,6 +93,11 @@ export interface MovieDbSearchRequest {
   nonce: number;
 }
 
+export interface MediathekSearchRequest {
+  preset: MediathekPreset;
+  nonce: number;
+}
+
 /** The film database iframe target; the nonce forces a reload on repeat clicks. */
 export function movieDbIframeSrc(search: MovieDbSearchRequest | null): string {
   if (search === null) return "/movie-db/";
@@ -147,6 +153,7 @@ export function useCoreData(deps: UseCoreDataDeps) {
   // --- Navigation & auth ---
   const activeTab = ref("overview");
   const movieDbSearch = ref<MovieDbSearchRequest | null>(null);
+  const mediathekSearch = ref<MediathekSearchRequest | null>(null);
 
   function openFilmInMovieDb(query: string): void {
     movieDbSearch.value = { query, nonce: Date.now() };
@@ -156,6 +163,11 @@ export function useCoreData(deps: UseCoreDataDeps) {
   function openMovieDbWithFilters(filters: Record<string, string>): void {
     movieDbSearch.value = { filters, nonce: Date.now() };
     activeTab.value = "movie-db";
+  }
+
+  function openMediathekWithPreset(preset: MediathekPreset): void {
+    mediathekSearch.value = { preset, nonce: Date.now() };
+    activeTab.value = "mediathek";
   }
 
   const auth = useAuth();
@@ -673,8 +685,10 @@ export function useCoreData(deps: UseCoreDataDeps) {
     tabs: NAV_TABS,
     activeTab,
     movieDbSearch,
+    mediathekSearch,
     openFilmInMovieDb,
     openMovieDbWithFilters,
+    openMediathekWithPreset,
     session,
     authReady,
     deployHash,

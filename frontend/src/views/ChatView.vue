@@ -52,7 +52,9 @@ const messageActions = computed<MessageActions[]>(() =>
       [...calls]
         .reverse()
         .find((call) =>
-          ["library_search", "planned_recordings", "lookup"].includes(call.name),
+          ["library_search", "planned_recordings", "lookup", "mediathek_search"].includes(
+            call.name,
+          ),
         );
     const jump = listCall
       ? toolJumpFor(listCall, { channels: planning.decisionChannels.value })
@@ -96,7 +98,9 @@ const messageActions = computed<MessageActions[]>(() =>
                 ? t("Open in the series area")
                 : jump.target === "timers"
                   ? t("Open in timers")
-                  : t("Open in planning");
+                  : jump.target === "mediathek"
+                    ? t("Open in the Mediathek")
+                    : t("Open in planning");
       }
     }
     return {
@@ -130,6 +134,10 @@ function openQueryJump(jump: QueryJump | null): void {
   if (jump.target === "timers") {
     core.activeTab.value = "timers";
     timers.openWithPreset(jump.preset);
+    return;
+  }
+  if (jump.target === "mediathek") {
+    core.openMediathekWithPreset(jump.preset);
     return;
   }
   core.activeTab.value = "decisions";

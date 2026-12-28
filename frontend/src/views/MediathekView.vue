@@ -15,13 +15,18 @@ import {
   getMediathekTopics,
 } from "../api";
 import { errorMessage, RATING_FILTER_OPTIONS } from "../composables/formatters";
+import { useAppState } from "../composables/useAppState";
 import { useRowSelection } from "../composables/useRowSelection";
 import { t } from "../i18n";
+import type { MediathekPreset } from "../queryJump";
 import type { MediathekRow, MediathekSortField } from "../types";
 
 
 const PAGE_SIZES = [25, 50, 100, 200, 500];
 const TYPING_PAUSE_MS = 500;
+
+const { core } = useAppState();
+let pendingTopicAfterChannelChange: string | null | undefined;
 
 const query = ref("");
 const channel = ref<string | null>(null);
@@ -99,7 +104,7 @@ async function loadOptions(): Promise<void> {
     channels.value = channelResult.channels;
     genres.value = filterResult.genres;
     types.value = filterResult.types;
-    await loadTopics(null);
+    await loadTopics(channel.value);
   } catch (cause) {
     error.value = errorMessage(cause);
   }
@@ -192,6 +197,25 @@ function reset(): void {
   void loadTopics(null);
 }
 
+function applyPreset(preset: MediathekPreset): void {
+  const channelChanged = channel.value !== preset.channel;
+  pendingTopicAfterChannelChange = channelChanged ? preset.topic : undefined;
+  query.value = preset.query;
+  channel.value = preset.channel;
+  topic.value = preset.topic;
+  genre.value = preset.genre;
+  type.value = preset.type;
+  minMinutes.value = preset.minMinutes;
+  maxMinutes.value = preset.maxMinutes;
+  minRating.value = preset.minRating;
+  maxRating.value = preset.maxRating;
+  future.value = preset.future;
+  sortField.value = preset.sortField;
+  sortDescending.value = preset.sortDescending;
+  page.value = 0;
+  if (!channelChanged) search(true);
+}
+
 function openStream(url: string | null | undefined): void {
   if (!url) return;
   window.open(url, "_blank", "noopener,noreferrer");
@@ -204,11 +228,24 @@ function openBestStream(): void {
 }
 
 watch(channel, async (value) => {
-  topic.value = null;
+  if (pendingTopicAfterChannelChange !== undefined) {
+    topic.value = pendingTopicAfterChannelChange;
+    pendingTopicAfterChannelChange = undefined;
+  } else {
+    topic.value = null;
+  }
   await loadTopics(value);
   search(true);
 });
 watch([query, topic, genre, type, minMinutes, maxMinutes, future], () => search(true));
+watch(
+  () => core.mediathekSearch.value?.nonce,
+  () => {
+    const request = core.mediathekSearch.value;
+    if (request) applyPreset(request.preset);
+  },
+  { immediate: true },
+);
 onMounted(loadOptions);
 </script>
 
