@@ -873,27 +873,27 @@ def test_the_library_fingerprint_tracks_the_recordings(tmp_path: Path) -> None:
 
 def test_the_new_filter_lists_only_recent_unclassified_works(tmp_path) -> None:
     """/api/library?mark_status=neu: recent, works-known, no verdict."""
-    client = _quality_app(tmp_path, ["Frisch", "Alt", "Sortiert"], ages_days={"Alt": 400})
+    client = _quality_app(tmp_path, ["Frisch", "Alt", "Sortiert", "Unbekannt"], ages_days={"Alt": 400})
     client.post("/api/auth/login", json={"username": "admin", "password": "admin"})
     service = client.app.state.timer_service
     service.works.replace(
         [
-            ((tmp_path / "Frisch.mkv").as_posix(), 101, "Frisch", 7.5),
-            ((tmp_path / "Alt.mkv").as_posix(), 102, "Alt", 6.1),
-            ((tmp_path / "Sortiert.mkv").as_posix(), 103, "Sortiert", 8.0),
+            ((tmp_path / "Frisch.mkv").as_posix(), 101, "Frisch", 7.5, "[]"),
+            ((tmp_path / "Alt.mkv").as_posix(), 102, "Alt", 6.1, "[]"),
+            ((tmp_path / "Sortiert.mkv").as_posix(), 103, "Sortiert", 8.0, "[]"),
         ]
     )
-    rows = client.get("/api/library").json()["recordings"]
-    client.post(
+    marked = client.post(
         "/api/library/marks/detail",
         json={
-            "path": [row for row in rows if row["name"] == "Sortiert"][0]["path"],
+            "path": (tmp_path / "Sortiert.mkv").as_posix(),
             "rating": None,
             "status": "kein_interesse",
             "note": None,
         },
     )
 
+    assert marked.status_code == 200, marked.text
     answer = client.get("/api/library", params={"mark_status": "neu"}).json()
 
     assert answer["total"] == 1
@@ -989,19 +989,15 @@ def test_the_watch_status_filter_runs_over_the_whole_index(tmp_path: Path) -> No
     """The film's status comes from the works copy, not from the page's rows."""
     client = _quality_app(tmp_path, ["Alpha", "Beta"])
     client.post("/api/auth/login", json={"username": "admin", "password": "admin"})
-    rows = client.get("/api/library").json()["recordings"]
-    alpha = next(row for row in rows if row["name"] == "Alpha")
+    service = client.app.state.timer_service
+    service.works.replace([((tmp_path / "Beta.mkv").as_posix(), 424242, "Beta", 7.0, "[]")])
+    service.media_marks.set_status("admin", 424242, "gesehen")
 
-    # The standby database knows this file; the account marked the film.
-    client.app.state.timer_service.works.replace(  # type: ignore[attr-defined]
-        [(alpha["path"], 424242, "Alpha", 7.0)]
-    )
-    client.app.state.timer_service.media_marks.set_status(  # type: ignore[attr-defined]
-        "admin", 424242, "gesehen"
-    )
-
-    filtered = client.get("/api/library", params={"mark_status": "gesehen"}).json()
-    assert [row["name"] for row in filtered["recordings"]] == ["Alpha"]
+    # Beta is outside the unfiltered first page. Filtering must precede pagination.
+    first = client.get("/api/library", params={"limit": 1}).json()
+    assert [row["name"] for row in first["recordings"]] == ["Alpha"]
+    filtered = client.get("/api/library", params={"mark_status": "gesehen", "limit": 1}).json()
+    assert [row["name"] for row in filtered["recordings"]] == ["Beta"]
     assert filtered["total"] == 1
 
     other = client.get("/api/library", params={"mark_status": "kein_interesse"}).json()
