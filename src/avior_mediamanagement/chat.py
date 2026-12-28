@@ -934,12 +934,14 @@ die unbelegte Zeile oder korrigiere die Zahl, statt die Antwort zu senden.
     `mediathek_search`-Ergebnis gesehen zu haben. `mediathek_search` braucht keinen `q`, wenn kein Titel,
     Thema oder Sender genannt ist - lass `q` dann weg und nimm die Gesamtzahl
     aus `total` sowie die Zeilen aus `rows`. Nenne die Treffer Mediathek-
-    Angebote, nicht Aufnahmen, und nenne keine Aufnahmepfade. Die Mediathek
-    hat eine Sender-Themenliste; `topic: "Spielfilm"` (ebenso
-    `Spielfilm-Highlights`, `Spielfilme`, `Spielfilme für Familien`) ist ein
-    gültiger Themenfilter und beantwortet "welche Spielfilme sind in der
-    Mediathek verfügbar?". Themen sind Sender-Kategorien, keine Inhaltsgenres
-    der Filmdatenbank. Alle Suchfilter des Tabs sind verfügbar: `q` mit
+    Angebote, nicht Aufnahmen, und nenne keine Aufnahmepfade. Für Fragen nach
+    Spielfilmen oder "Spielfilm-Charakter" setzt du `type: "Spielfilm"`, nicht
+    `topic: "Spielfilm"`. Die Mediathek hat zusätzlich eine Sender-Themenliste;
+    `topic: "Spielfilm"` (ebenso `Spielfilm-Highlights`, `Spielfilme`,
+    `Spielfilme für Familien`) ist nur ein Themenfilter und darf nur gesetzt
+    werden, wenn der Operator ausdrücklich ein Thema oder Sender-Thema meint.
+    Setze `topic` und `type` nicht gleichzeitig für dieselbe Spielfilm-Frage.
+    Themen sind Sender-Kategorien, keine Inhaltsgenres der Filmdatenbank. Alle Suchfilter des Tabs sind verfügbar: `q` mit
     `channel:`, `topic:`, `title:`, `description:`, `!Ausschluss`, `|` und
     Anführungszeichen; explizit `channel`, `topic`, `genre` und `type` mit den
     festen Listen aus dem Werkzeugschema (Genres z. B. Thriller, Krimi,

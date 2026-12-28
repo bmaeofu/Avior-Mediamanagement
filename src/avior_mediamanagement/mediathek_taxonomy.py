@@ -592,15 +592,21 @@ def classify_row(row: Mapping[str, Any]) -> tuple[list[str], list[str]]:
     if description:
         for label in _leading_targets(description):
             _apply((found_genres, found_types), label)
+    topic_types: set[str] = set()
     for label in _topic_targets(topic):
         # _topic_targets returns canonical values already; use the reverse maps
         # only to keep the sets direct.
         if label in _GENRE_ORDER:
             found_genres.add(label)
         if label in _TYPE_ORDER:
-            found_types.add(label)
+            topic_types.add(label)
+    # A title/description form (for example "Kurzfilm, Deutschland") is
+    # authoritative; a broad sender topic such as "Spielfilm" must not add a
+    # conflicting type to that row.
+    if not found_types:
+        found_types.update(topic_types)
 
-    genres = sorted(found_genres, key=lambda value: _GENRE_ORDER.get(value, 999))
+    genres = sorted(found_genres, key=lambda genre: _GENRE_ORDER.get(genre, 999))
     types = sorted(found_types, key=lambda value: _TYPE_ORDER.get(value, 999))
     return genres, types
 

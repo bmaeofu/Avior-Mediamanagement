@@ -568,10 +568,11 @@ PROCEDURES: list[dict[str, object]] = [
             "the broadcasters' streaming catalogue (MediathekViewWeb), not the Media-"
             "Library: a hit here is watchable online, not recorded and has no recording "
             "path. Never use library_search for a Mediathek question. Rows carry the "
-            "library's IMDb rating where the title is already in the library. The "
-            "Mediathek has a broadcaster topic list; `Spielfilm` is a valid topic "
-            "(as are `Spielfilm-Highlights`, `Spielfilme` and `Spielfilme für Familien`) "
-            "and is not a film-database content genre."
+            "library's IMDb rating where the title is already in the library. For "
+            "Spielfilm questions use the fixed `type: Spielfilm` filter; the "
+            "broadcaster topic list is a separate sender-maintained dimension "
+            "(`Spielfilm`, `Spielfilm-Highlights`, `Spielfilme`, `Spielfilme für "
+            "Familien`) and must not be combined with it unless a topic was asked for."
         ),
         "parameters": [
             {
@@ -605,9 +606,10 @@ PROCEDURES: list[dict[str, object]] = [
                 "description": (
                     "Only offers in this broadcaster topic as listed by MVW. "
                     "Examples: `Spielfilm`, `Spielfilm-Highlights`, `Spielfilme`, "
-                    "`Spielfilme für Familien`, `Tatort`. Use `Spielfilm` for "
-                    "'Spielfilme in der Mediathek'; topics are sender-maintained "
-                    "categories, not content genres."
+                    "`Spielfilme für Familien`, `Tatort`. Set this only when the "
+                    "operator explicitly asks for a sender topic; for questions about "
+                    "Spielfilme or Spielfilm-Charakter use `type: Spielfilm` instead. "
+                    "Topics are sender-maintained categories, not content genres."
                 ),
             },
             {

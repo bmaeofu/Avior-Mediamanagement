@@ -455,7 +455,17 @@ def test_taxonomy_classifies_metadata_and_topic_into_fixed_values() -> None:
         }
     )
     assert genres == ["Dokumentarfilm", "Krimi"]
-    assert types == ["Dokumentation", "Fernsehfilm", "Serie"]
+    assert types == ["Dokumentation", "Fernsehfilm"]
+
+    # A broad sender topic must not override an explicit form in the title.
+    genres, types = taxonomy.classify_row(
+        {
+            "title": "Ba Ham - Kurzfilm, Deutschland 2020",
+            "topic": "Spielfilm",
+            "description": "",
+        }
+    )
+    assert types == ["Kurzfilm"]
 
     # Incidental words in a title are not genre metadata.
     genres, types = taxonomy.classify_row(

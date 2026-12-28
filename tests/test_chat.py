@@ -54,6 +54,7 @@ def test_the_prompt_routes_film_database_and_audio_questions_to_tools() -> None:
     assert "Rufe `mediathek_search` immer in diesem Zug auf" in prompt
     assert "warum nicht gleich?" in prompt
     assert 'topic: "Spielfilm"' in prompt
+    assert '`type: "Spielfilm"`, nicht' in prompt
     assert "max_minutes" in prompt
     assert 'keinen Spielfilm-/Genre-Filter' not in prompt
 
