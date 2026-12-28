@@ -231,6 +231,67 @@ describe("Sammlung", () => {
     expect(inception.cast).toEqual([{ name: "Leonardo DiCaprio", rolle: "Cobb" }]);
   });
 
+  describe("person filters", () => {
+    beforeEach(() => {
+      db.prepare(
+        `UPDATE movies SET "cast" = '[{"name":"Leonardo DiCaprio","rolle":"Cobb"}]',
+         regisseure = '["Christopher Nolan"]' WHERE tmdb_id = 27205`
+      ).run();
+      db.prepare(
+        `UPDATE movies SET "cast" = '[{"name":"Leonardo"},{"name":"DiCaprio"}]',
+         regisseure = '["Christopher","Nolan"]' WHERE tmdb_id = 157336`
+      ).run();
+    });
+
+    it.each([
+      { schauspieler: "Leonardo di caprio" },
+      { schauspieler: "LEONARDO   DI\tCAPRIO", regisseur: "christophernolan" },
+      { schauspieler: "Leonardo DiCarpio" },
+      { schauspieler: "Leonardo DiCapro" },
+      { schauspieler: "Leonardo DiCapprio" },
+      { regisseur: "Christoper Nolan" },
+      { regisseur: "Christopher Nolen" },
+    ])("matches a single credit for %j", async (query) => {
+      const result = await request(app).get("/api/collection").query(query).set(anna).expect(200);
+      expect(result.body.map((m: { tmdb_id: number }) => m.tmdb_id)).toEqual([27205]);
+    });
+
+    it.each(["Cobb", "Leonardo%Caprio", "Leonardo DiCapri_", "DiCaprlo", "Leonardo DiKarpo"])(
+      "does not match roles, wildcards, mistyped surnames or multiple edits: %s",
+      async (schauspieler) => {
+        const result = await request(app).get("/api/collection").query({ schauspieler }).set(anna).expect(200);
+        expect(result.body).toEqual([]);
+      }
+    );
+
+    it("does not correct short full names", async () => {
+      db.prepare(`UPDATE movies SET regisseure = '["Ang Lee"]' WHERE tmdb_id = 1399`).run();
+      const result = await request(app).get("/api/collection").query({ regisseur: "Ang Lea" }).set(anna).expect(200);
+      expect(result.body).toEqual([]);
+    });
+
+    it("prefers literal partial matches and rejects ambiguous corrections even with other filters", async () => {
+      db.prepare(`UPDATE movies SET regisseure = '["Christopher Nolen"]' WHERE tmdb_id = 1399`).run();
+      const count = async (regisseur: string, jahr?: number) => {
+        const result = await request(app).get("/api/collection/count").query({ regisseur, jahr }).set(anna).expect(200);
+        return result.body.count;
+      };
+      expect(await count("Christopher Nol")).toBe(2);
+      expect(await count("Christopher Nolan")).toBe(1);
+      expect(await count("Christopher Nolan", 2011)).toBe(0);
+      expect(await count("Christopher Nolin", 2010)).toBe(0);
+    });
+
+    it("counts repeated credits for the same corrected person before pagination", async () => {
+      db.prepare(`UPDATE movies SET regisseure = '["Christopher Nolan"]' WHERE tmdb_id = 157336`).run();
+      const query = { regisseur: "Christopher Noaln", sort: "titel", offset: 1, limit: 1 };
+      const count = await request(app).get("/api/collection/count").query(query).set(anna).expect(200);
+      expect(count.body.count).toBe(2);
+      const page = await request(app).get("/api/collection").query(query).set(anna).expect(200);
+      expect(page.body.map((m: { tmdb_id: number }) => m.tmdb_id)).toEqual([157336]);
+    });
+  });
+
   it("filtert nach Jahr und liefert jahre-Facette", async () => {
     const byJahr = await request(app).get("/api/collection?jahr=2010").set(anna);
     expect(byJahr.body.map((m: any) => m.tmdb_id)).toEqual([27205]); // Inception 2010

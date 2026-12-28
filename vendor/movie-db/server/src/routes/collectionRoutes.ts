@@ -36,7 +36,61 @@ function tmdbFehlerAntwort(err: unknown, res: Response): void {
   res.status(502).json({ error: "TMDB nicht erreichbar – bitte erneut versuchen" });
 }
 
-function buildFilter(query: Record<string, unknown>): { where: string[]; params: Record<string, unknown> } {
+function personKey(name: string): string {
+  return name.normalize("NFC").toLowerCase().replace(/\s+/gu, "");
+}
+
+function fullName(name: string, key: string): boolean {
+  return key.length >= 8 && !/[%_]/u.test(name) && /\p{L}{2}\s+\p{L}{2}/u.test(name);
+}
+
+// At the first mismatch only one edit is available, so the remaining suffix must match.
+function oneTypo(a: string, b: string): boolean {
+  if (Math.abs(a.length - b.length) > 1) return false;
+  let i = 0;
+  while (i < a.length && a[i] === b[i]) i++;
+  if (a.length > b.length) return a.slice(i + 1) === b.slice(i);
+  if (a.length < b.length) return a.slice(i) === b.slice(i + 1);
+  return i < a.length && (
+    a.slice(i + 1) === b.slice(i + 1) ||
+    (a[i] === b[i + 1] && a[i + 1] === b[i] && a.slice(i + 2) === b.slice(i + 2))
+  );
+}
+
+function personMovieIds(db: Database.Database, column: "cast" | "regisseure", query: string): number[] {
+  const key = personKey(query);
+  const credits = db.prepare<[], { tmdb_id: number; names: string }>(
+    `SELECT m.tmdb_id, m."${column}" AS names FROM collection c
+     JOIN movies m ON m.tmdb_id = c.tmdb_id WHERE m."${column}" <> '[]'`
+  );
+  const ids: number[] = [];
+  // Resolve against the collection before other filters: a year or page must
+  // never turn a known name into a different person or hide an ambiguity.
+  for (const fuzzy of [false, true]) {
+    let correction: string | undefined;
+    for (const row of credits.iterate()) {
+      let matched = false;
+      for (const credit of JSON.parse(row.names) as (string | { name: string })[]) {
+        const name = typeof credit === "string" ? credit : credit.name;
+        const candidate = personKey(name);
+        if (!fuzzy) {
+          if (!candidate.includes(key)) continue;
+          matched = true;
+          break;
+        }
+        if (!fullName(name, candidate) || !oneTypo(key, candidate)) continue;
+        if (correction !== undefined && correction !== candidate) return [];
+        correction = candidate;
+        matched = true;
+      }
+      if (matched) ids.push(row.tmdb_id);
+    }
+    if (ids.length || !fullName(query, key)) break;
+  }
+  return ids;
+}
+
+function buildFilter(db: Database.Database, query: Record<string, unknown>): { where: string[]; params: Record<string, unknown> } {
   const q = typeof query.q === "string" ? query.q.trim() : "";
   const text = typeof query.text === "string" ? query.text.trim() : "";
   const genre = typeof query.genre === "string" ? query.genre.trim() : "";
@@ -78,12 +132,12 @@ function buildFilter(query: Record<string, unknown>): { where: string[]; params:
     params.land = `%${land}%`;
   }
   if (regisseur) {
-    where.push("m.regisseure LIKE @regisseur");
-    params.regisseur = `%${regisseur}%`;
+    where.push("m.tmdb_id IN (SELECT value FROM json_each(@regisseur))");
+    params.regisseur = JSON.stringify(personMovieIds(db, "regisseure", regisseur));
   }
   if (schauspieler) {
-    where.push('m."cast" LIKE @schauspieler');
-    params.schauspieler = `%${schauspieler}%`;
+    where.push("m.tmdb_id IN (SELECT value FROM json_each(@schauspieler))");
+    params.schauspieler = JSON.stringify(personMovieIds(db, "cast", schauspieler));
   }
   const jahr = Number(jahrParam);
   if (jahrParam !== "" && Number.isInteger(jahr) && jahr >= 1888 && jahr <= 2100) {
@@ -348,7 +402,7 @@ export function createCollectionRouter(
     asyncHandler(async (req, res) => {
       const userId = (req as AuthedRequest).user.id;
       const sort = typeof req.query.sort === "string" ? req.query.sort : "zuletzt_hinzugefuegt";
-      const { where, params } = buildFilter(req.query);
+      const { where, params } = buildFilter(db, req.query);
 
       const orderBy: Record<string, string> = {
         titel: "m.titel COLLATE NOCASE ASC",
@@ -425,7 +479,7 @@ export function createCollectionRouter(
   router.get(
     "/count",
     asyncHandler(async (req, res) => {
-      const { where, params } = buildFilter(req.query);
+      const { where, params } = buildFilter(db, req.query);
       const row = db
         .prepare(
           `SELECT COUNT(DISTINCT m.tmdb_id) AS n

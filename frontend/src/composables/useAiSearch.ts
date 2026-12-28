@@ -2,7 +2,7 @@ import { ref } from "vue";
 import { request } from "../api";
 import { t } from "../i18n";
 import type {
-  LibraryPreset, MediathekPreset, OverviewPreset, PlanningPreset, SeriesPreset,
+  LibraryPreset, MediathekPreset, OverviewPreset, PlanningPreset, SeriesPreset, TimersPreset,
 } from "../queryJump";
 import { errorMessage } from "./formatters";
 
@@ -11,6 +11,7 @@ export interface SearchPresets {
   library: LibraryPreset;
   series: SeriesPreset;
   planning: PlanningPreset;
+  timers: TimersPreset;
   mediathek: MediathekPreset;
   "movie-db": Record<string, string>;
 }
@@ -35,6 +36,7 @@ const defaults: SearchPresets = {
   planning: {
     title: "", channel: null, from: "", to: "", type: "all", ruleAction: "all", timerPlan: "all",
   },
+  timers: { title: "", channel: null, from: "", to: "", type: "all" },
   mediathek: {
     query: "", channel: null, topic: null, genre: null, type: null, from: "", to: "",
     minMinutes: "", maxMinutes: "", minRating: "", maxRating: "", future: false,

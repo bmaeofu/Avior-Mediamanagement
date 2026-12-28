@@ -44,6 +44,7 @@ def _client(role, hosts):
 @pytest.mark.parametrize(("role", "view", "status"), [
     (None, "mediathek", 401), (ROLE_RO, "overview", 403), (ROLE_RO, "planning", 403),
     (ROLE_TI, "library", 403), (ROLE_TI, "series", 403), ("other", "mediathek", 403),
+    (ROLE_RO, "timers", 403),
     (ROLE_ADMIN, "unknown", 422),
 ])
 def test_restrict_before_inference(monkeypatch, role, view, status):
@@ -56,6 +57,8 @@ def test_restrict_before_inference(monkeypatch, role, view, status):
 @pytest.mark.parametrize(("role", "view", "filters"), [
     (ROLE_RO, "mediathek", {"from": "2028-02-29", "to": "2028-02-29", "future": True, "genre": "Krimi"}),
     (ROLE_TI, "planning", {"timerPlan": "keep", "ruleAction": "include", "minMinutes": 90}),
+    (ROLE_TI, "timers", {"channel": "ZDF", "from": "2026-12-29", "to": "2026-12-29", "minMinutes": 91}),
+    (ROLE_ADMIN, "timers", {"type": "spielfilm", "yearFrom": 2020, "reason": "replaces the existing copy"}),
     (ROLE_TI, "overview", {"programType": "Spielfilm", "resolution": "1920x1080", "audio": "5.1"}),
     (ROLE_TI, "movie-db", {"land": "Deutschland", "medientyp": "film", "jahr": 2001, "imdb_min": 7.5}),
     (ROLE_ADMIN, "library", {"contentGenre": "Krimi", "markStatus": "not_seen", "minRating": 8, "sortField": "year", "sortDescending": False}),
@@ -81,6 +84,17 @@ def test_reject_invalid_library_filter(monkeypatch, filters):
     _answers(monkeypatch, json.dumps({"filters": filters, "unsupported": []}))
     with pytest.raises(HTTPException) as error:
         asyncio.run(ai_search.parse_search("library", "Test", [HOST], NOW))
+    assert error.value.status_code == 502
+
+
+@pytest.mark.parametrize("filters", [
+    {"timerPlan": "add"}, {"type": "delete"}, {"yearFrom": 2021, "yearTo": 2020},
+    {"minMinutes": 90, "maxMinutes": 45},
+])
+def test_timer_search_rejects_planning_fields_and_invalid_ranges(monkeypatch, filters):
+    _answers(monkeypatch, json.dumps({"filters": filters, "unsupported": []}))
+    with pytest.raises(HTTPException) as error:
+        asyncio.run(ai_search.parse_search("timers", "Timer", [HOST], NOW))
     assert error.value.status_code == 502
 
 

@@ -1,3 +1,4 @@
+import { tServer } from "./i18n";
 import type { TimerRecord } from "./types";
 import { matchesParsedQuery, parseQuery, type SearchTerm } from "./searchQuery";
 
@@ -153,7 +154,6 @@ export function matchesTimerFilters(
   }
 
   const reason = filters.reason.trim().toLowerCase();
-  if (reason && !(timer.reason || "").toLowerCase().includes(reason)) return false;
-
-  return true;
+  return !reason || (timer.reason || "").toLowerCase().includes(reason)
+    || tServer(timer.reason).toLowerCase().includes(reason);
 }

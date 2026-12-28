@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, watch } from "vue";
 import type { RedundantExternal } from "../api";
+import AiSearch from "../components/AiSearch.vue";
 import TimerTable from "../components/TimerTable.vue";
 import {
   ConfirmDialog,
@@ -160,6 +161,7 @@ const capColumns = computed<DataTableColumn<TimerMovieGroup>[]>(() => [
       v-if="timers.timerList.value === 'managed' || timers.timerList.value === 'external'"
       class="content-card"
     >
+      <AiSearch view="timers" :apply="timers.applyTimerFilters" />
       <FilterBar :active="activeFilters" @clear="timers.clearTimerFilters()">
         <v-combobox
           v-model="timers.timerTextFilter.value"

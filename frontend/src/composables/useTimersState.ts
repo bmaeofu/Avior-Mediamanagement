@@ -15,7 +15,7 @@ import {
   emptyTimerFilters,
   groupOpenTimersByMovie,
   hasTimerFilters,
-  timerDurationMinutes,
+  matchesTimerFilters,
   type TimerFilters,
 } from "../timerPolicy";
 import type { TimersPreset } from "../queryJump";
@@ -24,13 +24,11 @@ import {
   errorMessage,
   filterAndCapSuggestions,
   LOCAL_FILTER_DEBOUNCE_MS,
-  matchesParsedTerms,
   matchesTypeFilter,
   MAX_SUGGESTIONS,
   parseQuery,
   TYPING_PAUSE_MS,
   type ProgrammeTypeFilter,
-  type SearchTerm,
 } from "./formatters";
 import type { AppNotifications } from "./useAppNotifications";
 
@@ -71,54 +69,6 @@ export function sortTimerRows(
     }
   });
   return rows;
-}
-
-function numberOrNull(value: string): number | null {
-  const trimmed = value.trim();
-  if (!trimmed) return null;
-  const parsed = Number(trimmed);
-  return Number.isFinite(parsed) ? parsed : null;
-}
-
-function matchesTimerFiltersParsed(
-  timer: TimerRecord,
-  filters: TimerFilters,
-  parsedTerms: SearchTerm[],
-): boolean {
-  const channel = filters.channel?.trim().toLowerCase();
-  if (channel && !timer.channel_name.toLowerCase().includes(channel)) return false;
-
-  if (parsedTerms.length) {
-    const haystack = `${timer.title} ${timer.subtitle}`.replace(/\s+/g, " ");
-    if (!matchesParsedTerms(haystack, parsedTerms)) return false;
-  }
-
-  const day = (timer.epg_start || "").slice(0, 10);
-  if (filters.from && day < filters.from) return false;
-  if (filters.to && day > filters.to) return false;
-
-  const minimum = numberOrNull(filters.minMinutes);
-  const maximum = numberOrNull(filters.maxMinutes);
-  if (minimum !== null || maximum !== null) {
-    const minutes = timerDurationMinutes(timer);
-    if (minutes === null) return false;
-    if (minimum !== null && minutes < minimum) return false;
-    if (maximum !== null && minutes > maximum) return false;
-  }
-
-  const yearMinimum = numberOrNull(filters.yearFrom);
-  const yearMaximum = numberOrNull(filters.yearTo);
-  if (yearMinimum !== null || yearMaximum !== null) {
-    const year = timer.year ?? null;
-    if (year === null) return false;
-    if (yearMinimum !== null && year < yearMinimum) return false;
-    if (yearMaximum !== null && year > yearMaximum) return false;
-  }
-
-  const reason = filters.reason.trim().toLowerCase();
-  if (reason && !(timer.reason || "").toLowerCase().includes(reason)) return false;
-
-  return true;
 }
 
 export interface UseTimersStateDeps {
@@ -162,8 +112,8 @@ export function useTimersState(deps: UseTimersStateDeps) {
   let textDebounceTimer: ReturnType<typeof setTimeout> | undefined;
   watch(timerTextFilter, (next) => {
     if (textDebounceTimer) clearTimeout(textDebounceTimer);
-    if (!next.trim()) {
-      debouncedTimerText.value = "";
+    if (!next?.trim() || next === debouncedTimerText.value) {
+      debouncedTimerText.value = next ?? "";
       return;
     }
     textDebounceTimer = setTimeout(() => {
@@ -239,21 +189,25 @@ export function useTimersState(deps: UseTimersStateDeps) {
   );
 
   function openWithPreset(preset: TimersPreset): void {
+    timerList.value = "managed";
+    applyTimerFilters(preset);
+  }
+
+  function applyTimerFilters(preset: TimersPreset): void {
     if (textDebounceTimer) {
       clearTimeout(textDebounceTimer);
       textDebounceTimer = undefined;
     }
-    timerList.value = "managed";
     timerChannelFilter.value = preset.channel;
     timerTextFilter.value = preset.title;
     debouncedTimerText.value = preset.title;
     timerFrom.value = preset.from;
     timerTo.value = preset.to;
-    timerMinMinutes.value = "";
-    timerMaxMinutes.value = "";
-    timerReasonFilter.value = "";
-    timerYearFrom.value = "";
-    timerYearTo.value = "";
+    timerMinMinutes.value = preset.minMinutes ?? "";
+    timerMaxMinutes.value = preset.maxMinutes ?? "";
+    timerReasonFilter.value = preset.reason ?? "";
+    timerYearFrom.value = preset.yearFrom ?? "";
+    timerYearTo.value = preset.yearTo ?? "";
     timerTypeFilter.value = preset.type;
     timerPage.value = 0;
     capPage.value = 0;
@@ -299,7 +253,7 @@ export function useTimersState(deps: UseTimersStateDeps) {
     const filters = timerFilters.value;
     const terms = parsedTimerTerms.value;
     return openManagedAll.value.filter((timer) =>
-      matchesTimerFiltersParsed(timer, filters, terms),
+      matchesTimerFilters(timer, filters, terms),
     );
   });
 
@@ -307,7 +261,7 @@ export function useTimersState(deps: UseTimersStateDeps) {
     const filters = timerFilters.value;
     const terms = parsedTimerTerms.value;
     return openExternalAll.value.filter((timer) =>
-      matchesTimerFiltersParsed(timer, filters, terms),
+      matchesTimerFilters(timer, filters, terms),
     );
   });
 
@@ -579,6 +533,7 @@ export function useTimersState(deps: UseTimersStateDeps) {
     refreshTimerSuggestions,
     timerReasons,
     openWithPreset,
+    applyTimerFilters,
     clearTimerFilters,
     timerGroups,
     unreportedCount,

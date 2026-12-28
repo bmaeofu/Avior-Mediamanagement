@@ -63,6 +63,11 @@ export interface TimersPreset {
   to: string;
   channel: string | null;
   type: ProgrammeTypeFilter;
+  minMinutes?: string;
+  maxMinutes?: string;
+  yearFrom?: string;
+  yearTo?: string;
+  reason?: string;
 }
 
 export interface MediathekPreset {

@@ -1,9 +1,12 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { nextTick } from "vue";
+import { nextTick, ref } from "vue";
 import { getLibrary, getLibrarySeries, request, rescanLibrary } from "../api";
-import type { LibraryResponse } from "../types";
+import { locale } from "../i18n";
+import type { LibraryResponse, TimerRecord } from "../types";
 import { useAiSearch } from "./useAiSearch";
+import { useAppNotifications } from "./useAppNotifications";
 import { useLibraryState } from "./useLibraryState";
+import { useTimersState } from "./useTimersState";
 
 vi.mock("../api", () => ({
   request: vi.fn(),
@@ -75,6 +78,63 @@ describe("AI search", () => {
     expect(getLibrarySeries).toHaveBeenCalledWith(expect.objectContaining({
       minEpisodes: 8, userRatingFrom: 3.5, yearTo: 2020, contentGenre: "Drama",
     }));
+  });
+
+  it("replaces external timer criteria in place and keeps chat jumps on managed timers", async () => {
+    const timers = useTimersState({
+      notifications: useAppNotifications(), config: ref(null), refreshAll: vi.fn(),
+    });
+    const start = "2026-10-21T20:15:00";
+    const stop = "2026-10-21T21:45:00";
+    const film: TimerRecord = {
+      timer_id: "1", guid: null, channel_id: "1", event_id: null, pdc: null,
+      start, stop, epg_start: start, epg_stop: stop, epg_source: "journal",
+      title: "Berlin", subtitle: "", year: 2018, channel_name: "ZDF HD",
+      source: null, recording: false, movie_key: null, file_name: "", open: true,
+      reason: "selected by operator", reason_recorded: true, ownership: "matched", is_series: false,
+    };
+    const other = { ...film, timer_id: "2", reason: "new matching movie" };
+    timers.timers.value = { managed: [], external: [film, other] };
+    timers.timerList.value = "external";
+    const search = useAiSearch("timers", timers.applyTimerFilters);
+    const previousLocale = locale.value;
+    try {
+      locale.value = "de";
+      vi.mocked(request).mockResolvedValueOnce({
+        filters: {
+          title: "Berlin", channel: "ZDF", type: "films", from: "2026-10-21", to: "2026-10-21",
+          minMinutes: "90", maxMinutes: "100", yearFrom: "2018", yearTo: "2020", reason: "Ausgewählt",
+        },
+        unsupported: [],
+      });
+      await search.submit("Berlin on ZDF");
+      expect(timers.timerList.value).toBe("external");
+      expect(timers.timerPageRows.value).toEqual([film]);
+      expect(timers.timerFilters.value).toEqual({
+        text: "Berlin", channel: "ZDF", from: "2026-10-21", to: "2026-10-21",
+        minMinutes: "90", maxMinutes: "100", yearFrom: "2018", yearTo: "2020", reason: "Ausgewählt",
+      });
+      expect(timers.timerTypeFilter.value).toBe("films");
+      timers.timerReasonFilter.value = "matching";
+      expect(timers.timerPageRows.value).toEqual([other]);
+
+      timers.timerPage.value = 2;
+      vi.mocked(request).mockResolvedValueOnce({ filters: { title: "Berlin" }, unsupported: [] });
+      await search.submit("Berlin");
+      expect(timers.timerPage.value).toBe(0);
+      expect(timers.timerPageRows.value).toEqual([film, other]);
+      expect(timers.timerTypeFilter.value).toBe("all");
+      expect(timers.timerFilters.value).toEqual({
+        text: "Berlin", channel: null, from: "", to: "",
+        minMinutes: "", maxMinutes: "", yearFrom: "", yearTo: "", reason: "",
+      });
+      timers.openWithPreset({ title: "", channel: null, from: "", to: "", type: "all" });
+      expect(timers.timerList.value).toBe("managed");
+      expect(timers.timerFilterActive.value).toBe(false);
+    } finally {
+      locale.value = previousLocale;
+      timers.dispose();
+    }
   });
 
   it("keeps existing filters for unsupported-only requests and late replies after cancellation", async () => {

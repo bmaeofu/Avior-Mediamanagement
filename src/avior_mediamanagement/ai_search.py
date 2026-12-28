@@ -41,6 +41,10 @@ _BOUNDS = {
 }
 _DATES = {"from": _DATE, "to": _DATE}
 _DURATION = {"minMinutes": _MINUTES, "maxMinutes": _MINUTES}
+_PROGRAMME = {
+    **_DATES, **_DURATION, "title": _TEXT, "channel": _TEXT,
+    "type": ("all", "spielfilm", "series", "films"),
+}
 _IMDB = {"minRating": _RATING, "maxRating": _RATING}
 _CATALOG = {
     **_DATES, **_IMDB, "query": _TEXT, "sortDescending": _BOOL,
@@ -73,9 +77,9 @@ _FIELDS: dict[str, dict[str, str | tuple[str, ...]]] = {
         "sortField": ("channel", "topic", "title", "recorded", "length", "imdb", "genres", "types"),
         "sortDescending": _BOOL,
     },
+    "timers": {**_PROGRAMME, "yearFrom": _YEAR, "yearTo": _YEAR, "reason": _TEXT},
     "planning": {
-        **_DATES, **_DURATION, "title": _TEXT, "channel": _TEXT,
-        "type": ("all", "spielfilm", "series", "films"),
+        **_PROGRAMME,
         "ruleAction": ("all", "include", "exclude", "unresolved"),
         "timerPlan": ("all", "add", "keep", "skip", "not-applicable", "unresolved"),
     },
@@ -90,7 +94,7 @@ _FIELDS: dict[str, dict[str, str | tuple[str, ...]]] = {
 }
 _ALLOWED = {
     ROLE_ADMIN: _FIELDS.keys(),
-    ROLE_TI: {"overview", "mediathek", "movie-db", "planning"},
+    ROLE_TI: {"overview", "mediathek", "movie-db", "planning", "timers"},
     ROLE_RO: {"mediathek"},
 }
 
@@ -115,6 +119,16 @@ def _prompt(view: str, now: datetime) -> str:
     elif view == "mediathek":
         hints = ("from/to = Ausstrahlung. future=true schließt künftige Sendungen ein, nicht ausschließlich. "
                  "Bei künftigen Daten future=true setzen.")
+    elif view == "timers":
+        hints = (
+            "Nur vorhandene Timer filtern. from/to = Startdatum, für einen einzelnen Tag beide setzen. "
+            "yearFrom/yearTo = Produktionsjahr. title = Titel oder Untertitel, channel = Sender. "
+            "Spielfilm = spielfilm, Serien = series, keine Serien = films. "
+            "Bei mehr als N Minuten minMinutes=N+1. reason = Text im Timergrund, "
+            "z.B. 'new matching movie' für neue Filme. Bei Qualitätsverbesserung nutze "
+            "'replaces the existing copy' und melde in unsupported, dass zusätzlich behaltene "
+            "Kopien nicht eindeutig als Verbesserung erkennbar sind."
+        )
     elif view == "planning":
         hints = "from/to = Ausstrahlung. ruleAction und timerPlan sind nur Filter auf vorhandene Entscheidungen."
     else:
