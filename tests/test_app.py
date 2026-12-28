@@ -5947,6 +5947,64 @@ def test_chat_mediathek_search_passes_topic_and_filters(
     assert body["rows"][0]["imdb_rating"] == 7.5
 
 
+def test_mediathek_route_filters_recording_date_range(
+    tmp_path: Path, monkeypatch
+) -> None:
+    import avior_mediamanagement.app as app_module
+
+    app, _seen = _movie_db_app(tmp_path)
+
+    async def fake_search(base_url: str, query: str, **kwargs):
+        return {
+            "rows": [
+                {
+                    "title": "Alt",
+                    "channel": "3Sat",
+                    "topic": "Spielfilm",
+                    "recorded_at": "2026-12-26T20:15:00+00:00",
+                    "duration_minutes": 95,
+                    "url_website": "https://example.org/alt",
+                },
+                {
+                    "title": "Neu",
+                    "channel": "3Sat",
+                    "topic": "Spielfilm",
+                    "recorded_at": "2026-12-27T20:15:00+00:00",
+                    "duration_minutes": 95,
+                    "url_website": "https://example.org/neu",
+                },
+            ],
+            "total": 2,
+            "returned": 2,
+            "warnings": [],
+            "sort": kwargs["sort"],
+            "limit": kwargs["limit"],
+            "offset": kwargs["offset"],
+        }
+
+    monkeypatch.setattr(app_module, "search_mediathek", fake_search)
+    monkeypatch.setattr(app.state.timer_service, "imdb_ratings_by_title", lambda: {})
+
+    async def scenario(web):
+        await web.post(
+            "/api/auth/login", json={"username": "admin", "password": "startpasswort-1"}
+        )
+        return await web.get(
+            "/api/mediathek",
+            params={
+                "from_date": "2026-12-27",
+                "to_date": "2026-12-27",
+                "limit": 10,
+            },
+        )
+
+    response = asyncio.run(_run(app, scenario))
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["total"] == 1
+    assert [row["title"] for row in body["rows"]] == ["Neu"]
+
+
 def test_chat_library_search_passes_every_media_library_filter(
     tmp_path: Path, monkeypatch
 ) -> None:

@@ -407,6 +407,16 @@ function onMediathekSort(field: string): void {
           @update:model-value="overview.onGlobalFilter"
         />
         <v-select
+          v-model="overview.globalMediathekType.value"
+          :items="overview.mediathekTypes.value"
+          :label="t('Type')"
+          class="filter-genre"
+          density="compact"
+          hide-details
+          clearable
+          @update:model-value="overview.onGlobalFilter"
+        />
+        <v-select
           v-model="overview.globalResolution.value"
           :items="overview.globalResolutions.value"
           :label="t('Resolution')"
@@ -615,7 +625,7 @@ function onMediathekSort(field: string): void {
           </div>
         </v-alert>
 
-        <v-card class="table-card" elevation="0">
+        <v-card v-if="overview.librarySearchActive.value" class="table-card" elevation="0">
           <div class="table-card-header">
             <SectionHeader
               :level="3"
@@ -829,7 +839,7 @@ function onMediathekSort(field: string): void {
           />
         </v-card>
 
-        <v-card class="table-card" elevation="0">
+        <v-card v-if="overview.librarySearchActive.value" class="table-card" elevation="0">
           <div class="table-card-header">
             <SectionHeader
               :level="3"
@@ -955,7 +965,7 @@ function onMediathekSort(field: string): void {
         </v-card>
 
 
-        <v-card v-if="overview.globalQuery.value.trim()" class="table-card" elevation="0">
+        <v-card v-if="overview.mediathekFilterActive.value" class="table-card" elevation="0">
           <div class="table-card-header">
             <SectionHeader
               :level="3"
@@ -1008,7 +1018,7 @@ function onMediathekSort(field: string): void {
         </v-card>
 
 
-        <v-card class="table-card" elevation="0">
+        <v-card v-if="overview.librarySearchActive.value" class="table-card" elevation="0">
           <div class="table-card-header">
             <SectionHeader
               :level="3"

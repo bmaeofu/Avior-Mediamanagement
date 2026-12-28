@@ -548,6 +548,8 @@ export function getMediathek(query: {
   maxMinutes?: number | null;
   minRating?: number | null;
   maxRating?: number | null;
+  fromDate?: string | null;
+  toDate?: string | null;
   future?: boolean;
   genre?: string | null;
   type?: string | null;
@@ -561,6 +563,8 @@ export function getMediathek(query: {
   if (query.maxMinutes != null) params.set("max_minutes", String(query.maxMinutes));
   if (query.minRating != null) params.set("min_rating", String(query.minRating));
   if (query.maxRating != null) params.set("max_rating", String(query.maxRating));
+  if (query.fromDate) params.set("from_date", query.fromDate);
+  if (query.toDate) params.set("to_date", query.toDate);
   if (query.future !== undefined) params.set("future", String(query.future));
   if (query.genre) params.set("genre", query.genre);
   if (query.type) params.set("type", query.type);

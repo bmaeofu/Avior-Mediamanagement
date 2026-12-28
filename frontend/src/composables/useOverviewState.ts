@@ -1,5 +1,10 @@
 import { computed, ref, shallowRef, watch, type ShallowRef } from "vue";
-import { getLibrary, getLibraryMetadataProgress, getMediathek } from "../api";
+import {
+  getLibrary,
+  getLibraryMetadataProgress,
+  getMediathek,
+  getMediathekFilters,
+} from "../api";
 import { t } from "../i18n";
 import { metadataIndexPresentation } from "../metadataIndexPresentation";
 import type {
@@ -58,6 +63,37 @@ export const GLOBAL_GENRES = [
   "unterhaltung",
 ] as const;
 
+const MEDIATHEK_GENRES: Record<string, true> = {
+  Action: true,
+  Abenteuer: true,
+  Animation: true,
+  Biografie: true,
+  Dokumentarfilm: true,
+  Drama: true,
+  Familie: true,
+  Fantasy: true,
+  Historie: true,
+  Horror: true,
+  Komödie: true,
+  Kriegsfilm: true,
+  Krimi: true,
+  Liebesfilm: true,
+  Mystery: true,
+  Satire: true,
+  "Science Fiction": true,
+  Thriller: true,
+  Western: true,
+};
+
+const CONTENT_GENRE_TO_MEDIATHEK_TYPE: Record<string, string> = {
+  "TV-Film": "Fernsehfilm",
+  Musik: "Musiksendung",
+  Unterhaltung: "Unterhaltung",
+  Sport: "Sport",
+  Kinder: "Kinderprogramm",
+  Bühne: "Theater/Bühne",
+};
+
 const GLOBAL_SERVER_SORTED: readonly GlobalSortField[] = [
   "name",
   "episode",
@@ -103,9 +139,11 @@ export function useOverviewState(deps: UseOverviewStateDeps) {
   const globalFrom = ref("");
   const globalTo = ref("");
   const globalGenre = ref<string | null>(null);
-  // Only the Media Library request carries this filter; recordings, timers and
-  // MediathekViewWeb results stay untouched.
+  // Content genre applies to Media Library and, where the Mediathek taxonomy
+  // has an equivalent, to the Mediathek section of this Overview.
   const libraryContentGenre = ref<string | null>(null);
+  const globalMediathekType = ref<string | null>(null);
+  const mediathekTypes = ref<string[]>([]);
   const globalContentGenres = ref<string[]>([]);
   // The overview filter must offer its options before the first search: one
   // tiny library request carries the canonical list from the app response.
@@ -119,6 +157,13 @@ export function useOverviewState(deps: UseOverviewStateDeps) {
     })
     .catch(() => {
       // No options yet: a later search fills the list from its own response.
+    });
+  void getMediathekFilters()
+    .then((result) => {
+      mediathekTypes.value = [...result.types];
+    })
+    .catch(() => {
+      // The dropdown stays empty; the API remains optional.
     });
   const globalResolution = ref<string | null>(null);
   const globalAudio = ref<string | null>(null);
@@ -223,7 +268,7 @@ export function useOverviewState(deps: UseOverviewStateDeps) {
     }, 3000);
   }
 
-  const globalHasFilters = computed(
+  const libraryFiltersActive = computed(
     () =>
       Boolean(globalFrom.value || globalTo.value || globalGenre.value) ||
       Boolean(libraryContentGenre.value) ||
@@ -234,6 +279,46 @@ export function useOverviewState(deps: UseOverviewStateDeps) {
       Boolean(trimmed(globalMinOwnRating.value) || trimmed(globalMaxOwnRating.value)) ||
       Boolean(trimmed(globalMinTmdbRating.value) || trimmed(globalMaxTmdbRating.value)) ||
       Boolean(globalMarkStatus.value),
+  );
+
+  function mediathekSelection(): { genre: string | null; type: string | null } {
+    const value = trimmed(libraryContentGenre.value);
+    let genre: string | null = null;
+    let derivedType: string | null = null;
+    if (value) {
+      if (MEDIATHEK_GENRES[value]) {
+        genre = value;
+      } else if (CONTENT_GENRE_TO_MEDIATHEK_TYPE[value]) {
+        derivedType = CONTENT_GENRE_TO_MEDIATHEK_TYPE[value];
+      }
+    }
+    return {
+      genre,
+      type: trimmed(globalMediathekType.value) || derivedType,
+    };
+  }
+
+  const mediathekFilterActive = computed(() => {
+    const selection = mediathekSelection();
+    return Boolean(
+      trimmed(globalQuery.value) ||
+        selection.genre ||
+        selection.type ||
+        trimmed(globalMinMinutes.value) ||
+        trimmed(globalMaxMinutes.value) ||
+        trimmed(globalMinRating.value) ||
+        trimmed(globalMaxRating.value) ||
+        globalFrom.value ||
+        globalTo.value,
+    );
+  });
+
+  const globalHasFilters = computed(
+    () => libraryFiltersActive.value || Boolean(globalMediathekType.value),
+  );
+
+  const librarySearchActive = computed(
+    () => Boolean(trimmed(globalQuery.value) || libraryFiltersActive.value),
   );
 
   let globalTimer: ReturnType<typeof setTimeout> | undefined;
@@ -400,6 +485,7 @@ export function useOverviewState(deps: UseOverviewStateDeps) {
     const needle = trimmed(globalQuery.value);
     globalError.value = "";
     if (resetPage && globalPage.value !== 0) globalPage.value = 0;
+    if (resetPage && mediathekPage.value !== 0) mediathekPage.value = 0;
     if (!needle && !globalHasFilters.value) {
       globalSequence += 1;
       globalLibrary.value = [];
@@ -421,40 +507,47 @@ export function useOverviewState(deps: UseOverviewStateDeps) {
       globalLoading.value = true;
       const minMinutes = trimmed(globalMinMinutes.value) ? Number(globalMinMinutes.value) : null;
       const maxMinutes = trimmed(globalMaxMinutes.value) ? Number(globalMaxMinutes.value) : null;
+      const minRating = trimmed(globalMinRating.value) ? Number(globalMinRating.value) : null;
+      const maxRating = trimmed(globalMaxRating.value) ? Number(globalMaxRating.value) : null;
+      const libraryActive = Boolean(needle || libraryFiltersActive.value);
+      const mediathekActive = mediathekFilterActive.value;
+      const mediathekFilter = mediathekSelection();
       const [libraryOutcome, mediathekOutcome] = await Promise.allSettled([
-        getLibrary({
-          q: needle,
-          sort: globalServerSort(),
-          limit: globalLimit.value,
-          offset: globalPage.value * globalLimit.value,
-          genre: globalGenre.value?.trim() || null,
-          contentGenre: libraryContentGenre.value || null,
-          resolution: globalResolution.value,
-          audio: globalAudio.value,
-          fromDate: globalFrom.value || null,
-          toDate: globalTo.value || null,
-          minMinutes,
-          maxMinutes,
-          yearFrom: trimmed(globalYearFrom.value) ? Number(globalYearFrom.value) : null,
-          yearTo: trimmed(globalYearTo.value) ? Number(globalYearTo.value) : null,
-          minRating: trimmed(globalMinRating.value) ? Number(globalMinRating.value) : null,
-          maxRating: trimmed(globalMaxRating.value) ? Number(globalMaxRating.value) : null,
-          minMarkRating: trimmed(globalMinOwnRating.value)
-            ? Number(globalMinOwnRating.value)
-            : null,
-          maxMarkRating: trimmed(globalMaxOwnRating.value)
-            ? Number(globalMaxOwnRating.value)
-            : null,
-          minTmdbRating: trimmed(globalMinTmdbRating.value)
-            ? Number(globalMinTmdbRating.value)
-            : null,
-          maxTmdbRating: trimmed(globalMaxTmdbRating.value)
-            ? Number(globalMaxTmdbRating.value)
-            : null,
-          markStatus: globalMarkStatus.value,
-          pending: true,
-        }),
-        needle
+        libraryActive
+          ? getLibrary({
+              q: needle,
+              sort: globalServerSort(),
+              limit: globalLimit.value,
+              offset: globalPage.value * globalLimit.value,
+              genre: globalGenre.value?.trim() || null,
+              contentGenre: libraryContentGenre.value || null,
+              resolution: globalResolution.value,
+              audio: globalAudio.value,
+              fromDate: globalFrom.value || null,
+              toDate: globalTo.value || null,
+              minMinutes,
+              maxMinutes,
+              yearFrom: trimmed(globalYearFrom.value) ? Number(globalYearFrom.value) : null,
+              yearTo: trimmed(globalYearTo.value) ? Number(globalYearTo.value) : null,
+              minRating,
+              maxRating,
+              minMarkRating: trimmed(globalMinOwnRating.value)
+                ? Number(globalMinOwnRating.value)
+                : null,
+              maxMarkRating: trimmed(globalMaxOwnRating.value)
+                ? Number(globalMaxOwnRating.value)
+                : null,
+              minTmdbRating: trimmed(globalMinTmdbRating.value)
+                ? Number(globalMinTmdbRating.value)
+                : null,
+              maxTmdbRating: trimmed(globalMaxTmdbRating.value)
+                ? Number(globalMaxTmdbRating.value)
+                : null,
+              markStatus: globalMarkStatus.value,
+              pending: true,
+            })
+          : Promise.resolve(null),
+        mediathekActive
           ? getMediathek({
               q: needle,
               sort: mediathekServerSort(),
@@ -462,11 +555,17 @@ export function useOverviewState(deps: UseOverviewStateDeps) {
               offset: mediathekPage.value * globalLimit.value,
               minMinutes,
               maxMinutes,
+              minRating,
+              maxRating,
+              fromDate: globalFrom.value || null,
+              toDate: globalTo.value || null,
+              genre: mediathekFilter.genre,
+              type: mediathekFilter.type,
             })
           : Promise.resolve(null),
       ]);
       if (sequence !== globalSequence) return;
-      if (libraryOutcome.status === "fulfilled") {
+      if (libraryOutcome.status === "fulfilled" && libraryOutcome.value) {
         const result = libraryOutcome.value;
         globalLibrary.value = result.recordings;
         globalRecordings.value = result.pending ?? [];
@@ -489,8 +588,13 @@ export function useOverviewState(deps: UseOverviewStateDeps) {
           stopGlobalProgressPoll();
         }
         globalSortLimited.value = result.sort_limited ?? false;
-      } else {
+      } else if (libraryOutcome.status === "rejected") {
         globalError.value = errorMessage(libraryOutcome.reason);
+      } else if (!libraryActive) {
+        globalLibrary.value = [];
+        globalRecordings.value = [];
+        globalTotal.value = 0;
+        globalError.value = "";
       }
       if (mediathekOutcome.status === "fulfilled" && mediathekOutcome.value) {
         globalMediathek.value = mediathekOutcome.value.rows;
@@ -502,7 +606,7 @@ export function useOverviewState(deps: UseOverviewStateDeps) {
         globalMediathekTotal.value = 0;
         globalMediathekWarnings.value = [];
         globalMediathekError.value =
-          needle && mediathekOutcome.status === "rejected"
+          mediathekActive && mediathekOutcome.status === "rejected"
             ? errorMessage(mediathekOutcome.reason)
             : "";
       }
@@ -515,6 +619,7 @@ export function useOverviewState(deps: UseOverviewStateDeps) {
     globalFrom.value = preset.from;
     globalTo.value = preset.to;
     globalGenre.value = preset.genre;
+    globalMediathekType.value = null;
     globalResolution.value = null;
     globalAudio.value = null;
     globalMinMinutes.value = preset.minMinutes;
@@ -550,6 +655,7 @@ export function useOverviewState(deps: UseOverviewStateDeps) {
     globalTo.value = "";
     globalGenre.value = null;
     libraryContentGenre.value = null;
+    globalMediathekType.value = null;
     globalResolution.value = null;
     globalAudio.value = null;
     globalMinMinutes.value = "";
@@ -654,6 +760,10 @@ export function useOverviewState(deps: UseOverviewStateDeps) {
     globalTo,
     globalGenre,
     libraryContentGenre,
+    globalMediathekType,
+    mediathekTypes,
+    mediathekFilterActive,
+    librarySearchActive,
     globalContentGenres,
     globalResolution,
     globalAudio,

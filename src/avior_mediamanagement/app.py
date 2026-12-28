@@ -5402,6 +5402,8 @@ def create_app(
         future: bool = False,
         min_rating: float | None = None,
         max_rating: float | None = None,
+        from_date: str | None = None,
+        to_date: str | None = None,
         channel: str | None = None,
         topic: str | None = None,
         genre: str | None = None,
@@ -5411,11 +5413,12 @@ def create_app(
         sort_field = sort.partition("-")[0]
         imdb_sort = sort_field == "imdb"
         taxonomy_sort = sort_field in {"genres", "types"}
+        local_date = bool(from_date or to_date)
         local_imdb = (
             imdb_sort or min_rating is not None or max_rating is not None
         )
         local_taxonomy = bool(genre or program_type or taxonomy_sort)
-        local = local_imdb or local_taxonomy
+        local = local_imdb or local_taxonomy or local_date
         result = await search_mediathek(
             mediathek_base_url(),
             query,
@@ -5453,6 +5456,14 @@ def create_app(
                     and (min_rating is None or row["imdb_rating"] >= min_rating)
                     and (max_rating is None or row["imdb_rating"] <= max_rating)
                 ]
+            if from_date or to_date:
+                selected = [
+                    row
+                    for row in selected
+                    if (day := str(row.get("recorded_at") or "")[:10])
+                    and (from_date is None or day >= from_date)
+                    and (to_date is None or day <= to_date)
+                ]
             if imdb_sort:
                 descending = sort.endswith("-desc")
                 present = [
@@ -5471,7 +5482,12 @@ def create_app(
                 selected = present + missing
             elif taxonomy_sort:
                 selected = mediathek_taxonomy.sort_rows(selected, sort)
-            if local_taxonomy or min_rating is not None or max_rating is not None:
+            if (
+                local_taxonomy
+                or local_date
+                or min_rating is not None
+                or max_rating is not None
+            ):
                 result["total"] = len(selected)
             page_rows = selected[offset : offset + limit]
             result["rows"] = page_rows
@@ -5492,6 +5508,8 @@ def create_app(
         future: bool = False,
         min_rating: float | None = None,
         max_rating: float | None = None,
+        from_date: str | None = None,
+        to_date: str | None = None,
         channel: str | None = None,
         topic: str | None = None,
         genre: str | None = None,
@@ -5529,6 +5547,8 @@ def create_app(
                 future=future,
                 min_rating=min_rating,
                 max_rating=max_rating,
+                from_date=from_date,
+                to_date=to_date,
                 channel=channel,
                 topic=topic,
                 genre=genre_value,

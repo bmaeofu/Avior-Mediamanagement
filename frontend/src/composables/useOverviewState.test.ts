@@ -1,13 +1,23 @@
 import { describe, expect, it, vi } from "vitest";
 import { shallowRef } from "vue";
-import { getLibrary } from "../api";
+import { getLibrary, getMediathek, getMediathekFilters } from "../api";
 import { useOverviewState } from "./useOverviewState";
-import type { LibraryResponse, TimerResponse } from "../types";
+import type {
+  LibraryResponse,
+  MediathekFilterOptions,
+  MediathekResponse,
+  TimerResponse,
+} from "../types";
 
 vi.mock("../api", () => ({
   getLibrary: vi.fn(),
   getLibraryMetadataProgress: vi.fn(),
-  getMediathek: vi.fn(),
+  getMediathek: vi.fn(() =>
+    Promise.resolve({ rows: [], total: 0, warnings: [] }),
+  ),
+  getMediathekFilters: vi.fn(() =>
+    Promise.resolve({ genres: [], types: [] }),
+  ),
 }));
 
 describe("overview genre options", () => {
@@ -55,5 +65,97 @@ describe("overview genre options", () => {
         expect.objectContaining({ contentGenre: "Fantasy" }),
       );
     });
+  });
+
+  it("forwards Overview filters to the Mediathek section", async () => {
+    vi.mocked(getLibrary).mockResolvedValue({
+      recordings: [],
+      pending: [],
+      total: 0,
+      content_genre_options: ["Krimi"],
+    } as unknown as LibraryResponse);
+    vi.mocked(getMediathekFilters).mockResolvedValue({
+      genres: ["Krimi"],
+      types: ["Spielfilm"],
+    } as MediathekFilterOptions);
+    vi.mocked(getMediathek).mockResolvedValue({
+      rows: [],
+      total: 0,
+      returned: 0,
+      warnings: [],
+      sort: "recorded-desc",
+      limit: 100,
+      offset: 0,
+    } as MediathekResponse);
+
+    const state = useOverviewState({
+      timers: shallowRef({} as unknown as TimerResponse),
+    });
+    await vi.waitFor(() => {
+      expect(getMediathekFilters).toHaveBeenCalled();
+    });
+
+    state.libraryContentGenre.value = "Krimi";
+    state.globalMediathekType.value = "Spielfilm";
+    state.globalFrom.value = "2026-12-01";
+    state.globalTo.value = "2026-12-31";
+    state.globalMinRating.value = "7";
+    expect(state.mediathekFilterActive.value).toBe(true);
+    expect(state.librarySearchActive.value).toBe(true);
+
+    state.onGlobalFilter();
+    await vi.waitFor(() => {
+      expect(getMediathek).toHaveBeenCalledWith(
+        expect.objectContaining({
+          q: "",
+          genre: "Krimi",
+          type: "Spielfilm",
+          fromDate: "2026-12-01",
+          toDate: "2026-12-31",
+          minRating: 7,
+        }),
+      );
+    });
+    expect(getLibrary).toHaveBeenCalledWith(
+      expect.objectContaining({ contentGenre: "Krimi" }),
+    );
+  });
+
+  it("maps a library-only content genre to its Mediathek type", async () => {
+    vi.mocked(getLibrary).mockResolvedValue({
+      recordings: [],
+      pending: [],
+      total: 0,
+      content_genre_options: ["Musik"],
+    } as unknown as LibraryResponse);
+
+    const state = useOverviewState({
+      timers: shallowRef({} as unknown as TimerResponse),
+    });
+    state.libraryContentGenre.value = "Musik";
+    expect(state.mediathekFilterActive.value).toBe(true);
+    state.onGlobalFilter();
+    await vi.waitFor(() => {
+      expect(getMediathek).toHaveBeenCalledWith(
+        expect.objectContaining({ genre: null, type: "Musiksendung" }),
+      );
+    });
+  });
+
+  it("keeps library tables inactive when only the Mediathek type filter is set", async () => {
+    vi.mocked(getLibrary).mockResolvedValue({
+      recordings: [],
+      pending: [],
+      total: 0,
+      content_genre_options: ["Krimi"],
+    } as unknown as LibraryResponse);
+
+    const state = useOverviewState({
+      timers: shallowRef({} as unknown as TimerResponse),
+    });
+    state.globalMediathekType.value = "Spielfilm";
+    expect(state.mediathekFilterActive.value).toBe(true);
+    expect(state.librarySearchActive.value).toBe(false);
+    expect(state.globalHasFilters.value).toBe(true);
   });
 });
