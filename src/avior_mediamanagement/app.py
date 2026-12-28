@@ -5443,7 +5443,11 @@ def create_app(
                 if imdb_sort or taxonomy_sort
                 else sort
             ),
-            limit=5000 if local else limit,
+            # Local filters (date, IMDb, taxonomy) run after MVW's response.
+            # MVW caps a full result set at 10,000, so fetch all of it;
+            # stopping at 5,000 cut off future rows when the requested sort
+            # was "oldest first" and made the Ausgestrahlt filter empty.
+            limit=10_000 if local else limit,
             offset=0 if local else offset,
             min_minutes=min_minutes,
             max_minutes=max_minutes,

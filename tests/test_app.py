@@ -5991,7 +5991,7 @@ def test_chat_mediathek_search_passes_topic_and_filters(
     assert captured["max_minutes"] == 120
     assert captured["future"] is True
     assert captured["sort"] == "recorded-desc"
-    assert captured["limit"] == 5000
+    assert captured["limit"] == 10_000
     assert captured["offset"] == 0
     body = json.loads(response.json()["reply"])
     assert body["total"] == 1
@@ -6007,29 +6007,36 @@ def test_mediathek_route_filters_recording_date_range(
     import avior_mediamanagement.app as app_module
 
     app, _seen = _movie_db_app(tmp_path)
+    captured: dict[str, object] = {}
 
     async def fake_search(base_url: str, query: str, **kwargs):
+        captured.update(kwargs)
+        rows = [
+            {
+                "title": "Alt",
+                "channel": "3Sat",
+                "topic": "Spielfilm",
+                "recorded_at": "2026-12-26T20:15:00+00:00",
+                "duration_minutes": 95,
+                "url_website": "https://example.org/alt",
+            },
+            {
+                "title": "Neu",
+                "channel": "3Sat",
+                "topic": "Spielfilm",
+                "recorded_at": "2026-12-27T20:15:00+00:00",
+                "duration_minutes": 95,
+                "url_website": "https://example.org/neu",
+            },
+        ]
+        if kwargs["limit"] < 10_000:
+            # An ascending query truncated to the first 5,000 rows only sees
+            # old rows; the future/Neu row would be past the cut.
+            rows = rows[:1]
         return {
-            "rows": [
-                {
-                    "title": "Alt",
-                    "channel": "3Sat",
-                    "topic": "Spielfilm",
-                    "recorded_at": "2026-12-26T20:15:00+00:00",
-                    "duration_minutes": 95,
-                    "url_website": "https://example.org/alt",
-                },
-                {
-                    "title": "Neu",
-                    "channel": "3Sat",
-                    "topic": "Spielfilm",
-                    "recorded_at": "2026-12-27T20:15:00+00:00",
-                    "duration_minutes": 95,
-                    "url_website": "https://example.org/neu",
-                },
-            ],
+            "rows": rows,
             "total": 2,
-            "returned": 2,
+            "returned": len(rows),
             "warnings": [],
             "sort": kwargs["sort"],
             "limit": kwargs["limit"],
@@ -6046,6 +6053,7 @@ def test_mediathek_route_filters_recording_date_range(
         return await web.get(
             "/api/mediathek",
             params={
+                "sort": "recorded",
                 "from_date": "2026-12-27",
                 "to_date": "2026-12-27",
                 "limit": 10,
@@ -6057,6 +6065,11 @@ def test_mediathek_route_filters_recording_date_range(
     body = response.json()
     assert body["total"] == 1
     assert [row["title"] for row in body["rows"]] == ["Neu"]
+    # Date filtering is local: the full candidate set (10,000) must be
+    # fetched even when the caller asked for "oldest first" (recorded asc),
+    # otherwise future rows beyond the first 5,000 are never seen.
+    assert captured["limit"] == 10_000
+    assert captured["sort"] == "recorded"
 
 
 def test_chat_library_search_passes_every_media_library_filter(

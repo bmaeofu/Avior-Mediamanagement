@@ -221,6 +221,16 @@ def normalize_result(payload: dict[str, Any], excludes: Sequence[str] = ()) -> d
             continue
         timestamp = item.get("timestamp")
         duration = item.get("duration")
+        recorded_at: str | None = None
+        if timestamp:
+            try:
+                recorded_at = datetime.fromtimestamp(
+                    float(timestamp), tz=timezone.utc
+                ).isoformat()
+            except (OSError, OverflowError, ValueError):
+                # MVW carries a few corrupt pre-1970 / out-of-range timestamps;
+                # they must not abort a page (Windows rejects negative epochs).
+                recorded_at = None
         channel = str(item.get("channel") or "")
         hd = str(item.get("url_video_hd") or "")
         std = str(item.get("url_video") or "")
@@ -234,11 +244,7 @@ def normalize_result(payload: dict[str, Any], excludes: Sequence[str] = ()) -> d
                 "topic": str(item.get("topic") or ""),
                 "title": str(item.get("title") or ""),
                 "description": str(item.get("description") or ""),
-                "recorded_at": (
-                    datetime.fromtimestamp(float(timestamp), tz=timezone.utc).isoformat()
-                    if timestamp
-                    else None
-                ),
+                "recorded_at": recorded_at,
                 "duration_minutes": (
                     max(1, round(float(duration) / 60)) if duration else None
                 ),
@@ -314,7 +320,7 @@ async def search_mediathek(
         program_type=program_type,
     )
     sort_by, sort_order = _sort_parts(sort)
-    requested_limit = max(1, min(5000, int(limit)))
+    requested_limit = max(1, min(10_000, int(limit)))
     start_offset = max(0, min(100_000, int(offset)))
     payload: dict[str, Any] = {
         "queries": queries,
