@@ -27,6 +27,8 @@ avior_go:
 playback:
   # Maximum HTTP URL lifetime from each click on Play, in whole hours.
   stream_max_hours: 24
+  # Minutes without an active transfer after playback starts; 0 allows long pauses.
+  stream_idle_minutes: 0
   targets:
     # Windows: a click starts the program associated with .mkv (see /api/play-helper.cmd).
     # The handler expects host and forward slashes: dvbplay://host/path.

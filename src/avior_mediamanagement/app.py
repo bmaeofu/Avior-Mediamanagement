@@ -5909,8 +5909,10 @@ def create_app(
         user = authorize_stream(auth.current_user(request), starting=True)
         path, info = await asyncio.to_thread(stream_file, payload.path)
         grants = service.stream_grants
+        playback = service.config.playback
         token = grants.issue(
-            user.username, user.created_at, path, info, max_hours=service.config.playback.stream_max_hours
+            user.username, user.created_at, path, info,
+            max_hours=playback.stream_max_hours, idle_minutes=playback.stream_idle_minutes,
         )
         return JSONResponse(
             {"url": f"/api/library/stream/{token}/{quote(path.name)}", "expires_in": grants.ttl_seconds},

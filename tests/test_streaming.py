@@ -201,8 +201,13 @@ def test_stream_maximum_age_from_issue(playback, monkeypatch, hours):
     run(app, scenario)
 
 
-def test_only_started_sessions_can_seek_after_window_and_expire_when_idle(playback, monkeypatch):
+@pytest.mark.parametrize("idle_minutes", [None, 0, 5, 60])
+def test_only_started_sessions_can_seek_after_window_and_expire_when_idle(playback, monkeypatch, idle_minutes):
     app, movie, clock = playback
+    if idle_minutes is not None:
+        service = app.state.timer_service
+        settings = service.config.playback.model_validate({"stream_idle_minutes": idle_minutes})
+        service.config = service.config.model_copy(update={"playback": settings})
     now = 0.0
     monkeypatch.setattr(stream_grants, "monotonic", lambda: now)
 
@@ -221,7 +226,14 @@ def test_only_started_sessions_can_seek_after_window_and_expire_when_idle(playba
         now = 70
         assert (await web.head(unused)).status_code == 404
         assert (await web.get(url, headers={"Range": "bytes=1-"})).content == b"ideo"
-        now += 300
+        if idle_minutes:
+            now += idle_minutes * 60 - 1
+            assert (await web.head(url)).status_code == 200
+            now += 1
+        else:
+            now = 24 * 3600 - 1
+            assert (await web.get(url, headers={"Range": "bytes=2-"})).content == b"deo"
+            now += 1
         assert (await web.get(url, headers={"Range": "bytes=0-"})).status_code == 404
 
     run(app, scenario)

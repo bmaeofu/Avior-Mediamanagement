@@ -11,7 +11,7 @@ def test_session_is_bound_to_player_and_bounded_even_while_seeking(tmp_path, mon
     store = StreamGrants()
     path = tmp_path / "recording.ts"
     path.write_bytes(b"video")
-    token = store.issue("anna", "created", path, path.stat(), max_hours=2)
+    token = store.issue("anna", "created", path, path.stat(), max_hours=2, idle_minutes=5)
     grant = store.lookup(token, "client")
     assert grant.username == "anna" and grant.path == path
     now = 40
