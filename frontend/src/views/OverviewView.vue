@@ -130,6 +130,7 @@ const libraryColumns = computed<DataTableColumn<LibraryRow>[]>(() => [
   },
   { key: "genre", label: t("Media path") },
   { key: "content_genre", label: t("Genre") },
+  { key: "program_type", label: t("Type"), nowrap: true },
   { key: "year", label: t("Year"), numeric: true, align: "right" },
   { key: "recorded", label: t("Recorded"), nowrap: true },
   { key: "resolution", label: t("Resolution"), nowrap: true },
@@ -408,7 +409,7 @@ function onMediathekSort(field: string): void {
         />
         <v-select
           v-model="overview.globalMediathekType.value"
-          :items="overview.mediathekTypes.value"
+          :items="overview.globalProgramTypes.value"
           :label="t('Type')"
           class="filter-genre"
           density="compact"
@@ -747,6 +748,12 @@ function onMediathekSort(field: string): void {
             <template #cell-content_genre="{ row }">
               <template v-if="row.content_genres?.length">
                 {{ row.content_genres.join(", ") }}
+              </template>
+              <span v-else class="dt-empty-val">-</span>
+            </template>
+            <template #cell-program_type="{ row }">
+              <template v-if="row.program_types?.length">
+                {{ row.program_types.join(", ") }}
               </template>
               <span v-else class="dt-empty-val">-</span>
             </template>

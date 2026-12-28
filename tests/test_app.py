@@ -6028,6 +6028,7 @@ def test_chat_library_search_passes_every_media_library_filter(
             {
                 "audio": "5.1",
                 "content_genre": "Krimi",
+                "program_type": "Dokumentation",
                 "resolution": "1920x1080",
                 "kind": "krimi",
                 "log_status": "current",
@@ -6063,6 +6064,7 @@ def test_chat_library_search_passes_every_media_library_filter(
     assert response.status_code == 200, response.text
     assert captured["audio_filter"] == "5.1"
     assert captured["content_genre"] == "Krimi"
+    assert captured["program_type"] == "Dokumentation"
     assert captured["resolution_filter"] == "1920x1080"
     assert captured["min_minutes"] == 30
     assert captured["max_minutes"] == 120

@@ -41,6 +41,7 @@ export type GlobalSortField =
   | "episode"
   | "genre"
   | "content_genre"
+  | "program_type"
   | "year"
   | "recorded"
   | "resolution"
@@ -99,6 +100,7 @@ const GLOBAL_SERVER_SORTED: readonly GlobalSortField[] = [
   "episode",
   "genre",
   "content_genre",
+  "program_type",
   "year",
   "recorded",
   "resolution",
@@ -144,6 +146,7 @@ export function useOverviewState(deps: UseOverviewStateDeps) {
   const libraryContentGenre = ref<string | null>(null);
   const globalMediathekType = ref<string | null>(null);
   const mediathekTypes = ref<string[]>([]);
+  const globalProgramTypes = ref<string[]>([]);
   const globalContentGenres = ref<string[]>([]);
   // The overview filter must offer its options before the first search: one
   // tiny library request carries the canonical list from the app response.
@@ -154,13 +157,19 @@ export function useOverviewState(deps: UseOverviewStateDeps) {
       } else if (result.content_genres?.length) {
         globalContentGenres.value = [...result.content_genres];
       }
+      if (result.program_types_options?.length) {
+        globalProgramTypes.value = [...result.program_types_options];
+      }
     })
     .catch(() => {
       // No options yet: a later search fills the list from its own response.
     });
   void getMediathekFilters()
     .then((result) => {
-      mediathekTypes.value = [...result.types];
+       mediathekTypes.value = [...result.types];
+       if (!globalProgramTypes.value.length) {
+         globalProgramTypes.value = [...result.types];
+       }
     })
     .catch(() => {
       // The dropdown stays empty; the API remains optional.
@@ -268,11 +277,12 @@ export function useOverviewState(deps: UseOverviewStateDeps) {
     }, 3000);
   }
 
-  const libraryFiltersActive = computed(
-    () =>
-      Boolean(globalFrom.value || globalTo.value || globalGenre.value) ||
-      Boolean(libraryContentGenre.value) ||
-      Boolean(globalResolution.value || globalAudio.value) ||
+   const libraryFiltersActive = computed(
+     () =>
+       Boolean(globalFrom.value || globalTo.value || globalGenre.value) ||
+       Boolean(libraryContentGenre.value) ||
+       Boolean(globalMediathekType.value) ||
+       Boolean(globalResolution.value || globalAudio.value) ||
       Boolean(trimmed(globalMinMinutes.value) || trimmed(globalMaxMinutes.value)) ||
       Boolean(trimmed(globalYearFrom.value) || trimmed(globalYearTo.value)) ||
       Boolean(trimmed(globalMinRating.value) || trimmed(globalMaxRating.value)) ||
@@ -344,9 +354,13 @@ export function useOverviewState(deps: UseOverviewStateDeps) {
           row.year ??
           (globalSortDescending.value ? Number.MIN_SAFE_INTEGER : Number.MAX_SAFE_INTEGER)
         );
-      case "genre":
-        return row.genre ? row.genre.toLowerCase() : "\uffff";
-      case "recorded":
+       case "genre":
+         return row.genre ? row.genre.toLowerCase() : "\uffff";
+       case "program_type":
+         return row.program_types?.length
+           ? row.program_types.join(", ").toLowerCase()
+           : "\uffff";
+       case "recorded":
         return row.recorded_at ?? "";
       case "resolution": {
         const score = resolutionScore(row.resolution);
@@ -519,9 +533,10 @@ export function useOverviewState(deps: UseOverviewStateDeps) {
               sort: globalServerSort(),
               limit: globalLimit.value,
               offset: globalPage.value * globalLimit.value,
-              genre: globalGenre.value?.trim() || null,
-              contentGenre: libraryContentGenre.value || null,
-              resolution: globalResolution.value,
+               genre: globalGenre.value?.trim() || null,
+               contentGenre: libraryContentGenre.value || null,
+               programType: trimmed(globalMediathekType.value) || null,
+               resolution: globalResolution.value,
               audio: globalAudio.value,
               fromDate: globalFrom.value || null,
               toDate: globalTo.value || null,
@@ -577,6 +592,9 @@ export function useOverviewState(deps: UseOverviewStateDeps) {
           globalContentGenres.value = [...result.content_genre_options];
         } else if (result.content_genres?.length) {
           globalContentGenres.value = [...result.content_genres];
+        }
+        if (result.program_types_options?.length) {
+          globalProgramTypes.value = [...result.program_types_options];
         }
         if (result.resolutions?.length) globalResolutions.value = [...result.resolutions];
         if (result.audios?.length) globalAudios.value = [...result.audios];
@@ -760,8 +778,9 @@ export function useOverviewState(deps: UseOverviewStateDeps) {
     globalTo,
     globalGenre,
     libraryContentGenre,
-    globalMediathekType,
-    mediathekTypes,
+     globalMediathekType,
+     globalProgramTypes,
+     mediathekTypes,
     mediathekFilterActive,
     librarySearchActive,
     globalContentGenres,

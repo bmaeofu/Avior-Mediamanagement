@@ -180,6 +180,7 @@ const libraryColumns = computed<DataTableColumn<LibraryRow>[]>(() => [
   },
   { key: "genre", label: t("Media path") },
   { key: "content_genre", label: t("Genre") },
+  { key: "program_type", label: t("Type"), nowrap: true },
   { key: "year", label: t("Year"), numeric: true, align: "right" },
   { key: "recorded", label: t("Recorded"), nowrap: true },
   { key: "resolution", label: t("Resolution"), nowrap: true },
@@ -584,6 +585,16 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
             v-model="library.libraryContentGenre.value"
             :items="library.libraryContentGenreOptions.value"
             :label="t('Genre')"
+            class="filter-genre"
+            density="compact"
+            hide-details
+            clearable
+            @update:model-value="library.loadLibrary(true)"
+          />
+          <v-select
+            v-model="library.libraryProgramType.value"
+            :items="library.libraryProgramTypes.value"
+            :label="t('Type')"
             class="filter-genre"
             density="compact"
             hide-details
@@ -1115,6 +1126,12 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
             <template #cell-content_genre="{ row }">
               <template v-if="row.content_genres?.length">
                 {{ row.content_genres.join(", ") }}
+              </template>
+              <span v-else class="dt-empty-val">-</span>
+            </template>
+            <template #cell-program_type="{ row }">
+              <template v-if="row.program_types?.length">
+                {{ row.program_types.join(", ") }}
               </template>
               <span v-else class="dt-empty-val">-</span>
             </template>

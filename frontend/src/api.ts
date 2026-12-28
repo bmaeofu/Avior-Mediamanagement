@@ -448,6 +448,7 @@ export interface LibraryQuery {
   // library before the server pages the matching rows.
   genre?: string | null;
   contentGenre?: string | null;
+  programType?: string | null;
   resolution?: string | null;
   audio?: string | null;
   fromDate?: string | null;
@@ -505,6 +506,7 @@ export function getLibrary(query: LibraryQuery = {}): Promise<LibraryResponse> {
   if (query.yearTo != null) params.set("year_to", String(query.yearTo));
   if (query.genre) params.set("genre", query.genre);
   if (query.contentGenre) params.set("content_genre", query.contentGenre);
+  if (query.programType) params.set("program_type", query.programType);
   if (query.resolution) params.set("resolution", query.resolution);
   if (query.audio) params.set("audio", query.audio);
   if (query.fromDate) params.set("from_date", query.fromDate);

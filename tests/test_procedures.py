@@ -2945,6 +2945,37 @@ def test_a_phrase_that_matches_several_series_is_not_merged() -> None:
     assert exact["library"][0]["episode"] == "Die blaue Geranie"
 
 
+def test_library_search_filters_and_sorts_by_program_type() -> None:
+    movies = [recording("Spielfilm Eins"), recording("Doku Zwei"), recording("Serie Drei")]
+    paths = [movie.path.as_posix() for movie in movies]
+    indexed_metadata = {
+        paths[0]: {"info_line": "Spielfilm USA 1998"},
+        paths[1]: {"content_genres": '["Dokumentarfilm"]'},
+        paths[2]: {"info_line": "Krimiserie Deutschland 2024", "txt_series": "Serie Drei"},
+    }
+
+    filtered = library_search(
+        movies, indexed_metadata=indexed_metadata, program_type="Spielfilm"
+    )
+    assert [row["path"] for row in filtered["recordings"]] == [paths[0]]
+    assert filtered["recordings"][0]["program_types"] == ["Spielfilm"]
+
+    documentary = library_search(
+        movies, indexed_metadata=indexed_metadata, program_type="Dokumentation"
+    )
+    assert [row["path"] for row in documentary["recordings"]] == [paths[1]]
+
+    ordered = library_search(
+        movies, indexed_metadata=indexed_metadata, sort="program_type"
+    )
+    assert [row["path"] for row in ordered["recordings"]] == [
+        paths[1],
+        paths[2],
+        paths[0],
+    ]
+    assert ordered["recordings"][0]["program_types"] == ["Dokumentation"]
+
+
 def test_library_search_filters_and_sorts_by_content_genre() -> None:
     movies = [recording("Drama Film"), recording("Krimi Film"), recording("Ohne Genre")]
     paths = [movie.path.as_posix() for movie in movies]

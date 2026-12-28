@@ -6007,6 +6007,7 @@ def create_app(
         year_to: int | None = None,
         genre: str | None = None,
         content_genre: str | None = None,
+        program_type: str | None = None,
         resolution: str | None = None,
         audio: str | None = None,
         from_date: str | None = None,
@@ -6130,7 +6131,14 @@ def create_app(
         indexed_count, indexed_total = metadata_worker.progress
         metadata_complete = metadata_worker.complete
         metadata_filter = bool(
-            kind or genre or log_status or from_date or to_date or resolution or audio
+            kind
+            or genre
+            or program_type
+            or log_status
+            or from_date
+            or to_date
+            or resolution
+            or audio
         ) or any(
             value is not None
             for value in (
@@ -6145,6 +6153,8 @@ def create_app(
         metadata_sort = sort in {
             "genre",
             "genre-desc",
+            "program_type",
+            "program_type-desc",
             "log",
             "log-desc",
             "duration",
@@ -6193,6 +6203,7 @@ def create_app(
                     indexed_metadata=metadata_worker.rows,
                     genre_filter=genre,
                     content_genre=content_genre,
+                    program_type=program_type,
                     resolution_filter=resolution,
                     audio_filter=audio,
                     from_date=from_date,
@@ -6256,6 +6267,7 @@ def create_app(
                 or to_date
                 or resolution
                 or audio
+                or program_type
                 or min_minutes is not None
                 or max_minutes is not None
             )
@@ -6265,6 +6277,8 @@ def create_app(
                 query=q,
                 kind=kind,
                 genre_filter=genre,
+                content_genre=content_genre,
+                program_type=program_type,
                 limit=500 if pending_view_filter else limit,
                 offset=0 if pending_view_filter else offset,
                 root=root,
@@ -6373,6 +6387,7 @@ def create_app(
         result["genres"] = service.library_metadata.genres()
         result["content_genres"] = service.library_metadata.content_genres()
         result["content_genre_options"] = genre_options()
+        result["program_types_options"] = list(mediathek_taxonomy.TYPES)
         result["resolutions"] = service.library_metadata.resolutions()
         result["audios"] = service.library_metadata.audios()
         result["years"] = service.library_metadata.years()
@@ -7705,6 +7720,7 @@ def create_app(
                         new_days=new_days,
                         indexed_metadata=metadata_worker.rows,
                         content_genre=optional_text("content_genre"),
+                        program_type=optional_text("program_type"),
                         resolution_filter=optional_text("resolution"),
                         audio_filter=optional_text("audio"),
                         from_date=optional_text("from_date"),

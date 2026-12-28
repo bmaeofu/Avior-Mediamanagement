@@ -73,6 +73,7 @@ export interface LibraryPreset {
   to: string;
   genre: string | null;
   contentGenre: string | null;
+  programType: string | null;
   resolution: string | null;
   audio: string | null;
   logStatus: string | null;
@@ -656,6 +657,8 @@ const LIBRARY_SORTS: Record<string, { field: LibrarySortField; descending: boole
   "genre-desc": { field: "genre", descending: true },
   content_genre: { field: "content_genre", descending: false },
   "content_genre-desc": { field: "content_genre", descending: true },
+  program_type: { field: "program_type", descending: false },
+  "program_type-desc": { field: "program_type", descending: true },
   log: { field: "log", descending: false },
   "log-desc": { field: "log", descending: true },
   length: { field: "length", descending: false },
@@ -695,6 +698,7 @@ function librarySearchJump(
     to: textArg(args, "to_date"),
     genre: textArg(args, "kind") || null,
     contentGenre: textArg(args, "content_genre") || null,
+    programType: textArg(args, "program_type") || null,
     resolution: textArg(args, "resolution") || null,
     audio: textArg(args, "audio") || null,
     logStatus: textArg(args, "log_status") || null,

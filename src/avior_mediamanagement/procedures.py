@@ -367,6 +367,17 @@ PROCEDURES: list[dict[str, object]] = [
                 ),
             },
             {
+                "name": "program_type",
+                "type": "string",
+                "required": False,
+                "values": list(mediathek_taxonomy.TYPES),
+                "description": (
+                    "Fixed programme type from the Type filter, e.g. Spielfilm, "
+                    "Fernsehfilm, Dokumentation, Serie, Musiksendung. "
+                    "Case-insensitive exact match against the recording's metadata."
+                ),
+            },
+            {
                 "name": "resolution",
                 "type": "string",
                 "required": False,
@@ -2507,6 +2518,7 @@ def library_search(
     indexed_metadata: Mapping[str, Mapping[str, object]] | None = None,
     genre_filter: str | None = None,
     content_genre: str | None = None,
+    program_type: str | None = None,
     resolution_filter: str | None = None,
     audio_filter: str | None = None,
     from_date: str | None = None,
@@ -2617,6 +2629,32 @@ def library_search(
         if row is None:
             return []
         return values_from_stored(row.get("content_genres"))
+
+    program_heads: Mapping[str, int] | None = None
+
+    def is_series_for(movie: MovieFile) -> bool:
+        nonlocal program_heads
+        row = metadata_for(movie)
+        if row is not None:
+            txt_series = row.get("txt_series")
+            if isinstance(txt_series, str) and txt_series.strip():
+                return True
+        if episode_marker(movie.path.stem, episode_patterns) is not None:
+            return True
+        head = movie.path.stem.partition(" - ")[0].strip().casefold()
+        if not head:
+            return False
+        if program_heads is None:
+            program_heads = _series_heads(movies)
+        return program_heads.get(head, 0) >= RECURRING_SERIES
+
+    def program_types_for(movie: MovieFile) -> list[str]:
+        return mediathek_taxonomy.classify_library_metadata(
+            title=movie.search_name or movie.path.stem,
+            info_line=info_line_for(movie),
+            content_genres=content_genres_for(movie),
+            series=is_series_for(movie),
+        )
 
     def matches_kind(movie: MovieFile) -> bool:
         if not kind:
@@ -2769,6 +2807,10 @@ def library_search(
         found[:] = [movie for _value, movie in present_values] + missing
 
     genre_needle = (genre_filter or "").strip().casefold()
+    program_type_needle = (
+        mediathek_taxonomy.canonical_type(program_type)
+        or (program_type or "").strip()
+    ).casefold()
     resolution_needle = (resolution_filter or "").strip().casefold()
     audio_needle = (audio_filter or "").strip().casefold()
     date_from = (from_date or "").strip()
@@ -2786,6 +2828,11 @@ def library_search(
             not content_genre
             or content_genre.casefold()
             in {value.casefold() for value in content_genres_for(movie)}
+        )
+        and (
+            not program_type_needle
+            or program_type_needle
+            in {value.casefold() for value in program_types_for(movie)}
         )
         and (
             not resolution_needle
@@ -2859,6 +2906,13 @@ def library_search(
                 value.casefold()
                 if (value := first_for_sort(content_genres_for(movie))) is not None
                 else None
+            ),
+            descending=sort.endswith("-desc"),
+        )
+    elif sort in {"program_type", "program_type-desc"}:
+        sort_by_value(
+            lambda movie: (
+                ", ".join(program_types_for(movie)).casefold() or None
             ),
             descending=sort.endswith("-desc"),
         )
@@ -2957,6 +3011,7 @@ def library_search(
                 "series_name": series_name_for(movie),
                 "genre": genre_for(movie),
                 "content_genres": content_genres_for(movie),
+                "program_types": program_types_for(movie),
                 "year": year_for(movie),
                 "path": movie.path.as_posix(),
                 "width": width,
@@ -2985,6 +3040,7 @@ def library_search(
         "ignored_query": ignored_query,
         "kind": kind or "",
         "content_genre": content_genre or "",
+        "program_type": program_type or "",
         "root": root or "",
         "log_status": log_status or "",
         "sort": sort,

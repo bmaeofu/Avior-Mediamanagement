@@ -49,6 +49,7 @@ export type LibrarySortField =
   | "episode"
   | "genre"
   | "content_genre"
+  | "program_type"
   | "recorded"
   | "resolution"
   | "audio"
@@ -76,6 +77,7 @@ export const SORT_FIELD_LABELS: Record<LibrarySortField, string> = {
   episode: "Episode",
   genre: "Media path",
   content_genre: "Genre",
+  program_type: "Type",
   recorded: "Recorded",
   resolution: "Resolution",
   audio: "Audio",
@@ -93,6 +95,7 @@ export const SERVER_SORTED_LIBRARY_FIELDS: readonly LibrarySortField[] = [
   "episode",
   "genre",
   "content_genre",
+  "program_type",
   "year",
   "length",
   "resolution",
@@ -162,6 +165,7 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
   const libraryQuery = ref("");
   const libraryGenre = ref<string | null>(null);
   const libraryContentGenre = ref<string | null>(null);
+  const libraryProgramType = ref<string | null>(null);
   const libraryResolution = ref<string | null>(null);
   const libraryAudio = ref<string | null>(null);
   const libraryStatus = ref<string | null>(null);
@@ -220,7 +224,15 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
       const field = librarySortField.value;
       return librarySortDescending.value ? `${field}-desc` : field;
     }
-    const quality = ["length", "resolution", "audio", "errors", "recorded", "imdb"] as const;
+    const quality = [
+      "length",
+      "resolution",
+      "audio",
+      "errors",
+      "recorded",
+      "imdb",
+      "program_type",
+    ] as const;
     const field = librarySortField.value as string | null;
     if (field && (quality as readonly string[]).includes(field)) {
       return librarySortDescending.value ? `${field}-desc` : field;
@@ -265,7 +277,7 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
   async function rescanWhenEmpty(sequence: number): Promise<void> {
     const result = libraryResult.value;
     if (!result || result.total > 0 || (result.pending ?? []).length) return;
-    const key = `${libraryQuery.value}|${libraryGenre.value}|${libraryContentGenre.value}|${libraryResolution.value}|${libraryAudio.value}|${libraryStatus.value}|${libraryMarkStatus.value}|${libraryMinRating.value}|${libraryMaxRating.value}`;
+    const key = `${libraryQuery.value}|${libraryGenre.value}|${libraryContentGenre.value}|${libraryProgramType.value}|${libraryResolution.value}|${libraryAudio.value}|${libraryStatus.value}|${libraryMarkStatus.value}|${libraryMinRating.value}|${libraryMaxRating.value}`;
     if (libraryAutoScanned.value === key) return;
     libraryAutoScanned.value = key;
     if ((await rescanLibraryRoots(TRANSCODED_ROOTS, true)) && sequence === librarySequence) {
@@ -274,6 +286,7 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
         q: trimmed(libraryQuery.value),
         kind: libraryGenre.value,
         contentGenre: libraryContentGenre.value,
+        programType: libraryProgramType.value,
         resolution: libraryResolution.value,
         audio: libraryAudio.value,
         logStatus: libraryStatus.value,
@@ -320,6 +333,7 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
         q: trimmed(libraryQuery.value),
         kind: libraryGenre.value,
         contentGenre: libraryContentGenre.value,
+        programType: libraryProgramType.value,
         resolution: libraryResolution.value,
         audio: libraryAudio.value,
         logStatus: libraryStatus.value,
@@ -577,7 +591,7 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
   const libraryContentGenreOptions = computed(() =>
     libraryResult.value?.content_genre_options ?? [],
   );
-
+  const libraryProgramTypes = computed(() => libraryResult.value?.program_types_options ?? []);
   const libraryResolutions = computed(() => [...(libraryResult.value?.resolutions ?? [])]);
 
   const libraryAudios = computed(() => {
@@ -646,6 +660,7 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
     libraryQuery.value = "";
     libraryGenre.value = null;
     libraryContentGenre.value = null;
+    libraryProgramType.value = null;
     libraryResolution.value = null;
     libraryAudio.value = null;
     libraryStatus.value = null;
@@ -1128,6 +1143,7 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
     libraryTo.value = preset.to;
     libraryGenre.value = preset.genre;
     libraryContentGenre.value = preset.contentGenre;
+    libraryProgramType.value = preset.programType;
     libraryResolution.value = preset.resolution;
     libraryAudio.value = preset.audio;
     libraryStatus.value = preset.logStatus;
@@ -1464,6 +1480,7 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
     libraryQuery,
     libraryGenre,
     libraryContentGenre,
+    libraryProgramType,
     libraryResolution,
     libraryAudio,
     libraryStatus,
@@ -1496,6 +1513,7 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
     libraryGenres,
     libraryContentGenres,
     libraryContentGenreOptions,
+    libraryProgramTypes,
     libraryResolutions,
     libraryAudios,
     libraryYears,

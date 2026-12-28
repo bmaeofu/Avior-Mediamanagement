@@ -340,6 +340,8 @@ export interface LibraryRow {
   genre: string;
   /** Real genres from the film database / TMDB / EPG / LLM. */
   content_genres?: string[] | null;
+  /** Fixed programme types derived from the recording's metadata. */
+  program_types?: string[] | null;
   path: string;
   width: number | null;
   height: number | null;
@@ -485,6 +487,8 @@ export interface LibraryResponse {
   content_genres?: string[];
   /** All canonical genre values the filter may offer. */
   content_genre_options?: string[];
+  /** Fixed programme types derived from the recording metadata. */
+  program_types_options?: string[];
   /** Resolutions the index can name; the filter offers these. */
   resolutions?: string[];
   /** Audio layouts the index can name; the filter offers these. */

@@ -11,7 +11,7 @@ explicit metadata positions plus the topic tokens.
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from typing import Any
 
 GENRES = (
@@ -461,6 +461,50 @@ _TOPIC_EXTRA: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
 def filter_options() -> dict[str, list[str]]:
     """Options for the two fixed dropdowns, in display order."""
     return {"genres": list(GENRES), "types": list(TYPES)}
+
+
+_LIBRARY_CONTENT_GENRE_TYPES: dict[str, tuple[str, ...]] = {
+    "Dokumentarfilm": ("Dokumentation",),
+    "TV-Film": ("Fernsehfilm",),
+    "Musik": ("Musiksendung",),
+    "Unterhaltung": ("Unterhaltung",),
+    "Sport": ("Sport",),
+    "Kinder": ("Kinderprogramm",),
+    "Bühne": ("Theater/Bühne",),
+}
+
+
+def classify_library_metadata(
+    *,
+    title: str = "",
+    info_line: str = "",
+    content_genres: Iterable[str] = (),
+    series: bool = False,
+) -> list[str]:
+    """Fixed programme types for one recording from its own metadata.
+
+    The EPG info line and a title suffix are the explicit form of a recording
+    (``Spielfilm USA 1998``, ``- Fernsehfilm, Deutschland 2024``). Content
+    genres are only a fallback when no explicit form exists, and the episode
+    marker/series name adds ``Serie``. An unclear recording stays untyped
+    instead of being guessed from its filing folder.
+    """
+    found_genres: set[str] = set()
+    found_types: set[str] = set()
+    for text in _title_suffixes(title):
+        for label in _leading_targets(text):
+            _apply((found_genres, found_types), label)
+    if info_line:
+        for label in _leading_targets(info_line):
+            _apply((found_genres, found_types), label)
+    if series:
+        found_types.add("Serie")
+    if not found_types:
+        for value in content_genres:
+            for target in _LIBRARY_CONTENT_GENRE_TYPES.get(str(value).strip(), ()):
+                if _normalize(target) in _TYPE_BY_KEY:
+                    found_types.add(target)
+    return sorted(found_types, key=lambda value: _TYPE_ORDER.get(value, 999))
 
 
 def canonical_genre(value: object) -> str | None:

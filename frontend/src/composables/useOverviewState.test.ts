@@ -142,20 +142,39 @@ describe("overview genre options", () => {
     });
   });
 
-  it("keeps library tables inactive when only the Mediathek type filter is set", async () => {
+  it("filters both the library and the Mediathek when the type filter is set", async () => {
     vi.mocked(getLibrary).mockResolvedValue({
       recordings: [],
       pending: [],
       total: 0,
       content_genre_options: ["Krimi"],
+      program_types_options: ["Spielfilm", "Dokumentation"],
     } as unknown as LibraryResponse);
+    vi.mocked(getMediathek).mockResolvedValue({
+      rows: [],
+      total: 0,
+      returned: 0,
+      warnings: [],
+      sort: "recorded-desc",
+      limit: 100,
+      offset: 0,
+    } as MediathekResponse);
 
     const state = useOverviewState({
       timers: shallowRef({} as unknown as TimerResponse),
     });
     state.globalMediathekType.value = "Spielfilm";
     expect(state.mediathekFilterActive.value).toBe(true);
-    expect(state.librarySearchActive.value).toBe(false);
+    expect(state.librarySearchActive.value).toBe(true);
     expect(state.globalHasFilters.value).toBe(true);
+    state.onGlobalFilter();
+    await vi.waitFor(() => {
+      expect(getLibrary).toHaveBeenCalledWith(
+        expect.objectContaining({ programType: "Spielfilm" }),
+      );
+      expect(getMediathek).toHaveBeenCalledWith(
+        expect.objectContaining({ type: "Spielfilm" }),
+      );
+    });
   });
 });
