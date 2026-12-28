@@ -2509,7 +2509,9 @@ def _recording_moment(
 ) -> float:
     """Epoch of the recording date, else of the file's mtime."""
     if indexed_metadata:
-        meta = indexed_metadata.get(str(movie.path))
+        # The index keys paths as POSIX (also on Windows, where str(Path)
+        # would use backslashes and never find the row).
+        meta = indexed_metadata.get(movie.path.as_posix())
         if isinstance(meta, Mapping):
             value = meta.get("recorded_at")
             if isinstance(value, str) and value:
@@ -2559,6 +2561,8 @@ def library_search(
     series_ratings: Mapping[str, Mapping[str, object]] | None = None,
     not_seen: bool = False,
     status_of_path: Callable[[str], str | None] | None = None,
+    mark_status: str | None = None,
+    rating_of_path: Callable[[str], bool] | None = None,
 ) -> dict[str, object]:
     """The recordings in the index that match a title fragment or a genre.
 
@@ -2588,13 +2592,14 @@ def library_search(
     cutoff = None
     if days is not None:
         cutoff = time.time() - max(1, days) * 86400
-    if new_days is not None:
+    new_window_disabled = new_days is not None and new_days <= 0
+    if new_days is not None and not new_window_disabled:
         # The computed "new" window tightens whatever the caller asked: a work
         # recorded earlier is not new, whatever else it is. The recording date
         # decides (the same one the row shows); the file mtime only covers
         # recordings without a stated date - a re-encode moves it.
         arrived = time.time() - max(1, new_days) * 86400
-        cutoff = arrived if cutoff is None else min(cutoff, arrived)
+        cutoff = arrived if cutoff is None else max(cutoff, arrived)
     # The query is parsed once, not once per recording: match_query re-splits its
     # argument, and with 8,000 recordings that was most of the search time.
     terms = _query_terms(effective_query)
@@ -2870,9 +2875,15 @@ def library_search(
             or movie.path.as_posix() == root_prefix
         )
         and (not status_needle or status_for(movie).casefold() == status_needle)
+        and not new_window_disabled
         and (
-            mark_status_ids is None
-            or (tmdb_of is not None and tmdb_of(movie.path.as_posix()) in mark_status_ids)
+            (status_of_path(movie.path.as_posix()) == mark_status)
+            if status_of_path is not None and mark_status not in (None, "neu", "not_seen")
+            else (
+                mark_status_ids is None
+                or (tmdb_of is not None and tmdb_of(movie.path.as_posix()) in mark_status_ids
+                    and (status_of_path is None or status_of_path(movie.path.as_posix()) is None))
+            )
         )
         and (
             not not_seen
@@ -2900,8 +2911,10 @@ def library_search(
             )
         )
         and (
-            mark_rating_ids is None
-            or (tmdb_of is not None and tmdb_of(movie.path.as_posix()) in mark_rating_ids)
+            rating_of_path(movie.path.as_posix()) if rating_of_path is not None else (
+                mark_rating_ids is None
+                or (tmdb_of is not None and tmdb_of(movie.path.as_posix()) in mark_rating_ids)
+            )
         )
         and (
             (min_tmdb_rating is None and max_tmdb_rating is None)
@@ -3081,6 +3094,14 @@ def library_search(
     }
     if rendered is not None:
         result["rendered"] = rendered
+    if not_seen and status_of_path is None:
+        # The account's statuses could not be resolved. Reporting every row
+        # as "not seen" without a word would claim seen works are unseen, so
+        # the failure is stated and the filter is not counted as applied.
+        result["mark_status_error"] = (
+            "Der persönliche Status konnte nicht aufgelöst werden; "
+            "der Filter 'nicht gesehen' wurde nicht angewendet."
+        )
     problems = query_problems(effective_query)
     if problems:
         result["ignored_terms"] = problems

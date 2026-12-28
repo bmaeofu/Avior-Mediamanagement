@@ -237,6 +237,39 @@ def test_the_two_old_files_are_read_once(tmp_path: Path) -> None:
     marks.close()
 
 
+def test_resolve_many_uses_alias_bindings_per_account(tmp_path: Path) -> None:
+    """The batch resolution honours the alias table of one account only."""
+    marks = store(tmp_path)
+    marks.edit("anna", "name:alpha", {"status": "gesehen"})
+    marks.bind("anna", "name:alpha", ("name:Alpha - Eins 20251201200000",))
+
+    assert marks.resolve_many(
+        "anna", [("name:Alpha - Eins 20251201200000",), ("name:beta",)]
+    ) == ["name:alpha", "name:beta"]
+    assert marks.resolve_many("bert", [("name:Alpha - Eins 20251201200000",)]) == [
+        "name:Alpha - Eins 20251201200000"
+    ]
+    assert marks.statuses_by_work_key("anna") == {"name:alpha": "gesehen"}
+    assert marks.statuses_by_work_key("bert") == {}
+
+
+def test_marks_by_work_key_cover_tmdb_and_name_keys(tmp_path: Path) -> None:
+    """Filters read statuses and ratings under both key spellings."""
+    marks = store(tmp_path)
+    marks.set_status("anna", 5, "gesehen")
+    marks.set_rating("anna", 6, 4)
+    marks.edit("anna", "name:alpha", {"status": "schauen", "rating": 2})
+
+    assert marks.statuses_by_work_key("anna") == {
+        "tmdb:5": "gesehen",
+        "name:alpha": "schauen",
+    }
+    assert marks.ratings_by_work_key("anna") == {
+        "tmdb:6": 4.0,
+        "name:alpha": 2.0,
+    }
+
+
 def test_ids_with_rating_selects_the_account_and_the_range(tmp_path: Path) -> None:
     from avior_mediamanagement.media_marks import MediaMarks
 

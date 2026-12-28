@@ -271,6 +271,29 @@ class LibraryMetadataWorker:
         """Merge externally refreshed rows into the in-memory view."""
         self._merge_rows(rows)
 
+    def apply_genre_rows(self, rows: Sequence[Mapping[str, object]]) -> None:
+        """Publish genre results only for rows that are still current.
+
+        The genre prefill reads its input rows once and runs for minutes, so
+        the library may be rescanned meanwhile. A row only lands while its
+        path is part of the published view and its video mtime still matches;
+        a replaced or removed file is neither overwritten with old data nor
+        re-created, and an unknown path is never added. When nothing matches,
+        the view and its rows_revision stay untouched.
+        """
+        with self.lock:
+            changed = False
+            for row in rows:
+                current = self.rows.get(str(row["path"]))
+                if current is None:
+                    continue
+                if row.get("video_mtime") != current.get("video_mtime"):
+                    continue
+                current.update(row)
+                changed = True
+            if changed:
+                self._rows_revision += 1
+
     def invalidate_paths(self, paths: Sequence[str]) -> None:
         """Queue paths whose .nfo changed or disappeared for a fresh read."""
         with self.lock:
@@ -294,7 +317,11 @@ class LibraryMetadataWorker:
             for row in rows:
                 path = str(row["path"])
                 current = self.rows.get(path)
-                if current is None:
+                # A replacement must not change the identity of a snapshot
+                # already being used by a genre job.
+                if current is None or (
+                    "video_mtime" in row and row["video_mtime"] != current.get("video_mtime")
+                ):
                     self.rows[path] = dict(row)
                 else:
                     current.update(row)

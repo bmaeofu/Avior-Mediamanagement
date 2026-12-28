@@ -976,3 +976,129 @@ def test_a_video_without_an_nfo_has_no_ratings(tmp_path: Path) -> None:
         "tmdb_rating": None,
         "tmdb_votes": None,
     }
+
+
+def _finish(worker: LibraryMetadataWorker) -> None:
+    async def run() -> None:
+        worker.start()
+        try:
+            for _ in range(500):
+                if worker.complete and worker.rows:
+                    break
+                await asyncio.sleep(0.01)
+            else:
+                raise AssertionError(f"metadata indexing stalled at {worker.progress}")
+        finally:
+            await worker.stop()
+
+    asyncio.run(run())
+
+
+def test_apply_genre_rows_publishes_only_rows_still_current_after_a_rescan(tmp_path) -> None:
+    """A parallel rescan wins over a genre job publishing its results.
+
+    Rows whose file was replaced (new mtime) or removed keep the fresh view;
+    the genre job's stale values neither overwrite them nor re-create a
+    deleted path.
+    """
+    import os
+
+    kept = movie(tmp_path / "Behalten.mkv")
+    replaced = movie(tmp_path / "Ersetzt.mkv")
+    removed = movie(tmp_path / "Weg.mkv")
+    store = LibraryMetadataIndex(tmp_path / "metadata.sqlite")
+    worker = LibraryMetadataWorker(store, extractor=lambda _item: {})
+    worker.set_library(build_index((kept, replaced, removed)))
+    _finish(worker)
+
+    # A parallel scan: one file rewritten, one deleted, one untouched.
+    replaced.path.write_bytes(b"new video")
+    os.utime(replaced.path, (1_000_000.0, 1_000_000.0))
+    new_replaced = index_entry(replaced.path, modified=1_000_000.0)
+    removed.path.unlink()
+    worker.set_library(build_index((kept, new_replaced)))
+    _finish(worker)
+
+    revision = worker.rows_revision
+    worker.apply_genre_rows(
+        [
+            {
+                "path": kept.path.as_posix(),
+                "video_mtime": kept.modified,
+                "content_genres": '["Krimi"]',
+                "genre_source": "epg",
+                "genre_checked": 0,
+            },
+            {
+                "path": replaced.path.as_posix(),
+                "video_mtime": replaced.modified,
+                "content_genres": '["Drama"]',
+                "genre_source": "epg",
+                "genre_checked": 0,
+            },
+            {
+                "path": removed.path.as_posix(),
+                "video_mtime": removed.modified,
+                "content_genres": '["Dokumentation"]',
+                "genre_source": "epg",
+                "genre_checked": 0,
+            },
+        ]
+    )
+
+    assert worker.rows[kept.path.as_posix()]["content_genres"] == '["Krimi"]'
+    assert worker.rows[replaced.path.as_posix()].get("content_genres") is None
+    assert removed.path.as_posix() not in worker.rows
+    assert worker.rows_revision == revision + 1
+
+
+def test_apply_genre_rows_skips_everything_when_nothing_matches(tmp_path) -> None:
+    """A fully stale publication leaves the view and its revision alone."""
+    kept = movie(tmp_path / "Aktuell.mkv")
+    store = LibraryMetadataIndex(tmp_path / "metadata.sqlite")
+    worker = LibraryMetadataWorker(store, extractor=lambda _item: {})
+    worker.set_library(build_index((kept,)))
+    _finish(worker)
+
+    revision = worker.rows_revision
+    worker.apply_genre_rows(
+        [
+            {"path": kept.path.as_posix(), "video_mtime": 42.0, "content_genres": '["Krimi"]'},
+            {
+                "path": (tmp_path / "Unbekannt.mkv").as_posix(),
+                "video_mtime": 1.0,
+                "content_genres": '["Drama"]',
+            },
+        ]
+    )
+
+    assert worker.rows[kept.path.as_posix()].get("content_genres") is None
+    assert (tmp_path / "Unbekannt.mkv").as_posix() not in worker.rows
+    assert worker.rows_revision == revision
+
+
+def test_apply_genre_rows_never_adds_rows_the_worker_has_not_published(tmp_path) -> None:
+    """While a scan is still pending, genre results wait for the worker.
+
+    A queued snapshot does not vouch for paths the worker has not read yet;
+    the genre publication must not seed the view itself.
+    """
+    film = movie(tmp_path / "Film.mkv")
+    store = LibraryMetadataIndex(tmp_path / "metadata.sqlite")
+    worker = LibraryMetadataWorker(store, extractor=lambda _item: {})
+    worker.set_library(build_index((film,)))
+    assert worker.rows == {}
+
+    worker.apply_genre_rows(
+        [
+            {
+                "path": film.path.as_posix(),
+                "video_mtime": film.modified,
+                "content_genres": '["Krimi"]',
+                "genre_source": "epg",
+                "genre_checked": 0,
+            }
+        ]
+    )
+
+    assert worker.rows == {}

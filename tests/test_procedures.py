@@ -1033,6 +1033,146 @@ def test_library_search_not_seen_excludes_seen_recordings() -> None:
     assert {row["name"] for row in result["recordings"]} == {"Alpha - Eins", "Alpha - Zwei"}
 
 
+def test_a_day_window_uses_the_recording_date_before_the_file_mtime() -> None:
+    """The stated recording date decides; the file mtime is only the fallback.
+
+    The index keys paths as POSIX strings, so a recording whose metadata row
+    exists must be found by that key (not by a platform-native path text).
+    """
+    import time
+
+    now = time.time()
+    reencoded = replace(recording("Wilsberg - Tote Hose"), modified=now - 3600)
+    old_copy = replace(recording("Wilsberg - Einfach weg"), modified=now - 90 * 86400)
+    metadata = {
+        reencoded.path.as_posix(): {
+            "video_mtime": now - 3600,
+            "recorded_at": "2020-01-01T20:15:00",
+        },
+        old_copy.path.as_posix(): {
+            "video_mtime": now - 90 * 86400,
+            "recorded_at": datetime.fromtimestamp(now - 2 * 86400).isoformat(),
+        },
+    }
+
+    result = library_search(
+        [reencoded, old_copy], days=7, indexed_metadata=metadata
+    )
+
+    assert result["total"] == 1
+    assert result["recordings"][0]["name"] == "Wilsberg - Einfach weg"
+
+
+def test_days_and_the_new_window_intersect_in_both_orders() -> None:
+    """Both windows together keep only recordings inside the stricter one."""
+    import time
+
+    now = time.time()
+    ten_days_old = replace(recording("Mord mit Aussicht - Alt"), modified=now)
+    three_days_old = replace(recording("Mord mit Aussicht - Neu"), modified=now)
+    metadata = {
+        ten_days_old.path.as_posix(): {
+            "video_mtime": now,
+            "recorded_at": datetime.fromtimestamp(now - 10 * 86400).isoformat(),
+        },
+        three_days_old.path.as_posix(): {
+            "video_mtime": now,
+            "recorded_at": datetime.fromtimestamp(now - 3 * 86400).isoformat(),
+        },
+    }
+    movies = [ten_days_old, three_days_old]
+
+    for result in (
+        library_search(movies, days=30, new_days=7, indexed_metadata=metadata),
+        library_search(movies, days=7, new_days=30, indexed_metadata=metadata),
+    ):
+        assert {row["name"] for row in result["recordings"]} == {
+            "Mord mit Aussicht - Neu"
+        }
+    assert library_search(movies, days=30, indexed_metadata=metadata)["total"] == 2
+
+
+def test_a_disabled_new_window_matches_nothing() -> None:
+    """media.new_window_days=0 disables the state: nothing is new."""
+    result = library_search(
+        [recording("SOKO Potsdam - Kalte Fische")],
+        new_days=0,
+        indexed_metadata={},
+    )
+
+    assert result["total"] == 0
+
+
+def test_a_positive_status_filter_matches_name_keyed_marks() -> None:
+    """A status stated under a name work key matches without a TMDB id."""
+    movies = [recording("Alpha - Eins"), recording("Beta - Eins")]
+    seen = {movies[1].path.as_posix()}
+
+    result = library_search(
+        movies,
+        mark_status="gesehen",
+        mark_status_ids=frozenset(),
+        tmdb_of=lambda path: None,
+        status_of_path=lambda path: "gesehen" if path in seen else None,
+        indexed_metadata={},
+    )
+
+    assert result["total"] == 1
+    assert result["recordings"][0]["name"] == "Beta - Eins"
+
+
+def test_the_own_rating_range_matches_name_keyed_marks() -> None:
+    """A rating stated under a name work key matches without a TMDB id."""
+    movies = [recording("Alpha - Eins"), recording("Beta - Eins")]
+    rated = {movies[0].path.as_posix()}
+
+    result = library_search(
+        movies,
+        mark_rating_ids=frozenset(),
+        tmdb_of=lambda path: None,
+        rating_of_path=lambda path: path in rated,
+        indexed_metadata={},
+    )
+
+    assert result["total"] == 1
+    assert result["recordings"][0]["name"] == "Alpha - Eins"
+
+
+def test_not_seen_combines_with_the_own_rating_range() -> None:
+    """not_seen stays the negation of gesehen and cuts the rating set."""
+    movies = [
+        recording("Alpha - Eins"),
+        recording("Beta - Eins"),
+        recording("Gamma - Eins"),
+    ]
+    seen = {movies[0].path.as_posix()}
+    rated = {movies[1].path.as_posix()}
+
+    result = library_search(
+        movies,
+        not_seen=True,
+        status_of_path=lambda path: "gesehen" if path in seen else "schauen",
+        mark_rating_ids=frozenset({2}),
+        tmdb_of=lambda path: 2 if path in rated else None,
+        rating_of_path=lambda path: path in rated,
+        indexed_metadata={},
+    )
+
+    assert {row["name"] for row in result["recordings"]} == {"Beta - Eins"}
+
+
+def test_a_failed_status_resolution_is_reported_not_answered_as_unseen() -> None:
+    """A failed resolution must not silently report every title as unseen."""
+    movies = [recording("Alpha - Eins"), recording("Beta - Eins")]
+
+    result = library_search(
+        movies, not_seen=True, status_of_path=None, indexed_metadata={}
+    )
+
+    assert result["total"] == 2
+    assert "mark_status_error" in result
+
+
 def test_a_library_search_with_hits_carries_no_suggestions() -> None:
     movies = [recording("In aller Freundschaft (1000) - Ringtausch")]
 

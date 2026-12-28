@@ -120,6 +120,48 @@ def test_remove_missing_deletes_stale_paths(tmp_path) -> None:
     assert index.get("/media/Remove.mkv", 2.0) is None
 
 
+def test_update_genres_batch_touches_only_current_rows(tmp_path) -> None:
+    index = LibraryMetadataIndex(tmp_path / "library-metadata.sqlite")
+    index.upsert_batch(
+        [
+            row("/media/Current.mkv", 1.0),
+            row("/media/Replaced.mkv", 1.0),
+        ]
+    )
+
+    index.update_genres_batch(
+        [
+            row(
+                "/media/Current.mkv",
+                1.0,
+                content_genres='["Krimi"]',
+                genre_source="epg",
+                genre_checked=0,
+            ),
+            # The file was replaced after the genre job read it.
+            row(
+                "/media/Replaced.mkv",
+                2.0,
+                content_genres='["Drama"]',
+                genre_source="epg",
+                genre_checked=0,
+            ),
+            # The file was removed after the genre job read it.
+            row(
+                "/media/Removed.mkv",
+                1.0,
+                content_genres='["Dokumentation"]',
+                genre_source="epg",
+                genre_checked=0,
+            ),
+        ]
+    )
+
+    assert index.get("/media/Current.mkv", 1.0)["content_genres"] == '["Krimi"]'
+    assert index.get("/media/Replaced.mkv", 1.0)["content_genres"] is None
+    assert index.get("/media/Removed.mkv", 1.0) is None
+
+
 def test_audio_layouts_map_names_and_series(tmp_path) -> None:
     """The timer rows take the layout from a copy, or from the series' episodes."""
     index = LibraryMetadataIndex(tmp_path / "meta.sqlite")

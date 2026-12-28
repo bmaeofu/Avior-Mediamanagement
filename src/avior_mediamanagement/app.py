@@ -3050,7 +3050,7 @@ class TimerApplication:
         library of thousands of recordings look like an index of names.
         """
         # The rows on screen, so their rating and status can be read at once.
-        target_rows: list[tuple[dict[str, object], str, list[str]]] = []
+        page_rows: list[tuple[dict[str, object], str]] = []
         for key in ("library", "recordings", "pending"):
             rows = result.get(key)
             if not isinstance(rows, list):
@@ -3061,10 +3061,24 @@ class TimerApplication:
                 path_value = row.get("path")
                 if not isinstance(path_value, str) or not path_value:
                     continue
-                # A mark belongs to the work, not the file: the tier suffix is
-                # dropped and Avior's strip patterns apply, so every copy of the
-                # same film or episode answers to the same key.
-                target_rows.append((row, path_value, self.mark_keys(path_value)))
+                page_rows.append((row, path_value))
+        # A mark belongs to the work, not the file: the tier suffix is
+        # dropped and Avior's strip patterns apply, so every copy of the
+        # same film or episode answers to the same key. The keys of the whole
+        # page are built in one metadata query; no per-video file access.
+        candidate_lists = self.mark_keys_many(
+            [
+                (
+                    path_value,
+                    row.get("modified") if isinstance(row.get("modified"), (int, float)) else None,
+                )
+                for row, path_value in page_rows
+            ]
+        )
+        target_rows = [
+            (row, path_value, candidates)
+            for (row, path_value), candidates in zip(page_rows, candidate_lists)
+        ]
 
         if marks_user and target_rows:
             resolved_keys = self.media_marks.resolve_many(
@@ -4886,7 +4900,20 @@ def _run_genre_prefill(
                             }
                         )
 
+        if service.last_library is not library:
+            latest = service.last_library
+            current = {movie.path.as_posix(): movie.modified for movie in latest.movies} if latest else {}
+            updates = [
+                row for row in updates
+                if row["path"] in current and current[row["path"]] == row["video_mtime"]
+            ]
         service.library_metadata.update_genres_batch(updates)
+        # Publish the filled genres into the worker view so they are visible
+        # without a rescan. apply_genre_rows drops rows whose file was
+        # replaced or removed by a parallel scan, and its rows_revision bump
+        # invalidates the series catalog and mark-key caches built from the
+        # old view.
+        service.library_metadata_worker.apply_genre_rows(updates)
         state.update(
             running=False,
             total=len(verdicts) + (len(items) if configured_endpoints else 0),
@@ -5046,6 +5073,73 @@ def _run_series_rating_prefill(
         state["finished_at"] = time.time()
 
 
+def _resolved_marks_by_path(
+    service, mark_user: str, items: Sequence[tuple[str, float | None]]
+) -> tuple[dict[str, str | None], dict[str, float | None]] | None:
+    """The account's stated status and own rating per path, one shared batch.
+
+    Library, overview, chat and the series catalog all resolve marks the same
+    way: the mark keys of every recording are built in one metadata query (no
+    per-file stat) and resolved through the alias table in one read, so a
+    work marked under a name key or an alias matches exactly like one marked
+    by TMDB id. Each item pairs a path with the file mtime the index holds.
+
+    Returns ``(status_by_path, rating_by_path)``; ``None`` when the marks
+    store or the key resolution failed. The caller must not read ``None`` as
+    "nothing is marked" - a not-seen filter would then report every title,
+    the seen ones included.
+    """
+    logger = logging.getLogger(__name__)
+    try:
+        stated = service.media_marks.statuses_by_work_key(mark_user)
+        rated = service.media_marks.ratings_by_work_key(mark_user)
+    except Exception:  # noqa: BLE001 - a DB hiccup must not 500 the listing
+        logger.exception("mark rows could not be read")
+        return None
+    try:
+        candidate_lists = service.mark_keys_many(items)
+        resolved = service.media_marks.resolve_many(mark_user, candidate_lists)
+    except Exception:  # noqa: BLE001 - a DB hiccup must not 500 the listing
+        logger.exception("mark keys could not be resolved")
+        return None
+    paths = [path for path, _modified in items]
+    status_by_path = {
+        path: stated.get(work_key)
+        for path, work_key in zip(paths, resolved, strict=True)
+    }
+    rating_by_path = {
+        path: rated.get(work_key)
+        for path, work_key in zip(paths, resolved, strict=True)
+    }
+    return status_by_path, rating_by_path
+
+
+def _library_mark_filters(service, movies, username, status, minimum, maximum):
+    """Use the same resolved work as the displayed mark, including aliases."""
+    if not username or (not status and minimum is None and maximum is None):
+        return {}
+    resolved = _resolved_marks_by_path(
+        service, username, [(movie.path.as_posix(), movie.modified) for movie in movies]
+    )
+    if resolved is None:
+        raise HTTPException(status_code=503, detail="Persönliche Markierungen nicht verfügbar")
+    statuses, ratings = resolved
+    filters = {"status_of_path": statuses.get, "mark_status": status, "not_seen": status == "not_seen"}
+    if status == "neu":
+        filters.update(
+            mark_status_ids=frozenset(service.works.all_ids()),
+            tmdb_of=service.works.tmdb_for,
+            new_days=service.config.media.new_window_days,
+        )
+    if minimum is not None or maximum is not None:
+        low = minimum if minimum is not None else 1
+        high = maximum if maximum is not None else 5
+        filters["rating_of_path"] = lambda path: (
+            (rating := ratings.get(path)) is not None and low <= rating <= high
+        )
+    return filters
+
+
 def _series_status_maps(
     service, username: str, base, tmdb_by_path: Mapping[str, int]
 ) -> tuple[dict[str, str | None], dict[str, str | None], dict[str, float | None]]:
@@ -5061,8 +5155,6 @@ def _series_status_maps(
     file) contributes no status instead of failing the whole catalog listing.
     The user rating of a series is the median of its episodes' own ratings.
     """
-    stated_by_key = service.media_marks.statuses_by_work_key(username)
-    ratings_by_key = service.media_marks.ratings_by_work_key(username)
     classified_ids = frozenset(service.media_marks.ids_with_any_status(username))
     member_paths = [
         record.path
@@ -5072,26 +5164,14 @@ def _series_status_maps(
     library = service.last_library
     movies = library.movies if library is not None else ()
     modified_by_path = {movie.path.as_posix(): movie.modified for movie in movies}
-    try:
-        candidate_lists = service.mark_keys_many(
-            [(path, modified_by_path.get(path)) for path in member_paths]
-        )
-    except Exception:  # noqa: BLE001 - a failed batch falls back to per-path keys
-        candidate_lists = []
-        for path in member_paths:
-            try:
-                candidate_lists.append(service.mark_keys(path))
-            except Exception:  # noqa: BLE001 - one bad sidecar must not 500 the catalog
-                candidate_lists.append(())
-    resolved_keys = service.media_marks.resolve_many(username, candidate_lists)
-    status_by_path = {
-        path: stated_by_key.get(work_key)
-        for path, work_key in zip(member_paths, resolved_keys, strict=True)
-    }
-    rating_by_path = {
-        path: ratings_by_key.get(work_key)
-        for path, work_key in zip(member_paths, resolved_keys, strict=True)
-    }
+    # The same shared resolution the library page filters with, so a series
+    # filter and a library filter never disagree about one episode's status.
+    resolved = _resolved_marks_by_path(
+        service, username, [(path, modified_by_path.get(path)) for path in member_paths]
+    )
+    if resolved is None:
+        raise RuntimeError("mark resolution failed")
+    status_by_path, rating_by_path = resolved
     status_rank = {
         status: rank
         for rank, status in enumerate(("neu", "schauen", "gesehen", "kein_interesse"))
@@ -6104,57 +6184,11 @@ def create_app(
             raise HTTPException(
                 status_code=400, detail="TMDB-Bewertung von ist größer als bis"
             )
-        if mark_user is None or (
-            min_mark_rating is None and max_mark_rating is None
-        ):
-            mark_rating_ids = None
-        else:
-            mark_rating_ids = service.media_marks.ids_with_rating(
-                mark_user,
-                min_mark_rating if min_mark_rating is not None else 1,
-                max_mark_rating if max_mark_rating is not None else 5,
-            )
-        new_days: int | None = None
-        if mark_user is None or mark_status is None:
-            mark_status_ids = None
-        elif mark_status == "neu":
-            # "New" is the complement: every work of the film database the
-            # account has not classified, restricted to the arrival window.
-            classified = frozenset(service.media_marks.ids_with_any_status(mark_user))
-            mark_status_ids = frozenset(service.works.all_ids()) - classified
-            new_days = service.config.media.new_window_days
-        elif mark_status == "not_seen":
-            # Negation filter: per-recording status != gesehen (resolved
-            # work keys below), combinable with the rating ranges.
-            mark_status_ids = None
-        else:
-            mark_status_ids = frozenset(service.media_marks.status_ids(mark_user, mark_status))
         library = service.last_library
         movies = library.movies if library is not None else ()
-        not_seen_status_by_path: dict[str, str | None] = {}
-        if mark_status == "not_seen" and mark_user is not None:
-            try:
-                stated = service.media_marks.statuses_by_work_key(mark_user)
-                all_paths = [movie.path.as_posix() for movie in movies]
-                try:
-                    candidate_lists = service.mark_keys_many(
-                        [
-                            (movie.path.as_posix(), movie.modified)
-                            for movie in movies
-                        ]
-                    )
-                except Exception:  # noqa: BLE001 - the listing survives without statuses
-                    candidate_lists = [[] for _ in all_paths]
-                resolved = service.media_marks.resolve_many(mark_user, candidate_lists)
-                not_seen_status_by_path = {
-                    path: stated.get(work_key)
-                    for path, work_key in zip(all_paths, resolved, strict=True)
-                }
-            except Exception:  # noqa: BLE001 - listing must survive a DB hiccup
-                logging.getLogger(__name__).exception(
-                    "not-seen status derivation failed; listing without it"
-                )
-                not_seen_status_by_path = {}
+        mark_filters = await asyncio.to_thread(
+            _library_mark_filters, service, movies, mark_user, mark_status, min_mark_rating, max_mark_rating
+        )
         metadata_worker = service.library_metadata_worker
         indexed_count, indexed_total = metadata_worker.progress
         metadata_complete = metadata_worker.complete
@@ -6225,9 +6259,7 @@ def create_app(
                     year_from=year_from,
                     year_to=year_to,
                     episode_patterns=service.config.series.episode_patterns,
-                    mark_status_ids=mark_status_ids,
-                    tmdb_of=service.works.tmdb_for,
-                    new_days=new_days,
+                    **mark_filters,
                     indexed_metadata=metadata_worker.rows,
                     genre_filter=genre,
                     content_genre=content_genre,
@@ -6240,15 +6272,10 @@ def create_app(
                     max_minutes=max_minutes,
                     ratings=service.works.imdb_ratings(),
                     series_ratings=service.series_ratings.all(),
-                    not_seen=mark_status == "not_seen",
-                    status_of_path=(
-                        not_seen_status_by_path.get if not_seen_status_by_path else None
-                    ),
                     min_rating=min_rating,
                     max_rating=max_rating,
                     min_tmdb_rating=min_tmdb_rating,
                     max_tmdb_rating=max_tmdb_rating,
-                    mark_rating_ids=mark_rating_ids,
                 )
 
         result = await asyncio.to_thread(search, limit, offset, sort)
@@ -6469,8 +6496,14 @@ def create_app(
         if mark_user is None or mark_status is None:
             mark_status_ids = None
         elif mark_status == "neu":
-            classified = frozenset(service.media_marks.ids_with_any_status(mark_user))
-            mark_status_ids = frozenset(service.works.all_ids()) - classified
+            if service.config.media.new_window_days <= 0:
+                # media.new_window_days=0 disables the state: nothing is new.
+                mark_status_ids = frozenset()
+            else:
+                classified = frozenset(
+                    service.media_marks.ids_with_any_status(mark_user)
+                )
+                mark_status_ids = frozenset(service.works.all_ids()) - classified
         elif mark_status == "not_seen":
             mark_status_ids = None
         else:
@@ -6519,6 +6552,8 @@ def create_app(
                         "series status derivation failed; listing without statuses"
                     )
                     status_by_path, series_statuses = {}, None
+                    if mark_status or user_rating_from is not None or user_rating_to is not None:
+                        raise HTTPException(status_code=503, detail="Persönliche Markierungen nicht verfügbar")
             return procedures_module.filter_series_catalog(
                 base,
                 mark_status_ids=mark_status_ids,
@@ -7669,55 +7704,12 @@ def create_app(
                 }
             min_mark_rating = optional_float("min_mark_rating")
             max_mark_rating = optional_float("max_mark_rating")
-            if mark_user := username:
-                if min_mark_rating is None and max_mark_rating is None:
-                    mark_rating_ids = None
-                else:
-                    mark_rating_ids = service.media_marks.ids_with_rating(
-                        mark_user,
-                        min_mark_rating if min_mark_rating is not None else 1,
-                        max_mark_rating if max_mark_rating is not None else 5,
-                    )
-            else:
-                mark_rating_ids = None
-            new_days: int | None = None
-            if mark_user is None or mark_status is None:
-                mark_status_ids = None
-            elif mark_status == "neu":
-                classified = frozenset(
-                    service.media_marks.ids_with_any_status(mark_user)
+            try:
+                mark_filters = await asyncio.to_thread(
+                    _library_mark_filters, service, movies, username, mark_status, min_mark_rating, max_mark_rating
                 )
-                mark_status_ids = frozenset(service.works.all_ids()) - classified
-                new_days = service.config.media.new_window_days
-            elif mark_status == "not_seen":
-                mark_status_ids = None
-            else:
-                mark_status_ids = frozenset(
-                    service.media_marks.status_ids(mark_user, mark_status)
-                )
-            not_seen_status_by_path: dict[str, str | None] = {}
-            if mark_status == "not_seen" and mark_user is not None:
-                try:
-                    stated = service.media_marks.statuses_by_work_key(mark_user)
-                    all_paths = [movie.path.as_posix() for movie in movies]
-                    try:
-                        candidate_lists = service.mark_keys_many(
-                            [(movie.path.as_posix(), movie.modified) for movie in movies]
-                        )
-                    except Exception:  # noqa: BLE001 - the search survives without statuses
-                        candidate_lists = [[] for _ in all_paths]
-                    resolved = service.media_marks.resolve_many(
-                        mark_user, candidate_lists
-                    )
-                    not_seen_status_by_path = {
-                        path: stated.get(work_key)
-                        for path, work_key in zip(all_paths, resolved, strict=True)
-                    }
-                except Exception:  # noqa: BLE001 - search must survive a DB hiccup
-                    logging.getLogger(__name__).exception(
-                        "not-seen status derivation failed; chat search without it"
-                    )
-                    not_seen_status_by_path = {}
+            except HTTPException as exc:
+                return {"error": exc.detail, "recordings": []}
             metadata_worker = service.library_metadata_worker
             limit = max(1, min(500, number(arguments.get("limit"), 50)))
             offset = max(0, number(arguments.get("offset"), 0))
@@ -7743,9 +7735,7 @@ def create_app(
                         year_from=optional_int("year_from"),
                         year_to=optional_int("year_to"),
                         episode_patterns=service.config.series.episode_patterns,
-                        mark_status_ids=mark_status_ids,
-                        tmdb_of=service.works.tmdb_for,
-                        new_days=new_days,
+                        **mark_filters,
                         indexed_metadata=metadata_worker.rows,
                         content_genre=optional_text("content_genre"),
                         program_type=optional_text("program_type"),
@@ -7757,17 +7747,10 @@ def create_app(
                         max_minutes=optional_int("max_minutes"),
                         ratings=service.works.imdb_ratings(),
                         series_ratings=service.series_ratings.all(),
-                        not_seen=mark_status == "not_seen",
-                        status_of_path=(
-                            not_seen_status_by_path.get
-                            if not_seen_status_by_path
-                            else None
-                        ),
                         min_rating=min_rating,
                         max_rating=max_rating,
                         min_tmdb_rating=min_tmdb_rating,
                         max_tmdb_rating=max_tmdb_rating,
-                        mark_rating_ids=mark_rating_ids,
                     )
 
             result = await asyncio.to_thread(search)

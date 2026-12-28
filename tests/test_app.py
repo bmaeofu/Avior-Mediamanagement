@@ -6144,8 +6144,102 @@ def test_chat_library_search_passes_every_media_library_filter(
     assert captured["from_date"] == "2026-01-01"
     assert captured["to_date"] == "2026-12-31"
     assert captured["sort"] == "audio-desc"
-    assert captured["mark_status_ids"] is not None
-    assert captured["mark_rating_ids"] is not None
+
+
+def _indexed_movies(service, root: Path, names: list[str]) -> list[str]:
+    movies = []
+    rows = []
+    for name in names:
+        path = root / f"{name}.mkv"
+        path.write_bytes(b"video")
+        modified = path.stat().st_mtime
+        movies.append(MovieFile(
+            path=path, canonical_key=normalize_title(name), aliases=(), year=2020,
+            log_status="unknown", metadata=None, duration_seconds=None, width=None,
+            height=None, audio_codecs=(), audio_channels=(), modified=modified,
+        ))
+        rows.append({
+            "path": path.as_posix(), "video_mtime": modified, "tmdb_scanned": 1,
+            "txt_scanned": 1, "tmdb_id": 42 if name == "Alpha" else None,
+            "series_name": name.split(" - ")[0] if " - " in name else None,
+        })
+    service.last_library = build_index(
+        movies, scanned_roots=(str(root),), root_counts={str(root): len(movies)}
+    )
+    service.library_metadata.upsert_batch(rows)
+    service.library_metadata_worker.apply_rows(rows)
+    return [row["path"] for row in rows]
+
+
+def test_library_and_chat_filter_by_resolved_personal_marks(tmp_path, monkeypatch):
+    import avior_mediamanagement.app as app_module
+
+    app, _ = _movie_db_app(tmp_path, with_chat=True)
+    service = app.state.timer_service
+    chat_results = []
+
+    async def fake_chat(**kwargs):
+        chat_results.append(await kwargs["run_tool"]("library_search", {
+            "mark_status": "not_seen", "min_mark_rating": 5, "max_mark_rating": 5,
+        }))
+        return {"reply": "OK", "tool_calls": [], "served_by": {}}
+
+    monkeypatch.setattr(app_module.chat_module, "chat", fake_chat)
+
+    async def scenario(web):
+        await web.post("/api/auth/login", json={"username": "admin", "password": "startpasswort-1"})
+        alpha, beta, gamma = _indexed_movies(service, tmp_path, ["Alpha", "Beta", "Gamma"])
+        marks = service.media_marks
+        assert service.mark_keys(alpha)[0] == "tmdb:42"
+        marks.bind("admin", "name:previous", ["tmdb:42"])
+        marks.edit("admin", "name:previous", {"status": "gesehen", "rating": 1})
+        beta_key = service.mark_keys(beta)[0]
+        assert beta_key.startswith("name:")
+        marks.edit("admin", beta_key, {"status": "schauen", "rating": 5})
+        marks.edit("other", beta_key, {"status": "gesehen", "rating": 1})
+
+        async def matches(**params):
+            response = await web.get("/api/library", params=params)
+            assert response.status_code == 200, response.text
+            return {row["path"]: row["mark_key"] for row in response.json()["recordings"]}
+
+        assert await matches(mark_status="gesehen", max_mark_rating=1) == {alpha: "name:previous"}
+        assert await matches(mark_status="schauen", min_mark_rating=5) == {beta: beta_key}
+        assert set(await matches(mark_status="not_seen")) == {beta, gamma}
+        assert await matches(mark_status="not_seen", min_mark_rating=1) == {beta: beta_key}
+        response = await web.post("/api/chat", json={"messages": [{"role": "user", "content": "Filme"}]})
+        assert response.status_code == 200, response.text
+        assert [row["path"] for row in chat_results[0]["recordings"]] == [beta]
+
+        def unavailable(*_args):
+            raise OSError("marks unavailable")
+
+        monkeypatch.setattr(marks, "resolve_many", unavailable)
+        failed = await web.get("/api/library", params={"mark_status": "not_seen"})
+        assert failed.status_code == 503
+        assert "Markierungen" in failed.json()["detail"]
+
+    asyncio.run(_run(app, scenario))
+
+
+def test_library_series_keeps_episode_status_and_independent_median(tmp_path):
+    app, _ = _movie_db_app(tmp_path)
+    service = app.state.timer_service
+
+    async def scenario(web):
+        await web.post("/api/auth/login", json={"username": "admin", "password": "startpasswort-1"})
+        paths = _indexed_movies(service, tmp_path, ["Alpha - Eins", "Alpha - Zwei", "Alpha - Drei"])
+        for path, status, rating in zip(paths, ["schauen", "schauen", "gesehen"], [1, None, 4], strict=True):
+            service.media_marks.edit("admin", service.mark_keys(path)[0], {"status": status, "rating": rating})
+        response = await web.get("/api/library/series", params={
+            "mark_status": "not_seen", "user_rating_from": 2.5, "user_rating_to": 2.5,
+        })
+        assert response.status_code == 200, response.text
+        assert [(row["status"], row["user_rating"]) for row in response.json()["series"]] == [
+            ("schauen", 2.5)
+        ]
+
+    asyncio.run(_run(app, scenario))
 
 
 def test_chat_film_db_search_uses_filters_marks_and_user_headers(
@@ -6539,6 +6633,51 @@ def test_auto_fallback_remembers_the_model_that_answered(
     assert zen_models.remembered_model("https://opencode.ai/zen/v1") == "hy4-flash-free"
 
 
+def test_genre_prefill_refreshes_library_and_series_without_rescan(tmp_path, monkeypatch):
+    import avior_mediamanagement.app as app_module
+
+    app, _ = _movie_db_app(tmp_path, require_auth=False)
+    service = app.state.timer_service
+
+    async def scenario(web):
+        paths = _indexed_movies(service, tmp_path, ["Serie - Eins", "Serie - Zwei"])
+        before = service.series_catalog_base()
+        monkeypatch.setattr(app_module, "grounded_genres", lambda *args, **kwargs: {
+            path: (["Drama"], "filmdb") for path in paths
+        })
+        app_module._run_genre_prefill(service, series_tv_genres={})
+        assert not service.genre_prefill.get("error")
+        after = service.series_catalog_base()
+        assert after is not before
+        assert after.rows[0]["content_genres"] == ["Drama"]
+        response = await web.get("/api/library", params={"content_genre": "Drama"})
+        assert {row["path"] for row in response.json()["recordings"]} == set(paths)
+
+    asyncio.run(_run(app, scenario))
+
+
+def test_genre_prefill_does_not_follow_replaced_video(tmp_path, monkeypatch):
+    import avior_mediamanagement.app as app_module
+
+    app, _ = _movie_db_app(tmp_path)
+    service = app.state.timer_service
+    path, = _indexed_movies(service, tmp_path, ["Alpha"])
+    worker = service.library_metadata_worker
+    replacement = {"path": path, "video_mtime": worker.rows[path]["video_mtime"] + 1,
+                   "content_genres": '["Drama"]'}
+
+    def replace_before_verdict(*args, **kwargs):
+        service.library_metadata.upsert_batch([replacement])
+        worker.apply_rows([replacement])
+        return {path: (["Krimi"], "filmdb")}
+
+    monkeypatch.setattr(app_module, "grounded_genres", replace_before_verdict)
+    app_module._run_genre_prefill(service, series_tv_genres={})
+    assert not service.genre_prefill.get("error")
+    assert worker.rows[path]["content_genres"] == '["Drama"]'
+    assert service.library_metadata.get(path, replacement["video_mtime"])["content_genres"] == '["Drama"]'
+
+
 def test_genre_prefill_writes_grounded_rows(monkeypatch) -> None:
     import avior_mediamanagement.app as app_module
     from types import SimpleNamespace
@@ -6548,6 +6687,7 @@ def test_genre_prefill_writes_grounded_rows(monkeypatch) -> None:
         last_library=SimpleNamespace(movies=[]),
         library_metadata_worker=SimpleNamespace(
             lock=threading.RLock(),
+            apply_genre_rows=lambda _updates: None,
             rows={"/media/tv/Film.mkv": {"video_mtime": 1.0}},
         ),
         works=SimpleNamespace(path_genres=lambda: {}),
@@ -6621,6 +6761,7 @@ def test_genre_prefill_retries_cached_empty_llm_result(monkeypatch) -> None:
         last_library=SimpleNamespace(movies=[SimpleNamespace(path=Path(path))]),
         library_metadata_worker=SimpleNamespace(
             lock=threading.RLock(),
+            apply_genre_rows=lambda _updates: None,
             rows={path: {"video_mtime": 1.0}},
         ),
         works=SimpleNamespace(path_genres=lambda: {}),
@@ -6775,6 +6916,7 @@ def test_genre_prefill_asks_llm_for_unresolved_film(monkeypatch) -> None:
         last_library=SimpleNamespace(movies=[SimpleNamespace(path=Path(path))]),
         library_metadata_worker=SimpleNamespace(
             lock=threading.RLock(),
+            apply_genre_rows=lambda _updates: None,
             rows={path: {"video_mtime": 1.0, "info_line": "Krimiserie"}},
         ),
         works=SimpleNamespace(path_genres=lambda: {}),
@@ -6820,6 +6962,7 @@ def test_genre_prefill_does_not_cache_failed_llm_batch(monkeypatch) -> None:
         last_library=SimpleNamespace(movies=[SimpleNamespace(path=Path(path))]),
         library_metadata_worker=SimpleNamespace(
             lock=threading.RLock(),
+            apply_genre_rows=lambda _updates: None,
             rows={path: {"video_mtime": 1.0}},
         ),
         works=SimpleNamespace(path_genres=lambda: {}),
