@@ -1189,6 +1189,126 @@ def test_a_mediathek_question_without_a_tool_call_is_sent_back_once() -> None:
     assert "1 Fantasy-Angebot" in result["reply"]
 
 
+def test_a_host_that_answers_after_a_short_timeout_is_not_listed_as_skipped() -> None:
+    calls = 0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise httpx.ReadTimeout("slow first try", request=request)
+        return httpx.Response(
+            200,
+            json={"choices": [{"message": {"content": "Fertig.", "tool_calls": []}}]},
+        )
+
+    async def run() -> dict[str, object]:
+        transport = httpx.MockTransport(handler)
+        async with httpx.AsyncClient(transport=transport) as client:
+            return await chat(
+                endpoints=[
+                    {
+                        "base_url": "http://model/v1",
+                        "model": "m",
+                        "api": "openai",
+                        "timeout_seconds": 1.0,
+                        "slow_timeout_seconds": 1.0,
+                    }
+                ],
+                messages=[{"role": "user", "content": "Hallo"}],
+                run_tool=lambda name, arguments: _no_tool(name, arguments),
+                client=client,
+            )
+
+    result = asyncio.run(run())
+
+    assert result["reply"] == "Fertig."
+    assert result["skipped"] == []
+
+
+def test_gemini_is_not_handed_foreign_tool_history_after_a_timeout() -> None:
+    primary_calls = 0
+    gemini_calls = 0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal primary_calls, gemini_calls
+        if "generativelanguage.googleapis.com" in request.url.host:
+            gemini_calls += 1
+            return httpx.Response(200, json={"choices": [{"message": {"content": "x"}}]})
+        primary_calls += 1
+        if primary_calls == 1:
+            return httpx.Response(
+                200,
+                json={
+                    "choices": [
+                        {
+                            "message": {
+                                "content": "",
+                                "tool_calls": [
+                                    {
+                                        "id": "call-1",
+                                        "type": "function",
+                                        "function": {
+                                            "name": "mediathek_search",
+                                            "arguments": '{"type": "Spielfilm"}',
+                                        },
+                                    }
+                                ],
+                            }
+                        }
+                    ]
+                },
+            )
+        if primary_calls == 2:
+            raise httpx.ReadTimeout("slow primary", request=request)
+        return httpx.Response(
+            200,
+            json={
+                "choices": [
+                    {
+                        "message": {
+                            "content": "Antwort vom primären Host.",
+                            "tool_calls": [],
+                        }
+                    }
+                ]
+            },
+        )
+
+    async def run_tool(_name: str, _arguments: dict[str, object]) -> dict[str, object]:
+        return {"total": 2, "rows": []}
+
+    async def run() -> dict[str, object]:
+        transport = httpx.MockTransport(handler)
+        async with httpx.AsyncClient(transport=transport) as client:
+            return await chat(
+                endpoints=[
+                    {
+                        "base_url": "http://primary/v1",
+                        "model": "nvidia/nemotron",
+                        "api": "openai",
+                        "timeout_seconds": 1.0,
+                        "slow_timeout_seconds": 1.0,
+                    },
+                    {
+                        "base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
+                        "model": "gemini-3.5-flash-lite",
+                        "api": "openai",
+                    },
+                ],
+                messages=[{"role": "user", "content": "Welche Spielfilme?"}],
+                run_tool=run_tool,
+                client=client,
+            )
+
+    result = asyncio.run(run())
+
+    assert result["reply"] == "Antwort vom primären Host."
+    assert primary_calls == 3
+    assert gemini_calls == 0
+    assert result["skipped"] == []
+
+
 def test_a_trimmed_series_result_keeps_the_newest_recordings() -> None:
     result = {
         "series": "SOKO 5113",

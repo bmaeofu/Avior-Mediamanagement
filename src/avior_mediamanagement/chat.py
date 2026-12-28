@@ -1238,6 +1238,12 @@ def _attempt_tools(
     return [entry for entry in base if entry["function"]["name"] != "query"]
 
 
+def _requires_thought_signature(endpoint: Mapping[str, object]) -> bool:
+    base = str(endpoint.get("base_url") or "").casefold()
+    model = str(endpoint.get("model") or "").casefold()
+    return "generativelanguage.googleapis.com" in base or model.startswith("gemini")
+
+
 def _required_tool(question: str, tool_names: set[str]) -> str | None:
     """A question that names a source must not be answered without its tool."""
     text = (question or "").casefold()
@@ -1307,6 +1313,7 @@ async def chat(
     # A host that failed is named in the answer: a silent fallback leaves the
     # operator wondering why the configured primary never answered.
     skipped: list[dict[str, object]] = []
+    active_endpoint: Mapping[str, object] | None = None
 
     def remember_skip(endpoint: Mapping[str, object], error: Exception) -> None:
         entry = {
@@ -1316,6 +1323,16 @@ async def chat(
         }
         if entry not in skipped:
             skipped.append(entry)
+
+    def forget_skip(endpoint: Mapping[str, object]) -> None:
+        skipped[:] = [
+            entry
+            for entry in skipped
+            if not (
+                entry.get("base_url") == endpoint.get("base_url")
+                and entry.get("model") == endpoint.get("model")
+            )
+        ]
 
     own_client = client is None
     http = client or httpx.AsyncClient(timeout=slow_timeout)
@@ -1359,9 +1376,19 @@ async def chat(
                         budget = (
                             float(endpoint.get("timeout_seconds") or timeout)
                             if measured <= 0
-                            else min(host_slow, max(5.0, 2.5 * measured))
+                            else min(host_slow, max(10.0, 2.5 * measured))
                         )
                     started = time.monotonic()
+                    if (
+                        executed
+                        and active_endpoint is not None
+                        and endpoint is not active_endpoint
+                        and _requires_thought_signature(endpoint)
+                    ):
+                        # Gemini rejects foreign functionCall parts without its
+                        # thought_signature; keep provider-specific tool history
+                        # on the provider that created it and retry that host.
+                        continue
                     trial = _attempt_tools(
                         tools, endpoint, allow_queries, query_used
                     )
@@ -1374,7 +1401,9 @@ async def chat(
                             _failed(endpoint)
                         continue
                     _remember(endpoint, time.monotonic() - started)
+                    forget_skip(endpoint)
                     active = index
+                    active_endpoint = endpoint
                     chosen_tools = trial
                     break
                 if choice is not None:
