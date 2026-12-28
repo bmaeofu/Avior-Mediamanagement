@@ -15,7 +15,7 @@ describe("streamPlaybackTarget", () => {
 
   it.each(["http", "https"])("opens VLC with the browser's %s scheme and port", (scheme) => {
     expect(streamPlaybackTarget(path, `${scheme}://media.example:8080`, android)).toBe(
-      `intent://media.example:8080${path}#Intent;scheme=${scheme};type=video/mp2t;package=org.videolan.vlc;end`,
+      `intent://media.example:8080${path}#Intent;scheme=${scheme};type=video/*;package=org.videolan.vlc;end`,
     );
   });
 

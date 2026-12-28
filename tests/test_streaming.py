@@ -4,13 +4,15 @@ from __future__ import annotations
 
 import os
 import re
+import shutil
+import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
-from fastapi.responses import StreamingResponse
 
 from avior_mediamanagement import app as app_module
+from avior_mediamanagement import stream_grants
 from avior_mediamanagement.auth import ROLE_ADMIN, ROLE_RO, ROLE_TI
 from avior_mediamanagement.library import build_index, index_entry
 from tests.test_auth import ADMIN_PASSWORD, make_app, run
@@ -41,14 +43,7 @@ def playback(tmp_path: Path, monkeypatch):
             return cls.instant.astimezone(tz) if tz else cls.instant.replace(tzinfo=None)
 
     monkeypatch.setattr(app_module, "datetime", Clock)
-    starts = []
-
-    async def response(username, path):
-        starts.append((username, Path(path)))
-        return StreamingResponse(iter([b"transport stream"]), media_type="video/mp2t")
-
-    monkeypatch.setattr(service.stream_manager, "response", response)
-    return app, movie, starts, Clock
+    return app, movie, Clock
 
 
 async def login(app, web, role=ROLE_TI, mode="http"):
@@ -70,8 +65,8 @@ async def issue(web, path: Path) -> str:
 
 
 @pytest.mark.parametrize("role", [ROLE_ADMIN, ROLE_TI])
-def test_player_can_probe_then_start_once_without_a_cookie(playback, role):
-    app, movie, starts, _ = playback
+def test_player_can_probe_and_seek_without_a_cookie(playback, role):
+    app, movie, _ = playback
 
     async def scenario(web):
         await login(app, web, role)
@@ -81,19 +76,31 @@ def test_player_can_probe_then_start_once_without_a_cookie(playback, role):
         probe = await web.head(url)
         assert probe.status_code == 200
         assert not probe.content
-        assert (await web.get(url, headers={"Range": "bytes=12-"})).status_code == 416
-        assert not starts
-        stream = await web.get(url, headers={"Range": "bytes=0-"})
-        assert stream.status_code == 200
-        assert stream.content == b"transport stream"
-        assert (await web.get(url)).status_code == 404
-        assert starts == [(role, movie)]
+        assert probe.headers["content-length"] == "5"
+        assert probe.headers["content-type"] == "video/x-matroska"
+        assert probe.headers["accept-ranges"] == "bytes"
+        invalid = await web.get(url, headers={"Range": "bytes=12-"})
+        assert invalid.status_code == 416
+        assert invalid.headers["content-range"] == "bytes */5"
+        stream = await web.get(url)
+        assert stream.status_code == 200 and stream.content == b"video"
+        assert stream.headers["cache-control"] == "no-store"
+        assert stream.headers["content-encoding"] == "identity"
+        for requested, expected, span in [
+            ("0-", b"video", "0-4"), ("3-", b"eo", "3-4"),
+            ("1-2", b"id", "1-2"), ("-3", b"deo", "2-4"),
+        ]:
+            response = await web.get(url, headers={"Range": f"bytes={requested}"})
+            assert response.status_code == 206
+            assert response.content == expected
+            assert response.headers["content-range"] == f"bytes {span}/5"
+            assert int(response.headers["content-length"]) == len(expected)
 
     run(app, scenario)
 
 
 def test_only_exact_player_requests_bypass_login(playback):
-    app, _, starts, _ = playback
+    app, _, _ = playback
 
     async def scenario(web):
         unknown = STREAM + "a" * 43
@@ -102,26 +109,24 @@ def test_only_exact_player_requests_bypass_login(playback):
         assert (await web.post(unknown)).status_code == 401
         for path in (STREAM, unknown[:-1], unknown + "b", unknown[:-1] + ".", unknown + "/extra"):
             assert (await web.get(path)).status_code == 401
-        assert not starts
 
     run(app, scenario)
 
 
 @pytest.mark.parametrize(("role", "mode"), [(ROLE_RO, "http"), (ROLE_TI, "smb")])
 def test_only_http_accounts_with_library_access_can_issue_grants(playback, role, mode):
-    app, movie, starts, _ = playback
+    app, movie, _ = playback
 
     async def scenario(web):
         await login(app, web, role, mode)
         assert (await web.post(TOKEN, json={"path": movie.as_posix()})).status_code == 403
-        assert not starts
 
     run(app, scenario)
 
 
 @pytest.mark.parametrize("change", ["role", "mode", "deleted", "auth_disabled"])
 def test_player_rechecks_access_after_issue(playback, change):
-    app, movie, starts, _ = playback
+    app, movie, _ = playback
 
     async def scenario(web):
         await login(app, web)
@@ -137,13 +142,12 @@ def test_player_rechecks_access_after_issue(playback, change):
             app.state.auth.require_auth = False
             assert (await web.post(TOKEN, json={"path": movie.as_posix()})).status_code == 403
         assert (await web.get(url)).status_code == 403
-        assert not starts
 
     run(app, scenario)
 
 
 def test_window_is_half_open_in_service_timezone_for_issue_and_start(playback):
-    app, movie, starts, clock = playback
+    app, movie, clock = playback
 
     async def scenario(web):
         await login(app, web)
@@ -159,13 +163,84 @@ def test_window_is_half_open_in_service_timezone_for_issue_and_start(playback):
         assert (await web.post(TOKEN, json={"path": movie.as_posix()})).status_code == 403
         web.cookies.clear()
         assert (await web.get(url)).status_code == 403
-        assert not starts
+
+    run(app, scenario)
+
+
+def test_only_started_sessions_can_seek_after_window_and_expire_when_idle(playback, monkeypatch):
+    app, movie, clock = playback
+    now = 0.0
+    monkeypatch.setattr(stream_grants, "monotonic", lambda: now)
+
+    async def scenario(web):
+        nonlocal now
+        await login(app, web)
+        url = await issue(web, movie)
+        unused = await issue(web, movie)
+        assert (await web.get(unused, headers={"Range": "bytes=20-"})).status_code == 416
+        assert (await web.get(url, headers={"Range": "bytes=0-1"})).content == b"vi"
+        clock.instant = clock.instant.replace(hour=21)
+        now = 10
+        assert (await web.get(unused, headers={"Range": "bytes=1-"})).status_code == 403
+        assert (await web.get(url, headers={"Range": "bytes=2-"})).content == b"deo"
+        now = 70
+        assert (await web.head(unused)).status_code == 404
+        assert (await web.get(url, headers={"Range": "bytes=1-"})).content == b"ideo"
+        now += 300
+        assert (await web.get(url, headers={"Range": "bytes=0-"})).status_code == 404
+
+    run(app, scenario)
+
+
+@pytest.mark.skipif(not shutil.which("ffmpeg"), reason="FFmpeg needed to generate the AV1 fixture")
+def test_av1_mkv_is_delivered_byte_for_byte_without_media_tools(playback, monkeypatch):
+    app, movie, _ = playback
+    subprocess.run([
+        "ffmpeg", "-v", "error", "-nostdin", "-y",
+        "-f", "lavfi", "-i", "testsrc2=size=128x96:rate=5:duration=1",
+        "-c:v", "libaom-av1", "-cpu-used", "8", str(movie),
+    ], check=True, timeout=15)
+    app.state.timer_service.last_library = build_index(
+        (index_entry(movie, modified=movie.stat().st_mtime),),
+        scanned_roots=(str(movie.parent),), root_counts={str(movie.parent): 1},
+    )
+    monkeypatch.setenv("PATH", "")
+
+    async def scenario(web):
+        await login(app, web)
+        url = await issue(web, movie)
+        web.cookies.clear()
+        assert (await web.get(url)).content == movie.read_bytes()
+        assert (await web.get(url, headers={"Range": "bytes=-256"})).content == movie.read_bytes()[-256:]
+
+    run(app, scenario)
+
+
+def test_mp4_bytes_are_unchanged_and_access_is_rechecked_on_seek(playback):
+    app, movie, _ = playback
+    path = movie.with_suffix(".mp4")
+    data = bytes(range(256)) * 1024
+    path.write_bytes(data)
+    service = app.state.timer_service
+    service.last_library = build_index(
+        (index_entry(path, modified=path.stat().st_mtime),),
+        scanned_roots=(str(path.parent),), root_counts={str(path.parent): 1},
+    )
+
+    async def scenario(web):
+        await login(app, web)
+        url = await issue(web, path)
+        response = await web.get(url, headers={"Range": "bytes=65000-200000"})
+        assert response.headers["content-type"] == "video/mp4"
+        assert response.content == data[65000:200001]
+        app.state.users.set_play_mode(ROLE_TI, "smb")
+        assert (await web.get(url, headers={"Range": "bytes=1-"})).status_code == 403
 
     run(app, scenario)
 
 
 def test_grant_requires_a_scan_and_an_indexed_file(playback):
-    app, movie, starts, _ = playback
+    app, movie, _ = playback
     unknown = movie.with_name("Not scanned.mkv")
     unknown.write_bytes(b"other video")
 
@@ -175,14 +250,13 @@ def test_grant_requires_a_scan_and_an_indexed_file(playback):
             assert (await web.post(TOKEN, json={"path": path})).status_code == 404
         app.state.timer_service.last_library = None
         assert (await web.post(TOKEN, json={"path": movie.as_posix()})).status_code == 409
-        assert not starts
 
     run(app, scenario)
 
 
 @pytest.mark.parametrize("change", ["changed", "deleted"])
 def test_stale_index_entries_fail_at_issue_and_at_player_start(playback, change):
-    app, movie, starts, _ = playback
+    app, movie, _ = playback
 
     async def scenario(web):
         await login(app, web)
@@ -196,13 +270,12 @@ def test_stale_index_entries_fail_at_issue_and_at_player_start(playback, change)
         web.cookies.clear()
         assert (await web.head(url)).status_code == 404
         assert (await web.get(url)).status_code == 404
-        assert not starts
 
     run(app, scenario)
 
 
 def test_pending_playback_requires_a_recognized_pool_recording(playback, tmp_path):
-    app, _, starts, _ = playback
+    app, _, _ = playback
     pool = tmp_path / "recording"
     pool.mkdir()
     recording = pool_file(pool, "Sommer auf Asphalt_2026-11-09-20-13-06-Das Erste HD (AC3,deu)")
@@ -217,7 +290,9 @@ def test_pending_playback_requires_a_recognized_pool_recording(playback, tmp_pat
         assert (await web.post(TOKEN, json={"path": unknown.as_posix()})).status_code == 404
         url = await issue(web, recording)
         web.cookies.clear()
-        assert (await web.get(url)).status_code == 200
-        assert starts == [(ROLE_TI, recording)]
+        response = await web.get(url)
+        assert response.status_code == 200
+        assert response.headers["content-type"] == "video/mp2t"
+        assert response.content == recording.read_bytes()
 
     run(app, scenario)

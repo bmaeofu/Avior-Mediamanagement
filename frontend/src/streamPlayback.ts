@@ -9,7 +9,7 @@ export function streamPlaybackTarget(relativeUrl: string, origin: string, userAg
   }
 
   if (/android/i.test(userAgent)) {
-    return `intent://${url.host}${url.pathname}#Intent;scheme=${url.protocol.slice(0, -1)};type=video/mp2t;package=org.videolan.vlc;end`;
+    return `intent://${url.host}${url.pathname}#Intent;scheme=${url.protocol.slice(0, -1)};type=video/*;package=org.videolan.vlc;end`;
   }
   if (/windows/i.test(userAgent)) {
     return `dvbplayweb://play?url=${encodeURIComponent(url.href)}`;

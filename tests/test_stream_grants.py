@@ -5,40 +5,26 @@ from avior_mediamanagement.serve import StreamLogFilter
 from avior_mediamanagement.stream_grants import StreamGrants
 
 
-def test_grant_allows_only_one_early_disconnect_retry(tmp_path, monkeypatch):
+def test_session_is_bound_to_player_and_bounded_even_while_seeking(tmp_path, monkeypatch):
     now = 0.0
-    monkeypatch.setattr(stream_grants, 'monotonic', lambda: now)
+    monkeypatch.setattr(stream_grants, "monotonic", lambda: now)
     store = StreamGrants()
-    path = tmp_path / 'recording.ts'
-    path.write_bytes(b'video')
-    token = store.issue('anna', 'created', path, path.stat())
-    grant = store.lookup(token)
-    assert grant.username == 'anna' and grant.path == path
-    assert store.start(token, grant)
-    assert not store.start(token, grant)
-    now = 1.0
-    store.finish(token, grant, completed=False)
-    assert store.start(token, grant)
-    store.finish(token, grant, completed=False)
-    assert store.lookup(token) is None
-
-
-def test_completed_late_and_expired_grants_never_restart(tmp_path, monkeypatch):
-    now = 0.0
-    monkeypatch.setattr(stream_grants, 'monotonic', lambda: now)
-    store = StreamGrants()
-    path = tmp_path / 'recording.ts'
-    path.write_bytes(b'video')
-    for completed, elapsed in [(True, 1), (False, 5)]:
-        token = store.issue('anna', 'created', path, path.stat())
-        grant = store.lookup(token)
-        assert store.start(token, grant)
-        now += elapsed
-        store.finish(token, grant, completed=completed)
-        assert store.lookup(token) is None
-    token = store.issue('anna', 'created', path, path.stat())
-    now += store.ttl_seconds
-    assert store.lookup(token) is None
+    path = tmp_path / "recording.ts"
+    path.write_bytes(b"video")
+    token = store.issue("anna", "created", path, path.stat())
+    grant = store.lookup(token, "client")
+    assert grant.username == "anna" and grant.path == path
+    grant.begin("client")
+    assert store.lookup(token, "other") is None
+    now = 600
+    assert store.lookup(token, "client") is grant
+    grant.end()
+    now += 299
+    assert store.lookup(token, "client") is grant
+    grant.begin("client")
+    now = store.session_seconds
+    assert store.lookup(token, "client") is None
+    grant.end()
 
 
 def test_stream_token_is_redacted_in_access_and_error_logs():

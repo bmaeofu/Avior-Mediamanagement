@@ -350,8 +350,8 @@ from .mediathek import (
 )
 from . import mediathek_taxonomy as mediathek_taxonomy
 from .auth import ROLE_ADMIN, ROLE_RO, ROLE_TI, User, UserStore, within_play_window
-from .stream_grants import Playback, StreamGrants
-from .streaming import StreamManager
+from .stream_grants import StreamGrants
+from .streaming import MEDIA_TYPES, Playback
 from .auth_service import (
     ACCESS as ACCESS,
     AuthService,
@@ -1287,7 +1287,6 @@ class TimerApplication:
         self.phase_detail: str = ""
         self.phase_since: datetime | None = None
         self._closed = False
-        self.stream_manager = StreamManager()
         self.stream_grants = StreamGrants()
 
     def bump_decisions(self) -> None:
@@ -1355,7 +1354,6 @@ class TimerApplication:
         if self._closed:
             return
         self._closed = True
-        await self.stream_manager.close()
         await self.library_metadata_worker.stop()
         if self.llm is not None and hasattr(self.llm, "close"):
             await self.llm.close()
@@ -6106,11 +6104,13 @@ def create_app(
 
 
 
-    def authorize_stream(user: User | None) -> User:
+    def authorize_stream(user: User | None, *, starting: bool) -> User:
         if not auth.require_auth or user is None or user.role not in {ROLE_ADMIN, ROLE_TI} or (
             user.play_mode != "http" or user.must_change_password or auth.is_password_expired(user)
         ):
             raise HTTPException(status_code=403, detail="HTTP-Wiedergabe nicht erlaubt")
+        if not starting:
+            return user
         now = datetime.now(ZoneInfo(service.config.timer.timezone)).time()
         if not within_play_window(now, user.play_window_start, user.play_window_end):
             raise HTTPException(
@@ -6126,7 +6126,7 @@ def create_app(
         movie = library.by_path.get(value)
         if movie is None:
             movie = next((entry for entry in service.pending_movies() if entry.path.as_posix() == value), None)
-        if movie is not None:
+        if movie is not None and movie.path.suffix.lower() in MEDIA_TYPES:
             path = movie.path
             try:
                 info = path.stat(follow_symlinks=False)
@@ -6138,7 +6138,7 @@ def create_app(
 
     @app.post("/api/library/stream-token")
     async def stream_token(payload: StreamTokenRequest, request: Request):
-        user = authorize_stream(auth.current_user(request))
+        user = authorize_stream(auth.current_user(request), starting=True)
         path, info = await asyncio.to_thread(stream_file, payload.path)
         grants = service.stream_grants
         token = grants.issue(user.username, user.created_at, path, info)
@@ -6150,36 +6150,25 @@ def create_app(
     @app.api_route("/api/library/stream/{token}", methods=["HEAD", "GET"])
     async def library_stream(token: str, request: Request):
         grants = service.stream_grants
-        grant = grants.lookup(token)
+        client = request.client.host if request.client else ""
+        grant = grants.lookup(token, client)
         unavailable = HTTPException(status_code=404, detail="Stream nicht gefunden oder abgelaufen")
         if grant is None:
             raise unavailable
-        # A player may close its initial format probe and immediately reopen
-        # the URL while the first remux is still being reaped.
-        if grant.active and request.method == "GET":
-            try:
-                await asyncio.wait_for(grant.released.wait(), timeout=grants.reconnect_seconds)
-            except TimeoutError:
-                raise unavailable from None
-        path, info = await asyncio.to_thread(stream_file, grant.path.as_posix())
-        if not os.path.samestat(info, grant.file) or info.st_mtime_ns != grant.file.st_mtime_ns or info.st_size != grant.file.st_size:
+        _, info = await asyncio.to_thread(stream_file, grant.path.as_posix())
+        if (
+            not os.path.samestat(info, grant.file)
+            or info.st_mtime_ns != grant.file.st_mtime_ns
+            or info.st_size != grant.file.st_size
+        ):
             raise unavailable
-        user = authorize_stream(await asyncio.to_thread(auth.users.get, grant.username))
-        if user.created_at != grant.account_created or grants.lookup(token) is not grant:
+        account = await asyncio.to_thread(auth.users.get, grant.username)
+        if grants.lookup(token, client) is not grant:
             raise unavailable
-        headers = {"Cache-Control": "no-store", "Accept-Ranges": "none"}
-        if request.headers.get("range", "bytes=0-") != "bytes=0-":
-            raise HTTPException(status_code=416, detail="Spulen nicht unterstützt", headers=headers)
-        if request.method == "HEAD":
-            return Response(media_type="video/mp2t", headers=headers)
-        if not grants.start(token, grant):
+        user = authorize_stream(account, starting=grant.client is None)
+        if user.created_at != grant.account_created:
             raise unavailable
-        try:
-            stream = await service.stream_manager.response(user.username, path)
-        except BaseException:
-            grants.finish(token, grant, completed=True)
-            raise
-        return Playback(grants, token, grant, stream)
+        return Playback(grant, client)
 
     @app.get("/api/library")
     async def get_library(
