@@ -8,6 +8,7 @@ import shutil
 import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
+from urllib.parse import quote
 
 import pytest
 
@@ -26,7 +27,7 @@ STREAM = "/api/library/stream/"
 def playback(tmp_path: Path, monkeypatch):
     app = make_app(tmp_path)
     service = app.state.timer_service
-    movie = tmp_path / "library" / "Über den Wolken.mkv"
+    movie = tmp_path / "library" / "Über den Wolken #1 & 100%.mkv"
     movie.parent.mkdir()
     movie.write_bytes(b"video")
     root = str(movie.parent)
@@ -59,7 +60,9 @@ async def issue(web, path: Path) -> str:
     result = await web.post(TOKEN, json={"path": path.as_posix()})
     assert result.status_code == 200, result.text
     grant = result.json()
-    assert re.fullmatch(STREAM + r"[A-Za-z0-9_-]{43}", grant["url"])
+    prefix, filename = grant["url"].rsplit("/", 1)
+    assert re.fullmatch(STREAM + r"[A-Za-z0-9_-]{43}", prefix)
+    assert filename == quote(path.name)
     assert grant["expires_in"] > 0
     return grant["url"]
 
@@ -73,6 +76,8 @@ def test_player_can_probe_and_seek_without_a_cookie(playback, role):
         url = await issue(web, movie)
         web.cookies.clear()
         assert (await web.post(TOKEN, json={"path": movie.as_posix()})).status_code == 401
+        wrong_name = url.rsplit("/", 1)[0] + "/Other.mkv"
+        assert (await web.get(wrong_name)).status_code == 404
         probe = await web.head(url)
         assert probe.status_code == 200
         assert not probe.content
@@ -103,11 +108,12 @@ def test_only_exact_player_requests_bypass_login(playback):
     app, _, _ = playback
 
     async def scenario(web):
-        unknown = STREAM + "a" * 43
+        prefix = STREAM + "a" * 43
+        unknown = prefix + "/Film.mkv"
         assert (await web.get(unknown)).status_code == 404
         assert (await web.head(unknown)).status_code == 404
         assert (await web.post(unknown)).status_code == 401
-        for path in (STREAM, unknown[:-1], unknown + "b", unknown[:-1] + ".", unknown + "/extra"):
+        for path in (STREAM, prefix, prefix[:-1] + "/Film.mkv", prefix + "b/Film.mkv", unknown + "/extra"):
             assert (await web.get(path)).status_code == 401
 
     run(app, scenario)

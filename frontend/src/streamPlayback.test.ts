@@ -2,14 +2,15 @@ import { describe, expect, it } from "vitest";
 import { streamPlaybackTarget } from "./streamPlayback";
 
 const token = `Az0_${"b".repeat(38)}-`;
-const path = `/api/library/stream/${token}`;
+const prefix = `/api/library/stream/${token}`;
+const path = `${prefix}/%C3%9Cber%20den%20Wolken%20%231%20%26%20100%25.mkv`;
 const windows = "Mozilla/5.0 (Windows NT 10.0; Win64; x64)";
 const android = "Mozilla/5.0 (Linux; Android 14)";
 
 describe("streamPlaybackTarget", () => {
   it.each(["http", "https"])("passes the %s stream to MPC-HC as one encoded URL", (scheme) => {
     expect(streamPlaybackTarget(path, `${scheme}://media.example:8443`, windows)).toBe(
-      `dvbplayweb://play?url=${scheme}%3A%2F%2Fmedia.example%3A8443%2Fapi%2Flibrary%2Fstream%2F${token}`,
+      `dvbplayweb://play?url=${scheme}%3A%2F%2Fmedia.example%3A8443%2Fapi%2Flibrary%2Fstream%2F${token}%2F%25C3%259Cber%2520den%2520Wolken%2520%25231%2520%2526%2520100%2525.mkv`,
     );
   });
 
@@ -24,6 +25,11 @@ describe("streamPlaybackTarget", () => {
     `//other.example${path}`,
     `/other/..${path}`,
     `/api/library/other/${token}`,
+    prefix,
+    `${prefix.slice(0, -1)}/Film.mkv`,
+    `${prefix}/..`,
+    `${prefix}/%2E%2E%2FFilm.mkv`,
+    `${prefix}/sub%5Cfilm.mkv`,
     path.slice(0, -1),
     `${path}x`,
     `${path.slice(0, -1)}+`,

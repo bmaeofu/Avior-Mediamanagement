@@ -1,6 +1,7 @@
 export function streamPlaybackTarget(relativeUrl: string, origin: string, userAgent: string): string {
   // Validate before URL parsing can normalize traversal segments or strip whitespace.
-  if (!/^\/api\/library\/stream\/[A-Za-z0-9_-]{43}$/.test(relativeUrl)) {
+  const streamPath = /^\/api\/library\/stream\/[A-Za-z0-9_-]{43}\/(?:[\w.~-]|%(?!2f|5c)[0-9a-f]{2})+\.(?:mkv|mp4|ts)$/i;
+  if (!streamPath.test(relativeUrl)) {
     throw new Error("Invalid library stream URL.");
   }
   const url = new URL(relativeUrl, origin);

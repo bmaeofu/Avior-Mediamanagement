@@ -5911,17 +5911,17 @@ def create_app(
         grants = service.stream_grants
         token = grants.issue(user.username, user.created_at, path, info)
         return JSONResponse(
-            {"url": f"/api/library/stream/{token}", "expires_in": grants.ttl_seconds},
+            {"url": f"/api/library/stream/{token}/{quote(path.name)}", "expires_in": grants.ttl_seconds},
             headers={"Cache-Control": "no-store"},
         )
 
-    @app.api_route("/api/library/stream/{token}", methods=["HEAD", "GET"])
-    async def library_stream(token: str, request: Request):
+    @app.api_route("/api/library/stream/{token}/{filename}", methods=["HEAD", "GET"])
+    async def library_stream(token: str, filename: str, request: Request):
         grants = service.stream_grants
         client = request.client.host if request.client else ""
         grant = grants.lookup(token, client)
         unavailable = HTTPException(status_code=404, detail="Stream nicht gefunden oder abgelaufen")
-        if grant is None:
+        if grant is None or filename != grant.path.name:
             raise unavailable
         _, info = await asyncio.to_thread(stream_file, grant.path.as_posix())
         if (

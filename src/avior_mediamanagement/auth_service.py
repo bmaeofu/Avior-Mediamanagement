@@ -448,7 +448,7 @@ class AuthService:
         if not self.require_auth:
             return await call_next(request)
         if request.method in {"GET", "HEAD"} and re.fullmatch(
-            r"/api/library/stream/[A-Za-z0-9_-]{43}", request.url.path
+            r"/api/library/stream/[A-Za-z0-9_-]{43}/[^/\\]+", request.scope["path"]
         ):
             return await call_next(request)
         path = request.url.path.rstrip("/") or "/"
