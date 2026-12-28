@@ -1018,62 +1018,149 @@ def test_discrepancy_context_contains_facts_not_derived_scores(monkeypatch) -> N
         assert derived not in context
 
 
-def test_scrape_recommendation_job_caches_results(monkeypatch) -> None:
+def _recommendation_service(monkeypatch, *titles):
     from types import SimpleNamespace
 
     import avior_mediamanagement.app as app_module
 
-    monkeypatch.setattr(
-        app_module, "_discrepancy_context", lambda path, _row: f"ctx:{path}"
-    )
-    calls: list[list[str]] = []
+    monkeypatch.setattr(app_module, "_discrepancy_context", lambda path, _row: path)
+    rows = {title: {"path": title, "video_mtime": 1.0} for title in titles}
+    applied = []
 
-    def fake_llm(_endpoints, labels):
-        calls.append(list(labels))
-        return {index: ("fits" if index == 1 else "mismatch") for index in range(1, len(labels) + 1)}
+    def store(updates):
+        for update in updates:
+            rows[update["path"]].update(update)
 
-    monkeypatch.setattr(app_module, "_llm_discrepancy_batch", fake_llm)
-    rows = [
-        {
-            "path": "/media/tv/A.mkv",
-            "video_mtime": 1.0,
-            "nfo_recommendation": None,
-            "nfo_recommendation_key": None,
-        },
-        {
-            "path": "/media/tv/B.mkv",
-            "video_mtime": 2.0,
-            "nfo_recommendation": None,
-            "nfo_recommendation_key": None,
-        },
-    ]
-    stored: list[dict[str, object]] = []
-    service = SimpleNamespace(
+    return SimpleNamespace(
         scrape_recommendation_job={"running": True},
         library_metadata=SimpleNamespace(
-            scrape_discrepancies=lambda **_kwargs: {"rows": rows, "total": 2},
-            update_recommendations_batch=lambda updates: stored.extend(updates),
+            scrape_discrepancies=lambda **_kwargs: {"rows": list(rows.values())},
+            update_recommendations_batch=store,
         ),
-        library_metadata_worker=SimpleNamespace(apply_rows=lambda _updates: None),
+        library_metadata_worker=SimpleNamespace(apply_rows=applied.extend),
+        rows=rows,
+        applied=applied,
     )
 
+
+def test_scrape_recommendation_job_caches_results(monkeypatch) -> None:
+    import avior_mediamanagement.app as app_module
+
+    service = _recommendation_service(monkeypatch, "Film A", "Film B", "Film C")
+    primary = {"api": "decisions", "base_url": "https://one.test", "model": "first"}
+    fallback = {"api": "decisions", "base_url": "https://two.test", "model": "second"}
+    calls = []
+
+    def answer(endpoint, text, questions, **_kwargs):
+        calls.append((endpoint.model, text.splitlines()[1:], list(questions)))
+        if endpoint.model == "first":
+            return {"1__fits": {"noul": 0.9}, "3__fits": {"noul": 0.2}}
+        return {"1__fits": {"noul": 0.1}, "2__fits": {"noul": 0.9}}
+
+    monkeypatch.setattr(app_module.ConfiguredEndpoint, "decisions_batch", answer)
+    run = app_module._run_scrape_recommendations
+    run(service, [primary, fallback])
+    assert calls == [
+        ("first", ["1. Film A", "2. Film B", "3. Film C"], ["1__fits", "2__fits", "3__fits"]),
+        ("second", ["1. Film B"], ["1__fits"]),
+    ]
+    assert [row["nfo_recommendation"] for row in service.applied] == [
+        "fits", "mismatch", "mismatch",
+    ]
+    job = service.scrape_recommendation_job
+    assert (job["running"], job["found"], job["done"], job["failed"]) == (False, 3, 3, 0)
+    calls.clear()
+    run(service, [primary, fallback])
+    assert calls == []
+    assert job["found"] == 3
+
+    # Only B came from the fallback. Removing its protocol must invalidate B alone.
+    run(service, [primary, dict(fallback, api="openai")])
+    assert calls == [("first", ["1. Film B"], ["1__fits"])]
+    assert service.rows["Film B"]["nfo_recommendation"] == "fits"
+    calls.clear()
+    run(service, [dict(primary, model="replacement")])
+    assert calls == [
+        ("replacement", ["1. Film A", "2. Film B", "3. Film C"], ["1__fits", "2__fits", "3__fits"]),
+    ]
+
+
+def test_scrape_recommendation_job_retries_missing_but_not_explicit_unknown(monkeypatch) -> None:
+    import avior_mediamanagement.app as app_module
+
+    service = _recommendation_service(monkeypatch, "A", "B", "C", "D", "E")
+    primary = {"api": "decisions", "base_url": "https://one.test", "model": "first"}
+    fallback = dict(primary, model="second")
+    calls = []
+
+    def answer(endpoint, text, questions, **_kwargs):
+        calls.append((endpoint.model, text.splitlines()[1:]))
+        if endpoint.model == "first":
+            return {
+                "1__fits": {"noul": "unknown"},
+                "2__fits": {"noul": True},
+                "3__fits": {"noul": -0.1},
+                "4__fits": {"noul": float("nan")},
+                "5__fits": {"noul": 1.1},
+            }
+        return {"2__fits": {"noul": 0.9}}
+
+    monkeypatch.setattr(app_module.ConfiguredEndpoint, "decisions_batch", answer)
+    app_module._run_scrape_recommendations(service, [primary, fallback])
+    assert calls[1:] == [("second", ["1. B", "2. C", "3. D", "4. E"])]
+    job = service.scrape_recommendation_job
+    assert (job["done"], job["found"], job["unknown"], job["failed"]) == (5, 1, 1, 3)
+    assert [row["path"] for row in service.applied] == ["C"]
+    calls.clear()
+    app_module._run_scrape_recommendations(service, [primary, fallback])
+    assert calls[0] == ("first", ["1. A", "2. B", "3. D", "4. E"])
+
+
+def test_scrape_recommendation_job_provider_errors_do_not_cache(monkeypatch) -> None:
+    import avior_mediamanagement.app as app_module
+
+    service = _recommendation_service(monkeypatch, "A")
+    primary = {"api": "decisions", "base_url": "https://one.test", "model": "first"}
+    fallback = dict(primary, model="second")
+    calls = []
+
+    def answer(endpoint, text, questions, **_kwargs):
+        calls.append(endpoint.model)
+        if endpoint.model == "first":
+            raise RuntimeError("offline")
+        if calls.count("second") == 1:
+            raise ValueError("invalid JSON")
+        return {"1__fits": {"noul": 0.8}}
+
+    monkeypatch.setattr(app_module.ConfiguredEndpoint, "decisions_batch", answer)
+    run = app_module._run_scrape_recommendations
+    run(service, [primary, fallback])
+    assert calls == ["first", "second"]
+    assert service.scrape_recommendation_job["failed"] == 1
+    assert service.applied == []
+    run(service, [primary, fallback])
+    assert calls == ["first", "second", "first", "second"]
+    assert service.rows["A"]["nfo_recommendation"] == "fits"
+    assert service.scrape_recommendation_job["failed"] == 0
+
+
+def test_scrape_recommendation_job_requires_native_decisions(monkeypatch) -> None:
+    import avior_mediamanagement.app as app_module
+
+    service = _recommendation_service(monkeypatch, "A")
+    calls = []
+    monkeypatch.setattr(
+        app_module.ConfiguredEndpoint, "decisions_batch",
+        lambda *args, **kwargs: calls.append(args),
+    )
     app_module._run_scrape_recommendations(
         service,
-        [
-            {
-                "api": "decisions",
-                "base_url": "https://generativelanguage.googleapis.com/v1beta",
-                "model": "gemini-decision-2",
-            }
-        ],
+        [{"api": api, "base_url": "https://one.test", "model": "same"}
+         for api in ("openai", "ollama")],
     )
-
-    assert calls and calls[0] == ["ctx:/media/tv/A.mkv", "ctx:/media/tv/B.mkv"]
-    assert [item["nfo_recommendation"] for item in stored] == ["fits", "mismatch"]
-    assert all(item["nfo_recommendation_key"] for item in stored)
+    assert calls == []
+    assert "Decisions" in service.scrape_recommendation_job["error"]
     assert service.scrape_recommendation_job["running"] is False
-    assert service.scrape_recommendation_job["found"] == 2
-    assert service.scrape_recommendation_job["done"] == 2
 
 
 def test_library_metadata_filters_and_sorts_across_the_full_index(tmp_path: Path) -> None:
@@ -6500,6 +6587,30 @@ def test_the_tmdb_rating_filter_accepts_only_the_zero_to_ten_scale(
     assert asyncio.run(run()) == [400, 400, 400, 200]
 
 
+def test_recommendations_require_native_decisions(tmp_path):
+    import avior_mediamanagement.app as app_module
+
+    endpoint = {"base_url": "https://provider.test/v1", "model": "same"}
+    for api in ("openai", "ollama", None):
+        assert app_module._configured_decision_endpoint({**endpoint, "api": api}) is None
+    native = {**endpoint, "api": "decisions"}
+    identity = app_module._provider_identity(native)
+    assert identity == app_module._provider_identity(app_module._configured_decision_endpoint(native))
+    for change in ({"api": "openai"}, {"model": "other"}, {"base_url": "https://other.test"}):
+        assert identity != app_module._provider_identity({**native, **change})
+
+    app, _ = _movie_db_app(tmp_path, with_chat=True)
+
+    async def scenario(web):
+        await web.post("/api/auth/login", json={"username": "admin", "password": "startpasswort-1"})
+        response = await web.post("/api/library/scrape-discrepancies/recommend")
+        assert response.status_code == 503
+        assert "Decisions" in response.json()["detail"]
+        assert not app.state.timer_service.scrape_recommendation_job["running"]
+
+    asyncio.run(_run(app, scenario))
+
+
 def test_decision_endpoints_use_decision_model_and_fall_back_to_chat(tmp_path: Path) -> None:
     import yaml
 
@@ -6798,43 +6909,140 @@ def test_genre_prompt_template_is_configurable() -> None:
     assert _genre_prompt("No placeholders", "1. Film: X").endswith("1. Film: X")
 
 
-def test_genre_prefill_retries_cached_empty_llm_result(monkeypatch) -> None:
-    import avior_mediamanagement.app as app_module
-    from pathlib import Path
+def _genre_job(tmp_path, monkeypatch, *titles):
     from types import SimpleNamespace
+    import avior_mediamanagement.app as app_module
+    from avior_mediamanagement.library_metadata import LibraryMetadataIndex
 
     monkeypatch.setattr(app_module, "grounded_genres", lambda *args, **kwargs: {})
-    monkeypatch.setattr(
-        app_module,
-        "_llm_genre_batch",
-        lambda *args: {1: ["Drama"]},
-    )
-    path = "/media/tv/FilmeHD/Ein Film.mkv"
-    cached: list[tuple[object, ...]] = []
+    movies = [SimpleNamespace(path=tmp_path / f"{title}.mkv") for title in titles]
+    written = []
     service = SimpleNamespace(
-        last_library=SimpleNamespace(movies=[SimpleNamespace(path=Path(path))]),
+        last_library=SimpleNamespace(movies=movies),
         library_metadata_worker=SimpleNamespace(
             lock=threading.RLock(),
-            apply_genre_rows=lambda _updates: None,
-            rows={path: {"video_mtime": 1.0}},
+            apply_genre_rows=written.extend,
+            rows={movie.path.as_posix(): {"video_mtime": 1.0} for movie in movies},
         ),
         works=SimpleNamespace(path_genres=lambda: {}),
         series_catalog_base=lambda: None,
         config=SimpleNamespace(
             series=SimpleNamespace(episode_patterns=()),
-            llm=SimpleNamespace(genre_prompt=None),
+            llm=SimpleNamespace(genre_prompt="{items}"),
         ),
-        library_metadata=SimpleNamespace(
-            llm_genre=lambda *args: [],
-            set_llm_genre=lambda *args: cached.append(args),
-            update_genres_batch=lambda rows: None,
-        ),
+        library_metadata=LibraryMetadataIndex(tmp_path / "genres.sqlite"),
         genre_prefill={"running": True},
     )
+    return service, written
 
-    app_module._run_genre_prefill(service, {}, [{"base_url": "x", "model": "m"}])
 
-    assert cached and cached[0][2] == ["Drama"]
+def test_genre_prefill_retries_cached_empty_llm_result(tmp_path, monkeypatch) -> None:
+    import avior_mediamanagement.app as app_module
+
+    service, written = _genre_job(tmp_path, monkeypatch, "Ein Film")
+    primary = {"api": "openai", "base_url": "https://primary", "model": "m"}
+    endpoints = [primary, {**primary, "model": "fallback"}]
+    replies = iter(['{"1":{"genres":["unknown"]}}', '{"1":{"genres":["Drama"]}}'])
+
+    async def chat(endpoints, messages):
+        assert endpoints == [primary]
+        return next(replies)
+
+    monkeypatch.setattr(app_module, "_llm_chat_content", chat)
+    app_module._run_genre_prefill(service, {}, endpoints)
+    assert service.genre_prefill["failed"] == 0
+    assert written[0]["genre_checked"] == 1
+    assert written[0]["content_genres"] == "[]"
+    assert service.library_metadata.llm_genre(
+        written[0]["path"], app_module._provider_identity(primary),
+        app_module.genre_prompt_version("{items}"),
+    ) == []
+    app_module._run_genre_prefill(service, {}, endpoints)
+    assert written[1]["content_genres"] == '["Drama"]'
+
+
+def test_genre_prefill_retries_only_missing_and_caches_actual_provider(tmp_path, monkeypatch):
+    import avior_mediamanagement.app as app_module
+
+    service, written = _genre_job(tmp_path, monkeypatch, "A", "B", "C")
+    primary = {"api": "decisions", "base_url": "https://model", "model": "m"}
+    fallback = {**primary, "api": "ollama"}
+    calls = []
+
+    def decisions(endpoint, text, questions, label):
+        calls.append(text)
+        return {
+            key: {"noul": 0.9 if key.endswith("__g0") else 0.1}
+            for key in questions if key != "2__g1" and not key.startswith("3__")
+        }
+
+    async def chat(endpoints, messages):
+        calls.append(messages[1]["content"])
+        return '{"1":{"genres":["Krimi"]},"3":{"genres":["Action"]}}'
+
+    monkeypatch.setattr(app_module, "_decision_api_answers", decisions)
+    monkeypatch.setattr(app_module, "_llm_chat_content", chat)
+    app_module._run_genre_prefill(service, {}, [primary, fallback])
+    assert calls == ["1. Film: A\n2. Film: B\n3. Film: C", "1. Film: B\n2. Film: C"]
+    assert service.genre_prefill["failed"] == 1
+    assert [row["content_genres"] for row in written] == ['["Drama"]', '["Krimi"]']
+    lookup = service.library_metadata.llm_genre
+    version = app_module.genre_prompt_version("{items}")
+    assert lookup(written[1]["path"], app_module._provider_identity(fallback), version) == ["Krimi"]
+    assert lookup(written[1]["path"], app_module._provider_identity(primary), version) is None
+
+    # Successful fallback verdicts stay usable; only C still needs a verdict.
+    calls.clear()
+    app_module._run_genre_prefill(service, {}, [primary, fallback])
+    assert calls == ["1. Film: C"]
+    calls.clear()
+    service.config.llm.genre_prompt = "new {items}"
+    app_module._run_genre_prefill(service, {}, [primary, fallback])
+    assert calls == ["1. Film: B"]
+    calls.clear()
+    app_module._run_genre_prefill(service, {}, [{**primary, "model": "new"}])
+    assert calls == ["1. Film: A\n2. Film: B\n3. Film: C"]
+
+
+def test_genre_prefill_does_not_reuse_another_chat_protocol(tmp_path, monkeypatch):
+    import avior_mediamanagement.app as app_module
+
+    service, written = _genre_job(tmp_path, monkeypatch, "Film")
+    primary = {"api": "openai", "base_url": "https://model", "model": "m"}
+    fallback = {**primary, "api": "ollama"}
+    calls = []
+
+    async def chat(endpoints, messages):
+        calls.extend(endpoints)
+        if len(calls) == 1:
+            raise RuntimeError("offline")
+        if endpoints == [fallback]:
+            return '{"1":{"genres":["Krimi"]}}'
+        return '{"1":{"genres":["Drama"]}}'
+
+    monkeypatch.setattr(app_module, "_llm_chat_content", chat)
+    app_module._run_genre_prefill(service, {}, [primary, fallback])
+    app_module._run_genre_prefill(service, {}, [primary])
+    assert calls == [primary, fallback, primary]
+    assert [row["content_genres"] for row in written] == ['["Krimi"]', '["Drama"]']
+
+
+def test_decisions_genre_batch_distinguishes_negative_from_invalid(monkeypatch):
+    import avior_mediamanagement.app as app_module
+
+    def answers(endpoint, text, questions, label):
+        return {
+            **{key: {"noul": 0.1} for key in questions},
+            "2__g0": {"noul": True},
+            "3__g0": {"noul": 1.1},
+            "4__g0": {},
+        }
+
+    monkeypatch.setattr(app_module, "_decision_api_answers", answers)
+    assert app_module._decisions_genre_batch(
+        {"api": "decisions"}, ["A", "B", "C", "D"]
+    ) == {1: []}
+
 
 def test_decisions_genre_batch_reads_noul_probabilities(monkeypatch) -> None:
     import avior_mediamanagement.app as app_module
@@ -6847,7 +7055,10 @@ def test_decisions_genre_batch_reads_noul_probabilities(monkeypatch) -> None:
                 "answers": {
                     "1__g4": {"type": "noul", "noul": 0.9},
                     "1__g0": {"type": "noul", "noul": 0.7},
-                    "1__g16": {"type": "noul", "noul": 0.1},
+                    **{
+                        f"1__g{i}": {"type": "noul", "noul": 0.1}
+                        for i in range(len(app_module.CANONICAL_GENRES)) if i not in (0, 4)
+                    },
                 }
             }
 
@@ -6895,20 +7106,6 @@ def test_decisions_genre_batch_returns_none_on_http_error(monkeypatch) -> None:
         )
         is None
     )
-    assert (
-        app_module._llm_genre_batch(
-            [
-                {
-                    "base_url": "https://generativelanguage.googleapis.com/v1beta",
-                    "model": "gemini-decision-2",
-                    "api": "decisions",
-                }
-            ],
-            ["Film: X"],
-            "prompt",
-        )
-        is None
-    )
 
 
 def test_llm_genres_parser_takes_only_canonical_answers() -> None:
@@ -6918,7 +7115,7 @@ def test_llm_genres_parser_takes_only_canonical_answers() -> None:
         '{"1": {"genres": ["Krimi", "Neuverfilmung"], "reason": "Tatort"},'
         ' "2": {"genres": ["unknown"]}}'
     )
-    assert _parse_llm_genres(text, 2) == {1: ["Krimi"]}
+    assert _parse_llm_genres(text, 2) == {1: ["Krimi"], 2: []}
 
 
 def test_llm_genres_parser_reads_result_lists() -> None:
@@ -7002,40 +7199,28 @@ def test_genre_prefill_asks_llm_for_unresolved_film(monkeypatch) -> None:
     ]
 
 
-def test_genre_prefill_does_not_cache_failed_llm_batch(monkeypatch) -> None:
+def test_genre_prefill_does_not_cache_failed_llm_batch(tmp_path, monkeypatch) -> None:
     import avior_mediamanagement.app as app_module
-    from pathlib import Path
-    from types import SimpleNamespace
 
-    monkeypatch.setattr(app_module, "grounded_genres", lambda *args, **kwargs: {})
-    monkeypatch.setattr(app_module, "_llm_genre_batch", lambda *args: None)
-    path = "/media/tv/FilmeHD/Ein Film.mkv"
-    written: list[dict[str, object]] = []
-    cached: list[tuple[object, ...]] = []
-    service = SimpleNamespace(
-        last_library=SimpleNamespace(movies=[SimpleNamespace(path=Path(path))]),
-        library_metadata_worker=SimpleNamespace(
-            lock=threading.RLock(),
-            apply_genre_rows=lambda _updates: None,
-            rows={path: {"video_mtime": 1.0}},
-        ),
-        works=SimpleNamespace(path_genres=lambda: {}),
-        series_catalog_base=lambda: None,
-        config=SimpleNamespace(
-            series=SimpleNamespace(episode_patterns=()),
-            llm=SimpleNamespace(genre_prompt=None),
-        ),
-        library_metadata=SimpleNamespace(
-            llm_genre=lambda *args: None,
-            set_llm_genre=lambda *args: cached.append(args),
-            update_genres_batch=lambda rows: written.extend(rows),
-        ),
-        genre_prefill={"running": True},
-    )
+    service, written = _genre_job(tmp_path, monkeypatch, "Film")
+    primary = {"api": "openai", "base_url": "https://model", "model": "m"}
+    fallback = {**primary, "model": "other"}
+    calls = []
 
-    app_module._run_genre_prefill(service, {}, [{"base_url": "x", "model": "m"}])
+    async def chat(endpoints, messages):
+        calls.extend(endpoints)
+        if endpoints == [primary]:
+            return '{"1":{"genres":["Drama"]}'
+        return ""
 
-    assert cached == []
+    monkeypatch.setattr(app_module, "_llm_chat_content", chat)
+    app_module._run_genre_prefill(service, {}, [primary, fallback])
+    assert calls == [primary, fallback]
     assert written == []
     assert service.genre_prefill["running"] is False
     assert service.genre_prefill["failed"] == 1
+    for endpoint in calls:
+        assert service.library_metadata.llm_genre(
+            (tmp_path / "Film.mkv").as_posix(), app_module._provider_identity(endpoint),
+            app_module.genre_prompt_version("{items}"),
+        ) is None

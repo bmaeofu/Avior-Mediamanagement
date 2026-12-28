@@ -4140,12 +4140,10 @@ async def _llm_chat_content(
 
 
 def _parse_llm_genres(text: str, count: int) -> dict[int, list[str]]:
-    """Read a genre batch answer; only canonical values survive."""
-    match = re.search(r"\{.*\}", text, re.DOTALL)
-    if match is None:
-        return {}
+    """Missing keys need fallback; only an explicit unknown yields an empty list."""
+    fenced = re.fullmatch(r"\s*```(?:json)?\s*(.*?)\s*```\s*", text, re.DOTALL)
     try:
-        payload = json.loads(match.group(0))
+        payload = json.loads(fenced.group(1) if fenced else text)
     except ValueError:
         return {}
     if not isinstance(payload, dict):
@@ -4153,12 +4151,12 @@ def _parse_llm_genres(text: str, count: int) -> dict[int, list[str]]:
     result: dict[int, list[str]] = {}
 
     def add(index: object, genres: object) -> None:
-        if not isinstance(index, int) or not 1 <= index <= count:
+        if type(index) is not int or not 1 <= index <= count or index in result:
             return
         if not isinstance(genres, list):
             return
-        values = [str(value) for value in genres if str(value) in CANONICAL_GENRES]
-        if values:
+        values = [value for value in genres if value in CANONICAL_GENRES]
+        if values or genres == ["unknown"]:
             result[index] = values
 
     results = payload.get("results")
@@ -4167,9 +4165,10 @@ def _parse_llm_genres(text: str, count: int) -> dict[int, list[str]]:
             if isinstance(item, dict):
                 add(item.get("index"), item.get("genres"))
     else:
-        for key, item in payload.items():
-            if key.isdigit() and isinstance(item, dict):
-                add(int(key), item.get("genres"))
+        for index in range(1, count + 1):
+            item = payload.get(str(index))
+            if isinstance(item, dict):
+                add(index, item.get("genres"))
     return result
 
 
@@ -4233,7 +4232,8 @@ DEFAULT_GENRE_PROMPT = (
 )
 
 
-GENRE_PROMPT_REVISION = 4
+GENRE_PROMPT_REVISION = 5
+_GENRE_QUESTIONS_REVISION = 1
 
 
 def genre_prompt_version(template: str) -> int:
@@ -4348,11 +4348,25 @@ _DECISION_TPM_LIMIT = 48_000
 _DECISION_RPD_LIMIT = 10_000
 
 
+def _provider_identity(endpoint: Mapping[str, object] | ConfiguredEndpoint) -> str:
+    """Identify a model without putting endpoint URLs or credentials in the cache."""
+    if isinstance(endpoint, ConfiguredEndpoint):
+        api, base, model = endpoint.api, endpoint.base_url, endpoint.model
+    else:
+        api = str(endpoint.get("api") or "openai")
+        base = str(endpoint.get("base_url") or "")
+        model = str(endpoint.get("model") or "")
+    host = hashlib.sha256(base.rstrip("/").encode()).hexdigest()[:24]
+    return f"{api}:{host}:{model}"
+
+
 def _configured_decision_endpoint(
     endpoint: Mapping[str, object] | ConfiguredEndpoint,
 ) -> ConfiguredEndpoint | None:
     if isinstance(endpoint, ConfiguredEndpoint):
         return endpoint if endpoint.api == "decisions" else None
+    if endpoint.get("api") != "decisions":
+        return None
     base = str(endpoint.get("base_url") or "").rstrip("/")
     model = str(endpoint.get("model") or "")
     if not base or not model:
@@ -4386,7 +4400,7 @@ def _decision_api_answers(
             wait=True,
             attempts=4,
         )
-    except RuntimeError as exc:
+    except (RuntimeError, ValueError) as exc:
         logging.getLogger(__name__).warning("%s failed: %s", label, exc)
         return None
 
@@ -4422,50 +4436,85 @@ def _decisions_genre_batch(
         scored: list[tuple[float, str]] = []
         for genre_index, genre in enumerate(CANONICAL_GENRES):
             answer = answers.get(f"{index}__g{genre_index}")
-            if not isinstance(answer, dict):
-                continue
-            probability = answer.get("noul")
-            if isinstance(probability, (int, float)) and probability >= 0.5:
+            probability = answer.get("noul") if isinstance(answer, dict) else None
+            if type(probability) not in (int, float) or not 0 <= probability <= 1:
+                break
+            if probability >= 0.5:
                 scored.append((float(probability), genre))
-        scored.sort(reverse=True)
-        result[index] = [genre for _probability, genre in scored[:3]]
+        else:
+            # Only a complete set of negative answers is an honest unknown.
+            scored.sort(reverse=True)
+            result[index] = [genre for _probability, genre in scored[:3]]
     return result
 
 
-def _llm_genre_batch(
-    endpoints: Sequence[Mapping[str, object] | ConfiguredEndpoint],
-    labels: Sequence[str],
-    prompt: str,
-) -> dict[int, list[str]] | None:
-    """Run one genre batch over the configured decision/chat endpoints."""
+@dataclass(frozen=True)
+class _GenreProvider:
+    endpoint: Mapping[str, object] | ConfiguredEndpoint
+    identity: str
+    version: int
+    template: str | None = None
+
+
+def _genre_providers(
+    endpoints: Sequence[Mapping[str, object] | ConfiguredEndpoint], template: str
+) -> list[_GenreProvider]:
+    providers = []
     for endpoint in endpoints:
-        if isinstance(endpoint, ConfiguredEndpoint):
-            if endpoint.api == "decisions":
-                parsed = _decisions_genre_batch(endpoint, labels)
-                if parsed is not None:
-                    return parsed
-            continue
-        if endpoint.get("api") == "decisions":
-            parsed = _decisions_genre_batch(endpoint, labels)
-            if parsed is not None:
-                return parsed
-            continue
-        answer = asyncio.run(
-            _llm_chat_content(
-                [dict(endpoint)],
-                [
-                    {"role": "system", "content": "Antworte ausschließlich mit JSON."},
-                    {"role": "user", "content": prompt},
-                ],
-            )
-        )
-        if not answer.strip():
-            continue
-        return _parse_llm_genres(answer, len(labels))
-    return None
+        configured = _configured_decision_endpoint(endpoint)
+        if configured is not None:
+            providers.append(_GenreProvider(
+                configured, _provider_identity(configured), _GENRE_QUESTIONS_REVISION
+            ))
+        elif (
+            not isinstance(endpoint, ConfiguredEndpoint)
+            and endpoint.get("api", "openai") in ("openai", "ollama")
+            and endpoint.get("base_url") and endpoint.get("model")
+        ):
+            providers.append(_GenreProvider(
+                endpoint, _provider_identity(endpoint), genre_prompt_version(template), template
+            ))
+    return providers
 
 
-DISCREPANCY_RECOMMENDATION_REVISION = 6
+def _llm_genre_batch(
+    providers: Sequence[_GenreProvider], labels: Sequence[str]
+) -> dict[int, tuple[list[str], _GenreProvider]]:
+    """Renumber unanswered items for each provider, retaining original result positions."""
+    result: dict[int, tuple[list[str], _GenreProvider]] = {}
+    pending = list(range(1, len(labels) + 1))
+    for provider in providers:
+        if not pending:
+            break
+        endpoint = provider.endpoint
+        try:
+            if isinstance(endpoint, ConfiguredEndpoint):
+                parsed = _decisions_genre_batch(endpoint, [labels[i - 1] for i in pending])
+            else:
+                numbered = "\n".join(
+                    f"{index}. {labels[i - 1]}" for index, i in enumerate(pending, start=1)
+                )
+                answer = asyncio.run(
+                    _llm_chat_content(
+                        [dict(endpoint)],
+                        [
+                            {"role": "system", "content": "Antworte ausschließlich mit JSON."},
+                            {"role": "user", "content": _genre_prompt(provider.template, numbered)},
+                        ],
+                    )
+                )
+                parsed = _parse_llm_genres(answer, len(pending)) if answer else None
+        except (RuntimeError, ValueError, OSError, httpx.HTTPError) as exc:
+            logging.getLogger(__name__).warning("Genre provider failed: %s", exc)
+            continue
+        if parsed:
+            for index, values in parsed.items():
+                result[pending[index - 1]] = (values, provider)
+            pending = [i for i in pending if i not in result]
+    return result
+
+
+DISCREPANCY_RECOMMENDATION_REVISION = 7
 
 
 def _discrepancy_context(path: str, row: Mapping[str, object]) -> str:
@@ -4519,9 +4568,12 @@ def _discrepancy_context(path: str, row: Mapping[str, object]) -> str:
     return " | ".join(parts)
 
 
-def _discrepancy_recommendation_key(model: str, label: str) -> str:
-    material = f"v{DISCREPANCY_RECOMMENDATION_REVISION}|{model}|{label}".encode("utf-8")
-    return hashlib.sha256(material).hexdigest()
+def _discrepancy_source(endpoint: ConfiguredEndpoint) -> str:
+    return f"v{DISCREPANCY_RECOMMENDATION_REVISION}|{_provider_identity(endpoint)}"
+
+
+def _discrepancy_recommendation_key(source: str, label: str) -> str:
+    return hashlib.sha256(f"{source}|{label}".encode("utf-8")).hexdigest()
 
 
 def _decisions_discrepancy_batch(
@@ -4566,33 +4618,43 @@ def _decisions_discrepancy_batch(
     answers = _decision_api_answers(
         endpoint, input_text, questions, "Decisions discrepancy batch"
     )
-    if answers is None:
+    if not isinstance(answers, dict):
         return None
     result: dict[int, str] = {}
     for index in range(1, len(labels) + 1):
         answer = answers.get(f"{index}__fits")
-        if not isinstance(answer, dict):
+        if not isinstance(answer, dict) or answer.get("type", "noul") != "noul":
             continue
         probability = answer.get("noul")
-        if isinstance(probability, (int, float)):
-            result[index] = "fits" if float(probability) >= 0.5 else "mismatch"
+        if probability == "unknown":
+            result[index] = "unknown"
+        elif type(probability) in (int, float) and 0 <= probability <= 1:
+            result[index] = "fits" if probability >= 0.5 else "mismatch"
     return result
 
 
 def _llm_discrepancy_batch(
     endpoints: Sequence[Mapping[str, object] | ConfiguredEndpoint],
     labels: Sequence[str],
-) -> dict[int, str] | None:
+) -> dict[int, tuple[str, str]]:
+    """Return each original index's verdict and versioned provider identity."""
+    result: dict[int, tuple[str, str]] = {}
+    pending = list(range(1, len(labels) + 1))
     for endpoint in endpoints:
-        if isinstance(endpoint, ConfiguredEndpoint):
-            if endpoint.api != "decisions":
-                continue
-        elif endpoint.get("api") != "decisions":
+        if not pending:
+            break
+        configured = _configured_decision_endpoint(endpoint)
+        if configured is None:
             continue
-        parsed = _decisions_discrepancy_batch(endpoint, labels)
-        if parsed is not None:
-            return parsed
-    return None
+        subset = labels if len(pending) == len(labels) else [labels[i - 1] for i in pending]
+        parsed = _decisions_discrepancy_batch(configured, subset)
+        if not parsed:
+            continue
+        source = _discrepancy_source(configured)
+        for index, verdict in parsed.items():
+            result[pending[index - 1]] = verdict, source
+        pending = [index for index in pending if index not in result]
+    return result
 
 
 def _run_scrape_recommendations(
@@ -4612,63 +4674,51 @@ def _run_scrape_recommendations(
         listing = service.library_metadata.scrape_discrepancies(
             limit=100000, sort="path"
         )
-        rows = list(listing.get("rows") or [])
+        rows = listing["rows"]
         total = len(rows)
-        state.update(total=total, done=0, found=0, failed=0, current=None)
-        model = configured_endpoints[0].model
-        pending: list[tuple[Mapping[str, object], str, str]] = []
+        state.update(total=total, done=0, found=0, failed=0, unknown=0, current=None)
+        sources = [_discrepancy_source(endpoint) for endpoint in configured_endpoints]
+        pending: list[tuple[Mapping[str, object], str]] = []
         processed = 0
         found = 0
         failed = 0
+        unknown = 0
         batch_number = 0
 
         def flush_batch() -> None:
-            nonlocal processed, found, failed, batch_number
-            chunk = pending[:10]
-            del pending[:10]
-            if not chunk:
-                return
+            nonlocal processed, found, failed, unknown, batch_number
             batch_number += 1
             state["current"] = f"LLM {batch_number}"
-            labels = [label for _row, label, _key in chunk]
-            try:
-                parsed = _llm_discrepancy_batch(configured_endpoints, labels)
-            except Exception as exc:  # noqa: BLE001 - one batch must not stop the job
-                logger.warning("Discrepancy-LLM batch failed: %s", exc)
-                parsed = None
-            processed += len(chunk)
-            state["done"] = processed
-            state["current"] = None
-            if parsed is None:
-                failed += len(chunk)
-                state["failed"] = failed
-                logger.warning(
-                    "Discrepancy-LLM batch failed; %d entries stay unresolved",
-                    len(chunk),
-                )
-                return
+            labels = [label for _row, label in pending]
+            parsed = _llm_discrepancy_batch(configured_endpoints, labels)
             updates: list[dict[str, object]] = []
-            for index, (row, _label, key) in enumerate(chunk, start=1):
-                recommendation = parsed.get(index)
-                if recommendation not in {"fits", "mismatch"}:
+            for index, (row, label) in enumerate(pending, start=1):
+                if index not in parsed:
+                    continue
+                recommendation, source = parsed[index]
+                if recommendation == "unknown":
+                    # Retry only on the next manual run, never as a mismatch.
+                    unknown += 1
                     continue
                 updates.append(
                     {
                         "path": row["path"],
                         "video_mtime": row.get("video_mtime"),
                         "nfo_recommendation": recommendation,
-                        "nfo_recommendation_key": key,
+                        "nfo_recommendation_key": _discrepancy_recommendation_key(source, label),
                     }
                 )
             if updates:
                 service.library_metadata.update_recommendations_batch(updates)
                 service.library_metadata_worker.apply_rows(updates)
                 found += len(updates)
-                state["found"] = found
-            missing = len(chunk) - len(updates)
+            missing = len(pending) - len(parsed)
             if missing:
                 failed += missing
-                state["failed"] = failed
+                logger.warning("Discrepancy-LLM: %d entries stay unresolved", missing)
+            processed += len(pending)
+            pending.clear()
+            state.update(done=processed, found=found, failed=failed, unknown=unknown, current=None)
 
         for start in range(0, total, 10):
             block = rows[start : start + 10]
@@ -4676,19 +4726,19 @@ def _run_scrape_recommendations(
             for row in block:
                 path = str(row["path"])
                 label = _discrepancy_context(path, row)
-                key = _discrepancy_recommendation_key(model, label)
-                if row.get("nfo_recommendation") in ("fits", "mismatch") and row.get(
-                    "nfo_recommendation_key"
-                ) == key:
+                if row.get("nfo_recommendation") in ("fits", "mismatch") and any(
+                    row.get("nfo_recommendation_key") == _discrepancy_recommendation_key(source, label)
+                    for source in sources
+                ):
                     processed += 1
                     found += 1
                     state["done"] = processed
                     state["found"] = found
                     continue
-                pending.append((row, label, key))
+                pending.append((row, label))
                 if len(pending) >= 10:
                     flush_batch()
-        while pending:
+        if pending:
             flush_batch()
     except Exception as exc:  # noqa: BLE001 - report the failure on the job state
         state["error"] = str(exc)
@@ -4705,8 +4755,8 @@ def _run_genre_prefill(
 ) -> None:
     """Write genres in the app process, which owns the metadata DB.
 
-    Grounded sources run first. Series that none of them resolve go to the
-    chat model in batches of ten; its verdict is cached per series and model.
+    Grounded sources run first. Unresolved series and films go to the configured
+    providers in batches of ten, cached by answering provider and prompt version.
     """
     state = service.genre_prefill
     try:
@@ -4776,25 +4826,13 @@ def _run_genre_prefill(
                 }
             )
 
-        configured_endpoints: list[Mapping[str, object] | ConfiguredEndpoint] = []
-        for endpoint in llm_endpoints or []:
-            if isinstance(endpoint, ConfiguredEndpoint):
-                configured_endpoints.append(endpoint)
-            elif endpoint.get("api") == "decisions":
-                configured = _configured_decision_endpoint(endpoint)
-                if configured is not None:
-                    configured_endpoints.append(configured)
-            else:
-                configured_endpoints.append(endpoint)
-        first_endpoint = (llm_endpoints or [{}])[0]
-        model = (
-            first_endpoint.model
-            if isinstance(first_endpoint, ConfiguredEndpoint)
-            else str(first_endpoint.get("model") or "none")
-        )
+        providers = []
+        if llm_endpoints:
+            template = service.config.llm.genre_prompt or DEFAULT_GENRE_PROMPT
+            providers = _genre_providers(llm_endpoints, template)
         processed_items = 0
         failed_items = 0
-        if configured_endpoints:
+        if providers:
             # One item per unresolved series, plus one per unresolved film.
             # A KrimiHD folder is a filing decision, not the film's genre.
             items: list[tuple[str, list[str], str]] = []
@@ -4834,20 +4872,8 @@ def _run_genre_prefill(
                 done=len(verdicts),
                 current=None,
             )
-            template = service.config.llm.genre_prompt or DEFAULT_GENRE_PROMPT
-            prompt_version = genre_prompt_version(template)
-            cached_items: list[tuple[str, list[str], list[str]]] = []
-            unresolved: list[tuple[str, list[str], str]] = []
-            for key, paths, label in items:
-                cached = service.library_metadata.llm_genre(key, model, prompt_version)
-                # An empty result means the batch produced no confident genre.
-                # Treat it as unresolved so the next run retries it instead of
-                # silently keeping a 2,600-entry hole forever.
-                if not cached:
-                    unresolved.append((key, paths, label))
-                else:
-                    cached_items.append((key, paths, list(cached)))
-            for key, paths, values in cached_items:
+
+            def record_genres(paths: list[str], values: list[str]) -> None:
                 for path in paths:
                     row = rows.get(path) or {}
                     updates.append(
@@ -4859,46 +4885,36 @@ def _run_genre_prefill(
                             "genre_checked": 1,
                         }
                     )
-            processed_items = len(cached_items)
+
+            unresolved: list[tuple[str, list[str], str]] = []
+            for key, paths, label in items:
+                for provider in providers:
+                    cached = service.library_metadata.llm_genre(
+                        key, provider.identity, provider.version
+                    )
+                    # Explicit unknown is checked for this job only.
+                    if cached:
+                        record_genres(paths, cached)
+                        processed_items += 1
+                        break
+                else:
+                    unresolved.append((key, paths, label))
             state["done"] = len(verdicts) + processed_items
             for start in range(0, len(unresolved), 10):
                 chunk = unresolved[start : start + 10]
-                numbered = "\n".join(
-                    f"{index}. {label}"
-                    for index, (_key, _paths, label) in enumerate(chunk, start=1)
-                )
-                prompt = _genre_prompt(template, numbered)
                 labels = [label for _key, _paths, label in chunk]
                 state["current"] = f"LLM {start // 10 + 1}"
-                try:
-                    parsed = _llm_genre_batch(configured_endpoints, labels, prompt)
-                except Exception as exc:  # noqa: BLE001 - one batch must not stop the job
-                    logging.getLogger(__name__).warning("Genre-LLM batch failed: %s", exc)
-                    parsed = None
+                parsed = _llm_genre_batch(providers, labels)
                 processed_items += len(chunk)
                 state["done"] = len(verdicts) + processed_items
                 state["current"] = None
-                if parsed is None:
-                    failed_items += len(chunk)
-                    logging.getLogger(__name__).warning(
-                        "Genre-LLM batch failed; %d entries stay unresolved",
-                        len(chunk),
+                failed_items += len(chunk) - len(parsed)
+                for index, (values, provider) in parsed.items():
+                    key, paths, _label = chunk[index - 1]
+                    service.library_metadata.set_llm_genre(
+                        key, provider.identity, values, provider.version
                     )
-                    continue
-                for index, (key, paths, _label) in enumerate(chunk, start=1):
-                    values = parsed.get(index, [])
-                    service.library_metadata.set_llm_genre(key, model, values, prompt_version)
-                    for path in paths:
-                        row = rows.get(path) or {}
-                        updates.append(
-                            {
-                                "path": path,
-                                "video_mtime": row.get("video_mtime"),
-                                "content_genres": stored_from_values(values),
-                                "genre_source": "llm" if values else "none",
-                                "genre_checked": 1,
-                            }
-                        )
+                    record_genres(paths, values)
 
         if service.last_library is not library:
             latest = service.last_library
@@ -4916,7 +4932,7 @@ def _run_genre_prefill(
         service.library_metadata_worker.apply_genre_rows(updates)
         state.update(
             running=False,
-            total=len(verdicts) + (len(items) if configured_endpoints else 0),
+            total=len(verdicts) + (len(items) if providers else 0),
             done=len(verdicts) + processed_items,
             found=sum(1 for row in updates if row.get("genre_source") != "none"),
             failed=failed_items,
@@ -7024,12 +7040,19 @@ def create_app(
         require_library_admin(request)
         if service.scrape_recommendation_job.get("running"):
             return dict(service.scrape_recommendation_job)
+        endpoints = [
+            endpoint for endpoint in _decision_endpoints()
+            if _configured_decision_endpoint(endpoint) is not None
+        ]
+        if not endpoints:
+            raise HTTPException(status_code=503, detail="NFO-Empfehlungen benötigen einen Decisions-Endpunkt")
         service.scrape_recommendation_job.update(
             running=True,
             total=0,
             done=0,
             found=0,
             failed=0,
+            unknown=0,
             current=None,
             started_at=time.time(),
             finished_at=None,
@@ -7037,7 +7060,7 @@ def create_app(
         )
         threading.Thread(
             target=_run_scrape_recommendations,
-            args=(service, _decision_endpoints()),
+            args=(service, endpoints),
             daemon=True,
         ).start()
         return dict(service.scrape_recommendation_job)
