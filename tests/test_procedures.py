@@ -254,6 +254,31 @@ def test_the_catalogue_documents_parameters_and_results() -> None:
     } <= {parameter["name"] for parameter in mediathek_entry["parameters"]}
 
 
+def test_the_mediathek_tool_separates_total_page_size_and_incompleteness() -> None:
+    """Counts, page size and a capped candidate set need their own fields."""
+    entry = next(item for item in catalogue() if item["name"] == "mediathek_search")
+    returns = entry["returns"]
+
+    assert "total" in returns
+    assert "total_exact" in returns
+    assert "returned" in returns
+    assert "limit" in returns
+    assert "lower bound" in returns["total_exact"]
+    assert returns["total_exact"] != returns["total"]
+    # `future` widens the set; the wording must not read as future-only.
+    future = next(
+        parameter for parameter in entry["parameters"] if parameter["name"] == "future"
+    )
+    assert "never restricts it to future-only" in future["description"]
+    # Ausgestrahlt is a calendar day of the service timezone, not a UTC boundary.
+    from_date = next(
+        parameter
+        for parameter in entry["parameters"]
+        if parameter["name"] == "from_date"
+    )
+    assert "service timezone" in from_date["description"]
+
+
 @pytest.mark.slow
 def test_the_api_serves_the_catalogue_and_the_library(tmp_path: Path) -> None:
     config_path = tmp_path / "config.yaml"

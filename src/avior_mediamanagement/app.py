@@ -5514,10 +5514,24 @@ def create_app(
         program_type: str | None = None,
     ) -> dict[str, object]:
         """Run one Mediathek query, including the local fixed filters."""
+        def boundary(raw: str | None) -> date | None:
+            value = (raw or "").strip()
+            if not value:
+                return None
+            parsed = _iso_date(value)
+            if parsed is None or parsed.isoformat() != value:
+                raise HTTPException(status_code=400, detail="Ungültiges Ausstrahlungsdatum (JJJJ-MM-TT)")
+            return parsed
+
+        first_day, last_day = boundary(from_date), boundary(to_date)
+        if first_day and last_day and first_day > last_day:
+            raise HTTPException(status_code=400, detail="Ausgestrahlt: Von liegt nach Bis")
+        limit = max(1, min(10_000, limit))
+        offset = max(0, offset)
         sort_field = sort.partition("-")[0]
         imdb_sort = sort_field == "imdb"
         taxonomy_sort = sort_field in {"genres", "types"}
-        local_date = bool(from_date or to_date)
+        local_date = bool(first_day or last_day)
         local_imdb = (
             imdb_sort or min_rating is not None or max_rating is not None
         )
@@ -5531,10 +5545,7 @@ def create_app(
                 if imdb_sort or taxonomy_sort
                 else sort
             ),
-            # Local filters (date, IMDb, taxonomy) run after MVW's response.
-            # MVW caps a full result set at 10,000, so fetch all of it;
-            # stopping at 5,000 cut off future rows when the requested sort
-            # was "oldest first" and made the Ausgestrahlt filter empty.
+            # A bounded scan may be incomplete; preserve the proxy's total_exact.
             limit=10_000 if local else limit,
             offset=0 if local else offset,
             min_minutes=min_minutes,
@@ -5547,7 +5558,6 @@ def create_app(
         )
         ratings = await asyncio.to_thread(service.imdb_ratings_by_title)
         rows = attach_imdb_ratings(result["rows"], ratings)
-        mediathek_taxonomy.attach_rows(rows)
         if local:
             selected = (
                 mediathek_taxonomy.filter_rows(
@@ -5564,13 +5574,14 @@ def create_app(
                     and (min_rating is None or row["imdb_rating"] >= min_rating)
                     and (max_rating is None or row["imdb_rating"] <= max_rating)
                 ]
-            if from_date or to_date:
+            if local_date:
+                zone = ZoneInfo(service.config.timer.timezone)
                 selected = [
-                    row
-                    for row in selected
-                    if (day := str(row.get("recorded_at") or "")[:10])
-                    and (from_date is None or day >= from_date)
-                    and (to_date is None or day <= to_date)
+                    row for row in selected
+                    if (stamp := row.get("recorded_at"))
+                    and (day := datetime.fromisoformat(stamp).astimezone(zone).date())
+                    and (first_day is None or day >= first_day)
+                    and (last_day is None or day <= last_day)
                 ]
             if imdb_sort:
                 descending = sort.endswith("-desc")
@@ -7920,11 +7931,14 @@ def create_app(
                     genre=genre_value,
                     program_type=type_value,
                 )
+            except HTTPException as exc:
+                return {"error": exc.detail, "rows": []}
             except (MediathekError, httpx.HTTPError) as exc:
                 return {"error": f"Mediathek nicht erreichbar: {exc}", "rows": [], "total": 0}
             rows = result["rows"]
             return {
                 "total": result["total"],
+                "total_exact": result.get("total_exact", True),
                 "returned": len(rows),
                 "limit": limit,
                 "offset": offset,

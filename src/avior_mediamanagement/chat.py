@@ -185,12 +185,14 @@ WEEKDAYS = ("Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag"
 # rows - enough to check a number against its list.
 _VIEW_KEYS = (
     "total",
+    "total_exact",
     "returned",
     "count",
     "new_count",
     "in_library_count",
     "limit",
     "truncated",
+    "warnings",
     "filtered_out",
     "kind",
     "ignored_query",
@@ -417,12 +419,12 @@ def misplaced_episodes(
     return wrong
 
 
-_COUNT_FIELDS = ("total", "count", "library_count")
+_COUNT_FIELDS = ("total", "count", "library_count", "new_count")
 _STATED_COUNT = re.compile(
     r"(?<![\d.])(\d{1,3}(?:\.\d{3})+|\d{1,4})\s+"
     r"(?:[A-Za-zÄÖÜäöüß]+\s+)?"
     r"(?:Aufnahmen|Krimis?|Dokus?|Spielfilme?n?|Serien|Titel[n]?|Einträge[n]?|"
-    r"Sendungen|Treffer|Ergebnisse?)\b",
+    r"Sendungen|Treffer|Ergebnisse?|Angebote?n?)\b",
     re.IGNORECASE,
 )
 
@@ -450,25 +452,45 @@ def _collapse_duplicate_lines(reply: str) -> tuple[str, list[str]]:
 def _stated_count_mismatch(
     reply: str, results: Sequence[Mapping[str, object]]
 ) -> str | None:
-    """The tool's counting field against the number the answer states.
+    """A stated count against every number the tools of this turn reported.
 
-    Only an unambiguous result is checked: with several counting fields the
-    sentence could mean any of them, and the answers that carry that shape are
-    rendered by the service anyway.
+    A number is only challenged when no result of the turn can back it. With
+    several queries the sentence may cite either result, so a stated number is
+    accepted when it matches any counting field - or `returned`, because
+    "427 Treffer, davon 30 Einträge angezeigt" cites `total` and `returned`
+    of the same result and is a correct answer. A count whose result says
+    `total_exact: false` is a lower bound, not a verdict: it may be cited, but
+    it is never enforced against the answer.
     """
-    fields: dict[str, int] = {}
+    exact: list[tuple[str, int]] = []
+    cited: set[int] = set()
+    pages: set[int] = set()
     for result in results:
         for name in _COUNT_FIELDS:
             value = result.get(name)
             if isinstance(value, int) and not isinstance(value, bool):
-                fields[name] = value
-    if len(fields) != 1:
+                cited.add(value)
+                if result.get("total_exact") is not False:
+                    exact.append((name, value))
+        returned = result.get("returned")
+        if isinstance(returned, int) and not isinstance(returned, bool):
+            pages.add(returned)
+    if not exact:
         return None
-    name, value = next(iter(fields.items()))
     for match in _STATED_COUNT.finditer(reply):
         stated = int(match.group(1).replace(".", ""))
-        if stated != value:
+        if stated in cited:
+            continue
+        if stated in pages and (
+            re.search(r"\b(?:davon|hier|zeige|angezeigt|ersten|letzten)\s*$", reply[:match.start()], re.I)
+            or re.match(r"\s+(?:angezeigt|gezeigt|aufgelistet|zurückgegeben|auf dieser Seite)", reply[match.end():], re.I)
+        ):
+            continue
+        if len(exact) == 1:
+            name, value = exact[0]
             return f"Das Ergebnis nennt {name} = {value}; in der Antwort steht {stated}."
+        named = ", ".join(f"{name} = {value}" for name, value in exact)
+        return f"Kein Werkzeugergebnis dieses Zuges nennt {stated} ({named})."
     return None
 
 
@@ -762,7 +784,13 @@ die unbelegte Zeile oder korrigiere die Zahl, statt die Antwort zu senden.
 4. Antworte auf Deutsch, knapp und konkret. Listen als Zeilen "Datum Uhrzeit - Titel".
    Anzahlfragen beantwortest du mit `total` aus dem Werkzeugergebnis, nicht mit
    `returned`: `returned` ist durch das Limit gekappt. Ist `returned` kleiner als
-   `total`, nenne die Gesamtzahl und dass die Liste gekürzt ist.
+   `total`, nenne die Gesamtzahl und dass die Liste gekürzt ist - etwa
+   "427 Treffer, davon 30 Einträge angezeigt". Mehrere Werkzeugaufrufe im selben
+   Zug bedeuten mehrere Zählungen: nenne jede Zahl mit der Frage oder dem Sender,
+   zu deren Abfrage sie gehört, und ordne keine Zahl einer anderen Abfrage zu.
+   Steht im Ergebnis `total_exact: false` oder eine Warnung zum Umfang, ist
+   `total` keine bewiesene Gesamtzahl: sage "mindestens X" statt "genau X" und
+   nenne die Zahl nicht ohne diesen Zusatz.
 5. Fragen nach dem Dienst selbst ("wann wurde zuletzt geplant", "wann wurde der
    EPG aktualisiert", "nächster Lauf", "wie viele Timer") beantwortest du mit
    `service_status`. Die Anzahl der verwalteten Timer ist `timers.managed`;
@@ -972,6 +1000,12 @@ die unbelegte Zeile oder korrigiere die Zahl, statt die Antwort zu senden.
     `sort: "recorded"` (nächste Ausstrahlung zuerst). Nennt der Operator ein
     Datum oder einen Zeitraum, gilt dieses Ausstrahlungsdatum direkt als
     `from_date`/`to_date`.
+    `future: true` heißt "kommende Sendungen einschließen", nicht "nur zukünftige":
+    im Ergebnis stehen weiterhin die schon verfügbaren Angebote. Sage deshalb
+    "ab <Datum>", wenn `from_date` den Zeitraum öffnet, und "erst noch ausstehend"
+    oder "noch nicht begonnen" nur über die Zeilen, deren Ausstrahlung wirklich
+    noch bevorsteht - die beiden Mengen sind verschieden, und der Operator
+    liest den Unterschied am Wort.
 16. Fragen zur Filmdatenbank ("In welchen Filmen spielt X mit", "Filme von
     Regisseur Y", "Filme aus Land Z", "welche gesehen", Bewertungen, Laufzeit,
     Jahr oder Medientyp) beantwortest du mit `film_db_search` und den passenden

@@ -24,7 +24,9 @@ def test_everything_terms_become_mvw_queries_and_exclusions() -> None:
         {"fields": ["channel", "topic", "title", "description"], "query": "Tatort"},
         {"fields": ["channel", "topic", "title", "description"], "query": "Lindenstraße"},
     ]
-    assert excludes == ["trailer"]
+    assert excludes == [
+        {"fields": ["channel", "topic", "title", "description"], "query": "trailer"}
+    ]
     assert warnings == []
 
 
@@ -598,6 +600,8 @@ def test_mediathek_endpoint_validates_and_filters_by_taxonomy(tmp_path, monkeypa
                     "duration_minutes": 90,
                     "imdb_rating": None,
                     "imdb_votes": None,
+                    "genres": ["Thriller"],
+                    "types": ["Spielfilm"],
                     "url_website": "https://example.org/film",
                 },
                 {
@@ -609,6 +613,8 @@ def test_mediathek_endpoint_validates_and_filters_by_taxonomy(tmp_path, monkeypa
                     "duration_minutes": 45,
                     "imdb_rating": None,
                     "imdb_votes": None,
+                    "genres": [],
+                    "types": ["Fernsehfilm"],
                     "url_website": "https://example.org/doku",
                 },
             ],
@@ -650,3 +656,224 @@ def test_mediathek_endpoint_validates_and_filters_by_taxonomy(tmp_path, monkeypa
                 assert body["rows"][0]["types"] == ["Spielfilm"]
 
     asyncio.run(scenario())
+
+
+def _mvw_item(index: int, *, title: str, description: str = "Beschreibung") -> dict:
+    return {
+        "id": str(index),
+        "channel": "Das Erste",
+        "topic": "Tatort",
+        "title": title,
+        "description": description,
+        "timestamp": 1735689600,
+        "duration": 5400,
+    }
+
+
+def _pool_transport(pool: list[dict], total: int, seen: list[dict]) -> httpx.MockTransport:
+    """Serve a fixed upstream pool paginated by offset/size like MVW does."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        import json
+
+        payload = json.loads(request.content)
+        seen.append({"offset": payload["offset"], "size": payload["size"]})
+        window = pool[payload["offset"] : payload["offset"] + payload["size"]]
+        return httpx.Response(
+            200,
+            json={
+                "result": {"results": window, "queryInfo": {"totalResults": total}},
+                "err": None,
+            },
+        )
+
+    return httpx.MockTransport(handler)
+
+
+def test_field_scoped_negation_targets_only_that_field() -> None:
+    queries, excludes, warnings = translate_query("Tatort !title:Trailer")
+
+    assert queries == [
+        {"fields": ["channel", "topic", "title", "description"], "query": "Tatort"}
+    ]
+    assert excludes == [{"fields": ["title"], "query": "trailer"}]
+    assert warnings == []
+
+    _queries, excludes, _warnings = translate_query("!channel:ZDF")
+    assert excludes == [{"fields": ["channel"], "query": "zdf"}]
+
+
+def test_field_scoped_negation_keeps_rows_matching_elsewhere() -> None:
+    payload = {
+        "result": {
+            "results": [
+                _mvw_item(1, title="Ein Fall"),
+                _mvw_item(2, title="Ein Fall", description="Enthält einen Trailer"),
+                _mvw_item(3, title="Ein Fall - Trailer zum Film"),
+            ],
+            "queryInfo": {"totalResults": 3},
+        },
+        "err": None,
+    }
+
+    scoped = normalize_result(payload, [{"fields": ["title"], "query": "trailer"}])
+    assert [row["id"] for row in scoped["rows"]] == ["1", "2"]
+
+    broad = normalize_result(
+        payload,
+        [{"fields": ["channel", "topic", "title", "description"], "query": "trailer"}],
+    )
+    assert [row["id"] for row in broad["rows"]] == ["1"]
+
+
+def test_negation_runs_over_the_full_pool_before_pagination() -> None:
+    # The app passes its ordinary offset/limit; the module must still filter
+    # the whole upstream pool first, because upstream offsets and totals
+    # count pre-exclusion rows.
+    seen: list[dict] = []
+    pool = [
+        _mvw_item(1, title="Tatort 1"),
+        _mvw_item(2, title="Tatort 2 - Trailer"),
+        _mvw_item(3, title="Tatort 3"),
+        _mvw_item(4, title="Tatort 4"),
+        _mvw_item(5, title="Tatort 5 - Trailer"),
+    ]
+    transport = _pool_transport(pool, 5, seen)
+
+    result = asyncio.run(
+        search_mediathek(
+            "http://mvw:8000",
+            "Tatort !Trailer",
+            offset=1,
+            limit=2,
+            transport=transport,
+        )
+    )
+
+    assert seen == [{"offset": 0, "size": 1000}]
+    assert result["total"] == 3
+    assert result["total_exact"] is True
+    assert result["returned"] == 2
+    assert [row["id"] for row in result["rows"]] == ["3", "4"]
+    assert result["limit"] == 2
+    assert result["offset"] == 1
+    assert result["warnings"] == []
+
+
+def test_negation_marks_the_candidate_cap_as_incomplete() -> None:
+    seen: list[dict] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        import json
+
+        payload = json.loads(request.content)
+        seen.append({"offset": payload["offset"], "size": payload["size"]})
+        window = [
+            _mvw_item(payload["offset"] + index, title=f"Tatort {index}")
+            for index in range(payload["size"])
+        ]
+        return httpx.Response(
+            200,
+            json={
+                "result": {"results": window, "queryInfo": {"totalResults": 15_000}},
+                "err": None,
+            },
+        )
+
+    result = asyncio.run(
+        search_mediathek(
+            "http://mvw:8000",
+            "Tatort !Trailer",
+            offset=0,
+            limit=10,
+            transport=httpx.MockTransport(handler),
+        )
+    )
+
+    assert len(seen) == 10
+    assert seen[0] == {"offset": 0, "size": 1000}
+    assert seen[-1]["offset"] == 9000
+    assert result["total"] == 10_000
+    assert result["total_exact"] is False
+    assert result["returned"] == 10
+    assert any("incomplete" in warning for warning in result["warnings"])
+
+
+def test_full_candidate_request_marks_the_cap_as_incomplete() -> None:
+    seen: list[dict] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        import json
+
+        payload = json.loads(request.content)
+        seen.append({"offset": payload["offset"], "size": payload["size"]})
+        window = [
+            _mvw_item(payload["offset"] + index, title=f"Tatort {index}")
+            for index in range(payload["size"])
+        ]
+        return httpx.Response(
+            200,
+            json={
+                "result": {"results": window, "queryInfo": {"totalResults": 15_000}},
+                "err": None,
+            },
+        )
+
+    result = asyncio.run(
+        search_mediathek(
+            "http://mvw:8000",
+            "Tatort",
+            offset=0,
+            limit=10_000,
+            transport=httpx.MockTransport(handler),
+        )
+    )
+
+    assert len(seen) == 10
+    assert result["total"] == 15_000
+    assert result["total_exact"] is False
+    assert result["returned"] == 10_000
+    assert any("incomplete" in warning for warning in result["warnings"])
+
+
+def test_short_page_completes_the_result_exactly() -> None:
+    seen: list[dict] = []
+    pool = [_mvw_item(index, title=f"Tatort {index}") for index in range(3)]
+    transport = _pool_transport(pool, 3, seen)
+
+    result = asyncio.run(
+        search_mediathek(
+            "http://mvw:8000", "Tatort", limit=100, transport=transport
+        )
+    )
+
+    assert seen == [{"offset": 0, "size": 100}]
+    assert result["total"] == 3
+    assert result["total_exact"] is True
+    assert result["returned"] == 3
+    assert result["warnings"] == []
+
+
+def test_short_upstream_page_is_incomplete_even_with_negation() -> None:
+    transport = _pool_transport([_mvw_item(1, title="Film")], 50, [])
+    result = asyncio.run(search_mediathek("http://mvw:8000", "!title:Sport", transport=transport))
+    assert result["total"] == 1
+    assert result["total_exact"] is False
+    assert result["warnings"]
+
+
+def test_upstream_cut_below_the_announced_total_is_marked_incomplete() -> None:
+    seen: list[dict] = []
+    pool = [_mvw_item(index, title=f"Tatort {index}") for index in range(3)]
+    transport = _pool_transport(pool, 50, seen)
+
+    result = asyncio.run(
+        search_mediathek(
+            "http://mvw:8000", "Tatort", limit=100, transport=transport
+        )
+    )
+
+    assert result["total"] == 50
+    assert result["total_exact"] is False
+    assert result["returned"] == 3
+    assert any("incomplete" in warning for warning in result["warnings"])

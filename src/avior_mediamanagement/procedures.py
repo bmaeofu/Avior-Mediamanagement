@@ -668,8 +668,10 @@ PROCEDURES: list[dict[str, object]] = [
                 "required": False,
                 "description": (
                     "Only offers broadcast on or after this date (YYYY-MM-DD); "
-                    "matches the Mediathek column 'Aired'/'Ausgestrahlt'. Combine "
-                    "with `future: true` when the operator asks about future broadcasts."
+                    "matches the Mediathek column 'Aired'/'Ausgestrahlt'. Dates "
+                    "are calendar days in the service timezone, not UTC day "
+                    "boundaries. Combine with `future: true` when the operator "
+                    "asks about future broadcasts."
                 ),
             },
             {
@@ -677,8 +679,9 @@ PROCEDURES: list[dict[str, object]] = [
                 "type": "string",
                 "required": False,
                 "description": (
-                    "Only offers broadcast on or before this date (YYYY-MM-DD). "
-                    "Combine with `from_date` and `future: true` for date-bound future questions."
+                    "Only offers broadcast on or before this date (YYYY-MM-DD), "
+                    "inclusive; an open end keeps every later offer. Combine "
+                    "with `from_date` and `future: true` for date-bound future questions."
                 ),
             },
             {
@@ -686,7 +689,11 @@ PROCEDURES: list[dict[str, object]] = [
                 "type": "boolean",
                 "required": False,
                 "default": False,
-                "description": "Include upcoming broadcasts (default only offers already available).",
+                "description": (
+                    "Include upcoming broadcasts in addition to the offers "
+                    "already available (default: only available ones). This "
+                    "widens the set - it never restricts it to future-only."
+                ),
             },
             {
                 "name": "sort",
@@ -715,8 +722,21 @@ PROCEDURES: list[dict[str, object]] = [
             },
         ],
         "returns": {
-            "total": "every offer that matches - answer counting questions with this",
-            "warnings": "terms MVW could not evaluate (e.g. unsupported field prefixes)",
+            "total": (
+                "every offer that matches - answer counting questions with this, "
+                "not with the number of rows you list yourself"
+            ),
+            "total_exact": (
+                "false when the count cannot be proven complete - the upstream "
+                "candidate set was capped or a local index is still building; "
+                "then `total` is a lower bound and a warning explains the gap"
+            ),
+            "returned": "how many rows the page below holds, capped by limit",
+            "limit": "the limit that was applied",
+            "warnings": (
+                "terms MVW could not evaluate (e.g. unsupported field prefixes), "
+                "plus the reason whenever `total_exact` is false"
+            ),
             "rows": [
                 {
                     "title": "offer title as listed by the sender",

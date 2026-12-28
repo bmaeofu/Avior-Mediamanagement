@@ -36,6 +36,10 @@ FIELD_PREFIXES = {
     "desc:": ("description",),
 }
 IGNORED_PREFIXES = ("path:", "dm:", "ext:", "series:")
+# Hard ceiling on how many upstream entries one search may pull in. MVW caps
+# a single request at 1000 rows; this is the total budget across all pages
+# so a broad query can never load unbounded data into memory.
+MAX_CANDIDATES = 10_000
 
 
 class MediathekError(RuntimeError):
@@ -72,19 +76,22 @@ def translate_query(query: str, max_chars: int = 200) -> tuple[list[dict[str, An
             value = body.split(":", 1)[1].strip()
             if value:
                 if negate:
-                    excludes.append(value.casefold())
+                    excludes.append({"fields": list(field), "query": value.casefold()})
                 else:
                     queries.append({"fields": list(field), "query": value})
             continue
 
         alternatives = [part.strip() for part in body.split("|") if part.strip()]
         if negate and len(alternatives) > 1:
-            excludes.append(alternatives[0].casefold())
+            excludes.append({"fields": list(ALL_FIELDS), "query": alternatives[0].casefold()})
             for value in alternatives[1:]:
                 queries.append({"fields": list(ALL_FIELDS), "query": value})
             continue
         if negate:
-            excludes.extend(alternative.casefold() for alternative in alternatives)
+            excludes.extend(
+                {"fields": list(ALL_FIELDS), "query": alternative.casefold()}
+                for alternative in alternatives
+            )
             continue
         for value in alternatives:
             queries.append({"fields": list(ALL_FIELDS), "query": value})
@@ -206,7 +213,24 @@ def attach_imdb_ratings(
     return rows
 
 
-def normalize_result(payload: dict[str, Any], excludes: Sequence[str] = ()) -> dict[str, Any]:
+def _excluded(item: dict[str, Any], excludes: Sequence[Any]) -> bool:
+    """Apply local negations, honoring the field a ``!term`` was scoped to."""
+    for exclude in excludes:
+        if isinstance(exclude, dict):
+            fields = tuple(exclude.get("fields") or ALL_FIELDS)
+            needle = str(exclude.get("query") or "").casefold()
+        else:
+            fields, needle = ALL_FIELDS, str(exclude).casefold()
+        if needle and any(
+            needle in str(item.get(field) or "").casefold() for field in fields
+        ):
+            return True
+    return False
+
+
+def normalize_result(
+    payload: dict[str, Any], excludes: Sequence[Any] = ()
+) -> dict[str, Any]:
     """Map an MVW response to the fields the overview table already understands."""
     error = payload.get("err")
     if error:
@@ -214,10 +238,7 @@ def normalize_result(payload: dict[str, Any], excludes: Sequence[str] = ()) -> d
     result = payload.get("result") or {}
     rows: list[dict[str, Any]] = []
     for item in result.get("results") or []:
-        texts = " ".join(
-            str(item.get(field) or "") for field in ("channel", "topic", "title", "description")
-        ).casefold()
-        if any(exclude.casefold() in texts for exclude in excludes):
+        if _excluded(item, excludes):
             continue
         timestamp = item.get("timestamp")
         duration = item.get("duration")
@@ -320,58 +341,80 @@ async def search_mediathek(
         program_type=program_type,
     )
     sort_by, sort_order = _sort_parts(sort)
-    requested_limit = max(1, min(10_000, int(limit)))
+    requested_limit = max(1, min(MAX_CANDIDATES, int(limit)))
     start_offset = max(0, min(100_000, int(offset)))
     payload: dict[str, Any] = {
         "queries": queries,
         "sortBy": sort_by,
         "sortOrder": sort_order,
         "future": future,
-        "offset": start_offset,
-        "size": requested_limit,
     }
     if min_minutes is not None:
         payload["duration_min"] = max(0, int(min_minutes)) * 60
     if max_minutes is not None:
         payload["duration_max"] = max(0, int(max_minutes)) * 60
 
+    # Local negations invalidate upstream paging: MVW's offsets and totals
+    # count pre-exclusion rows. With exclusions present the full bounded
+    # candidate set is fetched from offset 0 first, the exclusions run over
+    # it, and only then is the caller's page cut from the filtered rows.
+    if excludes:
+        fetch_offset = 0
+        remaining = MAX_CANDIDATES
+    else:
+        fetch_offset = start_offset
+        remaining = requested_limit
+
     rows: list[dict[str, Any]] = []
     total = 0
     query_info: dict[str, Any] = {}
     first = True
-    request_offset = start_offset
-    remaining = requested_limit
+    short_page = False
+    reached_total = False
     async with httpx.AsyncClient(
         base_url=base_url, timeout=10.0, trust_env=False, transport=transport
     ) as client:
         while remaining > 0:
             page_size = min(1000, remaining)
-            page_payload = {**payload, "offset": request_offset, "size": page_size}
+            page_payload = {**payload, "offset": fetch_offset, "size": page_size}
             response = await client.post("/api/query", json=page_payload)
             if response.status_code == 503:
                 raise MediathekError("MediathekViewWeb is indexing; please retry")
             response.raise_for_status()
             body = response.json()
+            page = normalize_result(body, excludes)
             if first:
-                page = normalize_result(body, excludes)
                 total = page["total"]
                 query_info = page["query_info"]
                 first = False
-            else:
-                page = normalize_result(body, excludes)
             rows.extend(page["rows"])
             raw_results = ((body.get("result") or {}).get("results")) or []
             raw_count = len(raw_results)
+            fetch_offset += raw_count
             if raw_count < page_size or raw_count == 0:
+                # The upstream pool is exhausted (a short page is MVW's own
+                # end signal, even when the announced total disagrees).
+                short_page = True
                 break
-            request_offset += raw_count
             remaining -= raw_count
-            if total and request_offset >= total:
+            if total and fetch_offset >= total:
+                reached_total = True
                 break
-    rows = rows[:requested_limit]
+
+    total_exact = True
+    if short_page and fetch_offset < total:
+        total_exact = False
+        warnings.append("result incomplete: upstream delivered fewer entries than announced")
+    elif not short_page and not reached_total and (excludes or requested_limit >= MAX_CANDIDATES):
+        total_exact = False
+        warnings.append(f"result incomplete: candidate set stopped at the {MAX_CANDIDATES:,} entry cap")
+    if excludes:
+        total = len(rows)
+        rows = rows[start_offset : start_offset + requested_limit]
     return {
         "rows": rows,
         "total": total,
+        "total_exact": total_exact,
         "returned": len(rows),
         "query_info": query_info,
         "warnings": warnings,

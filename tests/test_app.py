@@ -5923,6 +5923,7 @@ def test_chat_mediathek_search_passes_topic_and_filters(
                      "channel": "3Sat",
                      "topic": "Spielfilm",
                      "recorded_at": "2026-12-20T20:15:00+00:00",
+                     "types": ["Spielfilm"], "genres": [],
                      "duration_minutes": 95,
                      "url_website": "https://example.org/alt",
                  },
@@ -5930,7 +5931,8 @@ def test_chat_mediathek_search_passes_topic_and_filters(
                      "title": "Der Film",
                      "channel": "3Sat",
                      "topic": "Spielfilm",
-                     "recorded_at": "2026-12-27T20:15:00+00:00",
+                     "recorded_at": "2026-12-26T23:15:00+00:00",
+                     "types": ["Spielfilm"], "genres": [],
                      "duration_minutes": 95,
                      "imdb_rating": 7.5,
                      "imdb_votes": 100,
@@ -5939,6 +5941,7 @@ def test_chat_mediathek_search_passes_topic_and_filters(
              ],
              "total": 2,
              "returned": 2,
+             "total_exact": False,
             "warnings": [],
             "sort": kwargs["sort"],
             "limit": kwargs["limit"],
@@ -5998,7 +6001,58 @@ def test_chat_mediathek_search_passes_topic_and_filters(
     assert [row["title"] for row in body["rows"]] == ["Der Film"]
     assert body["rows"][0]["topic"] == "Spielfilm"
     assert body["rows"][0]["types"] == ["Spielfilm"]
+    assert (body["returned"], body["limit"], body["total_exact"]) == (1, 5, False)
     assert body["rows"][0]["imdb_rating"] == 7.5
+
+
+def test_mediathek_days_are_local_in_both_seasons_and_validate_like_chat(tmp_path, monkeypatch):
+    import avior_mediamanagement.app as app_module
+
+    app, _ = _movie_db_app(tmp_path, with_chat=True)
+    timestamps = ["2027-01-01T23:10:00+00:00", "2027-07-01T22:10:00+00:00"]
+
+    async def search(_base, _query, **kwargs):
+        assert kwargs["future"]
+        rows = [
+            {"title": stamp, "recorded_at": stamp, "genres": ["Krimi"], "types": ["Spielfilm"]}
+            for stamp in timestamps
+        ]
+        if kwargs["sort"].endswith("-desc"):
+            rows.reverse()
+        return {"rows": rows, "total": 2, "returned": 2, "total_exact": True}
+
+    monkeypatch.setattr(app_module, "search_mediathek", search)
+    errors = []
+
+    async def fake_chat(**kwargs):
+        for args in invalid:
+            errors.append((await kwargs["run_tool"]("mediathek_search", args))["error"])
+        return {"reply": "OK", "tool_calls": [], "served_by": {}}
+
+    monkeypatch.setattr(app_module.chat_module, "chat", fake_chat)
+    invalid = [{"from_date": "2027-02-29"}, {"from_date": "2027-07-02", "to_date": "2027-07-01"}]
+
+    async def scenario(web):
+        await web.post("/api/auth/login", json={"username": "admin", "password": "startpasswort-1"})
+        for sort in ("recorded", "recorded-desc"):
+            for bounds, expected in [
+                ({"from_date": "2027-01-02", "to_date": "2027-01-02"}, timestamps[:1]),
+                ({"from_date": "2027-07-02"}, timestamps[1:]),
+                ({"to_date": "2027-07-01"}, timestamps[:1]),
+                ({"from_date": "2027-01-02"}, timestamps if sort == "recorded" else timestamps[::-1]),
+            ]:
+                response = await web.get("/api/mediathek", params={
+                    **bounds, "future": True, "sort": sort, "genre": "Krimi", "type": "Spielfilm",
+                })
+                assert [row["recorded_at"] for row in response.json()["rows"]] == expected
+        await web.post("/api/chat", json={"messages": [{"role": "user", "content": "Mediathek"}]})
+        assert len(errors) == len(invalid)
+        for args, message in zip(invalid, errors, strict=True):
+            response = await web.get("/api/mediathek", params=args)
+            assert response.status_code == 400
+            assert response.json()["detail"] == message
+
+    asyncio.run(_run(app, scenario))
 
 
 def test_mediathek_route_filters_recording_date_range(

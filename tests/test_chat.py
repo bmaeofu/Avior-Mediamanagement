@@ -94,6 +94,17 @@ def test_the_prompt_requires_a_self_check_before_answering() -> None:
     assert "`rendered`: gib ihn unverändert aus" in prompt
 
 
+def test_the_prompt_distinguishes_totals_shown_pages_and_incomplete_counts() -> None:
+    """Counting, page size, several queries and lower bounds need their own words."""
+    prompt = system_prompt(datetime(2026, 10, 30, 21, 15, tzinfo=BERLIN))
+
+    assert "427 Treffer, davon 30 Einträge angezeigt" in prompt
+    assert "ordne keine Zahl einer anderen Abfrage zu" in prompt
+    assert "mindestens X" in prompt
+    assert 'nicht "nur zukünftige"' in prompt
+    assert '"ab <Datum>"' in prompt
+
+
 def test_a_duplicated_line_is_removed_and_reported() -> None:
     reply = "Die neuesten:\n\n- SOKO Potsdam - Kalte Fische\n- SOKO Potsdam - Kalte Fische"
 
@@ -114,10 +125,62 @@ def test_a_wrong_stated_count_is_named() -> None:
     assert "in der Antwort steht 15" in checked
 
 
+def test_a_page_size_is_not_the_total() -> None:
+    checked, _ = with_claim_check("Insgesamt 30 Treffer.", [{"total": 427, "returned": 30}])
+    assert "total = 427" in checked
+
+
 def test_a_matching_count_is_left_alone() -> None:
     reply = "In den letzten 7 Tagen wurden 11 Krimis hinzugefügt."
 
     checked, _unknown = with_claim_check(reply, [{"total": 11}])
+
+    assert checked == reply
+
+
+def test_a_total_with_the_shown_page_count_is_left_alone() -> None:
+    """'427 Treffer, davon 30 angezeigt' cites `total` and `returned` - both fit."""
+    reply = "427 Treffer, davon 30 Einträge angezeigt."
+
+    checked, _unknown = with_claim_check(
+        reply, [{"total": 427, "returned": 30, "limit": 30}]
+    )
+
+    assert checked == reply
+
+
+def test_a_count_of_either_query_in_the_same_turn_is_not_faulted() -> None:
+    """With two tool calls the sentence may cite either result's counting field."""
+    reply = "Auf ARTE gibt es 11 Treffer, im Rest 427 Angebote."
+    results = [{"total": 427, "returned": 30}, {"total": 11, "returned": 11}]
+
+    checked, _unknown = with_claim_check(reply, results)
+
+    assert checked == reply
+
+
+def test_a_count_no_result_of_the_turn_names_is_flagged_without_guessing() -> None:
+    """Several totals: a number that fits none is named, but not pinned on one."""
+    reply = "Es gibt 15 Sendungen."
+    results = [{"total": 427}, {"total": 11}]
+
+    checked, _unknown = with_claim_check(reply, results)
+
+    assert "Kein Werkzeugergebnis dieses Zuges nennt 15" in checked
+    assert "total = 427" in checked
+    assert "total = 11" in checked
+
+
+def test_an_inexact_total_is_never_enforced_against_the_answer() -> None:
+    """`total_exact: false` makes the count a lower bound, not a verdict."""
+    reply = "Mindestens 400 Angebote sind gelistet."
+    result = {
+        "total": 427,
+        "total_exact": False,
+        "warnings": ["upstream capped the candidate set"],
+    }
+
+    checked, _unknown = with_claim_check(reply, [result])
 
     assert checked == reply
 
