@@ -341,6 +341,7 @@ export const de: Record<string, string> = {
   "Fetches the EPG, scans the library, applies the rules and writes the timers.":
     "Ruft das EPG ab, scannt die Bibliothek, wendet die Regeln an und schreibt die Timer.",
   "Reconciliation result": "Abgleichergebnis",
+  Aired: "Ausgestrahlt",
   Recorded: "Aufgenommen",
   "Recording folder": "Aufnahmeordner",
   "Recording format": "Aufnahmeformat",
@@ -1070,8 +1071,8 @@ export const de: Record<string, string> = {
   "Exclude a term locally": "Begriff lokal ausschließen",
   "Keep spaces in one phrase": "Leerzeichen in einer Phrase halten",
   "Not supported by MediathekViewWeb": "Von MediathekViewWeb nicht unterstützt",
-  "Duration fields are minutes. Upcoming broadcasts are excluded unless enabled.":
-    "Die Dauerfelder sind Minuten. Künftige Sendungen sind ausgeschlossen, solange dies nicht aktiviert ist.",
+  "Duration fields are minutes. The date filter uses the broadcast date. Upcoming broadcasts are excluded unless enabled.":
+    "Die Dauerfelder sind Minuten. Der Datumfilter gilt für das Ausstrahlungsdatum. Künftige Sendungen sind ausgeschlossen, solange dies nicht aktiviert ist.",
   "Open the best available stream": "Best verfügbaren Stream öffnen",
   "HD stream": "HD-Stream",
   "SD stream": "SD-Stream",

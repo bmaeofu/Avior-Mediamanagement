@@ -64,6 +64,8 @@ export interface MediathekPreset {
   topic: string | null;
   genre: string | null;
   type: string | null;
+  from: string;
+  to: string;
   minMinutes: string;
   maxMinutes: string;
   minRating: string;
@@ -772,6 +774,8 @@ function mediathekSearchJump(args: Record<string, unknown>): QueryJump {
     topic: textArg(args, "topic") || null,
     genre: textArg(args, "genre") || null,
     type: textArg(args, "type") || null,
+    from: textArg(args, "from_date"),
+    to: textArg(args, "to_date"),
     minMinutes: numericArg(args, "min_minutes"),
     maxMinutes: numericArg(args, "max_minutes"),
     minRating: numericArg(args, "min_rating"),

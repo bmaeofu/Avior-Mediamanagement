@@ -5917,20 +5917,28 @@ def test_chat_mediathek_search_passes_topic_and_filters(
     async def fake_search(base_url: str, query: str, **kwargs):
         captured.update(base_url=base_url, query=query, **kwargs)
         return {
-            "rows": [
-                {
-                    "title": "Der Film",
-                    "channel": "3Sat",
-                    "topic": "Spielfilm",
-                    "recorded_at": "2026-12-27T20:15:00+00:00",
-                    "duration_minutes": 95,
-                    "imdb_rating": 7.5,
-                    "imdb_votes": 100,
-                    "url_website": "https://example.org/film",
-                }
-            ],
-            "total": 1,
-            "returned": 1,
+             "rows": [
+                 {
+                     "title": "Alt",
+                     "channel": "3Sat",
+                     "topic": "Spielfilm",
+                     "recorded_at": "2026-12-20T20:15:00+00:00",
+                     "duration_minutes": 95,
+                     "url_website": "https://example.org/alt",
+                 },
+                 {
+                     "title": "Der Film",
+                     "channel": "3Sat",
+                     "topic": "Spielfilm",
+                     "recorded_at": "2026-12-27T20:15:00+00:00",
+                     "duration_minutes": 95,
+                     "imdb_rating": 7.5,
+                     "imdb_votes": 100,
+                     "url_website": "https://example.org/film",
+                 },
+             ],
+             "total": 2,
+             "returned": 2,
             "warnings": [],
             "sort": kwargs["sort"],
             "limit": kwargs["limit"],
@@ -5955,6 +5963,8 @@ def test_chat_mediathek_search_passes_topic_and_filters(
                 "type": "Spielfilm",
                 "min_minutes": 80,
                 "max_minutes": 120,
+                "from_date": "2026-12-27",
+                "to_date": "2026-12-31",
                 "future": True,
                 "sort": "imdb-desc",
                 "limit": 5,
@@ -5985,6 +5995,7 @@ def test_chat_mediathek_search_passes_topic_and_filters(
     assert captured["offset"] == 0
     body = json.loads(response.json()["reply"])
     assert body["total"] == 1
+    assert [row["title"] for row in body["rows"]] == ["Der Film"]
     assert body["rows"][0]["topic"] == "Spielfilm"
     assert body["rows"][0]["types"] == ["Spielfilm"]
     assert body["rows"][0]["imdb_rating"] == 7.5

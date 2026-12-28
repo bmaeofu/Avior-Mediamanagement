@@ -2,6 +2,7 @@
 import { computed, onMounted, ref, watch } from "vue";
 import {
   FilterBar,
+  RangeFilterChip,
   RowActionBtn,
   SectionHeader,
   StatusPill,
@@ -33,6 +34,8 @@ const channel = ref<string | null>(null);
 const topic = ref<string | null>(null);
 const genre = ref<string | null>(null);
 const type = ref<string | null>(null);
+const fromDate = ref("");
+const toDate = ref("");
 const minMinutes = ref("");
 const maxMinutes = ref("");
 const minRating = ref<string | null>(null);
@@ -78,6 +81,18 @@ const sortOptions = computed(() => [
   { value: "types", title: t("Type A-Z") },
   { value: "types-desc", title: t("Type Z-A") },
 ]);
+
+function setDateBound(target: "from" | "to", value: unknown): void {
+  const text = value === null || value === undefined ? "" : String(value);
+  if (target === "from") fromDate.value = text;
+  else toDate.value = text;
+}
+
+function setDurationBound(target: "min" | "max", value: unknown): void {
+  const text = value === null || value === undefined ? "" : String(value);
+  if (target === "min") minMinutes.value = text;
+  else maxMinutes.value = text;
+}
 
 function effectiveQuery(): string {
   const parts = [query.value.trim()];
@@ -127,6 +142,8 @@ function search(resetPage = false): void {
         offset: page.value * limit.value,
         minMinutes: minMinutes.value ? Number(minMinutes.value) : null,
         maxMinutes: maxMinutes.value ? Number(maxMinutes.value) : null,
+        fromDate: fromDate.value || null,
+        toDate: toDate.value || null,
         minRating: minRating.value ? Number(minRating.value) : null,
         maxRating: maxRating.value ? Number(maxRating.value) : null,
         future: future.value,
@@ -182,6 +199,8 @@ function reset(): void {
   topic.value = null;
   genre.value = null;
   type.value = null;
+  fromDate.value = "";
+  toDate.value = "";
   minMinutes.value = "";
   maxMinutes.value = "";
   minRating.value = null;
@@ -205,6 +224,8 @@ function applyPreset(preset: MediathekPreset): void {
   topic.value = preset.topic;
   genre.value = preset.genre;
   type.value = preset.type;
+  fromDate.value = preset.from;
+  toDate.value = preset.to;
   minMinutes.value = preset.minMinutes;
   maxMinutes.value = preset.maxMinutes;
   minRating.value = preset.minRating;
@@ -237,7 +258,10 @@ watch(channel, async (value) => {
   await loadTopics(value);
   search(true);
 });
-watch([query, topic, genre, type, minMinutes, maxMinutes, future], () => search(true));
+watch(
+  [query, topic, genre, type, fromDate, toDate, minMinutes, maxMinutes, future],
+  () => search(true),
+);
 watch(
   () => core.mediathekSearch.value?.nonce,
   () => {
@@ -315,23 +339,24 @@ onMounted(loadOptions);
            clearable
            class="filter-medium"
          />
-        <v-text-field
-          v-model="minMinutes"
-          :label="t('Duration from')"
-          type="number"
-          min="0"
-          density="compact"
-          hide-details
-          class="filter-narrow"
+        <RangeFilterChip
+          :label="t('Aired')"
+          kind="date"
+          :from="fromDate"
+          :to="toDate"
+          @update:from="(value) => setDateBound('from', value)"
+          @update:to="(value) => setDateBound('to', value)"
         />
-        <v-text-field
-          v-model="maxMinutes"
-          :label="t('Duration to')"
-          type="number"
-          min="0"
-          density="compact"
-          hide-details
-          class="filter-narrow"
+        <RangeFilterChip
+          :label="t('Duration')"
+          kind="number"
+          unit="min"
+          :min="0"
+          :step="1"
+          :from="minMinutes"
+          :to="maxMinutes"
+          @update:from="(value) => setDurationBound('min', value)"
+          @update:to="(value) => setDurationBound('max', value)"
         />
         <v-select
           v-model="minRating"
@@ -439,7 +464,11 @@ onMounted(loadOptions);
             </tbody>
           </table>
           <p>
-            {{ t("Duration fields are minutes. Upcoming broadcasts are excluded unless enabled.") }}
+            {{
+              t(
+                "Duration fields are minutes. The date filter uses the broadcast date. Upcoming broadcasts are excluded unless enabled.",
+              )
+            }}
           </p>
         </v-card-text>
         <v-card-actions>

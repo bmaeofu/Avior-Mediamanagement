@@ -47,7 +47,7 @@ const columns = computed<DataTableColumn<MediathekRow>[]>(() => [
    { key: "title", label: t("Title"), sortBy: (row) => row.title || null, minWidth: "260px" },
   {
     key: "recorded",
-    label: t("Recorded"),
+    label: t("Aired"),
     sortBy: (row) => row.recorded_at || null,
     nowrap: true,
   },

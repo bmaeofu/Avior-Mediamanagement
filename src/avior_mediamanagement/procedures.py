@@ -572,7 +572,11 @@ PROCEDURES: list[dict[str, object]] = [
             "Spielfilm questions use the fixed `type: Spielfilm` filter; the "
             "broadcaster topic list is a separate sender-maintained dimension "
             "(`Spielfilm`, `Spielfilm-Highlights`, `Spielfilme`, `Spielfilme für "
-            "Familien`) and must not be combined with it unless a topic was asked for."
+            "Familien`) and must not be combined with it unless a topic was asked for. "
+            "The broadcast date is filterable with `from_date`/`to_date` (YYYY-MM-DD) "
+            "and shown as the 'Aired'/'Ausgestrahlt' column; when the operator asks "
+            "about future or date-bound broadcasts, pass `future: true` together "
+            "with the date bounds instead of listing all upcoming offers unfiltered."
         ),
         "parameters": [
             {
@@ -586,7 +590,7 @@ PROCEDURES: list[dict[str, object]] = [
                     "`topic:`, `title:` and `description:` (for example "
                     "`topic:Spielfilm`, `channel:3Sat`, `title:Tatort`). Omit for "
                     "the current Mediathek offers; combine with the explicit "
-                    "channel, topic, duration, future and rating filters."
+                    "channel, topic, duration, broadcast-date, future and rating filters."
                 ),
             },
             {
@@ -657,6 +661,25 @@ PROCEDURES: list[dict[str, object]] = [
                 "type": "number",
                 "required": False,
                 "description": "Only offers whose library IMDb rating is at most this (omit for any).",
+            },
+            {
+                "name": "from_date",
+                "type": "string",
+                "required": False,
+                "description": (
+                    "Only offers broadcast on or after this date (YYYY-MM-DD); "
+                    "matches the Mediathek column 'Aired'/'Ausgestrahlt'. Combine "
+                    "with `future: true` when the operator asks about future broadcasts."
+                ),
+            },
+            {
+                "name": "to_date",
+                "type": "string",
+                "required": False,
+                "description": (
+                    "Only offers broadcast on or before this date (YYYY-MM-DD). "
+                    "Combine with `from_date` and `future: true` for date-bound future questions."
+                ),
             },
             {
                 "name": "future",

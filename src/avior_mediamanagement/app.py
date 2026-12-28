@@ -7902,6 +7902,16 @@ def create_app(
                     future=future,
                     min_rating=optional_numbers["min_rating"],
                     max_rating=optional_numbers["max_rating"],
+                    from_date=(
+                        str(arguments["from_date"]).strip()
+                        if arguments.get("from_date")
+                        else None
+                    ),
+                    to_date=(
+                        str(arguments["to_date"]).strip()
+                        if arguments.get("to_date")
+                        else None
+                    ),
                     channel=(
                         str(arguments["channel"]).strip()
                         if arguments.get("channel")
