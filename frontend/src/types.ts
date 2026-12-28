@@ -222,6 +222,13 @@ export interface ChatOffer {
   note?: string;
 }
 
+export type ChatEvent =
+  | { type: "progress"; stage: string; model?: string; tool?: string }
+  | { type: "tool"; call: ChatToolCall }
+  | { type: "delta"; text: string }
+  | { type: "done"; result: ChatResponse }
+  | { type: "error"; message: string };
+
 export interface ChatResponse {
   reply: string;
   tool_calls: ChatToolCall[];

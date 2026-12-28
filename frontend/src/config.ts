@@ -14,8 +14,10 @@ export interface ChannelConfig {
 }
 
 export interface RuleCondition {
-  field: "title" | "subtitle" | "description" | "content_code" | "channel_id" | "start";
-  operator: "equals" | "contains" | "regex" | "at_least" | "at_most";
+  field: "title" | "subtitle" | "description" | "content_code" | "channel_id" | "start"
+    | "weekday" | "episode_number" | "season";
+  operator: "equals" | "contains" | "not_contains" | "begins_with" | "ends_with"
+    | "regex" | "at_least" | "at_most";
   value: string;
 }
 

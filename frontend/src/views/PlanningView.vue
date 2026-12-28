@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, watch } from "vue";
+import ContextAssistant from "../components/ContextAssistant.vue";
 import {
   ConfirmDialog,
   DataTable,
@@ -17,6 +18,7 @@ import { actionColor, dateLocaleTag, decisionKey, decisionRuntime, filterText } 
 import { useAppState } from "../composables/useAppState";
 import type { DecisionSortField } from "../composables/usePlanningState";
 import { useRowSelection } from "../composables/useRowSelection";
+import AiSearch from "../components/AiSearch.vue";
 import { t, tServer } from "../i18n";
 import { programmeMinutes } from "../timerPolicy";
 import type { DecisionResult, ExcludedSeries, IncludeRow } from "../types";
@@ -308,6 +310,7 @@ const exclusionColumns = computed<DataTableColumn<ExcludedSeries>[]>(() => [
       </SectionHeader>
 
       <v-card class="content-card">
+        <AiSearch view="planning" :apply="planning.openWithPreset" />
         <FilterBar>
           <v-select
             v-model="planning.filterChannel.value"
@@ -449,6 +452,11 @@ const exclusionColumns = computed<DataTableColumn<ExcludedSeries>[]>(() => [
           <p class="table-select-hint">{{ t("Click on row to select") }}</p>
 
           <div class="table-header-actions">
+            <ContextAssistant
+              v-if="core.session.value?.role === 'admin' || core.session.value?.role === 'user_ti'"
+              kind="decision"
+              :event="selectedDecision?.event"
+            />
             <RowActionBtn
               :tone="selectedDecision?.included && !selectedDecision?.excluded ? 'success' : 'primary'"
               :icon="selectedDecision?.included && !selectedDecision?.excluded ? 'mdi-check' : 'mdi-plus'"

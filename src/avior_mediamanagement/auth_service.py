@@ -63,6 +63,9 @@ ACCESS: dict[str, dict[str, frozenset[str]]] = {
         "/api/timers": frozenset({"GET"}),
         "/api/log": frozenset({"GET"}),
         "/api/chat": frozenset({"POST"}),
+        "/api/chat/page": frozenset({"POST"}),
+        "/api/ai/search": frozenset({"POST"}),
+        "/api/ai/assist": frozenset({"POST"}),
         "/api/chats": frozenset({"GET", "DELETE"}),
         "/api/play-helper.cmd": frozenset({"GET"}),
         "/api/mediathek": frozenset({"GET"}),
@@ -81,6 +84,9 @@ ACCESS: dict[str, dict[str, frozenset[str]]] = {
         "/api/timers": frozenset({"GET", "POST", "DELETE"}),
         "/api/log": frozenset({"GET"}),
         "/api/chat": frozenset({"POST"}),
+        "/api/chat/page": frozenset({"POST"}),
+        "/api/ai/search": frozenset({"POST"}),
+        "/api/ai/assist": frozenset({"POST"}),
         "/api/chats": frozenset({"GET", "DELETE"}),
         "/api/play-helper.cmd": frozenset({"GET"}),
         "/api/mediathek": frozenset({"GET"}),
@@ -424,7 +430,9 @@ class AuthService:
         if path in _SELF_AUTH_PATHS:
             return True
         for prefix, methods in ACCESS.get(role, {}).items():
-            if path.startswith(prefix) and method in methods:
+            if method not in methods:
+                continue
+            if path == prefix or (prefix != "/api/chat" and path.startswith(prefix + "/")):
                 return True
         return False
 

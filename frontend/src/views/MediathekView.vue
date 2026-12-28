@@ -18,6 +18,7 @@ import {
 import { errorMessage, RATING_FILTER_OPTIONS } from "../composables/formatters";
 import { useAppState } from "../composables/useAppState";
 import { useRowSelection } from "../composables/useRowSelection";
+import AiSearch from "../components/AiSearch.vue";
 import { t } from "../i18n";
 import type { MediathekPreset } from "../queryJump";
 import type { MediathekRow, MediathekSortField } from "../types";
@@ -255,14 +256,16 @@ function openBestStream(): void {
   openStream(row.url_hd || row.url_sd || row.url_lq || row.url_website);
 }
 
-watch(channel, async (value) => {
+watch(channel, (value) => {
   if (pendingTopicAfterChannelChange !== undefined) {
     topic.value = pendingTopicAfterChannelChange;
     pendingTopicAfterChannelChange = undefined;
   } else {
     topic.value = null;
   }
-  await loadTopics(value);
+  // Topic choices are independent of the search. Schedule the channel change
+  // in the same debounce window as the other fields in a preset.
+  void loadTopics(value);
   search(true);
 });
 watch(
@@ -299,6 +302,7 @@ onMounted(loadOptions);
     </SectionHeader>
 
     <v-card class="content-card" elevation="0">
+      <AiSearch view="mediathek" :apply="applyPreset" />
       <FilterBar>
         <v-text-field
           v-model="query"

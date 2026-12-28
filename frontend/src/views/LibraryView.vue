@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, watch } from "vue";
+import ContextAssistant from "../components/ContextAssistant.vue";
 import PlaybackTarget from "../components/PlaybackTarget.vue";
 import SearchHelp from "../components/SearchHelp.vue";
 import {
@@ -20,6 +21,7 @@ import { actionColor, dateLocaleTag, resolutionScore } from "../composables/form
 import { useAppState } from "../composables/useAppState";
 import type { LibrarySortField, SeriesCatalogSortField } from "../composables/useLibraryState";
 import { useRowSelection } from "../composables/useRowSelection";
+import AiSearch from "../components/AiSearch.vue";
 import { t, tServer } from "../i18n";
 import type {
   LibraryRow,
@@ -27,6 +29,7 @@ import type {
   SeriesCatalogRow,
   SeriesLibraryRow,
   SeriesPlannedRow,
+  SeriesRatingSuggestion,
 } from "../types";
 import LibraryMoveDialog from "./LibraryMoveDialog.vue";
 
@@ -60,6 +63,21 @@ const selectedLibraryRow = librarySelection.selectedRow;
 const selectedPendingRow = pendingSelection.selectedRow;
 const selectedSeriesCatalogRow = seriesCatalogSelection.selectedRow;
 const selectedSeriesEpisodeRow = seriesEpisodeSelection.selectedRow;
+
+function reviewSeriesTitles(suggestions: SeriesRatingSuggestion[]): void {
+  const row = selectedSeriesCatalogRow.value;
+  if (!row || !isAdmin.value) return;
+  library.openSeriesRatingDialog(row);
+  library.seriesRatingSuggestions.value = suggestions;
+  if (!suggestions.length) {
+    library.seriesRatingError.value = t("No title suggestions found — enter the IMDb title manually.");
+  }
+}
+
+function searchRecommendation(title: string): void {
+  library.libraryQuery.value = title;
+  void library.loadLibrary(true);
+}
 
 const showingPendingOnly = computed(
   () =>
@@ -490,6 +508,11 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
           >
             {{ t("Rescan library") }}
           </v-btn>
+          <ContextAssistant
+            v-if="isAdmin || core.session.value?.role === 'user_ti'"
+            kind="recommendations"
+            @search="searchRecommendation"
+          />
         </template>
       </SectionHeader>
 
@@ -516,6 +539,7 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
       </v-alert>
 
       <v-card class="content-card" elevation="0">
+        <AiSearch view="library" :apply="(preset) => library.openLibraryWith(preset, false)" />
         <FilterBar>
           <v-combobox
             v-model="library.libraryQuery.value"
@@ -1245,6 +1269,7 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
       </SectionHeader>
 
       <v-card class="content-card" elevation="0">
+        <AiSearch view="series" :apply="library.openSeriesWith" />
         <FilterBar>
           <v-text-field
             v-model="library.seriesCatalogQuery.value"
@@ -1496,6 +1521,12 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
           <SectionHeader :level="3" :title="t('Series')" :subtitle="t('Click on row to select')">
             <template #actions>
               <div class="table-header-actions">
+                <ContextAssistant
+                  v-if="isAdmin"
+                  kind="series"
+                  :record-key="selectedSeriesCatalogRow?.imdb_rating == null ? selectedSeriesCatalogRow?.key : undefined"
+                  @suggestions="reviewSeriesTitles"
+                />
                 <RowActionBtn
                   tone="primary"
                   icon="mdi-playlist-play"

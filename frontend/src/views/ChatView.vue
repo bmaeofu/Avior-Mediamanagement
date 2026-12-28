@@ -1,19 +1,18 @@
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, ref, watch } from "vue";
+import ChatResults from "../components/ChatResults.vue";
 import PlaybackTarget from "../components/PlaybackTarget.vue";
 import {
   ConfirmDialog,
   EmptyState,
-  RowActionBtn,
   SectionHeader,
   StatusPill,
 } from "../components/ui";
 import { formatSeconds } from "../composables/formatters";
 import { useAppState } from "../composables/useAppState";
 import {
-  answerRecordings,
   callResultSummary,
-  playLinks,
+  parsedResult,
   prettyResult,
 } from "../composables/useChatState";
 import { t, tn, tServer } from "../i18n";
@@ -21,6 +20,48 @@ import { toolJumpFor, type QueryJump } from "../queryJump";
 import type { ChatMessage } from "../types";
 
 const { core, chat, overview, planning, library, timers } = useAppState();
+
+watch(
+  [() => core.session.value?.username, () => core.session.value?.role, core.activeTab],
+  () => {
+    if (core.activeTab.value === "chat") chat.ensureChatLoaded();
+  },
+  { immediate: true },
+);
+
+const logPanel = ref<HTMLElement>();
+let followAnswer = true;
+function trackScroll(): void {
+  const panel = logPanel.value;
+  if (panel) followAnswer = panel.scrollHeight - panel.clientHeight - panel.scrollTop < 48;
+}
+
+watch([chat.chatQuestion, chat.chatPreview, chat.chatMessages, chat.chatToolCalls], ([question], [before]) => {
+  if (question && question !== before) followAnswer = true;
+  const panel = logPanel.value;
+  if (followAnswer && panel) panel.scrollTop = panel.scrollHeight;
+}, { flush: "post" });
+
+const traces = computed(() => chat.chatToolCalls.value.map(call => {
+  const data = parsedResult(call);
+  const warnings = Array.isArray(data?.warnings)
+    ? data.warnings.filter((item): item is string => typeof item === "string")
+    : [];
+  if (data?.total_exact === false && !warnings.length) warnings.push(t("Results may be incomplete."));
+  return { call, warnings, summary: callResultSummary(call, data) };
+}));
+
+function canOpenJump(jump: QueryJump): boolean {
+  if (jump.target === "overview" && core.session.value?.role === "user_ro") return false;
+  const target = jump.target === "series" ? "library" : jump.target === "planning" ? "decisions" : jump.target;
+  return core.visibleTabs.value.some(tab => tab.value === target);
+}
+
+function composerEnter(event: KeyboardEvent): void {
+  if (event.isComposing || chat.chatSending.value || chat.chatBusy.value) return;
+  event.preventDefault();
+  void chat.sendChatMessage();
+}
 
 interface MessageActions {
   label: string;
@@ -62,7 +103,7 @@ const messageActions = computed<MessageActions[]>(() =>
     const episodes = [...calls]
       .reverse()
       .find((call) => call.name === "series_episodes");
-    const handoff = episodes
+    const handoff = episodes && core.visibleTabs.value.some(tab => tab.value === "library")
       ? String(episodes.arguments.name ?? "").trim() || null
       : null;
     const canOpenFilmDb = core.visibleTabs.value.some(
@@ -83,9 +124,7 @@ const messageActions = computed<MessageActions[]>(() =>
     }
     let label = "";
     let hint = "";
-    const canOpenJump =
-      jump?.target !== "overview" || core.session.value?.role !== "user_ro";
-    if (jump && canOpenJump) {
+    if (jump && canOpenJump(jump)) {
       if (jump.unsupported.length) {
         hint = t("Not filterable there: {fields}", {
           fields: jump.unsupported.join(", "),
@@ -117,7 +156,7 @@ const messageActions = computed<MessageActions[]>(() =>
 );
 
 function openQueryJump(jump: QueryJump | null): void {
-  if (!jump) return;
+  if (!jump || !canOpenJump(jump)) return;
   if (jump.target === "overview") {
     core.activeTab.value = "overview";
     overview.openWithPreset(jump.preset);
@@ -147,13 +186,13 @@ function openQueryJump(jump: QueryJump | null): void {
 }
 
 function openEpisodeHandoff(name: string | null): void {
-  if (!name) return;
+  if (!name || !core.visibleTabs.value.some(tab => tab.value === "library")) return;
   core.activeTab.value = "library";
   library.openSeriesEpisodes(name);
 }
 
 function openFilmDb(filters: Record<string, string> | null): void {
-  if (!filters) return;
+  if (!filters || !core.visibleTabs.value.some(tab => tab.value === "movie-db")) return;
   core.openMovieDbWithFilters(filters);
 }
 </script>
@@ -162,8 +201,9 @@ function openFilmDb(filters: Record<string, string> | null): void {
   <div class="view-stack chat-view">
     <SectionHeader
       :title="t('Chat')"
-      :eyebrow="t('Questions for the service')"
-      :help-text="t('Questions about scheduled recordings, the library and the service itself. Every answer rests on one of the prepared queries; which one was used is noted below it. Every conversation is archived.')"
+      :help-text="core.session.value?.role === 'user_ro'
+        ? t('Ask about scheduled recordings, the Mediathek or service status.')
+        : t('Questions about scheduled recordings, the library and the service itself. Every answer rests on one of the prepared queries; which one was used is noted below it. Every conversation is archived.')"
     >
       <template #actions>
         <v-btn
@@ -180,7 +220,7 @@ function openFilmDb(filters: Record<string, string> | null): void {
           size="small"
           rounded="pill"
           prepend-icon="mdi-plus"
-          :disabled="!chat.chatMessages.value.length"
+          :disabled="chat.chatBusy.value"
           @click="chat.newChat()"
         >
           {{ t("New chat") }}
@@ -190,6 +230,7 @@ function openFilmDb(filters: Record<string, string> | null): void {
           size="small"
           rounded="pill"
           prepend-icon="mdi-history"
+          :disabled="chat.chatSending.value || chat.chatBusy.value"
           @click="chat.openChatPicker()"
         >
           {{ t("Continue chat") }}
@@ -200,7 +241,7 @@ function openFilmDb(filters: Record<string, string> | null): void {
           rounded="pill"
           color="error"
           prepend-icon="mdi-delete-outline"
-          :disabled="!chat.chatMessages.value.length"
+          :disabled="!chat.chatId.value || chat.chatSending.value || chat.chatBusy.value"
           @click="chat.chatDeleteConfirm.value = true"
         >
           {{ t("Delete chat") }}
@@ -284,7 +325,10 @@ function openFilmDb(filters: Record<string, string> | null): void {
           </p>
 
           <h4>{{ t("What it answers") }}</h4>
-          <ul>
+          <p v-if="core.session.value?.role === 'user_ro'">
+            {{ t("Ask about scheduled recordings, the Mediathek or service status.") }}
+          </p>
+          <ul v-else>
             <li>
               {{
                 t(
@@ -346,7 +390,7 @@ function openFilmDb(filters: Record<string, string> | null): void {
             </v-btn>
           </div>
 
-          <p class="muted">
+          <p v-if="core.session.value?.role === 'admin'" class="muted">
             {{
               t(
                 "If the data is old, the answer says so and offers a full cycle; nothing is written to the timers without that confirmation.",
@@ -370,42 +414,23 @@ function openFilmDb(filters: Record<string, string> | null): void {
       </div>
 
       <EmptyState
-        v-if="!chat.chatMessages.value.length"
+        v-if="!chat.chatMessages.value.length && !chat.chatQuestion.value"
         icon="mdi-chat-question-outline"
-        :message="t('Examples: “Which crime dramas get recorded next week?” · “Do we have Stralsund - Tote Träume?” · “When was the last plan?”')"
+        :message="chat.chatExamples.value.join(' · ')"
       />
 
-      <div v-else class="chat-log-panel">
-        <div v-for="(message, index) in chat.chatMessages.value" :key="index" class="chat-entry">
+      <div v-else ref="logPanel" class="chat-log-panel" @scroll.passive="trackScroll">
+        <div v-for="(message, index) in chat.chatMessages.value" :key="`${chat.chatId.value}:${index}`" class="chat-entry">
           <div :class="['chat-bubble', message.role === 'user' ? 'chat-user' : 'chat-assistant']">
             {{ message.content }}
           </div>
 
-          <div
-            v-if="message.role === 'assistant' && answerRecordings(message).length"
-            class="chat-recordings"
-          >
-            <div
-              v-for="recording in answerRecordings(message)"
-              :key="recording.key"
-              class="chat-recording"
-            >
-              <span class="chat-recording-title">
-                <span v-if="recording.number !== null" class="chat-recording-number">
-                  {{ recording.number }}
-                </span>
-                {{ recording.label }}
-              </span>
-              <RowActionBtn
-                v-if="core.playUrl(recording)"
-                tone="primary"
-                icon="mdi-play"
-                @click="core.play(recording)"
-              >
-                {{ t("Play") }}
-              </RowActionBtn>
-            </div>
-          </div>
+          <ChatResults
+            v-if="message.role === 'assistant'"
+            :message="message"
+            :message-index="index"
+            :chat-id="chat.chatId.value"
+          />
 
           <div
             v-if="
@@ -454,7 +479,9 @@ function openFilmDb(filters: Record<string, string> | null): void {
 
           <div v-if="message.served_by?.model || message.took_seconds" class="chat-served-by">
             <span v-if="message.served_by?.model">
-              {{ t("{model} on {url}", { model: message.served_by.model ?? "", url: message.served_by.base_url ?? "" }) }}
+              {{ message.served_by.api === "direct"
+                ? t("Direct answer without a model")
+                : t("{model} on {url}", { model: message.served_by.model ?? "", url: message.served_by.base_url ?? "" }) }}
             </span>
             <span v-if="message.took_seconds">
               {{ message.served_by?.model ? " · " : "" }}{{ formatSeconds(message.took_seconds) }}
@@ -475,55 +502,83 @@ function openFilmDb(filters: Record<string, string> | null): void {
           </div>
         </div>
 
-        <div v-if="chat.chatToolCalls.value.length" class="chat-tools">
+        <div v-if="chat.chatQuestion.value" class="chat-bubble chat-user">{{ chat.chatQuestion.value }}</div>
+        <ChatResults
+          v-if="chat.chatSending.value && chat.chatToolCalls.value.length"
+          :message="{ role: 'assistant', content: '', tool_calls: chat.chatToolCalls.value }"
+          :message-index="chat.chatMessages.value.length + 1"
+          :chat-id="null"
+        />
+        <div v-if="chat.chatPreview.value" class="chat-bubble chat-assistant">{{ chat.chatPreview.value }}</div>
+
+        <div v-if="traces.length" class="chat-tools">
           <span class="chat-tools-label">{{ t("Basis:") }}</span>
-          <StatusPill
-            v-for="call in chat.chatToolCalls.value"
-            :key="call.name + JSON.stringify(call.arguments)"
-            :tone="call.ok ? 'success' : 'error'"
-            wrap
-          >
-            {{ call.name }}{{ Object.keys(call.arguments).length ? " · " + JSON.stringify(call.arguments) : "" }}
-          </StatusPill>
+          <template v-for="({ call, warnings, summary }, index) in traces" :key="index">
+            <StatusPill :tone="call.ok ? 'success' : 'error'" wrap>
+              {{ call.name }} · {{ call.ok ? summary : t("Query failed") }}
+            </StatusPill>
+            <span v-for="warning in warnings" :key="warning" class="chat-warning">{{ tServer(warning) }}</span>
+          </template>
         </div>
 
         <v-expansion-panels
-          v-if="chat.chatToolCalls.value.some((call) => call.result)"
+          v-if="!chat.chatSending.value && traces.some(entry => entry.call.result)"
           variant="accordion"
           class="chat-tool-details"
         >
           <v-expansion-panel
-            v-for="call in chat.chatToolCalls.value.filter((entry) => entry.result)"
-            :key="'result-' + call.name + JSON.stringify(call.arguments)"
-            :title="t('Result from {name} — {summary}', { name: call.name, summary: callResultSummary(call) })"
+            v-for="({ call, summary }, index) in traces.filter(entry => entry.call.result)"
+            :key="index"
+            :title="t('Result from {name} — {summary}', { name: call.name, summary })"
             elevation="0"
           >
             <v-expansion-panel-text>
-              <div v-if="playLinks(call).length" class="chat-tools chat-play-links">
-                <span class="chat-tools-label">{{ t("Play:") }}</span>
-                <RowActionBtn
-                  v-for="link in playLinks(call)"
-                  :key="link.url"
-                  :href="link.url"
-                  tone="primary"
-                  icon="mdi-play"
-                >
-                  {{ link.label }}<span v-if="link.platform"> · {{ link.platform }}</span>
-                </RowActionBtn>
-              </div>
+              <pre class="error-trace">{{ JSON.stringify(call.arguments, null, 2) }}</pre>
               <pre class="error-trace">{{ prettyResult(call.result) }}</pre>
             </v-expansion-panel-text>
           </v-expansion-panel>
         </v-expansion-panels>
-
-
       </div>
 
+      <div v-if="chat.chatSending.value" role="status" class="chat-status">
+        <v-progress-circular indeterminate size="16" width="2" />
+        {{ chat.chatProgress.value }}
+      </div>
+      <div v-if="chat.chatNotice.value" role="status" class="chat-status">
+        {{ chat.chatNotice.value }}
+      </div>
       <v-alert v-if="chat.chatError.value" type="error" variant="tonal" density="compact">
         {{ tServer(chat.chatError.value) }}
       </v-alert>
+      <v-btn
+        v-if="chat.chatQuestion.value && !chat.chatSending.value"
+        :disabled="chat.chatBusy.value"
+        variant="outlined"
+        rounded="pill"
+        size="small"
+        prepend-icon="mdi-refresh"
+        @click="chat.retryChat()"
+      >
+        {{ t("Retry question") }}
+      </v-btn>
 
-      <v-card v-if="chat.chatOffer.value" variant="tonal" class="chat-offer">
+      <template v-if="chat.canInclude.value">
+        <div v-for="proposal in chat.chatIncludes.value" :key="proposal.key" class="chat-include">
+          <strong>{{ proposal.label }}</strong>
+          <v-btn
+            rounded="pill"
+            color="primary"
+            size="small"
+            :loading="chat.chatIncluding.value === proposal.key"
+            :disabled="chat.chatBusy.value"
+            @click="chat.confirmInclude(proposal.key)"
+          >
+            {{ t("Include in next cycle") }}
+          </v-btn>
+        </div>
+      </template>
+
+      <v-card v-if="core.session.value?.role === 'admin' && chat.chatOffer.value" variant="tonal" class="chat-offer">
         <v-card-text>
           <strong>{{ t("Data is out of date.") }}</strong>
           <span v-if="chat.chatOffer.value.freshness?.reasons?.length">
@@ -532,10 +587,10 @@ function openFilmDb(filters: Record<string, string> | null): void {
           {{ t("A reconciliation takes {duration}.", { duration: chat.chatOffer.value.estimate?.label || t("unknown") }) }}
         </v-card-text>
         <v-card-actions class="dialog-footer">
-          <v-btn color="primary" rounded="pill" :loading="chat.chatReconciling.value" @click="chat.startChatReconcile()">
+          <v-btn color="primary" rounded="pill" :disabled="chat.chatBusy.value" :loading="chat.chatReconciling.value" @click="chat.startChatReconcile()">
             {{ t("Run full cycle") }}
           </v-btn>
-          <v-btn variant="text" rounded="pill" @click="chat.chatOffer.value = null">{{ t("Not now") }}</v-btn>
+          <v-btn variant="text" rounded="pill" :disabled="chat.chatBusy.value" @click="chat.chatOffer.value = null">{{ t("Not now") }}</v-btn>
         </v-card-actions>
       </v-card>
 
@@ -544,19 +599,30 @@ function openFilmDb(filters: Record<string, string> | null): void {
           v-model="chat.chatInput.value"
           :label="t('Question')"
           rows="2"
+          max-rows="5"
           auto-grow
           density="compact"
           hide-details
           class="chat-composer-input"
-          @keydown.enter.exact.prevent="chat.sendChatMessage()"
+          @keydown.enter.exact="composerEnter"
         />
         <v-btn
+          v-if="chat.chatSending.value"
+          rounded="pill"
+          variant="outlined"
+          class="chat-send-btn"
+          prepend-icon="mdi-stop"
+          @click="chat.cancelChat()"
+        >
+          {{ t("Stop answer") }}
+        </v-btn>
+        <v-btn
+          v-else
           color="primary"
           rounded="pill"
           class="chat-send-btn"
           prepend-icon="mdi-send"
-          :loading="chat.chatSending.value"
-          :disabled="!chat.chatInput.value.trim()"
+          :disabled="!chat.chatInput.value.trim() || chat.chatBusy.value"
           @click="chat.sendChatMessage()"
         >
           {{ t("Send") }}
@@ -576,10 +642,15 @@ function openFilmDb(filters: Record<string, string> | null): void {
   display: flex;
   flex-direction: column;
   gap: 14px;
-  min-height: 240px;
-  max-height: clamp(380px, 65vh, 780px);
+  min-height: min(220px, 36dvh);
+  max-height: min(58dvh, 780px);
   overflow-y: auto;
   padding: 4px 6px 4px 0;
+}
+
+.chat-log-panel > * {
+  flex-shrink: 0;
+  min-width: 0;
 }
 
 .chat-entry {
@@ -627,34 +698,31 @@ function openFilmDb(filters: Record<string, string> | null): void {
   opacity: 0.85;
 }
 
-.chat-recordings {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  margin: 2px 0 4px 4px;
-}
-
-.chat-recording {
+.chat-status,
+.chat-include,
+.chat-tools {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 10px;
+  gap: 8px;
+  overflow-wrap: anywhere;
 }
 
-.chat-recording-number {
-  font-size: var(--text-xs);
-  font-weight: 600;
+.chat-status,
+.chat-warning {
+  font-size: var(--text-sm);
   color: var(--text-secondary);
+}
+
+.chat-include {
+  justify-content: space-between;
+  padding-block: 8px;
 }
 
 .chat-tools-label {
   font-size: var(--text-xs);
   font-weight: 600;
   color: var(--text-muted);
-}
-
-.chat-play-links {
-  margin-bottom: 8px;
 }
 
 .chat-composer {

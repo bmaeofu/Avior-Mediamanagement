@@ -14,10 +14,13 @@ import json
 import re
 import time
 from datetime import datetime
+from time import perf_counter
 from typing import Awaitable, Callable, Mapping, Sequence
+from weakref import WeakKeyDictionary
 
 import httpx
 
+from . import dataquery, llm_metrics
 from .procedures import PROCEDURES
 
 MAX_ROUNDS = 4
@@ -39,6 +42,132 @@ OFFER_TOOL = {
 }
 
 
+_CLIENTS: WeakKeyDictionary[asyncio.AbstractEventLoop, httpx.AsyncClient] = WeakKeyDictionary()
+
+
+async def _omit_cookies(request: httpx.Request) -> None:
+    # Connections are shared between accounts, provider sessions are not.
+    request.headers.pop("cookie", None)
+
+
+def _client() -> httpx.AsyncClient:
+    loop = asyncio.get_running_loop()
+    client = _CLIENTS.get(loop)
+    if client is None or client.is_closed:
+        client = httpx.AsyncClient(event_hooks={"request": [_omit_cookies]})
+        _CLIENTS[loop] = client
+    return client
+
+
+async def close_clients() -> None:
+    """Close the current application loop's pool, never another loop's transports."""
+    client = _CLIENTS.pop(asyncio.get_running_loop(), None)
+    if client is not None:
+        await client.aclose()
+
+
+def _tokens(data: dict) -> int:
+    usage = data.get("usage") or {}
+    return int(usage.get("total_tokens") or (
+        int(usage.get("prompt_tokens") or data.get("prompt_eval_count") or 0)
+        + int(usage.get("completion_tokens") or data.get("eval_count") or 0)
+    ))
+
+
+async def _response_message(
+    response: httpx.Response, native: bool, delta: Callable[[str], None] | None
+) -> tuple[dict, int]:
+    """Accept an ordinary completion even if the host ignored stream=true."""
+    try:
+        if delta is None or response.headers.get("content-type", "").startswith("application/json"):
+            await response.aread()
+            data = response.json()
+            message = data["message"] if native else data["choices"][0]["message"]
+            return message, _tokens(data)
+
+        text: list[str] = []
+        calls: dict[int, dict] = {}
+        tokens = 0
+        complete = False
+        async for line in response.aiter_lines():
+            if not line or line.startswith((":", "event:", "id:", "retry:")):
+                continue
+            payload = line.removeprefix("data:").strip()
+            if payload == "[DONE]":
+                complete = True
+                break
+            if not payload:
+                continue
+            data = json.loads(payload)
+            if data.get("error"):
+                raise ValueError("provider error")
+            tokens = _tokens(data) or tokens
+            if native:
+                part = data.get("message") or {}
+                complete = bool(data.get("done"))
+                if "done" not in data and "message" in data:
+                    complete = True
+            else:
+                if not data.get("choices"):
+                    continue  # OpenAI sends usage separately, after finish_reason.
+                first = data["choices"][0]
+                if "message" in first:
+                    return first["message"], tokens
+                complete = complete or bool(first.get("finish_reason"))
+                part = first.get("delta") or {}
+            for fragment in part.get("tool_calls") or []:
+                if native:
+                    calls[len(calls)] = fragment
+                    continue
+                index = fragment.get("index", 0)
+                call = calls.setdefault(index, {"type": "function", "function": {}})
+                call.update({k: v for k, v in fragment.items() if k not in {"index", "function"} and v})
+                function = call["function"]
+                for key, value in (fragment.get("function") or {}).items():
+                    if value:
+                        function[key] = function.get(key, "") + value
+            content = part.get("content")
+            if content and not calls:
+                if not isinstance(content, str):
+                    raise ValueError("invalid delta")
+                text.append(content)
+                delta(content)
+        if not complete:
+            raise ValueError("incomplete stream")
+        return {"content": "".join(text), "tool_calls": list(calls.values())}, tokens
+    except (ValueError, KeyError, TypeError, IndexError, AttributeError) as exc:
+        raise httpx.DecodingError("Invalid chat response", request=response.request) from exc
+
+
+async def _request(
+    http: httpx.AsyncClient, endpoint: Mapping[str, object], url: str, body: dict,
+    headers: dict | None, timeout: float, delta: Callable[[str], None] | None,
+    task: str, fallback: bool,
+) -> dict:
+    started = time.monotonic()
+    ok = timed_out = False
+    tokens = 0
+    try:
+        async with http.stream("POST", url, json=body, headers=headers, timeout=timeout) as response:
+            if response.is_error:
+                await response.aread()
+            response.raise_for_status()
+            message, tokens = await _response_message(response, endpoint.get("api") == "ollama", delta)
+            if not isinstance(message, dict) or not (
+                isinstance(message.get("content"), str) and message["content"].strip()
+                or message.get("tool_calls")
+            ):
+                raise httpx.DecodingError("Invalid chat message", request=response.request)
+            ok = True
+            return message
+    except httpx.TimeoutException:
+        timed_out = True
+        raise
+    finally:
+        llm_metrics.record(endpoint, task, time.monotonic() - started, ok=ok,
+                           timeout=timed_out, fallback=fallback, tokens=tokens)
+
+
 async def _turn(
     http: httpx.AsyncClient,
     endpoint: Mapping[str, object],
@@ -47,6 +176,11 @@ async def _turn(
     timeout: float,
     *,
     slow_timeout: float | None = None,
+    delta: Callable[[str], None] | None = None,
+    fallback: bool = False,
+    temperature: float | None = None,
+    max_tokens: int | None = None,
+    keep_alive: str | None = None,
 ) -> dict[str, object]:
     """One model turn, spoken in the dialect the endpoint understands.
 
@@ -58,21 +192,33 @@ async def _turn(
     base = str(endpoint.get("base_url") or "").rstrip("/")
     native = endpoint.get("api") == "ollama"
     reasoning = endpoint.get("reasoning")
-    temperature = 0 if tools is None else 0.2
+    if endpoint.get("api", "openai") not in {"openai", "ollama"}:
+        raise ValueError("Unsupported chat protocol")
+    if temperature is None:
+        temperature = 0 if tools is None else 0.2
+    task = llm_metrics.current_task.get()
+    if tools is None and task == "chat":
+        task = "json"
     body: dict[str, object] = {
         "model": str(endpoint.get("model") or ""),
         "messages": conversation,
     }
-    if tools is not None:
+    if tools:
         body["tools"] = tools
+    if keep_alive:
+        body["keep_alive"] = keep_alive
+    if delta is not None:
+        body["stream"] = True
     if native:
         url = base.removesuffix("/v1") + "/api/chat"
         headers = None
         options: dict[str, object] = {"temperature": temperature}
         if endpoint.get("num_ctx"):
             options["num_ctx"] = int(endpoint["num_ctx"])
+        if max_tokens is not None:
+            options["num_predict"] = max_tokens
         body["options"] = options
-        body["stream"] = False
+        body["stream"] = delta is not None
         if reasoning:
             body["think"] = reasoning != "none"
     else:
@@ -81,8 +227,12 @@ async def _turn(
         url = base + "/chat/completions"
         headers = _headers(endpoint)
         body["temperature"] = temperature
-        if tools is not None:
+        if max_tokens is not None:
+            body["max_tokens"] = max_tokens
+        if tools:
             body["tool_choice"] = "auto"
+        if delta is not None:
+            body["stream_options"] = {"include_usage": True}
         if reasoning and reasoning != "enabled":
             body["reasoning_effort"] = reasoning
 
@@ -91,13 +241,18 @@ async def _turn(
     retry_tool_call = native and tools is not None
     while True:
         try:
-            response = await http.post(url, json=body, headers=headers, timeout=timeout)
+            return await _request(http, endpoint, url, body, headers, timeout, delta, task, fallback)
         except httpx.TimeoutException:
             if slow_timeout is None:
                 raise
             timeout, slow_timeout = slow_timeout, None
             continue
-        if response.status_code == 400:
+        except httpx.HTTPStatusError as exc:
+            if exc.response.status_code != 400:
+                raise
+            if "stream_options" in body and "stream_options" in exc.response.text:
+                del body["stream_options"]
+                continue
             if "reasoning_effort" in body:
                 # Some hosts reject the field without naming it in the error.
                 del body["reasoning_effort"]
@@ -106,27 +261,7 @@ async def _turn(
                 # Ollama sometimes cannot parse its own generated tool call.
                 retry_tool_call = False
                 continue
-        break
-    if not 200 <= response.status_code < 300:
-        raise httpx.HTTPStatusError(
-            f"{response.status_code} {response.reason_phrase}: {response.text[:300]}",
-            request=response.request,
-            response=response,
-        )
-    try:
-        data = response.json()
-        message = data["message"] if native else data["choices"][0]["message"]
-    except (ValueError, KeyError, TypeError, IndexError) as exc:
-        raise httpx.DecodingError("Invalid chat response", request=response.request) from exc
-    if not isinstance(message, dict):
-        raise httpx.DecodingError("Invalid chat message", request=response.request)
-    if native and tools is not None:
-        # Keep native tool arguments as objects for the next turn.
-        return {
-            "content": message.get("content") or "",
-            "tool_calls": message.get("tool_calls") or [],
-        }
-    return message
+            raise
 
 
 async def json_content(
@@ -140,15 +275,12 @@ async def json_content(
     if not endpoint.get("base_url") or not endpoint.get("model"):
         return ""
     try:
-        async with httpx.AsyncClient() as http:
-            message = await _turn(
-                http,
-                endpoint,
-                messages,
-                tools=None,
-                timeout=float(endpoint.get("timeout_seconds") or 20.0),
-                slow_timeout=float(endpoint.get("slow_timeout_seconds") or 90.0),
-            )
+        message = await _turn(
+            _client(), endpoint, messages, tools=None,
+            timeout=float(endpoint.get("timeout_seconds") or 20.0),
+            slow_timeout=float(endpoint.get("slow_timeout_seconds") or 90.0),
+            fallback=bool(endpoint.get("fallback")),
+        )
     except (httpx.HTTPError, httpx.InvalidURL, ValueError, TypeError):
         return ""
     content = message.get("content")
@@ -174,7 +306,12 @@ def _tool_spec(procedure: Mapping[str, object]) -> dict[str, object]:
         "type": "function",
         "function": {
             "name": procedure["name"],
-            "description": f"{procedure['summary']} {procedure['description']}",
+            "description": (
+                "Propose a broadcast only on explicit request. Pass its exact title, "
+                "start date and channel. Nothing is scheduled until the operator confirms."
+                if procedure["name"] == "include_broadcast"
+                else f"{procedure['summary']} {procedure['description']}"
+            ),
             "parameters": {
                 "type": "object",
                 "properties": properties,
@@ -206,6 +343,15 @@ WEEKDAYS = ("Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag"
 # not fit and would be cut mid-JSON, so the view keeps the counters and a page of
 # rows - enough to check a number against its list.
 _VIEW_KEYS = (
+    "estimate",
+    "proposal",
+    "included",
+    "note",
+    "offset",
+    "unsupported",
+    "served_by",
+    "served",
+    "source",
     "total",
     "total_exact",
     "returned",
@@ -261,6 +407,24 @@ _ROW_KEYS = (
     "copies",
     "play",
     "path",
+    "library_path",
+    "play_url",
+    "url",
+    "url_hd",
+    "url_low",
+    "website",
+    "mark_key",
+    "mark_rating",
+    "mark_status",
+    "rating",
+    "my_rating",
+    "my_status",
+    "status",
+    "imdb_rating",
+    "tmdb_rating",
+    "tmdb_id",
+    "imdb_id",
+    "media_type",
     "resolution",
     "duration_minutes",
     "recorded_at",
@@ -285,7 +449,7 @@ def result_view(
     view: dict[str, object] = {
         key: result[key] for key in _VIEW_KEYS if key in result
     }
-    for key in (*_LIST_KEYS, "rows"):
+    for key in _LIST_KEYS:
         value = result.get(key)
         if isinstance(value, list):
             if key == "rows":
@@ -310,6 +474,7 @@ def result_view(
                 if tail:
                     view["rows_tail"] = cut(value[-tail:])
             view["rows_of"] = len(value)
+            view.setdefault("returned", len(value))
             break
     # The recorded-date order, which the number-sorted rows cannot express.
     recorded = result.get("newest_recorded")
@@ -546,7 +711,7 @@ def with_claim_check(
     return reply + "\n\n⚠ Geprüft vom Dienst: " + "\n".join(notes), unknown
 
 
-_LIST_KEYS = ("recordings", "timers", "matches", "library", "planned", "airing", "rows")
+_LIST_KEYS = ("recordings", "timers", "matches", "library", "planned", "airing", "films", "rows")
 
 
 def _source_rows(result: Mapping[str, object]) -> list[Mapping[str, object]]:
@@ -735,11 +900,12 @@ def tool_content(result: Mapping[str, object], limit_chars: int) -> str:
 # The date is part of the prompt because a small model does not have a clock: asked what
 # airs tonight, it posted a window for October 2023 and reported "nothing on
 # ARTE" - the tool worked, the invented dates did not.
-SYSTEM_PROMPT = """Du bist der Assistent eines DVBViewer-Timer-Dienstes.
+_INTRO = """Du bist der Assistent eines DVBViewer-Timer-Dienstes.
 
 Heute ist {weekday}, der {date} (Zeitzone {timezone}).
 
-Du beantwortest Fragen zu:
+"""
+_DEFINITIONS = """Du beantwortest Fragen zu:
 - geplanten Aufnahmen (Timer) und warum sie geplant oder nicht geplant sind
 - Sendungen im EPG der nächsten Wochen
 - Aufnahmen, die bereits in der Bibliothek liegen
@@ -781,7 +947,8 @@ Begriffe - verbindlich, wie hier definiert:
 Die vollständige Begriffssammlung liegt unter GET /api/llm-context; sie ist für
 Menschen und Clients geschrieben, du brauchst sie nicht abzurufen.
 
-Regeln:
+"""
+_EVIDENCE = """Regeln:
 Bevor du antwortest, prüfst du deine Antwort Zeile für Zeile gegen das
 Werkzeugergebnis dieses Zuges:
 - Jeder Titel, jedes Datum, jeder Sender und jede Zahl stammt wörtlich aus dem
@@ -800,10 +967,12 @@ die unbelegte Zeile oder korrigiere die Zahl, statt die Antwort zu senden.
 2. Erfinde kein Datum. Lass `from` und `to` weg, wenn der Operator keinen
    Zeitraum nennt - leer heißt ab heute. Leite "heute", "morgen" und "heute
    Abend" aus dem Datum oben ab, nicht aus dem Gedächtnis.
-3. Fragen nach einem Sender ("läuft heute Abend etwas auf ARTE?") beantwortest du
+"""
+_CHANNEL = """3. Fragen nach einem Sender ("läuft heute Abend etwas auf ARTE?") beantwortest du
    mit `planned_recordings` und dem Parameter `channel` - der Dienst filtert, du
    gibst nur die Zeilen wieder, die zurückkommen. `lookup` sucht Titel, keine Sender.
-4. Antworte auf Deutsch, knapp und konkret. Listen als Zeilen "Datum Uhrzeit - Titel".
+"""
+_COUNTS = """4. Antworte auf Deutsch, knapp und konkret. Listen als Zeilen "Datum Uhrzeit - Titel".
    Anzahlfragen beantwortest du mit `total` aus dem Werkzeugergebnis, nicht mit
    `returned`: `returned` ist durch das Limit gekappt. Ist `returned` kleiner als
    `total`, nenne die Gesamtzahl und dass die Liste gekürzt ist - etwa
@@ -813,11 +982,13 @@ die unbelegte Zeile oder korrigiere die Zahl, statt die Antwort zu senden.
    Steht im Ergebnis `total_exact: false` oder eine Warnung zum Umfang, ist
    `total` keine bewiesene Gesamtzahl: sage "mindestens X" statt "genau X" und
    nenne die Zahl nicht ohne diesen Zusatz.
-5. Fragen nach dem Dienst selbst ("wann wurde zuletzt geplant", "wann wurde der
+"""
+_STATUS = """5. Fragen nach dem Dienst selbst ("wann wurde zuletzt geplant", "wann wurde der
    EPG aktualisiert", "nächster Lauf", "wie viele Timer") beantwortest du mit
    `service_status`. Die Anzahl der verwalteten Timer ist `timers.managed`;
    nenne genau diese Zahl.
-6. Beantworte zuerst, was in den Werkzeugdaten steht. `freshness` ist eine
+"""
+_LIBRARY_RULES = """6. Beantworte zuerst, was in den Werkzeugdaten steht. `freshness` ist eine
    Fußnote: nenne sie höchstens einmal am Ende und nur, wenn die Antwort davon
    abhängt - die Bibliothek wird nicht alt, geplante Aufnahmen schon. Ist ein
    Ergebnis leer und `hint` gesetzt, folge dem Hinweis, statt den Dienst zu
@@ -937,7 +1108,8 @@ die unbelegte Zeile oder korrigiere die Zahl, statt die Antwort zu senden.
     nie aus dem Titel allein. Sagt der Operator danach "bitte dann aufnehmen" oder
     "plane die Aufnahme", rufst du `include_broadcast` mit genau diesem Titel sowie
     Starttag und Sender aus der Antwort auf. Ohne ausdrückliche Aufforderung rufst
-    du es nie auf, und ohne Fund im EPG-Snapshot wird nichts eingetragen.
+    du es nie auf. Das Werkzeug macht nur einen Vorschlag; erst der Operator
+    bestätigt ihn über den Knopf. Behaupte niemals, etwas eingetragen zu haben.
 14. `planned_recordings` liefert den fertigen Antworttext in `rendered`. Fragen,
     welche Aufnahmen neu sind und welche trotz vorhandener Kopie erneut
     aufgenommen werden, beantwortest du, indem du `rendered` unverändert ausgibst.
@@ -987,7 +1159,8 @@ die unbelegte Zeile oder korrigiere die Zahl, statt die Antwort zu senden.
     `audio: "5.1"` oder `"2.0"` ab; `audio_channels` in `query` ist die Zahl
     der Kanäle (6 für 5.1). "Wieviele Filme sind in 5.1 Audio verfügbar"
     beantwortest du mit `library_search(audio="5.1")`; `total` ist die Antwort.
-16b. Fragen zur Mediathek ("welche Spielfilme sind in der Mediathek verfügbar",
+"""
+_MEDIATHEK = """16b. Fragen zur Mediathek ("welche Spielfilme sind in der Mediathek verfügbar",
     "ist X online verfügbar", "was läuft in der Mediathek") beantwortest du mit
     `mediathek_search`, niemals mit `library_search`, `query` oder
     `film_db_search`. `library_search` und `query` liefern nur Aufnahmen der
@@ -1028,7 +1201,8 @@ die unbelegte Zeile oder korrigiere die Zahl, statt die Antwort zu senden.
     oder "noch nicht begonnen" nur über die Zeilen, deren Ausstrahlung wirklich
     noch bevorsteht - die beiden Mengen sind verschieden, und der Operator
     liest den Unterschied am Wort.
-16. Fragen zur Filmdatenbank ("In welchen Filmen spielt X mit", "Filme von
+"""
+_FILMS = """16. Fragen zur Filmdatenbank ("In welchen Filmen spielt X mit", "Filme von
     Regisseur Y", "Filme aus Land Z", "welche gesehen", Bewertungen, Laufzeit,
     Jahr oder Medientyp) beantwortest du mit `film_db_search` und den passenden
     Parametern (`schauspieler`, `regisseur`, `land`, `genre`, `jahr`, `imdb_min`,
@@ -1050,10 +1224,19 @@ die unbelegte Zeile oder korrigiere die Zahl, statt die Antwort zu senden.
 """
 
 
+SYSTEM_PROMPT = "".join((
+    _INTRO, _DEFINITIONS, _EVIDENCE, _CHANNEL, _COUNTS, _STATUS, _LIBRARY_RULES, _MEDIATHEK, _FILMS,
+))
+
+
 def system_prompt(now: datetime | None = None) -> str:
     """The system prompt with the wall clock the model cannot know."""
+    return _dated(SYSTEM_PROMPT, now)
+
+
+def _dated(template: str, now: datetime | None) -> str:
     moment = now or datetime.now()
-    return SYSTEM_PROMPT.format(
+    return template.format(
         weekday=WEEKDAYS[moment.weekday()],
         date=moment.strftime("%d.%m.%Y"),
         timezone=moment.strftime("%Z") or "lokal",
@@ -1068,7 +1251,7 @@ _LATENCY: dict[str, float] = {}
 
 
 def _endpoint_key(endpoint: Mapping[str, object]) -> str:
-    return f"{endpoint.get('base_url')}#{endpoint.get('model')}"
+    return f"{endpoint.get('api', 'openai')}#{endpoint.get('base_url')}#{endpoint.get('model')}"
 
 
 def _latency(endpoint: Mapping[str, object]) -> float:
@@ -1135,14 +1318,17 @@ async def _model_state(http: httpx.AsyncClient, endpoint: Mapping[str, object]) 
         return cached[1]
     state = "unknown"
     try:
-        response = await http.get(base + "/api/ps", timeout=2.0)
+        response = await http.get(base.removesuffix("/v1") + "/api/ps", timeout=2.0)
+        response.raise_for_status()
         models = response.json().get("models", [])
         names = {
             entry.get("name") for entry in models
         } | {entry.get("model") for entry in models}
         state = "loaded" if model in names else ("other" if names else "empty")
-    except Exception:  # noqa: BLE001 - an unreachable host is not a candidate
-        state = "unknown"
+    except (httpx.HTTPError, ValueError, TypeError, AttributeError):
+        # A failed probe says nothing about the loaded model. Recheck before
+        # sending a generation request that might swap out another model.
+        return "unknown"
     _LOADED_CACHE[key] = (now, state)
     return state
 
@@ -1170,7 +1356,8 @@ async def _load(
         "options": {"num_predict": 1, "temperature": 0},
     }
     try:
-        await http.post(base + "/api/generate", json=payload, timeout=budget)
+        response = await http.post(base.removesuffix("/v1") + "/api/generate", json=payload, timeout=budget)
+        response.raise_for_status()
     except Exception:  # noqa: BLE001 - the load runs on, the next call finds it
         return False
     _LOADED_CACHE[_endpoint_key(endpoint)] = (time.monotonic(), "loaded")
@@ -1204,16 +1391,17 @@ async def _ready(
     if ollama:
         payload["options"] = {"num_predict": 2, "temperature": 0}
         payload["think"] = False
-        url = base + "/api/chat"
+        url = base.removesuffix("/v1") + "/api/chat"
     else:
         body = dict(payload)
         body["max_tokens"] = 2
         payload = body
-        url = (base if base.endswith("/v1") else base + "/v1") + "/chat/completions"
+        url = (base + "/v1" if base.count("/") <= 2 else base) + "/chat/completions"
 
     started = time.monotonic()
     try:
-        await http.post(url, json=payload, headers=_headers(endpoint), timeout=budget)
+        response = await http.post(url, json=payload, headers=_headers(endpoint), timeout=budget)
+        response.raise_for_status()
         seconds: float | None = time.monotonic() - started
     except Exception:  # noqa: BLE001 - no answer inside the budget is the answer
         seconds = None
@@ -1330,6 +1518,129 @@ def _required_tool(question: str, tool_names: set[str]) -> str | None:
     return None
 
 
+def _selected_tools(
+    question: str, allow_queries: bool, allowed: set[str] | None
+) -> tuple[list[dict], str | None]:
+    entries = [
+        entry for entry in tools_for(allow_queries)
+        if allowed is None or entry["function"]["name"] in allowed
+    ]
+    names = {entry["function"]["name"] for entry in entries}
+    required = _required_tool(question, names)
+    # Keep compound questions and follow-ups open to more than one source.
+    if required and not re.search(
+        r"bibliothek|library|filmdatenbank|timer|aufnehm|aufnahme|epg|bestand|vergleich",
+        question, re.I,
+    ):
+        entries = [entry for entry in entries if entry["function"]["name"] == required]
+    elif "service_status" in names and re.fullmatch(
+        r"(?:dienststatus|service status|wann (?:ist der nächste lauf|wurde zuletzt geplant))[?!. ]*",
+        question.strip(), re.I,
+    ):
+        entries = [entry for entry in entries if entry["function"]["name"] == "service_status"]
+    if allowed is not None and "library_search" not in allowed:
+        for entry in entries:
+            spec = entry["function"]
+            if spec["name"] == "query":
+                fields = ", ".join(f"{key}:{kind}" for key, kind in dataquery.FIELDS["timer"].items())
+                spec["description"] = f"Read-only timer query. Fields: {fields}. Operators: {' '.join(dataquery.OPS)}."
+                spec["parameters"]["properties"]["source"] = {
+                    "type": "string", "enum": ["timer"], "description": "Timer only."
+                }
+    return entries, required
+
+
+def _prompt(now: datetime | None, tools: list[dict]) -> str:
+    names = {tool["function"]["name"] for tool in tools}
+    if "library_search" in names and "lookup" in names:
+        return system_prompt(now)
+    sections = [_INTRO, _EVIDENCE, _COUNTS]
+    if "service_status" in names:
+        sections.append(_STATUS)
+    if "planned_recordings" in names:
+        sections.extend((_CHANNEL, "Gib `rendered` aus `planned_recordings` unverändert aus.\n"))
+    if "mediathek_search" in names:
+        sections.append(_MEDIATHEK)
+    return _dated("".join(sections), now)
+
+
+def _for_host(
+    conversation: list[dict], tools: list[dict], endpoint: Mapping[str, object],
+    results: list[dict], result_chars: int,
+) -> list[dict]:
+    """Build wire messages from canonical calls; never shrink another host's history."""
+    native = endpoint.get("api") == "ollama"
+    window = _context_window(endpoint)
+    messages = conversation.copy()
+    fit_conversation(messages, tools, window)
+    remaining = sum(m["role"] == "tool" for m in messages)
+    if not remaining:
+        return messages
+    budget = tool_budget(result_chars * remaining, messages, tools, window) // remaining
+    for index, message in enumerate(messages):
+        if message.get("tool_calls"):
+            calls = []
+            for call in message["tool_calls"]:
+                fn = call["function"]
+                if native:
+                    calls.append({"function": fn})
+                else:
+                    wire = dict(call) if _requires_thought_signature(endpoint) else {
+                        "id": call["id"], "type": "function"
+                    }
+                    wire["function"] = {**fn, "arguments": json.dumps(fn["arguments"], ensure_ascii=False)}
+                    calls.append(wire)
+            messages[index] = {**message, "tool_calls": calls}
+        elif message["role"] == "tool":
+            key = "tool_name" if native else "tool_call_id"
+            content = message["content"]
+            if len(content) > budget:
+                content = tool_content(results[message["result_index"]], budget)
+            messages[index] = {"role": "tool", key: message[key], "content": content}
+    return messages
+
+
+def _validated_calls(raw: object, names: set[str], timers_only: bool, offset: int) -> list[dict]:
+    """Validate the entire batch before performing or exposing any of it."""
+    if not isinstance(raw, list) or len(raw) + offset > 12:
+        return []
+    calls = []
+    for item in raw:
+        fn = item.get("function") if isinstance(item, dict) else None
+        if not isinstance(fn, dict) or not isinstance(fn.get("name"), str) or fn["name"] not in names:
+            return []
+        args = fn.get("arguments", {})
+        if isinstance(args, str):
+            try:
+                args = json.loads(args or "{}")
+            except ValueError:
+                return []
+        if not isinstance(args, dict):
+            return []
+        if fn["name"] == "query" and timers_only and args.get("source") != "timer":
+            return []
+        calls.append({
+            **item, "id": item.get("id") or f"call_{offset + len(calls)}",
+            "function": {"name": fn["name"], "arguments": args},
+        })
+    return calls
+
+
+def _failure_reason(error: Exception) -> str:
+    # Provider bodies can echo the entire prompt and credentials.
+    if isinstance(error, httpx.HTTPStatusError):
+        response = error.response
+        if response.status_code == 400:
+            rejected = re.search(
+                r"Unknown name [\"']?(reason(?:ing)?_effort|stream_options|temperature|tool_choice)\b",
+                response.text,
+            )
+            if rejected:
+                return f"HTTP 400: Unknown name {rejected[1]}"
+        return f"HTTP {response.status_code}"
+    return type(error).__name__
+
+
 async def chat(
     *,
     endpoints: Sequence[Mapping[str, object]],
@@ -1346,57 +1657,40 @@ async def chat(
     allow_queries: bool = True,
     now: datetime | None = None,
     path_exists: Callable[[str], bool] | None = None,
+    allowed_tools: set[str] | None = None,
+    emit: Callable[[dict], None] | None = None,
 ) -> dict[str, object]:
-    """Run the conversation until the model answers without a tool call.
-
-    The whole conversation the client sent is passed on: every endpoint the turn
-    queries gets the same list, so a switch mid-turn keeps the context. Only a
-    very long thread is trimmed to `history` messages, because the context window
-    is finite; the newest ones are the ones a follow-up refers to.
-
-    A tool result is trimmed to `result_chars` for the same reason.
-    """
-    tools = tools_for(allow_queries)
-    # Set once the turn executes a query; a later failover keeps the tool.
-    query_used = False
-    tool_forced = False
-
-    conversation: list[dict[str, object]] = [
-        {"role": "system", "content": system_prompt(now)}
-    ]
-    for message in list(messages)[-history:]:
-        role = message.get("role")
-        content = message.get("content")
+    """Run bounded tool rounds, keeping raw evidence local to this turn."""
+    started = perf_counter()
+    endpoints = [ep for ep in endpoints if ep.get("api", "openai") in ("openai", "ollama")]
+    if not endpoints:
+        raise ValueError("chat needs at least one chat endpoint")
+    http = client or _client()
+    question = next((m["content"] for m in reversed(messages) if m.get("role") == "user"), "")
+    tools, required = _selected_tools(question, allow_queries, allowed_tools)
+    timers_only = allowed_tools is not None and "library_search" not in allowed_tools
+    conversation: list[dict] = [{"role": "system", "content": _prompt(now, tools)}]
+    for message in messages[-history:]:
+        role, content = message.get("role"), message.get("content")
         if role in {"user", "assistant"} and content:
             conversation.append({"role": role, "content": content})
-
-    # The question the turn has to answer: "Bitte Folge 334 abspielen" names a
-    # number, and an answer that never mentions it is answering something else.
-    question = next(
-        (
-            str(message.get("content") or "")
-            for message in reversed(list(messages))
-            if message.get("role") == "user"
-        ),
-        "",
-    )
-    executed: list[dict[str, object]] = []
-    offer: dict[str, object] | None = None
-    # The operator wants to know how long an answer took, and only the turn knows
-    # where it started: a question that needed a tool call and a retry is not the
-    # same wait as one that did not.
-    started = time.perf_counter()
-    retried = False
-    # A host that failed is named in the answer: a silent fallback leaves the
-    # operator wondering why the configured primary never answered.
-    skipped: list[dict[str, object]] = []
+    executed: list[dict] = []
+    results: list[dict] = []
+    seen: set[str] = set()
+    offer = None
+    retried = tool_forced = query_used = False
+    skipped: list[dict] = []
     active_endpoint: Mapping[str, object] | None = None
+
+    def progress(stage: str, **fields: object) -> None:
+        if emit:
+            emit({"type": "progress", "stage": stage, **fields})
 
     def remember_skip(endpoint: Mapping[str, object], error: Exception) -> None:
         entry = {
             "base_url": endpoint.get("base_url"),
             "model": endpoint.get("model"),
-            "reason": f"{type(error).__name__}: {error}",
+            "reason": _failure_reason(error),
         }
         if entry not in skipped:
             skipped.append(entry)
@@ -1411,119 +1705,124 @@ async def chat(
             )
         ]
 
-    own_client = client is None
-    http = client or httpx.AsyncClient(timeout=slow_timeout)
-    if not endpoints:
-        raise ValueError("chat needs at least one endpoint")
-    active = 0
-    try:
-        for _round in range(MAX_ROUNDS):
-            # Re-ordered every round: an endpoint that just timed out is tried
-            # last in the next one, so its budget is not spent twice.
-            ordered = await _preferred(
-                http, endpoints, ready_timeout, load_timeout, preference
-            )
-            # The window is known per endpoint, so the request is trimmed to fit it
-            # automatically. Trimming keeps the
-            # newest turns, which is what a follow-up refers to.
-            fit_conversation(
-                conversation,
-                tools,
-                _context_window(ordered[active] if ordered else None),
-            )
-            choice: dict[str, object] | None = None
-            chosen_tools = tools
-            last_error: Exception | None = None
-            # First try the short budget against every endpoint: an average answer
-            # finishes in under ten seconds, so a host that is silent after that
-            # is busy or cold and the next one is tried. Only when nobody
-            # answered in time is the long budget spent - a list of a hundred
-            # films legitimately needs a minute.
-            for long_pass in (False, True):
-                for index, endpoint in enumerate(ordered):
-                    # A hosted model answers in seconds; a local one on a long
-                    # list query may need the full minute. Each host can name
-                    # its own budgets; the chat's values apply when it does not.
-                    host_slow = float(endpoint.get("slow_timeout_seconds") or slow_timeout)
-                    if long_pass:
-                        budget = host_slow
-                    else:
-                        # Only a host we know nothing about gets the configured
-                        # budget. Once one has answered, its own duration decides:
-                        # a host that needed four seconds gets ten, not thirty -
-                        # waiting three times the average is what "busy" looks
-                        # like, and the answer that was about to come is lost.
-                        measured = _latency(endpoint)
-                        budget = (
-                            float(endpoint.get("timeout_seconds") or timeout)
-                            if measured <= 0
-                            else min(host_slow, max(10.0, 2.5 * measured))
-                        )
-                    started = time.monotonic()
-                    if (
-                        executed
-                        and active_endpoint is not None
-                        and endpoint is not active_endpoint
-                        and _requires_thought_signature(endpoint)
-                    ):
-                        # Gemini rejects foreign functionCall parts without its
-                        # thought_signature; keep provider-specific tool history
-                        # on the provider that created it and retry that host.
-                        continue
-                    trial = _attempt_tools(
-                        tools, endpoint, allow_queries, query_used
-                    )
+    def finish(reply: str, unverified: list[str] | None = None) -> dict:
+        assert active_endpoint is not None
+        if emit and reply.startswith(sent) and len(reply) > len(sent):
+            emit({"type": "delta", "text": reply[len(sent):]})
+        return {
+            "reply": reply,
+            "unverified_paths": unverified or [],
+            "took_seconds": round(perf_counter() - started, 2),
+            "tool_calls": executed,
+            "reconcile_offer": offer,
+            "served_by": {
+                "base_url": active_endpoint.get("base_url"),
+                "model": active_endpoint.get("model"),
+                "api": active_endpoint.get("api", "openai"),
+            },
+            "skipped": skipped,
+        }
+
+    sent = ""
+    hold = False
+    plain_hosts: set[str] = set()
+
+    def stream_text(text: str) -> None:
+        nonlocal sent, hold
+        # Don't preview unverified paths, quantities, structured payloads or
+        # drafts awaiting a required tool / episode correction.
+        if not hold and re.search(r"[\d/{\[<`]", text):
+            hold = True
+        if emit and not hold:
+            sent += text
+            emit({"type": "delta", "text": text})
+
+    progress("connecting")
+    for _round in range(MAX_ROUNDS):
+        ordered = await _preferred(http, endpoints, ready_timeout, load_timeout, preference)
+        choice = None
+        last_error = None
+        slow_hosts: set[str] = set()
+        missing = required and not any(c["name"] == required and c["ok"] for c in executed)
+        for long_pass in (False, True):
+            for endpoint in ordered:
+                if long_pass and _endpoint_key(endpoint) not in slow_hosts:
+                    continue
+                if executed and endpoint is not active_endpoint and _requires_thought_signature(endpoint):
+                    # Gemini cannot verify a foreign functionCall signature.
+                    continue
+                host_slow = float(endpoint.get("slow_timeout_seconds") or slow_timeout)
+                budget = float(endpoint.get("timeout_seconds") or timeout)
+                measured = _latency(endpoint)
+                if long_pass:
+                    budget = host_slow
+                elif measured > 0:
+                    budget = min(budget, host_slow, max(10.0, 2.5 * measured))
+                trial = _attempt_tools(tools, endpoint, allow_queries, query_used)
+                wire = _for_host(conversation, trial, endpoint, results, result_chars)
+                fallback = last_error is not None or endpoint is not ordered[0]
+                if fallback:
+                    progress("fallback", model=endpoint.get("model"))
+                progress("model", model=endpoint.get("model"))
+                hold = bool(missing or sent or _EPISODE_CLAIM.search(question)
+                            or any(c["name"] in {"series_episodes", "include_broadcast"} for c in executed))
+                attempt_started = time.monotonic()
+                try:
+                    host_key = _endpoint_key(endpoint)
+                    streaming = emit is not None and host_key not in plain_hosts
                     try:
-                        choice = await _turn(http, endpoint, conversation, trial, budget)
-                    except httpx.HTTPError as exc:
-                        last_error = exc
-                        remember_skip(endpoint, exc)
-                        if isinstance(exc, httpx.TimeoutException):
-                            _failed(endpoint)
-                        continue
-                    _remember(endpoint, time.monotonic() - started)
-                    forget_skip(endpoint)
-                    active = index
-                    active_endpoint = endpoint
-                    chosen_tools = trial
-                    break
-                if choice is not None:
-                    break
-            if choice is None:
-                raise ChatUnavailable(skipped, last_error)
-            calls = choice.get("tool_calls") or []
-            if not calls:
-                answer = (choice.get("content") or "").strip()
-                if not tool_forced:
-                    required = _required_tool(
-                        question,
-                        {
-                            str(entry.get("function", {}).get("name") or "")
-                            for entry in tools
-                            if isinstance(entry.get("function"), Mapping)
-                        },
-                    )
-                    if required and required not in {
-                        str(call.get("name") or "") for call in executed
-                    }:
-                        tool_forced = True
-                        conversation.append({"role": "assistant", "content": answer})
-                        conversation.append(
-                            {
-                                "role": "user",
-                                "content": (
-                                    "Du hast für diese Frage nicht das passende Werkzeug "
-                                    f"aufgerufen. Rufe jetzt `{required}` mit den passenden "
-                                    "Parametern auf und antworte danach ausschließlich aus "
-                                    "dem Ergebnis."
-                                ),
-                            }
+                        choice = await _turn(
+                            http, endpoint, wire, trial, budget,
+                            delta=stream_text if streaming else None, fallback=fallback,
                         )
-                        continue
-                results = [call["result_value"] for call in executed if "result_value" in call]
+                    except httpx.HTTPStatusError as error:
+                        if not (
+                            streaming and error.response.status_code in {400, 422}
+                            and "stream" in error.response.text.casefold()
+                        ):
+                            raise
+                        plain_hosts.add(host_key)
+                        choice = await _turn(http, endpoint, wire, trial, budget, fallback=fallback)
+                except (httpx.HTTPError, httpx.InvalidURL) as exc:
+                    last_error = exc
+                    remember_skip(endpoint, exc)
+                    if isinstance(exc, httpx.TimeoutException):
+                        slow_hosts.add(_endpoint_key(endpoint))
+                        _failed(endpoint)
+                    continue
+                _remember(endpoint, time.monotonic() - attempt_started)
+                _FAILED_AT.pop(_endpoint_key(endpoint), None)
+                forget_skip(endpoint)
+                active_endpoint = endpoint
+                break
+            if choice is not None:
+                break
+        if choice is None:
+            raise ChatUnavailable(skipped, last_error)
+
+        raw_calls = choice.get("tool_calls")
+        if not raw_calls:
+            progress("checking")
+            answer = str(choice.get("content") or "").strip()
+            if re.search(r'<tool_(?:call|response)>|"(?:tool_calls?|tool_call_id)"\s*:', answer):
+                return finish("Die Werkzeugantwort konnte nicht geprüft werden.")
+            if missing:
+                if tool_forced:
+                    return finish("Die Mediathek konnte nicht zuverlässig abgefragt werden.")
+                tool_forced = True
+                conversation.append({"role": "assistant", "content": answer})
+                conversation.append({
+                    "role": "user",
+                    "content": (
+                        f"Rufe jetzt `{required}` mit den passenden Parametern auf und "
+                        "antworte danach ausschließlich aus dem Ergebnis."
+                    ),
+                })
+                continue
+            if results:
                 wrong = misplaced_episodes(answer, results)
                 asked = unanswered_numbers(question, answer)
-                if (wrong or asked) and results and not retried:
+                if (wrong or asked) and not retried:
                     # One correction, never a loop: the row has the real value, so the
                     # model receives the correction directly.
                     retried = True
@@ -1556,86 +1855,49 @@ async def chat(
                     conversation.append({"role": "assistant", "content": answer})
                     conversation.append({"role": "user", "content": instruction})
                     continue
-                reply, unverified = with_claim_check(answer, results, path_exists)
-                for call in executed:
-                    call.pop("result_value", None)
-                return {
-                    "reply": reply,
-                    "unverified_paths": unverified,
-                    "took_seconds": round(time.perf_counter() - started, 2),
-                    "tool_calls": executed,
-                    "reconcile_offer": offer,
-                    "served_by": {
-                        "base_url": ordered[active].get("base_url"),
-                        "model": ordered[active].get("model"),
-                        "api": ordered[active].get("api", "openai"),
-                    },
-                    "skipped": skipped,
-                }
-            conversation.append(
-                {"role": "assistant", "content": choice.get("content") or "", "tool_calls": calls}
-            )
-            for call in calls:
-                name = call["function"]["name"]
-                if name == "query":
-                    query_used = True
-                raw_arguments = call["function"].get("arguments")
-                if isinstance(raw_arguments, dict):
-                    arguments = raw_arguments
-                else:
-                    try:
-                        arguments = json.loads(raw_arguments or "{}")
-                    except ValueError:
-                        arguments = {}
-                if name == "offer_reconcile":
-                    offer = await run_tool("offer_reconcile", {})
-                    result: dict[str, object] = offer
-                else:
-                    result = await run_tool(name, arguments)
-                executed.append(
-                    {
-                        "name": name,
-                        "arguments": arguments,
-                        "ok": "error" not in result,
-                        # Kept for the claim check after the answer; removed from
-                        # the public payload.
-                        "result_value": result,
-                        # The interface shows this under the answer: an answer
-                        # that names 50 recordings must let the operator see them.
-                        "result": json.dumps(
-                            result_view(result), ensure_ascii=False, default=str
-                        ),
-                    }
-                )
-                message: dict[str, object] = {
-                    "role": "tool",
-                    "content": tool_content(
-                        result,
-                        tool_budget(
-                            result_chars,
-                            conversation,
-                            chosen_tools,
-                            _context_window(ordered[active] if ordered else None),
-                        ),
-                    ),
-                }
-                if endpoints[active].get("api") == "ollama":
-                    message["tool_name"] = name
-                else:
-                    message["tool_call_id"] = call.get("id") or name
-                conversation.append(message)
-        return {
-            "reply": "Die Frage braucht mehr Schritte, als ich in einem Zug beantworten kann. "
-            "Bitte enger fassen, zum Beispiel mit einem Zeitraum oder einem Titel.",
-            "took_seconds": round(time.perf_counter() - started, 2),
-            "tool_calls": executed,
-            "reconcile_offer": offer,
-            "served_by": {
-                "base_url": endpoints[active].get("base_url"),
-                "model": endpoints[active].get("model"),
-                "api": endpoints[active].get("api", "openai"),
-            },
-        }
-    finally:
-        if own_client:
-            await http.aclose()
+            reply, unverified = with_claim_check(answer, results, path_exists)
+            return finish(reply, unverified)
+
+        names = {entry["function"]["name"] for entry in trial}
+        if not allow_queries or not active_endpoint.get("allow_queries", allow_queries):
+            # A schema retained solely for an earlier call is not a grant.
+            names.discard("query")
+        calls = _validated_calls(raw_calls, names, timers_only, len(executed))
+        if not calls:
+            return finish("Diese Werkzeuganfrage ist nicht erlaubt oder ungültig.")
+        fresh = []
+        for call in calls:
+            key = json.dumps(call["function"], sort_keys=True, ensure_ascii=False)
+            if key not in seen:
+                seen.add(key)
+                fresh.append(call)
+        if not fresh:
+            break
+        conversation.append({"role": "assistant", "content": "", "tool_calls": fresh})
+        for call in fresh:
+            name = call["function"]["name"]
+            arguments = call["function"]["arguments"]
+            progress("tool", tool=name)
+            result = await run_tool(name, arguments)
+            if name == "offer_reconcile":
+                offer = {k: result[k] for k in ("estimate", "freshness", "note") if k in result}
+            if name == "query":
+                query_used = True
+            public = {
+                "name": name, "arguments": arguments, "ok": "error" not in result,
+                "result": json.dumps(result_view(result), ensure_ascii=False, default=str),
+            }
+            executed.append(public)
+            if emit:
+                emit({"type": "tool", "call": public})
+            conversation.append({
+                "role": "tool", "tool_name": name, "tool_call_id": call["id"],
+                "result_index": len(results), "content": tool_content(result, result_chars),
+            })
+            results.append(result)
+        if any(c["name"] == "include_broadcast" and r.get("proposal") for c, r in zip(executed, results)):
+            return finish("Noch nicht eingeplant. Bitte den Aufnahmevorschlag bestätigen.")
+    return finish(
+        "Die Frage braucht mehr Schritte, als ich in einem Zug beantworten kann. "
+        "Bitte enger fassen, zum Beispiel mit einem Zeitraum oder einem Titel."
+    )

@@ -4,6 +4,7 @@ import type {
   ChannelAvailability,
   DecisionResult,
   ExcludedSeries,
+  ChatEvent,
   ChatMessage,
   ChatResponse,
   ChatSummary,
@@ -34,7 +35,7 @@ export class HttpRequestError extends Error {
   status?: number;
 }
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
+async function fetchResponse(path: string, init?: RequestInit): Promise<Response> {
   let response: Response;
   try {
     response = await fetch(path, {
@@ -42,6 +43,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
       headers: { Accept: "application/json", ...init?.headers },
     });
   } catch (error) {
+    if (init?.signal?.aborted) throw error;
     const reason = error instanceof Error ? error.message : String(error);
     throw new Error(`Cannot reach timer service: ${reason}`);
   }
@@ -66,6 +68,11 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     throw failure;
   }
 
+  return response;
+}
+
+export async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const response = await fetchResponse(path, init);
   return response.json() as Promise<T>;
 }
 
@@ -145,12 +152,40 @@ export function getHistory(): Promise<HistoryEntry[]> {
   return request("/api/history");
 }
 
-export function sendChat(messages: ChatMessage[], chatId?: string | null): Promise<ChatResponse> {
-  return request("/api/chat", {
+export async function sendChat(
+  messages: ChatMessage[], chatId?: string | null, onEvent?: (event: ChatEvent) => void,
+  signal?: AbortSignal,
+): Promise<ChatResponse> {
+  const last = messages[messages.length - 1];
+  if (last?.role !== "user") throw new Error("Missing question.");
+  const response = await fetchResponse("/api/chat", {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(chatId ? { messages, chat_id: chatId } : { messages }),
+    headers: { "Content-Type": "application/json", Accept: onEvent ? "application/x-ndjson" : "application/json" },
+    body: JSON.stringify({ messages: [{ role: "user", content: last.content }], chat_id: chatId || undefined }),
+    signal,
   });
+  if (!onEvent) return response.json();
+  if (!response.body) throw new Error("Empty chat response.");
+  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+  let buffer = "";
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      buffer += value ?? "";
+      const lines = buffer.split("\n");
+      buffer = done ? "" : (lines.pop() ?? "");
+      for (const line of lines) {
+        if (!line.trim()) continue;
+        const event: ChatEvent = JSON.parse(line);
+        if (event.type === "error") throw new Error(event.message);
+        if (event.type === "done") return event.result;
+        onEvent(event);
+      }
+      if (done) throw new Error("Chat connection interrupted. Please retry.");
+    }
+  } finally {
+    reader.releaseLock();
+  }
 }
 
 export function getChats(): Promise<ChatSummary[]> {

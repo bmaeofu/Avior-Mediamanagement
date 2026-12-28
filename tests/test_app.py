@@ -5387,7 +5387,7 @@ def test_series_status_maps_survive_bad_mark_keys() -> None:
     from types import SimpleNamespace
 
     import avior_mediamanagement.procedures as procedures_module
-    from avior_mediamanagement.app import _series_status_maps
+    from avior_mediamanagement.library_marks import series_status_maps
     from avior_mediamanagement.config import load_config
 
     def movie(name: str) -> MovieFile:
@@ -5437,7 +5437,7 @@ def test_series_status_maps_survive_bad_mark_keys() -> None:
     service = SimpleNamespace(
         media_marks=FakeMarks(), mark_keys_many=mark_keys_many, last_library=None
     )
-    status_by_path, series_statuses, series_user_ratings = _series_status_maps(
+    status_by_path, series_statuses, series_user_ratings = series_status_maps(
         service, "anna", base, {}
     )
     assert status_by_path[first_path] == "schauen"
@@ -5525,7 +5525,7 @@ def test_recommend_films_entries_match_the_works_scan() -> None:
     A movie the works list does not name gets None for both fields, exactly
     as the per-movie queries answered before.
     """
-    from avior_mediamanagement.app import _recommend_films_entries
+    from avior_mediamanagement.chat_tools import recommend_films_entries
 
     def movie(index: int) -> MovieFile:
         return MovieFile(
@@ -5549,7 +5549,7 @@ def test_recommend_films_entries_match_the_works_scan() -> None:
         movies[1].path.as_posix(): {"tmdb_id": 101, "imdb_rating": 7.5},
     }
 
-    entries = _recommend_films_entries(movies, works_by_path)
+    entries = recommend_films_entries(movies, works_by_path)
 
     assert entries == [
         {

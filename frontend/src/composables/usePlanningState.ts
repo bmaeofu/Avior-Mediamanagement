@@ -90,6 +90,8 @@ export function usePlanningState(deps: UsePlanningStateDeps) {
     debouncedFilterTitle.value = preset.title;
     filterFrom.value = preset.from;
     filterTo.value = preset.to;
+    filterMinMinutes.value = preset.minMinutes ?? "";
+    filterMaxMinutes.value = preset.maxMinutes ?? "";
     filterChannel.value = preset.channel;
     filterRuleAction.value = preset.ruleAction;
     filterTimerPlan.value = preset.timerPlan;

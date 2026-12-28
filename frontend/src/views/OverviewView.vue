@@ -24,6 +24,7 @@ import {
 import { useAppState } from "../composables/useAppState";
 import type { GlobalSortField } from "../composables/useOverviewState";
 import { useRowSelection } from "../composables/useRowSelection";
+import AiSearch from "../components/AiSearch.vue";
 import { t, tServer } from "../i18n";
 import { formatServiceTimeOnly } from "../time";
 import { timerDurationMinutes } from "../timerPolicy";
@@ -351,6 +352,7 @@ function onMediathekSort(field: string): void {
         :eyebrow="t('Search everywhere')"
       />
 
+      <AiSearch view="overview" :apply="overview.openWithPreset" />
       <FilterBar class="global-filters">
         <v-text-field
           :model-value="overview.globalQuery.value"

@@ -182,6 +182,7 @@ export function createAppState() {
   loadLogHook = () => log.loadLog();
 
   const chat = useChatState({
+    session: core.session,
     refreshAll: () => core.refreshAll(),
   });
 
@@ -205,6 +206,7 @@ export function createAppState() {
 
   function dispose(): void {
     core.stopPolling();
+    chat.dispose();
     overview.dispose();
     library.dispose();
     planning.dispose();

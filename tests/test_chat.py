@@ -423,6 +423,7 @@ def test_the_readiness_answer_decides_the_order() -> None:
                     {"base_url": "http://slow:11434", "model": "m", "api": "ollama"},
                     {"base_url": "http://fast:11434", "model": "m", "api": "ollama"},
                 ],
+                preference="fastest",
                 messages=[{"role": "user", "content": "Hallo"}],
                 run_tool=lambda name, arguments: _no_tool(name, arguments),
                 client=client,
@@ -463,6 +464,7 @@ def test_a_host_without_the_model_is_not_asked_first() -> None:
                     {"base_url": "http://cold:11434", "model": "m", "api": "ollama"},
                     {"base_url": "http://warm:11434", "model": "m", "api": "ollama"},
                 ],
+                preference="fastest",
                 messages=[{"role": "user", "content": "Hallo"}],
                 run_tool=lambda name, arguments: _no_tool(name, arguments),
                 client=client,
@@ -506,6 +508,7 @@ def test_a_host_with_another_model_steps_back() -> None:
                     {"base_url": "http://busy:11434", "model": "m", "api": "ollama"},
                     {"base_url": "http://free:11434", "model": "m", "api": "ollama"},
                 ],
+                preference="fastest",
                 messages=[{"role": "user", "content": "Hallo"}],
                 run_tool=lambda name, arguments: _no_tool(name, arguments),
                 client=client,
@@ -819,11 +822,12 @@ def test_the_answer_keeps_its_duration_in_the_archive(tmp_path: Path) -> None:
     history.save(
         "chat-1",
         [{"role": "user", "content": "Wie lange?"}],
+        owner="test",
         reply="So lange.",
         took_seconds=12.5,
     )
 
-    thread = history.get("chat-1")
+    thread = history.get("chat-1", owner="test")
 
     assert thread is not None
     assert thread.messages[-1].took_seconds == 12.5
@@ -1565,3 +1569,242 @@ def test_a_trimmed_series_result_keeps_the_newest_recordings() -> None:
     assert parsed["newest_recorded"][0]["episode"] == "Der Neue"
     assert parsed["newest_recorded"][0]["season"] == 6
     assert parsed["newest_recorded"][0]["episode_in_season"] == 4
+
+
+@pytest.mark.parametrize("native", [False, True])
+def test_stream_assembles_tools_before_dispatch_and_emits_text_immediately(monkeypatch, native):
+    import avior_mediamanagement.chat as module
+
+    events, metrics, executions = [], [], []
+    monkeypatch.setattr(module.llm_metrics, "record", lambda *a, **kw: metrics.append(kw))
+
+    class Stream(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            def chunk(message, done=False):
+                if native:
+                    return (json.dumps({"message": message, "done": done, "eval_count": 4}) + "\n").encode()
+                data = {"choices": [{"delta": message}], "usage": {"total_tokens": 4}}
+                return f"data: {json.dumps(data)}\n\n".encode()
+
+            if not executions:
+                if native:
+                    yield chunk({"tool_calls": [{"function": {"name": "mediathek_search",
+                                                            "arguments": {"q": "Test"}}}]})
+                else:
+                    yield chunk({"tool_calls": [{"index": 0, "id": "abc", "type": "function",
+                                                 "function": {"name": "mediathek_search",
+                                                              "arguments": '{"q":'}}]})
+                    yield chunk({"tool_calls": [{"index": 0, "function": {"arguments": '"Test"}'}}]})
+            else:
+                yield chunk({"content": "Ein "})
+                assert {"type": "delta", "text": "Ein "} in events
+                yield chunk({"content": "Angebot."})
+            yield chunk({}, True)
+            if not native:
+                yield b"data: [DONE]\n\n"
+
+    def handler(request):
+        if request.method == "GET":
+            return httpx.Response(200, json={"models": [{"name": "stream"}]})
+        payload = json.loads(request.content)
+        assert payload["stream"]
+        assert [t["function"]["name"] for t in payload["tools"]] == ["mediathek_search"]
+        if executions:
+            assert payload["messages"][-1]["tool_name" if native else "tool_call_id"] == (
+                "mediathek_search" if native else "abc"
+            )
+        return httpx.Response(200, stream=Stream())
+
+    async def execute(name, args):
+        executions.append((name, args))
+        return {"total": 1, "rows": [{"title": "Test"}], "private": "omit"}
+
+    async def run():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            return await chat(
+                endpoints=[{"api": "ollama" if native else "openai", "base_url": "http://stream", "model": "stream"}],
+                messages=[{"role": "user", "content": "Suche Test in der Mediathek"}],
+                run_tool=execute, client=client, emit=events.append,
+            )
+
+    result = asyncio.run(run())
+    assert result["reply"] == "Ein Angebot."
+    assert executions == [("mediathek_search", {"q": "Test"})]
+    assert [e["call"] for e in events if e["type"] == "tool"] == result["tool_calls"]
+    assert "private" not in str(events)
+    assert metrics[-1]["tokens"] == 4
+
+
+@pytest.mark.parametrize("tool,args", [
+    ("include_broadcast", {"title": "X"}), ("query", {"source": "library"}),
+    ("offer_reconcile", {}), ("unknown", {}),
+])
+def test_restricted_tools_are_not_dispatched_or_exposed(tool, args):
+    events = []
+
+    def handler(request):
+        data = json.loads(request.content)
+        assert {t["function"]["name"] for t in data["tools"]} == {"query", "service_status"}
+        query = next(t["function"] for t in data["tools"] if t["function"]["name"] == "query")
+        assert query["parameters"]["properties"]["source"]["enum"] == ["timer"]
+        message = {"content": "fake", "tool_calls": [{"function": {"name": tool, "arguments": args}}]}
+        return httpx.Response(200, json={"choices": [{"message": message}]})
+
+    async def run():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            return await chat(
+                endpoints=[{"base_url": "http://restricted", "model": "m"}],
+                messages=[{"role": "user", "content": "Bitte prüfen"}],
+                run_tool=lambda *_: pytest.fail("unauthorized dispatch"), client=client,
+                allowed_tools={"query", "service_status"}, emit=events.append,
+            )
+    result = asyncio.run(run())
+    assert result["tool_calls"] == []
+    assert "fake" not in str(events) + str(result)
+
+
+def test_switched_protocol_keeps_history_and_reports_actual_endpoint(monkeypatch):
+    import avior_mediamanagement.chat as module
+
+    hosts = [{"base_url": "http://hosted", "model": "large"},
+             {"base_url": "http://local", "model": "small", "api": "ollama", "num_ctx": 512}]
+    history = [{"role": "user", "content": "früher"}, {"role": "assistant", "content": "ja"},
+               {"role": "user", "content": "aktuell"}]
+    async def order(*args):
+        return hosts[::-1]
+    monkeypatch.setattr(module, "_preferred", order)
+    metrics = []
+    monkeypatch.setattr(module.llm_metrics, "record", lambda *a, **kw: metrics.append(kw))
+    ticks = iter([100.0, 104.0])
+    monkeypatch.setattr(module, "perf_counter", lambda: next(ticks))
+
+    def handler(request):
+        messages = json.loads(request.content)["messages"]
+        if request.url.host == "local":
+            assert messages[1] == history[-1]
+            if messages[-1]["role"] == "tool":
+                assert messages[-1]["tool_name"] == "service_status"
+                raise httpx.ReadTimeout("busy")
+            return httpx.Response(200, json={"message": {"tool_calls": [
+                {"function": {"name": "service_status", "arguments": {}}}
+            ]}})
+        assert messages[1:4] == history
+        call = messages[-2]["tool_calls"][0]
+        assert call["id"] == messages[-1]["tool_call_id"]
+        assert call["function"]["arguments"] == "{}"
+        assert "tool_name" not in messages[-1]
+        return httpx.Response(200, json={"choices": [{"message": {"content": "ok"}}]})
+
+    async def run():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            return await chat(endpoints=hosts, messages=history, run_tool=_no_tool, client=client)
+
+    result = asyncio.run(run())
+    assert result["served_by"]["model"] == "large"
+    assert result["took_seconds"] == 4.0
+    assert metrics[1]["timeout"] and metrics[-1]["fallback"]
+
+
+def test_repeated_calls_do_not_leak_internal_results():
+    executions = []
+    def handler(request):
+        return httpx.Response(200, json={"choices": [{"message": {"tool_calls": [
+            {"function": {"name": "service_status", "arguments": "{}"}}
+        ]}}]})
+
+    async def execute(name, args):
+        executions.append(name)
+        return {"private": "do not return"}
+
+    async def run():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            return await chat(endpoints=[{"base_url": "http://repeat", "model": "repeat"}],
+                              messages=[{"role": "user", "content": "Status?"}],
+                              run_tool=execute, client=client)
+
+    result = asyncio.run(run())
+    assert executions == ["service_status"]
+    assert "private" not in str(result) and "result_value" not in str(result)
+
+
+def test_proposal_and_first_page_metadata_survive_the_public_view():
+    from avior_mediamanagement.chat import result_view
+
+    proposal = {"proposal": {"key": "key", "label": "Titel"}, "included": False, "note": "confirm"}
+    assert result_view(proposal) == proposal
+    row = {"title": "Title", "mark_key": "id", "rating": 3, "play": "play", "imdb_rating": 6}
+    page = result_view({"films": [row] * 19, "offset": 30, "total": 49, "total_exact": False})
+    assert page["rows"] == [row] * 15
+    assert page["returned"] == page["rows_of"] == 19
+    assert page["offset"] == 30 and page["total_exact"] is False
+
+
+def test_pool_reuses_connections_without_replaying_provider_cookies(monkeypatch):
+    from avior_mediamanagement.chat import close_clients
+
+    original = httpx.AsyncClient
+    clients = []
+
+    def handler(request):
+        assert "cookie" not in request.headers
+        return httpx.Response(200, headers={"set-cookie": "session=private"},
+                              json={"choices": [{"message": {"content": "ok"}}]})
+
+    def create(**kw):
+        clients.append(original(transport=httpx.MockTransport(handler), **kw))
+        return clients[-1]
+
+    monkeypatch.setattr(httpx, "AsyncClient", create)
+
+    async def run():
+        try:
+            for _ in range(2):
+                assert await json_content({"base_url": "https://pool", "model": "m"}, []) == "ok"
+        finally:
+            await close_clients()
+
+    asyncio.run(run())
+    asyncio.run(run())
+    assert len(clients) == 2 and all(c.is_closed for c in clients)
+
+
+def test_stream_fallback_hides_unsupported_mediathek_claims():
+    events = []
+    calls = []
+
+    def handler(request):
+        payload = json.loads(request.content)
+        calls.append(payload.get("stream", False))
+        if payload.get("stream"):
+            return httpx.Response(400, text="stream not supported")
+        return httpx.Response(200, json={"choices": [{"message": {"content": "999 erfundene Treffer"}}]})
+
+    async def run():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            return await chat(endpoints=[{"base_url": "http://plain", "model": "plain"}],
+                              messages=[{"role": "user", "content": "Mediathek?"}],
+                              run_tool=_no_tool, client=client, emit=events.append)
+
+    result = asyncio.run(run())
+    assert calls == [True, False, False]
+    assert "999" not in str(events) + str(result)
+    assert "".join(e["text"] for e in events if e["type"] == "delta") == result["reply"]
+
+
+def test_query_disabled_at_host_blocks_even_valid_model_request():
+    def handler(request):
+        data = json.loads(request.content)
+        assert not any(t["function"]["name"] == "query" for t in data["tools"])
+        return httpx.Response(200, json={"choices": [{"message": {"tool_calls": [
+            {"function": {"name": "query", "arguments": '{"source":"timer"}'}}
+        ]}}]})
+
+    async def run():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            return await chat(
+                endpoints=[{"base_url": "http://small", "model": "small", "allow_queries": False}],
+                messages=[{"role": "user", "content": "Welche Timer?"}],
+                run_tool=lambda *_: pytest.fail("disabled query dispatched"), client=client,
+            )
+
+    assert asyncio.run(run())["tool_calls"] == []

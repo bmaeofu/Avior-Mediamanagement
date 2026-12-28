@@ -1,5 +1,7 @@
 <script setup lang="ts">
-import { computed, ref, watch } from "vue";
+import { computed, nextTick, ref, watch } from "vue";
+import RuleAssistant from "../components/RuleAssistant.vue";
+import type { FilmRule } from "../config";
 import {
   ConfirmDialog,
   DataTable,
@@ -61,6 +63,23 @@ function onAddRule(): void {
     next.add(count - 1);
     expandedRuleIndices.value = next;
   }
+}
+
+const canSuggestRule = computed(() =>
+  core.session.value?.role === "admin" &&
+  config.configEditing.value &&
+  !config.rawYamlActive.value &&
+  !config.saving.value,
+);
+
+async function acceptRule(rule: FilmRule): Promise<void> {
+  const draft = config.config.value;
+  if (!draft || !canSuggestRule.value) return;
+  config.ruleSearch.value = "";
+  const index = draft.film_rules.push(rule) - 1;
+  expandedRuleIndices.value.add(index);
+  await nextTick();
+  document.querySelector(`[data-rule-id="${CSS.escape(rule.id)}"]`)?.scrollIntoView({ block: "center" });
 }
 
 function onDuplicateRule(index: number): void {
@@ -564,6 +583,11 @@ function conditionRows(value: unknown): number {
               >
                 {{ t("Count matches") }}
               </v-btn>
+              <RuleAssistant
+                v-if="canSuggestRule && config.config.value"
+                :rules="config.config.value.film_rules"
+                @accept="acceptRule"
+              />
               <v-btn
                 variant="tonal"
                 size="small"

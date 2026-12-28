@@ -322,7 +322,7 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
     }
   }
 
-  async function loadLibrary(resetOffset = false): Promise<void> {
+  async function loadLibrary(resetOffset = false, autoRescan = true): Promise<void> {
     if (resetOffset) libraryOffset.value = 0;
     const sequence = ++librarySequence;
     libraryLoading.value = true;
@@ -383,7 +383,7 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
         descending: librarySortDescending.value,
         limit: libraryLimit.value,
       });
-      await rescanWhenEmpty(sequence);
+      if (autoRescan) await rescanWhenEmpty(sequence);
       if (sequence === librarySequence) {
         libraryProgress.value = libraryResult.value?.metadata_index;
         if (libraryProgress.value && !libraryProgress.value.complete) {
@@ -438,7 +438,7 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
     if (suppressSortWatch || !field) return;
     if (field === "episode") librarySortDescending.value = true;
     if (SERVER_SORTED_LIBRARY_FIELDS.includes(field)) void loadLibrary(true);
-  });
+  }, { flush: "sync" });
 
   function sortLibraryBy(field: LibrarySortField): void {
     if (field === "title") {
@@ -455,8 +455,8 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
         librarySortDescending.value = true;
         return;
       }
-      librarySortField.value = "title";
       librarySortDescending.value = false;
+      librarySortField.value = "title";
       return;
     }
     if (librarySortField.value === field) {
@@ -464,8 +464,8 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
       if (SERVER_SORTED_LIBRARY_FIELDS.includes(field)) void loadLibrary(true);
       return;
     }
-    librarySortField.value = field;
     librarySortDescending.value = false;
+    librarySortField.value = field;
   }
 
   /**
@@ -1136,7 +1136,9 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
     void loadSeriesCatalog();
   }
 
-  function openLibraryWith(preset: LibraryPreset): void {
+  function openLibraryWith(preset: LibraryPreset, autoRescan = true): void {
+    clearTimeout(librarySuggestTimer);
+    librarySuggestSequence += 1;
     librarySection.value = "all";
     libraryQuery.value = preset.query;
     libraryFrom.value = preset.from;
@@ -1163,27 +1165,28 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
     librarySortField.value = preset.sortField;
     librarySortDescending.value = preset.sortDescending;
     suppressSortWatch = false;
-    void loadLibrary(true);
+    void loadLibrary(true, autoRescan);
   }
 
   function openSeriesWith(preset: SeriesPreset): void {
+    clearTimeout(seriesCatalogQueryTimer);
     librarySection.value = "series";
     seriesCatalogQuery.value = preset.query;
-    seriesCatalogGenre.value = null;
-    seriesCatalogContentGenre.value = null;
-    seriesCatalogYearFrom.value = "";
-    seriesCatalogYearTo.value = "";
-    seriesCatalogMarkStatus.value = null;
-    seriesCatalogFrom.value = "";
-    seriesCatalogTo.value = "";
+    seriesCatalogGenre.value = preset.genre ?? null;
+    seriesCatalogContentGenre.value = preset.contentGenre ?? null;
+    seriesCatalogYearFrom.value = preset.yearFrom ?? "";
+    seriesCatalogYearTo.value = preset.yearTo ?? "";
+    seriesCatalogMarkStatus.value = preset.markStatus ?? null;
+    seriesCatalogFrom.value = preset.from ?? "";
+    seriesCatalogTo.value = preset.to ?? "";
     seriesCatalogMinEpisodes.value = preset.minEpisodes;
     seriesCatalogMaxEpisodes.value = preset.maxEpisodes;
     seriesCatalogMinSeasons.value = preset.minSeasons;
     seriesCatalogMaxSeasons.value = preset.maxSeasons;
-    seriesCatalogImdbRatingFrom.value = "";
-    seriesCatalogImdbRatingTo.value = "";
-    seriesCatalogUserRatingFrom.value = "";
-    seriesCatalogUserRatingTo.value = "";
+    seriesCatalogImdbRatingFrom.value = preset.minRating ?? "";
+    seriesCatalogImdbRatingTo.value = preset.maxRating ?? "";
+    seriesCatalogUserRatingFrom.value = preset.minOwnRating ?? "";
+    seriesCatalogUserRatingTo.value = preset.maxOwnRating ?? "";
     seriesCatalogOffset.value = 0;
     if (preset.sortField) {
       seriesCatalogSortField.value = preset.sortField;
@@ -1579,6 +1582,7 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
     startGenrePrefill,
     startSeriesRatingPrefill,
     startSeriesGuidePrefill,
+    openSeriesRatingDialog,
     loadSeriesRatingSuggestions,
     fetchSeriesRatingManually,
     onSeriesCatalogFilterChange,

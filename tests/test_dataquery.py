@@ -216,6 +216,23 @@ def test_select_defaults_to_the_compact_set() -> None:
     assert set(result["rows"][0]) == set(dataquery.DEFAULT_SELECT["library"])
 
 
+def test_query_pages_sort_before_projection_and_use_personal_series_fields() -> None:
+    rows = [
+        {"name": name, "rating": rating, "mark_status": status}
+        for name, rating, status in (
+            ("B", 3.5, "schauen"), ("A", 5, "schauen"), ("C", 4, "gesehen")
+        )
+    ]
+    page = dataquery.run_query(
+        rows, source="series", filters=[{"field": "mark_status", "op": "=", "value": "schauen"}],
+        select="name", sort="-rating", offset=1, limit=1,
+    )
+    assert page["rows"] == [{"name": "B"}]
+    assert (page["total"], page["returned"], page["offset"]) == (2, 1, 1)
+    groups = dataquery.run_query(rows, source="series", group_by="mark_status", offset=1)
+    assert groups["rows"] == [{"mark_status": "gesehen", "count": 1}]
+
+
 def test_limit_is_bounded() -> None:
     assert dataquery.run_query(LIBRARY, source="library", limit=500)["limit"] == 200
     assert dataquery.run_query(LIBRARY, source="library", limit=0)["limit"] == 1

@@ -13,6 +13,7 @@ turn instead of producing an answer from nothing.
 from __future__ import annotations
 
 import json
+import math
 from typing import Iterable, Mapping, Sequence
 
 # name -> kind. "text" compares case-insensitively, "number" numerically,
@@ -77,6 +78,8 @@ FIELDS: dict[str, dict[str, str]] = {
         "last_year": "number",
         "recorded_from": "date",
         "recorded_to": "date",
+        "rating": "number",
+        "mark_status": "text",
     },
 }
 
@@ -107,6 +110,8 @@ DEFAULT_SELECT: dict[str, tuple[str, ...]] = {
         "last_year",
         "recorded_from",
         "recorded_to",
+        "rating",
+        "mark_status",
     ),
 }
 
@@ -158,6 +163,8 @@ HINTS: dict[str, dict[str, str]] = {
         "last_year": "latest production year among its episodes",
         "recorded_from": "earliest recording date among its episodes",
         "recorded_to": "latest recording date among its episodes",
+        "rating": "median of the account's episode ratings",
+        "mark_status": "series status from the account's episode marks: neu, schauen, gesehen or kein_interesse",
     },
 }
 
@@ -244,9 +251,12 @@ def _number(value: object, label: str) -> float | None:
     if value is None or value == "":
         return None
     try:
-        return float(str(value).replace(",", "."))
+        number = float(str(value).replace(",", "."))
     except (TypeError, ValueError) as exc:
         raise QueryError(f'{label} must be a number, not "{value}"') from exc
+    if not math.isfinite(number):
+        raise QueryError(f"{label} must be finite")
+    return number
 
 
 def _equal(left: object, right: object, kind: str) -> bool:
@@ -379,13 +389,12 @@ def _group_key(value: object, kind: str) -> object:
 
 
 def _sorted(
-    rows: list[dict[str, object]],
+    rows: list[Mapping[str, object]],
     order: Sequence[tuple[str, bool]],
     kinds: Mapping[str, str],
-) -> list[dict[str, object]]:
-    if not order:
-        return rows
-    result = list(rows)
+) -> list[Mapping[str, object]]:
+    # Both callers supply a private list of references, not the cached source.
+    result = rows
     # Applied from the last key to the first so the first key wins, which is
     # how a reader of "year desc, title" expects it.
     for name, descending in reversed(order):
@@ -417,6 +426,7 @@ def run_query(
     aggregate: object = None,
     sort: object = None,
     limit: object = None,
+    offset: object = None,
 ) -> dict[str, object]:
     """Answer one query; raises QueryError with the valid choices."""
     if source not in FIELDS:
@@ -428,11 +438,11 @@ def run_query(
                 'each filter entry must be an object like {"field": "year", "op": ">=", "value": 2015}'
             )
         _check_condition(condition, source)
-    matched = [
-        dict(row)
-        for row in rows
-        if all(_matches(row, condition, source) for condition in conditions)
-    ]
+    matched = (
+        [row for row in rows if all(_matches(row, condition, source) for condition in conditions)]
+        if conditions else list(rows)
+    )
+    start = max(0, int(_number(offset, "offset") or 0)) if offset not in (None, "") else 0
     bounded = DEFAULT_LIMIT
     if limit not in (None, ""):
         number = _number(limit, "limit")
@@ -464,20 +474,25 @@ def run_query(
                     raise QueryError(f"aggregate '{fn}' needs a number field, '{field}' is {FIELDS[source][field]}")
             alias = "count" if fn == "count" and not field else f"{fn}_{field}"
             prepared.append((alias, fn, field))
-        buckets: dict[object, list[dict[str, object]]] = {}
+        buckets: dict[object, list[Mapping[str, object]]] = {}
         for row in matched:
             buckets.setdefault(_group_key(row.get(name), kind), []).append(row)
-        groups: list[dict[str, object]] = []
+        groups: list[Mapping[str, object]] = []
         for rows_in_group in buckets.values():
             first = rows_in_group[0].get(name)
             entry: dict[str, object] = {name: _label(first)}
             for alias, fn, field in prepared:
-                values = [row.get(field) for row in rows_in_group] if field else []
-                numbers = [_number(value, alias) for value in values if value not in (None, "")]
-                numbers = [value for value in numbers if value is not None]
                 if fn == "count":
-                    entry[alias] = len(rows_in_group) if not field else len(numbers)
-                elif not numbers:
+                    entry[alias] = len(rows_in_group) if not field else sum(
+                        row.get(field) not in (None, "") for row in rows_in_group
+                    )
+                    continue
+                numbers = [
+                    value for row in rows_in_group
+                    if row.get(field) not in (None, "")
+                    and (value := _number(row.get(field), alias)) is not None
+                ]
+                if not numbers:
                     entry[alias] = None
                 elif fn == "sum":
                     entry[alias] = round(sum(numbers), 3)
@@ -494,28 +509,23 @@ def run_query(
         if not order:
             order = [("count", True)] if "count" in columns else [(columns[1], False)]
         ordered = _sorted(groups, order, kinds)
-        return {
-            "source": source,
-            "group_by": name,
-            "total": len(groups),
-            "returned": min(len(groups), bounded),
-            "limit": bounded,
-            "truncated": len(groups) > bounded,
-            "rows": ordered[:bounded],
-        }
-    columns = _select(select, source)
-    default_sort = [("start", False)] if source in {"epg", "timer"} else [("title", False)]
-    order = _sort(sort, source, allowed=list(FIELDS[source])) or default_sort
-    ordered = _sorted(
-        [{column: row.get(column) for column in columns} for row in matched],
-        order,
-        {column: FIELDS[source][column] for column in columns},
-    )
+        page = ordered[start : start + bounded]
+    else:
+        columns = _select(select, source)
+        default_key = {"epg": "start", "timer": "start", "series": "name"}.get(source, "title")
+        order = _sort(sort, source, allowed=list(FIELDS[source])) or [(default_key, False)]
+        ordered = _sorted(matched, order, FIELDS[source])
+        page = [
+            {column: row.get(column) for column in columns}
+            for row in ordered[start : start + bounded]
+        ]
     return {
         "source": source,
-        "total": len(matched),
-        "returned": min(len(matched), bounded),
+        **({"group_by": name} if group_by not in (None, "") else {}),
+        "total": len(ordered),
+        "returned": len(page),
         "limit": bounded,
-        "truncated": len(matched) > bounded,
-        "rows": ordered[:bounded],
+        "offset": start,
+        "truncated": len(ordered) > start + bounded,
+        "rows": page,
     }

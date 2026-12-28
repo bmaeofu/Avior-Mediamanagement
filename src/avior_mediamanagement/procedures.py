@@ -220,12 +220,12 @@ PROCEDURES: list[dict[str, object]] = [
         "name": "include_broadcast",
         "path": "/api/includes",
         "method": "POST",
-        "summary": "Record one broadcast the operator asked for.",
+        "summary": "Propose a broadcast for the operator to confirm.",
         "description": (
             "Use only after the operator explicitly asks to record something - "
-            "'bitte aufnehmen', 'dann plane die Aufnahme'. It stores an include for "
-            "the work, and the next cycle creates the timer; nothing is recorded "
-            "immediately. Pass the exact title, and start (YYYY-MM-DD) and channel "
+            "'bitte aufnehmen', 'dann plane die Aufnahme'. This read-only tool "
+            "does not save an include or create a timer. Ask the operator to confirm "
+            "the proposal in the interface. Pass the exact title, start (YYYY-MM-DD) and channel "
             "when the answer named them. If the title is not found or ambiguous, "
             "say so and include nothing."
         ),
@@ -251,9 +251,8 @@ PROCEDURES: list[dict[str, object]] = [
             },
         ],
         "returns": {
-            "included": "true when the include was stored",
-            "label": "the work that will be recorded",
-            "key": "its identity in the include list",
+            "included": "always false; the operator must confirm separately",
+            "proposal": "the work's key and label when the match is unambiguous",
             "matches": "how many airings matched the title",
             "note": "what happens next",
         },
@@ -1082,7 +1081,7 @@ PROCEDURES.append(
                 "type": "string",
                 "required": True,
                 "values": list(dataquery.FIELDS),
-                "description": "Which rows to query: library, epg or timer.",
+                "description": "Which rows to query: library, series, epg or timer.",
             },
             {
                 "name": "filter",
@@ -1124,6 +1123,17 @@ PROCEDURES.append(
         ],
     }
 )
+
+
+for _procedure in PROCEDURES:
+    if _procedure["name"] in {"lookup", "planned_recordings", "recommend_films", "query", "series_episodes"}:
+        _procedure["parameters"].append({
+            "name": "offset",
+            "type": "integer",
+            "required": False,
+            "default": 0,
+            "description": "Rows to skip after filtering and sorting.",
+        })
 
 
 def catalogue() -> list[dict[str, object]]:
@@ -1269,6 +1279,7 @@ def lookup(
     start_to: date | None = None,
     only_missing: bool = False,
     limit: int = 20,
+    offset: int = 0,
     today: date | None = None,
     genres_by_series: Mapping[str, str] | None = None,
 ) -> dict[str, object]:
@@ -1420,10 +1431,16 @@ def lookup(
     order = {"planned": 0, "airing_not_planned": 1, "have_it": 2, "not_found": 3}
     matches.sort(key=lambda item: (order[str(item["verdict"])], str(item["title"]).casefold()))
     bounded = max(1, min(limit, 100))
+    offset = max(0, offset)
+    page = matches[offset : offset + bounded]
     result: dict[str, object] = {
         "query": query,
-        "matches": matches[:bounded],
-        "truncated": len(matches) > bounded,
+        "matches": page,
+        "limit": bounded,
+        "offset": offset,
+        "total": len(matches),
+        "returned": len(page),
+        "truncated": len(matches) > offset + bounded,
         # An empty list is an answer only if nothing was hidden by a filter. The
         # model asked for `unplanned_only` on a question about existing episodes,
         # got nothing, and told the operator the EPG contained no data.
@@ -1737,7 +1754,7 @@ _YEAR_ONLY_RE = re.compile(r"\(\s*(?:19|20)\d{2}\s*\)")
 
 
 def _episode_number_for(
-    movie: MovieFile, metadata_rows: Mapping[str, Mapping[str, object]]
+    movie: MovieFile, metadata_rows: Mapping[str, Mapping[str, object]], *, read_sidecars: bool
 ) -> str | None:
     """DVBViewer's Episode= value from the cache, then from the sidecar."""
     row = metadata_rows.get(movie.path.as_posix())
@@ -1745,7 +1762,7 @@ def _episode_number_for(
         value = row.get("episode_number")
         if value is not None:
             return str(value)
-    return sidecar_series_fields(movie.path)[2]
+    return sidecar_series_fields(movie.path)[2] if read_sidecars else None
 
 
 def episode_identity_key(
@@ -1806,6 +1823,7 @@ def series_episodes(
     patterns: Sequence[object] = (),
     indexed_metadata: Mapping[str, Mapping[str, object]] | None = None,
     episode_guide: EpisodeGuide | Mapping[int, tuple[int, int]] | None = None,
+    read_sidecars: bool = True,
     limit: int = 500,
     offset: int = 0,
     today: date | None = None,
@@ -1901,7 +1919,7 @@ def series_episodes(
             continue
         _key, _label, raw_episode = parts_of_movie(movie)
         episode = episode or movie.path.stem
-        episode_number = _episode_number_for(movie, metadata_rows)
+        episode_number = _episode_number_for(movie, metadata_rows, read_sidecars=read_sidecars)
         key = episode_identity_key(
             raw_episode, movie.path.stem, patterns, episode_number=episode_number
         )
@@ -2266,6 +2284,16 @@ def near_series(
     return nearest_labelled(wanted, labels, limit)
 
 
+def iso_date(value: str | None) -> date | None:
+    """A date query parameter, or None when it is absent or unreadable."""
+    if not value:
+        return None
+    try:
+        return date.fromisoformat(value.strip())
+    except ValueError:
+        return None
+
+
 def resolve_include(
     decisions: Iterable[Mapping[str, object]],
     title: str,
@@ -2331,31 +2359,30 @@ def resolve_include(
 
 def recommend(
     entries: Iterable[Mapping[str, object]],
-    marks: Mapping[int, Mapping[str, object]],
+    statuses_by_path: Mapping[str, str | None],
     *,
     minimum: float = 7.0,
     limit: int = 5,
+    offset: int = 0,
 ) -> dict[str, object]:
     """Films at or above an IMDb rating that the account has not settled.
 
-    `entries` are recordings with the film database's identity (`tmdb_id`,
-    `imdb_rating`, `title`); `marks` is the account's `MediaMarks.mine()` - the
-    status the dialog writes. Seen, wanted and not-interested all remove the
-    work: the question is what is left to watch.
+    Resolve marks before deduplicating: a name-only mark on another copy
+    must exclude the whole work, irrespective of the scan order.
     """
-    excluded_seen = 0
-    excluded_wanted = 0
     without_rating = 0
-    films: list[dict[str, object]] = []
-    handled: set[int] = set()
+    candidates: dict[int, Mapping[str, object]] = {}
+    excluded: dict[int, str] = {}
     for entry in entries:
         raw_id = entry.get("tmdb_id")
         if raw_id is None:
             without_rating += 1
             continue
         tmdb_id = int(raw_id)
-        if tmdb_id in handled:
-            continue
+        status = statuses_by_path.get(str(entry.get("path") or ""))
+        if status in {"gesehen", "schauen", "kein_interesse"}:
+            if status == "gesehen" or tmdb_id not in excluded:
+                excluded[tmdb_id] = status
         raw_rating = entry.get("imdb_rating")
         if raw_rating is None:
             without_rating += 1
@@ -2363,30 +2390,40 @@ def recommend(
         rating = float(raw_rating)
         if rating < minimum:
             continue
-        status = (marks.get(tmdb_id) or {}).get("status")
-        if status == "gesehen":
-            excluded_seen += 1
+        candidates.setdefault(tmdb_id, entry)
+    excluded_seen = 0
+    excluded_wanted = 0
+    films = []
+    for tmdb_id, entry in candidates.items():
+        if tmdb_id in excluded:
+            if excluded[tmdb_id] == "gesehen":
+                excluded_seen += 1
+            else:
+                excluded_wanted += 1
             continue
-        if status in {"schauen", "kein_interesse"}:
-            excluded_wanted += 1
-            continue
-        handled.add(tmdb_id)
         films.append(
             {
                 "title": str(entry.get("title") or ""),
                 "year": entry.get("year"),
-                "imdb_rating": round(rating, 1),
+                "imdb_rating": round(float(entry["imdb_rating"]), 1),
                 "path": entry.get("path"),
             }
         )
     films.sort(key=lambda film: (-float(film["imdb_rating"]), str(film["title"]).casefold()))
+    offset = max(0, offset)
+    limit = max(1, min(limit, 50))
+    page = films[offset : offset + limit]
     return {
         "min_rating": minimum,
         "total": len(films),
         "excluded_seen": excluded_seen,
         "excluded_wanted": excluded_wanted,
         "without_rating": without_rating,
-        "films": films[: max(1, limit)],
+        "films": page,
+        "returned": len(page),
+        "limit": limit,
+        "offset": offset,
+        "truncated": len(films) > offset + limit,
     }
 
 
@@ -2546,6 +2583,7 @@ def library_search(
     movies: Iterable[MovieFile],
     *,
     query: str = "",
+    exact_title: str | None = None,
     kind: str | None = None,
     limit: int = 50,
     offset: int = 0,
@@ -2650,7 +2688,11 @@ def library_search(
 
     moment = time.time()
 
+    exact = exact_title.strip().casefold() if exact_title else None
+
     def matches_query(movie: MovieFile) -> bool:
+        if exact and (movie.search_name or movie.path.stem).casefold() != exact:
+            return False
         if not terms:
             return True
         name = movie.search_name or movie.path.stem
@@ -3182,6 +3224,8 @@ def series_catalog_base(
     movies: Iterable[MovieFile],
     episode_patterns: Sequence[object],
     indexed_metadata: Mapping[str, Mapping[str, object]],
+    *,
+    read_sidecars: bool = True,
 ) -> SeriesCatalogBase:
     """One pass over the library: which works are series, and their facts.
 
@@ -3237,7 +3281,7 @@ def series_catalog_base(
         else:
             name, episode_keys, season_keys = aggregate
 
-        episode_number = _episode_number_for(movie, metadata_rows)
+        episode_number = _episode_number_for(movie, metadata_rows, read_sidecars=read_sidecars)
         episode_key = episode_identity_key(
             episode, movie.path.stem, episode_patterns, episode_number=episode_number
         )
@@ -3691,18 +3735,39 @@ def library_series(
     )
 
 
-def series_query_rows(
+def count_films(
     movies: Iterable[MovieFile],
-    indexed_metadata: Mapping[str, Mapping[str, object]],
-    episode_patterns: Sequence[object] = (),
-) -> list[dict[str, object]]:
-    """The Series tab's catalogue as flat rows for the chat's query procedure.
+    base: SeriesCatalogBase,
+    works_by_path: Mapping[str, Mapping[str, object]],
+    patterns: Sequence[object],
+) -> int:
+    """Count distinct non-episode works, even when only some copies have IDs."""
+    episodes = {record.path for records in base.members.values() for record in records}
+    ids: set[int] = set()
+    named: set[str] = set()
+    identified: set[str] = set()
+    for movie in movies:
+        path = movie.path.as_posix()
+        if path in episodes or episode_marker(movie.path.stem, patterns) is not None:
+            continue
+        key = movie.canonical_key or normalize_title(movie.search_name or movie.path.stem)
+        work = works_by_path.get(path)
+        if work and isinstance(work.get("tmdb_id"), int):
+            ids.add(work["tmdb_id"])
+            identified.add(key)
+        else:
+            named.add(key)
+    named.difference_update(identified)
+    return len(ids) + len(named)
 
-    Series-level facts only: one row per work, not per episode. Marks are not
-    included - an account's mark is per work and the catalogue filters it per
-    record, so a series-level status would be a different answer.
-    """
-    base = series_catalog_base(movies, episode_patterns, indexed_metadata)
+
+def series_query_rows(
+    base: SeriesCatalogBase,
+    *,
+    statuses: Mapping[str, str | None] | None = None,
+    ratings: Mapping[str, float | None] | None = None,
+) -> list[dict[str, object]]:
+    """One row per series with the Series tab's status and median user rating."""
     return [
         {
             "name": row["name"],
@@ -3713,6 +3778,8 @@ def series_query_rows(
             "last_year": row["last_year"],
             "recorded_from": row["recorded_from"],
             "recorded_to": row["recorded_to"],
+            "mark_status": statuses.get(str(row["key"])) if statuses else None,
+            "rating": ratings.get(str(row["key"])) if ratings else None,
         }
         for row in base.rows
     ]
@@ -4006,6 +4073,9 @@ def planned(
     channel: str | None = None,
     query: str = "",
     limit: int = 100,
+    offset: int = 0,
+    active_only: bool = False,
+    upcoming_after: datetime | None = None,
     genres_by_series: Mapping[str, str] | None = None,
     library: Iterable[MovieFile] = (),
     tier_pattern: str | None = None,
@@ -4036,11 +4106,20 @@ def planned(
     timer_titles: list[str] = []
     for timer in timer_rows:
         timer_titles.append(str(timer.get("title") or ""))
-        if timer.get("recording"):
+        if bool(timer.get("recording")) != active_only:
             continue
         start = _as_date(timer.get("start"))
-        if start is None or start < start_from or start > start_to:
+        if not active_only and (start is None or not start_from <= start <= start_to):
             continue
+        if upcoming_after is not None:
+            try:
+                instant = datetime.fromisoformat(str(timer.get("start")))
+            except ValueError:
+                continue
+            if instant.tzinfo is None:
+                instant = instant.replace(tzinfo=upcoming_after.tzinfo)
+            if instant <= upcoming_after:
+                continue
         room = str(timer.get("channel_name") or timer.get("channel") or timer.get("channel_id") or "")
         if channel_needle and channel_needle not in room.casefold():
             continue
@@ -4078,6 +4157,7 @@ def planned(
         start_to,
         limit,
         genres_by_series,
+        offset=offset,
     )
     # A title filter that matched no timer is a typo far more often than an
     # empty timer list: the operator reads "keine Timer" as "nichts geplant".
@@ -4175,6 +4255,8 @@ def _planned_result(
     start_to: date,
     limit: int,
     genres_by_series: Mapping[str, str] | None = None,
+    *,
+    offset: int,
 ) -> dict[str, object]:
     """Apply the genre last, and only if it leaves something behind.
 
@@ -4203,13 +4285,19 @@ def _planned_result(
     new_rows = [row for row in rows if not row["in_library"]]
     existing_rows = [row for row in rows if row["in_library"]]
     new_count = len(new_rows)
+    offset = max(0, offset)
+    page = rows[offset : offset + bounded]
     result: dict[str, object] = {
         "from": start_from.isoformat(),
         "to": start_to.isoformat(),
         "channel": channel or "",
         "query": query,
         "kind": kind or "",
-        "count": len(rows[:bounded]),
+        "count": len(page),
+        "total": len(rows),
+        "returned": len(page),
+        "limit": bounded,
+        "offset": offset,
         "new_count": new_count,
         "in_library_count": len(rows) - new_count,
         # First, so the text survives the cut at result_chars: placed after the
@@ -4217,11 +4305,12 @@ def _planned_result(
         "rendered": _render_plan(
             len(rows), new_count, len(rows) - new_count, new_rows, existing_rows
         ),
-        "new": new_rows[:50],
+        "new": [row for row in page if not row["in_library"]][:50],
         # The mirror image: films the library already has that are recorded
         # again, each with the reason. Without it the model relabelled the `new`
         # list as "already present" when asked the other question.
-        "existing": existing_rows[:50],
+        "existing": [row for row in page if row["in_library"]][:50],
+        "timers": page,
         # Why a film that is already recorded gets a timer anyway - the quality
         # markers are in `reason`, so the answer does not have to guess.
         "reasons": dict(
@@ -4229,7 +4318,7 @@ def _planned_result(
                 str(row["reason"] or "ohne Angabe") for row in rows
             ).most_common()
         ),
-        "truncated": len(rows) > bounded,
+        "truncated": len(rows) > offset + bounded,
     }
     if kind_ignored:
         result["kind_ignored"] = True
@@ -4245,7 +4334,9 @@ def library_query_rows(
     indexed_metadata: Mapping[str, Mapping[str, object]],
     *,
     works_by_path: Mapping[str, Mapping[str, object]] | None = None,
-    marks_by_tmdb: Mapping[int, Mapping[str, object]] | None = None,
+    statuses_by_path: Mapping[str, str | None] | None = None,
+    ratings_by_path: Mapping[str, float | None] | None = None,
+    new_days: int = 0,
 ) -> list[dict[str, object]]:
     """The library as flat rows for the chat's query procedure.
 
@@ -4255,6 +4346,7 @@ def library_query_rows(
     account's marks (one read), never a query per recording.
     """
     rows: list[dict[str, object]] = []
+    cutoff = time.time() - new_days * 86400 if new_days > 0 else None
     for movie in movies:
         row = _library_metadata_for(movie, indexed_metadata)
         value = row.get("duration_minutes") if row is not None else None
@@ -4277,9 +4369,9 @@ def library_query_rows(
             if recorded_at and recorded_at[:4].isdigit()
             else None
         )
-        work = (works_by_path or {}).get(movie.path.as_posix()) or {}
-        tmdb_id = work.get("tmdb_id")
-        own = (marks_by_tmdb or {}).get(int(tmdb_id)) if isinstance(tmdb_id, int) else None
+        path = movie.path.as_posix()
+        work = works_by_path.get(path) if works_by_path else None
+        tmdb_id = work.get("tmdb_id") if work else None
         row_data = row or {}
         content_genres = values_from_stored(row_data.get("content_genres"))
         resolution = row_data.get("resolution")
@@ -4301,10 +4393,9 @@ def library_query_rows(
         if not isinstance(log_status, str) or not log_status:
             log_status = movie.log_status
         errors = row_data.get("errors")
-        mark_status: str | None = None
-        if isinstance(tmdb_id, int):
-            status = (own or {}).get("status")
-            mark_status = str(status) if status else "neu"
+        mark_status = statuses_by_path.get(path) if statuses_by_path else None
+        if mark_status is None and cutoff is not None and _recording_moment(movie, indexed_metadata) >= cutoff:
+            mark_status = "neu"
         rows.append(
             {
                 "title": movie.search_name or movie.path.stem,
@@ -4323,9 +4414,9 @@ def library_query_rows(
                 "recorded_at": recorded_at,
                 "recorded_year": recorded_year,
                 "modified": modified,
-                "imdb_rating": work.get("imdb_rating"),
+                "imdb_rating": work.get("imdb_rating") if work else None,
                 "tmdb_rating": row_data.get("tmdb_rating"),
-                "rating": (own or {}).get("rating"),
+                "rating": ratings_by_path.get(path) if ratings_by_path else None,
                 "mark_status": mark_status,
                 "film_db_tmdb_id": tmdb_id if isinstance(tmdb_id, int) else None,
             }

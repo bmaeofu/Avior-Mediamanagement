@@ -218,7 +218,8 @@ def test_series_rows_carry_the_series_level_facts() -> None:
             "recorded_at": "2023-01-01T20:15:00",
         },
     }
-    rows = procedures.series_query_rows([first, second, single], metadata, PATTERNS)
+    base = procedures.series_catalog_base([first, second, single], PATTERNS, metadata)
+    rows = procedures.series_query_rows(base)
     assert [row["name"] for row in rows] == ["SOKO"]
     assert rows[0]["episodes"] == 2
     assert rows[0]["genre"] == "krimi"
@@ -262,7 +263,7 @@ def test_the_series_source_matches_the_catalog_rows() -> None:
     catalog = procedures.library_series(
         movies, episode_patterns=PATTERNS, indexed_metadata=metadata, limit=500
     )
-    rows = procedures.series_query_rows(movies, metadata, PATTERNS)
+    rows = procedures.series_query_rows(procedures.series_catalog_base(movies, PATTERNS, metadata))
     assert sorted(row["name"] for row in rows) == sorted(
         row["name"] for row in catalog["series"]
     )
@@ -273,11 +274,39 @@ def test_library_rows_carry_both_ratings() -> None:
     works = {
         movie.path.as_posix(): {"tmdb_id": 7, "imdb_rating": 8.4},
     }
-    marks = {7: {"rating": 5}}
-
     row = procedures.library_query_rows(
-        [movie], {}, works_by_path=works, marks_by_tmdb=marks
+        [movie], {}, works_by_path=works, ratings_by_path={movie.path.as_posix(): 5}
     )[0]
 
     assert row["imdb_rating"] == 8.4
     assert row["rating"] == 5
+
+
+def test_query_rows_use_personal_marks_even_without_a_database_id() -> None:
+    film = _movie("Nur Name")
+    path = film.path.as_posix()
+    row = procedures.library_query_rows(
+        [film], {}, statuses_by_path={path: "gesehen"}, ratings_by_path={path: 4}
+    )[0]
+    assert (row["mark_status"], row["rating"]) == ("gesehen", 4)
+
+
+def test_film_count_excludes_episodes_and_combines_name_and_database_copies() -> None:
+    film = _movie("Film")
+    copy = replace(film, path=Path("/media/other/Film.mkv"))
+    alternate = _movie("Original title")
+    movies = [film, copy, alternate, _movie("SOKO (1)"), _movie("SOKO (2)"), _movie("Other")]
+    works = {item.path.as_posix(): {"tmdb_id": 41} for item in (film, alternate)}
+    base = procedures.series_catalog_base(movies, PATTERNS, {}, read_sidecars=False)
+    assert procedures.count_films(movies, base, works, PATTERNS) == 2
+
+
+def test_series_rows_keep_personal_values_out_of_the_shared_catalog() -> None:
+    movies = [_movie("SOKO (1)"), _movie("SOKO (2)")]
+    base = procedures.series_catalog_base(movies, PATTERNS, {}, read_sidecars=False)
+    key = base.rows[0]["key"]
+    row = procedures.series_query_rows(
+        base, statuses={key: "schauen"}, ratings={key: 3.5}
+    )[0]
+    assert (row["mark_status"], row["rating"]) == ("schauen", 3.5)
+    assert procedures.series_query_rows(base)[0]["mark_status"] is None

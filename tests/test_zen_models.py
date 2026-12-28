@@ -57,6 +57,29 @@ def test_an_unreachable_catalog_returns_no_models(monkeypatch) -> None:
     assert zen_models.fallback_candidates(BASE, "auto", []) == []
 
 
+def test_concurrent_discovery_shares_a_refresh_but_not_accounts(monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    zen_models._cache.clear()
+    barrier = Barrier(4)
+    calls = []
+
+    def fetch(url, **kwargs):
+        calls.append(kwargs["headers"]["Authorization"])
+        return httpx.Response(200, json=CATALOG, request=httpx.Request("GET", url))
+
+    def resolve(_index):
+        barrier.wait(timeout=5)
+        return zen_models.fetch_free_models(BASE, "one")
+
+    monkeypatch.setattr(zen_models.httpx, "get", fetch)
+    with ThreadPoolExecutor(max_workers=4) as workers:
+        assert list(workers.map(resolve, range(4))) == [["big-pickle", "hy4-flash-free"]] * 4
+    zen_models.fetch_free_models(BASE, "two")
+    assert calls == ["Bearer one", "Bearer two"]
+
+
 def test_auto_uses_the_first_free_model_and_keeps_a_successful_one_first() -> None:
     zen_models._cache.clear()
     zen_models._success.clear()

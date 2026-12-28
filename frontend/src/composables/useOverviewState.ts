@@ -637,9 +637,10 @@ export function useOverviewState(deps: UseOverviewStateDeps) {
     globalFrom.value = preset.from;
     globalTo.value = preset.to;
     globalGenre.value = preset.genre;
-    globalMediathekType.value = null;
-    globalResolution.value = null;
-    globalAudio.value = null;
+    libraryContentGenre.value = preset.contentGenre ?? null;
+    globalMediathekType.value = preset.programType ?? null;
+    globalResolution.value = preset.resolution ?? null;
+    globalAudio.value = preset.audio ?? null;
     globalMinMinutes.value = preset.minMinutes;
     globalMaxMinutes.value = preset.maxMinutes;
     globalYearFrom.value = preset.yearFrom;
@@ -650,7 +651,7 @@ export function useOverviewState(deps: UseOverviewStateDeps) {
     globalMaxOwnRating.value = preset.maxOwnRating;
     globalMinTmdbRating.value = preset.minTmdbRating;
     globalMaxTmdbRating.value = preset.maxTmdbRating;
-    globalMarkStatus.value = null;
+    globalMarkStatus.value = preset.markStatus ?? null;
     globalPage.value = 0;
     if (preset.sortField) {
       globalSortField.value = preset.sortField;

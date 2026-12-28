@@ -2724,9 +2724,9 @@ def test_recommend_keeps_high_ratings_and_drops_settled_works() -> None:
         {"title": "Kein Interesse", "year": 2006, "path": "/kein.mkv", "tmdb_id": 6, "imdb_rating": 7.9},
     ]
     marks = {
-        4: {"status": "gesehen"},
-        5: {"status": "schauen"},
-        6: {"status": "kein_interesse"},
+        "/gesehen.mkv": "gesehen",
+        "/geplant.mkv": "schauen",
+        "/kein.mkv": "kein_interesse",
     }
 
     result = recommend(entries, marks, minimum=7.0, limit=5)
@@ -2735,6 +2735,78 @@ def test_recommend_keeps_high_ratings_and_drops_settled_works() -> None:
     assert result["total"] == 2
     assert result["excluded_seen"] == 1
     assert result["excluded_wanted"] == 2
+
+
+def test_recommend_excludes_a_work_when_only_the_second_copy_is_marked() -> None:
+    entries = [
+        {"title": name, "path": name, "tmdb_id": film_id, "imdb_rating": score}
+        for name, film_id, score in (("A", 1, 9), ("A HD", 1, 9), ("B", 2, 8), ("C", 3, 7))
+    ]
+    page = recommend(entries, {"A HD": "gesehen"}, limit=1, offset=1)
+    assert (page["excluded_seen"], page["total"], page["returned"]) == (1, 2, 1)
+    assert [film["title"] for film in page["films"]] == ["C"]
+
+
+def test_direct_chat_exact_title_and_timer_windows_before_paging() -> None:
+    result = library_search([recording("Alpha II"), recording("Alpha")], exact_title="ALPHA", limit=1)
+    assert result["total"] == 1
+    assert result["recordings"][0]["name"] == "Alpha"
+    now = datetime(2026, 10, 30, 0, 30)
+    timers = [
+        {**timer("Overnight", "", now - timedelta(hours=1)), "recording": True},
+        timer("Past", "", now - timedelta(minutes=5)),
+        timer("Later", "", now + timedelta(hours=2)),
+        timer("Soon", "", now + timedelta(hours=1)),
+    ]
+    active = planned(timers, start_from=TODAY, start_to=TODAY, active_only=True)
+    assert [row["title"] for row in active["timers"]] == ["Overnight"]
+    page = planned(timers, start_from=TODAY, start_to=TODAY, upcoming_after=now, limit=1, offset=1)
+    assert (page["total"], page["returned"]) == (2, 1)
+    assert [row["title"] for row in page["timers"]] == ["Later"]
+    lookup_page = lookup("Alpha", decisions=[], timer_rows=[], library=[recording("Alpha"), recording("Alpha II")], today=TODAY, limit=1, offset=1)
+    assert lookup_page["returned"] == 1
+    assert lookup_page["total"] == 2
+
+
+def test_chat_reads_the_pool_once_and_does_not_assume_failed_marks_are_unseen(tmp_path, monkeypatch):
+    from avior_mediamanagement import app as app_module
+    from tests.test_app import _indexed_movies, _movie_db_app, _run
+
+    app, _ = _movie_db_app(tmp_path, with_chat=True)
+    service = app.state.timer_service
+    loads = []
+    results = []
+
+    def pool():
+        loads.append("pool")
+        return ()
+
+    async def fake_chat(**kwargs):
+        run = kwargs["run_tool"]
+        await run("service_status", {})
+        assert not loads
+        await run("library_search", {"q": "Alpha"})
+        await run("library_search", {"q": "Beta"})
+        assert loads == ["pool"]
+        results.append(await run("recommend_films", {}))
+        return {"reply": "OK", "tool_calls": [], "served_by": {}}
+
+    def unavailable(*_args):
+        raise OSError("marks unavailable")
+
+    monkeypatch.setattr(app_module.chat_module, "chat", fake_chat)
+    monkeypatch.setattr(service, "pending_movies", pool)
+
+    async def scenario(web):
+        await web.post("/api/auth/login", json={"username": "admin", "password": "startpasswort-1"})
+        _indexed_movies(service, tmp_path, ["Alpha", "Beta"])
+        monkeypatch.setattr(service.media_marks, "statuses_by_work_key", unavailable)
+        return await web.post("/api/chat", json={"messages": [{"role": "user", "content": "Beratung"}]})
+
+    response = asyncio.run(_run(app, scenario))
+    assert response.status_code == 200
+    assert results[0]["error"]
+    assert not results[0].get("films")
 
 
 def test_recommend_counts_one_row_per_film_and_names_unrated_copies() -> None:

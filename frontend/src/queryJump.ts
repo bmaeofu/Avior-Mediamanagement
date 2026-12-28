@@ -22,6 +22,11 @@ import type {
 import type { GlobalSortField } from "./composables/useOverviewState";
 
 export interface OverviewPreset {
+  contentGenre?: string | null;
+  programType?: string | null;
+  markStatus?: string | null;
+  resolution?: string | null;
+  audio?: string | null;
   query: string;
   from: string;
   to: string;
@@ -41,6 +46,8 @@ export interface OverviewPreset {
 }
 
 export interface PlanningPreset {
+  minMinutes?: string;
+  maxMinutes?: string;
   title: string;
   from: string;
   to: string;
@@ -76,6 +83,17 @@ export interface MediathekPreset {
 }
 
 export interface SeriesPreset {
+  genre?: string | null;
+  contentGenre?: string | null;
+  yearFrom?: string;
+  yearTo?: string;
+  markStatus?: string | null;
+  from?: string;
+  to?: string;
+  minRating?: string;
+  maxRating?: string;
+  minOwnRating?: string;
+  maxOwnRating?: string;
   query: string;
   minEpisodes: string;
   maxEpisodes: string;
@@ -712,7 +730,7 @@ function librarySearchJump(
   const days = smallInt(args.days, 0);
   const fromDate = textArg(args, "from_date");
   const preset: LibraryPreset = {
-    query: textArg(args, "q"),
+    query: textArg(args, "exact_title") || textArg(args, "q"),
     from: fromDate || (days !== null && days > 0 ? localDay(now, -days) : ""),
     to: textArg(args, "to_date"),
     genre: textArg(args, "kind") || null,

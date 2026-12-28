@@ -7,13 +7,16 @@ and speak OpenAI Chat Completions can answer this app's chat turns.
 
 from __future__ import annotations
 
+import hashlib
+import threading
 import time
 from collections.abc import Mapping
 
 import httpx
 
 _CATALOG_TTL = 600.0
-_cache: dict[str, tuple[float, list[str]]] = {}
+_cache: dict[tuple[str, bytes], tuple[float, list[str]]] = {}
+_refresh: dict[str, threading.Lock] = {}
 _success: dict[str, str] = {}
 
 
@@ -42,12 +45,18 @@ def fetch_free_models(
     An unreachable or malformed catalog yields an empty list: the primary chat
     host still works, and an explicitly configured fallback stays usable.
     """
-    key = _base_key(base_url)
-    cached = _cache.get(key)
-    now = time.monotonic()
-    if cached is not None and now - cached[0] < _CATALOG_TTL:
-        return list(cached[1])
+    host = _base_key(base_url)
+    key = (host, hashlib.sha256((api_key or "").encode()).digest())
+    with _refresh.setdefault(host, threading.Lock()):
+        cached = _cache.get(key)
+        if cached is not None and time.monotonic() < cached[0]:
+            return list(cached[1])
+        ids = _load_catalog(host, api_key, timeout)
+        _cache[key] = (time.monotonic() + (_CATALOG_TTL if ids else 30), ids)
+        return list(ids)
 
+
+def _load_catalog(key: str, api_key: str | None, timeout: float) -> list[str]:
     headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
     try:
         response = httpx.get(f"{key}/models", headers=headers, timeout=timeout)
@@ -80,7 +89,6 @@ def fetch_free_models(
         if isinstance(model_id, str) and model_id:
             ids.append(model_id)
 
-    _cache[key] = (now, list(ids))
     return ids
 
 

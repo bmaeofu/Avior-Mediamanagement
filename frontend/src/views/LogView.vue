@@ -1,6 +1,8 @@
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, ref } from "vue";
+import ModelDiagnostics from "../components/ModelDiagnostics.vue";
 import type { LogEntry } from "../api";
+import ContextAssistant from "../components/ContextAssistant.vue";
 import {
   DataTable,
   FilterBar,
@@ -8,6 +10,7 @@ import {
   RowActionBtn,
   SectionHeader,
   StatusPill,
+  SubTabs,
   TablePager,
   type DataTableColumn,
   type StatusTone,
@@ -17,6 +20,20 @@ import { useAppState } from "../composables/useAppState";
 import { t, tServer } from "../i18n";
 
 const { core, log } = useAppState();
+const section = ref<"log" | "models">("log");
+const sections = computed(() => [
+  { value: "log" as const, label: t("Log") },
+  { value: "models" as const, label: t("Model diagnostics") },
+]);
+
+const logPage = computed(() => ({
+  ids: log.filteredLogEntries.value.map((entry) => entry.entry_id),
+  level: log.logLevel.value,
+  area: log.logArea.value,
+  since: log.logSince.value,
+  until: log.logUntil.value,
+  offset: log.logPage.value * log.LOG_PAGE_SIZE,
+}));
 
 function levelRank(level: string): number {
   if (level === "error") return 3;
@@ -81,6 +98,9 @@ function onPageChange(nextPage: number): void {
 
 <template>
   <div class="view-stack log-view">
+    <SubTabs v-model="section" :items="sections" :label="t('Log')" />
+    <ModelDiagnostics v-if="section === 'models' && core.session.value?.role === 'admin'" />
+    <template v-else>
     <SectionHeader
       :title="t('Log')"
       :eyebrow="t('What the service noticed')"
@@ -90,6 +110,7 @@ function onPageChange(nextPage: number): void {
         <StatusPill tone="error">{{ t("{count} errors", { count: log.logCounts.value.error ?? 0 }) }}</StatusPill>
         <StatusPill tone="warning">{{ t("{count} warnings", { count: log.logCounts.value.warning ?? 0 }) }}</StatusPill>
         <StatusPill tone="info">{{ t("{count} infos", { count: log.logCounts.value.info ?? 0 }) }}</StatusPill>
+        <ContextAssistant v-if="core.session.value" kind="log" :log-page="logPage" />
         <v-btn
           variant="text"
           size="small"
@@ -235,6 +256,7 @@ function onPageChange(nextPage: number): void {
         @update:page="onPageChange"
       />
     </v-card>
+    </template>
   </div>
 </template>
 

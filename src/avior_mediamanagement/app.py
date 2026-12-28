@@ -16,7 +16,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 import time
 import xml.etree.ElementTree as ET
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, contextmanager
 from dataclasses import dataclass
 from datetime import date, datetime, time as time_of_day, timedelta, timezone
 from pathlib import Path
@@ -268,6 +268,11 @@ from .content_genres import (
 )
 from .library_genres import grounded_genres
 from .chat_history import ChatHistory
+from .chat_routes import register_chat
+from .ai_search import register_ai_search
+from .assistants import register_assistants
+from .rule_assistant import register_rule_assistant
+from . import llm_metrics
 from .config import (
     AppConfig,
     ConfigError,
@@ -321,7 +326,8 @@ from .maintenance import (
     video_file,
     scan_short,
 )
-from . import dataquery
+from .chat_tools import make_dispatch
+from .library_marks import library_mark_filters, series_status_maps
 from . import procedures as procedures_module
 from .pending import PendingCache
 from .planner import (
@@ -469,16 +475,6 @@ LogFactsReader = Callable[[MovieFile], LogFacts | None]
 _SERIES_RECURRENCE_DAYS = RECURRENCE_DAYS
 
 
-def _iso_date(value: str | None) -> date | None:
-    """A date query parameter, or None when it is absent or unreadable."""
-    if not value:
-        return None
-    try:
-        return date.fromisoformat(value.strip())
-    except ValueError:
-        return None
-
-
 def seconds_until(now: datetime, moment: time_of_day) -> float:
     """Seconds from now to the next occurrence of a wall-clock time."""
     target = datetime.combine(now.date(), moment)
@@ -486,21 +482,6 @@ def seconds_until(now: datetime, moment: time_of_day) -> float:
         target += timedelta(days=1)
     # A cycle that starts a few milliseconds early would repeat the same plan.
     return max(1.0, (target - now).total_seconds())
-
-
-class ChatMessage(BaseModel):
-    role: str
-    content: str
-    tool_calls: list[dict[str, object]] = []
-    served_by: dict[str, object] = {}
-    took_seconds: float = 0.0
-
-
-class ChatRequest(BaseModel):
-    messages: list[ChatMessage]
-    # Continue an archived conversation. Absent starts a new one, whose id comes
-    # back in the response and is sent along with every later turn.
-    chat_id: str | None = None
 
 
 class StreamTokenRequest(BaseModel):
@@ -783,6 +764,7 @@ def chat_endpoints(config: AppConfig, *, for_job: bool = False) -> list[dict[str
     if chat_config is not None and chat_config.fallback is not None:
         fallback = chat_config.fallback
         template = {
+            "fallback": True,
             "base_url": fallback.base_url,
             "api": fallback.api,
             "api_key": fallback.api_key,
@@ -809,6 +791,7 @@ def chat_endpoints(config: AppConfig, *, for_job: bool = False) -> list[dict[str
                 "base_url": config.llm.fallback_base_url,
                 "model": config.llm.fallback_model,
                 "api": "openai",
+                "fallback": True,
             }
         )
     return endpoints
@@ -844,6 +827,7 @@ def decision_endpoints(config: AppConfig) -> list[dict[str, object]]:
                 "base_url": fallback.base_url,
                 "model": fallback.model,
                 "api": fallback.api,
+                "fallback": True,
                 "api_key": fallback.api_key,
                 "num_ctx": fallback.num_ctx,
                 "reasoning": fallback.reasoning,
@@ -2870,7 +2854,8 @@ class TimerApplication:
         return self._mark_keys[path]
 
     def mark_keys_many(
-        self, items: Sequence[tuple[str, float | None]]
+        self, items: Sequence[tuple[str, float | None]], *,
+        works_by_path: Mapping[str, Mapping[str, object]] | None = None,
     ) -> list[list[str]]:
         """Mark keys for many recordings: one metadata query for all of them.
 
@@ -2897,7 +2882,8 @@ class TimerApplication:
                     if modified is not None
                 ]
             )
-            works_by_path = self.works.path_ratings()
+            if works_by_path is None:
+                works_by_path = self.works.path_ratings()
             for index, path, modified in uncached:
                 entry = works_by_path.get(path)
                 works_tmdb = int(entry["tmdb_id"]) if entry is not None else None
@@ -3511,6 +3497,7 @@ class TimerApplication:
             "new",
             "timers",
             "recordings",
+            "films",
             "too_short",
             "duplicates",
             "unique",
@@ -3948,121 +3935,6 @@ def _genre_root_segment(path: str) -> str:
     return ""
 
 
-def _recommend_films_entries(
-    movies: Iterable[MovieFile], works_by_path: Mapping[str, Mapping[str, object]]
-) -> list[dict[str, object]]:
-    """The chat's film rows: identity and rating from one works scan.
-
-    `works_by_path` is the Works.path_ratings() map, so the caller reads the
-    works table once for every movie instead of twice per movie.
-    """
-    return [
-        {
-            "title": movie.aliases[0] if movie.aliases else movie.path.stem,
-            "year": movie.year,
-            "path": movie.path.as_posix(),
-            "tmdb_id": (works_by_path.get(movie.path.as_posix()) or {}).get("tmdb_id"),
-            "imdb_rating": (works_by_path.get(movie.path.as_posix()) or {}).get(
-                "imdb_rating"
-            ),
-        }
-        for movie in movies
-    ]
-
-
-_FILM_DB_TEXT_FILTERS = (
-    "q",
-    "text",
-    "genre",
-    "land",
-    "regisseur",
-    "schauspieler",
-    "jahr",
-    "tmdb_min",
-    "tmdb_max",
-    "imdb_min",
-    "imdb_max",
-    "rating_min",
-    "status",
-    "medientyp",
-    "runtime_min",
-    "runtime_max",
-    "fehlt",
-    "sort",
-)
-_FILM_DB_SORTS = frozenset(
-    {
-        "zuletzt_hinzugefuegt",
-        "titel",
-        "jahr",
-        "bewertung",
-        "tmdb_bewertung",
-        "imdb_bewertung",
-        "laufzeit_aufsteigend",
-        "laufzeit_absteigend",
-    }
-)
-
-
-def _film_db_query_params(arguments: Mapping[str, object]) -> list[tuple[str, str]]:
-    """Map the film-database tool arguments to its collection query parameters."""
-    params: list[tuple[str, str]] = []
-    for key in _FILM_DB_TEXT_FILTERS:
-        value = arguments.get(key)
-        if value is None:
-            continue
-        if (
-            key in {"jahr", "rating_min", "runtime_min", "runtime_max",
-                    "tmdb_min", "tmdb_max", "imdb_min", "imdb_max"}
-            and isinstance(value, float)
-            and value.is_integer()
-        ):
-            text = str(int(value))
-        else:
-            text = str(value).strip()
-        if not text:
-            continue
-        params.append((key, text))
-    return params
-
-
-def _film_db_rows(
-    raw_rows: Sequence[object],
-    marks: Mapping[int, Mapping[str, object]],
-) -> list[dict[str, object]]:
-    """Compact film-database rows for the chat, with the account's marks."""
-    rows: list[dict[str, object]] = []
-    for raw in raw_rows:
-        if not isinstance(raw, Mapping):
-            continue
-        tmdb_id = raw.get("tmdb_id")
-        mark = marks.get(tmdb_id) if isinstance(tmdb_id, int) else None
-        cast: list[str] = []
-        raw_cast = raw.get("cast")
-        if isinstance(raw_cast, Sequence):
-            for member in raw_cast:
-                if isinstance(member, Mapping) and member.get("name"):
-                    cast.append(str(member["name"]))
-        rows.append(
-            {
-                "tmdb_id": tmdb_id,
-                "title": raw.get("titel"),
-                "year": raw.get("jahr"),
-                "media_type": raw.get("medientyp"),
-                "genres": raw.get("genres") or [],
-                "countries": raw.get("land") or [],
-                "directors": raw.get("regisseure") or [],
-                "cast": cast[:12],
-                "runtime_minutes": raw.get("laufzeit_minuten"),
-                "tmdb_rating": raw.get("tmdb_bewertung"),
-                "imdb_rating": raw.get("imdb_bewertung"),
-                "my_rating": (mark or {}).get("rating"),
-                "my_status": (mark or {}).get("status"),
-            }
-        )
-    return rows
-
-
 def _pending_content_genres(
     matches: Mapping[str, object],
     metadata_rows: Mapping[str, Mapping[str, object]],
@@ -4096,12 +3968,38 @@ def _prefill_rating_candidates(base) -> list[tuple[str, str]]:
     return candidates
 
 
+@contextmanager
+def _model_job(task: str):
+    """Reuse a single event loop and connection pool across a worker's batches."""
+    runner = None
+
+    def run(coro):
+        nonlocal runner
+        if runner is None:
+            runner = asyncio.Runner()
+        return runner.run(coro)
+
+    token = llm_metrics.current_task.set(task)
+    try:
+        yield run
+    finally:
+        llm_metrics.current_task.reset(token)
+        # Grounded results, cache hits and native Decisions need no event loop.
+        if runner is not None:
+            with runner:
+                runner.run(chat_module.close_clients())
+
+
 async def _title_results(
     endpoints: Sequence[Mapping[str, object]], messages: list[dict[str, object]], field: str,
 ) -> list:
     """Try only the configured chat hosts; an explicit empty list is a valid reply."""
     for endpoint in endpoints:
-        content = await chat_module.json_content(endpoint, messages)
+        token = llm_metrics.current_task.set("titles")
+        try:
+            content = await chat_module.json_content(endpoint, messages)
+        finally:
+            llm_metrics.current_task.reset(token)
         match = re.search(r"\{.*\}", content, re.DOTALL)
         if match is None:
             continue
@@ -4357,16 +4255,20 @@ def _decision_api_answers(
     configured = _configured_decision_endpoint(endpoint)
     if configured is None:
         return None
+    started = time.monotonic()
+    answers = None
     try:
-        return configured.decisions_batch(
-            input_text,
-            questions,
-            wait=True,
-            attempts=4,
-        )
+        answers = configured.decisions_batch(input_text, questions, wait=True, attempts=4)
+        return answers
     except (RuntimeError, ValueError) as exc:
-        logging.getLogger(__name__).warning("%s failed: %s", label, exc)
+        logging.getLogger(__name__).warning("%s failed: %s", label, type(exc).__name__)
         return None
+    finally:
+        llm_metrics.record(
+            {"api": configured.api, "model": configured.model},
+            "genre" if "genre" in label else "nfo",
+            time.monotonic() - started, ok=answers is not None,
+        )
 
 
 def _decisions_genre_batch(
@@ -4442,7 +4344,7 @@ def _genre_providers(
 
 
 def _llm_genre_batch(
-    providers: Sequence[_GenreProvider], labels: Sequence[str]
+    providers: Sequence[_GenreProvider], labels: Sequence[str], run
 ) -> dict[int, tuple[list[str], _GenreProvider]]:
     """Renumber unanswered items for each provider, retaining original result positions."""
     result: dict[int, tuple[list[str], _GenreProvider]] = {}
@@ -4458,7 +4360,7 @@ def _llm_genre_batch(
                 numbered = "\n".join(
                     f"{index}. {labels[i - 1]}" for index, i in enumerate(pending, start=1)
                 )
-                answer = asyncio.run(
+                answer = run(
                     chat_module.json_content(
                         endpoint,
                         [
@@ -4641,7 +4543,7 @@ def _run_scrape_recommendations(
         rows = listing["rows"]
         total = len(rows)
         state.update(total=total, done=0, found=0, failed=0, unknown=0, current=None)
-        sources = [_discrepancy_source(endpoint) for endpoint in configured_endpoints]
+        sources = {_discrepancy_source(endpoint): endpoint for endpoint in configured_endpoints}
         pending: list[tuple[Mapping[str, object], str]] = []
         processed = 0
         found = 0
@@ -4690,10 +4592,12 @@ def _run_scrape_recommendations(
             for row in block:
                 path = str(row["path"])
                 label = _discrepancy_context(path, row)
-                if row.get("nfo_recommendation") in ("fits", "mismatch") and any(
-                    row.get("nfo_recommendation_key") == _discrepancy_recommendation_key(source, label)
-                    for source in sources
-                ):
+                cached = next((
+                    endpoint for source, endpoint in sources.items()
+                    if row.get("nfo_recommendation_key") == _discrepancy_recommendation_key(source, label)
+                ), None)
+                if cached and row.get("nfo_recommendation") in ("fits", "mismatch"):
+                    llm_metrics.record({"api": cached.api, "model": cached.model}, "nfo", 0, cached=True)
                     processed += 1
                     found += 1
                     state["done"] = processed
@@ -4722,6 +4626,11 @@ def _run_genre_prefill(
     Grounded sources run first. Unresolved series and films go to the configured
     providers in batches of ten, cached by answering provider and prompt version.
     """
+    with _model_job("genre") as run:
+        _fill_genres(service, series_tv_genres, llm_endpoints, run)
+
+
+def _fill_genres(service, series_tv_genres, llm_endpoints, run) -> None:
     state = service.genre_prefill
     try:
         library = service.last_library
@@ -4861,11 +4770,17 @@ def _run_genre_prefill(
                 )
                 if not cached:
                     continue
+                endpoint = provider.endpoint
+                metrics_host = (
+                    {"api": endpoint.api, "model": endpoint.model}
+                    if isinstance(endpoint, ConfiguredEndpoint) else endpoint
+                )
                 missing = []
                 for key in unresolved:
                     values = cached.get(key)
                     # Explicit unknown is checked for this job only.
                     if values:
+                        llm_metrics.record(metrics_host, "genre", 0, cached=True)
                         record_genres(items[key], values)
                         processed_items += 1
                     else:
@@ -4876,7 +4791,7 @@ def _run_genre_prefill(
                 chunk = unresolved[start : start + 10]
                 labels = [label_for(key) for key in chunk]
                 state["current"] = f"LLM {start // 10 + 1}"
-                parsed = _llm_genre_batch(providers, labels)
+                parsed = _llm_genre_batch(providers, labels, run)
                 processed_items += len(chunk)
                 state["done"] = len(verdicts) + processed_items
                 state["current"] = None
@@ -4989,11 +4904,11 @@ def _run_series_rating_prefill(
         key: tuple(record.episode for record in base.members.get(key, ()) if record.episode)
         for key, _ in candidates
     } if base else {}
-    with series_catalog_module.rating_lookup_run(episode_titles=episodes):
-        _fill_series_ratings(service, candidates, llm_endpoints)
+    with series_catalog_module.rating_lookup_run(episode_titles=episodes), _model_job("titles") as run:
+        _fill_series_ratings(service, candidates, llm_endpoints, run)
 
 
-def _fill_series_ratings(service, candidates, llm_endpoints) -> None:
+def _fill_series_ratings(service, candidates, llm_endpoints, run) -> None:
     state = service.series_rating_prefill
     try:
         cached = service.series_ratings.all()
@@ -5023,7 +4938,7 @@ def _fill_series_ratings(service, candidates, llm_endpoints) -> None:
             for start in range(0, len(unresolved), 10):
                 batch = unresolved[start:start + 10]
                 try:
-                    titles_by_name = asyncio.run(
+                    titles_by_name = run(
                         _llm_suggested_titles_batch(
                             llm_endpoints, [name for _key, name in batch]
                         )
@@ -5063,154 +4978,6 @@ def _fill_series_ratings(service, candidates, llm_endpoints) -> None:
         state["running"] = False
         state["current"] = None
         state["finished_at"] = time.time()
-
-
-def _resolved_marks_by_path(
-    service, mark_user: str, items: Sequence[tuple[str, float | None]]
-) -> tuple[dict[str, str | None], dict[str, float | None]] | None:
-    """The account's stated status and own rating per path, one shared batch.
-
-    Library, overview, chat and the series catalog all resolve marks the same
-    way: the mark keys of every recording are built in one metadata query (no
-    per-file stat) and resolved through the alias table in one read, so a
-    work marked under a name key or an alias matches exactly like one marked
-    by TMDB id. Each item pairs a path with the file mtime the index holds.
-
-    Returns ``(status_by_path, rating_by_path)``; ``None`` when the marks
-    store or the key resolution failed. The caller must not read ``None`` as
-    "nothing is marked" - a not-seen filter would then report every title,
-    the seen ones included.
-    """
-    logger = logging.getLogger(__name__)
-    try:
-        stated = service.media_marks.statuses_by_work_key(mark_user)
-        rated = service.media_marks.ratings_by_work_key(mark_user)
-    except Exception:  # noqa: BLE001 - a DB hiccup must not 500 the listing
-        logger.exception("mark rows could not be read")
-        return None
-    try:
-        candidate_lists = service.mark_keys_many(items)
-        resolved = service.media_marks.resolve_many(mark_user, candidate_lists)
-    except Exception:  # noqa: BLE001 - a DB hiccup must not 500 the listing
-        logger.exception("mark keys could not be resolved")
-        return None
-    paths = [path for path, _modified in items]
-    status_by_path = {
-        path: stated.get(work_key)
-        for path, work_key in zip(paths, resolved, strict=True)
-    }
-    rating_by_path = {
-        path: rated.get(work_key)
-        for path, work_key in zip(paths, resolved, strict=True)
-    }
-    return status_by_path, rating_by_path
-
-
-def _library_mark_filters(service, movies, username, status, minimum, maximum):
-    """Use the same resolved work as the displayed mark, including aliases."""
-    if not username or (not status and minimum is None and maximum is None):
-        return {}
-    resolved = _resolved_marks_by_path(
-        service, username, [(movie.path.as_posix(), movie.modified) for movie in movies]
-    )
-    if resolved is None:
-        raise HTTPException(status_code=503, detail="Persönliche Markierungen nicht verfügbar")
-    statuses, ratings = resolved
-    filters = {"status_of_path": statuses.get, "mark_status": status, "not_seen": status == "not_seen"}
-    if status == "neu":
-        filters.update(
-            mark_status_ids=frozenset(service.works.all_ids()),
-            tmdb_of=service.works.tmdb_for,
-            new_days=service.config.media.new_window_days,
-        )
-    if minimum is not None or maximum is not None:
-        low = minimum if minimum is not None else 1
-        high = maximum if maximum is not None else 5
-        filters["rating_of_path"] = lambda path: (
-            (rating := ratings.get(path)) is not None and low <= rating <= high
-        )
-    return filters
-
-
-def _series_status_maps(
-    service, username: str, base, tmdb_by_path: Mapping[str, int]
-) -> tuple[dict[str, str | None], dict[str, str | None], dict[str, float | None]]:
-    """Per-path statuses, per-series statuses and per-series user ratings.
-
-    Episodes are often marked under a name work key without a TMDB id
-    (marking a whole series writes those), so statuses are read by resolved
-    work key, not by TMDB id alone. One status per series: the most frequent
-    stated status of its episodes (ties by status order), else "neu" when
-    the series has film-database works but none is classified yet.
-
-    A recording whose mark keys cannot be built (unreadable sidecar, changed
-    file) contributes no status instead of failing the whole catalog listing.
-    The user rating of a series is the median of its episodes' own ratings.
-    """
-    classified_ids = frozenset(service.media_marks.ids_with_any_status(username))
-    member_paths = [
-        record.path
-        for row in base.rows
-        for record in base.members.get(str(row["key"]), ())
-    ]
-    library = service.last_library
-    movies = library.movies if library is not None else ()
-    modified_by_path = {movie.path.as_posix(): movie.modified for movie in movies}
-    # The same shared resolution the library page filters with, so a series
-    # filter and a library filter never disagree about one episode's status.
-    resolved = _resolved_marks_by_path(
-        service, username, [(path, modified_by_path.get(path)) for path in member_paths]
-    )
-    if resolved is None:
-        raise RuntimeError("mark resolution failed")
-    status_by_path, rating_by_path = resolved
-    status_rank = {
-        status: rank
-        for rank, status in enumerate(("neu", "schauen", "gesehen", "kein_interesse"))
-    }
-    series_statuses: dict[str, str | None] = {}
-    series_user_ratings: dict[str, float | None] = {}
-    for row in base.rows:
-        records = base.members.get(str(row["key"]), ())
-        own_ratings = sorted(
-            value
-            for record in records
-            if (value := rating_by_path.get(record.path)) is not None
-        )
-        if own_ratings:
-            middle = len(own_ratings) // 2
-            series_user_ratings[str(row["key"])] = (
-                float(own_ratings[middle])
-                if len(own_ratings) % 2
-                else (own_ratings[middle - 1] + own_ratings[middle]) / 2.0
-            )
-        else:
-            series_user_ratings[str(row["key"])] = None
-        explicit = [
-            value
-            for record in records
-            if (value := status_by_path.get(record.path)) is not None
-        ]
-        if explicit:
-            counts: dict[str, int] = {}
-            for value in explicit:
-                counts[value] = counts.get(value, 0) + 1
-            series_statuses[str(row["key"])] = max(
-                counts,
-                key=lambda value: (
-                    counts[value],
-                    -status_rank.get(value, len(status_rank)),
-                ),
-            )
-        elif any(
-            (tmdb_id := tmdb_by_path.get(record.path)) is not None
-            and tmdb_id not in classified_ids
-            for record in records
-        ):
-            series_statuses[str(row["key"])] = "neu"
-        else:
-            series_statuses[str(row["key"])] = None
-    return status_by_path, series_statuses, series_user_ratings
 
 
 def _known_library_paths(service, paths: Sequence[str]) -> list[Path]:
@@ -5418,6 +5185,7 @@ def create_app(
                 except asyncio.CancelledError:
                     pass
             await service.close()
+            await chat_module.close_clients()
             movie_db = getattr(_app.state, "movie_db", None)
             if movie_db is not None:
                 await movie_db.aclose()
@@ -5512,7 +5280,7 @@ def create_app(
             value = (raw or "").strip()
             if not value:
                 return None
-            parsed = _iso_date(value)
+            parsed = procedures_module.iso_date(value)
             if parsed is None or parsed.isoformat() != value:
                 raise HTTPException(status_code=400, detail="Ungültiges Ausstrahlungsdatum (JJJJ-MM-TT)")
             return parsed
@@ -6258,7 +6026,7 @@ def create_app(
         library = service.last_library
         movies = library.movies if library is not None else ()
         mark_filters = await asyncio.to_thread(
-            _library_mark_filters, service, movies, mark_user, mark_status, min_mark_rating, max_mark_rating
+            library_mark_filters, service, movies, mark_user, mark_status, min_mark_rating, max_mark_rating
         )
         metadata_worker = service.library_metadata_worker
         indexed_count, indexed_total = metadata_worker.progress
@@ -6616,7 +6384,7 @@ def create_app(
             if mark_user is not None:
                 try:
                     status_by_path, series_statuses, series_user_ratings = (
-                        _series_status_maps(service, mark_user, base, tmdb_by_path)
+                        series_status_maps(service, mark_user, base, tmdb_by_path)
                     )
                 except Exception:  # noqa: BLE001 - listing must survive a bad sidecar/DB row
                     logging.getLogger(__name__).exception(
@@ -6860,16 +6628,19 @@ def create_app(
         require_library_admin(request)
         if service.series_rating_prefill.get("running"):
             return dict(service.series_rating_prefill)
-        base = service.series_catalog_base()
+        base = await asyncio.to_thread(service.series_catalog_base)
         if base is None:
             raise HTTPException(status_code=409, detail="library has not been scanned yet")
+        endpoints = await asyncio.to_thread(chat_endpoints, service.config, for_job=True)
+        if service.series_rating_prefill.get("running"):
+            return dict(service.series_rating_prefill)
         service.series_rating_prefill.update(
             running=True, phase="direct", total=0, done=0, found=0, failed=0,
             current=None, started_at=time.time(), finished_at=None, error=None,
         )
         threading.Thread(
             target=_run_series_rating_prefill,
-            args=(service, _prefill_rating_candidates(base), chat_endpoints(service.config, for_job=True), base),
+            args=(service, _prefill_rating_candidates(base), endpoints, base),
             daemon=True,
         ).start()
         return dict(service.series_rating_prefill)
@@ -7088,11 +6859,13 @@ def create_app(
         if service.scrape_recommendation_job.get("running"):
             return dict(service.scrape_recommendation_job)
         endpoints = [
-            endpoint for endpoint in _decision_endpoints()
+            endpoint for endpoint in await asyncio.to_thread(decision_endpoints, service.config)
             if _configured_decision_endpoint(endpoint) is not None
         ]
         if not endpoints:
             raise HTTPException(status_code=503, detail="NFO-Empfehlungen benötigen einen Decisions-Endpunkt")
+        if service.scrape_recommendation_job.get("running"):
+            return dict(service.scrape_recommendation_job)
         service.scrape_recommendation_job.update(
             running=True,
             total=0,
@@ -7125,6 +6898,9 @@ def create_app(
             return dict(service.genre_prefill)
         if service.last_library is None:
             raise HTTPException(status_code=409, detail="library has not been scanned yet")
+        endpoints = await asyncio.to_thread(decision_endpoints, service.config)
+        if service.genre_prefill.get("running"):
+            return dict(service.genre_prefill)
         service.genre_prefill.update(
             running=True,
             total=0,
@@ -7138,7 +6914,7 @@ def create_app(
         )
         threading.Thread(
             target=_run_genre_prefill,
-            args=(service, None, _decision_endpoints()),
+            args=(service, None, endpoints),
             daemon=True,
         ).start()
         return dict(service.genre_prefill)
@@ -7161,7 +6937,7 @@ def create_app(
         clean_name = name.strip()
         if not clean_name:
             raise HTTPException(status_code=422, detail="name is required")
-        endpoints = chat_endpoints(service.config, for_job=True)
+        endpoints = await asyncio.to_thread(chat_endpoints, service.config, for_job=True)
         llm_titles: list[str] = []
         if endpoints:
             try:
@@ -7493,8 +7269,8 @@ def create_app(
             tier_pattern=service.config.media.quality_tier_pattern,
             scope=scope,
             kind=kind,
-            start_from=_iso_date(start_from),
-            start_to=_iso_date(start_to),
+            start_from=procedures_module.iso_date(start_from),
+            start_to=procedures_module.iso_date(start_to),
             only_missing=only_missing,
             limit=limit,
             today=datetime.now(ZoneInfo(service.config.timer.timezone)).date(),
@@ -7515,8 +7291,8 @@ def create_app(
     ):
         """Open timers inside a date window, with the metadata from the plan."""
         today = datetime.now(ZoneInfo(service.config.timer.timezone)).date()
-        first = _iso_date(start_from) or today
-        last = _iso_date(start_to) or first.fromordinal(first.toordinal() + 6)
+        first = procedures_module.iso_date(start_from) or today
+        last = procedures_module.iso_date(start_to) or first.fromordinal(first.toordinal() + 6)
         library = service.last_library
         result = procedures_module.planned(
             await all_timer_rows(),
@@ -7588,593 +7364,6 @@ def create_app(
             )
         return result
 
-    async def run_chat_tool(
-        name: str,
-        arguments: dict[str, object],
-        username: str | None = None,
-        user: User | None = None,
-    ) -> dict[str, object]:
-        """Run one procedure for the chat, with the service's own data."""
-        today = datetime.now(ZoneInfo(service.config.timer.timezone)).date()
-        library = service.last_library
-        # The pool is searched too, exactly as the Media Library does: a recording
-        # that arrived an hour ago is not in the index yet, and answering "we do
-        # not have it" would be wrong. Such rows use log_status "pending" and
-        # never enter the planner, which reads last_library alone.
-        pool = await asyncio.to_thread(service.pending_movies)
-        movies = tuple(library.movies if library is not None else ()) + tuple(pool)
-        # Reject undocumented procedure arguments explicitly so an unknown
-        # filter (for example a title filter the procedure does not support)
-        # does not silently vanish and return an empty timer list.
-        known = {
-            parameter["name"]
-            for entry in procedures_module.PROCEDURES
-            if entry["name"] == name
-            for parameter in entry["parameters"]
-        }
-        ignored = sorted(str(key) for key in arguments if known and key not in known)
-
-        def number(value: object, default: int) -> int:
-            """A number the model sent, or the default - "abc" must not raise."""
-            try:
-                return int(str(value).strip())
-            except (TypeError, ValueError):
-                return default
-
-        def decimal(value: object, default: float) -> float:
-            """A decimal the model sent; "7" and "7,5" both arrive as text."""
-            try:
-                return float(str(value).strip().replace(",", "."))
-            except (TypeError, ValueError):
-                return default
-
-        def optional_text(key: str) -> str | None:
-            value = arguments.get(key)
-            if value is None:
-                return None
-            text = str(value).strip()
-            return text or None
-
-        def optional_int(key: str) -> int | None:
-            value = arguments.get(key)
-            if value is None or str(value).strip() == "":
-                return None
-            try:
-                return int(str(value).strip())
-            except (TypeError, ValueError):
-                return None
-
-        def optional_float(key: str) -> float | None:
-            value = arguments.get(key)
-            if value is None or str(value).strip() == "":
-                return None
-            try:
-                return float(str(value).strip().replace(",", "."))
-            except (TypeError, ValueError):
-                return None
-        if name == "service_status":
-            state = service.status()
-            estimate = service.cycle_estimate()
-            delay = service.next_run_delay()
-            return {
-                "last_cycle": {
-                    "at": state["last_run_at"],
-                    "status": state["status"],
-                    "seconds": estimate["seconds"],
-                    "timers_added": state["timers_added"],
-                    "timers_deleted": state["timers_deleted"],
-                    "timers_skipped": state["timers_skipped"],
-                },
-                "epg": {
-                    "refreshed_at": state["epg_refreshed_at"],
-                    "events": state["epg_stored_events"],
-                    "refresh_interval_hours": round(
-                        service.config.epg.refresh_interval_seconds / 3600, 1
-                    ),
-                },
-                "library": {
-                    "scanned_at": state["library_scanned_at"],
-                    "movies": state["library_movies"],
-                },
-                "timers": {"managed": len(service.registry.load_managed_timers())},
-                "next_run": {
-                    "at": (
-                        datetime.now(ZoneInfo(service.config.timer.timezone))
-                        + timedelta(seconds=delay)
-                    ).isoformat(timespec="minutes"),
-                    "schedule_at": (
-                        service.config.timer.schedule_at.isoformat(timespec="minutes")
-                        if service.config.timer.schedule_at
-                        else None
-                    ),
-                },
-                "freshness": state["freshness"],
-                "last_error": state["last_error"],
-            }
-        if name == "offer_reconcile":
-            return {
-                "estimate": service.cycle_estimate(),
-                "freshness": service.freshness(),
-                "note": "Nothing was started. The interface shows a button for the operator.",
-            }
-        if name == "series_episodes":
-            metadata_worker = service.library_metadata_worker
-            timer_rows = await all_timer_rows()
-            series_name = str(arguments.get("name") or "")
-            patterns = service.config.series.episode_patterns
-            catalog_key = series_key(series_name, patterns)
-            guide = service.series_catalog.get(catalog_key)
-
-            def series_detail():
-                with metadata_worker.lock:
-                    return procedures_module.series_episodes(
-                        series_name,
-                        decisions=service.last_decisions,
-                        timer_rows=timer_rows,
-                        library=movies,
-                        patterns=patterns,
-                        indexed_metadata=metadata_worker.rows,
-                        episode_guide=guide,
-                        # 500 is the procedure's own cap: a chat answer about "the newest"
-                        # needs the end of the list, and a default of 100 hid it.
-                        limit=number(arguments.get("limit"), 500),
-                        # The container runs in UTC; "ahead" has to mean ahead of the
-                        # operator's day, not ahead of Greenwich.
-                        today=today,
-                    )
-
-            result = await asyncio.to_thread(series_detail)
-            result["freshness"] = service.freshness()
-            if (
-                guide is None
-                or guide.needs_refresh
-                or bool(result.pop("guide_needs_refresh", False))
-            ):
-                result["guide_pending"] = True
-            if result.get("guide_pending") and not service.series_catalog.is_pending(
-                catalog_key
-            ):
-                asyncio.create_task(
-                    asyncio.to_thread(
-                        service.series_catalog.ensure, catalog_key, series_name
-                    )
-                )
-            return service.with_play_links(result)
-        if name == "include_broadcast":
-            resolved = procedures_module.resolve_include(
-                service.last_decisions,
-                str(arguments.get("title") or ""),
-                start=(str(arguments["start"]) if arguments.get("start") else None),
-                channel=(str(arguments["channel"]) if arguments.get("channel") else None),
-                today=today,
-            )
-            event = resolved.get("event")
-            if not isinstance(event, EpgEvent):
-                return {
-                    "included": False,
-                    "matches": resolved.get("matches", 0),
-                    "note": resolved.get("reason") or "keine passende Sendung gefunden",
-                }
-            patterns = service.config.series.episode_patterns
-            key, label = include_key(
-                event.title, canonical_movie_key(event), patterns
-            )
-            service.registry.add_movie_include(key, label)
-            return {
-                "included": True,
-                "label": label,
-                "key": key,
-                "matches": resolved.get("matches", 1),
-                "start": resolved.get("start"),
-                "channel": resolved.get("channel"),
-                "note": (
-                    "Der Include ist gespeichert; der nächste Zyklus legt den Timer an. "
-                    "Ein sofortiger Lauf geht nur über den Knopf im Betrieb."
-                ),
-            }
-        if name == "plan_summary":
-            result = procedures_module.plan_summary(service.last_decisions)
-            result["freshness"] = service.freshness()
-            return result
-        if name == "library_search":
-            mark_status = optional_text("mark_status")
-            if mark_status is not None and mark_status not in (*MOVIE_STATUSES, "not_seen"):
-                return {
-                    "error": f"Unbekannter Status '{mark_status}'",
-                    "hint": f"Erlaubt: {', '.join((*MOVIE_STATUSES, 'not_seen'))}",
-                }
-            min_mark_rating = optional_float("min_mark_rating")
-            max_mark_rating = optional_float("max_mark_rating")
-            try:
-                mark_filters = await asyncio.to_thread(
-                    _library_mark_filters, service, movies, username, mark_status, min_mark_rating, max_mark_rating
-                )
-            except HTTPException as exc:
-                return {"error": exc.detail, "recordings": []}
-            metadata_worker = service.library_metadata_worker
-            limit = max(1, min(500, number(arguments.get("limit"), 50)))
-            offset = max(0, number(arguments.get("offset"), 0))
-            days = optional_int("days")
-            sort = optional_text("sort") or "name"
-            min_rating = optional_float("min_rating")
-            max_rating = optional_float("max_rating")
-            min_tmdb_rating = optional_float("min_tmdb_rating")
-            max_tmdb_rating = optional_float("max_tmdb_rating")
-
-            def search() -> dict[str, object]:
-                with metadata_worker.lock:
-                    return procedures_module.library_search(
-                        movies,
-                        query=str(arguments.get("q") or ""),
-                        kind=optional_text("kind"),
-                        limit=limit,
-                        offset=offset,
-                        log_status=optional_text("log_status"),
-                        sort=sort,
-                        roots=service.config.media.search_paths,
-                        days=days,
-                        year_from=optional_int("year_from"),
-                        year_to=optional_int("year_to"),
-                        episode_patterns=service.config.series.episode_patterns,
-                        **mark_filters,
-                        indexed_metadata=metadata_worker.rows,
-                        content_genre=optional_text("content_genre"),
-                        program_type=optional_text("program_type"),
-                        resolution_filter=optional_text("resolution"),
-                        audio_filter=optional_text("audio"),
-                        from_date=optional_text("from_date"),
-                        to_date=optional_text("to_date"),
-                        min_minutes=optional_int("min_minutes"),
-                        max_minutes=optional_int("max_minutes"),
-                        ratings=service.works.imdb_ratings(),
-                        series_ratings=service.series_ratings.all(),
-                        min_rating=min_rating,
-                        max_rating=max_rating,
-                        min_tmdb_rating=min_tmdb_rating,
-                        max_tmdb_rating=max_tmdb_rating,
-                    )
-
-            result = await asyncio.to_thread(search)
-            # Chat rows must carry the audio layout (5.1/2.0) even for
-            # recordings missing from the metadata index or still in the pool.
-            result = await asyncio.to_thread(
-                service.with_quality, result, username, read_metadata=True
-            )
-            result["freshness"] = service.freshness()
-            result["scanned_at"] = (
-                service.last_library_scanned_at.isoformat()
-                if service.last_library_scanned_at
-                else None
-            )
-            if ignored:
-                result["ignored_arguments"] = ignored
-            return service.with_play_links(result)
-        if name == "film_db_search":
-            if user is None:
-                return {
-                    "error": "Anmeldung erforderlich",
-                    "hint": "Die Filmdatenbank ist nur für angemeldete Benutzer verfügbar.",
-                    "total": 0,
-                    "returned": 0,
-                    "rows": [],
-                }
-            if user.role == ROLE_RO:
-                return {
-                    "error": "Kein Zugriff auf die Filmdatenbank",
-                    "total": 0,
-                    "returned": 0,
-                    "rows": [],
-                }
-            query = _film_db_query_params(arguments)
-            for key, value in query:
-                if key == "status" and value not in MOVIE_STATUSES:
-                    return {
-                        "error": f"Unbekannter Status '{value}'",
-                        "hint": f"Erlaubt: {', '.join(MOVIE_STATUSES)}",
-                    }
-                if key == "medientyp" and value not in {"film", "serie"}:
-                    return {
-                        "error": f"Unbekannter Medientyp '{value}'",
-                        "hint": "Erlaubt: film, serie",
-                    }
-                if key == "sort" and value not in _FILM_DB_SORTS:
-                    return {
-                        "error": f"Unbekannte Sortierung '{value}'",
-                        "hint": f"Erlaubt: {', '.join(sorted(_FILM_DB_SORTS))}",
-                    }
-            limit = max(1, min(500, number(arguments.get("limit"), 30)))
-            offset = max(0, number(arguments.get("offset"), 0))
-            marked_query = movie_db_marks_filter(user, query)
-            rows_query = [
-                *marked_query,
-                ("limit", str(limit)),
-                ("offset", str(offset)),
-            ]
-            headers = auth.movie_db_user_headers(user)
-            try:
-                count_response, rows_response = await asyncio.gather(
-                    movie_db_client().get(
-                        "/api/collection/count", params=marked_query, headers=headers
-                    ),
-                    movie_db_client().get(
-                        "/api/collection", params=rows_query, headers=headers
-                    ),
-                )
-                count_response.raise_for_status()
-                rows_response.raise_for_status()
-                count_payload = count_response.json()
-                raw_rows = rows_response.json()
-                total = (
-                    int(count_payload.get("count", 0))
-                    if isinstance(count_payload, Mapping)
-                    else 0
-                )
-                if not isinstance(raw_rows, list):
-                    raw_rows = []
-            except (httpx.HTTPError, ValueError, TypeError) as exc:
-                return {
-                    "error": f"Filmdatenbank nicht erreichbar: {exc}",
-                    "hint": "Die Abfrage wurde nicht ausgeführt; versuche es später erneut.",
-                    "total": 0,
-                    "returned": 0,
-                    "rows": [],
-                }
-            marks = service.media_marks.mine(user.username)
-            rows = _film_db_rows(raw_rows, marks)
-            result = {
-                "total": total,
-                "returned": len(rows),
-                "limit": limit,
-                "offset": offset,
-                "rows": rows,
-            }
-            if ignored:
-                result["ignored_arguments"] = ignored
-            result["freshness"] = service.freshness()
-            return result
-        if name == "mediathek_search":
-            limit = max(1, min(100, number(arguments.get("limit"), 20)))
-            offset = max(0, number(arguments.get("offset"), 0))
-            sort = str(arguments.get("sort") or "recorded-desc").strip() or "recorded-desc"
-            genre_raw = str(arguments.get("genre") or "").strip()
-            genre_value = mediathek_taxonomy.canonical_genre(genre_raw) if genre_raw else None
-            if genre_raw and genre_value is None:
-                return {
-                    "error": f"Unbekanntes Genre '{genre_raw}'",
-                    "hint": "Erlaubt: " + ", ".join(mediathek_taxonomy.GENRES),
-                    "rows": [],
-                    "total": 0,
-                }
-            type_raw = str(arguments.get("type") or "").strip()
-            type_value = mediathek_taxonomy.canonical_type(type_raw) if type_raw else None
-            if type_raw and type_value is None:
-                return {
-                    "error": f"Unbekannter Typ '{type_raw}'",
-                    "hint": "Erlaubt: " + ", ".join(mediathek_taxonomy.TYPES),
-                    "rows": [],
-                    "total": 0,
-                }
-            optional_numbers = {
-                key: (
-                    decimal(arguments[key], 0.0)
-                    if arguments.get(key) not in (None, "")
-                    else None
-                )
-                for key in ("min_minutes", "max_minutes", "min_rating", "max_rating")
-            }
-            future_value = arguments.get("future")
-            if isinstance(future_value, str):
-                future = future_value.strip().lower() in {"1", "true", "yes", "ja"}
-            else:
-                future = bool(future_value)
-            try:
-                result = await run_mediathek_search(
-                    query=str(arguments.get("q") or ""),
-                    sort=sort,
-                    limit=limit,
-                    offset=offset,
-                    min_minutes=optional_numbers["min_minutes"],
-                    max_minutes=optional_numbers["max_minutes"],
-                    future=future,
-                    min_rating=optional_numbers["min_rating"],
-                    max_rating=optional_numbers["max_rating"],
-                    from_date=(
-                        str(arguments["from_date"]).strip()
-                        if arguments.get("from_date")
-                        else None
-                    ),
-                    to_date=(
-                        str(arguments["to_date"]).strip()
-                        if arguments.get("to_date")
-                        else None
-                    ),
-                    channel=(
-                        str(arguments["channel"]).strip()
-                        if arguments.get("channel")
-                        else None
-                    ),
-                    topic=(
-                        str(arguments["topic"]).strip()
-                        if arguments.get("topic")
-                        else None
-                    ),
-                    genre=genre_value,
-                    program_type=type_value,
-                )
-            except HTTPException as exc:
-                return {"error": exc.detail, "rows": []}
-            except (MediathekError, httpx.HTTPError) as exc:
-                return {"error": f"Mediathek nicht erreichbar: {exc}", "rows": [], "total": 0}
-            rows = result["rows"]
-            return {
-                "total": result["total"],
-                "total_exact": result.get("total_exact", True),
-                "returned": len(rows),
-                "limit": limit,
-                "offset": offset,
-                "sort": sort,
-                "warnings": result.get("warnings", []),
-                "rows": [
-                    {
-                        "title": row["title"],
-                        "channel": row["channel"],
-                        "topic": row["topic"],
-                        "recorded_at": row["recorded_at"],
-                        "duration_minutes": row["duration_minutes"],
-                        "imdb_rating": row["imdb_rating"],
-                        "imdb_votes": row["imdb_votes"],
-                        "url_website": row["url_website"],
-                        "genres": row.get("genres", []),
-                        "types": row.get("types", []),
-                    }
-                    for row in rows
-                ],
-                "freshness": service.freshness(),
-            }
-        if name == "planned_recordings":
-            first = _iso_date(str(arguments.get("from") or "")) or today
-            # A title question ("which episodes of X are planned") is not a date
-            # question: the seven-day default hid a series whose broadcast is
-            # three weeks away, and the answer said nothing was planned.
-            default_span = 365 if str(arguments.get("q") or "").strip() else 6
-            last = _iso_date(str(arguments.get("to") or "")) or first.fromordinal(
-                first.toordinal() + default_span
-            )
-            result = procedures_module.planned(
-                await all_timer_rows(),
-                start_from=first,
-                start_to=last,
-                kind=(str(arguments["kind"]) if arguments.get("kind") else None),
-                channel=(
-                    str(arguments["channel"]).strip()
-                    if arguments.get("channel")
-                    else None
-                ),
-                query=str(arguments.get("q") or ""),
-                genres_by_series=service.series_genres(),
-                library=movies,
-                tier_pattern=service.config.media.quality_tier_pattern,
-            )
-            result["freshness"] = service.freshness()
-            service.with_play_links(result)
-            if ignored:
-                result["ignored_arguments"] = ignored
-            return result
-        if name == "recommend_films":
-            # The rating and the film's identity come from the film database's
-            # copy of the works list; the status is the account's own row. Both
-            # are already stored - the chat just never read them before. One
-            # scan of the works table answers every movie, instead of two
-            # queries per movie.
-            entries = _recommend_films_entries(
-                movies, service.works.path_ratings()
-            )
-            result = procedures_module.recommend(
-                entries,
-                service.media_marks.mine(username) if username else {},
-                minimum=decimal(arguments.get("min_rating"), 7.0),
-                limit=max(1, min(50, number(arguments.get("limit"), 5))),
-            )
-            result["freshness"] = service.freshness()
-            if not username:
-                result["hint"] = (
-                    "No signed-in account: seen and wanted marks cannot be applied."
-                )
-            if ignored:
-                result["ignored_arguments"] = ignored
-            return result
-        if name == "query":
-            # A capable model may filter and group the service's own rows; a
-            # small one writes worse filters than the fixed procedures, so the
-            # operator switches this per instance.
-            chat_config = service.config.llm.chat
-            if chat_config is None or not chat_config.allow_queries:
-                return {
-                    "error": (
-                        "Die freie Abfrage ist für diese Instanz abgeschaltet "
-                        "(LLM_CHAT_ALLOW_QUERIES). Nutze die festen Werkzeuge."
-                    )
-                }
-            source = str(arguments.get("source") or "").strip()
-            if source == "library":
-                metadata_worker = service.library_metadata_worker
-                works_by_path = service.works.path_ratings()
-                marks_by_tmdb = (
-                    service.media_marks.mine(username) if username else {}
-                )
-                with metadata_worker.lock:
-                    rows = procedures_module.library_query_rows(
-                        movies,
-                        metadata_worker.rows,
-                        works_by_path=works_by_path,
-                        marks_by_tmdb=marks_by_tmdb,
-                    )
-            elif source == "epg":
-                rows = procedures_module.epg_query_rows(service.last_decisions)
-            elif source == "timer":
-                rows = procedures_module.timer_query_rows(
-                    await all_timer_rows(),
-                    movies,
-                    service.config.media.quality_tier_pattern,
-                )
-            elif source == "series":
-                metadata_worker = service.library_metadata_worker
-                with metadata_worker.lock:
-                    rows = procedures_module.series_query_rows(
-                        movies,
-                        metadata_worker.rows,
-                        service.config.series.episode_patterns,
-                    )
-            else:
-                return {
-                    "error": (
-                        f"unknown source '{source}'; valid: library, epg, timer, series"
-                    )
-                }
-            try:
-                result = dataquery.run_query(
-                    rows,
-                    source=source,
-                    filters=arguments.get("filter"),
-                    select=arguments.get("select"),
-                    group_by=arguments.get("group_by"),
-                    aggregate=arguments.get("aggregate"),
-                    sort=arguments.get("sort"),
-                    limit=arguments.get("limit"),
-                )
-            except dataquery.QueryError as exc:
-                # The message names the valid fields; the model corrects the
-                # query in the same turn instead of guessing an answer.
-                return {"error": str(exc)}
-            result = service.with_play_links(result)
-            result["freshness"] = service.freshness()
-            if ignored:
-                result["ignored_arguments"] = ignored
-            return result
-        if name == "lookup":
-            result = procedures_module.lookup(
-                str(arguments.get("q") or ""),
-                decisions=service.last_decisions,
-                timer_rows=await all_timer_rows(),
-                library=movies,
-                tier_pattern=service.config.media.quality_tier_pattern,
-                scope=str(arguments.get("scope") or "all"),
-                kind=(str(arguments["kind"]) if arguments.get("kind") else None),
-                start_from=_iso_date(str(arguments.get("from") or "")),
-                start_to=_iso_date(str(arguments.get("to") or "")),
-                only_missing=bool(arguments.get("only_missing")),
-                limit=number(arguments.get("limit"), 20),
-                today=today,
-                genres_by_series=service.series_genres(),
-            )
-            result["freshness"] = service.freshness()
-            return result
-        return {"error": f"unknown procedure: {name}"}
-
-
-    def _decision_endpoints() -> list[dict[str, object]]:
-        """Configured decision endpoints; falls back to the chat endpoints."""
-        return decision_endpoints(service.config)
 
     async def _llm_suggested_titles(
         endpoints: list[dict[str, object]], series_name: str
@@ -8197,152 +7386,10 @@ def create_app(
         titles = await _title_results(endpoints, messages, "titles")
         return [title.strip()[:120] for title in titles if isinstance(title, str) and title.strip()][:5]
 
-    @app.post("/api/chat")
-    async def post_chat(request: ChatRequest, http_request: Request):
-        """Answer one turn of the chat, running the prepared procedures."""
-        viewer = auth.current_user(http_request)
-        viewer_name = viewer.username if viewer is not None else None
-        config = service.config
-        chat_config = config.llm.chat
-        endpoints = [entry for entry in chat_endpoints(config) if entry["api"] != "decisions"]
-        if not endpoints:
-            raise HTTPException(
-                status_code=400,
-                detail="no chat model configured: set LLM_CHAT_BASE_URL and LLM_CHAT_MODEL",
-            )
-        messages = [
-            {
-                "role": message.role,
-                "content": message.content,
-                "tool_calls": message.tool_calls,
-                "served_by": message.served_by,
-                "took_seconds": message.took_seconds,
-            }
-            for message in request.messages
-            if message.content.strip()
-        ]
-        if not messages:
-            raise HTTPException(status_code=422, detail="no message")
-        try:
-            result = await chat_module.chat(
-                endpoints=endpoints,
-                messages=messages,
-                run_tool=lambda name, arguments: run_chat_tool(
-                    name, arguments, viewer_name, viewer
-                ),
-                result_chars=config.llm.result_chars,
-                history=config.llm.history_messages,
-                allow_queries=(
-                    chat_config.allow_queries if chat_config is not None else True
-                ),
-                now=datetime.now(ZoneInfo(config.timer.timezone)),
-                timeout=(
-                    config.llm.chat.timeout_seconds
-                    if config.llm.chat is not None
-                    else 30.0
-                ),
-                slow_timeout=(
-                    config.llm.chat.slow_timeout_seconds
-                    if config.llm.chat is not None
-                    else 90.0
-                ),
-                preference=(
-                    config.llm.chat.preference if config.llm.chat is not None else "configured"
-                ),
-                ready_timeout=(
-                    config.llm.chat.ready_timeout_seconds
-                    if config.llm.chat is not None
-                    else 5.0
-                ),
-                load_timeout=(
-                    config.llm.chat.load_timeout_seconds
-                    if config.llm.chat is not None
-                    else 15.0
-                ),
-                path_exists=service.path_exists,
-            )
-        except chat_module.ChatUnavailable as exc:
-            reasons = "; ".join(
-                f"{entry.get('model') or entry.get('base_url')}: {entry.get('reason')}"
-                for entry in exc.attempts
-            )
-            raise HTTPException(
-                status_code=502,
-                detail=f"kein Chat-Host hat geantwortet: {reasons or exc}",
-            ) from exc
-        except httpx.HTTPError as exc:
-            raise HTTPException(status_code=502, detail=f"chat model failed: {exc}") from exc
-        if (
-            chat_config is not None
-            and chat_config.fallback is not None
-            and chat_config.fallback.model == "auto"
-        ):
-            served = result.get("served_by")
-            if (
-                isinstance(served, Mapping)
-                and served.get("base_url") == chat_config.fallback.base_url
-                and isinstance(served.get("model"), str)
-            ):
-                zen_models.remember_success(
-                    chat_config.fallback.base_url, served["model"]
-                )
-        # Every turn is archived: "continue" picks one of these up. A turn that
-        # fails above is deliberately not stored; the client still keeps it.
-        chat_id = (request.chat_id or "").strip() or uuid.uuid4().hex
-        title = await asyncio.to_thread(
-            service.chat_history.save,
-            chat_id,
-            messages,
-            reply=str(result.get("reply") or ""),
-            tool_calls=list(result.get("tool_calls") or []),
-            served_by=dict(result.get("served_by") or {}),
-            took_seconds=float(result.get("took_seconds") or 0.0),
-        )
-        result["chat_id"] = chat_id
-        result["chat_title"] = title
-        return result
-
-    @app.get("/api/chats")
-    async def get_chats(limit: int = 50):
-        """The archived conversations, newest first."""
-        return [
-            {
-                "chat_id": chat.chat_id,
-                "title": chat.title,
-                "created_at": chat.created_at,
-                "updated_at": chat.updated_at,
-                "messages": chat.messages,
-            }
-            for chat in service.chat_history.recent(limit)
-        ]
-
-    @app.get("/api/chats/{chat_id}")
-    async def get_chat(chat_id: str):
-        thread = service.chat_history.get(chat_id)
-        if thread is None:
-            raise HTTPException(status_code=404, detail=f"unknown chat: {chat_id}")
-        return {
-            "chat_id": thread.chat_id,
-            "title": thread.title,
-            "created_at": thread.created_at,
-            "updated_at": thread.updated_at,
-            "messages": [
-                {
-                    "role": message.role,
-                    "content": message.content,
-                    "tool_calls": message.tool_calls,
-                    "served_by": message.served_by,
-                    "took_seconds": message.took_seconds,
-                }
-                for message in thread.messages
-            ],
-        }
-
-    @app.delete("/api/chats/{chat_id}")
-    async def delete_chat(chat_id: str):
-        if not service.chat_history.delete(chat_id):
-            raise HTTPException(status_code=404, detail=f"unknown chat: {chat_id}")
-        return {"deleted": chat_id}
+    register_ai_search(app, service, auth, chat_endpoints)
+    register_assistants(app, service, auth, chat_endpoints)
+    register_rule_assistant(app, service, auth, chat_endpoints)
+    llm_metrics.register_diagnostics(app, service, auth)
 
     @app.get("/api/log")
     async def get_log(
@@ -8410,23 +7457,30 @@ def create_app(
         or that contradicts the examples the operator typed, is returned as a
         failure; it is not offered as a value.
         """
-        config = service.config
-        endpoints = [
-            (config.llm.base_url, config.llm.model),
-            (config.llm.fallback_base_url, config.llm.fallback_model),
-        ]
-        endpoints = [(url, model) for url, model in endpoints if url and model]
-        if not endpoints:
-            raise HTTPException(
-                status_code=400,
-                detail=(
-                    "no LLM configured: set OLLAMA_BASE_URL and OLLAMA_MODEL "
-                    "(and optionally the *_FALLBACK pair)"
-                ),
-            )
         description = request.description.strip()
         if not description:
             raise HTTPException(status_code=422, detail="a description is required")
+
+        # Keep explicitly selected regex hosts: examples intended for a local
+        # Ollama must not silently move to a separately configured hosted chat.
+        config = service.config
+        endpoints: list[dict[str, object]] = [
+            {"base_url": url, "model": model, "api": "openai"}
+            for url, model in (
+                (config.llm.base_url, config.llm.model),
+                (config.llm.fallback_base_url, config.llm.fallback_model),
+            )
+            if url and model
+        ]
+        legacy = bool(endpoints)
+        if not endpoints:
+            endpoints = [
+                endpoint
+                for endpoint in await asyncio.to_thread(chat_endpoints, config, for_job=True)
+                if endpoint["api"] in {"ollama", "openai"}
+            ]
+        if not endpoints:
+            raise HTTPException(status_code=400, detail="No compatible chat model configured.")
 
         examples = [
             entry
@@ -8452,50 +7506,48 @@ def create_app(
             prompt.append("Must not match: " + ", ".join(rejecting))
         prompt.append("Pattern:")
 
-        content = None
-        failures: list[str] = []
+        messages = [
+            {"role": "system", "content": system},
+            {"role": "user", "content": "\n".join(prompt)},
+        ]
+        llm_metrics.current_task.set("regex")
         async with httpx.AsyncClient(timeout=60.0) as client:
-            for base_url, model in endpoints:
-                payload = {
-                    "model": model,
-                    "messages": [
-                        {"role": "system", "content": system},
-                        {"role": "user", "content": "\n".join(prompt)},
-                    ],
-                    # Temperature 0 made the 8B models repeat a token until
-                    # Ollama aborted with "token repeat limit reached"; a small
-                    # value keeps them on track, and the cap bounds the answer.
-                    "temperature": _SUGGEST_TEMPERATURE,
-                    "max_tokens": 200,
-                    "keep_alive": _SUGGEST_KEEP_ALIVE,
-                    "stream": False,
-                }
+            for index, endpoint in enumerate(endpoints):
                 try:
-                    response = await client.post(
-                        base_url.rstrip("/") + "/chat/completions", json=payload
+                    message = await chat_module._turn(
+                        client,
+                        endpoint,
+                        messages,
+                        tools=None,
+                        timeout=float(endpoint.get("timeout_seconds") or 60),
+                        slow_timeout=endpoint.get("slow_timeout_seconds"),
+                        fallback=index > 0,
+                        # At zero some small models repeat a single token.
+                        temperature=_SUGGEST_TEMPERATURE,
+                        max_tokens=200,
+                        keep_alive=(
+                            _SUGGEST_KEEP_ALIVE if legacy or endpoint["api"] == "ollama" else None
+                        ),
                     )
-                    response.raise_for_status()
-                    content = response.json()["choices"][0]["message"]["content"]
+                except (httpx.HTTPError, httpx.InvalidURL, ValueError, TypeError):
+                    continue
+                content = message.get("content")
+                if isinstance(content, str) and content.strip():
                     break
-                except Exception as exc:  # noqa: BLE001 - try the fallback
-                    failures.append(f"{base_url}: {type(exc).__name__}: {exc}")
-        if content is None:
-            raise HTTPException(
-                status_code=502,
-                detail="no model answered: " + "; ".join(failures),
-            )
+            else:
+                raise HTTPException(status_code=502, detail="No chat model answered. Try again later.")
 
         # An 8B model rarely answers with a bare pattern, so every line that
         # could be one is tried; the first that compiles and satisfies every
         # example wins. A proposal that fails only on the examples is still
         # shown, so the operator sees why it was not offered.
-        candidates = _pattern_candidates(str(content or ""))
+        candidates = _pattern_candidates(content)
 
         fallback: dict[str, object] | None = None
         for candidate in candidates:
             try:
                 compiled = re.compile(candidate, re.IGNORECASE)
-            except re.error as exc:
+            except (re.error, OverflowError, RecursionError) as exc:
                 if fallback is None:
                     fallback = {
                         "pattern": candidate,
@@ -9147,6 +8199,12 @@ def create_app(
             ranked = service.media_marks.ids_by_average()
             rest.append(("order_ids", ",".join(str(entry) for entry in ranked) or sentinel))
         return rest
+
+    dispatch = make_dispatch(
+        service, auth, all_timer_rows=all_timer_rows, run_mediathek_search=run_mediathek_search,
+        movie_db_client=movie_db_client, movie_db_marks_filter=movie_db_marks_filter,
+    )
+    register_chat(app, service, auth, dispatch, chat_endpoints)
 
     @app.api_route(
         "/movie-db/{path:path}",

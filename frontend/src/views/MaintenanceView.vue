@@ -20,6 +20,7 @@ import { useDebouncedRef } from "../composables/useDebounce";
 import { t, tServer } from "../i18n";
 import DataTable from "../components/ui/DataTable.vue";
 import PathBadge from "../components/ui/PathBadge.vue";
+import ContextAssistant from "../components/ContextAssistant.vue";
 import RowActionBtn from "../components/ui/RowActionBtn.vue";
 import type { DataTableColumn } from "../components/ui/types";
 import HousekeepingView from "./HousekeepingView.vue";
@@ -442,6 +443,11 @@ watch(
       </div>
 
       <div class="action-bar">
+        <ContextAssistant
+          v-if="core.session.value?.role === 'admin'"
+          kind="nfo"
+          :record-key="selectedRow?.path"
+        />
         <RowActionBtn
           tone="primary"
           icon="mdi-play"

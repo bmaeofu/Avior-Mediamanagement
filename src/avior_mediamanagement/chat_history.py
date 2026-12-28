@@ -1,19 +1,11 @@
-"""Archived chat conversations.
-
-The chat itself is stateless: the client sends the thread, the model answers. The
-archive makes a thread outlives the browser tab - "continue" picks a stored
-conversation and hands its messages back to the client.
-
-The client stays authoritative for a running thread: the full list it sends is
-stored again with the reply, so a retried turn cannot leave duplicates behind.
-"""
+"""Owner-scoped conversations. Only the server appends completed turns."""
 
 from __future__ import annotations
 
 import json
 import sqlite3
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Sequence
 
@@ -56,8 +48,14 @@ class ChatThread:
     messages: tuple[ChatMessage, ...]
 
 
-def _now() -> str:
-    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+def _timestamp(previous: str | None) -> str:
+    # updated_at doubles as a revision, even on a coarse or adjusted clock.
+    now = datetime.now(timezone.utc).isoformat(timespec="microseconds")
+    if previous is not None and now <= previous:
+        return (datetime.fromisoformat(previous) + timedelta(microseconds=1)).isoformat(
+            timespec="microseconds"
+        )
+    return now
 
 
 def title_from(messages: Sequence[dict[str, str]]) -> str:
@@ -77,8 +75,10 @@ class ChatHistory:
         with self._connect() as connection:
             connection.executescript(
                 """
+                BEGIN IMMEDIATE;
                 CREATE TABLE IF NOT EXISTS chats (
                     chat_id TEXT PRIMARY KEY,
+                    owner TEXT,
                     title TEXT NOT NULL,
                     created_at TEXT NOT NULL,
                     updated_at TEXT NOT NULL
@@ -93,9 +93,18 @@ class ChatHistory:
                     took_seconds REAL NOT NULL DEFAULT 0,
                     PRIMARY KEY (chat_id, seq)
                 );
-                CREATE INDEX IF NOT EXISTS chat_messages_by_chat
-                    ON chat_messages(chat_id, seq);
+                CREATE TRIGGER IF NOT EXISTS delete_chat_messages AFTER DELETE ON chats
+                BEGIN
+                    DELETE FROM chat_messages WHERE chat_id = OLD.chat_id;
+                END;
                 """
+            )
+            # NULL is reserved for pre-account archives, not a shared user.
+            chat_columns = connection.execute("PRAGMA table_info(chats)")
+            if not any(row["name"] == "owner" for row in chat_columns):
+                connection.execute("ALTER TABLE chats ADD COLUMN owner TEXT")
+            connection.execute(
+                "CREATE INDEX IF NOT EXISTS chats_by_owner ON chats(owner, updated_at)"
             )
             # An archive written before the column existed keeps working: the
             # rows simply have no attribution.
@@ -122,108 +131,85 @@ class ChatHistory:
         chat_id: str,
         messages: Sequence[dict[str, str]],
         *,
+        owner: str,
+        admin: bool = False,
+        expected_updated_at: str | None = None,
         reply: str,
         tool_calls: Sequence[dict[str, object]] = (),
         served_by: dict[str, object] | None = None,
         took_seconds: float = 0.0,
     ) -> str:
-        """Store the thread the client sent, plus the answer just written.
-
-        The client sends back its messages, so their attribution has to
-        survive the round trip; the answer written now gets the attribution of
-        this turn.
-        """
-        thread = [
-            {
-                "role": message.get("role"),
-                "content": message.get("content") or "",
-                "served_by": message.get("served_by") or {},
-                "took_seconds": message.get("took_seconds") or 0.0,
-                # Each answer's tool calls include its playback links. Keeping
-                # them only for the newest answer left every earlier answer
-                # without its links after a reload.
-                "tool_calls": list(message.get("tool_calls") or []),
-            }
-            for message in messages
-            if message.get("role") in {"user", "assistant"}
-        ]
-        if reply:
-            thread.append(
-                {
-                    "role": "assistant",
-                    "content": reply,
-                    "served_by": served_by or {},
-                    "took_seconds": took_seconds,
-                    "tool_calls": list(tool_calls),
-                }
-            )
-        thread = thread[-MAX_MESSAGES:]
-        now = _now()
+        """Append one completed turn if the model answered the current revision."""
+        if not owner or len(messages) != 1 or messages[0].get("role") != "user":
+            raise ValueError("Expected an owner and one new user message")
+        question = messages[0].get("content")
+        if not question or not question.strip() or not reply:
+            raise ValueError("Expected a complete turn")
+        calls = json.dumps(tool_calls, ensure_ascii=False)
+        attribution = json.dumps(served_by, ensure_ascii=False) if served_by else ""
         with self._connect() as connection:
+            # Serialize the revision check and append across connections/processes.
+            connection.execute("BEGIN IMMEDIATE")
             row = connection.execute(
-                "SELECT created_at, title FROM chats WHERE chat_id = ?", (chat_id,)
+                "SELECT owner, title, updated_at FROM chats WHERE chat_id = ?", (chat_id,)
             ).fetchone()
-            title = row["title"] if row is not None else title_from(messages)
             if row is None:
+                if expected_updated_at is not None:
+                    raise ValueError("Chat no longer available")
+                now = _timestamp(None)
+                title = title_from(messages)
                 connection.execute(
-                    "INSERT INTO chats(chat_id, title, created_at, updated_at) "
-                    "VALUES (?, ?, ?, ?)",
-                    (chat_id, title, now, now),
+                    "INSERT INTO chats(chat_id, owner, title, created_at, updated_at) "
+                    "VALUES (?, ?, ?, ?, ?)",
+                    (chat_id, owner, title, now, now),
                 )
+                seq = 0
             else:
+                if row["owner"] != owner and not (admin and row["owner"] is None):
+                    raise ValueError("Chat no longer available")
+                if expected_updated_at is None or row["updated_at"] != expected_updated_at:
+                    raise ValueError("Chat has changed")
+                title = row["title"]
                 connection.execute(
-                    "UPDATE chats SET updated_at = ? WHERE chat_id = ?", (now, chat_id)
+                    "UPDATE chats SET updated_at = ? WHERE chat_id = ?",
+                    (_timestamp(expected_updated_at), chat_id),
                 )
-            connection.execute("DELETE FROM chat_messages WHERE chat_id = ?", (chat_id,))
-            rows = []
-            for index, message in enumerate(thread):
-                calls = (
-                    json.dumps(list(message.get("tool_calls") or ()), ensure_ascii=False)
-                    if message["role"] == "assistant"
-                    else "[]"
-                )
-                attribution = (
-                    json.dumps(message.get("served_by") or {}, ensure_ascii=False)
-                    if message["role"] == "assistant"
-                    else "{}"
-                )
-                rows.append(
-                    (
-                        chat_id,
-                        index,
-                        message["role"],
-                        message["content"],
-                        calls,
-                        "" if attribution == "{}" else attribution,
-                        float(message.get("took_seconds") or 0.0),
-                    )
-                )
+                seq = connection.execute(
+                    "SELECT COALESCE(MAX(seq), -1) + 1 FROM chat_messages WHERE chat_id = ?",
+                    (chat_id,),
+                ).fetchone()[0]
             connection.executemany(
                 "INSERT INTO chat_messages(chat_id, seq, role, content, tool_calls, served_by, "
                 "took_seconds) VALUES (?, ?, ?, ?, ?, ?, ?)",
-                rows,
+                (
+                    (chat_id, seq, "user", question, "[]", "", 0),
+                    (chat_id, seq + 1, "assistant", reply, calls, attribution, took_seconds),
+                ),
             )
-            self._prune(connection)
+            if seq + 2 > MAX_MESSAGES:
+                connection.execute(
+                    "DELETE FROM chat_messages WHERE chat_id = ? AND seq < ?",
+                    (chat_id, seq + 2 - MAX_MESSAGES),
+                )
+            if row is None:
+                connection.execute(
+                    "DELETE FROM chats WHERE chat_id IN (SELECT chat_id FROM chats "
+                    "WHERE owner = ? ORDER BY updated_at DESC, rowid DESC LIMIT -1 OFFSET ?)",
+                    (owner, MAX_CHATS),
+                )
         return title
 
-    def _prune(self, connection: sqlite3.Connection) -> None:
-        connection.execute(
-            "DELETE FROM chats WHERE chat_id NOT IN "
-            "(SELECT chat_id FROM chats ORDER BY updated_at DESC, rowid DESC LIMIT ?)",
-            (MAX_CHATS,),
-        )
-        connection.execute(
-            "DELETE FROM chat_messages WHERE chat_id NOT IN (SELECT chat_id FROM chats)"
-        )
-
-    def recent(self, limit: int = 50) -> list[ChatSummary]:
+    def recent(
+        self, limit: int = 50, *, owner: str, admin: bool = False
+    ) -> list[ChatSummary]:
         bounded = max(1, min(limit, MAX_CHATS))
         with self._connect() as connection:
             rows = connection.execute(
                 "SELECT c.chat_id, c.title, c.created_at, c.updated_at, "
                 "(SELECT COUNT(*) FROM chat_messages m WHERE m.chat_id = c.chat_id) AS messages "
-                "FROM chats c ORDER BY c.updated_at DESC, c.rowid DESC LIMIT ?",
-                (bounded,),
+                "FROM chats c WHERE c.owner = ? OR (? AND c.owner IS NULL) "
+                "ORDER BY c.updated_at DESC, c.rowid DESC LIMIT ?",
+                (owner, admin, bounded),
             ).fetchall()
         return [
             ChatSummary(
@@ -236,10 +222,13 @@ class ChatHistory:
             for row in rows
         ]
 
-    def get(self, chat_id: str) -> ChatThread | None:
+    def get(self, chat_id: str, *, owner: str, admin: bool = False) -> ChatThread | None:
         with self._connect() as connection:
+            # Read the revision and its messages from the same snapshot.
+            connection.execute("BEGIN")
             row = connection.execute(
-                "SELECT * FROM chats WHERE chat_id = ?", (chat_id,)
+                "SELECT * FROM chats WHERE chat_id = ? AND (owner = ? OR (? AND owner IS NULL))",
+                (chat_id, owner, admin),
             ).fetchone()
             if row is None:
                 return None
@@ -265,8 +254,10 @@ class ChatHistory:
             ),
         )
 
-    def delete(self, chat_id: str) -> bool:
+    def delete(self, chat_id: str, *, owner: str, admin: bool = False) -> bool:
         with self._connect() as connection:
-            cursor = connection.execute("DELETE FROM chats WHERE chat_id = ?", (chat_id,))
-            connection.execute("DELETE FROM chat_messages WHERE chat_id = ?", (chat_id,))
+            cursor = connection.execute(
+                "DELETE FROM chats WHERE chat_id = ? AND (owner = ? OR (? AND owner IS NULL))",
+                (chat_id, owner, admin),
+            )
             return cursor.rowcount > 0
