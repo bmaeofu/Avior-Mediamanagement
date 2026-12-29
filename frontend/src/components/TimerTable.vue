@@ -86,6 +86,7 @@ const columns = computed<DataTableColumn<TimerRecord>[]>(() => {
     {
       key: "programme",
       label: t("Programme"),
+      grow: true,
       sortBy: (row) => row.title || null,
     },
     {
@@ -94,14 +95,12 @@ const columns = computed<DataTableColumn<TimerRecord>[]>(() => {
       numeric: true,
       align: "right",
       nowrap: true,
-      width: "76px",
       sortBy: (row) => row.year ?? null,
     },
     {
       key: "audio",
       label: t("Audio"),
       nowrap: true,
-      width: "76px",
       sortBy: (row) => row.audio || null,
     },
     {
@@ -121,6 +120,7 @@ const columns = computed<DataTableColumn<TimerRecord>[]>(() => {
     {
       key: "reason",
       label: t("Programmed because"),
+      grow: true,
       cellClass: "timer-reason-cell",
       sortBy: (row) => tServer(row.reason) || null,
     },
@@ -186,7 +186,7 @@ const columns = computed<DataTableColumn<TimerRecord>[]>(() => {
 
     <template #cell-channel="{ row }">
       <div>{{ row.channel_name }}</div>
-      <span class="dt-subtitle dt-nowrap">
+      <span class="dt-subtitle">
         {{ formatSlot(row) }}
         <template v-if="runtime(row)"> · {{ runtime(row) }}</template>
         <template v-if="slotNote(row)"> · {{ slotNote(row) }}</template>
@@ -228,9 +228,6 @@ const columns = computed<DataTableColumn<TimerRecord>[]>(() => {
 }
 
 :deep(.timer-reason-cell) {
-  max-width: 340px;
-  white-space: normal;
-  overflow-wrap: anywhere;
   font-size: var(--text-sm);
 }
 </style>

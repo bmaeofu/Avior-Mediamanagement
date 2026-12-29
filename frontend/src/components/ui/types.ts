@@ -20,7 +20,12 @@ export interface DataTableColumn<T = Record<string, unknown>> {
   align?: "left" | "right" | "center";
   numeric?: boolean;
   nowrap?: boolean;
-  width?: string;
+  /** Text column: takes the width the other columns leave over and wraps.
+   *  Every other column is exactly as wide as its heading and content. */
+  grow?: boolean;
+  /** Cap for a content-sized column; longer text wraps (default 22ch). */
+  maxWidth?: string;
+  /** Only for cells whose control has no width of its own, such as a select. */
   minWidth?: string;
   headerClass?: string;
   cellClass?: string;

@@ -157,19 +157,18 @@ const contentCodeColumns = computed<DataTableColumn<ContentCodeRow>[]>(() => [
     key: "code",
     label: t("Decimal"),
     numeric: true,
-    width: "84px",
     sortBy: (row) => row.code,
   },
   {
     key: "hex",
     label: t("Hex"),
     nowrap: true,
-    width: "76px",
     sortBy: (row) => row.code,
   },
   {
     key: "label",
     label: t("Genre"),
+    grow: true,
     sortBy: (row) => row.label,
   },
 ]);

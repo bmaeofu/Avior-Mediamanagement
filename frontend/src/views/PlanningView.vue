@@ -204,6 +204,7 @@ const decisionColumns = computed<DataTableColumn<DecisionResult>[]>(() => [
   {
     key: "event",
     label: t("Event"),
+    grow: true,
     sortBy: (row) => row.event.title || null,
   },
   {
@@ -232,6 +233,7 @@ const decisionColumns = computed<DataTableColumn<DecisionResult>[]>(() => [
   {
     key: "reason",
     label: t("Explanation"),
+    grow: true,
     sortBy: (row) => tServer(row.reason) || null,
   },
 ]);
@@ -240,6 +242,7 @@ const includeColumns = computed<DataTableColumn<IncludeRow>[]>(() => [
   {
     key: "label",
     label: t("Title"),
+    grow: true,
     sortBy: (row) => row.label || null,
   },
   {
@@ -292,11 +295,13 @@ const exclusionColumns = computed<DataTableColumn<ExcludedSeries>[]>(() => [
   {
     key: "label",
     label: t("Name"),
+    grow: true,
     sortBy: (row) => row.label || null,
   },
   {
     key: "key",
     label: t("Identity"),
+    grow: true,
     sortBy: (row) => row.key || null,
   },
 ]);

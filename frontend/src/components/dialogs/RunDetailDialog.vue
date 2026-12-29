@@ -59,7 +59,7 @@ const phaseRows = computed<PhaseRow[]>(() => {
 });
 
 const phaseColumns = computed<DataTableColumn<PhaseRow>[]>(() => [
-  { key: "phase", label: t("Phase"), sortBy: (r) => r.phase },
+  { key: "phase", label: t("Phase"), grow: true, sortBy: (r) => r.phase },
   {
     key: "seconds",
     label: t("Seconds"),
@@ -71,8 +71,8 @@ const phaseColumns = computed<DataTableColumn<PhaseRow>[]>(() => [
 const operationColumns = computed<DataTableColumn<RunOperation>[]>(() => [
   { key: "action", label: t("Action"), sortBy: (r) => r.action },
   { key: "status", label: t("Outcome"), sortBy: (r) => r.status },
-  { key: "movie_key", label: t("Movie"), sortBy: (r) => r.movie_key },
-  { key: "event_key", label: t("Event"), sortBy: (r) => r.event_key },
+  { key: "movie_key", label: t("Movie"), grow: true, sortBy: (r) => r.movie_key },
+  { key: "event_key", label: t("Event"), grow: true, sortBy: (r) => r.event_key },
 ]);
 </script>
 

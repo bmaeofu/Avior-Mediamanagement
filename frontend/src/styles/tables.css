@@ -66,7 +66,6 @@
   font-weight: 600;
   letter-spacing: 0.04em;
   text-transform: uppercase;
-  white-space: nowrap;
   border-top: 1px solid var(--border-subtle);
   border-bottom: 1px solid var(--border-subtle);
   vertical-align: middle;
@@ -284,6 +283,153 @@ th.dt-align-center,
 .runtime-cell {
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
+}
+
+/* Column widths. 1% makes a column exactly as wide as its heading and content;
+   only text columns (.dt-grow) or the empty filler share what is left. */
+.dt-table thead tr:not(.dt-filter-row) th:not(.dt-grow, .dt-filler),
+.dt-table tbody td.dt-cell:not(.dt-grow) {
+  width: 1%;
+}
+
+.dt-table .dt-filler {
+  padding: 0;
+}
+
+.dt-cell:not(.dt-grow) > .dt-content {
+  width: max-content;
+  min-width: 100%;
+  max-width: 22ch;
+  overflow-wrap: break-word;
+}
+
+.dt-cell.dt-nowrap > .dt-content {
+  max-width: none;
+}
+
+.dt-table .dt-grow {
+  min-width: 200px;
+}
+
+.dt-grow > .dt-content {
+  overflow-wrap: anywhere;
+}
+
+/* Paths are shown in full inside a table. */
+.dt-table td .path-badge__code {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+/* Set by DataTable when the rows would not fit the page: 1 and 2 save width,
+   3 stacks every row. The font size of the cells never changes. */
+.dt-root:is([data-fit="1"], [data-fit="2"]) .dt-table :is(th, td):not(.dt-col-select, .dt-filler) {
+  padding-inline: 6px;
+}
+
+.dt-root:is([data-fit="1"], [data-fit="2"]) .dt-table thead th {
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+.dt-root:is([data-fit="1"], [data-fit="2"], [data-fit="3"]) .dt-sort-icon:not(.dt-sort-icon--active) {
+  display: none;
+}
+
+.dt-root:is([data-fit="1"], [data-fit="2"]) .dt-table .dt-grow {
+  min-width: 170px;
+}
+
+.dt-root[data-fit="2"] .dt-table :is(th, td):not(.dt-col-select, .dt-filler) {
+  padding-inline: 4px;
+}
+
+.dt-root[data-fit="2"] .dt-table .dt-grow {
+  min-width: 140px;
+}
+
+.dt-root:is([data-fit="1"], [data-fit="2"]) .dt-table :is(th, td):not(.dt-col-select, .dt-filler):first-child {
+  padding-left: 14px;
+}
+
+.dt-root:is([data-fit="1"], [data-fit="2"]) .dt-table :is(th, td):not(.dt-col-select, .dt-filler):last-child {
+  padding-right: 8px;
+}
+
+.dt-root[data-fit="2"] .dt-cell:not(.dt-grow, .dt-nowrap) > .dt-content {
+  width: min-content;
+}
+
+.dt-root:is([data-fit="2"], [data-fit="3"]) :is(.dt-actions, .stream-actions, .play-window-cell) {
+  flex-wrap: wrap;
+}
+
+.dt-root:is([data-fit="2"], [data-fit="3"]) td .status-pill {
+  white-space: normal;
+  flex-shrink: 1;
+}
+
+/* Stacked rows: the headings stay as a wrapping line of sort buttons. */
+.dt-root[data-fit="3"] .dt-table,
+.dt-root[data-fit="3"] .dt-table :is(thead, tbody) {
+  display: block;
+}
+
+.dt-root[data-fit="3"] .dt-table tr {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 16px;
+  padding: 10px 14px;
+}
+
+.dt-root[data-fit="3"] .dt-table thead tr {
+  background: var(--surface-header);
+}
+
+.dt-root[data-fit="3"] .dt-table tbody tr + tr {
+  border-top: 1px solid var(--border-subtle);
+}
+
+.dt-root[data-fit="3"] .dt-table :is(thead, tbody) :is(th, td):is(th, .dt-cell, .dt-col-actions, .dt-empty-cell) {
+  position: static;
+  width: auto;
+  min-width: 0;
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  text-align: left;
+}
+
+.dt-root[data-fit="3"] .dt-table .dt-filler {
+  display: none;
+}
+
+.dt-root[data-fit="3"] .dt-table tbody .dt-grow {
+  flex: 1 1 100%;
+}
+
+.dt-root[data-fit="3"] .dt-table .dt-cell:not(.dt-grow) {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.dt-root[data-fit="3"] .dt-table .dt-cell:not(.dt-grow)::before {
+  content: attr(data-label);
+  flex: none;
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+}
+
+.dt-root[data-fit="3"] .dt-table .dt-cell > .dt-content {
+  width: auto;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.dt-root[data-fit="3"] .dt-table .dt-empty-cell {
+  flex: 1;
 }
 
 /* Compact 40px selection checkbox column (never sortable per AGENTS.md) */

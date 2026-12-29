@@ -86,14 +86,14 @@ const actionError = ref<string | null>(null);
 const actionMessage = ref<string | null>(null);
 
 const columns = computed<DataTableColumn<ScrapeDiscrepancyRow>[]>(() => [
-  { key: "path", label: t("Path"), sortBy: (row) => row.path, width: "19%" },
-  { key: "year_diff", label: t("Year diff"), sortBy: (row) => row.year_diff, numeric: true, width: "9%" },
-  { key: "plot_sim_score", label: t("Plot similarity"), sortBy: (row) => row.plot_sim_score, numeric: true, width: "10.5%" },
-  { key: "nfo_score", label: t("NFO score"), sortBy: (row) => row.nfo_score, numeric: true, width: "7.5%" },
-  { key: "nfo_score_type", label: t("NFO score type"), sortBy: (row) => row.nfo_score_type, width: "9.5%" },
-  { key: "runtime_diff", label: t("Runtime diff"), sortBy: (row) => row.runtime_diff, numeric: true, width: "10%" },
-  { key: "nfo_status", label: t("NFO status"), sortBy: (row) => row.nfo_status, width: "14%" },
-  { key: "nfo_recommendation", label: t("Recommendation"), sortBy: (row) => row.nfo_recommendation, width: "17.5%" },
+  { key: "path", label: t("Path"), grow: true, sortBy: (row) => row.path },
+  { key: "year_diff", label: t("Year diff"), sortBy: (row) => row.year_diff, numeric: true },
+  { key: "plot_sim_score", label: t("Plot similarity"), sortBy: (row) => row.plot_sim_score, numeric: true },
+  { key: "nfo_score", label: t("NFO score"), sortBy: (row) => row.nfo_score, numeric: true },
+  { key: "nfo_score_type", label: t("NFO score type"), sortBy: (row) => row.nfo_score_type },
+  { key: "runtime_diff", label: t("Runtime diff"), sortBy: (row) => row.runtime_diff, numeric: true },
+  { key: "nfo_status", label: t("NFO status"), grow: true, sortBy: (row) => row.nfo_status },
+  { key: "nfo_recommendation", label: t("Recommendation"), sortBy: (row) => row.nfo_recommendation },
 ]);
 
 const selectedRow = computed<ScrapeDiscrepancyRow | null>(
@@ -527,7 +527,6 @@ watch(filtersQuery, () => void loadDiscrepancies());
 
       <DataTable
         v-if="!error"
-        class="scrape-table"
         :rows="rows"
         :columns="columns"
         row-key="path"
@@ -552,6 +551,7 @@ watch(filtersQuery, () => void loadDiscrepancies());
               v-model="filters[col.key]"
               class="dt-filter-input"
               type="text"
+              size="1"
               :aria-label="t('Filter {column}', { column: col.label })"
               :placeholder="col.label"
             />
@@ -692,25 +692,5 @@ watch(filtersQuery, () => void loadDiscrepancies());
 
 .rec-mismatch {
   color: var(--tone-error-fg, var(--error));
-}
-
-.scrape-table :deep(.dt-table) {
-  table-layout: fixed;
-  min-width: 1300px;
-}
-
-.scrape-table :deep(.dt-table thead th) {
-  padding-inline: 6px;
-  white-space: normal;
-}
-
-.scrape-table :deep(.dt-table tbody td) {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.scrape-table :deep(.dt-table tbody td .path-badge) {
-  max-width: 100%;
 }
 </style>

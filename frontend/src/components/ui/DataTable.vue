@@ -1,5 +1,5 @@
 <script setup lang="ts" generic="T extends Record<string, any>">
-import { computed } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { t } from "../../i18n";
 import { usePagination } from "../../composables/usePagination";
 import { useTableSort } from "../../composables/useTableSort";
@@ -116,8 +116,41 @@ const someVisibleSelected = computed(
 );
 
 const totalColSpan = computed(
-  () => props.columns.length + (props.selectable ? 1 : 0) + (props.hasActions ? 1 : 0),
+  () => props.columns.length + (props.selectable ? 1 : 0) + (props.hasActions ? 1 : 0) + (hasFiller.value ? 1 : 0),
 );
+
+/** Without a text column an empty one takes the spare width, so none is stretched. */
+const hasFiller = computed(() => !props.columns.some((col) => col.grow));
+
+const root = ref<HTMLElement | null>(null);
+let observer: ResizeObserver | null = null;
+let fittedWidth = 0;
+
+/**
+ * Picks the roomiest layout in which the rows fit the page: 0 normal, 1 tight
+ * cells, 2 also wraps chips and buttons, 3 stacks each row (see tables.css).
+ */
+function fit(): void {
+  const el = root.value;
+  const scroll = el?.querySelector<HTMLElement>(":scope > .dt-scroll");
+  if (!el || !scroll || !el.clientWidth) return;
+  fittedWidth = el.clientWidth;
+  for (let level = 0; level <= 3; level += 1) {
+    el.dataset.fit = String(level);
+    if (scroll.scrollWidth <= scroll.clientWidth) return;
+  }
+}
+
+onMounted(() => {
+  fit();
+  observer = new ResizeObserver(() => {
+    if (root.value && root.value.clientWidth !== fittedWidth) fit();
+  });
+  if (root.value) observer.observe(root.value);
+  void document.fonts?.ready.then(fit);
+});
+onBeforeUnmount(() => observer?.disconnect());
+watch([displayedRows, () => props.columns], fit, { flush: "post" });
 
 function isSortable(col: DataTableColumn<T>): boolean {
   return col.sortable !== false;
@@ -129,11 +162,7 @@ function sortIconClass(col: DataTableColumn<T>): string {
 }
 
 function columnStyle(col: DataTableColumn<T>): Record<string, string> | undefined {
-  if (!col.width && !col.minWidth) return undefined;
-  const style: Record<string, string> = {};
-  if (col.width) style.width = col.width;
-  if (col.minWidth) style.minWidth = col.minWidth;
-  return style;
+  return col.minWidth ? { minWidth: col.minWidth } : undefined;
 }
 
 function alignClasses(col: DataTableColumn<T>): Record<string, boolean> {
@@ -151,6 +180,8 @@ function cellClasses(col: DataTableColumn<T>): (string | Record<string, boolean>
     col.cellClass,
     alignClasses(col),
     {
+      "dt-cell": true,
+      "dt-grow": Boolean(col.grow),
       "dt-num": Boolean(col.numeric),
       "dt-nowrap": Boolean(col.nowrap),
     },
@@ -162,6 +193,7 @@ function headerClasses(col: DataTableColumn<T>): (string | Record<string, boolea
     col.headerClass,
     alignClasses(col),
     {
+      "dt-grow": Boolean(col.grow),
       "dt-sortable": isSortable(col),
       "dt-sortable--active": sorter.isColumnActive(col),
     },
@@ -215,7 +247,7 @@ function onRowKeydown(row: T, event: KeyboardEvent): void {
 </script>
 
 <template>
-  <div class="dt-root">
+  <div ref="root" class="dt-root">
     <div v-if="loading" class="dt-loading-bar" role="progressbar" :aria-label="t('Loading…')" />
 
     <div class="dt-scroll">
@@ -263,6 +295,8 @@ function onRowKeydown(row: T, event: KeyboardEvent): void {
               </template>
             </th>
 
+            <th v-if="hasFiller" class="dt-filler" aria-hidden="true" />
+
             <th v-if="hasActions" class="dt-col-actions">
               {{ actionsLabel }}
             </th>
@@ -270,6 +304,7 @@ function onRowKeydown(row: T, event: KeyboardEvent): void {
           <tr v-if="hasFilterRow" class="dt-filter-row">
             <th v-if="selectable" class="dt-col-select" />
             <slot name="filter-row" :columns="columns" />
+            <th v-if="hasFiller" class="dt-filler" aria-hidden="true" />
             <th v-if="hasActions" class="dt-col-actions" />
           </tr>
         </thead>
@@ -307,20 +342,25 @@ function onRowKeydown(row: T, event: KeyboardEvent): void {
                 :key="col.key"
                 :class="cellClasses(col)"
                 :style="columnStyle(col)"
+                :data-label="col.label"
               >
-                <slot
-                  :name="`cell-${col.key}`"
-                  :row="row"
-                  :value="row[col.key]"
-                  :index="index"
-                >
-                  <span
-                    v-if="row[col.key] === undefined || row[col.key] === null || row[col.key] === ''"
-                    class="dt-empty-val"
-                  >-</span>
-                  <template v-else>{{ row[col.key] }}</template>
-                </slot>
+                <div class="dt-content" :style="col.maxWidth ? { maxWidth: col.maxWidth } : undefined">
+                  <slot
+                    :name="`cell-${col.key}`"
+                    :row="row"
+                    :value="row[col.key]"
+                    :index="index"
+                  >
+                    <span
+                      v-if="row[col.key] === undefined || row[col.key] === null || row[col.key] === ''"
+                      class="dt-empty-val"
+                    >-</span>
+                    <template v-else>{{ row[col.key] }}</template>
+                  </slot>
+                </div>
               </td>
+
+              <td v-if="hasFiller" class="dt-filler" aria-hidden="true" />
 
               <td v-if="hasActions" class="dt-col-actions">
                 <div class="dt-actions">

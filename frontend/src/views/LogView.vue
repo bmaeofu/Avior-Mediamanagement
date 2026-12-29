@@ -71,6 +71,7 @@ const logColumns = computed<DataTableColumn<LogEntry>[]>(() => [
   {
     key: "message",
     label: t("Message"),
+    grow: true,
     sortBy: (row) => row.message,
   },
 ]);

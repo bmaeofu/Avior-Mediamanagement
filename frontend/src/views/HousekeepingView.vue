@@ -21,6 +21,7 @@ const shortColumns = computed<DataTableColumn<ShortRow>[]>(() => [
   {
     key: "name",
     label: t("Name"),
+    grow: true,
     sortBy: (row) => row.name || row.title || null,
   },
   {
@@ -105,6 +106,7 @@ const duplicateColumns = computed<DataTableColumn<ShortRow>[]>(() => [
   {
     key: "name",
     label: t("Name"),
+    grow: true,
     sortBy: (row) => row.name || row.title || null,
   },
   {
@@ -891,9 +893,6 @@ function startPoolMove(task: PoolTask, mode: "move" | "archive"): void {
 }
 
 :deep(.verdict-cell) {
-  max-width: 240px;
-  white-space: normal;
-  overflow-wrap: anywhere;
   font-size: var(--text-sm);
 }
 </style>

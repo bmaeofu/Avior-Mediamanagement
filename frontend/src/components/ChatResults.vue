@@ -36,7 +36,7 @@ const labels = computed<Record<string, string>>(() => ({
 
 const tables = computed(() => groups.value.map(group => {
   const columns: DataTableColumn<ResultRow>[] = [{ key: "ordinal", label: t("Nr."), numeric: true }];
-  if (group.rows.some(row => row.title)) columns.push({ key: "title", label: t("Title"), minWidth: "170px" });
+  if (group.rows.some(row => row.title)) columns.push({ key: "title", label: t("Title"), grow: true });
   const keys = new Set<string>();
   for (const row of group.rows) for (const key of Object.keys(row.fields)) keys.add(key);
   for (const key of keys) {

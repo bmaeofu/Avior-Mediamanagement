@@ -152,22 +152,22 @@ const libraryColumns = computed<DataTableColumn<LibraryRow>[]>(() => [
   {
     key: "name",
     label: t("Name"),
+    grow: true,
     cycleKeys: ["name", "episode"],
-    minWidth: "240px",
   },
   { key: "genre", label: t("Media path") },
   { key: "content_genre", label: t("Genre") },
-  { key: "program_type", label: t("Type"), nowrap: true },
+  { key: "program_type", label: t("Type") },
   { key: "year", label: t("Year"), numeric: true, align: "right" },
   { key: "recorded", label: t("Recorded"), nowrap: true },
   { key: "resolution", label: t("Resolution"), nowrap: true },
-  { key: "length", label: t("Length"), numeric: true, align: "right", nowrap: true, width: "92px" },
+  { key: "length", label: t("Length"), numeric: true, align: "right", nowrap: true },
   { key: "audio", label: t("Audio") },
-  { key: "imdb", label: t("IMDb"), numeric: true, align: "right", nowrap: true, width: "120px" },
+  { key: "imdb", label: t("IMDb"), numeric: true, align: "right", nowrap: true },
   { key: "log", label: t("Log") },
   { key: "errors", label: t("Errors"), numeric: true, align: "right", nowrap: true },
-  { key: "rating", label: t("Rating"), numeric: true, align: "right", width: "86px" },
-  { key: "status", label: t("Status"), nowrap: true, minWidth: "96px" },
+  { key: "rating", label: t("Rating"), numeric: true, align: "right" },
+  { key: "status", label: t("Status") },
 ]);
 
 function onLibrarySort(key: string): void {
@@ -180,7 +180,7 @@ const recordingColumns = computed<DataTableColumn<LibraryRow>[]>(() => [
   {
     key: "name",
     label: t("Name"),
-    minWidth: "240px",
+    grow: true,
     sortBy: (row) => row.name || null,
   },
   {
@@ -216,7 +216,6 @@ const recordingColumns = computed<DataTableColumn<LibraryRow>[]>(() => [
     numeric: true,
     align: "right",
     nowrap: true,
-    width: "92px",
     sortBy: (row) => row.duration_minutes ?? null,
   },
   {
@@ -229,14 +228,11 @@ const recordingColumns = computed<DataTableColumn<LibraryRow>[]>(() => [
     label: t("Rating"),
     numeric: true,
     align: "right",
-    width: "86px",
     sortBy: (row) => row.rating ?? null,
   },
   {
     key: "status",
     label: t("Status"),
-    nowrap: true,
-    minWidth: "96px",
     sortBy: (row) => (row.status ? marks.statusLabel(row.status) : null),
   },
 ]);
@@ -247,7 +243,7 @@ const timerColumns = computed<DataTableColumn<TimerRecord>[]>(() => [
   {
     key: "programme",
     label: t("Programme"),
-    minWidth: "240px",
+    grow: true,
     sortBy: (row) => row.title || null,
   },
   {
@@ -271,6 +267,7 @@ const timerColumns = computed<DataTableColumn<TimerRecord>[]>(() => [
   {
     key: "reason",
     label: t("Programmed because"),
+    grow: true,
     sortBy: (row) => tServer(row.reason) || null,
   },
   {

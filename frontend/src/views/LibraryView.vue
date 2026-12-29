@@ -199,7 +199,7 @@ const pendingColumns = computed<DataTableColumn<LibraryRow>[]>(() => [
   {
     key: "title",
     label: t("Title"),
-    minWidth: "240px",
+    grow: true,
     sortBy: (row) => row.name || null,
   },
   {
@@ -213,14 +213,11 @@ const pendingColumns = computed<DataTableColumn<LibraryRow>[]>(() => [
     label: t("Rating"),
     numeric: true,
     align: "right",
-    width: "86px",
     sortBy: (row) => row.rating ?? null,
   },
   {
     key: "status",
     label: t("Status"),
-    nowrap: true,
-    minWidth: "96px",
     sortBy: (row) => (row.status ? marks.statusLabel(row.status) : null),
   },
 ]);
@@ -230,22 +227,22 @@ const libraryColumns = computed<DataTableColumn<LibraryRow>[]>(() => [
   {
     key: "title",
     label: t("Title"),
+    grow: true,
     cycleKeys: ["title", "episode"],
-    minWidth: "240px",
   },
   { key: "genre", label: t("Media path") },
   { key: "content_genre", label: t("Genre") },
-  { key: "program_type", label: t("Type"), nowrap: true },
+  { key: "program_type", label: t("Type") },
   { key: "year", label: t("Year"), numeric: true, align: "right" },
   { key: "recorded", label: t("Recorded"), nowrap: true },
   { key: "resolution", label: t("Resolution"), nowrap: true },
-  { key: "length", label: t("Length"), numeric: true, align: "right", nowrap: true, width: "92px" },
+  { key: "length", label: t("Length"), numeric: true, align: "right", nowrap: true },
   { key: "audio", label: t("Audio") },
-  { key: "imdb", label: t("IMDb"), numeric: true, align: "right", nowrap: true, width: "120px" },
+  { key: "imdb", label: t("IMDb"), numeric: true, align: "right", nowrap: true },
   { key: "log", label: t("Log") },
   { key: "errors", label: t("Errors"), numeric: true, align: "right" },
-  { key: "rating", label: t("Rating"), numeric: true, align: "right", width: "86px" },
-  { key: "status", label: t("Status"), nowrap: true, minWidth: "96px" },
+  { key: "rating", label: t("Rating"), numeric: true, align: "right" },
+  { key: "status", label: t("Status") },
 ]);
 
 function assignFilter<T>(target: { value: T }, value: unknown): void {
@@ -273,7 +270,7 @@ const seriesCatalogColumns = computed<DataTableColumn<SeriesCatalogRow>[]>(() =>
   {
     key: "name",
     label: t("Series"),
-    minWidth: "220px",
+    grow: true,
   },
   {
     key: "content_genre",
@@ -284,38 +281,33 @@ const seriesCatalogColumns = computed<DataTableColumn<SeriesCatalogRow>[]>(() =>
     label: t("Seasons"),
     numeric: true,
     align: "right",
-    width: "100px",
   },
   {
     key: "episodes",
     label: t("Episodes"),
     numeric: true,
     align: "right",
-    width: "110px",
   },
   {
     key: "rating",
     label: t("IMDb rating"),
     numeric: true,
     align: "right",
-    width: "110px",
   },
   {
     key: "user_rating",
     label: t("User rating"),
     numeric: true,
     align: "right",
-    width: "110px",
   },
   {
     key: "status",
     label: t("Status"),
-    width: "130px",
   },
   {
     key: "directory",
     label: t("Directory"),
-    minWidth: "240px",
+    grow: true,
   },
 ]);
 
@@ -353,7 +345,6 @@ const seriesLibraryColumns = computed<DataTableColumn<SeriesLibraryRow>[]>(() =>
     label: t("Nr."),
     numeric: true,
     align: "right",
-    width: "72px",
     nowrap: true,
     sortBy: (row) => row.number ?? null,
   },
@@ -362,7 +353,6 @@ const seriesLibraryColumns = computed<DataTableColumn<SeriesLibraryRow>[]>(() =>
     label: t("Season"),
     numeric: true,
     align: "right",
-    width: "84px",
     nowrap: true,
     sortBy: (row) =>
       row.season == null
@@ -374,14 +364,13 @@ const seriesLibraryColumns = computed<DataTableColumn<SeriesLibraryRow>[]>(() =>
     label: t("Episode in season"),
     numeric: true,
     align: "right",
-    width: "84px",
     nowrap: true,
     sortBy: (row) => row.episode_in_season ?? null,
   },
   {
     key: "episode",
     label: t("Episode"),
-    minWidth: "220px",
+    grow: true,
     sortBy: (row) => row.episode || null,
   },
   {
@@ -409,7 +398,6 @@ const seriesLibraryColumns = computed<DataTableColumn<SeriesLibraryRow>[]>(() =>
     numeric: true,
     align: "right",
     nowrap: true,
-    width: "92px",
     sortBy: (row) => row.duration_minutes ?? null,
   },
   {
@@ -417,14 +405,11 @@ const seriesLibraryColumns = computed<DataTableColumn<SeriesLibraryRow>[]>(() =>
     label: t("Rating"),
     numeric: true,
     align: "right",
-    width: "86px",
     sortBy: (row) => row.rating ?? null,
   },
   {
     key: "status",
     label: t("Status"),
-    nowrap: true,
-    minWidth: "96px",
     sortBy: (row) => (row.status ? marks.statusLabel(row.status) : null),
   },
 ]);
@@ -444,7 +429,7 @@ const seriesPlannedColumns = computed<DataTableColumn<SeriesPlannedRow>[]>(() =>
   {
     key: "title",
     label: t("Title"),
-    minWidth: "240px",
+    grow: true,
     sortBy: (row) => row.title || null,
   },
 ]);
@@ -464,7 +449,7 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
   {
     key: "title",
     label: t("Title"),
-    minWidth: "240px",
+    grow: true,
     sortBy: (row) => row.title || null,
   },
   {

@@ -86,6 +86,7 @@ const redundantColumns = computed<DataTableColumn<RedundantExample>[]>(() => [
   {
     key: "title",
     label: t("Timer"),
+    grow: true,
     sortBy: (row) => row.title || null,
   },
   {
@@ -100,6 +101,7 @@ const redundantColumns = computed<DataTableColumn<RedundantExample>[]>(() => [
   {
     key: "reason",
     label: t("Why it is redundant"),
+    grow: true,
     sortBy: (row) => tServer(row.reason) || null,
   },
 ]);
@@ -122,6 +124,7 @@ const capColumns = computed<DataTableColumn<TimerMovieGroup>[]>(() => [
   {
     key: "label",
     label: t("Movie identity"),
+    grow: true,
     sortBy: (row) => row.label || null,
   },
   {
@@ -135,6 +138,7 @@ const capColumns = computed<DataTableColumn<TimerMovieGroup>[]>(() => [
   {
     key: "serviceDates",
     label: t("Service dates"),
+    grow: true,
     sortBy: (row) => row.serviceDates[0] || null,
   },
   {
@@ -543,7 +547,7 @@ const capColumns = computed<DataTableColumn<TimerMovieGroup>[]>(() => [
           </template>
 
           <template #cell-serviceDates="{ row }">
-            <span v-if="row.serviceDates.length" class="dt-date">{{
+            <span v-if="row.serviceDates.length">{{
               row.serviceDates.join(", ")
             }}</span>
             <span v-else class="dt-empty-val">-</span>

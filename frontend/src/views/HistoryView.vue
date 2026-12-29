@@ -123,11 +123,13 @@ const historyColumns = computed<DataTableColumn<HistoryEntry>[]>(() => [
   {
     key: "movie",
     label: t("Movie"),
+    grow: true,
     sortBy: (row) => row.movie_key,
   },
   {
     key: "operation",
     label: t("Operation / event"),
+    grow: true,
     sortBy: (row) => `${row.operation_id} ${row.event_key}`,
   },
 ]);

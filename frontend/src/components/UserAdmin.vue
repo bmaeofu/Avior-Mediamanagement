@@ -116,7 +116,7 @@ const accountColumns = computed<DataTableColumn<SessionUser>[]>(() => [
   {
     key: "play_window",
     label: t("Play window"),
-    nowrap: true,
+    maxWidth: "none",
     sortBy: (user) => user.play_window_start ?? null,
   },
 ]);
