@@ -121,7 +121,7 @@ describe("overview genre options", () => {
     );
   });
 
-  it("maps a library-only content genre to its Mediathek type", async () => {
+  it("keeps a library-only genre in the genre group for server-side type mapping", async () => {
     vi.mocked(getLibrary).mockResolvedValue({
       recordings: [],
       pending: [],
@@ -137,9 +137,34 @@ describe("overview genre options", () => {
     state.onGlobalFilter();
     await vi.waitFor(() => {
       expect(getMediathek).toHaveBeenCalledWith(
-        expect.objectContaining({ genre: null, type: "Musiksendung" }),
+        expect.objectContaining({ genre: "Musik", type: null }),
       );
     });
+  });
+
+  it("keeps mixed genre alternatives together alongside explicit types in both searches", async () => {
+    vi.mocked(getLibrary).mockResolvedValue({
+      recordings: [], pending: [], total: 0,
+    } as unknown as LibraryResponse);
+    vi.mocked(getMediathek).mockClear();
+    const state = useOverviewState({ timers: shallowRef({} as TimerResponse) });
+    state.openWithPreset({
+      query: "", genre: "krimi", contentGenre: "Krimi|Musik", programType: "Spielfilm|Fernsehfilm",
+      from: "", to: "", minMinutes: "", maxMinutes: "", yearFrom: "", yearTo: "",
+      minRating: "", maxRating: "", minOwnRating: "", maxOwnRating: "",
+      minTmdbRating: "", maxTmdbRating: "", sortField: null, sortDescending: false,
+    });
+    await vi.waitFor(() => {
+      expect(getMediathek).toHaveBeenLastCalledWith(expect.objectContaining({
+        genre: "Krimi|Musik", type: "Spielfilm|Fernsehfilm",
+      }));
+    });
+    expect(getLibrary).toHaveBeenLastCalledWith(expect.objectContaining({
+      genre: "krimi", contentGenre: "Krimi|Musik", programType: "Spielfilm|Fernsehfilm",
+    }));
+    state.clearGlobalFilters();
+    expect(state.globalHasFilters.value).toBe(false);
+    expect(state.mediathekFilterActive.value).toBe(false);
   });
 
   it("filters both the library and the Mediathek when the type filter is set", async () => {

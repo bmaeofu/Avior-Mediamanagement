@@ -127,6 +127,40 @@ describe("useLibraryState content genres", () => {
     vi.mocked(api.getLibrary).mockResolvedValue(libraryResponse([]));
   });
 
+  it("keeps preset alternatives separate from the media path and clears them together", () => {
+    const state = useLibraryState();
+    state.openLibraryWith({
+      query: "", genre: "krimi", contentGenre: "Drama|Krimi", programType: "Spielfilm|Fernsehfilm",
+      from: "", to: "", minMinutes: "", maxMinutes: "", yearFrom: "", yearTo: "",
+      minRating: "", maxRating: "", minOwnRating: "", maxOwnRating: "",
+      minTmdbRating: "", maxTmdbRating: "", sortField: null, sortDescending: false,
+      resolution: null, audio: null, logStatus: null, markStatus: null,
+    }, false);
+    expect(api.getLibrary).toHaveBeenLastCalledWith(expect.objectContaining({
+      kind: "krimi", contentGenre: "Drama|Krimi", programType: "Spielfilm|Fernsehfilm",
+    }));
+    state.clearLibraryFilters();
+    expect(api.getLibrary).toHaveBeenLastCalledWith(expect.objectContaining({
+      kind: null, contentGenre: null, programType: null,
+    }));
+  });
+
+  it("applies and clears multiple series genres independently of the media path", () => {
+    const state = useLibraryState();
+    state.openSeriesWith({
+      query: "", genre: "serie", contentGenre: "Krimi|Drama",
+      minEpisodes: "", maxEpisodes: "", minSeasons: "", maxSeasons: "",
+      sortField: null, sortDescending: false,
+    });
+    expect(api.getLibrarySeries).toHaveBeenLastCalledWith(expect.objectContaining({
+      genre: "serie", contentGenre: "Krimi|Drama",
+    }));
+    state.clearSeriesCatalogFilters();
+    expect(api.getLibrarySeries).toHaveBeenLastCalledWith(expect.objectContaining({
+      genre: null, contentGenre: null,
+    }));
+  });
+
   it("sends the content genre filter separately from the media path", async () => {
     const state = useLibraryState();
     state.libraryGenre.value = "krimi";

@@ -340,6 +340,16 @@ function overviewJump(
       continue;
     }
     switch (field) {
+      case "content_genres": {
+        // Query conditions are conjunctive, unlike alternatives in one select.
+        const genre = String(value ?? "").trim();
+        if (op === "contains" && genre && !genre.includes("|") && !preset.contentGenre) {
+          preset.contentGenre = genre;
+        } else {
+          unsupported.push(field);
+        }
+        break;
+      }
       case "genre": {
         const word = String(value ?? "").trim().toLowerCase();
         if ((op === "contains" || op === "=") && GENRES[word] && !preset.genre) {

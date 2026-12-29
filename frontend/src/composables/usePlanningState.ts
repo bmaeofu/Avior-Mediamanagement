@@ -79,7 +79,6 @@ export function usePlanningState(deps: UsePlanningStateDeps) {
 
   // Filters
   const typeOptions = computed(() => [
-    { title: t("All types"), value: "all" },
     { title: t("Spielfilm"), value: "spielfilm" },
     { title: t("Series only"), value: "series" },
     { title: t("Films only"), value: "films" },

@@ -99,10 +99,14 @@ function yearParam(value: unknown): number | undefined {
   return Number.isInteger(year) && year >= 1888 && year <= 2100 ? year : undefined;
 }
 
+function alternatives(value: unknown): string[] {
+  return typeof value === "string" ? value.split("|").map((part) => part.trim()).filter(Boolean) : [];
+}
+
 function buildFilter(db: Database.Database, query: Record<string, unknown>): { where: string[]; params: Record<string, unknown> } {
   const q = typeof query.q === "string" ? query.q.trim() : "";
   const text = typeof query.text === "string" ? query.text.trim() : "";
-  const genre = typeof query.genre === "string" ? query.genre.trim() : "";
+  const genres = alternatives(query.genre);
   const land = typeof query.land === "string" ? query.land.trim() : "";
   const regisseur = typeof query.regisseur === "string" ? query.regisseur.trim() : "";
   const schauspieler = typeof query.schauspieler === "string" ? query.schauspieler.trim() : "";
@@ -115,7 +119,7 @@ function buildFilter(db: Database.Database, query: Record<string, unknown>): { w
   const imdbMax = numericParam(query.imdb_max);
   const runtimeMin = numericParam(query.runtime_min);
   const runtimeMax = numericParam(query.runtime_max);
-  const medientyp = typeof query.medientyp === "string" ? query.medientyp : "";
+  const mediaTypes = alternatives(query.medientyp);
   // Die Hauptanwendung schickt die Treffer ihrer Marken-Filter als ID-Listen,
   // weil Bewertungen, Watch-Status und Notizen dort liegen.
   const ids = typeof query.ids === "string" ? query.ids.trim() : "";
@@ -134,12 +138,13 @@ function buildFilter(db: Database.Database, query: Record<string, unknown>): { w
     );
     params.text = `%${text}%`;
   }
-  if (/^sci(?:ence)?[\s\p{Pd}]*fi(?:ction)?$/iu.test(genre)) {
-    // TMDb uses both spellings, including the combined TV genre "Sci-Fi & Fantasy".
-    where.push("(m.genres LIKE '%Science Fiction%' OR m.genres LIKE '%Sci-Fi%')");
-  } else if (genre) {
-    where.push("m.genres LIKE @genre");
-    params.genre = `%${genre}%`;
+  if (genres.length) {
+    // Keep TMDb's combined TV genre selectable on its own, but include it for Sci-Fi.
+    const expanded = genres.flatMap((genre) => /^sci(?:ence)?[\s\p{Pd}]*fi(?:ction)?$/iu.test(genre)
+      ? ["Science Fiction", "Sci-Fi", "Sci-Fi & Fantasy"] : [genre]);
+    where.push(`EXISTS (SELECT 1 FROM json_each(m.genres) AS genre
+      WHERE genre.value COLLATE NOCASE IN (SELECT value FROM json_each(@genres)))`);
+    params.genres = JSON.stringify(expanded);
   }
   if (land) {
     where.push("m.land LIKE @land");
@@ -189,9 +194,9 @@ function buildFilter(db: Database.Database, query: Record<string, unknown>): { w
     where.push("m.laufzeit_minuten <= @runtimeMax");
     params.runtimeMax = runtimeMax;
   }
-  if (medientyp === "film" || medientyp === "serie") {
-    where.push("m.medientyp = @medientyp");
-    params.medientyp = medientyp;
+  if (mediaTypes.length) {
+    where.push("m.medientyp IN (SELECT value FROM json_each(@mediaTypes))");
+    params.mediaTypes = JSON.stringify(mediaTypes);
   }
   if (ids) {
     where.push("instr(@ids, ',' || m.tmdb_id || ',') > 0");

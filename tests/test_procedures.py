@@ -3191,6 +3191,31 @@ def test_a_phrase_that_matches_several_series_is_not_merged() -> None:
     assert exact["library"][0]["episode"] == "Die blaue Geranie"
 
 
+def test_library_facet_alternatives_intersect_with_dates_before_paging() -> None:
+    movies = [recording(title) for title in ("Alpha", "Beta", "Gamma", "Delta", "Epsilon")]
+    metadata = {
+        movie.path.as_posix(): {
+            "info_line": f"{form}, Deutschland 2025",
+            "content_genres": f'["{genre}"]',
+            "recorded_at": f"2026-12-{day}T20:15:00",
+        }
+        for movie, form, genre, day in zip(
+            movies,
+            ("Spielfilm", "Fernsehfilm", "Kurzfilm", "Spielfilm", "Fernsehfilm"),
+            ("Krimi", "Drama", "Drama", "Action", "Krimi"),
+            (20, 21, 21, 21, 22),
+            strict=True,
+        )
+    }
+    result = library_search(
+        movies, indexed_metadata=metadata,
+        content_genre="krimi | Drama", program_type="Spielfilm|Fernsehfilm",
+        from_date="2026-12-20", to_date="2026-12-21", offset=1, limit=1,
+    )
+    assert result["total"] == 2
+    assert [row["name"] for row in result["recordings"]] == ["Beta"]
+
+
 def test_library_search_filters_and_sorts_by_program_type() -> None:
     movies = [recording("Spielfilm Eins"), recording("Doku Zwei"), recording("Serie Drei")]
     paths = [movie.path.as_posix() for movie in movies]
@@ -3269,6 +3294,12 @@ def test_library_series_filters_and_sorts_by_content_genre() -> None:
         content_genre="Drama",
     )
     assert [row["name"] for row in filtered["series"]] == ["Alpha"]
+
+    alternatives = library_series(
+        movies, episode_patterns=patterns, indexed_metadata=metadata,
+        content_genre="Krimi|Drama",
+    )
+    assert [row["name"] for row in alternatives["series"]] == ["Alpha"]
 
     ascending = library_series(
         movies,

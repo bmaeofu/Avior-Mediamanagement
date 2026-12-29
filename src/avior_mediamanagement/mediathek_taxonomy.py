@@ -472,6 +472,8 @@ _LIBRARY_CONTENT_GENRE_TYPES: dict[str, tuple[str, ...]] = {
     "Kinder": ("Kinderprogramm",),
     "Bühne": ("Theater/Bühne",),
 }
+# Overview also offers library genres represented only as types in MVW.
+_GENRE_BY_KEY.update({_normalize(label): label for label in _LIBRARY_CONTENT_GENRE_TYPES})
 
 
 def classify_library_metadata(
@@ -507,12 +509,39 @@ def classify_library_metadata(
     return sorted(found_types, key=lambda value: _TYPE_ORDER.get(value, 999))
 
 
+def facet_values(value: str | None) -> set[str]:
+    """Case-insensitive alternatives for library, series and pending filters."""
+    return {part.strip().casefold() for part in (value or "").split("|") if part.strip()}
+
+
+def _canonical_selection(value: object, labels: Mapping[str, str]) -> str | None:
+    selected = []
+    for part in str(value or "").split("|"):
+        label = labels.get(_normalize(part))
+        if label is None:
+            return None
+        if label not in selected:
+            selected.append(label)
+    return "|".join(selected)
+
+
 def canonical_genre(value: object) -> str | None:
-    return _GENRE_BY_KEY.get(_normalize(str(value or "")))
+    return _canonical_selection(value, _GENRE_BY_KEY)
 
 
 def canonical_type(value: object) -> str | None:
-    return _TYPE_BY_KEY.get(_normalize(str(value or "")))
+    return _canonical_selection(value, _TYPE_BY_KEY)
+
+
+def _genre_targets(genre: str | None) -> list[str]:
+    selection = canonical_genre(genre)
+    if not selection:
+        return []
+    return [
+        target
+        for label in selection.split("|")
+        for target in ((label,) if label in _GENRE_ORDER else _LIBRARY_CONTENT_GENRE_TYPES[label])
+    ]
 
 
 def search_terms(
@@ -520,19 +549,21 @@ def search_terms(
     genre: str | None = None,
     program_type: str | None = None,
 ) -> list[str]:
-    """MVW query terms for one selected fixed filter.
+    """MVW query terms for all alternatives in one selected filter.
 
     When both filters are selected the genre supplies the MVW prefilter and the
     local classification enforces both conditions; MVW's query array has no way
     to express two ANDed OR-groups over one field set. A genre prefilter is
     usually the narrower candidate set.
     """
-    target = canonical_genre(genre) if genre else None
-    if target is None and program_type:
-        target = canonical_type(program_type)
-    if target is None:
-        return []
-    return list(_SEARCH_TERMS.get(target) or _TERMS_BY_TARGET.get(target, ()))
+    targets = _genre_targets(genre)
+    if not targets and (types := canonical_type(program_type)):
+        targets = types.split("|")
+    return list(dict.fromkeys(
+        term
+        for target in targets
+        for term in (_SEARCH_TERMS.get(target) or _TERMS_BY_TARGET.get(target, ()))
+    ))
 
 
 def _apply(
@@ -626,15 +657,19 @@ def filter_rows(
     genre: str | None = None,
     program_type: str | None = None,
 ) -> list[dict[str, Any]]:
-    """Keep rows classified with both selected fixed values."""
-    selected = rows
-    if genre:
-        canonical = canonical_genre(genre) or genre
-        selected = [row for row in selected if canonical in (row.get("genres") or [])]
-    if program_type:
-        canonical = canonical_type(program_type) or program_type
-        selected = [row for row in selected if canonical in (row.get("types") or [])]
-    return selected
+    """Match any alternative per field, requiring both fields when selected."""
+    genres = set(_genre_targets(genre))
+    genre_types = genres.difference(_GENRE_ORDER)
+    types = set((canonical_type(program_type) or "").split("|")) if program_type else set()
+    return [
+        row for row in rows
+        if (
+            not genre
+            or not genres.isdisjoint(row.get("genres") or ())
+            or (genre_types and not genre_types.isdisjoint(row.get("types") or ()))
+        )
+        and (not types or not types.isdisjoint(row.get("types") or ()))
+    ]
 
 
 def sort_rows(rows: list[dict[str, Any]], sort: str) -> list[dict[str, Any]]:

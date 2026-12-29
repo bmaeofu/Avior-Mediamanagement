@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, watch } from "vue";
 import ContextAssistant from "../components/ContextAssistant.vue";
+import MultiFilterSelect from "../components/ui/MultiFilterSelect.vue";
 import {
   ConfirmDialog,
   DataTable,
@@ -67,7 +68,11 @@ const activeFilters = computed(() =>
     activeRange(t("Date"), planning.filterFrom, planning.filterTo),
     activeValue(t("Timer plan"), planning.filterTimerPlan, { empty: "all", text: (value) => optionTitle(planning.timerPlanOptions.value, value) }),
     activeRange(t("Duration"), planning.filterMinMinutes, planning.filterMaxMinutes, { unit: "min", more: true }),
-    activeValue(t("Type"), planning.decisionTypeFilter, { empty: "all", text: (value) => optionTitle(planning.typeOptions.value, value), more: true }),
+    activeValue(t("Type"), planning.decisionTypeFilter, {
+      empty: "all",
+      text: (value) => value.split("|").map((key) => optionTitle(planning.typeOptions.value, key)).join(", "),
+      more: true,
+    }),
     activeValue(t("Rule decision"), planning.filterRuleAction, { empty: "all", text: (value) => optionTitle(planning.ruleActionOptions.value, value), more: true }),
   ]),
 );
@@ -384,15 +389,18 @@ const exclusionColumns = computed<DataTableColumn<ExcludedSeries>[]>(() => [
               @update:from="(value) => { planning.filterMinMinutes.value = filterText(value); }"
               @update:to="(value) => { planning.filterMaxMinutes.value = filterText(value); }"
             />
-            <v-select
-              v-model="planning.decisionTypeFilter.value"
+            <MultiFilterSelect
+              :model-value="planning.decisionTypeFilter.value === 'all' ? null : planning.decisionTypeFilter.value"
               :items="planning.typeOptions.value"
               item-title="title"
               item-value="value"
               :label="t('Type')"
+              :placeholder="t('All types')"
               density="compact"
               hide-details
+              clearable
               class="filter-select"
+              @update:model-value="planning.decisionTypeFilter.value = $event ?? 'all'"
             />
             <v-select
               v-model="planning.filterRuleAction.value"

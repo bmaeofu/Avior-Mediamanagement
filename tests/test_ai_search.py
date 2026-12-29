@@ -21,7 +21,7 @@ def _answers(monkeypatch, *replies):
 
     async def answer(endpoint, messages):
         calls.append((endpoint, messages, current_task.get()))
-        return next(responses)
+        return next(responses, None)
 
     monkeypatch.setattr(ai_search.chat, "json_content", answer)
     return calls
@@ -102,7 +102,7 @@ def test_timer_search_rejects_planning_fields_and_invalid_ranges(monkeypatch, fi
 
 def test_search_fallback_and_unsupported(monkeypatch):
     fallback = {**HOST, "model": "second"}
-    calls = _answers(monkeypatch, 'not JSON', '```json\n{"filters":{"contentGenre":"Krimi"},"unsupported":[]}\n```')
+    calls = _answers(monkeypatch, 'not JSON', 'not JSON', '```json\n{"filters":{"contentGenre":"Krimi"},"unsupported":[]}\n```')
     text = "Mehrsprachige Krimis aus Deutschland mit englischer Tonspur"
     previous = current_task.get()
 
@@ -114,7 +114,7 @@ def test_search_fallback_and_unsupported(monkeypatch):
     result = asyncio.run(search())
     assert result["filters"] == {"contentGenre": "Krimi"}
     assert set(result["unsupported"]) == {"Mehrsprachigkeit", "Sprache", "Produktionsland"}
-    assert [(host, label) for host, _, label in calls] == [(HOST, "search"), (fallback, "search")]
+    assert [(host, label) for host, _, label in calls] == [(HOST, "search"), (HOST, "search"), (fallback, "search")]
     assert "2026-12-28" in calls[0][1][0]["content"]
     assert calls[0][1][1] == {"role": "user", "content": text}
 
@@ -142,6 +142,68 @@ def test_movie_db_country_is_supported_but_language_is_not(monkeypatch):
         "movie-db", "Filme aus Deutschland auf Englisch", [HOST], NOW
     ))
     assert result == {"filters": {"land": "Deutschland"}, "unsupported": ["Sprache"]}
+
+
+def test_recording_types_and_local_calendar_days(monkeypatch):
+    calls = _answers(monkeypatch,
+        '{"filters":{"programType":["Spielfilm","invalid"]},"unsupported":[]}',
+        '{"filters":{"programType":["Spielfilm","Fernsehfilm"],"from":"2026-12-21"},"unsupported":[]}')
+    result = asyncio.run(ai_search.parse_search(
+        "library", "Spielfilme und Fernsehfilme aufgenommen die letzten 7 Tage", [HOST], NOW,
+        options={"resolution": ["1280x720"]},
+    ))
+    assert result["filters"] == {"programType": "Spielfilm|Fernsehfilm", "from": "2026-12-22", "to": "2026-12-28"}
+    assert "1280x720" in calls[0][1][0]["content"]
+    assert "programType" in calls[1][1][-1]["content"]
+    assert "invalid" in calls[1][1][-1]["content"]
+
+
+@pytest.mark.parametrize(("phrase", "start", "end"), [
+    ("gestern", "2024-02-29", "2024-02-29"),
+    ("letzten 7 Tage", "2024-02-24", "2024-03-01"),
+    ("letzte Woche", "2024-02-19", "2024-02-25"),
+    ("letzten Monat", "2024-02-01", "2024-02-29"),
+    ("nächsten 3 Tage", "2024-03-01", "2024-03-03"),
+])
+def test_local_ranges_and_genres(monkeypatch, phrase, start, end):
+    _answers(monkeypatch, '{"filters":{"contentGenre":["Drama","Krimi","Drama"]},"unsupported":[]}')
+    result = asyncio.run(ai_search.parse_search(
+        "overview", f"Drama oder Krimi {phrase}", [HOST], datetime(2024, 3, 1)
+    ))
+    assert result["filters"] == {"contentGenre": "Drama|Krimi", "from": start, "to": end}
+
+
+@pytest.mark.parametrize(("view", "key", "values"), [
+    ("mediathek", "type", ["Fernsehfilm", "Spielfilm"]),
+    ("timers", "type", ["series", "spielfilm"]),
+    ("planning", "type", ["films", "series"]),
+    ("movie-db", "medientyp", ["film", "serie"]),
+    ("movie-db", "genre", ["Krimi", "Drama"]),
+    ("series", "contentGenre", ["Drama", "Krimi"]),
+])
+def test_alternatives_preserve_view_options(monkeypatch, view, key, values):
+    _answers(monkeypatch, json.dumps({"filters": {key: values}, "unsupported": []}))
+    result = asyncio.run(ai_search.parse_search(view, "Test", [HOST], NOW))
+    assert result["filters"] == {key: "|".join(values)}
+
+
+def test_tomorrow_includes_future_broadcasts_but_not_title_words(monkeypatch):
+    _answers(monkeypatch, '{"filters":{"channel":"ZDF"},"unsupported":[]}',
+             '{"filters":{"query":"Morgen ist auch noch ein Tag"},"unsupported":[]}')
+    result = asyncio.run(ai_search.parse_search("mediathek", "ZDF morgen", [HOST], NOW))
+    assert result["filters"] == {"channel": "ZDF", "from": "2026-12-29", "to": "2026-12-29", "future": True}
+    title = "Morgen ist auch noch ein Tag"
+    result = asyncio.run(ai_search.parse_search("library", title, [HOST], NOW))
+    assert result["filters"] == {"query": title}
+
+
+def test_correction_is_bounded_and_never_partially_applied(monkeypatch):
+    invalid = '{"filters":{"programType":["Serie","Fake"],"query":"test"},"unsupported":[]}'
+    calls = _answers(monkeypatch, invalid, invalid)
+    with pytest.raises(HTTPException) as error:
+        asyncio.run(ai_search.parse_search("library", "Test", [HOST], NOW))
+    assert error.value.status_code == 502
+    assert len(calls) == 2
 
 
 def test_search_rejects_bad_request_and_reports_no_model():

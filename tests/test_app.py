@@ -5094,6 +5094,58 @@ def test_the_library_row_reports_the_errors_of_its_log(tmp_path) -> None:
     assert asyncio.run(run()) == [0, 3, None]
 
 
+def test_pending_filters_include_genre_and_fallback_type_from_library_copy(tmp_path, monkeypatch):
+    app, _ = _movie_db_app(tmp_path)
+    service = app.state.timer_service
+
+    async def scenario(web):
+        await web.post("/api/auth/login", json={"username": "admin", "password": "startpasswort-1"})
+        path, = _indexed_movies(service, tmp_path, ["Beta"])
+        worker = service.library_metadata_worker
+        worker.apply_rows([{**worker.rows[path], "content_genres": '["TV-Film"]'}])
+        pool_path = tmp_path / "Beta.ts"
+        pool_path.write_bytes(b"recording")
+        pending = MovieFile(
+            path=pool_path, canonical_key=normalize_title("Beta"), aliases=(), year=2020,
+            log_status="pending", metadata=None, duration_seconds=None, width=None,
+            height=None, audio_codecs=(), audio_channels=(), modified=pool_path.stat().st_mtime,
+        )
+        monkeypatch.setattr(service, "pending_movies", lambda: (pending,))
+        response = await web.get("/api/library", params={
+            "pending": True, "content_genre": "Krimi|TV-Film",
+            "program_type": "Spielfilm|Fernsehfilm",
+        })
+        assert response.status_code == 200, response.text
+        row, = response.json()["pending"]
+        assert row["path"] == pool_path.as_posix()
+        assert row["content_genres"] == ["TV-Film"]
+        assert row["program_types"] == ["Fernsehfilm"]
+
+    asyncio.run(_run(app, scenario))
+
+
+def test_pending_facets_use_enriched_genres_before_date_and_page() -> None:
+    from avior_mediamanagement.app import _apply_library_view_filters
+
+    rows = [
+        {"name": name, "content_genres": [genre], "program_types": [form], "recorded_at": day}
+        for name, genre, form, day in [
+            ("Old", "Krimi", "Spielfilm", "2026-12-19"),
+            ("Other", "Action", "Spielfilm", "2026-12-20"),
+            ("Short", "Drama", "Kurzfilm", "2026-12-20"),
+            ("Cinema", "Krimi", "Spielfilm", "2026-12-20"),
+            ("TV", "Drama", "Fernsehfilm", "2026-12-21"),
+        ]
+    ]
+    result = _apply_library_view_filters(
+        {"recordings": rows}, genre=None, content_genre="Drama|Krimi",
+        program_type="Spielfilm|Fernsehfilm", from_date="2026-12-20", to_date="2026-12-21",
+        min_minutes=None, max_minutes=None, offset=1, limit=1,
+    )
+    assert result["total"] == 2
+    assert [row["name"] for row in result["recordings"]] == ["TV"]
+
+
 def test_pending_view_filters_apply_resolution_audio_and_length() -> None:
     from avior_mediamanagement.app import _apply_library_view_filters
 
@@ -6108,6 +6160,46 @@ def test_chat_mediathek_search_passes_topic_and_filters(
     assert body["rows"][0]["types"] == ["Spielfilm"]
     assert (body["returned"], body["limit"], body["total_exact"]) == (1, 5, False)
     assert body["rows"][0]["imdb_rating"] == 7.5
+
+
+def test_mediathek_facet_alternatives_intersect_before_paging(tmp_path, monkeypatch):
+    import avior_mediamanagement.app as app_module
+
+    app, _ = _movie_db_app(tmp_path)
+
+    async def search(_base, _query, **kwargs):
+        rows = [
+            {"title": title, "genres": [genre], "types": [form], "recorded_at": stamp}
+            for title, genre, form, stamp in [
+                ("Early", "Krimi", "Spielfilm", "2026-12-19T22:59:00+00:00"),
+                ("Cinema", "Krimi", "Spielfilm", "2026-12-19T23:00:00+00:00"),
+                ("Short", "Drama", "Kurzfilm", "2026-12-20T08:00:00+00:00"),
+                ("Other", "Action", "Spielfilm", "2026-12-20T10:00:00+00:00"),
+                ("TV", "Drama", "Fernsehfilm", "2026-12-20T22:59:00+00:00"),
+                ("Late", "Drama", "Fernsehfilm", "2026-12-20T23:00:00+00:00"),
+            ]
+        ]
+        return {"rows": rows, "total": len(rows), "returned": len(rows)}
+
+    monkeypatch.setattr(app_module, "search_mediathek", search)
+
+    async def scenario(web):
+        await web.post("/api/auth/login", json={"username": "admin", "password": "startpasswort-1"})
+        params = {
+            "genre": "Krimi|Drama", "type": "Spielfilm|Fernsehfilm",
+            "from_date": "2026-12-20", "to_date": "2026-12-20", "sort": "recorded",
+            "offset": 1, "limit": 1,
+        }
+        for genre in ("Krimi|Drama", "Krimi|TV-Film"):
+            response = await web.get("/api/mediathek", params={**params, "genre": genre})
+            assert response.status_code == 200, response.text
+            assert response.json()["total"] == 2
+            assert [row["title"] for row in response.json()["rows"]] == ["TV"]
+        for field in ("genre", "type"):
+            response = await web.get("/api/mediathek", params={field: params[field] + "|Invalid"})
+            assert response.status_code == 400
+
+    asyncio.run(_run(app, scenario))
 
 
 def test_mediathek_days_are_local_in_both_seasons_and_validate_like_chat(tmp_path, monkeypatch):

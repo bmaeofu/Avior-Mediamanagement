@@ -3,6 +3,7 @@ import { computed, watch } from "vue";
 import type { RedundantExternal } from "../api";
 import AiSearch from "../components/AiSearch.vue";
 import TimerTable from "../components/TimerTable.vue";
+import MultiFilterSelect from "../components/ui/MultiFilterSelect.vue";
 import {
   ConfirmDialog,
   DataTable,
@@ -413,15 +414,18 @@ const capColumns = computed<DataTableColumn<TimerMovieGroup>[]>(() => [
           </div>
 
           <div class="timer-header-controls">
-            <v-select
-              v-model="timers.timerTypeFilter.value"
+            <MultiFilterSelect
+              :model-value="timers.timerTypeFilter.value === 'all' ? null : timers.timerTypeFilter.value"
               :items="planning.typeOptions.value"
               item-title="title"
               item-value="value"
               :label="t('Type')"
+              :placeholder="t('All types')"
               density="compact"
               hide-details
+              clearable
               class="type-filter"
+              @update:model-value="timers.timerTypeFilter.value = $event ?? 'all'"
             />
 
             <v-btn size="small" variant="text" rounded="pill" @click="timers.deleteDuplicatesDialog.value = true">

@@ -17,6 +17,40 @@ const ranges = {
   runtime: { label: "Laufzeit", min: 0, max: 10080, step: 1 },
 };
 
+function selectedValues(raw: string | null) {
+  return [...new Set(raw?.split("|").map((value) => value.trim()).filter(Boolean))];
+}
+
+function MultiFilter({ label, all, options, selected, display = (value) => value, onChange }: {
+  label: string;
+  all: string;
+  options: string[];
+  selected: string[];
+  display?: (value: string) => string;
+  onChange: (values: string[]) => void;
+}) {
+  return (
+    <div className="multi-filter" role="group" aria-label={label}>
+      <select aria-label={label} value={selected.length ? "|" : ""} onChange={(event) => {
+        const value = event.target.value;
+        onChange(value ? [...selected, value] : []);
+      }}>
+        {selected.length > 0 && <option value="|" disabled>{label} ({selected.length})</option>}
+        <option value="">{all}</option>
+        {options.map((value) => (
+          <option key={value} value={value} disabled={selected.includes(value)}>{display(value)}</option>
+        ))}
+      </select>
+      {selected.map((value) => (
+        <button key={value} type="button" aria-label={`${t("Filter entfernen")}: ${display(value)}`}
+          onClick={() => onChange(selected.filter((item) => item !== value))}>
+          {display(value)} <span aria-hidden="true">×</span>
+        </button>
+      ))}
+    </div>
+  );
+}
+
 export default function CollectionPage() {
   useLocale();
   const [movies, setMovies] = useState<Movie[]>([]);
@@ -24,7 +58,17 @@ export default function CollectionPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const [q, setQ] = useState(() => searchParams.get("q") ?? "");
   const [text, setText] = useState(() => searchParams.get("text") ?? "");
-  const [genre, setGenre] = useState(() => searchParams.get("genre") ?? "");
+  const genres = selectedValues(searchParams.get("genre"));
+  const genre = genres.join("|");
+  const mediaTypes = selectedValues(searchParams.get("medientyp"));
+  const medientyp = mediaTypes.join("|");
+
+  function updateSelection(key: "genre" | "medientyp", values: string[]) {
+    const next = new URLSearchParams(searchParams);
+    if (values.length) next.set(key, values.join("|"));
+    else next.delete(key);
+    setSearchParams(next, { replace: true });
+  }
   const [land, setLand] = useState(() => searchParams.get("land") ?? "");
   const [regisseur, setRegisseur] = useState(() => searchParams.get("regisseur") ?? "");
   const [regisseurInput, setRegisseurInput] = useState(
@@ -35,9 +79,6 @@ export default function CollectionPage() {
   );
   const [schauspielerInput, setSchauspielerInput] = useState(
     () => searchParams.get("schauspieler") ?? "",
-  );
-  const [medientyp, setMedientyp] = useState(
-    () => searchParams.get("medientyp") ?? "",
   );
   const [status, setStatus] = useState(() => searchParams.get("status") ?? "");
   const [sort, setSort] = useState(
@@ -168,8 +209,6 @@ export default function CollectionPage() {
     api.count({}).then((c) => setTotal(c.count)).catch(() => {});
   }, []);
 
-  const genres = facets.genres;
-
   /** Nach einer Änderung am Film: den geladenen Bereich neu holen (ohne die Seite zu verlieren). */
   async function aktualisiere() {
     const limit = Math.min(Math.max(movies.length, SEITENGROESSE), 500);
@@ -186,14 +225,12 @@ export default function CollectionPage() {
     }
     setQ("");
     setText("");
-    setGenre("");
     setLand("");
     setRegisseur("");
     setRegisseurInput("");
     setSchauspielerInput("");
     setSchauspieler("");
     setBounds({});
-    setMedientyp("");
     setStatus("");
     setSort("zuletzt_hinzugefuegt");
   }
@@ -202,18 +239,8 @@ export default function CollectionPage() {
     setSearchOpen(false);
     setPendingOpen(tmdbId);
     // Suche auf den hinzugefügten Film setzen, damit er im Grid sichtbar ist
+    resetFilters();
     setQ(titel);
-    setText("");
-    setGenre("");
-    setLand("");
-    setRegisseur("");
-    setRegisseurInput("");
-    setSchauspielerInput("");
-    setSchauspieler("");
-    setBounds({});
-    setMedientyp("");
-    setStatus("");
-    setSort("zuletzt_hinzugefuegt");
   }
 
   const hasFilter =
@@ -239,13 +266,8 @@ export default function CollectionPage() {
       >
         <input placeholder={t("Titel suchen…")} value={q} onChange={(e) => setQ(e.target.value)} />
         <input placeholder={t("Alle Felder durchsuchen…")} value={text} onChange={(e) => setText(e.target.value)} />
-        <select value={genre} onChange={(e) => setGenre(e.target.value)}>
-          <option value="">{t("Alle Genres")}</option>
-          {genre && !genres.includes(genre) && <option value={genre}>{genre}</option>}
-          {genres.map((g) => (
-            <option key={g} value={g}>{g}</option>
-          ))}
-        </select>
+        <MultiFilter label={t("Genre")} all={t("Alle Genres")} options={facets.genres}
+          selected={genres} onChange={(values) => updateSelection("genre", values)} />
         <select value={land} onChange={(e) => setLand(e.target.value)}>
           <option value="">{t("Alle Länder")}</option>
           {land && !facets.laender.includes(land) && <option value={land}>{land}</option>}
@@ -304,11 +326,9 @@ export default function CollectionPage() {
         {range("tmdb")}
         {range("imdb")}
         {range("rating")}
-        <select value={medientyp} onChange={(e) => setMedientyp(e.target.value)}>
-          <option value="">{t("Filme & Serien")}</option>
-          <option value="film">{t("Filme")}</option>
-          <option value="serie">{t("Serien")}</option>
-        </select>
+        <MultiFilter label={t("Medientyp")} all={t("Filme & Serien")} options={["film", "serie"]}
+          selected={mediaTypes} onChange={(values) => updateSelection("medientyp", values)}
+          display={(value) => value === "film" ? t("Filme") : value === "serie" ? t("Serien") : value} />
         <select value={status} onChange={(e) => setStatus(e.target.value)}>
           <option value="">{t("Jeder Status")}</option>
           <option value="neu">{t("Neu")}</option>
@@ -381,7 +401,7 @@ export default function CollectionPage() {
             setDetail(null);
           }}
           onSelectGenre={(g) => {
-            setGenre(g);
+            updateSelection("genre", [g]);
             setDetail(null);
           }}
           onSelectLand={(l) => {

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, watch } from "vue";
 import SearchHelp from "../components/SearchHelp.vue";
+import MultiFilterSelect, { multiFilterText } from "../components/ui/MultiFilterSelect.vue";
 import MediathekResultsTable from "../components/MediathekResultsTable.vue";
 import {
   DataTable,
@@ -45,11 +46,11 @@ function markText(value: string | null): string {
 const activeFilters = computed(() => {
   const after = overview.onGlobalFilter;
   return setFilters([
-    activeValue(t("Genre"), overview.libraryContentGenre, { after }),
+    activeValue(t("Genre"), overview.libraryContentGenre, { text: multiFilterText, after }),
     activeValue(t("Status"), overview.globalMarkStatus, { text: markText, after }),
     activeRange(t("Recorded"), overview.globalFrom, overview.globalTo, { after }),
     activeValue(t("Media path"), overview.globalGenre, { more: true, after }),
-    activeValue(t("Type"), overview.globalMediathekType, { more: true, after }),
+    activeValue(t("Type"), overview.globalMediathekType, { text: multiFilterText, more: true, after }),
     activeValue(t("Resolution"), overview.globalResolution, { more: true, after }),
     activeValue(t("Audio"), overview.globalAudio, { more: true, after }),
     activeRange(t("Duration"), overview.globalMinMinutes, overview.globalMaxMinutes, { unit: "min", more: true, after }),
@@ -385,7 +386,7 @@ function onMediathekSort(field: string): void {
           :loading="overview.globalLoading.value"
           @update:model-value="overview.onGlobalQuery"
         />
-        <v-select
+        <MultiFilterSelect
           v-model="overview.libraryContentGenre.value"
           :items="overview.globalContentGenres.value"
           :label="t('Genre')"
@@ -436,7 +437,7 @@ function onMediathekSort(field: string): void {
             clearable
             @update:model-value="overview.onGlobalFilter"
           />
-          <v-select
+          <MultiFilterSelect
             v-model="overview.globalMediathekType.value"
             :items="overview.globalProgramTypes.value"
             :label="t('Type')"

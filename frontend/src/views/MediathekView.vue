@@ -8,6 +8,7 @@ import {
   StatusPill,
   TablePager,
 } from "../components/ui";
+import MultiFilterSelect, { multiFilterText } from "../components/ui/MultiFilterSelect.vue";
 import MediathekResultsTable from "../components/MediathekResultsTable.vue";
 import {
   getMediathek,
@@ -70,10 +71,10 @@ const pageCount = computed(() => Math.max(1, Math.ceil(total.value / limit.value
 const activeFilters = computed(() =>
   setFilters([
     activeValue(t("Channel"), channel),
-    activeValue(t("Genre"), genre),
+    activeValue(t("Genre"), genre, { text: multiFilterText }),
     activeRange(t("Aired"), fromDate, toDate),
     activeValue(t("Topic"), topic, { more: true }),
-    activeValue(t("Type"), type, { more: true }),
+    activeValue(t("Type"), type, { text: multiFilterText, more: true }),
     activeRange(t("Duration"), minMinutes, maxMinutes, { unit: "min", more: true }),
     activeRange(t("IMDb"), minRating, maxRating, { empty: null, after: () => search(true), more: true }),
     activeValue(t("Include upcoming"), future, { empty: false, text: () => t("Yes"), more: true }),
@@ -335,7 +336,7 @@ onMounted(() => {
           clearable
           class="filter-medium"
         />
-        <v-select
+        <MultiFilterSelect
           v-model="genre"
           :items="genres"
           :label="t('Genre')"
@@ -363,7 +364,7 @@ onMounted(() => {
             hide-no-data
             class="filter-medium"
           />
-          <v-select
+          <MultiFilterSelect
             v-model="type"
             :items="types"
             :label="t('Type')"

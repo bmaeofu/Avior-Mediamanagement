@@ -277,7 +277,11 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
   async function rescanWhenEmpty(sequence: number): Promise<void> {
     const result = libraryResult.value;
     if (!result || result.total > 0 || (result.pending ?? []).length) return;
-    const key = `${libraryQuery.value}|${libraryGenre.value}|${libraryContentGenre.value}|${libraryProgramType.value}|${libraryResolution.value}|${libraryAudio.value}|${libraryStatus.value}|${libraryMarkStatus.value}|${libraryMinRating.value}|${libraryMaxRating.value}`;
+    const key = JSON.stringify([
+      libraryQuery.value, libraryGenre.value, libraryContentGenre.value, libraryProgramType.value,
+      libraryResolution.value, libraryAudio.value, libraryStatus.value, libraryMarkStatus.value,
+      libraryMinRating.value, libraryMaxRating.value,
+    ]);
     if (libraryAutoScanned.value === key) return;
     libraryAutoScanned.value = key;
     if ((await rescanLibraryRoots(TRANSCODED_ROOTS, true)) && sequence === librarySequence) {

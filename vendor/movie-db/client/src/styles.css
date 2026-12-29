@@ -76,6 +76,12 @@ input, select, textarea {
 
 .filterbar { display: flex; gap: 0.5rem; flex-wrap: wrap; margin-bottom: 0.4rem; }
 .filterbar > input { flex: 1; min-width: 180px; }
+.multi-filter { display: flex; flex-wrap: wrap; gap: 0.3rem; max-width: 100%; }
+.multi-filter select { max-width: 100%; }
+.multi-filter button {
+  overflow-wrap: anywhere; padding: 0.4rem 0.55rem; background: #23392d; color: #b9edc3;
+}
+.multi-filter button span { margin-left: 0.25rem; }
 .range-filter { position: relative; display: flex; }
 .range-trigger {
   position: relative; text-align: left; min-width: 7.5rem; width: 100%; white-space: nowrap;

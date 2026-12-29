@@ -512,6 +512,21 @@ def test_taxonomy_filters_and_sorts_rows_with_missing_values_last() -> None:
     ]
 
 
+def test_mediathek_facet_terms_form_one_upstream_or_group() -> None:
+    queries, _, _ = build_mediathek_queries("", program_type="Spielfilm|Fernsehfilm")
+    terms = [entry["query"] for entry in queries]
+    assert {"Kinofilm", "Fernsehspiel"} <= set(terms)
+    assert len(terms) == len(set(terms))
+    assert len({tuple(entry["fields"]) for entry in queries}) == 1
+
+    queries, _, _ = build_mediathek_queries(
+        "", genre="Krimi|Musik", program_type="Spielfilm|Fernsehfilm",
+    )
+    terms = {entry["query"] for entry in queries}
+    assert {"Krimi", "Musiksendung"} <= terms
+    assert "Fernsehspiel" not in terms
+
+
 def test_search_mediathek_forwards_fixed_filters_and_classifies_rows() -> None:
     seen: dict[str, object] = {}
 

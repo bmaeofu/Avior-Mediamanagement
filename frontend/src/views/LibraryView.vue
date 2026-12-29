@@ -3,6 +3,7 @@ import { computed, watch } from "vue";
 import ContextAssistant from "../components/ContextAssistant.vue";
 import PlaybackTarget from "../components/PlaybackTarget.vue";
 import SearchHelp from "../components/SearchHelp.vue";
+import MultiFilterSelect, { multiFilterText } from "../components/ui/MultiFilterSelect.vue";
 import {
   DataTable,
   EmptyState,
@@ -121,11 +122,11 @@ function markText(value: string | null): string {
 const activeLibraryFilters = computed(() => {
   const after = () => void library.loadLibrary(true);
   return setFilters([
-    activeValue(t("Genre"), library.libraryContentGenre, { after }),
+    activeValue(t("Genre"), library.libraryContentGenre, { text: multiFilterText, after }),
     activeValue(t("Status"), library.libraryMarkStatus, { text: markText, after }),
     activeRange(t("Recorded"), library.libraryFrom, library.libraryTo, { after }),
     activeValue(t("Media path"), library.libraryGenre, { more: true, after }),
-    activeValue(t("Type"), library.libraryProgramType, { more: true, after }),
+    activeValue(t("Type"), library.libraryProgramType, { text: multiFilterText, more: true, after }),
     activeValue(t("Resolution"), library.libraryResolution, { more: true, after }),
     activeValue(t("Audio"), library.libraryAudio, { more: true, after }),
     activeRange(t("Duration"), library.libraryMinMinutes, library.libraryMaxMinutes, { unit: "min", more: true, after }),
@@ -140,7 +141,7 @@ const activeLibraryFilters = computed(() => {
 const activeSeriesFilters = computed(() => {
   const after = library.onSeriesCatalogFilterChange;
   return setFilters([
-    activeValue(t("Genre"), library.seriesCatalogContentGenre, { after }),
+    activeValue(t("Genre"), library.seriesCatalogContentGenre, { text: multiFilterText, after }),
     activeValue(t("Status"), library.seriesCatalogMarkStatus, { text: markText, after }),
     activeRange(t("Recorded"), library.seriesCatalogFrom, library.seriesCatalogTo, { after }),
     activeValue(t("Media path"), library.seriesCatalogGenre, { more: true, after }),
@@ -575,7 +576,7 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
             @update:search="(value) => library.refreshLibrarySuggestions(value ?? '')"
             @keyup.enter="library.loadLibrary(true)"
           />
-          <v-combobox
+          <MultiFilterSelect
             v-model="library.libraryContentGenre.value"
             :items="library.libraryContentGenreOptions.value"
             :label="t('Genre')"
@@ -626,7 +627,7 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
               clearable
               @update:model-value="library.loadLibrary(true)"
             />
-            <v-select
+            <MultiFilterSelect
               v-model="library.libraryProgramType.value"
               :items="library.libraryProgramTypes.value"
               :label="t('Type')"
@@ -1281,7 +1282,7 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
             prepend-inner-icon="mdi-magnify"
             @update:model-value="library.onSeriesCatalogQuery"
           />
-          <v-combobox
+          <MultiFilterSelect
             v-model="library.seriesCatalogContentGenre.value"
             :items="library.seriesCatalogResult.value?.content_genre_options ?? []"
             :label="t('Genre')"

@@ -3810,6 +3810,8 @@ def _apply_library_view_filters(
     result: dict[str, object],
     *,
     genre: str | None,
+    content_genre: str | None = None,
+    program_type: str | None = None,
     from_date: str | None,
     to_date: str | None,
     min_minutes: int | None,
@@ -3819,13 +3821,17 @@ def _apply_library_view_filters(
     limit: int,
     offset: int,
 ) -> dict[str, object]:
-    """Filter the enriched rows by what only the log beside a recording knows.
+    """Filter pending rows after matching library copies and reading log data.
 
     The rows arrive with their airing date, length and genre filled; a row without
     a value cannot satisfy a question about it and drops out, the rule the client
     applied while it filtered the loaded page itself.
     """
     genre_needle = (genre or "").strip().casefold()
+    content_genres = mediathek_taxonomy.facet_values(content_genre)
+    program_types = mediathek_taxonomy.facet_values(
+        mediathek_taxonomy.canonical_type(program_type) or program_type
+    )
     resolution_needle = (resolution or "").strip().casefold()
     audio_needle = (audio or "").strip().casefold()
     rows = [row for row in result.get("recordings", []) if isinstance(row, dict)]
@@ -3835,6 +3841,14 @@ def _apply_library_view_filters(
             row_genre = str(row.get("genre") or "").casefold()
             if genre_needle not in row_genre:
                 continue
+        if content_genres and content_genres.isdisjoint(
+            map(str.casefold, row.get("content_genres") or ())
+        ):
+            continue
+        if program_types and program_types.isdisjoint(
+            map(str.casefold, row.get("program_types") or ())
+        ):
+            continue
         if resolution_needle:
             if str(row.get("resolution") or "").casefold() != resolution_needle:
                 continue
@@ -3863,14 +3877,6 @@ def _apply_library_view_filters(
     result["recordings"] = kept[start : start + bounded]
     result["total"] = len(kept)
     result["returned"] = len(result["recordings"])
-    if result.get("truncated") or len(rows) >= 500:
-        # The window contained 500 candidates; a broader question than that is answered
-        # from the first 500 and the caller says so.
-        result["hint"] = (
-            "Die Liste nennt die Jahre, die der Index kennt. Aufgenommen-Datum, "
-            "Länge, Auflösung und Audio stammen aus dem Log; deshalb prüft der Dienst dafür höchstens 500 "
-            "Treffer. Grenze die Suche ein, um mehr zu sehen."
-        )
     return result
 
 
@@ -6038,6 +6044,7 @@ def create_app(
         metadata_filter = bool(
             kind
             or genre
+            or content_genre
             or program_type
             or log_status
             or from_date
@@ -6160,24 +6167,23 @@ def create_app(
             series_context = (
                 (*movies, *pending_movies) if "series:" in q.casefold() else None
             )
-            pending_view_filter = bool(
+            pending_log_filter = bool(
                 from_date
                 or to_date
                 or resolution
                 or audio
-                or program_type
                 or min_minutes is not None
                 or max_minutes is not None
             )
+            pending_view_filter = bool(pending_log_filter or content_genre or program_type)
             pending_result = await asyncio.to_thread(
                 procedures_module.library_search,
                 pending_movies,
                 query=q,
                 kind=kind,
                 genre_filter=genre,
-                content_genre=content_genre,
-                program_type=program_type,
-                limit=500 if pending_view_filter else limit,
+                # The matching library copy supplies pending genres and fallback types.
+                limit=None if pending_view_filter else limit,
                 offset=0 if pending_view_filter else offset,
                 root=root,
                 log_status=log_status,
@@ -6191,37 +6197,11 @@ def create_app(
             )
             if pending_result.get("recordings"):
                 def enrich_pending_rows() -> list[dict[str, object]]:
-                    pending_rows = service.with_play_links(
-                        service.with_quality(
-                            {"recordings": pending_result["recordings"]}, mark_user
-                        )
-                    )["recordings"]
+                    pending_rows = pending_result["recordings"]
                     pending_by_path = {movie.path.as_posix(): movie for movie in pending_movies}
                     for row in pending_rows:
-                        if not isinstance(row, dict):
-                            continue
                         row["pending"] = True
                         candidate = pending_by_path.get(str(row.get("path") or ""))
-                        if candidate is not None:
-                            facts = service.log_facts(candidate.path)
-                            row["audio"] = (
-                                None
-                                if facts is None or facts.multichannel is None
-                                else ("5.1" if facts.multichannel else "2.0")
-                            )
-                        current_recorded_at = row.get("recorded_at")
-                        if candidate is not None and (
-                            not current_recorded_at
-                            or (
-                                isinstance(current_recorded_at, str)
-                                and len(current_recorded_at) == 10
-                            )
-                        ):
-                            recorded_at = sidecar_recorded_at(candidate.path) or log_recorded_at(
-                                candidate.path
-                            )
-                            if recorded_at:
-                                row["recorded_at"] = recorded_at
                         matches: dict[str, MovieFile] = {}
                         if candidate is not None and library is not None:
                             # The pending row uses the same Avior output-name keys as
@@ -6260,10 +6240,31 @@ def create_app(
                             row["content_genres"] = _pending_content_genres(
                                 matches, service.library_metadata_worker.rows
                             )
+                            if row["content_genres"] and not row.get("program_types"):
+                                row["program_types"] = mediathek_taxonomy.classify_library_metadata(
+                                    content_genres=row["content_genres"]
+                                )
+
+                    def add_pending_quality() -> None:
+                        service.with_quality({"recordings": pending_rows}, mark_user)
+                        # Pending audio is the recording log's layout, not a probe estimate.
+                        for row in pending_rows:
+                            facts = service.log_facts(pending_by_path[row["path"]].path)
+                            row["audio"] = (
+                                None
+                                if facts is None or facts.multichannel is None
+                                else ("5.1" if facts.multichannel else "2.0")
+                            )
+
+                    # Only log-based filters require probing candidates outside the page.
+                    if pending_log_filter:
+                        add_pending_quality()
                     if pending_view_filter:
                         filtered_pending = _apply_library_view_filters(
                             {"recordings": pending_rows},
                             genre=None,
+                            content_genre=content_genre,
+                            program_type=program_type,
                             from_date=from_date,
                             to_date=to_date,
                             min_minutes=min_minutes,
@@ -6278,7 +6279,9 @@ def create_app(
                             for row in filtered_pending["recordings"]
                             if isinstance(row, dict)
                         ]
-                    return pending_rows
+                    if not pending_log_filter:
+                        add_pending_quality()
+                    return service.with_play_links({"recordings": pending_rows})["recordings"]
 
                 result["pending"] = await asyncio.to_thread(enrich_pending_rows)
         # The genre filter must offer the whole index, not the rows of this page.
@@ -7390,7 +7393,39 @@ def create_app(
         titles = await _title_results(endpoints, messages, "titles")
         return [title.strip()[:120] for title in titles if isinstance(title, str) and title.strip()][:5]
 
-    register_ai_search(app, service, auth, chat_endpoints)
+    async def search_options(view: str, request: Request) -> dict[str, Sequence[str]]:
+        # Offer the same facets as the controls. Never send recordings, account
+        # marks, raw sidecars or the film database's full cast list to a model.
+        if view in {"library", "overview", "series"}:
+            index = service.library_metadata
+            options = {"contentGenre": await asyncio.to_thread(index.content_genres)}
+            if view != "series":
+                options["resolution"] = await asyncio.to_thread(index.resolutions)
+                options["audio"] = await asyncio.to_thread(index.audios)
+            return options
+        if view in {"timers", "planning"}:
+            return {"channel": [channel.name for channel in service.config.channels if channel.name]}
+        if view == "mediathek":
+            try:
+                channels = await fetch_mediathek_options(mediathek_base_url(), "channels")
+            except (MediathekError, httpx.HTTPError):
+                return {}
+            return {"channel": channels}
+        if view == "movie-db":
+            user = auth.current_user(request)
+            if user is not None:
+                try:
+                    response = await movie_db_client().get(
+                        "/api/collection/facets", headers=auth.movie_db_user_headers(user), timeout=5
+                    )
+                    response.raise_for_status()
+                    facets = response.json()
+                except (httpx.HTTPError, ValueError):
+                    return {}
+                return {"genre": facets["genres"], "land": facets["laender"]}
+        return {}
+
+    register_ai_search(app, service, auth, chat_endpoints, search_options)
     register_assistants(app, service, auth, chat_endpoints)
     register_rule_assistant(app, service, auth, chat_endpoints)
     llm_metrics.register_diagnostics(app, service, auth)

@@ -118,6 +118,8 @@ const EN_TEXTS: Record<string, string> = {
   "Titel suchen…": "Search title…",
   "Alle Felder durchsuchen…": "Search all fields…",
   "Alle Genres": "All genres",
+  "Genre": "Genre",
+  "Medientyp": "Media type",
   "Alle Länder": "All countries",
   "Regisseur suchen…": "Search director…",
   "Schauspieler suchen…": "Search actor…",

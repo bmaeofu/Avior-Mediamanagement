@@ -24,6 +24,22 @@ describe("queryJumpFor", () => {
     expect(jump.preset.genre).toBe("krimi");
   });
 
+  it("keeps a content genre separate from the Overview media path without turning AND into OR", () => {
+    const jump = queryJumpFor(call({
+      source: "library",
+      filter: [
+        { field: "genre", op: "=", value: "spielfilm" },
+        { field: "content_genres", op: "contains", value: "Krimi" },
+        { field: "content_genres", op: "contains", value: "Drama" },
+      ],
+    }));
+    expect(jump).toMatchObject({
+      target: "overview",
+      preset: { genre: "spielfilm", contentGenre: "Krimi" },
+      unsupported: ["content_genres"],
+    });
+  });
+
   it("maps duration bounds and a recorded date range", () => {
     const jump = queryJumpFor(
       call({
@@ -273,6 +289,21 @@ describe("queryJumpFor", () => {
       queryJumpFor({ name: "lookup", arguments: { q: "x" } }),
     ).toBeNull();
     expect(queryJumpFor(call({ source: "unknown" }))).toBeNull();
+  });
+
+  it("preserves both groups of alternatives in a library_search jump", () => {
+    expect(toolJumpFor({
+      name: "library_search",
+      arguments: {
+        kind: "krimi",
+        content_genre: "Drama|Thriller",
+        program_type: "Spielfilm|Fernsehfilm",
+      },
+    })).toMatchObject({
+      target: "library",
+      preset: { genre: "krimi", contentGenre: "Drama|Thriller", programType: "Spielfilm|Fernsehfilm" },
+      unsupported: [],
+    });
   });
 
   it("maps library_search filters onto the Media Library view", () => {

@@ -2603,7 +2603,7 @@ def library_search(
     query: str = "",
     exact_title: str | None = None,
     kind: str | None = None,
-    limit: int = 50,
+    limit: int | None = 50,
     offset: int = 0,
     root: str | None = None,
     log_status: str | None = None,
@@ -2917,10 +2917,10 @@ def library_search(
         found[:] = [movie for _value, movie in present_values] + missing
 
     genre_needle = (genre_filter or "").strip().casefold()
-    program_type_needle = (
-        mediathek_taxonomy.canonical_type(program_type)
-        or (program_type or "").strip()
-    ).casefold()
+    content_genres = mediathek_taxonomy.facet_values(content_genre)
+    program_types = mediathek_taxonomy.facet_values(
+        mediathek_taxonomy.canonical_type(program_type) or program_type
+    )
     resolution_needle = (resolution_filter or "").strip().casefold()
     audio_needle = (audio_filter or "").strip().casefold()
     date_from = (from_date or "").strip()
@@ -2935,14 +2935,12 @@ def library_search(
         and matches_kind(movie)
         and (not genre_needle or genre_needle in genre_for(movie).casefold())
         and (
-            not content_genre
-            or content_genre.casefold()
-            in {value.casefold() for value in content_genres_for(movie)}
+            not content_genres
+            or not content_genres.isdisjoint(map(str.casefold, content_genres_for(movie)))
         )
         and (
-            not program_type_needle
-            or program_type_needle
-            in {value.casefold() for value in program_types_for(movie)}
+            not program_types
+            or not program_types.isdisjoint(map(str.casefold, program_types_for(movie)))
         )
         and (
             not resolution_needle
@@ -3074,7 +3072,8 @@ def library_search(
         found.sort(key=lambda movie: name_sort_key(movie.path.stem), reverse=True)
     else:
         found.sort(key=lambda movie: name_sort_key(movie.path.stem))
-    bounded = max(1, min(limit, 500))
+    # Pending rows need their library matches and log data before paging.
+    bounded = len(found) if limit is None else max(1, min(limit, 500))
     start = max(0, offset)
     # The scan remains name-only. Sidecar metadata is added in the background;
     # count only known genre rows; do not treat every title as classified.
@@ -3450,6 +3449,7 @@ def filter_series_catalog(
     # else, so a pasted name with two spaces still matches.
     name_needle = " ".join((name_filter or "").split()).casefold()
     genre_needle = (genre_filter or "").strip().casefold()
+    content_genres = mediathek_taxonomy.facet_values(content_genre)
     date_from = (from_date or "").strip()
     date_to = (to_date or "").strip()
 
@@ -3541,11 +3541,8 @@ def filter_series_catalog(
         )
         and (not name_needle or name_needle in str(row["name"]).casefold())
         and (
-            not content_genre
-            or content_genre.casefold()
-            in {
-                str(value).casefold() for value in (row.get("content_genres") or ())
-            }
+            not content_genres
+            or not content_genres.isdisjoint(map(str.casefold, row.get("content_genres") or ()))
         )
         and (
             not record_filters_active

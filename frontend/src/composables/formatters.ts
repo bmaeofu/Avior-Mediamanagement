@@ -125,16 +125,22 @@ export const RATING_FILTER_OPTIONS: string[] = Array.from({ length: 101 }, (_, i
   (index / 10).toFixed(1),
 );
 
-export type ProgrammeTypeFilter = "all" | "series" | "films" | "spielfilm";
+/** "all" or pipe-separated programme kinds shared by timer and planning presets. */
+export type ProgrammeTypeFilter = string;
+
+// Test whole keys without splitting the selection for every row.
+const SERIES_TYPE = /(?:^|\|)series(?:\||$)/;
+const FILMS_TYPE = /(?:^|\|)films(?:\||$)/;
+const SPIELFILM_TYPE = /(?:^|\|)spielfilm(?:\||$)/;
 
 export function matchesTypeFilter(
   isSeries: boolean,
   filter: ProgrammeTypeFilter,
   isSpielfilm = false,
 ): boolean {
-  if (filter === "all") return true;
-  if (filter === "spielfilm") return isSpielfilm;
-  return filter === "series" ? isSeries : !isSeries;
+  return filter === "all" ||
+    (isSeries ? SERIES_TYPE : FILMS_TYPE).test(filter) ||
+    (isSpielfilm && SPIELFILM_TYPE.test(filter));
 }
 
 export function decisionKey(item: DecisionResult): string {

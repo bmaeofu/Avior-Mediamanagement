@@ -64,37 +64,6 @@ export const GLOBAL_GENRES = [
   "unterhaltung",
 ] as const;
 
-const MEDIATHEK_GENRES: Record<string, true> = {
-  Action: true,
-  Abenteuer: true,
-  Animation: true,
-  Biografie: true,
-  Dokumentarfilm: true,
-  Drama: true,
-  Familie: true,
-  Fantasy: true,
-  Historie: true,
-  Horror: true,
-  Komödie: true,
-  Kriegsfilm: true,
-  Krimi: true,
-  Liebesfilm: true,
-  Mystery: true,
-  Satire: true,
-  "Science Fiction": true,
-  Thriller: true,
-  Western: true,
-};
-
-const CONTENT_GENRE_TO_MEDIATHEK_TYPE: Record<string, string> = {
-  "TV-Film": "Fernsehfilm",
-  Musik: "Musiksendung",
-  Unterhaltung: "Unterhaltung",
-  Sport: "Sport",
-  Kinder: "Kinderprogramm",
-  Bühne: "Theater/Bühne",
-};
-
 const GLOBAL_SERVER_SORTED: readonly GlobalSortField[] = [
   "name",
   "episode",
@@ -291,29 +260,11 @@ export function useOverviewState(deps: UseOverviewStateDeps) {
       Boolean(globalMarkStatus.value),
   );
 
-  function mediathekSelection(): { genre: string | null; type: string | null } {
-    const value = trimmed(libraryContentGenre.value);
-    let genre: string | null = null;
-    let derivedType: string | null = null;
-    if (value) {
-      if (MEDIATHEK_GENRES[value]) {
-        genre = value;
-      } else if (CONTENT_GENRE_TO_MEDIATHEK_TYPE[value]) {
-        derivedType = CONTENT_GENRE_TO_MEDIATHEK_TYPE[value];
-      }
-    }
-    return {
-      genre,
-      type: trimmed(globalMediathekType.value) || derivedType,
-    };
-  }
-
   const mediathekFilterActive = computed(() => {
-    const selection = mediathekSelection();
     return Boolean(
       trimmed(globalQuery.value) ||
-        selection.genre ||
-        selection.type ||
+        libraryContentGenre.value ||
+        globalMediathekType.value ||
         trimmed(globalMinMinutes.value) ||
         trimmed(globalMaxMinutes.value) ||
         trimmed(globalMinRating.value) ||
@@ -525,7 +476,6 @@ export function useOverviewState(deps: UseOverviewStateDeps) {
       const maxRating = trimmed(globalMaxRating.value) ? Number(globalMaxRating.value) : null;
       const libraryActive = Boolean(needle || libraryFiltersActive.value);
       const mediathekActive = mediathekFilterActive.value;
-      const mediathekFilter = mediathekSelection();
       const [libraryOutcome, mediathekOutcome] = await Promise.allSettled([
         libraryActive
           ? getLibrary({
@@ -574,8 +524,10 @@ export function useOverviewState(deps: UseOverviewStateDeps) {
               maxRating,
               fromDate: globalFrom.value || null,
               toDate: globalTo.value || null,
-              genre: mediathekFilter.genre,
-              type: mediathekFilter.type,
+              // The server maps genre aliases such as Musik to types within
+              // the genre OR group, independently of explicit type filters.
+              genre: libraryContentGenre.value || null,
+              type: trimmed(globalMediathekType.value) || null,
             })
           : Promise.resolve(null),
       ]);

@@ -124,10 +124,10 @@ def build_mediathek_queries(
     # sharing a field set with OR. The fixed genre/type aliases therefore form
     # one OR-group over topic/title/description; a selected channel, topic or
     # free-text query stays in its own group and still narrows the result.
-    for term in taxonomy.search_terms(genre=genre, program_type=program_type):
-        entry = {"fields": list(TAXONOMY_FIELDS), "query": term}
-        if entry not in queries:
-            queries.append(entry)
+    queries.extend(
+        {"fields": list(TAXONOMY_FIELDS), "query": term}
+        for term in taxonomy.search_terms(genre=genre, program_type=program_type)
+    )
     return queries, excludes, warnings
 
 

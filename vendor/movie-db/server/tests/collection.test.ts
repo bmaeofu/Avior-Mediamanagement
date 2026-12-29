@@ -194,6 +194,32 @@ describe("Sammlung", () => {
     expect(typ.body.map((m: any) => m.tmdb_id)).toEqual([1399]);
   });
 
+  it("combines genre and media type alternatives before counting and paging", async () => {
+    db.prepare(`UPDATE movies SET genres = '["Sci-Fi & Fantasy","Drama"]' WHERE tmdb_id = 1399`).run();
+    const filters = { genre: " Drama |SciFi||Drama", medientyp: "film|serie", sort: "jahr" };
+    const list = await request(app).get("/api/collection").query(filters).set(anna).expect(200);
+    expect(list.body.map((movie: TmdbMovie) => movie.tmdb_id)).toEqual([157336, 1399]);
+    const page = await request(app).get("/api/collection")
+      .query({ ...filters, limit: 1, offset: 1 }).set(anna).expect(200);
+    expect(page.body.map((movie: TmdbMovie) => movie.tmdb_id)).toEqual([1399]);
+    const count = await request(app).get("/api/collection/count").query(filters).set(anna).expect(200);
+    expect(count.body.count).toBe(2);
+  });
+
+  it.each([
+    ["Action|Drama", "film|unknown", [27205]],
+    ["unknown|Drama", "serie", [1399]],
+    ["Drama", "unknown", []],
+    ["Act", "film", []],
+    ["%|unknown", "film|serie", []],
+  ] as const)("matches exact alternatives for genre=%s and medientyp=%s", async (genre, medientyp, expected) => {
+    const filters = { genre, medientyp };
+    const list = await request(app).get("/api/collection").query(filters).set(anna).expect(200);
+    expect(list.body.map((movie: TmdbMovie) => movie.tmdb_id)).toEqual(expected);
+    const count = await request(app).get("/api/collection/count").query(filters).set(anna).expect(200);
+    expect(count.body.count).toBe(expected.length);
+  });
+
   it("filtert mit ids und exclude_ids und sortiert nach order_ids", async () => {
     const nur = await request(app).get("/api/collection?ids=27205,157336").set(anna);
     expect(nur.body.map((m: any) => m.tmdb_id).sort()).toEqual([157336, 27205]);

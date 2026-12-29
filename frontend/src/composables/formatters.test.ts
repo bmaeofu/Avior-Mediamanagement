@@ -14,6 +14,19 @@ describe("canonicalGenreFromBucket", () => {
 });
 
 describe("matchesTypeFilter", () => {
+  it("accepts either selected type without including other films", () => {
+    expect(matchesTypeFilter(true, "series|spielfilm", false)).toBe(true);
+    expect(matchesTypeFilter(false, "series|spielfilm", true)).toBe(true);
+    expect(matchesTypeFilter(false, "series|spielfilm", false)).toBe(false);
+    expect(matchesTypeFilter(true, "films|spielfilm", false)).toBe(false);
+    expect(matchesTypeFilter(true, "films|spielfilm", true)).toBe(true);
+  });
+
+  it("shows all programmes after clearing the type selection", () => {
+    expect(matchesTypeFilter(true, "all")).toBe(true);
+    expect(matchesTypeFilter(false, "all")).toBe(true);
+  });
+
   it("filters Spielfilm by the server-classified programme kind", () => {
     expect(matchesTypeFilter(true, "spielfilm", true)).toBe(true);
     expect(matchesTypeFilter(false, "spielfilm", false)).toBe(false);
