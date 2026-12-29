@@ -1189,6 +1189,8 @@ export const de: Record<string, string> = {
   "Runtime diff": "Laufzeitdiff.",
   "NFO status": "NFO-Status",
   Recommendation: "Empfehlung",
+  "All recommendations": "Alle Empfehlungen",
+  "No recommendation": "Ohne Empfehlung",
   Recommendations: "Empfehlungen",
   "Recommendations {progress}": "Empfehlungen {progress}",
   "NFO ok": "NFO in Ordnung",

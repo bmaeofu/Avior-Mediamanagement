@@ -547,7 +547,19 @@ watch(filtersQuery, () => void loadDiscrepancies());
             :key="`filter-${col.key}`"
             :class="{ 'dt-align-right': col.numeric }"
           >
+            <select
+              v-if="col.key === 'nfo_recommendation'"
+              v-model="filters[col.key]"
+              class="dt-filter-input recommendation-filter"
+              :aria-label="t('Filter {column}', { column: col.label })"
+            >
+              <option value="">{{ t("All recommendations") }}</option>
+              <option value="fits">{{ t("NFO matches .txt and .log") }}</option>
+              <option value="mismatch">{{ t("NFO is wrongly assigned") }}</option>
+              <option value="missing">{{ t("No recommendation") }}</option>
+            </select>
             <input
+              v-else
               v-model="filters[col.key]"
               class="dt-filter-input"
               type="text"
@@ -684,6 +696,11 @@ watch(filtersQuery, () => void loadDiscrepancies());
   padding-left: 18px;
   font-size: var(--text-xs);
   word-break: break-all;
+}
+
+.recommendation-filter {
+  appearance: auto;
+  cursor: pointer;
 }
 
 .rec-fit {

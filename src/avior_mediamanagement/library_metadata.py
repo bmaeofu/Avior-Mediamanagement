@@ -276,6 +276,9 @@ class LibraryMetadataIndex:
             if not value:
                 continue
             column = expression(key)
+            if key == "nfo_recommendation" and value == "missing":
+                where += " AND COALESCE(nfo_recommendation, '') NOT IN ('fits', 'mismatch')"
+                continue
             if key in text_columns:
                 where += f" AND LOWER(COALESCE({column}, '')) LIKE ?"
                 params.append(f"%{value.lower()}%")

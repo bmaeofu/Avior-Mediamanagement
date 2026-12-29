@@ -526,6 +526,8 @@ def test_full_reconciliation_enriches_sidecars(tmp_path: Path) -> None:
 
 
 def test_library_scrape_discrepancies_threshold_and_admin(tmp_path: Path) -> None:
+    import json
+
     config_path = tmp_path / "config.yaml"
     write_config(config_path)
     app = create_app(
@@ -564,6 +566,7 @@ def test_library_scrape_discrepancies_threshold_and_admin(tmp_path: Path) -> Non
                 "plot_sim_score": plot_sim,
                 "nfo_score_type": score_type,
                 "info_line": None,
+                "nfo_recommendation": {"a": "fits", "d": "mismatch", "h": "fits"}.get(name),
                 "tmdb_id": None,
                 "genre": None,
                 "content_genres": '["Action", "Drama"]' if name == "a" else None,
@@ -602,6 +605,13 @@ def test_library_scrape_discrepancies_threshold_and_admin(tmp_path: Path) -> Non
         assert result["rows"][0]["runtime_diff"] == -78
         assert result["rows"][0]["content_genres"] == ["Action", "Drama"]
         assert result["rows"][4]["content_genres"] == []
+        for verdict, expected in (("fits", ["a", "h"]), ("mismatch", ["d"]), ("missing", ["e", "f"])):
+            filtered = client.get(
+                "/api/library/scrape-discrepancies",
+                params={"filters": json.dumps({"nfo_recommendation": verdict}), "limit": 1},
+            ).json()
+            assert filtered["total"] == len(expected)
+            assert filtered["rows"][0]["path"] == f"/media/tv/Film {expected[0]}.mkv"
         desc = client.get(
             "/api/library/scrape-discrepancies",
             params={"sort": "nfo_score", "order": "desc"},
