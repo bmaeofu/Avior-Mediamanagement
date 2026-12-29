@@ -17,9 +17,22 @@ from avior_dedup.add_rating.processing import addrating2xmlfile
 from avior_dedup.scraper import FileStatus, create_missing_nfo_from_mkv
 from avior_dedup.scraper.filters import load_movie_genres
 from avior_dedup.scraper.markers import clear_marker
-from movie_metadata.config import DEEPMODEL, LLM_TIMEOUT, RunConfig
-from movie_metadata.llm import ensure_llm_preflight
+from movie_metadata import llm
+from movie_metadata.config import RunConfig
 from movie_metadata.nfo_xml import set_tag_text, update_nfo_updated_date, write_xml_tree
+
+
+def _decision_preflight() -> None:
+    """Restrict the shared plot runtime to the configured Decision chain."""
+    primary = llm.CLIENTS[llm.PREFERRED].get("endpoint")
+    if primary is None:
+        raise RuntimeError("Für den Plotvergleich ist LLM_DECISION_MODEL nicht konfiguriert.")
+    # Both Avior tools use this process-wide registry, including on request
+    # failure after preflight. Legacy OLLAMA_* hosts are not Decision hosts.
+    for key in (llm.LOCAL_PREFERRED, llm.LOCAL_FALLBACK):
+        if key in llm.CLIENTS:
+            llm.CLIENTS[key]["disabled"] = True
+    llm.ensure_llm_preflight(primary.model, timeout=primary.timeout)
 
 
 def _nfo_number(root: ET.Element, tag: str) -> float | None:
@@ -121,11 +134,12 @@ def rescrape_recording(
     run_cfg.write_plot_comparison_data = True
     run_cfg.print_score = False
 
-    if run_cfg.use_plot_similarity:
-        try:
-            ensure_llm_preflight(DEEPMODEL, timeout=LLM_TIMEOUT)
-        except Exception as exc:  # noqa: BLE001 - report preflight failure without touching the NFO
-            return _error(recording, before, str(exc))
+    # Otherwise add_rating skips the very "Check nfo file" rows selected here.
+    run_cfg.nfostatus_reset = True
+    try:
+        _decision_preflight()
+    except Exception as exc:  # noqa: BLE001 - leave the NFO untouched on preflight failure
+        return _error(recording, before, str(exc))
 
     base_path = str(recording.with_suffix(""))
     movie_genres = load_movie_genres(str(recording.parent))
@@ -198,11 +212,12 @@ def add_rating_recording(
     run_cfg.write_plot_comparison_data = True
     run_cfg.print_score = False
 
-    if run_cfg.use_plot_similarity:
-        try:
-            ensure_llm_preflight(DEEPMODEL, timeout=LLM_TIMEOUT)
-        except Exception as exc:  # noqa: BLE001 - report preflight failure without touching the NFO
-            return _error(recording, before, str(exc))
+    # Otherwise add_rating skips the very "Check nfo file" rows selected here.
+    run_cfg.nfostatus_reset = True
+    try:
+        _decision_preflight()
+    except Exception as exc:  # noqa: BLE001 - leave the NFO untouched on preflight failure
+        return _error(recording, before, str(exc))
 
     out = io.StringIO()
     log = io.StringIO()

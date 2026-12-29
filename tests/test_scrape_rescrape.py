@@ -3,7 +3,80 @@ from __future__ import annotations
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
+import pytest
+from movie_metadata import llm
+from movie_metadata.llm_provider import ConfiguredEndpoint
+
 from avior_mediamanagement import scrape_rescrape
+
+
+@pytest.mark.parametrize("operation", ["add_rating_recording", "rescrape_recording"])
+@pytest.mark.parametrize("available", ["primary", "secondary", "request-fallback", None])
+def test_plot_comparison_uses_only_decision_hosts(tmp_path, monkeypatch, operation, available):
+    from types import SimpleNamespace
+
+    video = tmp_path / "Film.mkv"
+    video.touch()
+    nfo = video.with_suffix(".nfo")
+    original = b"<movie><title>Film</title><nfostatus>Check nfo file</nfostatus></movie>"
+    nfo.write_bytes(original)
+    clients = {}
+    for key, model in ((llm.PREFERRED, "primary"), (llm.FALLBACK, "secondary")):
+        endpoint = ConfiguredEndpoint(api="decisions", base_url="https://test.invalid", model=model, api_key="test")
+        clients[key] = {"endpoint": endpoint, "client": endpoint, "model": model}
+    clients[llm.LOCAL_PREFERRED] = {"model": "legacy", "base_url": "http://legacy.invalid"}
+    monkeypatch.setattr(llm, "CLIENTS", clients)
+    monkeypatch.setattr(llm, "active_client_key", None)
+    monkeypatch.setattr(llm, "_active_client_model", None)
+    monkeypatch.setattr(llm, "DEEPMODEL", "primary")
+    monkeypatch.setenv("LLM_DECISION_INDEPENDENT_QUOTAS", "1")
+    monkeypatch.setattr(llm, "check_ollama_instance_and_model", lambda *a, **kw: pytest.fail("legacy host probed"))
+    requests = []
+
+    def decide(self, prompt, **kwargs):
+        requests.append((self.model, prompt))
+        if available == "request-fallback":
+            if self.model == "primary" and prompt != "preflight":
+                raise RuntimeError("primary quota exhausted")
+        elif self.model != available:
+            raise RuntimeError("offline")
+        message = SimpleNamespace(content="Score: 0.9\\nExplanation: Match")
+        return SimpleNamespace(choices=[SimpleNamespace(message=message, finish_reason="stop")])
+
+    monkeypatch.setattr(ConfiguredEndpoint, "decisions", decide)
+    monkeypatch.setattr(scrape_rescrape, "load_movie_genres", lambda _: [])
+    monkeypatch.setattr(scrape_rescrape, "clear_marker", lambda _: None)
+
+    def compare(stage):
+        content, finish, _, _, model = llm.run_llm("primary", "Compare", stage)
+        assert finish == "stop" and "0.9" in content
+        assert model == ("secondary" if available == "request-fallback" else available)
+
+    def scrape(*args, **kwargs):
+        compare("scrape")
+        nfo.write_bytes(original)
+        return scrape_rescrape.FileStatus.CREATED
+
+    def rate(path, out, log, cfg):
+        assert cfg.nfostatus_reset
+        compare("add_rating")
+
+    monkeypatch.setattr(scrape_rescrape, "create_missing_nfo_from_mkv", scrape)
+    monkeypatch.setattr(scrape_rescrape, "addrating2xmlfile", rate)
+    result = getattr(scrape_rescrape, operation)(video)
+    assert result["ok"] is (available is not None)
+    assert nfo.read_bytes() == original
+    expected = [("primary", "preflight")]
+    if available in ("secondary", None):
+        expected.append(("secondary", "preflight"))
+    if available:
+        stages = ["scrape", "add_rating"] if operation == "rescrape_recording" else ["add_rating"]
+        for stage in stages:
+            if available == "request-fallback":
+                expected.extend([("primary", stage), ("secondary", stage)])
+            else:
+                expected.append((available, stage))
+    assert requests == expected
 
 
 def test_rescrape_runs_scraper_then_add_rating_for_single_recording(
@@ -21,8 +94,8 @@ def test_rescrape_runs_scraper_then_add_rating_for_single_recording(
     calls: list[tuple[object, ...]] = []
     monkeypatch.setattr(
         scrape_rescrape,
-        "ensure_llm_preflight",
-        lambda model, timeout=None: calls.append(("preflight", model)) or "ok",
+        "_decision_preflight",
+        lambda: calls.append(("preflight",)),
     )
     monkeypatch.setattr(
         scrape_rescrape,
@@ -106,7 +179,7 @@ def test_rescrape_restores_old_nfo_when_scraping_fails(
     nfo = recording.with_suffix(".nfo")
     old_xml = "<movie><title>Alt</title><nfostatus>Check nfo file</nfostatus></movie>"
     nfo.write_text(old_xml, encoding="utf-8")
-    monkeypatch.setattr(scrape_rescrape, "ensure_llm_preflight", lambda *a, **k: "ok")
+    monkeypatch.setattr(scrape_rescrape, "_decision_preflight", lambda: None)
     monkeypatch.setattr(scrape_rescrape, "load_movie_genres", lambda _source: [])
     monkeypatch.setattr(scrape_rescrape, "clear_marker", lambda _base: None)
     monkeypatch.setattr(
@@ -136,8 +209,8 @@ def test_add_rating_recording_uses_existing_nfo_without_scraping(
     calls: list[tuple[object, ...]] = []
     monkeypatch.setattr(
         scrape_rescrape,
-        "ensure_llm_preflight",
-        lambda model, timeout=None: calls.append(("preflight", model)) or "ok",
+        "_decision_preflight",
+        lambda: calls.append(("preflight",)),
     )
     monkeypatch.setattr(
         scrape_rescrape,
@@ -169,7 +242,7 @@ def test_add_rating_recording_uses_existing_nfo_without_scraping(
     assert result["before"]["nfo_score"] == 8.0
     assert result["after"]["nfo_score"] == 15.0
     assert calls == [
-        ("preflight", scrape_rescrape.DEEPMODEL),
+        ("preflight",),
         ("add_rating", str(nfo), True, True, False, 18.5),
     ]
 
@@ -187,7 +260,7 @@ def test_add_rating_recording_restores_nfo_on_error(tmp_path: Path, monkeypatch)
     nfo = recording.with_suffix(".nfo")
     old_xml = "<movie><title>Film</title><nfo_score>8.0</nfo_score></movie>"
     nfo.write_text(old_xml, encoding="utf-8")
-    monkeypatch.setattr(scrape_rescrape, "ensure_llm_preflight", lambda *args, **kwargs: "ok")
+    monkeypatch.setattr(scrape_rescrape, "_decision_preflight", lambda: None)
 
     def fail_add_rating(nfo_path, outfile, log_file, cfg):
         Path(nfo_path).write_text("<broken", encoding="utf-8")
