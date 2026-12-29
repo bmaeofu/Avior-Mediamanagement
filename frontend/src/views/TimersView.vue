@@ -447,19 +447,15 @@ const capColumns = computed<DataTableColumn<TimerMovieGroup>[]>(() => [
           <RowActionBtn
             tone="neutral"
             icon="mdi-text-box-outline"
-            :disabled="!selectedTimer || !selectedTimer.description"
+            :disabled="!selectedTimer || (!selectedTimer.description && !selectedTimer.existing)"
             :title="
               selectedTimer
-                ? selectedTimer.description
+                ? selectedTimer.description || selectedTimer.existing
                   ? t('Description of this airing')
                   : t('No description available')
                 : t('Select a row first')
             "
-            @click="
-              selectedTimer &&
-              selectedTimer.description &&
-              dialogs.showTimerDescription(selectedTimer)
-            "
+            @click="selectedTimer && dialogs.showTimerDescription(selectedTimer)"
           >
             {{ t("Desc") }}
           </RowActionBtn>

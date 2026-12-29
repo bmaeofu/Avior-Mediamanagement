@@ -234,6 +234,7 @@ function onSuggestValues(payload: {
         :title="dialogs.timerDescription.value?.title ?? ''"
         :subtitle="dialogs.timerDescription.value?.subtitle ?? ''"
         :text="dialogs.timerDescription.value?.text ?? ''"
+        :path="dialogs.timerDescription.value?.sidecarPath ?? null"
         @update:model-value="(open) => { if (!open) dialogs.closeDescription(); }"
       />
 

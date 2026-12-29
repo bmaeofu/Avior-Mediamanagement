@@ -508,19 +508,18 @@ const exclusionColumns = computed<DataTableColumn<ExcludedSeries>[]>(() => [
             <RowActionBtn
               tone="neutral"
               icon="mdi-text-box-outline"
-              :disabled="!selectedDecision || !selectedDecision.event.description"
+              :disabled="
+                !selectedDecision ||
+                (!selectedDecision.event.description && !selectedDecision.copy_path)
+              "
               :title="
                 selectedDecision
-                  ? selectedDecision.event.description
+                  ? selectedDecision.event.description || selectedDecision.copy_path
                     ? t('Description of this airing')
                     : t('No description available')
                   : t('Select a row first')
               "
-              @click="
-                selectedDecision &&
-                selectedDecision.event.description &&
-                dialogs.showEventDescription(selectedDecision)
-              "
+              @click="selectedDecision && dialogs.showEventDescription(selectedDecision)"
             >
               {{ t("Desc") }}
             </RowActionBtn>

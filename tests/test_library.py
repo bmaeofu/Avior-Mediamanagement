@@ -514,6 +514,20 @@ def test_older_mkv_log_is_used_when_log_is_missing(tmp_path: Path) -> None:
     assert read_sidecar(video, "log") == "aktuelles Log"
 
 
+def test_log_txt_sidecar_is_used_when_standard_logs_are_missing(tmp_path: Path) -> None:
+    from avior_mediamanagement.library import read_sidecar, sidecar_kinds
+
+    video = tmp_path / "Text Log.mkv"
+    video.write_bytes(b"")
+    (tmp_path / "Text Log.log.txt").write_text("Timer Name: Text Log\n", encoding="utf-8")
+
+    assert sidecar_kinds(video) == ["log"]
+    assert read_sidecar(video, "log").replace("\r\n", "\n") == "Timer Name: Text Log\n"
+
+    (tmp_path / "Text Log.log").write_text("aktuelles Log", encoding="utf-8")
+    assert read_sidecar(video, "log") == "aktuelles Log"
+
+
 def test_a_sidecar_read_is_capped(tmp_path: Path) -> None:
     from avior_mediamanagement.library import read_sidecar
 

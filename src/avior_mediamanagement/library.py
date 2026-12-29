@@ -120,7 +120,7 @@ def warm_sidecar_cache(recording: Path) -> None:
     if _SIDECAR_CACHE is None:
         return
     base = str(recording.with_suffix(""))
-    for suffix in (".txt", ".log", ".mkv.log", ".nfo", ".plot.txt"):
+    for suffix in (".txt", ".log", ".mkv.log", ".log.txt", ".nfo", ".plot.txt"):
         _SIDECAR_CACHE.get_or_read(Path(base + suffix))
 
 
@@ -318,9 +318,9 @@ SIDECAR_KINDS: dict[str, str] = {
     "plot": ".plot.txt",
 }
 
-# Older DVBViewer recordings name their log "<stem>.mkv.log"; it is the same
-# log and stands in when the current "<stem>.log" is missing.
-_LOG_SIDECAR_SUFFIXES: tuple[str, ...] = (".log", ".mkv.log")
+# Older DVBViewer recordings name their log "<stem>.mkv.log"; some exports use
+# "<stem>.log.txt". Both stand in when the current "<stem>.log" is missing.
+_LOG_SIDECAR_SUFFIXES: tuple[str, ...] = (".log", ".mkv.log", ".log.txt")
 
 
 def sidecar_path(recording: Path, kind: str) -> Path | None:
@@ -532,7 +532,7 @@ def _sidecar_year(base: str) -> int | None:
     The mtime of whichever sidecar exists keys the cache, so a rewritten .log
     invalidates it the same way a rewritten .txt does.
     """
-    for suffix in (".txt", ".log", ".mkv.log"):
+    for suffix in (".txt", ".log", ".mkv.log", ".log.txt"):
         try:
             modified = Path(base + suffix).stat().st_mtime
         except OSError:
@@ -546,7 +546,7 @@ def _sidecar_year(base: str) -> int | None:
 def sidecar_fields(recording: Path) -> tuple[int | None, str | None, int | None]:
     """The cached release year, Info line and duration from a recording sidecar."""
     base = str(recording.with_suffix(""))
-    for suffix in (".txt", ".log", ".mkv.log"):
+    for suffix in (".txt", ".log", ".mkv.log", ".log.txt"):
         try:
             modified = Path(base + suffix).stat().st_mtime
         except OSError:

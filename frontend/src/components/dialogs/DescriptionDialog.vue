@@ -1,21 +1,84 @@
 <script setup lang="ts">
-import { t } from "../../i18n";
+import { ref, watch } from "vue";
+import { getLibrarySidecar, getLibrarySidecars } from "../../api";
+import { t, tServer } from "../../i18n";
+import { sidecarLabel } from "../../composables/formatters";
 
-withDefaults(
+const props = withDefaults(
   defineProps<{
     modelValue: boolean;
     title: string;
     subtitle?: string;
     text: string;
+    path?: string | null;
   }>(),
   {
     subtitle: "",
+    path: null,
   },
 );
 
 const emit = defineEmits<{
   "update:modelValue": [value: boolean];
 }>();
+
+const kinds = ref<string[]>([]);
+const activeKind = ref("description");
+const fileText = ref("");
+const loading = ref(false);
+const error = ref("");
+const cache = new Map<string, string>();
+let request = 0;
+
+watch(
+  () => [props.modelValue, props.path] as const,
+  async ([open, path]) => {
+    const current = ++request;
+    kinds.value = [];
+    activeKind.value = "description";
+    fileText.value = "";
+    loading.value = false;
+    error.value = "";
+    cache.clear();
+    if (!open || !path) return;
+    try {
+      const result = await getLibrarySidecars(path);
+      if (current !== request) return;
+      kinds.value = result.kinds.filter((kind) => kind === "txt" || kind === "log");
+    } catch {
+      // The EPG description stays readable when no sidecar is available.
+    }
+  },
+  { immediate: true },
+);
+
+async function selectKind(kind: string): Promise<void> {
+  activeKind.value = kind;
+  if (kind === "description") return;
+  const path = props.path;
+  if (!path) return;
+  const cached = cache.get(kind);
+  if (cached !== undefined) {
+    fileText.value = cached;
+    error.value = "";
+    return;
+  }
+  const current = ++request;
+  loading.value = true;
+  error.value = "";
+  try {
+    const text = await getLibrarySidecar(path, kind);
+    if (current !== request) return;
+    cache.set(kind, text);
+    fileText.value = text;
+  } catch (cause) {
+    if (current !== request) return;
+    fileText.value = "";
+    error.value = cause instanceof Error ? cause.message : String(cause);
+  } finally {
+    if (current === request) loading.value = false;
+  }
+}
 </script>
 
 <template>
@@ -38,7 +101,40 @@ const emit = defineEmits<{
       </v-card-title>
       <v-card-text class="dialog-body">
         <p v-if="subtitle" class="muted small-note desc-subtitle">{{ subtitle }}</p>
-        <pre class="sidecar-text">{{ text }}</pre>
+        <div v-if="kinds.length" class="desc-tabs">
+          <div class="segmented" role="tablist">
+            <button
+              type="button"
+              role="tab"
+              :aria-selected="activeKind === 'description'"
+              :class="['segmented-btn', { active: activeKind === 'description' }]"
+              @click="selectKind('description')"
+            >
+              {{ t("Desc") }}
+            </button>
+            <button
+              v-for="kind in kinds"
+              :key="kind"
+              type="button"
+              role="tab"
+              :aria-selected="activeKind === kind"
+              :class="['segmented-btn', { active: activeKind === kind }]"
+              @click="selectKind(kind)"
+            >
+              {{ sidecarLabel(kind) }}
+            </button>
+          </div>
+        </div>
+        <template v-if="activeKind === 'description'">
+          <pre class="sidecar-text">{{ text }}</pre>
+        </template>
+        <template v-else>
+          <v-alert v-if="error" type="error" variant="tonal" density="compact">
+            {{ tServer(error) }}
+          </v-alert>
+          <div v-else-if="loading && !fileText" class="empty-state">{{ t("Loading…") }}</div>
+          <pre v-else class="sidecar-text">{{ fileText }}</pre>
+        </template>
       </v-card-text>
       <v-card-actions class="dialog-footer">
         <v-spacer />
@@ -81,5 +177,10 @@ const emit = defineEmits<{
 
 .desc-subtitle {
   margin: 0;
+}
+
+.desc-tabs {
+  display: flex;
+  flex-wrap: wrap;
 }
 </style>

@@ -1078,19 +1078,18 @@ function onMediathekSort(field: string): void {
                   <RowActionBtn
                     tone="neutral"
                     icon="mdi-text-box-outline"
-                    :disabled="!selectedTimerRow || !selectedTimerRow.description"
+                    :disabled="
+                      !selectedTimerRow ||
+                      (!selectedTimerRow.description && !selectedTimerRow.existing)
+                    "
                     :title="
                       selectedTimerRow
-                        ? selectedTimerRow.description
+                        ? selectedTimerRow.description || selectedTimerRow.existing
                           ? t('Description of this airing')
                           : t('No description available')
                         : t('Select a row first')
                     "
-                    @click="
-                      selectedTimerRow &&
-                      selectedTimerRow.description &&
-                      dialogs.showTimerDescription(selectedTimerRow)
-                    "
+                    @click="selectedTimerRow && dialogs.showTimerDescription(selectedTimerRow)"
                   >
                     {{ t("Desc") }}
                   </RowActionBtn>

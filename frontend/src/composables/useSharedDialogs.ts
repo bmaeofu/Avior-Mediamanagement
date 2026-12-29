@@ -17,6 +17,8 @@ export interface DescriptionDialogContent {
   title: string;
   subtitle: string;
   text: string;
+  /** Existing library copy whose text sidecars should also be viewable. */
+  sidecarPath?: string | null;
 }
 
 export interface UseSharedDialogsOptions {
@@ -98,6 +100,7 @@ export function useSharedDialogs(options: UseSharedDialogsOptions = {}) {
       title: item.event.title,
       subtitle: item.event.subtitle || "",
       text: item.event.description || "",
+      sidecarPath: item.copy_path ?? null,
     };
   }
 
@@ -106,6 +109,7 @@ export function useSharedDialogs(options: UseSharedDialogsOptions = {}) {
       title: timer.title,
       subtitle: timer.subtitle || "",
       text: timer.description || "",
+      sidecarPath: timer.existing ?? null,
     };
   }
 
