@@ -11,6 +11,13 @@ const episode = { title: "Betrogen", play: [{ name: "desktop", url: "dvbplay://b
 const newer = { title: "Der Neue", play: [{ name: "desktop", url: "dvbplay://neue" }] };
 
 describe("chat result tables", () => {
+  it("retains the IMDb votes column for unknown counts and distinguishes zero", () => {
+    const [group] = resultGroups([call("query", {
+      rows: [{name: "A", imdb_votes: null}, {name: "B", imdb_votes: 0}, {name: "C", imdb_votes: 7191}],
+    })], "admin");
+    expect(group.rows.map(row => row.fields.imdb_votes)).toEqual([null, 0, 7191]);
+  });
+
   it("shows a single guide list with dates and playback only for local copies", () => {
     const groups = resultGroups([call("series_episodes", {
       order: "first_aired", total: 2, rows: [

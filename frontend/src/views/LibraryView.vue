@@ -149,6 +149,7 @@ const activeSeriesFilters = computed(() => {
     activeRange(t("Episodes"), library.seriesCatalogMinEpisodes, library.seriesCatalogMaxEpisodes, { more: true, after }),
     activeRange(t("Seasons"), library.seriesCatalogMinSeasons, library.seriesCatalogMaxSeasons, { more: true, after }),
     activeRange(t("IMDb rating"), library.seriesCatalogImdbRatingFrom, library.seriesCatalogImdbRatingTo, { more: true, after }),
+    activeRange(t("IMDb votes"), library.seriesCatalogImdbVotesFrom, library.seriesCatalogImdbVotesTo, { more: true, after }),
     activeRange(t("User rating"), library.seriesCatalogUserRatingFrom, library.seriesCatalogUserRatingTo, { more: true, after }),
   ]);
 });
@@ -302,6 +303,12 @@ const seriesCatalogColumns = computed<DataTableColumn<SeriesCatalogRow>[]>(() =>
   {
     key: "rating",
     label: t("IMDb rating"),
+    numeric: true,
+    align: "right",
+  },
+  {
+    key: "imdb_votes",
+    label: t("IMDb votes"),
     numeric: true,
     align: "right",
   },
@@ -1412,6 +1419,26 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
               "
             />
             <RangeFilterChip
+              :label="t('IMDb votes')"
+              kind="number"
+              :min="0"
+              :step="1"
+              :from="library.seriesCatalogImdbVotesFrom.value"
+              :to="library.seriesCatalogImdbVotesTo.value"
+              @update:from="
+                (value) => {
+                  assignFilter(library.seriesCatalogImdbVotesFrom, value);
+                  library.onSeriesCatalogFilterChange();
+                }
+              "
+              @update:to="
+                (value) => {
+                  assignFilter(library.seriesCatalogImdbVotesTo, value);
+                  library.onSeriesCatalogFilterChange();
+                }
+              "
+            />
+            <RangeFilterChip
               :label="t('User rating')"
               :items="library.ownRatingOptions"
               :from="library.seriesCatalogUserRatingFrom.value"
@@ -1589,7 +1616,7 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
                 <RowActionBtn
                   tone="neutral"
                   icon="mdi-star-plus-outline"
-                  :disabled="!isAdmin || (library.seriesRatingPrefill.value?.running ?? false)"
+                  :disabled="!isAdmin || library.seriesRatingPrefillBusy.value"
                   :title="
                     !isAdmin
                       ? t('Admins only')
@@ -1598,7 +1625,7 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
                   @click="isAdmin && library.startSeriesRatingPrefill()"
                 >
                   {{
-                    library.seriesRatingPrefill.value?.running
+                    library.seriesRatingPrefill.value?.running && library.seriesRatingPrefill.value.phase !== "votes"
                       ? t(library.seriesRatingPrefill.value.phase === "alternatives"
                           ? "Checking alternate titles {done}/{total}"
                           : "Prefilling ratings {done}/{total}", {
@@ -1606,6 +1633,26 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
                           total: library.seriesRatingPrefill.value.total,
                         })
                       : t("Prefill series ratings")
+                  }}
+                </RowActionBtn>
+                <RowActionBtn
+                  tone="neutral"
+                  icon="mdi-vote-outline"
+                  :disabled="!isAdmin || library.seriesRatingPrefillBusy.value"
+                  :title="
+                    !isAdmin
+                      ? t('Admins only')
+                      : t('Fetch missing vote counts for series with cached IMDb ratings')
+                  "
+                  @click="isAdmin && library.startSeriesRatingPrefill(true)"
+                >
+                  {{
+                    library.seriesRatingPrefill.value?.running && library.seriesRatingPrefill.value.phase === "votes"
+                      ? t("Filling IMDb votes {done}/{total}", {
+                          done: library.seriesRatingPrefill.value.done,
+                          total: library.seriesRatingPrefill.value.total,
+                        })
+                      : t("Fill missing IMDb votes")
                   }}
                 </RowActionBtn>
                 <RowActionBtn
@@ -1738,10 +1785,11 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
               {{ row.episodes }}
             </template>
             <template #cell-rating="{ row }">
-              <template v-if="row.imdb_rating !== null && row.imdb_rating !== undefined">
-                <strong>{{ row.imdb_rating.toFixed(1) }}</strong>
-                <span v-if="row.imdb_votes" class="dt-empty-val"> ({{ row.imdb_votes.toLocaleString(dateLocaleTag()) }})</span>
-              </template>
+              <strong v-if="row.imdb_rating != null">{{ row.imdb_rating.toFixed(1) }}</strong>
+              <span v-else class="dt-empty-val">-</span>
+            </template>
+            <template #cell-imdb_votes="{ row }">
+              <template v-if="row.imdb_votes != null">{{ row.imdb_votes.toLocaleString(dateLocaleTag()) }}</template>
               <span v-else class="dt-empty-val">-</span>
             </template>
             <template #cell-user_rating="{ row }">

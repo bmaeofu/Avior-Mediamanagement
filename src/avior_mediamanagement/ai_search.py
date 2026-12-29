@@ -36,9 +36,11 @@ _RATING = "IMDb/TMDb 0..10"
 _STARS = "own stars 1..5"
 _MINUTES = "integer minutes 0..10080"
 _COUNT = "integer count 0..1000000"
+_VOTES = "integer IMDb votes 0..999999999"
 _BOUNDS = {
     _YEAR: (1888, 2100), _RATING: (0, 10), _STARS: (1, 5),
     _MINUTES: (0, 10080), _COUNT: (0, 1_000_000),
+    _VOTES: (0, 999_999_999),
 }
 _DATES = {"from": _DATE, "to": _DATE}
 _DURATION = {"minMinutes": _MINUTES, "maxMinutes": _MINUTES}
@@ -70,7 +72,8 @@ _FIELDS: dict[str, dict[str, str | tuple[str, ...]]] = {
     "series": {
         **_CATALOG, "minEpisodes": _COUNT, "maxEpisodes": _COUNT,
         "minSeasons": _COUNT, "maxSeasons": _COUNT,
-        "sortField": ("name", "directory", "seasons", "episodes", "rating", "status", "user_rating", "content_genre"),
+        "minVotes": _VOTES, "maxVotes": _VOTES,
+        "sortField": ("name", "directory", "seasons", "episodes", "rating", "imdb_votes", "status", "user_rating", "content_genre"),
     },
     "mediathek": {
         **_DATES, **_DURATION, **_IMDB, "query": _TEXT, "channel": _TEXT, "topic": _TEXT,
@@ -136,6 +139,7 @@ _DESCRIPTIONS = {
     "minOwnRating": "eigene Sterne ab", "maxOwnRating": "eigene Sterne bis",
     "minRating": "IMDb ab", "maxRating": "IMDb bis",
     "minTmdbRating": "TMDb ab", "maxTmdbRating": "TMDb bis",
+    "minVotes": "Mindestanzahl IMDb-Stimmen", "maxVotes": "Höchstanzahl IMDb-Stimmen",
     "minEpisodes": "mindestens so viele Folgen", "maxEpisodes": "höchstens so viele Folgen",
     "minSeasons": "mindestens so viele Staffeln", "maxSeasons": "höchstens so viele Staffeln",
     "sortField": "Sortierspalte", "sortDescending": "true = absteigend, neueste oder höchste zuerst",
@@ -191,7 +195,7 @@ def _prompt(view: str, now: datetime, options: Options, dates: Mapping[str, str]
             "from/to = Aufnahme, yearFrom/yearTo = Erscheinungsjahr. Ungesehen = not_seen, nicht schauen. "
         )
         if view == "series":
-            hints += "Sortierung rating = IMDb, user_rating = eigene Bewertung."
+            hints += "Sortierung rating = IMDb-Punktwert, imdb_votes = Stimmenanzahl, user_rating = eigene Bewertung."
         else:
             hints += (
                 'Sortierung rating = eigene Bewertung, imdb = IMDb. Beispiel: Spielfilme und Fernsehfilme '
@@ -220,7 +224,7 @@ def _value(spec: str | tuple[str, ...], raw: object) -> str | bool:
     if spec in _BOUNDS and isinstance(raw, (int, float, str)):
         text = str(raw)
         low, high = _BOUNDS[spec]
-        pattern = r"[0-9]{1,2}(?:\.[0-9]+)?" if spec in (_STARS, _RATING) else r"[0-9]{1,7}"
+        pattern = r"[0-9]{1,2}(?:\.[0-9]+)?" if spec in (_STARS, _RATING) else r"[0-9]{1,9}"
         if len(text) <= 16 and re.fullmatch(pattern, text) and low <= float(text) <= high:
             return text
     if isinstance(raw, str) and (text := raw.strip()) and len(text) <= 250 and text.isprintable():

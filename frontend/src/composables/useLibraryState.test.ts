@@ -104,6 +104,25 @@ describe("useLibraryState series rating prefill", () => {
     vi.useFakeTimers();
   });
 
+  it("locks both actions during vote startup and polling, then refreshes the catalog", async () => {
+    vi.mocked(api.startSeriesRatingsPrefill).mockResolvedValue({ ...runningStatus(), phase: "votes" });
+    vi.mocked(api.getSeriesRatingsPrefill).mockResolvedValue({ ...runningStatus(), running: false, phase: "complete" });
+
+    const state = useLibraryState();
+    const starting = state.startSeriesRatingPrefill(true);
+    await state.startSeriesRatingPrefill();
+    await starting;
+    expect(state.seriesRatingPrefill.value?.phase).toBe("votes");
+    await state.startSeriesRatingPrefill();
+    expect(api.startSeriesRatingsPrefill).toHaveBeenCalledTimes(1);
+    expect(api.startSeriesRatingsPrefill).toHaveBeenCalledWith(true);
+
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(state.seriesRatingPrefillBusy.value).toBe(false);
+    expect(api.getLibrarySeries).toHaveBeenCalledTimes(1);
+    state.dispose();
+  });
+
   it("a failed poll stops polling, clears running and shows the error", async () => {
     vi.mocked(api.startSeriesRatingsPrefill).mockResolvedValue(runningStatus());
     vi.mocked(api.getSeriesRatingsPrefill).mockRejectedValue(new Error("Verbindung weg"));
@@ -142,6 +161,25 @@ describe("useLibraryState content genres", () => {
     state.clearLibraryFilters();
     expect(api.getLibrary).toHaveBeenLastCalledWith(expect.objectContaining({
       kind: null, contentGenre: null, programType: null,
+    }));
+  });
+
+  it("preserves zero in a vote range, toggles vote ordering and clears both bounds", () => {
+    const state = useLibraryState();
+    state.openSeriesWith({
+      query: "", genre: null, minEpisodes: "", maxEpisodes: "", minSeasons: "", maxSeasons: "",
+      minVotes: "0", maxVotes: "25000", sortField: "imdb_votes", sortDescending: true,
+    });
+    expect(state.seriesCatalogFilterActive.value).toBe(true);
+    expect(api.getLibrarySeries).toHaveBeenLastCalledWith(expect.objectContaining({
+      imdbVotesFrom: 0, imdbVotesTo: 25000, sort: "imdb_votes-desc",
+    }));
+    state.sortSeriesCatalog("imdb_votes");
+    expect(api.getLibrarySeries).toHaveBeenLastCalledWith(expect.objectContaining({ sort: "imdb_votes" }));
+    state.clearSeriesCatalogFilters();
+    expect(state.seriesCatalogFilterActive.value).toBe(false);
+    expect(api.getLibrarySeries).toHaveBeenLastCalledWith(expect.objectContaining({
+      imdbVotesFrom: null, imdbVotesTo: null,
     }));
   });
 

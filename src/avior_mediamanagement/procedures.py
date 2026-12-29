@@ -3588,6 +3588,8 @@ def filter_series_catalog(
     status_of_path: Callable[[str], str | None] | None = None,
     imdb_rating_from: float | None = None,
     imdb_rating_to: float | None = None,
+    imdb_votes_from: int | None = None,
+    imdb_votes_to: int | None = None,
     user_rating_from: float | None = None,
     user_rating_to: float | None = None,
     user_ratings: Mapping[str, float | None] | None = None,
@@ -3599,9 +3601,9 @@ def filter_series_catalog(
     when never fetched) without touching the cached snapshot rows.
     ``series_statuses`` carries the account's watch status per series key;
     page rows gain ``status`` (null without a film-database work or account).
-    The rating bounds filter on the series-level IMDb rating and on
-    ``user_ratings`` (median own rating of the series' episodes); a series
-    without the respective rating never matches an active bound.
+    Inclusive bounds apply independently to the series IMDb rating, vote
+    count and ``user_ratings`` (median own rating of the series' episodes).
+    Missing values never match an active bound.
     """
     # "der bozen" finds "Der Bozen-Krimi"; runs of spaces collapse like everywhere
     # else, so a pasted name with two spaces still matches.
@@ -3676,10 +3678,16 @@ def filter_series_catalog(
             return False
         return (low is None or value >= low) and (high is None or value <= high)
 
-    def _imdb_rating_of(row: Mapping[str, object]) -> float | None:
-        entry = (series_ratings or {}).get(str(row["key"]))
-        value = entry.get("imdb_rating") if entry is not None else None
-        return float(value) if value is not None else None
+    ratings = series_ratings or {}
+    filter_scores = imdb_rating_from is not None or imdb_rating_to is not None
+    filter_votes = imdb_votes_from is not None or imdb_votes_to is not None
+
+    def imdb_value(row: Mapping[str, object], column: str) -> float | int | None:
+        entry = ratings.get(str(row["key"]))
+        value = entry.get(column) if entry is not None else None
+        if value is None:
+            return None
+        return int(value) if column == "imdb_votes" else float(value)
 
     rows = [
         row
@@ -3689,8 +3697,13 @@ def filter_series_catalog(
             or (series_statuses or {}).get(str(row["key"])) != "gesehen"
         )
         and within_counts(row)
-        and _rating_in_range(
-            _imdb_rating_of(row), imdb_rating_from, imdb_rating_to
+        and (
+            not filter_scores
+            or _rating_in_range(imdb_value(row, "imdb_rating"), imdb_rating_from, imdb_rating_to)
+        )
+        and (
+            not filter_votes
+            or _rating_in_range(imdb_value(row, "imdb_votes"), imdb_votes_from, imdb_votes_to)
         )
         and _rating_in_range(
             (user_ratings or {}).get(str(row["key"])),
@@ -3729,6 +3742,8 @@ def filter_series_catalog(
         "recorded-desc",
         "rating",
         "rating-desc",
+        "imdb_votes",
+        "imdb_votes-desc",
         "status",
         "status-desc",
         "user_rating",
@@ -3784,20 +3799,15 @@ def filter_series_catalog(
         present.sort(key=lambda row: float(user_rating_of(row) or 0.0), reverse=descending)
         missing.sort(key=lambda row: name_sort_key(str(row["name"])))
         rows = present + missing
-    elif field == "rating":
-        ratings = series_ratings or {}
+    elif field in {"rating", "imdb_votes"}:
+        column = "imdb_rating" if field == "rating" else "imdb_votes"
 
-        def rating_of(row: Mapping[str, object]) -> float | None:
-            entry = ratings.get(str(row["key"]))
-            value = entry.get("imdb_rating") if entry is not None else None
-            return float(value) if value is not None else None
+        def imdb_sort_key(row: Mapping[str, object]) -> tuple[bool, float, str]:
+            value = imdb_value(row, column)
+            number = value if value is not None else 0
+            return value is None, -number if descending else number, name_sort_key(str(row["name"]))
 
-        present = [row for row in rows if rating_of(row) is not None]
-        missing = [row for row in rows if rating_of(row) is None]
-        present.sort(key=lambda row: name_sort_key(str(row["name"])))
-        present.sort(key=lambda row: float(rating_of(row) or 0.0), reverse=descending)
-        missing.sort(key=lambda row: name_sort_key(str(row["name"])))
-        rows = present + missing
+        rows.sort(key=imdb_sort_key)
     elif field in {"year", "genre", "recorded"}:
         key_field = "first_year" if field == "year" else "genre" if field == "genre" else "recorded_from"
         present = [row for row in rows if row[key_field] is not None]
@@ -3820,7 +3830,6 @@ def filter_series_catalog(
     bounded = max(1, min(limit, 500))
     start = max(0, offset)
     raw_page = rows[start : start + bounded]
-    ratings = series_ratings or {}
     statuses = series_statuses or {}
     page = []
     for row in raw_page:
@@ -3872,6 +3881,8 @@ def library_series(
     status_of_path: Callable[[str], str | None] | None = None,
     imdb_rating_from: float | None = None,
     imdb_rating_to: float | None = None,
+    imdb_votes_from: int | None = None,
+    imdb_votes_to: int | None = None,
     user_rating_from: float | None = None,
     user_rating_to: float | None = None,
     user_ratings: Mapping[str, float | None] | None = None,
@@ -3902,6 +3913,8 @@ def library_series(
         status_of_path=status_of_path,
         imdb_rating_from=imdb_rating_from,
         imdb_rating_to=imdb_rating_to,
+        imdb_votes_from=imdb_votes_from,
+        imdb_votes_to=imdb_votes_to,
         user_rating_from=user_rating_from,
         user_rating_to=user_rating_to,
         user_ratings=user_ratings,
@@ -3941,10 +3954,13 @@ def series_query_rows(
     statuses: Mapping[str, str | None] | None = None,
     ratings: Mapping[str, float | None] | None = None,
 ) -> list[dict[str, object]]:
-    """One row per series with independent IMDb and personal ratings."""
+    """One row per series with IMDb scores, vote counts and personal ratings."""
     scores = series_ratings or {}
-    return [
-        {
+    rows = []
+    for row in base.rows:
+        key = str(row["key"])
+        entry = scores.get(key)
+        rows.append({
             "name": row["name"],
             "episodes": row["episodes"],
             "seasons": row["seasons"],
@@ -3953,12 +3969,12 @@ def series_query_rows(
             "last_year": row["last_year"],
             "recorded_from": row["recorded_from"],
             "recorded_to": row["recorded_to"],
-            "imdb_rating": scores.get(str(row["key"]), {}).get("imdb_rating"),
-            "mark_status": statuses.get(str(row["key"])) if statuses else None,
-            "rating": ratings.get(str(row["key"])) if ratings else None,
-        }
-        for row in base.rows
-    ]
+            "imdb_rating": entry.get("imdb_rating") if entry is not None else None,
+            "imdb_votes": entry.get("imdb_votes") if entry is not None else None,
+            "mark_status": statuses.get(key) if statuses else None,
+            "rating": ratings.get(key) if ratings else None,
+        })
+    return rows
 
 
 _DAY_WINDOW = re.compile(r"^(\d{1,4})\s*(?:d|days?|tage?n?)$", re.IGNORECASE)

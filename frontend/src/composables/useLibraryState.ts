@@ -67,6 +67,7 @@ export type SeriesCatalogSortField =
   | "seasons"
   | "episodes"
   | "rating"
+  | "imdb_votes"
   | "status"
   | "user_rating"
   | "content_genre";
@@ -754,6 +755,8 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
   const seriesCatalogMaxSeasons = ref("");
   const seriesCatalogImdbRatingFrom = ref("");
   const seriesCatalogImdbRatingTo = ref("");
+  const seriesCatalogImdbVotesFrom = ref("");
+  const seriesCatalogImdbVotesTo = ref("");
   const seriesCatalogUserRatingFrom = ref("");
   const seriesCatalogUserRatingTo = ref("");
   const seriesCatalogLimit = ref(100);
@@ -774,6 +777,8 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
         seriesCatalogMaxSeasons.value ||
         seriesCatalogImdbRatingFrom.value ||
         seriesCatalogImdbRatingTo.value ||
+        seriesCatalogImdbVotesFrom.value ||
+        seriesCatalogImdbVotesTo.value ||
         seriesCatalogUserRatingFrom.value ||
         seriesCatalogUserRatingTo.value,
     ),
@@ -789,6 +794,10 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
   const seriesRatingSuggestionsLoading = ref(false);
   const seriesRatingError = ref("");
   const seriesRatingPrefill = ref<SeriesRatingPrefillStatus | null>(null);
+  const seriesRatingPrefillStarting = ref(false);
+  const seriesRatingPrefillBusy = computed(() =>
+    seriesRatingPrefillStarting.value || !!seriesRatingPrefill.value?.running,
+  );
   let seriesRatingPrefillTimer: ReturnType<typeof setInterval> | null = null;
   const genrePrefill = ref<GenresPrefillStatus | null>(null);
   let genrePrefillTimer: ReturnType<typeof setInterval> | null = null;
@@ -872,6 +881,8 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
         imdbRatingTo: seriesCatalogImdbRatingTo.value
           ? Number.parseFloat(seriesCatalogImdbRatingTo.value)
           : null,
+        imdbVotesFrom: seriesCatalogImdbVotesFrom.value ? Number(seriesCatalogImdbVotesFrom.value) : null,
+        imdbVotesTo: seriesCatalogImdbVotesTo.value ? Number(seriesCatalogImdbVotesTo.value) : null,
         userRatingFrom: seriesCatalogUserRatingFrom.value
           ? Number.parseFloat(seriesCatalogUserRatingFrom.value)
           : null,
@@ -1052,15 +1063,22 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
     }
   }
 
-  async function startSeriesRatingPrefill(): Promise<void> {
-    if (seriesRatingPrefill.value?.running) return;
+  async function startSeriesRatingPrefill(votesOnly = false): Promise<void> {
+    if (seriesRatingPrefillBusy.value) return;
+    seriesRatingPrefillStarting.value = true;
     seriesCatalogError.value = "";
     try {
-      seriesRatingPrefill.value = await startSeriesRatingsPrefill();
+      seriesRatingPrefill.value = await startSeriesRatingsPrefill(votesOnly);
       stopSeriesRatingPrefillPolling();
-      seriesRatingPrefillTimer = setInterval(() => void pollSeriesRatingPrefill(), 5000);
+      if (seriesRatingPrefill.value.running) {
+        seriesRatingPrefillTimer = setInterval(() => void pollSeriesRatingPrefill(), 5000);
+      } else {
+        void loadSeriesCatalog();
+      }
     } catch (error) {
       seriesCatalogError.value = errorMessage(error);
+    } finally {
+      seriesRatingPrefillStarting.value = false;
     }
   }
 
@@ -1136,6 +1154,8 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
     seriesCatalogMaxSeasons.value = "";
     seriesCatalogImdbRatingFrom.value = "";
     seriesCatalogImdbRatingTo.value = "";
+    seriesCatalogImdbVotesFrom.value = "";
+    seriesCatalogImdbVotesTo.value = "";
     seriesCatalogUserRatingFrom.value = "";
     seriesCatalogUserRatingTo.value = "";
     void loadSeriesCatalog(true);
@@ -1197,6 +1217,8 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
     seriesCatalogMaxSeasons.value = preset.maxSeasons;
     seriesCatalogImdbRatingFrom.value = preset.minRating ?? "";
     seriesCatalogImdbRatingTo.value = preset.maxRating ?? "";
+    seriesCatalogImdbVotesFrom.value = preset.minVotes ?? "";
+    seriesCatalogImdbVotesTo.value = preset.maxVotes ?? "";
     seriesCatalogUserRatingFrom.value = preset.minOwnRating ?? "";
     seriesCatalogUserRatingTo.value = preset.maxOwnRating ?? "";
     seriesCatalogOffset.value = 0;
@@ -1562,6 +1584,8 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
     seriesCatalogMinSeasons,
     seriesCatalogImdbRatingFrom,
     seriesCatalogImdbRatingTo,
+    seriesCatalogImdbVotesFrom,
+    seriesCatalogImdbVotesTo,
     seriesCatalogUserRatingFrom,
     seriesCatalogUserRatingTo,
     seriesCatalogMaxSeasons,
@@ -1589,6 +1613,7 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
     seriesRatingSuggestionsLoading,
     seriesRatingError,
     seriesRatingPrefill,
+    seriesRatingPrefillBusy,
     genrePrefill,
     seriesGuidePrefill,
     startGenrePrefill,

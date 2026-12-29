@@ -4899,6 +4899,33 @@ def _run_series_guide_prefill(
         state["finished_at"] = time.time()
 
 
+def _run_series_vote_prefill(service) -> None:
+    state = service.series_rating_prefill
+    try:
+        candidates = service.series_ratings.missing_vote_candidates()
+        state["total"] = len(candidates)
+        found = 0
+        with series_catalog_module.rating_lookup_run():
+            for index, (key, name, imdb_id) in enumerate(candidates, 1):
+                state["current"] = name
+                try:
+                    updated = service.series_ratings.fill_missing_votes(key, imdb_id)
+                except Exception:  # noqa: BLE001 - one series must not stop the run
+                    logging.getLogger(__name__).exception("series vote prefill failed for %s", name)
+                    updated = False
+                if updated:
+                    found += 1
+                state.update(done=index, found=found, failed=index - found)
+                if index < len(candidates):
+                    time.sleep(0.25)
+        state["phase"] = "complete"
+    except Exception as exc:  # noqa: BLE001 - reported in the status payload
+        logging.getLogger(__name__).exception("series vote prefill failed")
+        state["error"] = str(exc)
+    finally:
+        state.update(current=None, finished_at=time.time(), running=False)
+
+
 def _run_series_rating_prefill(
     service,
     candidates: list[tuple[str, str]],
@@ -6327,6 +6354,8 @@ def create_app(
         max_seasons: int | None = None,
         imdb_rating_from: float | None = None,
         imdb_rating_to: float | None = None,
+        imdb_votes_from: int | None = Query(None, ge=0),
+        imdb_votes_to: int | None = Query(None, ge=0),
         user_rating_from: float | None = None,
         user_rating_to: float | None = None,
         q: str | None = None,
@@ -6424,6 +6453,8 @@ def create_app(
                 status_of_path=status_by_path.get if status_by_path else None,
                 imdb_rating_from=imdb_rating_from,
                 imdb_rating_to=imdb_rating_to,
+                imdb_votes_from=imdb_votes_from,
+                imdb_votes_to=imdb_votes_to,
                 user_rating_from=user_rating_from,
                 user_rating_to=user_rating_to,
                 user_ratings=series_user_ratings,
@@ -6628,28 +6659,32 @@ def create_app(
         }
 
     @app.post("/api/library/series/ratings/prefill")
-    async def post_library_series_ratings_prefill(request: Request):
-        """Start (once) the background IMDb rating prefill for larger series
-        under SerienHD/KrimiHD. Already-cached series are skipped; progress
-        is polled from ``GET …/ratings/prefill``."""
+    async def post_library_series_ratings_prefill(request: Request, votes_only: bool = False):
+        """Start a rating prefill for larger SerienHD/KrimiHD series, or
+        fill missing vote counts by cached IMDb ID. Both share GET progress."""
         require_library_admin(request)
         if service.series_rating_prefill.get("running"):
             return dict(service.series_rating_prefill)
-        base = await asyncio.to_thread(service.series_catalog_base)
-        if base is None:
-            raise HTTPException(status_code=409, detail="library has not been scanned yet")
-        endpoints = await asyncio.to_thread(chat_endpoints, service.config, for_job=True)
-        if service.series_rating_prefill.get("running"):
-            return dict(service.series_rating_prefill)
+        if votes_only:
+            worker = threading.Thread(target=_run_series_vote_prefill, args=(service,), daemon=True)
+        else:
+            base = await asyncio.to_thread(service.series_catalog_base)
+            if base is None:
+                raise HTTPException(status_code=409, detail="library has not been scanned yet")
+            endpoints = await asyncio.to_thread(chat_endpoints, service.config, for_job=True)
+            if service.series_rating_prefill.get("running"):
+                return dict(service.series_rating_prefill)
+            worker = threading.Thread(
+                target=_run_series_rating_prefill,
+                args=(service, _prefill_rating_candidates(base), endpoints, base),
+                daemon=True,
+            )
         service.series_rating_prefill.update(
-            running=True, phase="direct", total=0, done=0, found=0, failed=0,
-            current=None, started_at=time.time(), finished_at=None, error=None,
+            running=True, phase="votes" if votes_only else "direct",
+            total=0, done=0, found=0, failed=0, current=None,
+            started_at=time.time(), finished_at=None, error=None,
         )
-        threading.Thread(
-            target=_run_series_rating_prefill,
-            args=(service, _prefill_rating_candidates(base), endpoints, base),
-            daemon=True,
-        ).start()
+        worker.start()
         return dict(service.series_rating_prefill)
 
     @app.get("/api/library/series/ratings/prefill")

@@ -11,7 +11,7 @@ export interface ResultRow {
   stream?: string;
   imdb?: string;
   tmdb?: string;
-  fields: Record<string, string | number | boolean>;
+  fields: Record<string, string | number | boolean | null>;
 }
 
 export interface ResultGroup {
@@ -72,6 +72,7 @@ function resultRow(raw: Raw, ordinal: number, call: ChatToolCall): ResultRow {
     row.tmdb = `https://www.themoviedb.org/${raw.media_type === "serie" ? "tv" : "movie"}/${raw.tmdb_id}`;
   }
   for (const [key, value] of Object.entries(raw)) {
+    if (key === "imdb_votes" && value === null) fields[key] = null;
     if (value == null || value === "" || /^(?:path|play|library_path|url.*|imdb_id|tmdb_id|key)$/.test(key)) continue;
     if (value === title && ["episode", "title", "name"].includes(key)) continue;
     if (typeof value === "number" || typeof value === "boolean" || typeof value === "string") fields[key] = value;

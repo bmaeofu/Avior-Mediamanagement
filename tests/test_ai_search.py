@@ -65,6 +65,8 @@ def test_restrict_before_inference(monkeypatch, role, view, status):
                               "imdb_min": 7, "imdb_max": 7, "tmdb_max": 0, "runtime_min": 120}),
     (ROLE_ADMIN, "library", {"contentGenre": "Krimi", "markStatus": "not_seen", "minRating": 8, "sortField": "year", "sortDescending": False}),
     (ROLE_ADMIN, "series", {"minSeasons": "2", "minEpisodes": 10, "minOwnRating": 4.5}),
+    (ROLE_ADMIN, "series", {"minVotes": 1000, "maxVotes": 2500000, "minRating": 7.1,
+                            "sortField": "imdb_votes", "sortDescending": True}),
 ])
 def test_search_view_presets(monkeypatch, role, view, filters):
     reply = {"filters": filters, "unsupported": ["Dolby Atmos"]}

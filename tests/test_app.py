@@ -5769,6 +5769,60 @@ def test_series_rating_prefill_endpoint_runs_in_background(
     assert title_calls == [("Beta", ["Beta Original"])]
 
 
+def test_series_rating_prefill_votes_only_uses_cache_and_counts_failures(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from avior_mediamanagement import series_catalog
+
+    app, _seen = _movie_db_app(tmp_path)
+    service = app.state.timer_service
+    for key, votes in [("1", None), ("2", None), ("3", None), ("4", 0), ("5", None)]:
+        service.series_ratings.put(
+            key, key, imdb_id="tt" + key * 7 if key != "5" else "tt3333333",
+            rating=8.0, votes=votes, source_url=None,
+        )
+    progress = []
+
+    def lookup(series_id, timeout):
+        state = service.series_rating_prefill
+        progress.append((series_id, state["phase"], state["current"]))
+        if series_id == "tt1111111":
+            raise RuntimeError("provider failed")
+        return {"votes": None if series_id == "tt2222222" else 321}
+
+    monkeypatch.setattr(service, "series_catalog_base", lambda: None)
+    monkeypatch.setattr(series_catalog, "_omdb_rating_by_id", lookup)
+    monkeypatch.setattr(series_catalog, "_get_imdb", lambda url, timeout: "no votes")
+    monkeypatch.setattr(series_catalog, "_get", lambda *args: pytest.fail("unexpected request"))
+    path = "/api/library/series/ratings/prefill"
+
+    async def scenario(web):
+        denied = await web.post(path, params={"votes_only": "true"})
+        assert denied.status_code in (401, 403)
+        await web.post(
+            "/api/auth/login", json={"username": "admin", "password": "startpasswort-1"}
+        )
+        started = await web.post(path, params={"votes_only": "true"})
+        assert started.status_code == 200, started.text
+        for _ in range(100):
+            status = (await web.get(path)).json()
+            if not status["running"]:
+                return status
+            await asyncio.sleep(0.05)
+        pytest.fail("vote prefill still running")
+
+    status = asyncio.run(_run(app, scenario))
+    assert status["phase"] == "complete" and status["error"] is None
+    assert status["done"] == status["total"] == 4
+    assert status["found"] == status["failed"] == 2
+    assert sorted(progress) == [
+        ("tt1111111", "votes", "1"), ("tt2222222", "votes", "2"), ("tt3333333", "votes", "3")
+    ]
+    assert [service.series_ratings.get(str(i))["imdb_votes"] for i in range(1, 6)] == [
+        None, None, 321, 0, 321,
+    ]
+
+
 def test_series_rating_endpoint_fetches_once_and_caches(tmp_path: Path, monkeypatch) -> None:
     app, _seen = _movie_db_app(tmp_path)
     calls: list[str] = []

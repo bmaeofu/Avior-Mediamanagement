@@ -519,6 +519,8 @@ export interface LibrarySeriesQuery {
   maxSeasons?: number | null;
   imdbRatingFrom?: number | null;
   imdbRatingTo?: number | null;
+  imdbVotesFrom?: number | null;
+  imdbVotesTo?: number | null;
   userRatingFrom?: number | null;
   userRatingTo?: number | null;
   sort?: string;
@@ -649,6 +651,8 @@ export function getLibrarySeries(
   if (query.maxSeasons != null) params.set("max_seasons", String(query.maxSeasons));
   if (query.imdbRatingFrom != null) params.set("imdb_rating_from", String(query.imdbRatingFrom));
   if (query.imdbRatingTo != null) params.set("imdb_rating_to", String(query.imdbRatingTo));
+  if (query.imdbVotesFrom != null) params.set("imdb_votes_from", String(query.imdbVotesFrom));
+  if (query.imdbVotesTo != null) params.set("imdb_votes_to", String(query.imdbVotesTo));
   if (query.userRatingFrom != null) params.set("user_rating_from", String(query.userRatingFrom));
   if (query.userRatingTo != null) params.set("user_rating_to", String(query.userRatingTo));
   if (query.sort) params.set("sort", query.sort);
@@ -675,8 +679,9 @@ export function fetchSeriesRating(
   });
 }
 
-export function startSeriesRatingsPrefill(): Promise<SeriesRatingPrefillStatus> {
-  return request("/api/library/series/ratings/prefill", { method: "POST" });
+export function startSeriesRatingsPrefill(votesOnly = false): Promise<SeriesRatingPrefillStatus> {
+  const query = votesOnly ? "?votes_only=true" : "";
+  return request(`/api/library/series/ratings/prefill${query}`, { method: "POST" });
 }
 
 export function getSeriesRatingsPrefill(): Promise<SeriesRatingPrefillStatus> {

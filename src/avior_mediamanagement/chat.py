@@ -1241,7 +1241,10 @@ _LIBRARY_RULES = """6. Beantworte zuerst, was in den Werkzeugdaten steht. `fresh
     Für Serien in der Medienbibliothek nutze `query` mit `source=series`:
     `imdb_rating` bewertet die Serie selbst, `rating` ist der Median der eigenen
     Folgenbewertungen. Für IMDb > 7 filtere `imdb_rating` mit `>` und Wert 7,
-    gib `name,imdb_rating,episodes` aus. Fehlende IMDb-Werte sind unbekannt,
+    gib `name,imdb_rating,imdb_votes,episodes` aus. `imdb_votes` ist die Anzahl der
+    IMDb-Stimmen, nicht der Punktwert, nicht die Anzahl der Folgen und kein
+    `count`-Aggregat. „Mindestens 1000 Stimmen“ filtert imdb_votes >= 1000,
+    „meiste Stimmen zuerst“ sortiert nach -imdb_votes. Fehlende IMDb-Werte sind unbekannt,
     keine Null und keine eigenen Sterne. Für einzelne Folgen nutze `library`.
     `year` ist das Erscheinungsjahr des Werks, `recorded_at` das Aufnahmedatum
     und `recorded_year` dessen Jahr. "Aufnahmejahr", "aufgenommen 2026" oder
@@ -2025,7 +2028,7 @@ async def chat(
                         conversation.append({"role": "assistant", "content": answer})
                         conversation.append({"role": "user", "content": (
                             f"Nicht belegt. Frage query mit source=series, Filter imdb_rating "
-                            f"{threshold[0]} {threshold[1]:g} und select=name,imdb_rating,episodes ab. "
+                            f"{threshold[0]} {threshold[1]:g} und select=name,imdb_rating,imdb_votes,episodes ab. "
                             "Übernimm weitere verlangte Filter. Eigene Sterne sind kein Ersatz."
                         )})
                         continue
@@ -2116,6 +2119,8 @@ async def chat(
             function = call["function"]
             if imdb_only and function["name"] == "query" and function["arguments"].get("source") in ("series", "library"):
                 _bind_imdb_fields(function["arguments"])
+            if function["name"] == "query":
+                dataquery.series_with_votes(function["arguments"], requested=bool(threshold))
             key = json.dumps(function, sort_keys=True, ensure_ascii=False)
             if key not in seen:
                 seen.add(key)

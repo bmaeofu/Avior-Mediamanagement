@@ -835,6 +835,25 @@ def rating_title_suggestions(
     return candidates
 
 
+def _imdb_page_rating(series_id: str, timeout: float) -> tuple[float, int | None] | None:
+    try:
+        page = _get_imdb(
+            f"https://r.jina.ai/http://www.imdb.com/title/{series_id}/", timeout
+        )
+        return parse_imdb_rating(page)
+    except (urllib.error.URLError, OSError, TimeoutError, ValueError):
+        return None
+
+
+@_once_per_run
+def _fetch_votes_by_imdb_id(series_id: str, timeout: float) -> int | None:
+    by_omdb = _omdb_rating_by_id(series_id, timeout)
+    if by_omdb is not None and by_omdb["votes"] is not None:
+        return int(by_omdb["votes"])
+    parsed = _imdb_page_rating(series_id, timeout)
+    return parsed[1] if parsed else None
+
+
 @_once_per_run
 def fetch_rating_by_imdb_id(
     series_id: str, timeout: float
@@ -846,13 +865,7 @@ def fetch_rating_by_imdb_id(
     by_omdb = _omdb_rating_by_id(series_id, timeout)
     if by_omdb is not None:
         return by_omdb
-    try:
-        page = _get_imdb(
-            f"https://r.jina.ai/http://www.imdb.com/title/{series_id}/", timeout
-        )
-        parsed = parse_imdb_rating(page)
-    except (urllib.error.URLError, OSError, TimeoutError, ValueError):
-        parsed = None
+    parsed = _imdb_page_rating(series_id, timeout)
     if parsed is not None:
         rating, votes = parsed
         return {
@@ -1349,6 +1362,29 @@ class SeriesRatingCatalog:
             str(key): self._row_to_dict((imdb_id, rating, votes, source_url, fetched_at))
             for key, imdb_id, rating, votes, source_url, fetched_at in rows
         }
+
+    def missing_vote_candidates(self) -> list[tuple[str, str, str]]:
+        with sqlite3.connect(self.path) as connection:
+            rows = connection.execute(
+                "SELECT series_key, name, imdb_id FROM series_imdb_rating "
+                "WHERE votes IS NULL AND imdb_id IS NOT NULL ORDER BY series_key"
+            )
+            return [(key, name, imdb_id) for key, name, imdb_id in rows if _tt_id(imdb_id)]
+
+    def fill_missing_votes(self, series_key: str, imdb_id: str) -> bool:
+        """Fill only the vote count if the cached identity still matches."""
+        if not _tt_id(imdb_id):
+            return False
+        votes = _fetch_votes_by_imdb_id(imdb_id, self.timeout)
+        if votes is None:
+            return False
+        with self._lock, sqlite3.connect(self.path) as connection:
+            updated = connection.execute(
+                "UPDATE series_imdb_rating SET votes = ? "
+                "WHERE series_key = ? AND imdb_id = ? AND votes IS NULL",
+                (votes, series_key, imdb_id),
+            )
+            return updated.rowcount == 1
 
     def put(
         self,

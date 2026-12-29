@@ -102,6 +102,8 @@ export interface SeriesPreset {
   query: string;
   minEpisodes: string;
   maxEpisodes: string;
+  minVotes?: string;
+  maxVotes?: string;
   minSeasons: string;
   maxSeasons: string;
   sortField: SeriesCatalogSortField | null;
@@ -552,6 +554,12 @@ function seriesJump(
         }
         break;
       }
+      case "imdb_votes":
+        if ((op === "<" && Number(value) === 0) || !bounded(op, value,
+          (v) => (preset.minVotes = String(Math.max(Number(preset.minVotes ?? 0), v))),
+          (v) => (preset.maxVotes = String(Math.min(Number(preset.maxVotes ?? Infinity), v))),
+        )) unsupported.push(`imdb_votes ${op}`);
+        break;
       case "episodes":
         if (!bounded(op, value, (v) => (minEpisodes = v), (v) => (maxEpisodes = v))) {
           unsupported.push(`episodes ${op}`);
@@ -588,7 +596,7 @@ function seriesJump(
   const sort = firstSort(args);
   if (sort) {
     const field: string = counts[sort.field] ?? sort.field;
-    if (field === "name" || field === "episodes" || field === "seasons" || field === "imdb_rating" || field === "rating") {
+    if (field === "name" || field === "episodes" || field === "seasons" || field === "imdb_rating" || field === "imdb_votes" || field === "rating") {
       preset.sortField = field === "imdb_rating" ? "rating" : field === "rating" ? "user_rating" : field;
       preset.sortDescending = sort.descending;
     }

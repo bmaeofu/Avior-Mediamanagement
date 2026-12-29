@@ -79,6 +79,7 @@ FIELDS: dict[str, dict[str, str]] = {
         "recorded_from": "date",
         "recorded_to": "date",
         "imdb_rating": "number",
+        "imdb_votes": "number",
         "rating": "number",
         "mark_status": "text",
     },
@@ -112,6 +113,7 @@ DEFAULT_SELECT: dict[str, tuple[str, ...]] = {
         "recorded_from",
         "recorded_to",
         "imdb_rating",
+        "imdb_votes",
         "rating",
         "mark_status",
     ),
@@ -179,6 +181,7 @@ HINTS: dict[str, dict[str, str]] = {
         "recorded_from": "earliest recording date among its episodes",
         "recorded_to": "latest recording date among its episodes",
         "imdb_rating": "IMDb score of the series, 0-10, null when unknown",
+        "imdb_votes": "number of IMDb votes for this series, integer; null means unavailable, not zero",
         "rating": "median of the account's own episode ratings, 1-5 stars, never IMDb",
         "mark_status": "series status from the account's episode marks: neu, schauen, gesehen or kein_interesse",
     },
@@ -361,6 +364,23 @@ def _select(value: object, source: str) -> list[str]:
             )
         columns.append(name)
     return columns
+
+
+def series_with_votes(arguments: dict, *, requested: bool = False) -> None:
+    """Keep a series query's projection and add votes beside the IMDb score."""
+    if arguments.get("source") != "series" or arguments.get("group_by"):
+        return
+    if not arguments.get("select"):
+        return  # Both fields already belong to the default projection.
+    try:
+        columns = _select(arguments["select"], "series")
+    except QueryError:
+        return  # The normal query validator reports invalid fields.
+    if requested and "imdb_rating" not in columns:
+        columns.append("imdb_rating")
+    if "imdb_rating" in columns and "imdb_votes" not in columns:
+        columns.insert(columns.index("imdb_rating") + 1, "imdb_votes")
+    arguments["select"] = ",".join(columns)
 
 
 def _sort(value: object, source: str, *, allowed: Sequence[str]) -> list[tuple[str, bool]]:

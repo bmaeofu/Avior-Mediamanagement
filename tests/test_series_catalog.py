@@ -368,6 +368,60 @@ def test_rating_title_suggestions_from_imdb_tvmaze_and_llm(monkeypatch) -> None:
     assert by_source["llm"]["imdb_id"] is None
 
 
+@pytest.mark.parametrize(("omdb_votes", "expected"), [("12,345", 12345), ("N/A", 987)])
+def test_vote_prefill_uses_cached_id_and_preserves_rating(
+    tmp_path: Path, monkeypatch, omdb_votes, expected
+) -> None:
+    catalog = SeriesRatingCatalog(tmp_path / "ratings.sqlite")
+    before = catalog.put(
+        "show", "Show", imdb_id="tt1234567", rating=7.1, votes=None, source_url="original"
+    )
+    for key, imdb_id, votes in [
+        ("known", "tt7654321", 0), ("unknown", None, None), ("bad", "not-an-id", None)
+    ]:
+        catalog.put(key, key, imdb_id=imdb_id, rating=8.0, votes=votes, source_url=None)
+    calls = []
+
+    def get(url, timeout):
+        calls.append(url)
+        assert "i=tt1234567" in url
+        return json.dumps({
+            "Response": "True", "imdbID": "tt1234567",
+            "imdbRating": "9.0", "imdbVotes": omdb_votes,
+        })
+
+    def imdb(url, timeout):
+        calls.append(url)
+        assert url.endswith("/title/tt1234567/")
+        return "IMDb RATING\n8.0/10\n987 votes"
+
+    monkeypatch.setenv("OMDB_API_KEY", "test")
+    monkeypatch.setattr(series_catalog, "_get", get)
+    monkeypatch.setattr(series_catalog, "_get_imdb", imdb)
+    assert catalog.missing_vote_candidates() == [("show", "Show", "tt1234567")]
+    assert catalog.fill_missing_votes("show", "tt1234567")
+    assert len(calls) == (2 if omdb_votes == "N/A" else 1)
+    assert catalog.get("show") == {**before, "imdb_votes": expected}
+    assert catalog.missing_vote_candidates() == []
+
+
+@pytest.mark.parametrize(("new_id", "new_votes"), [("tt2222222", None), ("tt1111111", 0)])
+def test_vote_prefill_does_not_overwrite_concurrent_changes(
+    tmp_path: Path, monkeypatch, new_id, new_votes
+) -> None:
+    catalog = SeriesRatingCatalog(tmp_path / "ratings.sqlite")
+    catalog.put("s", "S", imdb_id="tt1111111", rating=7.0, votes=None, source_url=None)
+
+    def lookup(series_id, timeout):
+        catalog.put("s", "S", imdb_id=new_id, rating=8.0, votes=new_votes, source_url=None)
+        return {"votes": 321}
+
+    monkeypatch.setattr(series_catalog, "_omdb_rating_by_id", lookup)
+    assert not catalog.fill_missing_votes("s", "tt1111111")
+    assert catalog.get("s")["imdb_votes"] == new_votes
+    assert catalog.get("s")["imdb_id"] == new_id
+
+
 def test_series_rating_catalog_manual_query_and_imdb_id(
     tmp_path: Path, monkeypatch
 ) -> None:

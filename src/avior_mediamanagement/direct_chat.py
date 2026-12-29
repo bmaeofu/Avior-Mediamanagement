@@ -7,6 +7,7 @@ import re
 from collections.abc import Awaitable, Callable, Sequence
 from datetime import datetime
 
+from . import dataquery
 from .chat import clarification_call, episode_list_reply, result_view
 
 
@@ -35,6 +36,9 @@ _QUESTIONS = (
      r'sort(?:ed)? by (?:release )?year(?: (ascending|descending))?'),
     ('rating', r'(?:ab imdb|imdb (?:ab|mindestens)) (\d(?:[.,]\d)?|10)',
      r'imdb (?:at least )?(\d(?:\.\d)?|10)(?: or higher|\+)'),
+    ('votes', r'(?:bitte )?(?:auch )?(?:mit )?(?:der |die )?(?:anzahl (?:der |an )?)?'
+     r'(?:imdb[ -]?)?(?:stimmen(?:anzahl)?|bewertungen|votes)(?: (?:aus|von|bei|auf) imdb)?(?: anzeigen)?',
+     r'(?:please )?(?:include |with |show )?(?:the )?(?:number of )?imdb votes(?: count)?'),
     ('play', r'spiele? (?:den |die |das )?(ersten?|zweiten?|dritten?|[1-9]\d?\.?)(?: film| aufnahme| ergebnis)? ab',
      r'play (?:the )?(first|second|third|[1-9]\d?)(?: one| movie| film| recording| result)?'),
 )
@@ -223,12 +227,29 @@ async def direct_answer(
     kind, value, en = intent
     name = 'library_search'
     args: dict = {}
-    if kind == 'last':
+    if kind == 'votes':
+        name = 'query'
+    elif kind == 'last':
         name = 'service_status'
     elif kind in {'active', 'today', 'upcoming'}:
         name = 'planned_recordings'
     if name not in allowed_tools:
         return None
+
+    if kind == 'votes':
+        prior = _previous_search(history, {'query'})
+        if not prior or prior['arguments'].get('source') != 'series' or prior['arguments'].get('group_by'):
+            return None
+        if 'bewertungen' in question.casefold() and 'imdb' not in question.casefold():
+            return None
+        args = prior['arguments'].copy()
+        dataquery.series_with_votes(args, requested=True)
+        result = await run_tool(name, args)
+        if 'error' in result:
+            return _answer('Query failed.' if en else 'Die Serienabfrage ist fehlgeschlagen.')
+        reply = ('IMDb votes for the same series. A dash means unknown.' if en else
+                 'IMDb-Stimmen für dieselbe Serienauswahl. Ein Strich bedeutet: Anzahl unbekannt.')
+        return _answer(reply, name, args, result_view(result))
 
     if kind == 'this_title':
         sources = allowed_tools & {'library_search', 'mediathek_search', 'film_db_search', 'planned_recordings'}

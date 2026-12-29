@@ -80,6 +80,24 @@ def test_episode_order_can_be_reused_and_corrected_in_an_existing_chat():
     assert other["tool_calls"][0]["name"] == "ask_clarification"
 
 
+def test_imdb_vote_followup_keeps_the_series_query_and_missing_counts():
+    previous = {"source": "series", "select": "name,imdb_rating", "sort": "-imdb_rating",
+                "filter": [{"field": "imdb_rating", "op": ">", "value": 7}], "limit": 15}
+    history = [{"role": "assistant", "tool_calls": [{"name": "query", "arguments": previous, "ok": True}]}]
+    tool = AsyncMock(return_value={"total": 2, "rows": [
+        {"name": "Alpha", "imdb_rating": 9.3, "imdb_votes": 7191},
+        {"name": "Beta", "imdb_rating": 9, "imdb_votes": None},
+    ]})
+    question = "Bitte mit der Anzahl der Bewertungen aus IMDB"
+    assert ask(question, tool, history, TOOLS) is None
+    tool.assert_not_awaited()
+    result = ask(question, tool, history, TOOLS | {"query"})
+    tool.assert_awaited_once_with("query", {**previous, "select": "name,imdb_rating,imdb_votes"})
+    assert previous["select"] == "name,imdb_rating"
+    assert json.loads(result["tool_calls"][0]["result"])["rows"][1]["imdb_votes"] is None
+    assert "IMDb" in result["reply"]
+
+
 def test_last_cycle_uses_service_timezone():
     tool = AsyncMock(return_value={'last_cycle': {'at': '2026-06-30T22:04:00Z'}})
     answer = ask('Wann war der letzte Suchlauf?', tool)

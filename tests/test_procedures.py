@@ -2585,6 +2585,48 @@ def test_series_catalog_ratings_enrich_rows_and_sort() -> None:
     assert all("imdb_rating" not in row for row in base.rows)
 
 
+def test_series_catalog_imdb_votes_bounds_sort_and_projection() -> None:
+    import avior_mediamanagement.procedures as procedures_module
+    from avior_mediamanagement.config import load_config
+
+    patterns = load_config("config.example.yaml", {}).series.episode_patterns
+    library = []
+    metadata = {}
+    for name in ("Alpha", "Beta", "Gamma", "Delta", "Echo"):
+        for episode in ("Erste Folge", "Zweite Folge"):
+            movie = recording(f"{name} - {episode}")
+            library.append(movie)
+            metadata[movie.path.as_posix()] = {"series_name": name}
+    base = procedures_module.series_catalog_base(library, patterns, metadata)
+    keys = {row["name"]: row["key"] for row in base.rows}
+    scores = {
+        keys["Alpha"]: {"imdb_rating": 9.0, "imdb_votes": None},
+        keys["Beta"]: {"imdb_rating": 7.0, "imdb_votes": 10},
+        keys["Gamma"]: {"imdb_rating": 8.0, "imdb_votes": 2},
+        keys["Delta"]: {"imdb_rating": 6.0, "imdb_votes": 0},
+    }
+
+    rows = procedures_module.series_query_rows(base, series_ratings=scores)
+    assert {row["name"]: row["imdb_votes"] for row in rows} == {
+        "Alpha": None, "Beta": 10, "Gamma": 2, "Delta": 0, "Echo": None,
+    }
+
+    def names(**filters):
+        result = procedures_module.filter_series_catalog(base, series_ratings=scores, **filters)
+        return [row["name"] for row in result["series"]]
+
+    assert names(sort="imdb_votes") == ["Delta", "Gamma", "Beta", "Alpha", "Echo"]
+    assert names(sort="imdb_votes-desc") == ["Beta", "Gamma", "Delta", "Alpha", "Echo"]
+    assert names(imdb_votes_to=0) == ["Delta"]
+    assert names(imdb_votes_from=0) == ["Beta", "Delta", "Gamma"]
+    assert names(imdb_votes_from=2, imdb_votes_to=10, imdb_rating_from=8) == ["Gamma"]
+    bounded = procedures_module.library_series(
+        library, episode_patterns=patterns, indexed_metadata=metadata,
+        series_ratings=scores, imdb_votes_from=2, imdb_votes_to=2,
+    )
+    assert [row["name"] for row in bounded["series"]] == ["Gamma"]
+
+
 def test_series_catalog_statuses_enrich_rows_and_sort() -> None:
     import avior_mediamanagement.procedures as procedures_module
     from avior_mediamanagement.config import load_config
@@ -2706,9 +2748,11 @@ def test_series_catalog_rating_range_filters() -> None:
     rows = procedures_module.series_query_rows(base, ratings=user_ratings, series_ratings=ratings)
     result = dataquery.run_query(
         rows, source="series", filters=[{"field": "imdb_rating", "op": ">", "value": 7.5}],
-        select="name,imdb_rating,rating",
+        select="name,imdb_rating,imdb_votes,rating",
     )
-    assert result["rows"] == [{"name": "Beta", "imdb_rating": 9.1, "rating": 6.0}]
+    assert result["rows"] == [
+        {"name": "Beta", "imdb_rating": 9.1, "imdb_votes": 10, "rating": 6.0}
+    ]
 
     imdb_only = procedures_module.filter_series_catalog(
         base, imdb_rating_from=8.0, series_ratings=ratings, user_ratings=user_ratings

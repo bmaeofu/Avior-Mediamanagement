@@ -102,7 +102,7 @@ def test_explicit_imdb_series_filter_never_uses_personal_stars():
 
     result = asyncio.run(run())
     assert requests == [{"source": "series", "filter": [{"field": "imdb_rating", "op": ">", "value": 7}],
-                         "select": "name,imdb_rating", "sort": "-imdb_rating"}]
+                         "select": "name,imdb_rating,imdb_votes", "sort": "-imdb_rating"}]
     assert result["tool_calls"][0]["arguments"] == requests[0]
     assert "keine Serien" not in result["reply"]
     assert "1" in result["reply"] and "IMDb" in result["reply"]

@@ -234,6 +234,18 @@ describe("queryJumpFor", () => {
     });
   });
 
+  it("preserves IMDb vote thresholds, order and score as distinct series controls", () => {
+    const jump = queryJumpFor(call({
+      source: "series", sort: "-imdb_votes",
+      filter: [{field: "imdb_votes", op: ">", value: 1000}, {field: "imdb_votes", op: "<", value: 5000},
+        {field: "imdb_rating", op: ">", value: 7}],
+    }));
+    expect(jump).toMatchObject({
+      target: "series", unsupported: [],
+      preset: { minVotes: "1001", maxVotes: "4999", minRating: "7.1", sortField: "imdb_votes", sortDescending: true },
+    });
+  });
+
   it("maps a series question onto the series area", () => {
     const jump = queryJumpFor(
       call({
