@@ -523,6 +523,15 @@ class _ServiceEndpoint(BaseModel):
     num_ctx: int | None = None
 
 
+class _Task(BaseModel):
+    id: str
+    steps: list[_ServiceEndpoint]
+
+
+class _Tasks(BaseModel):
+    tasks: list[_Task]
+
+
 class _ServiceConfig(BaseModel):
     chat: list[_ServiceEndpoint] = Field(default_factory=list)
     decision: list[_ServiceEndpoint] = Field(default_factory=list)
@@ -568,6 +577,21 @@ class LlmConfig(StrictModel):
         if url.scheme not in {"http", "https"} or not url.host or url.userinfo or url.query or url.fragment:
             return ""
         return value
+
+    def task_steps(self, role: str) -> list[dict[str, Any]]:
+        """Static task steps, without interactive catalog expansion or paid standby."""
+        if not self.service_url:
+            return []
+        try:
+            response = httpx.get(f"{self.service_url}/v1/tasks", timeout=2.0, trust_env=False)
+            response.raise_for_status()
+            tasks = _Tasks.model_validate_json(response.content).tasks
+        except (httpx.HTTPError, ValidationError):
+            return []
+        for task in tasks:
+            if task.id == role:
+                return [step.model_dump(exclude_none=True) for step in task.steps]
+        return []
 
     def service_config(self) -> dict[str, Any]:
         """Lazy, synchronous discovery. Treat the cached snapshot as read-only."""

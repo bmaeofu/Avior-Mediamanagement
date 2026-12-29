@@ -146,8 +146,6 @@ def test_openai_compatible_classifier_sends_epg_fields_and_rules() -> None:
     transport = httpx.MockTransport(handler)
     classifier = OpenAICompatibleClassifier(
         base_url="http://llm/v1",
-        model="test-model",
-        api_key="secret",
         transport=transport,
     )
     rules = [
@@ -170,8 +168,9 @@ def test_openai_compatible_classifier_sends_epg_fields_and_rules() -> None:
     assert result.include is True
     assert result.confidence == 0.94
     assert requests[0].url.path == "/v1/chat/completions"
-    assert requests[0].headers["authorization"] == "Bearer secret"
+    assert "authorization" not in requests[0].headers
     body = json.loads(requests[0].content)
+    assert body["purpose"] == "epg" and "model" not in body
     prompt = body["messages"][1]["content"]
     assert "Spielfilm Deutschland 2024" in prompt
     assert "wanted-film" in prompt
@@ -187,7 +186,6 @@ def test_openai_classifier_rejects_invalid_structured_output() -> None:
 
     classifier = OpenAICompatibleClassifier(
         base_url="http://llm/v1",
-        model="test-model",
         transport=httpx.MockTransport(handler),
     )
     rules = [

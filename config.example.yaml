@@ -375,8 +375,11 @@ timer:
   parallel_deletes: 4
   timezone: "Europe/Berlin"
 
-# Model settings live in the central LLM service's Komodo environment.
-# This stack only needs LLM_SERVICE_URL. A YAML `llm` block is ignored.
+# Manage models, keys and quotas in the LLM service UI. Set LLM_SERVICE_URL
+# in this stack. Only the optional application policy below belongs in YAML.
+# llm:
+#   minimum_confidence: 0.8  # EPG classification threshold (0–1)
+#   genre_prompt: "Choose from {genres} for each entry: {items}"  # Chat-style genre requests only.
 # Housekeeping: the pool folder DVBViewer writes failed recordings into and the
 # folder a redundant recording is moved to. Leave source empty to hide the task.
 # Both paths live in the container; the compose file mounts the share as

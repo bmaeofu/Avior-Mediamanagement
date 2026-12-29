@@ -2098,8 +2098,14 @@ def test_llm_epg_uses_local_confidence_on_reconcile(tmp_path, monkeypatch):
     data = yaml.safe_load(path.read_text(encoding="utf-8"))
     data["llm"] = {"minimum_confidence": 0.83}
     path.write_text(yaml.safe_dump(data), encoding="utf-8")
-    monkeypatch.setattr(LlmConfig, "service_config", lambda self: {"enabled": False, "minimum_confidence": 0.1})
-    classify = AsyncMock(wraps=app_module.classify_event)
+    monkeypatch.setattr(LlmConfig, "task_steps", lambda self, role: [
+        {"timeout_seconds": 120}, {"timeout_seconds": 240},
+    ] if role == "epg" else [])
+    async def local_classification(event, rules, classifier, *args, **kwargs):
+        return await original(event, rules, None, *args, **kwargs)
+
+    original = app_module.classify_event
+    classify = AsyncMock(side_effect=local_classification)
     monkeypatch.setattr(app_module, "classify_event", classify)
     app = create_app(path, tmp_path / "state", client=FakeDvbms(), library_scanner=empty_library,
                      start_scheduler=False, environment={"LLM_SERVICE_URL": "http://llm.test"})
@@ -2110,6 +2116,7 @@ def test_llm_epg_uses_local_confidence_on_reconcile(tmp_path, monkeypatch):
 
     asyncio.run(run())
     assert classify.await_args.args[3] == 0.83
+    assert classify.await_args.args[2].timeout_seconds == 360
 
 
 def test_config_save_preserves_local_llm_policy_without_provider_settings(tmp_path):
@@ -4521,8 +4528,8 @@ def test_the_pattern_assistant_uses_the_service_regex_route(tmp_path: Path, monk
 
     assert response.status_code == 200, response.json()
     assert response.json()["pattern"] == "\\b(wildes madagaskar|artenvielfalt)\\b"
-    assert sent[0]["temperature"] == 0.2
     assert sent[0]["model"] == "legacy"
+    assert "temperature" not in sent[0] and "max_tokens" not in sent[0]
 
 
 def test_a_config_save_keeps_the_file_mode_of_the_share(tmp_path: Path) -> None:
@@ -5467,6 +5474,7 @@ def _movie_db_app(tmp_path: Path, *, require_auth: bool = True, with_chat=None):
     environment = {"ADMIN_PASSWORD": "startpasswort-1"}
     if with_chat:
         environment["LLM_SERVICE_URL"] = "http://llm-service:8643"
+        with_chat.setattr(LlmConfig, "task_steps", lambda self, role: self.service_config().get(role, []))
         with_chat.setattr(LlmConfig, "service_config", lambda self: {
             "chat": [{"id": "chat-1", "model": "test-model", "api": "openai"}],
             "chat_options": {"allow_queries": True},
@@ -6873,10 +6881,18 @@ def test_decision_endpoints_follow_service_order_and_restrict_catalog_jobs(tmp_p
     ]}
     monkeypatch.setattr(LlmConfig, "service_config", lambda self: catalog)
     assert [row["model"] for row in chat_endpoints(config)] == ["primary", "free1", "free2"]
-    assert [row["model"] for row in decision_endpoints(config)] == ["primary", "free1"]
-    catalog["decision_configured"] = True
+    static = [{"id": name, "model": name, "api": "openai", "fallback": name != "primary"}
+              for name in ("primary", "backup", "third")]
+    tasks = [{"id": "chat", "steps": static}]
+    def get_tasks(url, **kwargs):
+        assert url == "http://gateway/v1/tasks"
+        return httpx.Response(200, request=httpx.Request("GET", url), json={"tasks": tasks})
+    monkeypatch.setattr(httpx, "get", get_tasks)
+    assert [row["model"] for row in chat_endpoints(config, for_job=True)] == ["primary", "backup", "third"]
     assert decision_endpoints(config) == []
-    catalog["decision"] = [{"id": "d", "api": "systemone", "model": "nemotron", "typed": True}]
+    tasks.append({"id": "decision", "steps": [
+        {"id": "d", "api": "systemone", "model": "nemotron", "typed": True},
+    ]})
     route, = decision_endpoints(config)
     assert route["base_url"] == "http://gateway/v1" and route["service_id"] == "d"
 

@@ -2989,7 +2989,7 @@ def test_chat_reads_the_pool_once_and_does_not_assume_failed_marks_are_unseen(tm
     from avior_mediamanagement import app as app_module
     from tests.test_app import _indexed_movies, _movie_db_app, _run
 
-    app, _ = _movie_db_app(tmp_path, with_chat=True)
+    app, _ = _movie_db_app(tmp_path, with_chat=monkeypatch)
     service = app.state.timer_service
     loads = []
     results = []

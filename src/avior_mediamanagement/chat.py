@@ -1305,26 +1305,6 @@ def tools_for(allow_queries: bool = True) -> list[dict[str, object]]:
     return entries
 
 
-def _attempt_tools(
-    base: Sequence[dict[str, object]],
-    endpoint: Mapping[str, object],
-    allow_queries: bool,
-    query_used: bool,
-) -> list[dict[str, object]]:
-    """The tools one host may see in this attempt.
-
-    A fallback that did not start the turn must not begin a free-form query: the
-    measured `qwen3:8b-iq3_m` wrote broken JSON for one question and answered the
-    correction with prose instead of a tool call. If the turn already ran a
-    query, the definition stays for every host so the tool call in the
-    conversation remains valid and can still be corrected.
-    """
-    allowed = bool(endpoint.get("allow_queries", allow_queries))
-    if allowed or query_used:
-        return list(base)
-    return [entry for entry in base if entry["function"]["name"] != "query"]
-
-
 def _requires_thought_signature(endpoint: Mapping[str, object]) -> bool:
     return str(endpoint["model"]).casefold().startswith("gemini")
 
@@ -1580,7 +1560,7 @@ async def chat(
     results: list[dict] = []
     seen: set[str] = set()
     offer = None
-    retried = tool_forced = query_used = False
+    retried = tool_forced = False
     skipped: dict[str, dict] = {}
     active_endpoint: Mapping[str, object] | None = None
 
@@ -1628,7 +1608,9 @@ async def chat(
             if executed and endpoint is not active_endpoint and _requires_thought_signature(endpoint):
                 # Signed tool history cannot be transferred between models.
                 continue
-            trial = _attempt_tools(tools, endpoint, allow_queries, query_used)
+            # The gateway rejects any tool definitions on a restricted step.
+            # Prior tool results remain in the conversation for a text-only reply.
+            trial = list(tools) if endpoint.get("allow_queries", allow_queries) else []
             if any(t["function"]["name"] == "library_search" for t in trial) and (
                 _context_window(endpoint) or any(c["name"] == "describe_data" for c in executed)
             ):
@@ -1768,9 +1750,6 @@ async def chat(
             return finish(reply, unverified)
 
         names = {entry["function"]["name"] for entry in trial}
-        if not allow_queries or not active_endpoint.get("allow_queries", allow_queries):
-            # A schema retained solely for an earlier call is not a grant.
-            names.discard("query")
         calls = _validated_calls(raw_calls, names, timers_only, len(executed))
         if not calls:
             return finish("Diese Werkzeuganfrage ist nicht erlaubt oder ungültig.")
@@ -1805,8 +1784,6 @@ async def chat(
                 result = await run_tool(name, arguments)
             if name == "offer_reconcile":
                 offer = {k: result[k] for k in ("estimate", "freshness", "note") if k in result}
-            if name == "query":
-                query_used = True
             public = {
                 "name": name, "arguments": arguments, "ok": "error" not in result,
                 "result": json.dumps(result_view(result), ensure_ascii=False, default=str),

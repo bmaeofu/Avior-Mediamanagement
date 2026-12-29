@@ -120,10 +120,9 @@ Ein Genre wird in dieser Reihenfolge bestimmt:
 | `query` | freie, gefilterte oder gruppierte Abfrage über Bibliothek, EPG-Entscheidungen, Timer und den Serienkatalog; Felder und Operatoren sind fest erlaubt (siehe Werkzeugbeschreibung) | `library-index.json`, `decisions.json`, Timer, Serienkatalog |
 
 Nur `reconcile` ändert Timer; alle anderen Werkzeuge lesen Daten. `query` wird
-nur angeboten, wenn die Instanz es erlaubt (`llm.chat.allow_queries`, env
-`LLM_CHAT_ALLOW_QUERIES`); je Host kann es zusätzlich abgeschaltet werden
-(`llm.chat.fallback.allow_queries`, env `LLM_CHAT_FALLBACK_ALLOW_QUERIES`), damit
-ein kleines Fallback-Modell keine eigene Abfrage beginnt. Es führt weder SQL noch Code aus: die erlaubten
+nur angeboten, wenn der LLM-Dienst und das Benutzerkonto es erlauben.
+Ohne freigegebene Werkzeuge darf das Modell nur bereits vorliegende Ergebnisse
+verwenden. `query` führt weder SQL noch Code aus: die erlaubten
 Felder, Operatoren, Aggregate und die Zeilengrenze (200) stehen im Dienst, und
 eine unbekannte Angabe wird mit der Liste der gültigen beantwortet.
 

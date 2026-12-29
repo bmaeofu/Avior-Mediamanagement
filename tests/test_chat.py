@@ -984,12 +984,10 @@ def test_a_fallback_without_query_never_sees_the_tool() -> None:
 
     assert result["reply"] == "Antwort vom kleinen Modell"
     assert records, "the fallback must have been asked"
-    names = {entry["function"]["name"] for entry in records[0]["tools"]}
-    assert "query" not in names
-    assert "lookup" in names
+    assert "tools" not in records[0] and "tool_choice" not in records[0]
 
 
-def test_a_fallback_keeps_query_when_the_turn_already_used_it() -> None:
+def test_tool_free_fallback_keeps_results_without_requesting_more_tools() -> None:
     tool_call = httpx.Response(
         200,
         json={
@@ -1037,8 +1035,8 @@ def test_a_fallback_keeps_query_when_the_turn_already_used_it() -> None:
     assert state["primary_calls"] == 2
     assert [name for name, _arguments in calls] == ["query"]
     assert result["reply"] == "Antwort vom kleinen Modell"
-    names = {entry["function"]["name"] for entry in records[0]["tools"]}
-    assert "query" in names, "the conversation already contains a query call"
+    assert "tools" not in records[0]
+    assert any(m["role"] == "tool" and m["tool_call_id"] == "call-1" for m in records[0]["messages"])
 
 
 def test_a_mediathek_question_without_a_tool_call_is_sent_back_once() -> None:
@@ -1467,7 +1465,7 @@ def test_stream_fallback_hides_unsupported_mediathek_claims():
 def test_query_disabled_at_host_blocks_even_valid_model_request():
     def handler(request):
         data = json.loads(request.content)
-        assert not any(t["function"]["name"] == "query" for t in data["tools"])
+        assert "tools" not in data
         return httpx.Response(200, json={"choices": [{"message": {"tool_calls": [
             {"function": {"name": "query", "arguments": '{"source":"timer"}'}}
         ]}}]})

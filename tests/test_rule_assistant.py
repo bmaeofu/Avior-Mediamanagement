@@ -22,6 +22,7 @@ RULE = {
 
 @pytest.fixture
 def web(tmp_path, monkeypatch):
+    monkeypatch.setattr(LlmConfig, "task_steps", lambda self, role: self.service_config().get(role, []))
     monkeypatch.setattr(LlmConfig, "service_config", lambda self: {
         "chat_options": {"allow_queries": True},
         "chat": [
@@ -115,7 +116,7 @@ def test_llm_policy_rejection_stops_assistant_fallback(web, monkeypatch, path):
     assert sent == ["local"]
 
 
-def test_service_regex_checks_negative_examples_and_keeps_generation_limits(web, monkeypatch):
+def test_service_regex_checks_negative_examples_and_uses_task_defaults(web, monkeypatch):
     monkeypatch.setattr(LlmConfig, "service_config", lambda self: {
         "regex": [{"id": "regex-0", "api": "ollama", "model": "qwen"}],
     })
@@ -134,6 +135,5 @@ def test_service_regex_checks_negative_examples_and_keeps_generation_limits(web,
     })
     assert result.json()["examples"][0]["ok"] is False
     assert sent[0]["model"] == "regex-0"
-    assert sent[0]["temperature"] == 0.2
-    assert sent[0]["max_tokens"] == 200
+    assert "temperature" not in sent[0] and "max_tokens" not in sent[0]
     assert "options" not in sent[0] and "keep_alive" not in sent[0]

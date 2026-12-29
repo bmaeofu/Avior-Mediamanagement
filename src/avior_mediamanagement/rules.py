@@ -43,18 +43,13 @@ class OpenAICompatibleClassifier:
     def __init__(
         self,
         base_url: str,
-        model: str,
-        api_key: str | None = None,
         *,
-        timeout_seconds: float = 20.0,
         transport: httpx.AsyncBaseTransport | None = None,
     ) -> None:
-        headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
-        self.model = model
+        self.timeout_seconds = 300.0
         self._client = httpx.AsyncClient(
             base_url=base_url.rstrip("/"),
-            headers=headers,
-            timeout=httpx.Timeout(timeout_seconds),
+            trust_env=False,
             transport=transport,
         )
 
@@ -77,7 +72,7 @@ class OpenAICompatibleClassifier:
             "technical_tags": list(event.technical_tags),
         }
         body = {
-            "model": self.model,
+            "purpose": "epg",
             "response_format": {"type": "json_object"},
             "messages": [
                 {
@@ -99,7 +94,7 @@ class OpenAICompatibleClassifier:
             ],
         }
         try:
-            response = await self._client.post("/chat/completions", json=body)
+            response = await self._client.post("/chat/completions", json=body, timeout=self.timeout_seconds)
             response.raise_for_status()
             content = response.json()["choices"][0]["message"]["content"]
             result = json.loads(content) if isinstance(content, str) else content

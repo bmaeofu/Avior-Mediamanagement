@@ -238,11 +238,10 @@ under `without_rating`.
 
 ## 5. `query`: the service's own rows, filtered and grouped
 
-Offered only when `llm.chat.allow_queries` is on (`LLM_CHAT_ALLOW_QUERIES`,
-default `true`). The fallback host has its own gate
-(`llm.chat.fallback.allow_queries`, `LLM_CHAT_FALLBACK_ALLOW_QUERIES`): a host
-that only takes over a failed turn must not begin a query. A turn that already
-ran one keeps the tool, so the tool call in the conversation stays valid. It is the escape hatch for questions no fixed procedure
+The central LLM service controls tool use globally and per chat step.
+Account permissions further restrict which procedures can be called.
+A text-only step can see previous results, but cannot make new tool calls.
+`query` is the escape hatch for questions no fixed procedure
 answers: combinations of year, genre, duration, resolution, recording date or
 groupings such as "which genres have the most recordings".
 
