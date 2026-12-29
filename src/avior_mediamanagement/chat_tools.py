@@ -34,12 +34,12 @@ def recommend_films_entries(
             "title": movie.aliases[0] if movie.aliases else movie.path.stem,
             "year": movie.year,
             "path": movie.path.as_posix(),
-            "tmdb_id": (works_by_path.get(movie.path.as_posix()) or {}).get("tmdb_id"),
-            "imdb_rating": (works_by_path.get(movie.path.as_posix()) or {}).get(
-                "imdb_rating"
-            ),
+            "tmdb_id": work.get("tmdb_id"),
+            "imdb_rating": work.get("imdb_rating"),
+            "imdb_votes": work.get("imdb_votes"),
         }
         for movie in movies
+        for work in (works_by_path.get(movie.path.as_posix(), {}),)
     ]
 
 
@@ -57,6 +57,8 @@ _FILM_DB_TEXT_FILTERS = (
     "tmdb_max",
     "imdb_min",
     "imdb_max",
+    "imdb_stimmen_min",
+    "imdb_stimmen_max",
     "rating_min",
     "rating_max",
     "status",
@@ -74,6 +76,8 @@ _FILM_DB_SORTS = frozenset(
         "bewertung",
         "tmdb_bewertung",
         "imdb_bewertung",
+        "imdb_stimmen_aufsteigend",
+        "imdb_stimmen_absteigend",
         "laufzeit_aufsteigend",
         "laufzeit_absteigend",
     }
@@ -89,7 +93,7 @@ def _film_db_query_params(arguments: Mapping[str, object]) -> list[tuple[str, st
             continue
         if (
             key in {"jahr", "jahr_min", "jahr_max", "rating_min", "rating_max", "runtime_min", "runtime_max",
-                    "tmdb_min", "tmdb_max", "imdb_min", "imdb_max"}
+                    "tmdb_min", "tmdb_max", "imdb_min", "imdb_max", "imdb_stimmen_min", "imdb_stimmen_max"}
             and isinstance(value, float)
             and value.is_integer()
         ):
@@ -132,6 +136,7 @@ def _film_db_rows(
                 "runtime_minutes": raw.get("laufzeit_minuten"),
                 "tmdb_rating": raw.get("tmdb_bewertung"),
                 "imdb_rating": raw.get("imdb_bewertung"),
+                "imdb_votes": raw.get("imdb_stimmen"),
                 "my_rating": (mark or {}).get("rating"),
                 "my_status": (mark or {}).get("status"),
             }
@@ -428,6 +433,11 @@ def make_dispatch(service, auth, *, all_timer_rows, run_mediathek_search, movie_
                 lambda: {path: work["imdb_rating"] for path, work in works_by_path.items()
                          if work.get("imdb_rating") is not None},
             )
+            votes = await once(
+                "imdb-votes", asyncio.to_thread,
+                lambda: {path: work["imdb_votes"] for path, work in works_by_path.items()
+                         if work.get("imdb_votes") is not None},
+            )
             metadata_worker = service.library_metadata_worker
             limit = max(1, min(500, number(arguments.get("limit"), 50)))
             offset = max(0, number(arguments.get("offset"), 0))
@@ -466,6 +476,9 @@ def make_dispatch(service, auth, *, all_timer_rows, run_mediathek_search, movie_
                         max_minutes=optional_int("max_minutes"),
                         ratings=ratings,
                         series_ratings=series_ratings,
+                        votes=votes,
+                        min_votes=optional_int("min_votes"),
+                        max_votes=optional_int("max_votes"),
                         min_rating=min_rating,
                         max_rating=max_rating,
                         min_tmdb_rating=min_tmdb_rating,

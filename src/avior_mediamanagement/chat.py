@@ -462,6 +462,7 @@ _ROW_KEYS = (
     "my_status",
     "status",
     "imdb_rating",
+    "imdb_votes",
     "tmdb_rating",
     "tmdb_id",
     "imdb_id",
@@ -1246,6 +1247,12 @@ _LIBRARY_RULES = """6. Beantworte zuerst, was in den Werkzeugdaten steht. `fresh
     `count`-Aggregat. „Mindestens 1000 Stimmen“ filtert imdb_votes >= 1000,
     „meiste Stimmen zuerst“ sortiert nach -imdb_votes. Fehlende IMDb-Werte sind unbekannt,
     keine Null und keine eigenen Sterne. Für einzelne Folgen nutze `library`.
+    Auch `query` mit source=library liefert imdb_votes. Für Filme in der Bibliothek:
+    library_search mit min_votes/max_votes, sort=imdb_votes oder imdb_votes-desc.
+    In der Filmdatenbank: film_db_search mit imdb_stimmen_min/imdb_stimmen_max,
+    sort=imdb_stimmen_aufsteigend oder imdb_stimmen_absteigend. „Spielfilme
+    mit IMDb über 7,5 und mindestens 50.000 Bewertungen“: program_type=Spielfilm,
+    min_rating=7.6 und min_votes=50000 in library_search. Stimmen sind keine Sterne.
     `year` ist das Erscheinungsjahr des Werks, `recorded_at` das Aufnahmedatum
     und `recorded_year` dessen Jahr. "Aufnahmejahr", "aufgenommen 2026" oder
     "Folgen aus 2026" filtern `recorded_year` (oder `recorded_at` von 2026-01-01
@@ -2120,7 +2127,7 @@ async def chat(
             if imdb_only and function["name"] == "query" and function["arguments"].get("source") in ("series", "library"):
                 _bind_imdb_fields(function["arguments"])
             if function["name"] == "query":
-                dataquery.series_with_votes(function["arguments"], requested=bool(threshold))
+                dataquery.with_imdb_votes(function["arguments"], requested=bool(threshold))
             key = json.dumps(function, sort_keys=True, ensure_ascii=False)
             if key not in seen:
                 seen.add(key)

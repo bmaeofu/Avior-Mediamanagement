@@ -54,6 +54,7 @@ _CATALOG = {
     "genre": ("doku", "krimi", "musik", "serie", "spielfilm", "unterhaltung"),
     "contentGenre": CANONICAL_GENRES, "markStatus": (*STATUSES, "not_seen"),
     "yearFrom": _YEAR, "yearTo": _YEAR, "minOwnRating": _STARS, "maxOwnRating": _STARS,
+    "minVotes": _VOTES, "maxVotes": _VOTES,
 }
 _RECORDINGS = {
     **_CATALOG, **_DURATION, "minTmdbRating": _RATING, "maxTmdbRating": _RATING,
@@ -61,7 +62,7 @@ _RECORDINGS = {
 }
 _RECORDING_SORT = (
     "episode", "genre", "content_genre", "program_type", "year", "recorded", "resolution",
-    "length", "audio", "rating", "imdb", "errors", "log", "status",
+    "length", "audio", "rating", "imdb", "imdb_votes", "errors", "log", "status",
 )
 _FIELDS: dict[str, dict[str, str | tuple[str, ...]]] = {
     "overview": {**_RECORDINGS, "sortField": ("name", *_RECORDING_SORT)},
@@ -72,7 +73,6 @@ _FIELDS: dict[str, dict[str, str | tuple[str, ...]]] = {
     "series": {
         **_CATALOG, "minEpisodes": _COUNT, "maxEpisodes": _COUNT,
         "minSeasons": _COUNT, "maxSeasons": _COUNT,
-        "minVotes": _VOTES, "maxVotes": _VOTES,
         "sortField": ("name", "directory", "seasons", "episodes", "rating", "imdb_votes", "status", "user_rating", "content_genre"),
     },
     "mediathek": {
@@ -91,7 +91,9 @@ _FIELDS: dict[str, dict[str, str | tuple[str, ...]]] = {
         "q": _TEXT, "text": _TEXT, "genre": _TEXT, "land": _TEXT, "regisseur": _TEXT,
         "schauspieler": _TEXT, "jahr": _YEAR, "medientyp": ("film", "serie"), "status": STATUSES,
         "sort": ("zuletzt_hinzugefuegt", "titel", "jahr", "bewertung", "tmdb_bewertung",
-                 "imdb_bewertung", "laufzeit_aufsteigend", "laufzeit_absteigend"),
+                 "imdb_bewertung", "imdb_stimmen_aufsteigend", "imdb_stimmen_absteigend",
+                 "laufzeit_aufsteigend", "laufzeit_absteigend"),
+        "imdb_stimmen_min": _VOTES, "imdb_stimmen_max": _VOTES,
         "tmdb_min": _RATING, "tmdb_max": _RATING, "imdb_min": _RATING, "imdb_max": _RATING,
         "jahr_min": _YEAR, "jahr_max": _YEAR, "rating_min": _STARS, "rating_max": _STARS,
         "runtime_min": _MINUTES, "runtime_max": _MINUTES,
@@ -151,7 +153,7 @@ _DESCRIPTIONS = {
     "sort": "Sortierung der Sammlung",
 }
 for _name, _label in (("runtime", "Laufzeit"), ("rating", "eigene Sterne"), ("jahr", "Produktionsjahr"),
-                      ("imdb", "IMDb"), ("tmdb", "TMDb")):
+                      ("imdb", "IMDb"), ("imdb_stimmen", "Anzahl IMDb-Stimmen"), ("tmdb", "TMDb")):
     _DESCRIPTIONS[_name + "_min"] = _label + " ab"
     _DESCRIPTIONS[_name + "_max"] = _label + " bis"
 
@@ -201,6 +203,10 @@ def _prompt(view: str, now: datetime, options: Options, dates: Mapping[str, str]
                 'Sortierung rating = eigene Bewertung, imdb = IMDb. Beispiel: Spielfilme und Fernsehfilme '
                 '→ {"programType":["Spielfilm","Fernsehfilm"]}, nicht genre oder query.'
             )
+    if view in ("movie-db", "library", "overview", "series"):
+        keys = ("imdb_min", "imdb_stimmen_min") if view == "movie-db" else ("minRating", "minVotes")
+        hints += (f" IMDb über 7,5 und mindestens 50.000 Bewertungen: {keys[0]}=7.6, {keys[1]}=50000. "
+                  "Stimmenzahl ist kein Punktwert. Bei mehr als N Stimmen Untergrenze N+1.")
     if dates:
         hints += f" Berechnete Datumsgrenzen für den genannten Zeitraum übernehmen: {json.dumps(dates)}."
     if options:

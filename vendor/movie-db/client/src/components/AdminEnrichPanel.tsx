@@ -5,13 +5,14 @@ import { t, useLocale } from "../i18n";
 
 const fields = Object.keys(ENRICH_FELD_LABELS) as EnrichField[];
 
-export default function AdminEnrichPanel() {
+export default function AdminEnrichPanel({ onEnriched }: { onEnriched: () => void }) {
   useLocale();
   const controller = useRef<AbortController | null>(null);
   const [searchParams, setSearchParams] = useSearchParams();
   const [preview, setPreview] = useState<EnrichPreview | null>(null);
   const [selected, setSelected] = useState<EnrichField[]>(fields);
-  const [busy, setBusy] = useState(false);
+  const [action, setAction] = useState<"selection" | "votes" | null>(null);
+  const busy = action !== null;
   const [message, setMessage] = useState("");
 
   const imFilter = searchParams.has("fehlt");
@@ -43,11 +44,17 @@ export default function AdminEnrichPanel() {
     setSearchParams(next, { replace: true });
   }
 
-  async function run() {
-    controller.current = new AbortController();
-    setBusy(true);
+  async function run(mode: "selection" | "votes") {
+    setAction(mode);
     setMessage("");
     try {
+      if (mode === "votes") {
+        const { updated, failed, offen } = await api.backfillVotes();
+        if (updated > 0) onEnriched();
+        setMessage(`${t("IMDb-Stimmen")} · ${t("Aktualisiert")}: ${updated} · ${t("Offen")}: ${offen} · ${t("Fehler")}: ${failed.length}`);
+        return;
+      }
+      controller.current = new AbortController();
       await api.enrich(
         selected,
         (line) => {
@@ -58,13 +65,14 @@ export default function AdminEnrichPanel() {
         },
         controller.current.signal
       );
+      onEnriched();
       setPreview(await api.enrichPreview());
     } catch (e) {
       if (e instanceof DOMException && e.name === "AbortError") setMessage(t("Abbruch angefordert – der aktuelle Film wird noch beendet."));
       else setMessage(e instanceof Error ? e.message : t("Fehler"));
     } finally {
       controller.current = null;
-      setBusy(false);
+      setAction(null);
     }
   }
 
@@ -93,11 +101,14 @@ export default function AdminEnrichPanel() {
         <input type="checkbox" checked={imFilter} onChange={(e) => toggleFilter(e.target.checked)} />
         {t("Nur diese Filme in der Sammlung anzeigen")}
       </label>
-      <button className="primary" onClick={() => void run()} disabled={busy || !preview || selected.length === 0}>
-        {busy ? t("Ergänze …") : t("Auswahl ergänzen")}
+      <button className="primary" onClick={() => void run("selection")} disabled={busy || !preview || selected.length === 0}>
+        {action === "selection" ? t("Ergänze …") : t("Auswahl ergänzen")}
       </button>
-      {busy && <button onClick={cancel}>{t("Abbrechen")}</button>}
-      {message && <p>{message}</p>}
+      {action === "selection" && <button onClick={cancel}>{t("Abbrechen")}</button>}
+      <button onClick={() => void run("votes")} disabled={busy}>
+        {action === "votes" ? t("Ergänze IMDb-Stimmen …") : t("Nur fehlende IMDb-Stimmen ergänzen")}
+      </button>
+      {message && <p role="status">{message}</p>}
     </section>
   );
 }

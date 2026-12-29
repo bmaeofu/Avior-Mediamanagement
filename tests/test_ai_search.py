@@ -60,6 +60,10 @@ def test_restrict_before_inference(monkeypatch, role, view, status):
     (ROLE_TI, "timers", {"channel": "ZDF", "from": "2026-12-29", "to": "2026-12-29", "minMinutes": 91}),
     (ROLE_ADMIN, "timers", {"type": "spielfilm", "yearFrom": 2020, "reason": "replaces the existing copy"}),
     (ROLE_TI, "overview", {"programType": "Spielfilm", "resolution": "1920x1080", "audio": "5.1"}),
+    (ROLE_TI, "overview", {"minVotes": 50000, "sortField": "imdb_votes"}),
+    (ROLE_ADMIN, "library", {"programType": "Spielfilm", "minRating": 7.6, "minVotes": 50000}),
+    (ROLE_TI, "movie-db", {"medientyp": "film", "imdb_min": 7.6, "imdb_stimmen_min": 50000,
+                           "imdb_stimmen_max": 4000000, "sort": "imdb_stimmen_absteigend"}),
     (ROLE_TI, "movie-db", {"land": "Deutschland", "medientyp": "film", "jahr": 2001, "imdb_min": 7.5}),
     (ROLE_ADMIN, "movie-db", {"jahr_min": 2000, "jahr_max": 2021, "rating_max": 4,
                               "imdb_min": 7, "imdb_max": 7, "tmdb_max": 0, "runtime_min": 120}),
@@ -123,6 +127,8 @@ def test_search_fallback_and_unsupported(monkeypatch):
 
 @pytest.mark.parametrize("reply", [
     {"filters": {"imdb_min": 7, "imdb_max": 6}, "unsupported": []},
+    {"filters": {"imdb_stimmen_min": 501, "imdb_stimmen_max": 500}, "unsupported": []},
+    {"filters": {"imdb_stimmen_min": -1}, "unsupported": []},
     {"filters": {"rating_max": 6}, "unsupported": []},
     {"filters": {"jahr_min": 2022, "jahr_max": 2021}, "unsupported": []},
     {"filters": {"jahr": 2021, "jahr_min": 2022}, "unsupported": []},

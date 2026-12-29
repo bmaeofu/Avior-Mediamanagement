@@ -27,15 +27,16 @@ export function createOmdbClient(options: {
         const data = (await res.json().catch(() => null)) as {
           Response?: string;
           imdbRating?: string;
-          imdbVotes?: string;
+          imdbVotes?: string | number;
         } | null;
         if (!data || data.Response !== "True") return null;
         const r = Number(data.imdbRating);
         if (!Number.isFinite(r) || r <= 0) return null;
-        const votesRaw = data.imdbVotes && data.imdbVotes !== "N/A" ? Number(data.imdbVotes.replace(/,/g, "")) : null;
+        const votesRaw = String(data.imdbVotes ?? "").trim();
+        const votes = /^(?:\d+|\d{1,3}(?:,\d{3})+)$/.test(votesRaw) ? Number(votesRaw.replace(/,/g, "")) : NaN;
         return {
           bewertung: Math.round(r * 10) / 10,
-          stimmen: Number.isFinite(votesRaw as number) ? (votesRaw as number) : null,
+          stimmen: Number.isSafeInteger(votes) ? votes : null,
         };
       } catch {
         return null;

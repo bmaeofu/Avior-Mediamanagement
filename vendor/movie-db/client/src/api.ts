@@ -242,6 +242,10 @@ export const api = {
     request<{ ergänzt: string[] }>(`/api/collection/${tmdb_id}/enrich`, { method: "POST", body: "{}" }),
   playInfo: (tmdb_id: number) => request<PlayInfo>(`/api/movies/${tmdb_id}/play`),
   enrichPreview: () => request<EnrichPreview>("/api/admin/enrich-preview"),
+  backfillVotes: () =>
+    request<{ updated: number; failed: { tmdb_id: number; error: string }[]; offen: number }>(
+      "/api/admin/backfill?votes_only=1", { method: "POST", body: "{}" }
+    ),
   enrich: (fields: EnrichField[], onLine: (line: unknown) => void, signal?: AbortSignal) =>
     adminStream("/api/admin/enrich?omdb_limit=900", { fields }, onLine, signal),
   kodiSync: () => request<KodiSyncErgebnis>("/api/admin/kodi-full-sync", { method: "POST", body: "{}" }),

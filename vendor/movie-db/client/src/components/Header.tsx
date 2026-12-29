@@ -7,7 +7,7 @@ import AdminMaintenancePanel from "./AdminMaintenancePanel";
 
 // Anlegen, Passwort und Nutzerverwaltung gehoeren der Hauptanwendung; hier bleibt
 // die Arbeit an den Filmdaten.
-export default function Header() {
+export default function Header({ onEnriched }: { onEnriched: () => void }) {
   const { user } = useAuth();
   useLocale();
   const [showEnrich, setShowEnrich] = useState(false);
@@ -24,7 +24,7 @@ export default function Header() {
         {user?.is_admin === 1 && <button onClick={() => setShowWartung(!showWartung)}>{t("Wartung")}</button>}
         <span className="user-name">{user?.name}</span>
       </div>
-      {showEnrich && user?.is_admin === 1 && <AdminEnrichPanel />}
+      {showEnrich && user?.is_admin === 1 && <AdminEnrichPanel onEnriched={onEnriched} />}
       {showWartung && user?.is_admin === 1 && <AdminMaintenancePanel />}
     </header>
   );

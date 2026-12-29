@@ -117,6 +117,8 @@ function buildFilter(db: Database.Database, query: Record<string, unknown>): { w
   const imdbMin = numericParam(query.imdb_min);
   const tmdbMax = numericParam(query.tmdb_max);
   const imdbMax = numericParam(query.imdb_max);
+  const votesMin = numericParam(query.imdb_stimmen_min);
+  const votesMax = numericParam(query.imdb_stimmen_max);
   const runtimeMin = numericParam(query.runtime_min);
   const runtimeMax = numericParam(query.runtime_max);
   const mediaTypes = alternatives(query.medientyp);
@@ -185,6 +187,14 @@ function buildFilter(db: Database.Database, query: Record<string, unknown>): { w
   if (Number.isFinite(imdbMax) && imdbMax >= 0 && imdbMax <= 10) {
     where.push("m.imdb_bewertung <= @imdbMax");
     params.imdbMax = imdbMax;
+  }
+  if (Number.isSafeInteger(votesMin) && votesMin >= 0) {
+    where.push("m.imdb_stimmen >= @votesMin");
+    params.votesMin = votesMin;
+  }
+  if (Number.isSafeInteger(votesMax) && votesMax >= 0) {
+    where.push("m.imdb_stimmen <= @votesMax");
+    params.votesMax = votesMax;
   }
   if (Number.isInteger(runtimeMin) && runtimeMin >= 0) {
     where.push("m.laufzeit_minuten >= @runtimeMin");
@@ -440,6 +450,8 @@ export function createCollectionRouter(
           + " instr(@orderIds, ',' || m.tmdb_id || ',')",
         tmdb_bewertung: "m.tmdb_bewertung DESC",
         imdb_bewertung: "m.imdb_bewertung DESC",
+        imdb_stimmen_aufsteigend: "m.imdb_stimmen ASC NULLS LAST, m.tmdb_id",
+        imdb_stimmen_absteigend: "m.imdb_stimmen DESC NULLS LAST, m.tmdb_id",
         zuletzt_hinzugefuegt: "c.added_at DESC",
       };
 
@@ -478,7 +490,7 @@ export function createCollectionRouter(
       // ist der Proxy vor diesem Dienst und ruft mit den vertrauten Kopfzeilen.
       const rows = db
         .prepare(
-          `SELECT tmdb_id, titel, jahr, imdb_bewertung, genres, datei_pfade FROM movies
+          `SELECT tmdb_id, titel, jahr, imdb_bewertung, imdb_stimmen, genres, datei_pfade FROM movies
            WHERE datei_pfade IS NOT NULL AND datei_pfade NOT IN ('', '[]')`
         )
         .all() as {
@@ -486,6 +498,7 @@ export function createCollectionRouter(
           titel: string;
           jahr: number | null;
           imdb_bewertung: number | null;
+          imdb_stimmen: number | null;
           genres: string | null;
           datei_pfade: string;
         }[];
@@ -494,9 +507,10 @@ export function createCollectionRouter(
           tmdb_id: row.tmdb_id,
           titel: row.titel,
           jahr: row.jahr,
-            imdb_bewertung: row.imdb_bewertung ?? null,
-            genres: row.genres ?? "[]",
-            pfade: JSON.parse(row.datei_pfade) as string[],
+          imdb_bewertung: row.imdb_bewertung,
+          imdb_stimmen: row.imdb_stimmen,
+          genres: row.genres ?? "[]",
+          pfade: JSON.parse(row.datei_pfade) as string[],
         })),
       });
     })

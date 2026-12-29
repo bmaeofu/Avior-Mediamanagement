@@ -1089,6 +1089,38 @@ def test_a_library_search_without_hits_names_what_it_meant() -> None:
     assert "Freundschaft" in str(result["hint"])
 
 
+def test_library_imdb_votes_keep_rating_source_and_page_after_filtering() -> None:
+    from avior_mediamanagement.procedures import library_query_rows
+
+    movies = [recording(title) for title in ("Alpha", "Beta", "Gamma", "Delta")]
+    paths = [movie.path.as_posix() for movie in movies]
+    metadata = {
+        paths[0]: {"imdb_rating": 9.0},
+        paths[1]: {"imdb_rating": 8.0, "imdb_votes": 0},
+    }
+    ratings = dict.fromkeys(paths, 7.0)
+    votes = dict(zip(paths, (80, 90, 2, 10)))
+    works = {
+        path: {"imdb_rating": ratings[path], "imdb_votes": votes[path]}
+        for path in paths
+    }
+
+    def search(**kwargs):
+        return library_search(movies, indexed_metadata=metadata, ratings=ratings, votes=votes, **kwargs)
+
+    flat = library_query_rows(movies, metadata, works_by_path=works)
+    assert [(row["imdb_rating"], row["imdb_votes"]) for row in flat] == [
+        (9.0, None), (8.0, 0), (7.0, 2), (7.0, 10),
+    ]
+    assert [row["imdb_votes"] for row in search(sort="imdb_votes")["recordings"]] == [
+        0, 2, 10, None,
+    ]
+    page = search(min_votes=2, max_votes=10, sort="imdb_votes-desc", limit=1)
+    assert (page["total"], page["returned"]) == (2, 1)
+    assert page["recordings"][0]["name"] == "Delta"
+    assert [row["name"] for row in search(max_votes=0)["recordings"]] == ["Beta"]
+
+
 def test_library_search_falls_back_to_series_imdb_rating() -> None:
     import avior_mediamanagement.procedures as procedures_module
     from avior_mediamanagement.config import load_config
@@ -1120,6 +1152,7 @@ def test_library_search_falls_back_to_series_imdb_rating() -> None:
         episode_patterns=patterns,
         series_ratings=series_ratings,
         min_rating=8.0,
+        min_votes=1234,
     )
     assert filtered["total"] == 2
     assert {row["imdb_rating"] for row in filtered["recordings"]} == {8.4}
@@ -2899,7 +2932,7 @@ def test_an_empty_window_is_rendered_as_such() -> None:
 def test_recommend_keeps_high_ratings_and_drops_settled_works() -> None:
     """Seen and wanted are the account's own statuses - the only exclusion."""
     entries = [
-        {"title": "Gut", "year": 2001, "path": "/gut.mkv", "tmdb_id": 1, "imdb_rating": 8.1},
+        {"title": "Gut", "year": 2001, "path": "/gut.mkv", "tmdb_id": 1, "imdb_rating": 8.1, "imdb_votes": 25},
         {"title": "Grenze", "year": 2002, "path": "/grenze.mkv", "tmdb_id": 2, "imdb_rating": 7.0},
         {"title": "Zu schlecht", "year": 2003, "path": "/schlecht.mkv", "tmdb_id": 3, "imdb_rating": 6.9},
         {"title": "Gesehen", "year": 2004, "path": "/gesehen.mkv", "tmdb_id": 4, "imdb_rating": 8.5},
@@ -2915,6 +2948,7 @@ def test_recommend_keeps_high_ratings_and_drops_settled_works() -> None:
     result = recommend(entries, marks, minimum=7.0, limit=5)
 
     assert [film["title"] for film in result["films"]] == ["Gut", "Grenze"]
+    assert [film["imdb_votes"] for film in result["films"]] == [25, None]
     assert result["total"] == 2
     assert result["excluded_seen"] == 1
     assert result["excluded_wanted"] == 2
@@ -3119,7 +3153,7 @@ def test_the_library_filters_by_rating_from_the_works_copy(tmp_path: Path) -> No
         scanned_at=datetime(2026, 10, 29, 22, 30),
     )
     works = Works(tmp_path / "state" / "works.sqlite")
-    works.replace([(movie.path.as_posix(), 1, "Stralsund - Tote Träume", 8.4)])
+    works.replace([(movie.path.as_posix(), 1, "Stralsund - Tote Träume", 8.4, "[]", None)])
     works.close()
     app = factory(
         config_path,

@@ -1,6 +1,7 @@
 import { Router } from "express";
 import type Database from "better-sqlite3";
 import { appendFileSync, mkdirSync } from "node:fs";
+import { setTimeout as delay } from "node:timers/promises";
 import { TmdbError, type TmdbClient } from "../tmdb.js";
 import type { OmdbClient } from "../omdb.js";
 import { asyncHandler, AuthedRequest, requireAdmin } from "../middleware.js";
@@ -17,6 +18,49 @@ const ENRICH_LOG = "/data/logs/enrich.log";function logEnrich(event: Record<stri
   mkdirSync("/data/logs", { recursive: true });
   appendFileSync(ENRICH_LOG, JSON.stringify({ zeit: new Date().toISOString(), ...event }) + "\n", "utf8");
 }
+
+function validImdbId(id: unknown): id is string {
+  return typeof id === "string" && /^tt\d+$/.test(id);
+}
+
+async function backfillVotes(db: Database.Database, tmdb: TmdbClient, omdb: OmdbClient | undefined, limit: number) {
+  const storedId = "CASE WHEN json_valid(tmdb_json) THEN json_extract(tmdb_json, '$.imdb_id') END";
+  const rows = db.prepare<[], { tmdb_id: number; imdb_id: string | null; imdb_bewertung: number }>(
+    `SELECT tmdb_id, ${storedId} AS imdb_id, imdb_bewertung FROM movies
+     WHERE medientyp = 'film' AND imdb_bewertung IS NOT NULL AND imdb_stimmen IS NULL`
+  ).all();
+  // Recheck identity and eligibility after the network calls without holding a write lock.
+  const save = db.prepare(
+    `UPDATE movies SET imdb_stimmen = ?
+     WHERE tmdb_id = ? AND medientyp = 'film' AND imdb_bewertung = ?
+       AND imdb_stimmen IS NULL AND ${storedId} IS ?`
+  );
+  const failed: { tmdb_id: number; error: string }[] = [];
+  let updated = 0;
+  let calls = 0;
+  for (const row of rows) {
+    if (!omdb || calls >= limit) break;
+    try {
+      let id = row.imdb_id;
+      if (!validImdbId(id)) {
+        if (row.tmdb_id <= 0) continue;
+        id = (await tmdb.details(row.tmdb_id, "film")).imdb_id;
+      }
+      if (validImdbId(id)) {
+        calls++;
+        const votes = (await omdb.rating(id))?.stimmen;
+        if (votes != null && Number.isSafeInteger(votes) && votes >= 0) {
+          updated += save.run(votes, row.tmdb_id, row.imdb_bewertung, row.imdb_id).changes;
+        }
+      }
+    } catch (err) {
+      failed.push({ tmdb_id: row.tmdb_id, error: err instanceof Error ? err.message : "unbekannt" });
+    }
+    await delay(120);
+  }
+  return { updated, failed, offen: rows.length - updated };
+}
+
 export function createAdminRouter(db: Database.Database, tmdb: TmdbClient, omdb?: OmdbClient): Router {
   const router = Router();
   router.use(requireAdmin);
@@ -114,6 +158,10 @@ export function createAdminRouter(db: Database.Database, tmdb: TmdbClient, omdb?
       const force = req.query.force === "1";
       const omdbLimitRaw = Number(req.query.omdb_limit);
       const omdbLimit = Number.isFinite(omdbLimitRaw) ? omdbLimitRaw : Infinity;
+      if (req.query.votes_only === "1") {
+        res.json(await backfillVotes(db, tmdb, omdb, omdbLimit));
+        return;
+      }
       const rows = db
         .prepare(
           force

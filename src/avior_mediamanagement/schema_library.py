@@ -107,6 +107,7 @@ TABLES: dict[str, tuple[str, dict[str, str]]] = {
             "tmdb_id": "INTEGER Film identity shared across paths and used to resolve personal marks.",
             "titel": "TEXT Film database title, possibly empty.",
             "imdb_rating": "REAL Film database IMDb rating out of 10, NULL if unavailable.",
+            "imdb_votes": "INTEGER Film database IMDb vote count, including zero; NULL if unavailable.",
             "updated_at": "TEXT UTC ISO timestamp of snapshot replacement, not the film's arrival date.",
             "genres": "TEXT JSON array of raw film database genres before library normalization; [] if absent on sync.",
         },

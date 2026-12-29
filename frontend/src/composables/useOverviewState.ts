@@ -49,6 +49,7 @@ export type GlobalSortField =
   | "audio"
   | "rating"
   | "imdb"
+  | "imdb_votes"
   | "errors"
   | "log"
   | "status";
@@ -76,6 +77,7 @@ const GLOBAL_SERVER_SORTED: readonly GlobalSortField[] = [
   "length",
   "audio",
   "imdb",
+  "imdb_votes",
   "errors",
   "log",
 ];
@@ -154,6 +156,8 @@ export function useOverviewState(deps: UseOverviewStateDeps) {
   const globalYearTo = ref("");
   const globalMinRating = ref("");
   const globalMaxRating = ref("");
+  const globalMinVotes = ref("");
+  const globalMaxVotes = ref("");
   const globalMinOwnRating = ref("");
   const globalMaxOwnRating = ref("");
   const globalMinTmdbRating = ref("");
@@ -255,6 +259,7 @@ export function useOverviewState(deps: UseOverviewStateDeps) {
       Boolean(trimmed(globalMinMinutes.value) || trimmed(globalMaxMinutes.value)) ||
       Boolean(trimmed(globalYearFrom.value) || trimmed(globalYearTo.value)) ||
       Boolean(trimmed(globalMinRating.value) || trimmed(globalMaxRating.value)) ||
+      Boolean(trimmed(globalMinVotes.value) || trimmed(globalMaxVotes.value)) ||
       Boolean(trimmed(globalMinOwnRating.value) || trimmed(globalMaxOwnRating.value)) ||
       Boolean(trimmed(globalMinTmdbRating.value) || trimmed(globalMaxTmdbRating.value)) ||
       Boolean(globalMarkStatus.value),
@@ -332,6 +337,8 @@ export function useOverviewState(deps: UseOverviewStateDeps) {
           row.imdb_rating ??
           (globalSortDescending.value ? Number.MIN_SAFE_INTEGER : Number.MAX_SAFE_INTEGER)
         );
+      case "imdb_votes":
+        return row.imdb_votes ?? (globalSortDescending.value ? -Infinity : Infinity);
       case "errors":
         return (
           row.errors ??
@@ -360,11 +367,12 @@ export function useOverviewState(deps: UseOverviewStateDeps) {
 
   const globalSortLabel = computed(() => {
     const field = globalSortField.value;
+    const label = t(field === "imdb_votes" ? "IMDb votes" : field);
     const order = globalSortDescending.value ? "descending" : "ascending";
     const count = `${globalMetadataPresentation.value.countsPartial ? "~" : ""}${globalTotal.value}`;
     if (!GLOBAL_SERVER_SORTED.includes(field)) {
       return t("Sorted by {field} ({order}) within the loaded rows.", {
-        field: t(field),
+        field: label,
         order: t(order),
       });
     }
@@ -372,18 +380,18 @@ export function useOverviewState(deps: UseOverviewStateDeps) {
       const metadata = globalMetadataPresentation.value;
       return t(
         "Sorted by {field} ({order}) while metadata indexing is incomplete: {processed} of {total} recordings indexed.",
-        { field: t(field), order: t(order), processed: metadata.processed, total: metadata.total },
+        { field: label, order: t(order), processed: metadata.processed, total: metadata.total },
       );
     }
     if (globalSortApplied.value) {
       return t("Sorted by {field} ({order}) across all {total} hits.", {
-        field: t(field),
+        field: label,
         order: t(order),
         total: count,
       });
     }
     return t("Sorted by {field} ({order}) within the loaded rows.", {
-      field: t(field),
+      field: label,
       order: t(order),
     });
   });
@@ -496,6 +504,8 @@ export function useOverviewState(deps: UseOverviewStateDeps) {
               yearTo: trimmed(globalYearTo.value) ? Number(globalYearTo.value) : null,
               minRating,
               maxRating,
+              minVotes: trimmed(globalMinVotes.value) ? Number(globalMinVotes.value) : null,
+              maxVotes: trimmed(globalMaxVotes.value) ? Number(globalMaxVotes.value) : null,
               minMarkRating: trimmed(globalMinOwnRating.value)
                 ? Number(globalMinOwnRating.value)
                 : null,
@@ -599,6 +609,8 @@ export function useOverviewState(deps: UseOverviewStateDeps) {
     globalYearTo.value = preset.yearTo;
     globalMinRating.value = preset.minRating;
     globalMaxRating.value = preset.maxRating;
+    globalMinVotes.value = preset.minVotes ?? "";
+    globalMaxVotes.value = preset.maxVotes ?? "";
     globalMinOwnRating.value = preset.minOwnRating;
     globalMaxOwnRating.value = preset.maxOwnRating;
     globalMinTmdbRating.value = preset.minTmdbRating;
@@ -635,6 +647,8 @@ export function useOverviewState(deps: UseOverviewStateDeps) {
     globalYearTo.value = "";
     globalMinRating.value = "";
     globalMaxRating.value = "";
+    globalMinVotes.value = "";
+    globalMaxVotes.value = "";
     globalMinOwnRating.value = "";
     globalMaxOwnRating.value = "";
     globalMinTmdbRating.value = "";
@@ -752,6 +766,8 @@ export function useOverviewState(deps: UseOverviewStateDeps) {
     globalYearTo,
     globalMinRating,
     globalMaxRating,
+    globalMinVotes,
+    globalMaxVotes,
     globalMinOwnRating,
     globalMaxOwnRating,
     globalMinTmdbRating,

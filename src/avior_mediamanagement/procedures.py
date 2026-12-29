@@ -474,6 +474,18 @@ PROCEDURES: list[dict[str, object]] = [
                 "description": "Highest IMDb rating 0-10, inclusive.",
             },
             {
+                "name": "min_votes",
+                "type": "integer",
+                "required": False,
+                "description": "Minimum IMDb vote count, nonnegative and inclusive. Excludes unknown counts.",
+            },
+            {
+                "name": "max_votes",
+                "type": "integer",
+                "required": False,
+                "description": "Maximum IMDb vote count, nonnegative and inclusive. Excludes unknown counts.",
+            },
+            {
                 "name": "min_mark_rating",
                 "type": "number",
                 "required": False,
@@ -525,8 +537,8 @@ PROCEDURES: list[dict[str, object]] = [
                     "Result order: name, name-desc, year, year-desc, content_genre, "
                     "content_genre-desc, log, log-desc, length, length-desc, "
                     "resolution, resolution-desc, audio, audio-desc, errors, "
-                    "errors-desc, imdb, imdb-desc, recorded, recorded-desc, episode, "
-                    "episode-desc. Empty keeps name."
+                    "errors-desc, imdb, imdb-desc, imdb_votes, imdb_votes-desc, "
+                    "recorded, recorded-desc, episode, episode-desc. Empty keeps name."
                 ),
             },
             {
@@ -572,6 +584,7 @@ PROCEDURES: list[dict[str, object]] = [
                     "audio_channels": "channel counts per track",
                     "errors": "recorded error count from the log",
                     "imdb_rating": "IMDb rating 0-10 when known",
+                    "imdb_votes": "IMDb vote count or null when unknown",
                     "tmdb_rating": "TMDb rating 0-10 when known",
                     "log_status": "current, outdated, missing or unknown",
                     "recorded_at": "recording date",
@@ -869,6 +882,18 @@ PROCEDURES: list[dict[str, object]] = [
                 "description": "Highest IMDb rating 0-10, inclusive.",
             },
             {
+                "name": "imdb_stimmen_min",
+                "type": "integer",
+                "required": False,
+                "description": "Minimum IMDb vote count, nonnegative and inclusive. Excludes unknown counts.",
+            },
+            {
+                "name": "imdb_stimmen_max",
+                "type": "integer",
+                "required": False,
+                "description": "Maximum IMDb vote count, nonnegative and inclusive. Excludes unknown counts.",
+            },
+            {
                 "name": "rating_min",
                 "type": "number",
                 "required": False,
@@ -926,6 +951,8 @@ PROCEDURES: list[dict[str, object]] = [
                     "bewertung",
                     "tmdb_bewertung",
                     "imdb_bewertung",
+                    "imdb_stimmen_aufsteigend",
+                    "imdb_stimmen_absteigend",
                     "laufzeit_aufsteigend",
                     "laufzeit_absteigend",
                 ],
@@ -964,6 +991,7 @@ PROCEDURES: list[dict[str, object]] = [
                     "runtime_minutes": "runtime in minutes or null",
                     "tmdb_rating": "TMDB rating 0-10 or null",
                     "imdb_rating": "IMDb rating 0-10 or null",
+                    "imdb_votes": "IMDb vote count or null when unknown",
                     "my_rating": "account's own rating 1-5 or null",
                     "my_status": "account's status or null",
                 }
@@ -1093,6 +1121,7 @@ PROCEDURES: list[dict[str, object]] = [
                     "title": "the film's title",
                     "year": "release year, null when unknown",
                     "imdb_rating": "IMDb value, one decimal",
+                    "imdb_votes": "IMDb vote count or null when unknown",
                     "path": "one recording the operator can play",
                 }
             ],
@@ -2582,6 +2611,7 @@ def recommend(
                 "title": str(entry.get("title") or ""),
                 "year": entry.get("year"),
                 "imdb_rating": round(float(entry["imdb_rating"]), 1),
+                "imdb_votes": entry.get("imdb_votes"),
                 "path": entry.get("path"),
             }
         )
@@ -2755,6 +2785,26 @@ def _recording_moment(
     return movie.modified or 0
 
 
+def _imdb_pair(row: Mapping[str, object] | None) -> tuple[float | None, int | None] | None:
+    """Never borrow a missing count from another rating source."""
+    if row is None:
+        return None
+    rating, votes = row.get("imdb_rating"), row.get("imdb_votes")
+    score = float(rating) if isinstance(rating, (float, int)) else None
+    count = int(votes) if isinstance(votes, (float, int)) else None
+    return (score, count) if score is not None or count is not None else None
+
+
+def _rating_in_range(
+    value: float | None, low: float | None, high: float | None
+) -> bool:
+    if low is None and high is None:
+        return True
+    if value is None:
+        return False
+    return (low is None or value >= low) and (high is None or value <= high)
+
+
 def library_search(
     movies: Iterable[MovieFile],
     *,
@@ -2787,8 +2837,12 @@ def library_search(
     min_minutes: int | None = None,
     max_minutes: int | None = None,
     ratings: Mapping[str, float] | None = None,
+    votes: Mapping[str, int] | None = None,
+    matching_copies: Callable[[MovieFile], Mapping[str, MovieFile]] | None = None,
     min_rating: float | None = None,
     max_rating: float | None = None,
+    min_votes: int | None = None,
+    max_votes: int | None = None,
     min_tmdb_rating: float | None = None,
     max_tmdb_rating: float | None = None,
     mark_rating_ids: frozenset[int] | None = None,
@@ -2954,9 +3008,14 @@ def library_search(
     def recorded_at_for(movie: MovieFile) -> str | None:
         return _library_recorded_at_for(movie, metadata_rows)
 
-    def rating_for(movie: MovieFile) -> float | None:
-        # The film database owns the rating; this map is read once per request.
-        return ratings.get(movie.path.as_posix()) if ratings is not None else None
+    def recording_imdb(movie: MovieFile) -> tuple[float | None, int | None] | None:
+        pair = _imdb_pair(metadata_for(movie))
+        if pair is not None:
+            return pair
+        path = movie.path.as_posix()
+        score = ratings.get(path) if ratings is not None else None
+        count = votes.get(path) if votes is not None else None
+        return (score, count) if score is not None or count is not None else None
 
     def film_db_tmdb_id_for(movie: MovieFile) -> int | None:
         """The film database's TMDB id for this path, None when there is no entry.
@@ -3003,40 +3062,27 @@ def library_search(
         )[0]
         if key in _series_rating_cache:
             return _series_rating_cache[key]
-        entry = series_ratings.get(key)
-        result: tuple[float | None, int | None] = (None, None)
-        if entry is not None and entry.get("imdb_rating") is not None:
-            raw_votes = entry.get("imdb_votes")
-            result = (
-                float(entry["imdb_rating"]),  # type: ignore[arg-type]
-                int(raw_votes) if isinstance(raw_votes, (int, float)) else None,
-            )
+        result = _imdb_pair(series_ratings.get(key)) or (None, None)
         _series_rating_cache[key] = result
         return result
 
-    def imdb_rating_for(movie: MovieFile) -> float | None:
-        row = metadata_for(movie)
-        value = row.get("imdb_rating") if row is not None else None
-        if isinstance(value, (int, float)):
-            return float(value)
-        # The film database's works copy rates paths the .nfo never named;
-        # filter, sort and column must all read the same source.
-        works_rating = rating_for(movie)
-        if works_rating is not None:
-            return works_rating
-        # No recording-level rating: the series' cached IMDb rating (the
-        # prefilled series catalog value) is the rating of this episode.
-        return series_rating_entry(movie)[0]
+    def imdb_for(movie: MovieFile) -> tuple[float | None, int | None]:
+        pair = recording_imdb(movie)
+        if pair is None and matching_copies is not None:
+            copies = matching_copies(movie)
+            for path in sorted(copies):
+                pair = recording_imdb(copies[path])
+                if pair is not None:
+                    break
+        return pair if pair is not None else series_rating_entry(movie)
 
-    def imdb_votes_for(movie: MovieFile) -> int | None:
-        row = metadata_for(movie)
-        row_rating = row.get("imdb_rating") if row is not None else None
-        value = row.get("imdb_votes") if row is not None else None
-        if isinstance(value, (int, float)):
-            return int(value)
-        if isinstance(row_rating, (int, float)) or rating_for(movie) is not None:
-            return None
-        return series_rating_entry(movie)[1]
+    def matches_imdb(movie: MovieFile) -> bool:
+        score, count = imdb_for(movie)
+        return _rating_in_range(score, min_rating, max_rating) and _rating_in_range(
+            count, min_votes, max_votes
+        )
+
+    filter_imdb = any(value is not None for value in (min_rating, max_rating, min_votes, max_votes))
 
     def resolution_for(movie: MovieFile) -> str | None:
         row = metadata_for(movie)
@@ -3138,14 +3184,7 @@ def library_search(
         )
         and (min_minutes is None or (duration_minutes_for(movie) is not None and duration_minutes_for(movie) >= min_minutes))
         and (max_minutes is None or (duration_minutes_for(movie) is not None and duration_minutes_for(movie) <= max_minutes))
-        and (
-            (min_rating is None and max_rating is None)
-            or (
-                imdb_rating_for(movie) is not None
-                and (min_rating is None or imdb_rating_for(movie) >= min_rating)
-                and (max_rating is None or imdb_rating_for(movie) <= max_rating)
-            )
-        )
+        and (not filter_imdb or matches_imdb(movie))
         and (
             rating_of_path(movie.path.as_posix()) if rating_of_path is not None else (
                 mark_rating_ids is None
@@ -3211,7 +3250,9 @@ def library_search(
     elif sort in {"errors", "errors-desc"}:
         sort_by_value(errors_for, descending=sort.endswith("-desc"))
     elif sort in {"imdb", "imdb-desc"}:
-        sort_by_value(imdb_rating_for, descending=sort.endswith("-desc"))
+        sort_by_value(lambda movie: imdb_for(movie)[0], descending=sort.endswith("-desc"))
+    elif sort in {"imdb_votes", "imdb_votes-desc"}:
+        sort_by_value(lambda movie: imdb_for(movie)[1], descending=sort.endswith("-desc"))
     elif sort in {"recorded", "recorded-desc"}:
         sort_by_value(recorded_at_for, descending=sort.endswith("-desc"))
     elif sort in {"episode", "episode-desc"}:
@@ -3280,6 +3321,7 @@ def library_search(
     rows = []
     for movie in found[start : start + bounded]:
         width, height = dimensions_for(movie)
+        imdb_rating, imdb_votes = imdb_for(movie)
         rows.append(
             {
                 "name": movie.search_name or movie.path.stem,
@@ -3295,8 +3337,8 @@ def library_search(
                 "audio_channels": list(movie.audio_channels),
                 "audio": audio_for(movie),
                 "errors": errors_for(movie),
-                "imdb_rating": imdb_rating_for(movie),
-                "imdb_votes": imdb_votes_for(movie),
+                "imdb_rating": imdb_rating,
+                "imdb_votes": imdb_votes,
                 "film_db_tmdb_id": film_db_tmdb_id_for(movie),
                 "recorded_at": recorded_at_for(movie),
                 "log_status": status_for(movie),
@@ -3669,15 +3711,6 @@ def filter_series_catalog(
     )
     # The filter picks which of those rows match; the full number stays visible
     # so "12 of 623 series" is answerable without clearing the filters.
-    def _rating_in_range(
-        value: float | None, low: float | None, high: float | None
-    ) -> bool:
-        if low is None and high is None:
-            return True
-        if value is None:
-            return False
-        return (low is None or value >= low) and (high is None or value <= high)
-
     ratings = series_ratings or {}
     filter_scores = imdb_rating_from is not None or imdb_rating_to is not None
     filter_votes = imdb_votes_from is not None or imdb_votes_to is not None
@@ -4564,6 +4597,7 @@ def library_query_rows(
         path = movie.path.as_posix()
         work = works_by_path.get(path) if works_by_path else None
         tmdb_id = work.get("tmdb_id") if work else None
+        imdb_rating, imdb_votes = _imdb_pair(row) or _imdb_pair(work) or (None, None)
         row_data = row or {}
         content_genres = values_from_stored(row_data.get("content_genres"))
         resolution = row_data.get("resolution")
@@ -4606,7 +4640,8 @@ def library_query_rows(
                 "recorded_at": recorded_at,
                 "recorded_year": recorded_year,
                 "modified": modified,
-                "imdb_rating": work.get("imdb_rating") if work else None,
+                "imdb_rating": imdb_rating,
+                "imdb_votes": imdb_votes,
                 "tmdb_rating": row_data.get("tmdb_rating"),
                 "rating": ratings_by_path.get(path) if ratings_by_path else None,
                 "mark_status": mark_status,

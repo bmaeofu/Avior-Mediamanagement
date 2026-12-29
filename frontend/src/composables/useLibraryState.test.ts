@@ -164,6 +164,27 @@ describe("useLibraryState content genres", () => {
     }));
   });
 
+  it("applies a film vote preset, toggles server ordering and clears the range", () => {
+    const state = useLibraryState();
+    state.openLibraryWith({
+      query: "", genre: null, contentGenre: null, programType: null,
+      from: "", to: "", minMinutes: "", maxMinutes: "", yearFrom: "", yearTo: "",
+      minRating: "", maxRating: "", minOwnRating: "", maxOwnRating: "",
+      minTmdbRating: "", maxTmdbRating: "", minVotes: "0", maxVotes: "25000",
+      sortField: "imdb_votes", sortDescending: true,
+      resolution: null, audio: null, logStatus: null, markStatus: null,
+    }, false);
+    expect(api.getLibrary).toHaveBeenLastCalledWith(expect.objectContaining({
+      minVotes: 0, maxVotes: 25000, sort: "imdb_votes-desc",
+    }));
+    state.sortLibraryBy("imdb_votes");
+    expect(api.getLibrary).toHaveBeenLastCalledWith(expect.objectContaining({ sort: "imdb_votes" }));
+    state.clearLibraryFilters();
+    expect(api.getLibrary).toHaveBeenLastCalledWith(expect.objectContaining({
+      minVotes: null, maxVotes: null,
+    }));
+  });
+
   it("preserves zero in a vote range, toggles vote ordering and clears both bounds", () => {
     const state = useLibraryState();
     state.openSeriesWith({
@@ -254,6 +275,18 @@ describe("useLibraryState library sorting", () => {
     state.sortLibraryBy("title");
     await nextTick();
     await vi.waitFor(() => expect(api.getLibrary).toHaveBeenCalledTimes(3));
+  });
+
+  it("orders known film vote counts numerically before unknowns without a server sort", () => {
+    const state = useLibraryState();
+    state.librarySortField.value = "imdb_votes";
+    state.libraryResult.value = libraryResponse([
+      { name: "A", imdb_votes: null }, { name: "B", imdb_votes: 100 },
+      { name: "C", imdb_votes: 2 }, { name: "D", imdb_votes: 0 },
+    ]);
+    expect(state.visibleLibraryRows.value.map(row => row.name)).toEqual(["D", "C", "B", "A"]);
+    state.librarySortDescending.value = true;
+    expect(state.visibleLibraryRows.value.map(row => row.name)).toEqual(["B", "C", "D", "A"]);
   });
 
   it("missing length and year values sort last in both directions", () => {

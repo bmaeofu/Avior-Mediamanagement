@@ -67,6 +67,30 @@ describe("overview genre options", () => {
     });
   });
 
+  it("searches only recordings for a vote-only preset, including zero votes", async () => {
+    vi.mocked(getLibrary).mockResolvedValue({
+      recordings: [], pending: [], total: 0,
+    } as unknown as LibraryResponse);
+    vi.mocked(getMediathek).mockClear();
+    const state = useOverviewState({ timers: shallowRef({} as TimerResponse) });
+    state.openWithPreset({
+      query: "", genre: null, from: "", to: "", minMinutes: "", maxMinutes: "", yearFrom: "", yearTo: "",
+      minRating: "", maxRating: "", minOwnRating: "", maxOwnRating: "",
+      minTmdbRating: "", maxTmdbRating: "", minVotes: "0", maxVotes: "25000",
+      sortField: "imdb_votes", sortDescending: true,
+    });
+    expect(state.librarySearchActive.value).toBe(true);
+    expect(state.mediathekFilterActive.value).toBe(false);
+    await vi.waitFor(() => {
+      expect(getLibrary).toHaveBeenLastCalledWith(expect.objectContaining({
+        minVotes: 0, maxVotes: 25000, pending: true, sort: "imdb_votes-desc",
+      }));
+    });
+    expect(getMediathek).not.toHaveBeenCalled();
+    state.clearGlobalFilters();
+    expect(state.globalHasFilters.value).toBe(false);
+  });
+
   it("forwards Overview filters to the Mediathek section", async () => {
     vi.mocked(getLibrary).mockResolvedValue({
       recordings: [],

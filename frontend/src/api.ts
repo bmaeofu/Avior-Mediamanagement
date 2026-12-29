@@ -493,6 +493,8 @@ export interface LibraryQuery {
   // IMDb rating from the works copy, 0-10; filters every recording of a work.
   minRating?: number | null;
   maxRating?: number | null;
+  minVotes?: number | null;
+  maxVotes?: number | null;
   // The account's own rating (the BEWERTUNG column), 1-5 stars.
   minMarkRating?: number | null;
   maxMarkRating?: number | null;
@@ -553,6 +555,8 @@ export function getLibrary(query: LibraryQuery = {}): Promise<LibraryResponse> {
   // 0 is a legitimate bound here ("rated at most 0"), so test for null.
   if (query.minRating != null) params.set("min_rating", String(query.minRating));
   if (query.maxRating != null) params.set("max_rating", String(query.maxRating));
+  if (query.minVotes != null) params.set("min_votes", String(query.minVotes));
+  if (query.maxVotes != null) params.set("max_votes", String(query.maxVotes));
   if (query.minMarkRating != null)
     params.set("min_mark_rating", String(query.minMarkRating));
   if (query.maxMarkRating != null)

@@ -57,6 +57,7 @@ const activeFilters = computed(() => {
     activeRange(t("Year"), overview.globalYearFrom, overview.globalYearTo, { more: true, after }),
     activeRange(t("Own rating"), overview.globalMinOwnRating, overview.globalMaxOwnRating, { more: true, after }),
     activeRange(t("IMDb"), overview.globalMinRating, overview.globalMaxRating, { more: true, after }),
+    activeRange(t("IMDb votes"), overview.globalMinVotes, overview.globalMaxVotes, { more: true, after }),
     activeRange(t("TMDB"), overview.globalMinTmdbRating, overview.globalMaxTmdbRating, { more: true, after }),
   ]);
 });
@@ -167,6 +168,7 @@ const libraryColumns = computed<DataTableColumn<LibraryRow>[]>(() => [
   { key: "rating", label: t("Rating"), numeric: true, align: "right" },
   { key: "status", label: t("Status") },
   { key: "imdb", label: t("IMDb"), numeric: true, align: "right", nowrap: true },
+  { key: "imdb_votes", label: t("IMDb votes"), numeric: true, align: "right", nowrap: true },
   { key: "log", label: t("Log") },
   { key: "errors", label: t("Errors"), numeric: true, align: "right", nowrap: true },
 ]);
@@ -543,6 +545,26 @@ function onMediathekSort(field: string): void {
             "
           />
           <RangeFilterChip
+            :label="t('IMDb votes')"
+            kind="number"
+            :min="0"
+            :step="1"
+            :from="overview.globalMinVotes.value"
+            :to="overview.globalMaxVotes.value"
+            @update:from="
+              (value) => {
+                overview.globalMinVotes.value = String(value ?? '');
+                overview.onGlobalFilter();
+              }
+            "
+            @update:to="
+              (value) => {
+                overview.globalMaxVotes.value = String(value ?? '');
+                overview.onGlobalFilter();
+              }
+            "
+          />
+          <RangeFilterChip
             :label="t('TMDB')"
             :items="overview.ratingOptions"
             :from="overview.globalMinTmdbRating.value"
@@ -803,13 +825,14 @@ function onMediathekSort(field: string): void {
               <template v-if="row.audio">{{ row.audio }}</template>
               <span v-else class="dt-empty-val">-</span>
             </template>
+            <template #cell-imdb_votes="{ row }">
+              <template v-if="row.imdb_votes != null">{{ row.imdb_votes.toLocaleString(dateLocaleTag()) }}</template>
+              <span v-else class="dt-empty-val">-</span>
+            </template>
             <template #cell-imdb="{ row }">
               <span class="imdb-stack">
                 <span class="imdb-cell">
-                  <template v-if="row.imdb_rating !== null && row.imdb_rating !== undefined">
-                    <strong>{{ row.imdb_rating.toFixed(1) }}</strong>
-                    <span v-if="row.imdb_votes" class="imdb-votes">({{ row.imdb_votes >= 1000 ? `${(row.imdb_votes / 1000).toFixed(1).replace(/\.0$/, "")}k` : row.imdb_votes }})</span>
-                  </template>
+                  <strong v-if="row.imdb_rating != null">{{ row.imdb_rating.toFixed(1) }}</strong>
                   <span v-else class="dt-empty-val">-</span>
                   <a
                     :href="`https://www.imdb.com/find/?q=${encodeURIComponent(row.name)}`"

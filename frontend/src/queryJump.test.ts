@@ -169,6 +169,20 @@ describe("queryJumpFor", () => {
     expect(dropped.unsupported).toEqual([]);
   });
 
+  it("carries film vote and strict score thresholds into both library views", () => {
+    expect(queryJumpFor(call({
+      source: "library", filter: [{field: "imdb_rating", op: ">", value: 7.5},
+        {field: "imdb_votes", op: ">=", value: 50000}], sort: "-imdb_votes",
+    }))).toMatchObject({target: "overview", unsupported: [], preset: {
+      minRating: "7.6", minVotes: "50000", sortField: "imdb_votes", sortDescending: true,
+    }});
+    expect(toolJumpFor({name: "library_search", arguments: {
+      min_votes: 0, max_votes: 50000, sort: "imdb_votes",
+    }})).toMatchObject({target: "library", unsupported: [], preset: {
+      minVotes: "0", maxVotes: "50000", sortField: "imdb_votes", sortDescending: false,
+    }});
+  });
+
   it("maps the own and the IMDb rating ranges", () => {
     const jump = queryJumpFor(
       call({

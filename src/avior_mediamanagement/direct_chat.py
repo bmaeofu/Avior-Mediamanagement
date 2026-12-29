@@ -228,28 +228,28 @@ async def direct_answer(
     name = 'library_search'
     args: dict = {}
     if kind == 'votes':
-        name = 'query'
-    elif kind == 'last':
+        prior = _previous_search(history, allowed_tools & {'query', 'library_search', 'film_db_search', 'recommend_films'})
+        if not prior or ('bewertungen' in question.casefold() and 'imdb' not in question.casefold()):
+            return None
+        name = prior['name']
+        args = prior['arguments'].copy()
+        if name == 'query':
+            if args.get('source') not in ('series', 'library') or args.get('group_by'):
+                return None
+            dataquery.with_imdb_votes(args, requested=True)
+        result = await run_tool(name, args)
+        if 'error' in result:
+            return _answer('Query failed.' if en else 'Die Abfrage ist fehlgeschlagen.')
+        reply = ('IMDb votes for the same selection. A dash means unknown.' if en else
+                 'IMDb-Stimmen für dieselbe Auswahl. Ein Strich bedeutet: Anzahl unbekannt.')
+        return _answer(reply, name, args, result_view(result))
+
+    if kind == 'last':
         name = 'service_status'
     elif kind in {'active', 'today', 'upcoming'}:
         name = 'planned_recordings'
     if name not in allowed_tools:
         return None
-
-    if kind == 'votes':
-        prior = _previous_search(history, {'query'})
-        if not prior or prior['arguments'].get('source') != 'series' or prior['arguments'].get('group_by'):
-            return None
-        if 'bewertungen' in question.casefold() and 'imdb' not in question.casefold():
-            return None
-        args = prior['arguments'].copy()
-        dataquery.series_with_votes(args, requested=True)
-        result = await run_tool(name, args)
-        if 'error' in result:
-            return _answer('Query failed.' if en else 'Die Serienabfrage ist fehlgeschlagen.')
-        reply = ('IMDb votes for the same series. A dash means unknown.' if en else
-                 'IMDb-Stimmen für dieselbe Serienauswahl. Ein Strich bedeutet: Anzahl unbekannt.')
-        return _answer(reply, name, args, result_view(result))
 
     if kind == 'this_title':
         sources = allowed_tools & {'library_search', 'mediathek_search', 'film_db_search', 'planned_recordings'}

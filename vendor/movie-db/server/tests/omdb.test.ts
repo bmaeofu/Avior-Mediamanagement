@@ -15,6 +15,16 @@ describe("OMDb-Client", () => {
     expect(url).toContain("i=tt1375666");
   });
 
+  it.each<[string | number, number | null]>([
+    ["0", 0], [0, 0], ["N/A", null], [" ", null], [",", null], ["-1", null], ["1.5", null],
+  ])("distinguishes IMDb zero votes from unavailable counts: %s", async (imdbVotes, expected) => {
+    const client = createOmdbClient({
+      apiKey: "k",
+      fetchImpl: async () => jsonResponse({ Response: "True", imdbRating: "7.4", imdbVotes }),
+    });
+    expect(await client.rating("tt1375666")).toEqual({ bewertung: 7.4, stimmen: expected });
+  });
+
   it("liefert null bei Fehlerantwort, kaputtem JSON, Fehler und ohne imdb_id", async () => {
     const fail = vi.fn(async () => jsonResponse({ Response: "False", Error: "Movie not found!" }));
     expect(await createOmdbClient({ apiKey: "k", fetchImpl: fail as any }).rating("tt9999999")).toBeNull();

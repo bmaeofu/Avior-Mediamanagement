@@ -1386,8 +1386,8 @@ def test_library_series_route_filters_sorts_and_pages(tmp_path: Path) -> None:
         service.library_metadata.upsert_batch(rows)
         worker.apply_rows(rows)
         service.works.replace([
-            (paths[0], 11, "Alpha", None, "[]"),
-            (paths[3], 12, "Beta", None, "[]"),
+            (paths[0], 11, "Alpha", None, "[]", None),
+            (paths[3], 12, "Beta", None, "[]", None),
         ])
         service.media_marks.set_status("admin", 11, "gesehen")
 
@@ -5094,6 +5094,39 @@ def test_the_library_row_reports_the_errors_of_its_log(tmp_path) -> None:
     assert asyncio.run(run()) == [0, 3, None]
 
 
+def test_library_imdb_votes_filter_and_order_library_and_pending_before_paging(tmp_path, monkeypatch):
+    app, _ = _movie_db_app(tmp_path)
+    service = app.state.timer_service
+
+    async def scenario(web):
+        await web.post("/api/auth/login", json={"username": "admin", "password": "startpasswort-1"})
+        names = ["Alpha", "Beta", "Gamma", "Delta"]
+        paths = _indexed_movies(service, tmp_path, names)
+        service.works.replace([
+            (path, i, name, 7.0, "[]", votes)
+            for i, (path, name, votes) in enumerate(zip(paths, names, [None, 0, 2, 10]), 1)
+        ])
+        pending = []
+        for movie in service.last_library.movies:
+            path = movie.path.with_suffix(".ts")
+            path.write_bytes(b"recording")
+            pending.append(replace(movie, path=path, log_status="pending"))
+        monkeypatch.setattr(service, "pending_movies", lambda: tuple(pending))
+        response = await web.get("/api/library", params={
+            "pending": True, "min_votes": 2, "max_votes": 10,
+            "sort": "imdb_votes-desc", "limit": 1,
+        })
+        assert response.status_code == 200, response.text
+        result = response.json()
+        assert result["total"] == result["pending_total"] == 2
+        for key in ("recordings", "pending"):
+            assert [row["imdb_votes"] for row in result[key]] == [10]
+        for params in ({"min_votes": -1}, {"max_votes": "0.5"}, {"min_votes": 2, "max_votes": 1}):
+            assert (await web.get("/api/library", params=params)).status_code in (400, 422)
+
+    asyncio.run(_run(app, scenario))
+
+
 def test_pending_filters_include_genre_and_fallback_type_from_library_copy(tmp_path, monkeypatch):
     app, _ = _movie_db_app(tmp_path)
     service = app.state.timer_service
@@ -5597,7 +5630,7 @@ def test_recommend_films_entries_match_the_works_scan() -> None:
 
     movies = [movie(0), movie(1), movie(2)]
     works_by_path = {
-        movies[0].path.as_posix(): {"tmdb_id": 100, "imdb_rating": 8.0},
+        movies[0].path.as_posix(): {"tmdb_id": 100, "imdb_rating": 8.0, "imdb_votes": 70123},
         movies[1].path.as_posix(): {"tmdb_id": 101, "imdb_rating": 7.5},
     }
 
@@ -5610,6 +5643,7 @@ def test_recommend_films_entries_match_the_works_scan() -> None:
             "path": movies[0].path.as_posix(),
             "tmdb_id": 100,
             "imdb_rating": 8.0,
+            "imdb_votes": 70123,
         },
         {
             "title": "Film 1",
@@ -5617,6 +5651,7 @@ def test_recommend_films_entries_match_the_works_scan() -> None:
             "path": movies[1].path.as_posix(),
             "tmdb_id": 101,
             "imdb_rating": 7.5,
+            "imdb_votes": None,
         },
         {
             "title": "Film 2",
@@ -5624,6 +5659,7 @@ def test_recommend_films_entries_match_the_works_scan() -> None:
             "path": movies[2].path.as_posix(),
             "tmdb_id": None,
             "imdb_rating": None,
+            "imdb_votes": None,
         },
     ]
 
@@ -6409,6 +6445,8 @@ def test_chat_library_search_passes_every_media_library_filter(
                 "max_mark_rating": 5,
                 "min_rating": 7,
                 "max_rating": 9,
+                "min_votes": 50000,
+                "max_votes": 100000,
                 "min_tmdb_rating": 6,
                 "max_tmdb_rating": 8,
                 "year_from": 2010,
@@ -6442,6 +6480,7 @@ def test_chat_library_search_passes_every_media_library_filter(
     assert captured["max_minutes"] == 120
     assert captured["min_rating"] == 7
     assert captured["max_rating"] == 9
+    assert (captured["min_votes"], captured["max_votes"]) == (50000, 100000)
     assert captured["min_tmdb_rating"] == 6
     assert captured["max_tmdb_rating"] == 8
     assert captured["year_from"] == 2010
@@ -6577,6 +6616,7 @@ def test_chat_film_db_search_uses_filters_marks_and_user_headers(
                         "laufzeit_minuten": 148,
                         "tmdb_bewertung": 8.4,
                         "imdb_bewertung": 8.8,
+                        "imdb_stimmen": 2500000,
                     }
                 ],
             )
@@ -6595,13 +6635,15 @@ def test_chat_film_db_search_uses_filters_marks_and_user_headers(
             {
                 "schauspieler": "Leonardo DiCaprio",
                 "imdb_min": 8,
+                "imdb_stimmen_min": 50000,
+                "imdb_stimmen_max": 3000000,
                 "jahr_min": 2009,
                 "jahr_max": 2010,
                 "status": "gesehen",
                 "rating_min": 4,
                 "rating_max": 4,
                 "medientyp": "film",
-                "sort": "imdb_bewertung",
+                "sort": "imdb_stimmen_absteigend",
                 "limit": 10,
             },
         )
@@ -6631,6 +6673,7 @@ def test_chat_film_db_search_uses_filters_marks_and_user_headers(
     assert payload["total"] == 1
     assert payload["rows"][0]["title"] == "Inception"
     assert payload["rows"][0]["my_status"] == "gesehen"
+    assert payload["rows"][0]["imdb_votes"] == 2500000
     assert payload["rows"][0]["my_rating"] == 4
     collection = next(
         request for request in seen if request.url.path == "/api/collection"
@@ -6641,7 +6684,8 @@ def test_chat_film_db_search_uses_filters_marks_and_user_headers(
     assert params["jahr_min"] == "2009" and params["jahr_max"] == "2010"
     assert "rating_max" not in params
     assert params["medientyp"] == "film"
-    assert params["sort"] == "imdb_bewertung"
+    assert params["sort"] == "imdb_stimmen_absteigend"
+    assert (params["imdb_stimmen_min"], params["imdb_stimmen_max"]) == ("50000", "3000000")
     assert params["limit"] == "10"
     assert params["ids"] == "27205"
     assert "status" not in params

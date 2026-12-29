@@ -233,6 +233,19 @@ def test_query_pages_sort_before_projection_and_use_personal_series_fields() -> 
     assert groups["rows"] == [{"mark_status": "gesehen", "count": 1}]
 
 
+def test_library_imdb_votes_are_numeric_and_projected_beside_scores():
+    rows = [{"title": name, "imdb_votes": n} for name, n in (
+        ("Unknown", None), ("Two", 2), ("Ten", 10), ("Zero", 0),
+    )]
+    result = dataquery.run_query(rows, source="library", sort="-imdb_votes", filters=[
+        {"field": "imdb_votes", "op": ">=", "value": 0},
+    ])
+    assert [row["imdb_votes"] for row in result["rows"]] == [10, 2, 0]
+    arguments = {"source": "library", "select": "title,imdb_rating,year"}
+    dataquery.with_imdb_votes(arguments)
+    assert arguments["select"] == "title,imdb_rating,imdb_votes,year"
+
+
 def test_series_votes_are_numeric_independent_of_rating_and_unknown_is_not_zero():
     rows = [{"name": name, "imdb_votes": count, "imdb_rating": score} for name, count, score in (
         ("A", 7191, 9.3), ("B", 138, 9.1), ("C", None, 9), ("D", 0, 7),

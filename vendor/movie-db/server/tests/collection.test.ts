@@ -369,10 +369,14 @@ describe("Sammlung", () => {
     ["imdb_min=4.8&imdb_max=4.8", [27205]],
     ["tmdb_max=0", [27205]],
     ["imdb_max=0", [157336]],
+    ["imdb_stimmen_max=0", [157336]],
+    ["imdb_stimmen_min=0", [27205, 157336]],
+    ["imdb_stimmen_min=12567&imdb_stimmen_max=12567", [27205]],
+    ["imdb_stimmen_min=-1&imdb_stimmen_max=1.5", [1399, 27205, 157336]],
     ["jahr_min=&jahr_max=&tmdb_min=&imdb_min=%20&tmdb_max=%20&imdb_max=&runtime_min=&runtime_max=", [1399, 27205, 157336]],
   ])("filtert Sammlung und Trefferzahl mit inklusiven Grenzen: %s", async (query, expected) => {
-    db.prepare("UPDATE movies SET tmdb_bewertung = 0, imdb_bewertung = 4.8 WHERE tmdb_id = 27205").run();
-    db.prepare("UPDATE movies SET tmdb_bewertung = 6.4, imdb_bewertung = 0 WHERE tmdb_id = 157336").run();
+    db.prepare("UPDATE movies SET tmdb_bewertung = 0, imdb_bewertung = 4.8, imdb_stimmen = 12567 WHERE tmdb_id = 27205").run();
+    db.prepare("UPDATE movies SET tmdb_bewertung = 6.4, imdb_bewertung = 0, imdb_stimmen = 0 WHERE tmdb_id = 157336").run();
     db.prepare("UPDATE movies SET jahr = NULL, tmdb_bewertung = NULL, imdb_bewertung = NULL WHERE tmdb_id = 1399").run();
 
     const list = await request(app).get(`/api/collection?${query}`).set(anna).expect(200);
@@ -466,16 +470,28 @@ describe("Sammlung", () => {
     expect(weg.body.map((m: any) => m.tmdb_id)).not.toContain(27205);
   });
 
+  it.each([
+    ["aufsteigend", [0, 9, 100, null]],
+    ["absteigend", [100, 9, 0, null]],
+  ] as const)("sorts IMDb votes numerically with unknowns last: %s", async (direction, expected) => {
+    await request(app).post("/api/collection").set(anna).send({ tmdb_id: 1234, medientyp: "film" });
+    db.exec("UPDATE movies SET imdb_stimmen = CASE tmdb_id WHEN 27205 THEN 9 WHEN 157336 THEN 100 WHEN 1234 THEN 0 END");
+    const list = await request(app).get(`/api/collection?sort=imdb_stimmen_${direction}`).set(anna).expect(200);
+    expect(list.body.map((m: { imdb_stimmen: number | null }) => m.imdb_stimmen)).toEqual(expected);
+  });
+
   it("nennt jedem Film seine Dateipfade", async () => {
     // Der Kodi-Sync schreibt die Pfade; hier reicht ein Eintrag ueber die API.
     db.prepare(
-      "UPDATE movies SET datei_pfade = ? WHERE tmdb_id = 27205"
+      "UPDATE movies SET datei_pfade = ?, imdb_stimmen = 0 WHERE tmdb_id = 27205"
     ).run(JSON.stringify(["/media/tv/FilmeHD/Inception.mkv"]));
+    db.prepare("UPDATE movies SET datei_pfade = ? WHERE tmdb_id = 157336").run('["Interstellar.mkv"]');
     const res = await request(app).get("/api/collection/works").set(asUser());
     expect(res.status).toBe(200);
     const works = res.body.works as { tmdb_id: number; titel: string; pfade: string[] }[];
     const inception = works.find((w) => w.tmdb_id === 27205);
-    expect(inception).toBeDefined();
+    expect(inception).toMatchObject({ imdb_stimmen: 0 });
+    expect(works.find((w) => w.tmdb_id === 157336)).toMatchObject({ imdb_stimmen: null });
     expect(inception!.pfade).toEqual(["/media/tv/FilmeHD/Inception.mkv"]);
   });
 });

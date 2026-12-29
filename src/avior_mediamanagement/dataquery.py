@@ -41,6 +41,7 @@ FIELDS: dict[str, dict[str, str]] = {
         "recorded_year": "number",
         "modified": "date",
         "imdb_rating": "number",
+        "imdb_votes": "number",
         "tmdb_rating": "number",
         "rating": "number",
         "mark_status": "text",
@@ -97,6 +98,7 @@ DEFAULT_SELECT: dict[str, tuple[str, ...]] = {
         "recorded_at",
         "log_status",
         "imdb_rating",
+        "imdb_votes",
         "rating",
         "mark_status",
         "path",
@@ -149,7 +151,8 @@ HINTS: dict[str, dict[str, str]] = {
         "audio": "audio layout string: 5.1, 2.0 or 1.0 - use this for '5.1 Audio'",
         "audio_channels": "highest track count (6 for 5.1, 2 for 2.0)",
         "errors": "error count from the recording log",
-        "imdb_rating": "IMDb rating 0-10 from the film database",
+        "imdb_rating": "IMDb score 0-10 from the recording's .nfo or the film database",
+        "imdb_votes": "integer IMDb vote count from the same source as imdb_rating; null means unknown, not zero",
         "tmdb_rating": "TheMovieDB rating 0-10 from the .nfo",
         "rating": "the account's own 1-5 star rating",
         "mark_status": "account status: neu, schauen, gesehen or kein_interesse",
@@ -366,14 +369,15 @@ def _select(value: object, source: str) -> list[str]:
     return columns
 
 
-def series_with_votes(arguments: dict, *, requested: bool = False) -> None:
-    """Keep a series query's projection and add votes beside the IMDb score."""
-    if arguments.get("source") != "series" or arguments.get("group_by"):
+def with_imdb_votes(arguments: dict, *, requested: bool = False) -> None:
+    """Keep the query's projection and add votes beside the IMDb score."""
+    source = arguments.get("source")
+    if source not in ("library", "series") or arguments.get("group_by"):
         return
     if not arguments.get("select"):
         return  # Both fields already belong to the default projection.
     try:
-        columns = _select(arguments["select"], "series")
+        columns = _select(arguments["select"], source)
     except QueryError:
         return  # The normal query validator reports invalid fields.
     if requested and "imdb_rating" not in columns:

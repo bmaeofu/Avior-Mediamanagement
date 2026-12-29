@@ -1,5 +1,5 @@
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
-import type { ReactElement } from "react";
+import { useReducer, type ReactElement } from "react";
 import { AuthProvider, useAuth } from "./auth";
 import { t } from "./i18n";
 import CollectionPage from "./pages/CollectionPage";
@@ -14,6 +14,7 @@ function RequireAuth({ children }: { children: ReactElement }) {
 }
 
 export default function App() {
+  const [collectionRevision, refreshCollection] = useReducer((revision: number) => revision + 1, 0);
   return (
     <AuthProvider>
       <BrowserRouter basename={import.meta.env.BASE_URL.replace(/\/$/, "")}>
@@ -23,8 +24,8 @@ export default function App() {
             element={
               <RequireAuth>
                 <>
-                  <Header />
-                  <CollectionPage />
+                  <Header onEnriched={refreshCollection} />
+                  <CollectionPage revision={collectionRevision} />
                 </>
               </RequireAuth>
             }
@@ -34,7 +35,7 @@ export default function App() {
             element={
               <RequireAuth>
                 <>
-                  <Header />
+                  <Header onEnriched={refreshCollection} />
                   <ListsPage />
                 </>
               </RequireAuth>

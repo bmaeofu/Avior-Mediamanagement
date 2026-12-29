@@ -13,6 +13,7 @@ const ranges = {
   jahr: { label: "Jahr", min: 1888, max: 2100, step: 1 },
   tmdb: { label: "TMDb", min: 0, max: 10, step: 0.1 },
   imdb: { label: "IMDb", min: 0, max: 10, step: 0.1 },
+  imdb_stimmen: { label: "IMDb-Stimmen", min: 0, max: Number.MAX_SAFE_INTEGER, step: 1 },
   rating: { label: "Benutzerwertung", min: 1, max: 5, step: 0.5 },
   runtime: { label: "Laufzeit", min: 0, max: 10080, step: 1 },
 };
@@ -51,7 +52,7 @@ function MultiFilter({ label, all, options, selected, display = (value) => value
   );
 }
 
-export default function CollectionPage() {
+export default function CollectionPage({ revision }: { revision: number }) {
   useLocale();
   const [movies, setMovies] = useState<Movie[]>([]);
   const [ladend, setLadend] = useState(false);
@@ -141,6 +142,8 @@ export default function CollectionPage() {
     bewertung: t("Beste Bewertung"),
     tmdb_bewertung: t("Beste TMDb-Bewertung"),
     imdb_bewertung: t("Beste IMDb-Bewertung"),
+    imdb_stimmen_absteigend: t("Meiste IMDb-Stimmen"),
+    imdb_stimmen_aufsteigend: t("Wenigste IMDb-Stimmen"),
     laufzeit_aufsteigend: t("Kürzeste Laufzeit"),
     laufzeit_absteigend: t("Längste Laufzeit"),
   };
@@ -163,18 +166,21 @@ export default function CollectionPage() {
   const requestId = useRef(0);
 
   const ladeSeite = useCallback(
-    async (offset: number) => {
+    async (offset: number, limit = SEITENGROESSE) => {
       const id = ++requestId.current;
       setLadend(true);
       try {
         const [frisch, c] = await Promise.all([
-          api.collection({ ...filters, limit: String(SEITENGROESSE), offset: String(offset) }),
+          api.collection({ ...filters, limit: String(limit), offset: String(offset) }),
           offset === 0 ? api.count(filters) : Promise.resolve(null),
         ]);
         if (id !== requestId.current) return;
         const mit = await withUserData(frisch);
         if (id !== requestId.current) return;
-        if (c) setCount(c.count);
+        if (c) {
+          setCount(c.count);
+          setDetail((d) => d ? mit.find((m) => m.tmdb_id === d.tmdb_id) ?? null : null);
+        }
         setMovies((alt) => (offset === 0 ? mit : [...alt, ...mit]));
       } catch {
         if (id === requestId.current && offset === 0) {
@@ -188,9 +194,13 @@ export default function CollectionPage() {
     [filterKey]
   );
 
+  const refreshLimit = Math.min(Math.max(movies.length, SEITENGROESSE), 500);
+  const lastRevision = useRef(revision);
   useEffect(() => {
-    void ladeSeite(0);
-  }, [ladeSeite]);
+    const refresh = lastRevision.current !== revision;
+    lastRevision.current = revision;
+    void ladeSeite(0, refresh ? refreshLimit : SEITENGROESSE);
+  }, [ladeSeite, revision]);
 
   // Nach dem Hinzufügen öffnen, sobald der Film auf der ersten Seite auftaucht
   useEffect(() => {
@@ -208,16 +218,6 @@ export default function CollectionPage() {
   useEffect(() => {
     api.count({}).then((c) => setTotal(c.count)).catch(() => {});
   }, []);
-
-  /** Nach einer Änderung am Film: den geladenen Bereich neu holen (ohne die Seite zu verlieren). */
-  async function aktualisiere() {
-    const limit = Math.min(Math.max(movies.length, SEITENGROESSE), 500);
-    const frisch = await withUserData(
-      await api.collection({ ...filters, limit: String(limit), offset: "0" })
-    );
-    setMovies(frisch);
-    setDetail((d) => (d ? frisch.find((m) => m.tmdb_id === d.tmdb_id) ?? d : null));
-  }
 
   function resetFilters() {
     if ([...searchParams.keys()].length) {
@@ -325,6 +325,7 @@ export default function CollectionPage() {
         {range("jahr")}
         {range("tmdb")}
         {range("imdb")}
+        {range("imdb_stimmen")}
         {range("rating")}
         <MultiFilter label={t("Medientyp")} all={t("Filme & Serien")} options={["film", "serie"]}
           selected={mediaTypes} onChange={(values) => updateSelection("medientyp", values)}
@@ -338,21 +339,16 @@ export default function CollectionPage() {
         </select>
         {range("runtime")}
         <select value={sort} onChange={(e) => setSort(e.target.value)}>
-          <option value="zuletzt_hinzugefuegt">{t("Zuletzt hinzugefügt")}</option>
-          <option value="titel">{t("Titel A–Z")}</option>
-          <option value="jahr">{t("Neueste zuerst")}</option>
-          <option value="bewertung">{t("Beste Bewertung")}</option>
-          <option value="tmdb_bewertung">{t("Beste TMDb-Bewertung")}</option>
-          <option value="imdb_bewertung">{t("Beste IMDb-Bewertung")}</option>
-          <option value="laufzeit_aufsteigend">{t("Kürzeste Laufzeit")}</option>
-          <option value="laufzeit_absteigend">{t("Längste Laufzeit")}</option>
+          {Object.entries(SORT_LABELS).map(([value, label]) => (
+            <option key={value} value={value}>{label}</option>
+          ))}
         </select>
         <button className="primary" onClick={() => setSearchOpen(true)}>{t("+ Film hinzufügen")}</button>
         <button onClick={resetFilters} disabled={!hasFilter}>{t("Alle anzeigen")}</button>
       </div>
 
       <p className="stat">
-        {count ?? "–"} von {total ?? "–"} Filmen · angezeigt: {movies.length} · Sortierung:{" "}
+        {count ?? "–"} {t("von")} {total ?? "–"} {t("Filmen")} · {t("angezeigt")}: {movies.length} · {t("Sortierung")}:{" "}
         {SORT_LABELS[sort] ?? sort}
         {fehltFelder.length > 0 && (
           <span className="status-badge" style={{ marginLeft: "0.5rem" }}>
@@ -394,7 +390,7 @@ export default function CollectionPage() {
         <MovieDetailModal
           movie={detail}
           onClose={() => setDetail(null)}
-          onChanged={() => void aktualisiere()}
+          onChanged={() => void ladeSeite(0, refreshLimit)}
           onSelectActor={(name) => {
             setSchauspieler(name);
             setSchauspielerInput(name);

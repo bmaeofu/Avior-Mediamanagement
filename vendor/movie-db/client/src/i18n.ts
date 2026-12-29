@@ -71,6 +71,22 @@ export function t(key: string): string {
   return EN_TEXTS[key] ?? key;
 }
 
+const scoreFormats = {
+  de: new Intl.NumberFormat("de-DE", { minimumFractionDigits: 1, maximumFractionDigits: 1 }),
+  en: new Intl.NumberFormat("en-GB", { minimumFractionDigits: 1, maximumFractionDigits: 1 }),
+};
+const voteFormats = {
+  de: new Intl.NumberFormat("de-DE"),
+  en: new Intl.NumberFormat("en-GB"),
+};
+
+export function formatImdb(rating: number | null, votes: number | null): string | null {
+  if (rating == null && votes == null) return null;
+  const score = rating == null ? "–" : scoreFormats[current].format(rating);
+  if (votes == null) return `IMDb ${score}`;
+  return `IMDb ${score} (${voteFormats[current].format(votes)} ${t(votes === 1 ? "Stimme" : "Stimmen")})`;
+}
+
 /** The English entries; German is the source and needs no table. */
 const EN_TEXTS: Record<string, string> = {
   "Filmdatenbank": "Film database",
@@ -89,6 +105,11 @@ const EN_TEXTS: Record<string, string> = {
   "IMDb": "IMDb",
   "TMDB-Bewertung": "TMDb rating",
   "IMDb-Bewertung": "IMDb rating",
+  "IMDb-Stimmen": "IMDb votes",
+  "Nur fehlende IMDb-Stimmen ergänzen": "Fill in missing IMDb votes only",
+  "Ergänze IMDb-Stimmen …": "Filling in IMDb votes…",
+  "Aktualisiert": "Updated",
+  "Offen": "Remaining",
   "Aktuelle Lücken:": "Current gaps:",
   "Lade Statistik …": "Loading statistics…",
   "Nur diese Filme in der Sammlung anzeigen": "Show only these films in the collection",
@@ -142,6 +163,11 @@ const EN_TEXTS: Record<string, string> = {
   "Beste Bewertung": "Best rating",
   "Beste TMDb-Bewertung": "Best TMDb rating",
   "Beste IMDb-Bewertung": "Best IMDb rating",
+  "Meiste IMDb-Stimmen": "Most IMDb votes",
+  "Wenigste IMDb-Stimmen": "Fewest IMDb votes",
+  "von": "of",
+  "angezeigt": "shown",
+  "Sortierung": "Sort order",
   "Kürzeste Laufzeit": "Shortest runtime",
   "Längste Laufzeit": "Longest runtime",
   "+ Film hinzufügen": "+ Add film",

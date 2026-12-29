@@ -3941,6 +3941,36 @@ def _genre_root_segment(path: str) -> str:
     return ""
 
 
+def _pending_library_matches(
+    candidate: MovieFile, library: LibraryIndex | None
+) -> dict[str, MovieFile]:
+    """Match the planner's Avior output keys, respecting release-year suffixes."""
+    if library is None:
+        return {}
+    keys = {
+        normalize_title(key)
+        for key in (candidate.canonical_key, *candidate.aliases)
+        if key
+    }
+    matches = {
+        movie.path.as_posix(): movie
+        for key in keys
+        for movie in library.by_name_key.get(key, ())
+        if candidate.year is None or movie_year(movie) in (None, candidate.year)
+    }
+    if not matches and candidate.year is not None:
+        matches = {
+            movie.path.as_posix(): movie
+            for key in keys
+            for movie in library.by_name_key.get(f"{key}{candidate.year}", ())
+            if movie_year(movie) in (None, candidate.year)
+        }
+    return {
+        path: movie for path, movie in matches.items()
+        if movie.path.suffix.casefold() == ".mkv"
+    }
+
+
 def _pending_content_genres(
     matches: Mapping[str, object],
     metadata_rows: Mapping[str, Mapping[str, object]],
@@ -6000,6 +6030,8 @@ def create_app(
         max_minutes: int | None = None,
         min_rating: float | None = None,
         max_rating: float | None = None,
+        min_votes: int | None = Query(None, ge=0),
+        max_votes: int | None = Query(None, ge=0),
         min_mark_rating: float | None = None,
         max_mark_rating: float | None = None,
         min_tmdb_rating: float | None = None,
@@ -6033,6 +6065,8 @@ def create_app(
             raise HTTPException(
                 status_code=400, detail="Bewertung von ist größer als bis"
             )
+        if min_votes is not None and max_votes is not None and min_votes > max_votes:
+            raise HTTPException(status_code=400, detail="IMDb-Stimmen von ist größer als bis")
         # The account's own rating is 1-5 stars; the BEWERTUNG column shows it.
         for bound in (min_mark_rating, max_mark_rating):
             if bound is not None and not 1 <= bound <= 5:
@@ -6085,6 +6119,10 @@ def create_app(
                 year_to,
                 min_minutes,
                 max_minutes,
+                min_rating,
+                max_rating,
+                min_votes,
+                max_votes,
                 min_tmdb_rating,
                 max_tmdb_rating,
             )
@@ -6108,6 +6146,8 @@ def create_app(
             "errors-desc",
             "imdb",
             "imdb-desc",
+            "imdb_votes",
+            "imdb_votes-desc",
             "recorded",
             "recorded-desc",
             "year",
@@ -6120,42 +6160,59 @@ def create_app(
         # All matching, sorting and paging use the same persistent metadata view.
         # The lock keeps a batch from changing the map while this worker thread
         # reads it; sidecar parsing itself never runs in this request.
-        def search(scoped_limit: int, scoped_offset: int, order: str) -> dict[str, object]:
+        def load_imdb():
+            return service.works.imdb_ratings(), service.works.imdb_votes(), service.series_ratings.all()
+
+        ratings, votes, series_ratings = await asyncio.to_thread(load_imdb)
+
+        def search(
+            candidates: Sequence[MovieFile],
+            roots: Sequence[str],
+            scoped_limit: int | None,
+            scoped_offset: int,
+            **filters,
+        ) -> dict[str, object]:
             with metadata_worker.lock:
                 return procedures_module.library_search(
-                    movies,
+                    candidates,
                     query=q,
                     kind=kind,
                     limit=scoped_limit,
                     offset=scoped_offset,
                     root=root,
                     log_status=log_status,
-                    sort=order,
-                    roots=service.config.media.search_paths,
+                    sort=sort,
+                    roots=roots,
                     days=days,
                     year_from=year_from,
                     year_to=year_to,
                     episode_patterns=service.config.series.episode_patterns,
-                    **mark_filters,
                     indexed_metadata=metadata_worker.rows,
                     genre_filter=genre,
-                    content_genre=content_genre,
-                    program_type=program_type,
-                    resolution_filter=resolution,
-                    audio_filter=audio,
-                    from_date=from_date,
-                    to_date=to_date,
-                    min_minutes=min_minutes,
-                    max_minutes=max_minutes,
-                    ratings=service.works.imdb_ratings(),
-                    series_ratings=service.series_ratings.all(),
+                    ratings=ratings,
+                    votes=votes,
+                    series_ratings=series_ratings,
                     min_rating=min_rating,
                     max_rating=max_rating,
-                    min_tmdb_rating=min_tmdb_rating,
-                    max_tmdb_rating=max_tmdb_rating,
+                    min_votes=min_votes,
+                    max_votes=max_votes,
+                    **filters,
                 )
 
-        result = await asyncio.to_thread(search, limit, offset, sort)
+        result = await asyncio.to_thread(
+            search, movies, service.config.media.search_paths, limit, offset,
+            content_genre=content_genre,
+            program_type=program_type,
+            resolution_filter=resolution,
+            audio_filter=audio,
+            from_date=from_date,
+            to_date=to_date,
+            min_minutes=min_minutes,
+            max_minutes=max_minutes,
+            min_tmdb_rating=min_tmdb_rating,
+            max_tmdb_rating=max_tmdb_rating,
+            **mark_filters,
+        )
         result["sort"] = sort
         result["sort_applied"] = sort_applied
         result["sort_limited"] = sort_limited
@@ -6203,24 +6260,20 @@ def create_app(
                 or max_minutes is not None
             )
             pending_view_filter = bool(pending_log_filter or content_genre or program_type)
+            matches_by_path: dict[Path, dict[str, MovieFile]] = {}
+
+            def matching_copies(candidate: MovieFile) -> dict[str, MovieFile]:
+                # Reuse the same copies for IMDb filtering, sorting and page enrichment.
+                if candidate.path not in matches_by_path:
+                    matches_by_path[candidate.path] = _pending_library_matches(candidate, library)
+                return matches_by_path[candidate.path]
+
             pending_result = await asyncio.to_thread(
-                procedures_module.library_search,
-                pending_movies,
-                query=q,
-                kind=kind,
-                genre_filter=genre,
-                # The matching library copy supplies pending genres and fallback types.
-                limit=None if pending_view_filter else limit,
-                offset=0 if pending_view_filter else offset,
-                root=root,
-                log_status=log_status,
-                sort=sort,
-                roots=service.config.media.pending_paths,
-                days=days,
-                year_from=year_from,
-                year_to=year_to,
-                episode_patterns=service.config.series.episode_patterns,
+                search, pending_movies, service.config.media.pending_paths,
+                None if pending_view_filter else limit,
+                0 if pending_view_filter else offset,
                 series_context=series_context,
+                matching_copies=matching_copies,
             )
             if pending_result.get("recordings"):
                 def enrich_pending_rows() -> list[dict[str, object]]:
@@ -6228,40 +6281,7 @@ def create_app(
                     pending_by_path = {movie.path.as_posix(): movie for movie in pending_movies}
                     for row in pending_rows:
                         row["pending"] = True
-                        candidate = pending_by_path.get(str(row.get("path") or ""))
-                        matches: dict[str, MovieFile] = {}
-                        if candidate is not None and library is not None:
-                            # The pending row uses the same Avior output-name keys as
-                            # the timer planner. Apply the same release-year handling:
-                            # a different-year bare name is not this film, and Avior
-                            # may have stored the matching copy with a year suffix.
-                            keys = {
-                                normalize_title(key)
-                                for key in (candidate.canonical_key, *candidate.aliases)
-                                if key
-                            }
-                            bare_matches: dict[str, MovieFile] = {}
-                            for key in keys:
-                                for movie in library.by_name_key.get(key, ()):
-                                    bare_matches[movie.path.as_posix()] = movie
-                            if candidate.year is None:
-                                name_matches = bare_matches
-                            else:
-                                name_matches = {
-                                    path: movie
-                                    for path, movie in bare_matches.items()
-                                    if movie_year(movie) in (None, candidate.year)
-                                }
-                                if not name_matches:
-                                    for key in keys:
-                                        for movie in library.by_name_key.get(
-                                            f"{key}{candidate.year}", ()
-                                        ):
-                                            if movie_year(movie) in (None, candidate.year):
-                                                name_matches[movie.path.as_posix()] = movie
-                            for path, movie in name_matches.items():
-                                if movie.path.suffix.casefold() == ".mkv":
-                                    matches[path] = movie
+                        matches = matching_copies(pending_by_path[row["path"]])
                         row["library_matches"] = sorted(matches)
                         if row.get("content_genres") in (None, [], ()):
                             row["content_genres"] = _pending_content_genres(
@@ -6287,8 +6307,8 @@ def create_app(
                     if pending_log_filter:
                         add_pending_quality()
                     if pending_view_filter:
-                        filtered_pending = _apply_library_view_filters(
-                            {"recordings": pending_rows},
+                        _apply_library_view_filters(
+                            pending_result,
                             genre=None,
                             content_genre=content_genre,
                             program_type=program_type,
@@ -6301,16 +6321,13 @@ def create_app(
                             limit=limit,
                             offset=offset,
                         )
-                        pending_rows = [
-                            row
-                            for row in filtered_pending["recordings"]
-                            if isinstance(row, dict)
-                        ]
+                        pending_rows = pending_result["recordings"]
                     if not pending_log_filter:
                         add_pending_quality()
                     return service.with_play_links({"recordings": pending_rows})["recordings"]
 
                 result["pending"] = await asyncio.to_thread(enrich_pending_rows)
+            result["pending_total"] = pending_result["total"]
         # The genre filter must offer the whole index, not the rows of this page.
         result["genres"] = service.library_metadata.genres()
         result["content_genres"] = service.library_metadata.content_genres()
@@ -8335,6 +8352,13 @@ def create_app(
             return JSONResponse(
                 {"detail": f"Filmdatenbank nicht erreichbar: {exc}"}, status_code=502
             )
+        if (
+            path == "api/admin/backfill" and request.method == "POST"
+            and request.query_params.get("votes_only") == "1"
+            and answer.is_success and answer.json().get("updated")
+        ):
+            # Library and chat read the local works copy, not the collection API.
+            await service.sync_works()
         return Response(
             content=answer.content,
             status_code=answer.status_code,

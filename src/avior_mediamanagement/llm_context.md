@@ -133,8 +133,10 @@ guide episodes or `first_aired_owned` for published episodes in the library.
 library. Use the requested `limit`. Never substitute one order for another.
 
 `query` on `series` uses the cached series IMDb score (`imdb_rating`, 0–10).
-`imdb_votes` counts IMDb votes for that series. It is an independent numeric
-filter and sort key. A missing count means unknown, not zero.
+`imdb_votes` counts IMDb votes for a series or a recording. It is an independent
+numeric filter and sort key. A missing count means unknown, not zero.
+`library_search` uses `min_votes` and `max_votes`; `film_db_search` uses
+`imdb_stimmen_min` and `imdb_stimmen_max`. Both ranges include their endpoints.
 `rating` is the account's median episode rating, not IMDb. On `library`,
 `imdb_rating` comes from the film database, `tmdb_rating` from the NFO and
 `rating` from personal marks. A missing rating is unknown, never a zero.

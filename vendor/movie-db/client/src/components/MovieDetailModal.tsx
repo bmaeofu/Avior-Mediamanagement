@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { api, type ListSummary, type Movie, type PlayInfo } from "../api";
-import { currentLocale, t, useLocale } from "../i18n";
+import { currentLocale, formatImdb, t, useLocale } from "../i18n";
 
 const STATUS_OPTIONS: Array<["neu" | "schauen" | "gesehen" | "kein_interesse", string]> = [
   ["neu", "Neu"],
@@ -77,6 +77,7 @@ export default function MovieDetailModal({
   const [play, setPlay] = useState<PlayInfo | null>(null);
   const [ziel, setZiel] = useState("desktop");
   useLocale();
+  const imdb = formatImdb(movie.imdb_bewertung, movie.imdb_stimmen);
   const [dateiIdx, setDateiIdx] = useState(0);
 
   useEffect(() => {
@@ -222,15 +223,13 @@ export default function MovieDetailModal({
             <button key={g} className="chip" onClick={onSelectGenre ? () => onSelectGenre(g) : undefined}>{g}</button>
           ))}</p>
         )}
-        {(movie.tmdb_bewertung !== null || movie.imdb_bewertung !== null) && (
+        {(movie.tmdb_bewertung !== null || imdb) && (
           <p className="genres">
             {movie.tmdb_bewertung !== null && (
               <span>TMDb: {formatNumber(movie.tmdb_bewertung, 1)}{movie.tmdb_stimmen ? ` (${formatNumber(movie.tmdb_stimmen)} ${t(movie.tmdb_stimmen === 1 ? "Stimme" : "Stimmen")})` : ""}</span>
             )}
-            {movie.tmdb_bewertung !== null && movie.imdb_bewertung !== null && " · "}
-            {movie.imdb_bewertung !== null && (
-              <span>IMDb: {formatNumber(movie.imdb_bewertung, 1)}{movie.imdb_stimmen ? ` (${formatNumber(movie.imdb_stimmen)} ${t(movie.imdb_stimmen === 1 ? "Stimme" : "Stimmen")})` : ""}</span>
-            )}
+            {movie.tmdb_bewertung !== null && imdb && " · "}
+            {imdb && <span>{imdb}</span>}
           </p>
         )}
         {movie.land.length > 0 && (

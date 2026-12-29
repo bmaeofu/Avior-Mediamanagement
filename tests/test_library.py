@@ -892,9 +892,9 @@ def test_the_new_filter_lists_only_recent_unclassified_works(tmp_path) -> None:
     service = client.app.state.timer_service
     service.works.replace(
         [
-            ((tmp_path / "Frisch.mkv").as_posix(), 101, "Frisch", 7.5, "[]"),
-            ((tmp_path / "Alt.mkv").as_posix(), 102, "Alt", 6.1, "[]"),
-            ((tmp_path / "Sortiert.mkv").as_posix(), 103, "Sortiert", 8.0, "[]"),
+            ((tmp_path / "Frisch.mkv").as_posix(), 101, "Frisch", 7.5, "[]", None),
+            ((tmp_path / "Alt.mkv").as_posix(), 102, "Alt", 6.1, "[]", None),
+            ((tmp_path / "Sortiert.mkv").as_posix(), 103, "Sortiert", 8.0, "[]", None),
         ]
     )
     marked = client.post(
@@ -1004,7 +1004,7 @@ def test_the_watch_status_filter_runs_over_the_whole_index(tmp_path: Path) -> No
     client = _quality_app(tmp_path, ["Alpha", "Beta"])
     client.post("/api/auth/login", json={"username": "admin", "password": "admin"})
     service = client.app.state.timer_service
-    service.works.replace([((tmp_path / "Beta.mkv").as_posix(), 424242, "Beta", 7.0, "[]")])
+    service.works.replace([((tmp_path / "Beta.mkv").as_posix(), 424242, "Beta", 7.0, "[]", None)])
     service.media_marks.set_status("admin", 424242, "gesehen")
 
     # Beta is outside the unfiltered first page. Filtering must precede pagination.

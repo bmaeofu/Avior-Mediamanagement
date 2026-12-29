@@ -68,11 +68,13 @@ describe("timer service API", () => {
     );
     vi.stubGlobal("fetch", fetchMock);
 
-    await getLibrary({ minRating: 7, maxRating: 8.5, limit: 50 });
+    await getLibrary({ minRating: 7, maxRating: 8.5, minVotes: 0, maxVotes: 25000, limit: 50 });
 
     const url = String(fetchMock.mock.calls[0][0]);
     expect(url).toContain("min_rating=7");
     expect(url).toContain("max_rating=8.5");
+    expect(url).toContain("min_votes=0");
+    expect(url).toContain("max_votes=25000");
   });
 
   it("sends the account's own rating range", async () => {

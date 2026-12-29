@@ -59,6 +59,7 @@ export type LibrarySortField =
   | "rating"
   | "status"
   | "imdb"
+  | "imdb_votes"
   | "year";
 
 export type SeriesCatalogSortField =
@@ -88,6 +89,7 @@ export const SORT_FIELD_LABELS: Record<LibrarySortField, string> = {
   rating: "Rating",
   status: "Status",
   imdb: "IMDb",
+  imdb_votes: "IMDb votes",
   year: "Year",
 };
 
@@ -105,6 +107,7 @@ export const SERVER_SORTED_LIBRARY_FIELDS: readonly LibrarySortField[] = [
   "errors",
   "recorded",
   "imdb",
+  "imdb_votes",
 ];
 
 const TRANSCODED_ROOTS = [
@@ -123,6 +126,8 @@ interface LibraryCache {
   to?: string;
   minRating?: string;
   maxRating?: string;
+  minVotes?: string;
+  maxVotes?: string;
   sort?: LibrarySortField | null;
   descending?: boolean;
   limit?: number;
@@ -179,6 +184,8 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
   const libraryYearTo = ref("");
   const libraryMinRating = ref("");
   const libraryMaxRating = ref("");
+  const libraryMinVotes = ref("");
+  const libraryMaxVotes = ref("");
   const libraryMinOwnRating = ref("");
   const libraryMaxOwnRating = ref("");
   const libraryMinTmdbRating = ref("");
@@ -232,6 +239,7 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
       "errors",
       "recorded",
       "imdb",
+      "imdb_votes",
       "program_type",
     ] as const;
     const field = librarySortField.value as string | null;
@@ -282,6 +290,7 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
       libraryQuery.value, libraryGenre.value, libraryContentGenre.value, libraryProgramType.value,
       libraryResolution.value, libraryAudio.value, libraryStatus.value, libraryMarkStatus.value,
       libraryMinRating.value, libraryMaxRating.value,
+      libraryMinVotes.value, libraryMaxVotes.value,
     ]);
     if (libraryAutoScanned.value === key) return;
     libraryAutoScanned.value = key;
@@ -309,6 +318,8 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
         maxRating: trimmed(libraryMaxRating.value)
           ? Number(libraryMaxRating.value)
           : null,
+        minVotes: trimmed(libraryMinVotes.value) ? Number(libraryMinVotes.value) : null,
+        maxVotes: trimmed(libraryMaxVotes.value) ? Number(libraryMaxVotes.value) : null,
         minMarkRating: trimmed(libraryMinOwnRating.value)
           ? Number(libraryMinOwnRating.value)
           : null,
@@ -360,6 +371,8 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
         maxRating: trimmed(libraryMaxRating.value)
           ? Number(libraryMaxRating.value)
           : null,
+        minVotes: trimmed(libraryMinVotes.value) ? Number(libraryMinVotes.value) : null,
+        maxVotes: trimmed(libraryMaxVotes.value) ? Number(libraryMaxVotes.value) : null,
         minMarkRating: trimmed(libraryMinOwnRating.value)
           ? Number(libraryMinOwnRating.value)
           : null,
@@ -388,6 +401,8 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
         to: libraryTo.value,
         minRating: libraryMinRating.value,
         maxRating: libraryMaxRating.value,
+        minVotes: libraryMinVotes.value,
+        maxVotes: libraryMaxVotes.value,
         sort: librarySortField.value,
         descending: librarySortDescending.value,
         limit: libraryLimit.value,
@@ -525,6 +540,8 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
           return row.errors ?? null;
         case "rating":
           return row.rating ?? null;
+        case "imdb_votes":
+          return row.imdb_votes ?? null;
         case "status":
           return (row.status ?? "").toLowerCase() || null;
         case "year":
@@ -685,6 +702,8 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
     libraryYearTo.value = "";
     libraryMinRating.value = "";
     libraryMaxRating.value = "";
+    libraryMinVotes.value = "";
+    libraryMaxVotes.value = "";
     libraryMinOwnRating.value = "";
     libraryMaxOwnRating.value = "";
     libraryMinTmdbRating.value = "";
@@ -732,6 +751,8 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
     libraryTo.value = cached.to ?? "";
     libraryMinRating.value = cached.minRating ?? "";
     libraryMaxRating.value = cached.maxRating ?? "";
+    libraryMinVotes.value = cached.minVotes ?? "";
+    libraryMaxVotes.value = cached.maxVotes ?? "";
     librarySortField.value = cached.sort ?? null;
     librarySortDescending.value = cached.descending ?? false;
     libraryLimit.value = cached.limit ?? 100;
@@ -1188,6 +1209,8 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
     libraryYearTo.value = preset.yearTo;
     libraryMinRating.value = preset.minRating;
     libraryMaxRating.value = preset.maxRating;
+    libraryMinVotes.value = preset.minVotes ?? "";
+    libraryMaxVotes.value = preset.maxVotes ?? "";
     libraryMinOwnRating.value = preset.minOwnRating;
     libraryMaxOwnRating.value = preset.maxOwnRating;
     libraryMinTmdbRating.value = preset.minTmdbRating;
@@ -1530,6 +1553,8 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
     libraryYearTo,
     libraryMinRating,
     libraryMaxRating,
+    libraryMinVotes,
+    libraryMaxVotes,
     libraryMinOwnRating,
     libraryMaxOwnRating,
     libraryMinTmdbRating,

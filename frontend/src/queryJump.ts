@@ -41,6 +41,8 @@ export interface OverviewPreset {
   maxOwnRating: string;
   minTmdbRating: string;
   maxTmdbRating: string;
+  minVotes?: string;
+  maxVotes?: string;
   sortField: GlobalSortField | null;
   sortDescending: boolean;
 }
@@ -131,6 +133,8 @@ export interface LibraryPreset {
   maxOwnRating: string;
   minTmdbRating: string;
   maxTmdbRating: string;
+  minVotes?: string;
+  maxVotes?: string;
   sortField: LibrarySortField | null;
   sortDescending: boolean;
 }
@@ -176,6 +180,7 @@ const OVERVIEW_SORTS: Record<string, GlobalSortField> = {
   recorded_year: "recorded",
   modified: "recorded",
   imdb_rating: "imdb",
+  imdb_votes: "imdb_votes",
   errors: "errors",
 };
 
@@ -239,6 +244,28 @@ function bounded(
   return true;
 }
 
+function applyImdbBound(
+  preset: OverviewPreset | SeriesPreset, field: "imdb_votes" | "imdb_rating", op: string, value: unknown,
+): boolean {
+  const count = field === "imdb_votes";
+  const n = Number(value);
+  if (!Number.isFinite(n) || n < 0 || (count ? !Number.isSafeInteger(n) : n > 10)) return false;
+  const min = count ? "minVotes" : "minRating";
+  const max = count ? "maxVotes" : "maxRating";
+  const scale = count ? 1 : 10;
+  if (op === ">" || op === ">=" || op === "=") {
+    const low = op === ">" ? (Math.floor(n * scale) + 1) / scale : n;
+    if (!count && low > 10) return false;
+    preset[min] = String(Math.max(Number(preset[min] || 0), low));
+  }
+  if (op === "<" || op === "<=" || op === "=") {
+    const high = op === "<" ? (Math.ceil(n * scale) - 1) / scale : n;
+    if (high < 0) return false;
+    preset[max] = String(Math.min(Number(preset[max] || Infinity), high));
+  }
+  return ["=", ">=", "<=", ">", "<"].includes(op);
+}
+
 function sortEntry(value: unknown): { field: string; descending: boolean } | null {
   if (value && typeof value === "object") {
     const entry = value as Record<string, unknown>;
@@ -300,8 +327,6 @@ function overviewJump(
   let maxYear: number | null = null;
   let minMinutes: number | null = null;
   let maxMinutes: number | null = null;
-  let minRating: number | null = null;
-  let maxRating: number | null = null;
   let minOwnRating: number | null = null;
   let maxOwnRating: number | null = null;
   let minTmdbRating: number | null = null;
@@ -427,23 +452,10 @@ function overviewJump(
         }
         break;
       }
-      case "imdb_rating": {
-        let low: number | null = minRating;
-        let high: number | null = maxRating;
-        const number = Number(value);
-        if (
-          !bounded(op, value, (v) => (low = v), (v) => (high = v)) ||
-          !Number.isFinite(number) ||
-          number < 0 ||
-          number > 10
-        ) {
-          unsupported.push(`imdb_rating ${op}`);
-        } else {
-          minRating = low;
-          maxRating = high;
-        }
+      case "imdb_rating":
+      case "imdb_votes":
+        if (!applyImdbBound(preset, field, op, value)) unsupported.push(`${field} ${op}`);
         break;
-      }
       case "tmdb_rating": {
         let low: number | null = minTmdbRating;
         let high: number | null = maxTmdbRating;
@@ -470,8 +482,6 @@ function overviewJump(
   if (maxYear !== null) preset.yearTo = String(maxYear);
   if (minMinutes !== null) preset.minMinutes = String(minMinutes);
   if (maxMinutes !== null) preset.maxMinutes = String(maxMinutes);
-  if (minRating !== null) preset.minRating = String(minRating);
-  if (maxRating !== null) preset.maxRating = String(maxRating);
   if (minOwnRating !== null) preset.minOwnRating = String(minOwnRating);
   if (maxOwnRating !== null) preset.maxOwnRating = String(maxOwnRating);
   if (minTmdbRating !== null) preset.minTmdbRating = String(minTmdbRating);
@@ -532,34 +542,19 @@ function seriesJump(
         }
         break;
       case "imdb_rating":
+      case "imdb_votes":
+        if (!applyImdbBound(preset, field, op, value)) unsupported.push(`${field} ${op}`);
+        break;
       case "rating": {
-        const imdb = field === "imdb_rating";
         const score = Number(value);
-        if (!Number.isFinite(score) || score < (imdb ? 0 : 1) || score > (imdb ? 10 : 5)
-          || (op === ">" && score === 10) || (op === "<" && score === 0)
-          || !(["=", ">=", "<="].includes(op) || (imdb && (op === ">" || op === "<")))) {
+        if (!Number.isFinite(score) || score < 1 || score > 5 || !["=", ">=", "<="].includes(op)) {
           unsupported.push(`${field} ${op}`);
           break;
         }
-        // IMDb publishes tenths; the catalogue accepts inclusive bounds.
-        if (op === ">" || op === ">=" || op === "=") {
-          const key = imdb ? "minRating" : "minOwnRating";
-          const low = op === ">" ? (Math.floor(score * 10) + 1) / 10 : score;
-          preset[key] = String(Math.max(Number(preset[key] || 0), low));
-        }
-        if (op === "<" || op === "<=" || op === "=") {
-          const key = imdb ? "maxRating" : "maxOwnRating";
-          const high = op === "<" ? (Math.ceil(score * 10) - 1) / 10 : score;
-          preset[key] = String(Math.min(Number(preset[key] || 10), high));
-        }
+        if (op !== "<=") preset.minOwnRating = String(Math.max(Number(preset.minOwnRating || 1), score));
+        if (op !== ">=") preset.maxOwnRating = String(Math.min(Number(preset.maxOwnRating || 5), score));
         break;
       }
-      case "imdb_votes":
-        if ((op === "<" && Number(value) === 0) || !bounded(op, value,
-          (v) => (preset.minVotes = String(Math.max(Number(preset.minVotes ?? 0), v))),
-          (v) => (preset.maxVotes = String(Math.min(Number(preset.maxVotes ?? Infinity), v))),
-        )) unsupported.push(`imdb_votes ${op}`);
-        break;
       case "episodes":
         if (!bounded(op, value, (v) => (minEpisodes = v), (v) => (maxEpisodes = v))) {
           unsupported.push(`episodes ${op}`);
@@ -756,6 +751,8 @@ const LIBRARY_SORTS: Record<string, { field: LibrarySortField; descending: boole
   "errors-desc": { field: "errors", descending: true },
   imdb: { field: "imdb", descending: false },
   "imdb-desc": { field: "imdb", descending: true },
+  imdb_votes: { field: "imdb_votes", descending: false },
+  "imdb_votes-desc": { field: "imdb_votes", descending: true },
   recorded: { field: "recorded", descending: false },
   "recorded-desc": { field: "recorded", descending: true },
 };
@@ -792,6 +789,8 @@ function librarySearchJump(
     yearTo: numericArg(args, "year_to"),
     minRating: numericArg(args, "min_rating"),
     maxRating: numericArg(args, "max_rating"),
+    minVotes: numericArg(args, "min_votes"),
+    maxVotes: numericArg(args, "max_votes"),
     minOwnRating: numericArg(args, "min_mark_rating"),
     maxOwnRating: numericArg(args, "max_mark_rating"),
     minTmdbRating: numericArg(args, "min_tmdb_rating"),

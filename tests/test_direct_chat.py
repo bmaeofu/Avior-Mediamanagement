@@ -98,6 +98,21 @@ def test_imdb_vote_followup_keeps_the_series_query_and_missing_counts():
     assert "IMDb" in result["reply"]
 
 
+@pytest.mark.parametrize(("name", "args"), [
+    ("query", {"source": "library", "select": "title,imdb_rating", "sort": "-imdb_rating"}),
+    ("library_search", {"program_type": "Spielfilm", "min_rating": 7.6, "min_votes": 50000}),
+    ("film_db_search", {"medientyp": "film", "imdb_min": 7.6, "imdb_stimmen_min": 50000}),
+])
+def test_film_vote_followup_preserves_source_and_selection(name, args):
+    history = [{"role": "assistant", "tool_calls": [{"name": name, "arguments": args, "ok": True}]}]
+    key = "recordings" if name == "library_search" else "rows"
+    tool = AsyncMock(return_value={"total": 1, key: [{"title": "Film A", "imdb_votes": 50231}]})
+    result = ask("Bitte mit der Anzahl der Bewertungen aus IMDB", tool, history, {name})
+    expected = {**args, "select": "title,imdb_rating,imdb_votes"} if name == "query" else args
+    tool.assert_awaited_once_with(name, expected)
+    assert json.loads(result["tool_calls"][0]["result"])["rows"][0]["imdb_votes"] == 50231
+
+
 def test_last_cycle_uses_service_timezone():
     tool = AsyncMock(return_value={'last_cycle': {'at': '2026-06-30T22:04:00Z'}})
     answer = ask('Wann war der letzte Suchlauf?', tool)

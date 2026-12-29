@@ -67,9 +67,65 @@ describe("Admin-Backfill", () => {
     await request(app).post("/api/collection/custom").set(admin).send({ titel: "Ohne TMDB", medientyp: "film" });
   });
 
-  it("401 ohne Session, 403 als Nicht-Admin", async () => {
-    expect((await request(app).post("/api/admin/backfill")).status).toBe(401);
-    expect((await request(app).post("/api/admin/backfill").set(ben)).status).toBe(403);
+  it.each(["", "?votes_only=1"])("requires an admin for backfill%s", async (query) => {
+    await request(app).post(`/api/admin/backfill${query}`).expect(401);
+    await request(app).post(`/api/admin/backfill${query}`).set(ben).expect(403);
+  });
+
+  it("fills votes only for rated films without a count, using stored IMDb IDs first", async () => {
+    db.exec(`
+      UPDATE movies SET imdb_bewertung = 6.5, tmdb_json = '{"imdb_id":"tt1375666"}',
+        zuletzt_aktualisiert = '2000-01-01' WHERE tmdb_id = 27205;
+      INSERT INTO movies (tmdb_id, titel, medientyp, tmdb_json, imdb_bewertung, imdb_stimmen) VALUES
+        (1, 'Known zero', 'film', '{}', 7, 0),
+        (2, 'Series', 'serie', '{}', 8, NULL),
+        (3, 'Unrated', 'film', '{}', NULL, NULL);
+    `);
+    const all = db.prepare("SELECT * FROM movies ORDER BY tmdb_id");
+    const before = all.all() as { tmdb_id: number; imdb_stimmen: number | null }[];
+    const details = vi.fn(fakeTmdb.details);
+    const rating = vi.fn(async () => ({ bewertung: 9, stimmen: 0 }));
+    const server = createApp(db, { ...fakeTmdb, details }, { omdb: { rating } });
+    const url = "/api/admin/backfill?votes_only=1&force=1";
+    const result = await request(server).post(url).set(admin).expect(200);
+    expect(result.body).toEqual({ updated: 1, failed: [], offen: 0 });
+    expect(details).not.toHaveBeenCalled();
+    expect(rating).toHaveBeenCalledWith("tt1375666");
+    before.find((row) => row.tmdb_id === 27205)!.imdb_stimmen = 0;
+    expect(all.all()).toEqual(before);
+    expect((await request(server).post(url).set(admin)).body.updated).toBe(0);
+    expect(rating).toHaveBeenCalledTimes(1);
+  });
+
+  it("uses TMDb details only when needed and leaves unavailable counts open", async () => {
+    db.exec("UPDATE movies SET imdb_bewertung = 6.5 WHERE tmdb_id = 27205");
+    const rating = vi.fn(async (_id: string | null) => ({ bewertung: 8, stimmen: null }));
+    const server = createApp(db, fakeTmdb, { omdb: { rating } });
+    const url = "/api/admin/backfill?votes_only=1";
+    await request(server).post(url).set(admin).expect(200);
+    expect(rating).not.toHaveBeenCalled();
+    enriched = true;
+    await request(server).post(`${url}&omdb_limit=0`).set(admin).expect(200);
+    expect(rating).not.toHaveBeenCalled();
+    const result = await request(server).post(url).set(admin).expect(200);
+    expect(result.body).toEqual({ updated: 0, failed: [], offen: 1 });
+    expect(rating).toHaveBeenCalledWith("tt1234567");
+    expect(db.prepare("SELECT imdb_bewertung, imdb_stimmen FROM movies WHERE tmdb_id = 27205").get())
+      .toEqual({ imdb_bewertung: 6.5, imdb_stimmen: null });
+  });
+
+  it("does not overwrite votes saved while OMDb was responding", async () => {
+    db.exec("UPDATE movies SET imdb_bewertung = 6.5 WHERE tmdb_id = 27205");
+    enriched = true;
+    const server = createApp(db, fakeTmdb, { omdb: {
+      rating: async () => {
+        db.exec("UPDATE movies SET imdb_stimmen = 42 WHERE tmdb_id = 27205");
+        return { bewertung: 7, stimmen: 100 };
+      },
+    } });
+    const result = await request(server).post("/api/admin/backfill?votes_only=1").set(admin).expect(200);
+    expect(result.body.updated).toBe(0);
+    expect(db.prepare("SELECT imdb_stimmen FROM movies WHERE tmdb_id = 27205").get()).toEqual({ imdb_stimmen: 42 });
   });
 
   it("reichert TMDB-Filme an, überspringt Custom-Einträge, idempotent", async () => {
