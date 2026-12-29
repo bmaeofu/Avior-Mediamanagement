@@ -1,244 +1,79 @@
-"""Rescrape one library recording with the avior-dedup scraper and add_rating.
-
-The scraper creates the missing `.nfo` from the recording's `.txt/.log` and
-TMDb/OMDb; `add_rating` then runs only for that generated `.nfo`. Both use the
-shared plot-comparison option. The target `.scrapefail` marker is cleared
-first, matching the scraper's `--delete-scrapefail-marker` option.
-"""
+"""Run selected maintenance actions in Avior-Dedup; mark reviewed NFOs locally."""
 
 from __future__ import annotations
 
-import io
+import time
 import xml.etree.ElementTree as ET
+from collections.abc import Iterator, Mapping
 from pathlib import Path
 from typing import Any
 
-from avior_dedup.add_rating.processing import addrating2xmlfile
-from avior_dedup.scraper import FileStatus, create_missing_nfo_from_mkv
-from avior_dedup.scraper.filters import load_movie_genres
-from avior_dedup.scraper.markers import clear_marker
-from movie_metadata import llm
-from movie_metadata.config import RunConfig
+import httpx
 from movie_metadata.nfo_xml import set_tag_text, update_nfo_updated_date, write_xml_tree
+from pydantic import BaseModel
 
 
-def _decision_preflight() -> None:
-    """Restrict the shared plot runtime to the configured Decision chain."""
-    primary = llm.CLIENTS[llm.PREFERRED].get("endpoint")
-    if primary is None:
-        raise RuntimeError("Für den Plotvergleich ist LLM_DECISION_MODEL nicht konfiguriert.")
-    # Both Avior tools use this process-wide registry, including on request
-    # failure after preflight. Legacy OLLAMA_* hosts are not Decision hosts.
-    for key in (llm.LOCAL_PREFERRED, llm.LOCAL_FALLBACK):
-        if key in llm.CLIENTS:
-            llm.CLIENTS[key]["disabled"] = True
-    llm.ensure_llm_preflight(primary.model, timeout=primary.timeout)
+class _SelectionStatus(BaseModel, strict=True):
+    running: bool
+    total: int
+    done: int
+    ok: int
+    failed: int
+    current: str | None
+    error: str | None
+    results: list[dict[str, Any]]
 
 
-def _nfo_number(root: ET.Element, tag: str) -> float | None:
-    text = (root.findtext(tag) or "").strip()
-    if not text:
-        return None
+def selection_updates(
+    environment: Mapping[str, str], action: str, paths: list[str]
+) -> Iterator[_SelectionStatus]:
+    """Submit once. A failed poll does not mean the remote job stopped."""
+    url = environment.get("AVIOR_DEDUP_URL", "").strip().rstrip("/")
+    token = environment.get("AVIOR_DEDUP_API_TOKEN", "").strip()
+    if not url or not token:
+        raise RuntimeError("Avior-Dedup: AVIOR_DEDUP_URL und AVIOR_DEDUP_API_TOKEN konfigurieren.")
+    jobs = f"{url}/api/selection/jobs"
+    selected = set(paths)
     try:
-        return float(text.replace(",", "."))
-    except ValueError:
-        return None
-
-
-def _nfo_int(root: ET.Element, tag: str) -> int | None:
-    value = _nfo_number(root, tag)
-    return int(value) if value is not None else None
-
-
-def _snapshot_nfo(root: ET.Element) -> dict[str, Any]:
-    """The comparable fields of one NFO before/after a manual rescrape."""
-    tmdb_id = next(
-        (
-            (uid.text or "").strip()
-            for uid in root.findall("uniqueid")
-            if (uid.get("type") or "").lower() == "tmdb"
-        ),
-        None,
-    )
-    return {
-        "tmdb_id": tmdb_id or None,
-        "title": (root.findtext("title") or "").strip() or None,
-        "year": (root.findtext("year") or "").strip() or None,
-        "runtime": _nfo_int(root, "runtime"),
-        "nfo_score": _nfo_number(root, "nfo_score"),
-        "plot_sim_score": _nfo_number(root, "plot_sim_score"),
-        "year_diff": _nfo_int(root, "year_diff"),
-        "nfo_score_type": (root.findtext("nfo_score_type") or "").strip() or None,
-        "nfo_status": (
-            root.findtext("nfostatus")
-            or root.findtext("NFO_status")
-            or root.findtext("nfo_status")
-            or ""
-        ).strip()
-        or None,
-    }
-
-
-def _int_tmdb_id(snapshot: dict[str, Any]) -> int | None:
-    try:
-        value = str(snapshot.get("tmdb_id") or "").strip()
-        return int(value) if value else None
-    except (TypeError, ValueError):
-        return None
-
-
-def _restore_nfo(nfo_path: Path, old_bytes: bytes) -> None:
-    try:
-        nfo_path.write_bytes(old_bytes)
-    except OSError:
-        pass
-
-
-def _error(path: Path, before: dict[str, Any] | None, message: str) -> dict[str, Any]:
-    result: dict[str, Any] = {"ok": False, "path": str(path), "error": message}
-    if before is not None:
-        result["before"] = before
-    return result
-
-
-def rescrape_recording(
-    recording: Path,
-    cfg: RunConfig | None = None,
-    *,
-    low_score_threshold: float | None = None,
-) -> dict[str, Any]:
-    """Delete the old `.nfo`, scrape it again, then run add_rating for it.
-
-    A preflight failure leaves the old NFO untouched. Once the old NFO has been
-    removed, any scraper or add_rating failure restores its original bytes.
-    """
-    nfo_path = recording.with_suffix(".nfo")
-    if not nfo_path.exists():
-        return _error(recording, None, "no .nfo beside the recording")
-    try:
-        old_root = ET.parse(nfo_path).getroot()
-        old_bytes = nfo_path.read_bytes()
-    except (OSError, ET.ParseError) as exc:
-        return _error(recording, None, f"cannot read .nfo: {exc}")
-    before = _snapshot_nfo(old_root)
-
-    run_cfg = cfg or RunConfig(
-        use_plot_similarity=True,
-        write_plot_comparison_data=True,
-        print_score=False,
-    )
-    if low_score_threshold is not None:
-        run_cfg.low_score_threshold = float(low_score_threshold)
-    run_cfg.use_plot_similarity = True
-    run_cfg.delete_scrapefail_marker = True
-    run_cfg.write_plot_comparison_data = True
-    run_cfg.print_score = False
-
-    # Otherwise add_rating skips the very "Check nfo file" rows selected here.
-    run_cfg.nfostatus_reset = True
-    try:
-        _decision_preflight()
-    except Exception as exc:  # noqa: BLE001 - leave the NFO untouched on preflight failure
-        return _error(recording, before, str(exc))
-
-    base_path = str(recording.with_suffix(""))
-    movie_genres = load_movie_genres(str(recording.parent))
-    out = io.StringIO()
-    log = io.StringIO()
-    clear_marker(base_path)
-    try:
-        nfo_path.unlink()
-    except OSError as exc:
-        return _error(recording, before, f"cannot remove old .nfo: {exc}")
-    try:
-        status = create_missing_nfo_from_mkv(
-            str(recording),
-            out,
-            log,
-            run_cfg,
-            movie_genres=movie_genres,
-        )
-        if status != FileStatus.CREATED or not nfo_path.exists():
-            _restore_nfo(nfo_path, old_bytes)
-            return _error(recording, before, f"scraping failed: {status.value}")
-        addrating2xmlfile(str(nfo_path), out, log, run_cfg)
-        new_root = ET.parse(nfo_path).getroot()
-        after = _snapshot_nfo(new_root)
-    except Exception as exc:  # noqa: BLE001 - restore the old NFO on any failure
-        _restore_nfo(nfo_path, old_bytes)
-        return _error(recording, before, str(exc))
-
-    return {
-        "ok": True,
-        "path": str(recording),
-        "tmdb_id": _int_tmdb_id(after),
-        "title": after.get("title"),
-        "year": after.get("year"),
-        "changed": before != after,
-        "before": before,
-        "after": after,
-    }
-
-
-def add_rating_recording(
-    recording: Path,
-    cfg: RunConfig | None = None,
-    *,
-    low_score_threshold: float | None = None,
-) -> dict[str, Any]:
-    """Run avior-dedup add_rating for one existing `.nfo` without scraping.
-
-    The original NFO bytes are restored if add_rating or parsing its result
-    fails. The low-score threshold is passed to the add_rating configuration.
-    """
-    nfo_path = recording.with_suffix(".nfo")
-    if not nfo_path.exists():
-        return _error(recording, None, "no .nfo beside the recording")
-    try:
-        old_bytes = nfo_path.read_bytes()
-        old_root = ET.fromstring(old_bytes)
-    except (OSError, ET.ParseError) as exc:
-        return _error(recording, None, f"cannot read .nfo: {exc}")
-    before = _snapshot_nfo(old_root)
-
-    run_cfg = cfg or RunConfig(
-        use_plot_similarity=True,
-        write_plot_comparison_data=True,
-        print_score=False,
-    )
-    if low_score_threshold is not None:
-        run_cfg.low_score_threshold = float(low_score_threshold)
-    run_cfg.use_plot_similarity = True
-    run_cfg.write_plot_comparison_data = True
-    run_cfg.print_score = False
-
-    # Otherwise add_rating skips the very "Check nfo file" rows selected here.
-    run_cfg.nfostatus_reset = True
-    try:
-        _decision_preflight()
-    except Exception as exc:  # noqa: BLE001 - leave the NFO untouched on preflight failure
-        return _error(recording, before, str(exc))
-
-    out = io.StringIO()
-    log = io.StringIO()
-    try:
-        addrating2xmlfile(str(nfo_path), out, log, run_cfg)
-        new_root = ET.parse(nfo_path).getroot()
-        after = _snapshot_nfo(new_root)
-    except Exception as exc:  # noqa: BLE001 - restore the old NFO on any failure
-        _restore_nfo(nfo_path, old_bytes)
-        return _error(recording, before, str(exc))
-
-    return {
-        "ok": True,
-        "path": str(recording),
-        "tmdb_id": _int_tmdb_id(after),
-        "title": after.get("title"),
-        "year": after.get("year"),
-        "changed": before != after,
-        "before": before,
-        "after": after,
-    }
+        with httpx.Client(
+            headers={"Authorization": f"Bearer {token}"}, timeout=15, trust_env=False
+        ) as client:
+            response = client.post(jobs, json={"action": action, "paths": paths})
+            response.raise_for_status()
+            job_id = response.json()["job_id"]
+            if not isinstance(job_id, str) or not job_id.replace("-", "").isalnum():
+                raise ValueError("job_id")
+            while True:
+                response = client.get(f"{jobs}/{job_id}")
+                response.raise_for_status()
+                status = _SelectionStatus.model_validate_json(response.content)
+                completed = {result["path"] for result in status.results}
+                if (
+                    status.total != len(paths)
+                    or not completed <= selected
+                    or len(completed) != len(status.results)
+                    or status.done != len(completed)
+                    or status.ok + status.failed != status.done
+                    or (status.current is not None and status.current not in selected)
+                    or (not status.running and not status.error and completed != selected)
+                ):
+                    raise ValueError("selection")
+                yield status
+                if not status.running:
+                    return
+                time.sleep(1)
+    except httpx.HTTPStatusError as exc:
+        response = exc.response
+        try:
+            detail = response.json().get("detail")
+        except (ValueError, AttributeError):
+            detail = None
+        message = detail if isinstance(detail, str) else response.reason_phrase
+        raise RuntimeError(f"Avior-Dedup (HTTP {response.status_code}): {message}") from exc
+    except (httpx.HTTPError, httpx.InvalidURL) as exc:
+        raise RuntimeError("Avior-Dedup nicht erreichbar. Auftragsstatus in Avior-Dedup prüfen.") from exc
+    except (ValueError, KeyError, TypeError) as exc:
+        raise RuntimeError("Ungültige Auftragsantwort von Avior-Dedup.") from exc
 
 
 def mark_nfo_ok(recording: Path) -> dict[str, Any]:

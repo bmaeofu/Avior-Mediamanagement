@@ -24,7 +24,6 @@ dependencies = [
   "PyYAML>=6,<7",
   "uvicorn[standard]>=0.30,<1",
   "movie-metadata @ git+https://github.com/bmaeofu/movie_nfo_lib.git@v1.2.15",
-  "avior-dedup @ git+https://github.com/bmaeofu/avior-dedup.git@1e2329a3b114da1932130e61fdb5284281dcd9d3",
 ]
 
 [project.optional-dependencies]

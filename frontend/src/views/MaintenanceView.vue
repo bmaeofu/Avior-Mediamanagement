@@ -27,7 +27,7 @@ import HousekeepingView from "./HousekeepingView.vue";
 import SectionHeader from "../components/ui/SectionHeader.vue";
 import SubTabs from "../components/ui/SubTabs.vue";
 
-const { core, dialogs, config } = useAppState();
+const { core, dialogs } = useAppState();
 
 type MaintenanceSection = "discrepancies" | "clean";
 
@@ -70,12 +70,12 @@ const filtersQuery = useDebouncedRef(
 const selectedKeys = ref<Set<string>>(new Set());
 const activePath = ref<string | null>(null);
 const rescrapeJob = ref<ScrapeRescrapeJob | null>(null);
-const rescrapePoll = ref<ReturnType<typeof setInterval> | null>(null);
 const addRatingJob = ref<ScrapeRescrapeJob | null>(null);
-const addRatingPoll = ref<ReturnType<typeof setInterval> | null>(null);
-const addRatingDialogOpen = ref(false);
-const addRatingThreshold = ref("12");
-const addRatingSubmitting = ref(false);
+type SelectionAction = "rescrape" | "add_rating";
+const submitting = ref<SelectionAction | null>(null);
+let selectionPoll: ReturnType<typeof setTimeout> | undefined;
+let selectionVersion = 0;
+let active = false;
 const recommendationJob = ref<ScrapeRecommendationJob | null>(null);
 const recommendationPoll = ref<ReturnType<typeof setInterval> | null>(null);
 const lastRecommendationFound = ref(-1);
@@ -113,10 +113,7 @@ const addRatingProgress = computed(() => {
   if (!job) return "";
   return `${job.done}/${job.total}`;
 });
-const addRatingThresholdValid = computed(() => {
-  const value = Number(addRatingThreshold.value.trim().replace(",", "."));
-  return Number.isFinite(value) && value > 0;
-});
+const selectionBusy = computed(() => submitting.value !== null || rescrapeRunning.value || addRatingRunning.value);
 const recommendationRunning = computed(() => Boolean(recommendationJob.value?.running));
 const recommendationProgress = computed(() => {
   const job = recommendationJob.value;
@@ -158,13 +155,6 @@ function openDesc(): void {
   if (selectedRow.value) void dialogs.openSidecars(selectedRow.value.path, "description");
 }
 
-function stopRescrapePoll(): void {
-  if (rescrapePoll.value !== null) {
-    clearInterval(rescrapePoll.value);
-    rescrapePoll.value = null;
-  }
-}
-
 function rescrapeResultSummary(result: ScrapeRescrapeJob["results"][number]): string {
   const before = result.before;
   const after = result.after;
@@ -175,91 +165,72 @@ function rescrapeResultSummary(result: ScrapeRescrapeJob["results"][number]): st
   return `${name}: ${old} -> ${next}`;
 }
 
-async function pollRescrape(): Promise<void> {
+function reportSelectionFailure(job: ScrapeRescrapeJob): void {
+  if (job.error) {
+    actionError.value = tServer(job.error);
+  } else if (job.failed) {
+    const first = job.results.find((result) => !result.ok && result.error);
+    const message = t("Avior-Dedup failed to process {count} recording(s).", { count: job.failed });
+    actionError.value = first?.error ? `${message} ${first.path}: ${tServer(first.error)}` : message;
+  }
+}
+
+function showSelectionResult(action: SelectionAction, job: ScrapeRescrapeJob): void {
+  reportSelectionFailure(job);
+  if (!job.ok) return;
+  if (action === "add_rating") {
+    actionMessage.value = t("{count} NFO file(s) updated by add_rating.", { count: job.ok });
+    return;
+  }
+  const summary = job.results.filter((r) => r.ok && r.before && r.after)
+    .slice(0, 3).map(rescrapeResultSummary).join("; ");
+  actionMessage.value = summary
+    ? t("Rescraped {count} NFO file(s): {summary}", { count: job.ok, summary })
+    : t("Rescraped {count} NFO file(s).", { count: job.ok });
+}
+
+async function pollSelection(action?: SelectionAction): Promise<void> {
+  const version = selectionVersion;
   try {
-    const job = await getScrapeRescrapeJob();
-    rescrapeJob.value = job;
-    if (!job.running) {
-      stopRescrapePoll();
-      await loadDiscrepancies();
-      const compared = job.results.filter((result) => result.ok && result.before && result.after);
-      if (compared.length) {
-        const summary = compared.slice(0, 3).map(rescrapeResultSummary).join("; ");
-        actionMessage.value = t("Rescraped {count} NFO file(s): {summary}", {
-          count: compared.length,
-          summary,
-        });
+    const [scrape, rating] = await Promise.all([
+      action === "add_rating" ? null : getScrapeRescrapeJob(),
+      action === "rescrape" ? null : getScrapeAddRatingJob(),
+    ]);
+    if (!active || version !== selectionVersion) return;
+    if (scrape) rescrapeJob.value = scrape;
+    if (rating) addRatingJob.value = rating;
+    if (scrape?.running) action = "rescrape";
+    else if (rating?.running) action = "add_rating";
+    else {
+      if (action) {
+        actionError.value = null;
+        showSelectionResult(action, (action === "rescrape" ? scrape : rating)!);
+        await loadDiscrepancies();
       }
+      return;
     }
   } catch (err) {
-    stopRescrapePoll();
+    if (!active || version !== selectionVersion) return;
     actionError.value = tServer(err instanceof Error ? err.message : String(err));
   }
+  selectionPoll = setTimeout(() => void pollSelection(action), 1000);
 }
 
-async function startRescrape(): Promise<void> {
+async function startSelection(action: SelectionAction): Promise<void> {
+  if (!hasSelection.value || selectionBusy.value) return;
+  submitting.value = action;
   actionError.value = null;
   actionMessage.value = null;
-  if (!selectedPaths.value.length) return;
+  clearTimeout(selectionPoll);
+  selectionVersion++;
   try {
-    rescrapeJob.value = await startScrapeRescrape(selectedPaths.value);
-    stopRescrapePoll();
-    rescrapePoll.value = setInterval(() => void pollRescrape(), 1000);
-  } catch (err) {
-    actionError.value = tServer(err instanceof Error ? err.message : String(err));
-  }
-}
-
-function stopAddRatingPoll(): void {
-  if (addRatingPoll.value !== null) {
-    clearInterval(addRatingPoll.value);
-    addRatingPoll.value = null;
-  }
-}
-
-async function pollAddRating(): Promise<void> {
-  try {
-    const job = await getScrapeAddRatingJob();
-    addRatingJob.value = job;
-    if (!job.running) {
-      stopAddRatingPoll();
-      await loadDiscrepancies();
-      if (job.error) {
-        actionError.value = tServer(job.error);
-      } else if (job.ok) {
-        actionMessage.value = t("{count} NFO file(s) updated by add_rating.", { count: job.ok });
-      }
-    }
-  } catch (err) {
-    stopAddRatingPoll();
-    actionError.value = tServer(err instanceof Error ? err.message : String(err));
-  }
-}
-
-function openAddRating(): void {
-  if (!selectedPaths.value.length) return;
-  actionError.value = null;
-  actionMessage.value = null;
-  const configured = config.config.value?.maintenance?.scrape?.low_score_threshold;
-  addRatingThreshold.value = String(configured ?? 12);
-  addRatingDialogOpen.value = true;
-}
-
-async function confirmAddRating(): Promise<void> {
-  if (!selectedPaths.value.length || !addRatingThresholdValid.value) return;
-  const threshold = Number(addRatingThreshold.value.trim().replace(",", "."));
-  addRatingSubmitting.value = true;
-  actionError.value = null;
-  actionMessage.value = null;
-  try {
-    addRatingJob.value = await startScrapeAddRating(selectedPaths.value, threshold);
-    addRatingDialogOpen.value = false;
-    stopAddRatingPoll();
-    addRatingPoll.value = setInterval(() => void pollAddRating(), 1000);
+    if (action === "rescrape") rescrapeJob.value = await startScrapeRescrape(selectedPaths.value);
+    else addRatingJob.value = await startScrapeAddRating(selectedPaths.value);
+    if (active) void pollSelection(action);
   } catch (err) {
     actionError.value = tServer(err instanceof Error ? err.message : String(err));
   } finally {
-    addRatingSubmitting.value = false;
+    submitting.value = null;
   }
 }
 
@@ -380,13 +351,14 @@ async function loadDiscrepancies(): Promise<void> {
 // Kept alive between tabs: reload on every visit, poll only while visible.
 onActivated(() => {
   void loadDiscrepancies();
-  void pollRescrape();
-  void pollAddRating();
+  active = true;
+  if (!submitting.value) void pollSelection(rescrapeRunning.value ? "rescrape" : addRatingRunning.value ? "add_rating" : undefined);
   void pollRecommendations();
 });
 function stopPolls(): void {
-  stopRescrapePoll();
-  stopAddRatingPoll();
+  active = false;
+  selectionVersion++;
+  clearTimeout(selectionPoll);
   stopRecommendationPoll();
 }
 onDeactivated(stopPolls);
@@ -467,27 +439,27 @@ watch(filtersQuery, () => void loadDiscrepancies());
         <RowActionBtn
           tone="primary"
           icon="mdi-refresh"
-          :disabled="!hasSelection || rescrapeRunning || addRatingRunning"
-          :loading="rescrapeRunning"
+          :disabled="!hasSelection || selectionBusy"
+          :loading="submitting === 'rescrape' || rescrapeRunning"
           :title="hasSelection ? t('Rescrape selected recordings') : t('Select rows first')"
-          @click="startRescrape"
+          @click="startSelection('rescrape')"
         >
           {{ t("Rescrape selected") }}
         </RowActionBtn>
         <RowActionBtn
           tone="info"
           icon="mdi-star-plus-outline"
-          :disabled="!hasSelection || rescrapeRunning || addRatingRunning"
-          :loading="addRatingRunning"
+          :disabled="!hasSelection || selectionBusy"
+          :loading="submitting === 'add_rating' || addRatingRunning"
           :title="hasSelection ? t('Run add_rating for the selected recordings') : t('Select rows first')"
-          @click="openAddRating"
+          @click="startSelection('add_rating')"
         >
           {{ t("Add rating selected") }}
         </RowActionBtn>
         <RowActionBtn
           tone="success"
           icon="mdi-check-circle-outline"
-          :disabled="!hasSelection || markingOk"
+          :disabled="!hasSelection || selectionBusy || markingOk"
           :loading="markingOk"
           :title="hasSelection ? t('Mark selected NFOs as ok') : t('Select rows first')"
           @click="markOkSelected"
@@ -507,7 +479,7 @@ watch(filtersQuery, () => void loadDiscrepancies());
         <RowActionBtn
           tone="error"
           icon="mdi-delete-outline"
-          :disabled="!hasSelection || deleting"
+          :disabled="!hasSelection || selectionBusy || deleting"
           :title="hasSelection ? t('Delete the .nfo files of the selected recordings') : t('Select rows first')"
           @click="askDelete"
         >
@@ -623,45 +595,6 @@ watch(filtersQuery, () => void loadDiscrepancies());
           </v-btn>
           <v-btn color="error" variant="flat" :loading="deleting" @click="confirmDelete">
             {{ t("Delete .nfo") }}
-          </v-btn>
-        </v-card-actions>
-      </v-card>
-    </v-dialog>
-
-    <v-dialog v-model="addRatingDialogOpen" max-width="560" persistent>
-      <v-card class="dialog-shell">
-        <v-card-title class="dialog-header">
-          {{ t("Add rating selected") }}
-        </v-card-title>
-        <v-card-text>
-          <p>
-            {{ t("Runs add_rating for {count} selected recording(s) without rescraping their NFOs.", { count: selectedPaths.length }) }}
-          </p>
-          <v-text-field
-            v-model="addRatingThreshold"
-            :label="t('Low score threshold')"
-            type="number"
-            min="0"
-            step="0.1"
-            density="compact"
-            hide-details="auto"
-            :hint="t('Passed to add_rating as low_score_threshold.')"
-            persistent-hint
-          />
-        </v-card-text>
-        <v-card-actions>
-          <v-spacer />
-          <v-btn variant="text" :disabled="addRatingSubmitting" @click="addRatingDialogOpen = false">
-            {{ t("Cancel") }}
-          </v-btn>
-          <v-btn
-            color="primary"
-            variant="flat"
-            :disabled="!addRatingThresholdValid || addRatingSubmitting"
-            :loading="addRatingSubmitting"
-            @click="confirmAddRating"
-          >
-            {{ t("Add rating") }}
           </v-btn>
         </v-card-actions>
       </v-card>

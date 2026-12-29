@@ -366,7 +366,7 @@ from .auth_service import (
 )
 from .oidc import OidcSettings
 from .marks import mark_candidates, nfo_tmdb_id
-from .scrape_rescrape import add_rating_recording, mark_nfo_ok, rescrape_recording
+from .scrape_rescrape import mark_nfo_ok, selection_updates
 from movie_metadata.moves import list_directories, move_recordings, save_last_move, undo_last_move
 from .media_marks import (
     SETTABLE_STATUSES,
@@ -497,9 +497,8 @@ class ScrapeDiscrepancyActionRequest(BaseModel):
     confirm: bool = False
 
 
-class ScrapeAddRatingRequest(BaseModel):
+class ScrapeSelectionRequest(BaseModel, extra="forbid"):
     paths: list[str]
-    low_score_threshold: float = Field(gt=0)
 
 class LibraryMoveRequest(BaseModel):
     sources: list[str]
@@ -5102,55 +5101,23 @@ def _refresh_nfo_metadata(service, paths: Sequence[str]) -> None:
         service.library_metadata_worker.apply_rows(rows)
 
 
-def _run_scrape_rescrape(service, paths: Sequence[str]) -> None:
-    state = service.scrape_rescrape_job
+def _run_scrape_selection(service, action: str, paths: list[str], state: dict) -> None:
     try:
-        threshold = float(service.config.maintenance.scrape.low_score_threshold)
-        for value in paths:
-            state["current"] = value
-            try:
-                result = rescrape_recording(
-                    Path(value), low_score_threshold=threshold
-                )
-            except Exception as exc:  # noqa: BLE001 - one bad file must not stop the batch
-                result = {"ok": False, "path": value, "error": str(exc)}
-            state["results"].append(result)
-            if result.get("ok"):
-                state["ok"] = int(state["ok"]) + 1
-            else:
-                state["failed"] = int(state["failed"]) + 1
-            state["done"] = int(state["done"]) + 1
-        _refresh_nfo_metadata(service, paths)
-    except Exception as exc:  # noqa: BLE001 - report the failure on the job state
+        for status in selection_updates(service.environment, action, paths):
+            state.update(
+                done=status.done, ok=status.ok, failed=status.failed, current=status.current,
+                results=status.results, error=status.error,
+            )
+    except RuntimeError as exc:
         state["error"] = str(exc)
     finally:
-        state["running"] = False
-        state["current"] = None
-        state["finished_at"] = time.time()
-
-
-def _run_scrape_add_rating(service, paths: Sequence[str], threshold: float) -> None:
-    state = service.scrape_add_rating_job
-    try:
-        for value in paths:
-            state["current"] = value
-            try:
-                result = add_rating_recording(Path(value), low_score_threshold=threshold)
-            except Exception as exc:  # noqa: BLE001 - one bad file must not stop the batch
-                result = {"ok": False, "path": value, "error": str(exc)}
-            state["results"].append(result)
-            if result.get("ok"):
-                state["ok"] = int(state["ok"]) + 1
-            else:
-                state["failed"] = int(state["failed"]) + 1
-            state["done"] = int(state["done"]) + 1
-        _refresh_nfo_metadata(service, paths)
-    except Exception as exc:  # noqa: BLE001 - report the failure on the job state
-        state["error"] = str(exc)
-    finally:
-        state["running"] = False
-        state["current"] = None
-        state["finished_at"] = time.time()
+        try:
+            updated = [row["path"] for row in state["results"] if row.get("ok")]
+            if updated:
+                _refresh_nfo_metadata(service, updated)
+        except Exception as exc:  # noqa: BLE001 - report index errors alongside job failures
+            state["error"] = f"{state['error'] or ''} Metadaten: {exc}".strip()
+        state.update(running=False, current=None, finished_at=time.time())
 
 
 def _delete_nfo_files(service, paths: Sequence[str], root: Path) -> dict[str, object]:
@@ -6808,35 +6775,29 @@ def create_app(
                 row["play"] = links
         return result
 
-    @app.post("/api/library/scrape-discrepancies/rescrape")
-    async def post_library_scrape_discrepancies_rescrape(
-        payload: ScrapeDiscrepancyActionRequest, request: Request
-    ):
-        """Rescrape the selected recordings' .nfo files in the background."""
+    def start_selection(request: Request, payload: ScrapeSelectionRequest, action: str, state: dict):
         require_library_admin(request)
         paths = _known_library_paths(service, payload.paths)
         if not paths:
             raise HTTPException(status_code=422, detail="Keine Aufnahmen ausgewählt")
         if service.scrape_rescrape_job.get("running") or service.scrape_add_rating_job.get("running"):
-            raise HTTPException(status_code=409, detail="Ein Rescrape-Job läuft bereits")
-        service.scrape_rescrape_job.update(
-            running=True,
-            total=len(paths),
-            done=0,
-            ok=0,
-            failed=0,
-            current=None,
-            started_at=time.time(),
-            finished_at=None,
-            error=None,
-            results=[],
+            raise HTTPException(status_code=409, detail="Ein Scrape-/Rating-Job läuft bereits")
+        state.update(
+            running=True, total=len(paths), done=0, ok=0, failed=0, current=None,
+            started_at=time.time(), finished_at=None, error=None, results=[],
         )
         threading.Thread(
-            target=_run_scrape_rescrape,
-            args=(service, [path.as_posix() for path in paths]),
+            target=_run_scrape_selection,
+            args=(service, action, [path.as_posix() for path in paths], state),
             daemon=True,
         ).start()
-        return dict(service.scrape_rescrape_job)
+        return dict(state)
+
+    @app.post("/api/library/scrape-discrepancies/rescrape")
+    async def post_library_scrape_discrepancies_rescrape(
+        payload: ScrapeSelectionRequest, request: Request
+    ):
+        return start_selection(request, payload, "rescrape", service.scrape_rescrape_job)
 
     @app.get("/api/library/scrape-discrepancies/rescrape")
     async def get_library_scrape_discrepancies_rescrape(request: Request):
@@ -6845,33 +6806,9 @@ def create_app(
 
     @app.post("/api/library/scrape-discrepancies/add-rating")
     async def post_library_scrape_discrepancies_add_rating(
-        payload: ScrapeAddRatingRequest, request: Request
+        payload: ScrapeSelectionRequest, request: Request
     ):
-        """Run add_rating for the selected recordings' existing .nfo files."""
-        require_library_admin(request)
-        paths = _known_library_paths(service, payload.paths)
-        if not paths:
-            raise HTTPException(status_code=422, detail="Keine Aufnahmen ausgewählt")
-        if service.scrape_rescrape_job.get("running") or service.scrape_add_rating_job.get("running"):
-            raise HTTPException(status_code=409, detail="Ein Scrape-/Rating-Job läuft bereits")
-        service.scrape_add_rating_job.update(
-            running=True,
-            total=len(paths),
-            done=0,
-            ok=0,
-            failed=0,
-            current=None,
-            started_at=time.time(),
-            finished_at=None,
-            error=None,
-            results=[],
-        )
-        threading.Thread(
-            target=_run_scrape_add_rating,
-            args=(service, [path.as_posix() for path in paths], float(payload.low_score_threshold)),
-            daemon=True,
-        ).start()
-        return dict(service.scrape_add_rating_job)
+        return start_selection(request, payload, "add_rating", service.scrape_add_rating_job)
 
     @app.get("/api/library/scrape-discrepancies/add-rating")
     async def get_library_scrape_discrepancies_add_rating(request: Request):

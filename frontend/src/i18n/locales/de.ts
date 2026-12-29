@@ -1200,6 +1200,7 @@ export const de: Record<string, string> = {
   "NFO is wrongly assigned": "NFO ist falsch zugeordnet",
   "{count} NFO file(s) marked ok.": "{count} NFO-Datei(en) als ok markiert.",
   "Rescraped {count} NFO file(s): {summary}": "{count} .nfo-Datei(en) neu gescrapt: {summary}",
+  "Rescraped {count} NFO file(s).": "{count} .nfo-Datei(en) neu gescrapt.",
   "NFO year": "NFO-Jahr",
   "TXT year": "TXT-Jahr",
   "NFO runtime": "NFO-Laufzeit",
@@ -1217,12 +1218,7 @@ export const de: Record<string, string> = {
   "Add rating selected": "Bewertung für Auswahl aktualisieren",
   "Add rating {progress}": "Bewertung läuft: {progress}",
   "Run add_rating for the selected recordings": "add_rating für die ausgewählten Aufnahmen ausführen",
-  "Runs add_rating for {count} selected recording(s) without rescraping their NFOs.":
-    "Führt add_rating für {count} ausgewählte Aufnahme(n) aus, ohne deren NFOs neu zu scrapen.",
-  "Low score threshold": "Low-Score-Schwellenwert",
-  "Passed to add_rating as low_score_threshold.":
-    "Wird als low_score_threshold an add_rating übergeben.",
-  "Add rating": "Bewertung aktualisieren",
+  "Avior-Dedup failed to process {count} recording(s).": "Avior-Dedup konnte {count} Aufnahme(n) nicht verarbeiten.",
   "{count} NFO file(s) updated by add_rating.": "{count} NFO-Datei(en) durch add_rating aktualisiert.",
   "Delete .nfo": ".nfo löschen",
   "Delete .nfo files?": ".nfo-Dateien löschen?",

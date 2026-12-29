@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import threading
 import time
 from dataclasses import replace
@@ -695,6 +696,29 @@ def test_library_scrape_discrepancies_threshold_and_admin(tmp_path: Path) -> Non
         ]
 
 
+def _dedup_api(monkeypatch, action: str, movie: Path) -> None:
+    monkeypatch.setenv("AVIOR_DEDUP_URL", "http://dedup:8642/")
+    monkeypatch.setenv("AVIOR_DEDUP_API_TOKEN", "test-token")
+    path = movie.as_posix()
+
+    def handle_request(_transport, request):
+        assert request.headers["Authorization"] == "Bearer test-token"
+        if request.method == "POST":
+            assert str(request.url) == "http://dedup:8642/api/selection/jobs"
+            assert json.loads(request.content) == {"action": action, "paths": [path]}
+            return httpx.Response(200, json={"job_id": "42"})
+        assert request.method == "GET"
+        assert str(request.url) == "http://dedup:8642/api/selection/jobs/42"
+        movie.with_suffix(".nfo").write_text("<movie><year>2001</year></movie>", encoding="utf-8")
+        return httpx.Response(200, json={
+            "running": False, "total": 1, "done": 1, "ok": 1, "failed": 0,
+            "current": None, "error": None,
+            "results": [{"ok": True, "path": path, "tmdb_id": 42}],
+        })
+
+    monkeypatch.setattr(httpx.HTTPTransport, "handle_request", handle_request)
+
+
 def test_library_scrape_discrepancies_rescrape_and_delete_nfo(tmp_path: Path, monkeypatch) -> None:
     from avior_mediamanagement import app as app_module
 
@@ -726,13 +750,7 @@ def test_library_scrape_discrepancies_rescrape_and_delete_nfo(tmp_path: Path, mo
     config_path = tmp_path / "config.yaml"
     write_config(config_path)
     monkeypatch.setattr(app_module, "MEDIA_TV_ROOT", tmp_path)
-    calls: list[str] = []
-    monkeypatch.setattr(
-        app_module,
-        "rescrape_recording",
-        lambda path, **_kwargs: calls.append(str(path))
-        or {"ok": True, "path": str(path), "tmdb_id": 1, "title": "Film", "year": "1999"},
-    )
+    _dedup_api(monkeypatch, "rescrape", movie_path)
     app = create_app(
         config_path,
         tmp_path / "state",
@@ -772,7 +790,8 @@ def test_library_scrape_discrepancies_rescrape_and_delete_nfo(tmp_path: Path, mo
                 break
             time.sleep(0.01)
         assert job["ok"] == 1
-        assert [Path(value) for value in calls] == [movie_path]
+        assert job["results"][0]["tmdb_id"] == 42
+        assert service.library_metadata.get(movie_path.as_posix(), movie.modified)["nfo_year"] == 2001
         deleted = client.post(
             "/api/library/scrape-discrepancies/delete-nfo",
             json={"paths": [movie_path.as_posix()], "confirm": True},
@@ -786,8 +805,6 @@ def test_library_scrape_discrepancies_rescrape_and_delete_nfo(tmp_path: Path, mo
 
 
 def test_library_scrape_discrepancies_add_rating_job(tmp_path: Path, monkeypatch) -> None:
-    from avior_mediamanagement import app as app_module
-
     movie_path = tmp_path / "Film.mkv"
     movie_path.write_bytes(b"video")
     movie_path.with_suffix(".nfo").write_text(
@@ -816,13 +833,7 @@ def test_library_scrape_discrepancies_add_rating_job(tmp_path: Path, monkeypatch
     )
     config_path = tmp_path / "config.yaml"
     write_config(config_path)
-    calls: list[tuple[Path, float]] = []
-
-    def fake_add_rating(path, *, low_score_threshold):
-        calls.append((Path(path), low_score_threshold))
-        return {"ok": True, "path": str(path), "tmdb_id": 42}
-
-    monkeypatch.setattr(app_module, "add_rating_recording", fake_add_rating)
+    _dedup_api(monkeypatch, "add_rating", movie_path)
     app = create_app(
         config_path,
         tmp_path / "state",
@@ -838,7 +849,7 @@ def test_library_scrape_discrepancies_add_rating_job(tmp_path: Path, monkeypatch
         client.post("/api/auth/login", json={"username": "admin", "password": "admin"})
         started = client.post(
             "/api/library/scrape-discrepancies/add-rating",
-            json={"paths": [movie_path.as_posix()], "low_score_threshold": 7.5},
+            json={"paths": [movie_path.as_posix()]},
         )
         assert started.status_code == 200
         for _ in range(200):
@@ -847,7 +858,7 @@ def test_library_scrape_discrepancies_add_rating_job(tmp_path: Path, monkeypatch
                 break
             time.sleep(0.01)
         assert job["ok"] == 1
-        assert calls == [(movie_path, 7.5)]
+        assert job["results"][0]["tmdb_id"] == 42
 
 
 def test_library_scrape_discrepancies_mark_nfo_ok(tmp_path: Path, monkeypatch) -> None:

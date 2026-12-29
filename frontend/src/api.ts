@@ -848,14 +848,11 @@ export function getScrapeRescrapeJob(): Promise<ScrapeRescrapeJob> {
   return request("/api/library/scrape-discrepancies/rescrape");
 }
 
-export function startScrapeAddRating(
-  paths: string[],
-  lowScoreThreshold: number,
-): Promise<ScrapeRescrapeJob> {
+export function startScrapeAddRating(paths: string[]): Promise<ScrapeRescrapeJob> {
   return request("/api/library/scrape-discrepancies/add-rating", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ paths, low_score_threshold: lowScoreThreshold }),
+    body: JSON.stringify({ paths }),
   });
 }
 
