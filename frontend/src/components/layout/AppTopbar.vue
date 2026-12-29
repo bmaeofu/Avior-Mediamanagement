@@ -5,15 +5,11 @@ import { useAppState } from "../../composables/useAppState";
 import { useSidebar } from "../../composables/useSidebar";
 import { useTheme, type ThemePreference } from "../../composables/useTheme";
 import { LOCALES, locale, setLocale, t, type Locale } from "../../i18n";
-import { commitShort, commitUrl } from "../../deploy";
+import BuildInfo from "./BuildInfo.vue";
 import { StatusPill, type StatusTone } from "../ui";
 
 const { core } = useAppState();
 const isAdmin = computed(() => core.session.value?.role === "admin");
-const deployShort = computed(() => commitShort(core.deployHash.value, core.deployFullHash.value));
-const deployLink = computed(() =>
-  commitUrl(core.deployFullHash.value, core.deploySource.value),
-);
 const { preference: themePreference, setPreference: setThemePreference } = useTheme();
 
 const THEME_OPTIONS: { value: ThemePreference; label: string; title: string }[] = [
@@ -71,6 +67,7 @@ function onLocaleChange(value: Locale): void {
           </span>
           <div class="brand-copy">
             <span class="brand-name">{{ t("Avior Mediamanagement") }}</span>
+            <BuildInfo />
           </div>
         </div>
       </div>
@@ -222,15 +219,7 @@ function onLocaleChange(value: Locale): void {
                   </button>
                 </div>
               </div>
-              <span
-                v-if="core.deployHash.value || core.libraryVersion.value"
-                class="build-pill"
-                :title="core.deployFullHash.value || `${t('Deploy')} · ${t('Library version')}`"
-              >
-                <template v-if="core.deployHash.value">{{ t("Commit") }} <a v-if="deployLink" class="build-link" :href="deployLink" target="_blank" rel="noopener noreferrer">{{ deployShort }}</a><template v-else>{{ deployShort }}</template></template>
-                <template v-if="core.deployHash.value && core.libraryVersion.value"> · </template>
-                <template v-if="core.libraryVersion.value">{{ t("Library") }} {{ core.libraryVersion.value }}</template>
-              </span>
+              <BuildInfo />
               <button type="button" class="capsule-btn" @click="core.signOut()">
                 <i class="mdi mdi-logout capsule-btn__icon" aria-hidden="true" />
                 {{ t("Sign out") }}
@@ -273,7 +262,8 @@ function onLocaleChange(value: Locale): void {
 }
 
 .header-brand {
-  flex-shrink: 0;
+  flex: 1;
+  container-type: inline-size;
 }
 
 .header-tools {
@@ -317,29 +307,10 @@ function onLocaleChange(value: Locale): void {
   white-space: nowrap;
 }
 
-.build-pill {
-  display: inline-flex;
-  align-items: center;
-  min-height: 22px;
-  padding: 1px 8px;
-  border-radius: var(--radius-pill);
-  border: 0.5px solid var(--border-subtle, var(--border));
-  background: var(--bg-elevated, var(--surface-subtle));
-  color: var(--text-muted, var(--muted));
-  font-family: var(--font-mono);
-  font-size: var(--text-xs);
-  font-variant-numeric: tabular-nums;
-  line-height: 1.3;
-  white-space: nowrap;
-}
-.build-link {
-  color: inherit;
-  text-decoration: none;
-  border-bottom: 1px dotted currentColor;
-}
-.build-link:hover,
-.build-link:focus-visible {
-  color: var(--accent, currentColor);
+@container (max-width: 600px) {
+  .brand-copy .build-pill {
+    display: none;
+  }
 }
 
 .segmented {
@@ -503,6 +474,7 @@ function onLocaleChange(value: Locale): void {
 
 .header-menu .build-pill {
   align-self: flex-start;
+  flex-wrap: wrap;
   white-space: normal;
 }
 
@@ -536,7 +508,7 @@ function onLocaleChange(value: Locale): void {
     gap: 6px;
   }
 
-  .brand-name {
+  .brand-copy {
     display: none;
   }
 
