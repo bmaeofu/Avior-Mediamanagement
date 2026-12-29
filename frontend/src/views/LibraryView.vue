@@ -122,7 +122,7 @@ const activeLibraryFilters = computed(() => {
   const after = () => void library.loadLibrary(true);
   return setFilters([
     activeValue(t("Genre"), library.libraryContentGenre, { after }),
-    activeValue(t("Mark status"), library.libraryMarkStatus, { text: markText, after }),
+    activeValue(t("Status"), library.libraryMarkStatus, { text: markText, after }),
     activeRange(t("Recorded"), library.libraryFrom, library.libraryTo, { after }),
     activeValue(t("Media path"), library.libraryGenre, { more: true, after }),
     activeValue(t("Type"), library.libraryProgramType, { more: true, after }),
@@ -141,7 +141,7 @@ const activeSeriesFilters = computed(() => {
   const after = library.onSeriesCatalogFilterChange;
   return setFilters([
     activeValue(t("Genre"), library.seriesCatalogContentGenre, { after }),
-    activeValue(t("Mark status"), library.seriesCatalogMarkStatus, { text: markText, after }),
+    activeValue(t("Status"), library.seriesCatalogMarkStatus, { text: markText, after }),
     activeRange(t("Recorded"), library.seriesCatalogFrom, library.seriesCatalogTo, { after }),
     activeValue(t("Media path"), library.seriesCatalogGenre, { more: true, after }),
     activeRange(t("Year"), library.seriesCatalogYearFrom, library.seriesCatalogYearTo, { more: true, after }),
@@ -238,11 +238,11 @@ const libraryColumns = computed<DataTableColumn<LibraryRow>[]>(() => [
   { key: "resolution", label: t("Resolution"), nowrap: true },
   { key: "length", label: t("Length"), numeric: true, align: "right", nowrap: true },
   { key: "audio", label: t("Audio") },
+  { key: "rating", label: t("Rating"), numeric: true, align: "right" },
+  { key: "status", label: t("Status") },
   { key: "imdb", label: t("IMDb"), numeric: true, align: "right", nowrap: true },
   { key: "log", label: t("Log") },
   { key: "errors", label: t("Errors"), numeric: true, align: "right" },
-  { key: "rating", label: t("Rating"), numeric: true, align: "right" },
-  { key: "status", label: t("Status") },
 ]);
 
 function assignFilter<T>(target: { value: T }, value: unknown): void {
@@ -289,12 +289,6 @@ const seriesCatalogColumns = computed<DataTableColumn<SeriesCatalogRow>[]>(() =>
     align: "right",
   },
   {
-    key: "rating",
-    label: t("IMDb rating"),
-    numeric: true,
-    align: "right",
-  },
-  {
     key: "user_rating",
     label: t("User rating"),
     numeric: true,
@@ -303,6 +297,12 @@ const seriesCatalogColumns = computed<DataTableColumn<SeriesCatalogRow>[]>(() =>
   {
     key: "status",
     label: t("Status"),
+  },
+  {
+    key: "rating",
+    label: t("IMDb rating"),
+    numeric: true,
+    align: "right",
   },
   {
     key: "directory",
@@ -568,6 +568,7 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
             density="compact"
             hide-details
             clearable
+            prepend-inner-icon="mdi-magnify"
             hide-no-data
             no-filter
             class="filter-wide"
@@ -590,7 +591,7 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
             :items="marks.markStatusFilters.value"
             item-title="title"
             item-value="value"
-            :label="t('Mark status')"
+            :label="t('Status')"
             density="compact"
             hide-details
             clearable
@@ -788,15 +789,7 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
           </template>
         </FilterBar>
 
-        <p class="filter-note">
-          <template v-if="library.librarySortLabel.value">{{ library.librarySortLabel.value }} </template>
-          {{
-            t(
-              "{shown} matching rows on this page. Genre, resolution, audio, log status, mark status, date, year and duration filters apply before pagination.",
-              { shown: library.visibleLibraryRows.value.length },
-            )
-          }}
-        </p>
+        <p v-if="library.librarySortLabel.value" class="filter-note">{{ library.librarySortLabel.value }}</p>
 
         <v-alert
           v-if="
@@ -980,23 +973,11 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
               </div>
               <StatusPill tone="neutral">
                 {{
-                  t("{shown} of {total} recordings", {
-                    shown: library.libraryResult.value?.returned ?? 0,
-                    total:
-                      (library.libraryMetadataPresentation.value.countsPartial ||
-                    library.libraryResult.value?.total_exact === false
-                      ? "~"
-                      : "") +
-                      (library.libraryResult.value?.total ?? 0).toLocaleString(dateLocaleTag()),
-                  })
-                }}
-                ·
-                {{
-                  t("Page {page} of {pages}", {
-                    page: library.libraryPageNumber.value,
-                    pages: library.libraryPageCount.value,
-                  })
-                }}
+                  library.libraryMetadataPresentation.value.countsPartial ||
+                  library.libraryResult.value?.total_exact === false
+                    ? "~"
+                    : ""
+                }}{{ (library.libraryResult.value?.total ?? 0).toLocaleString(dateLocaleTag()) }}
               </StatusPill>
             </template>
           </SectionHeader>
@@ -1316,7 +1297,7 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
             :items="marks.markStatusFilters.value"
             item-title="title"
             item-value="value"
-            :label="t('Mark status')"
+            :label="t('Status')"
             density="compact"
             hide-details
             clearable

@@ -163,11 +163,11 @@ const libraryColumns = computed<DataTableColumn<LibraryRow>[]>(() => [
   { key: "resolution", label: t("Resolution"), nowrap: true },
   { key: "length", label: t("Length"), numeric: true, align: "right", nowrap: true },
   { key: "audio", label: t("Audio") },
+  { key: "rating", label: t("Rating"), numeric: true, align: "right" },
+  { key: "status", label: t("Status") },
   { key: "imdb", label: t("IMDb"), numeric: true, align: "right", nowrap: true },
   { key: "log", label: t("Log") },
   { key: "errors", label: t("Errors"), numeric: true, align: "right", nowrap: true },
-  { key: "rating", label: t("Rating"), numeric: true, align: "right" },
-  { key: "status", label: t("Status") },
 ]);
 
 function onLibrarySort(key: string): void {

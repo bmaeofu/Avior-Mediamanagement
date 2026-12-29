@@ -85,7 +85,7 @@ export const SORT_FIELD_LABELS: Record<LibrarySortField, string> = {
   log: "Log",
   errors: "Errors",
   rating: "Rating",
-  status: "Mark status",
+  status: "Status",
   imdb: "IMDb",
   year: "Year",
 };

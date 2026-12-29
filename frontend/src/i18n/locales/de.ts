@@ -240,7 +240,6 @@ export const de: Record<string, string> = {
   "Expand navigation": "Navigation ausklappen",
   "More filters": "Weitere Filter",
   "Remove filter {name}": "Filter {name} entfernen",
-  "Mark status": "Markierungsstatus",
   "Remove duplicate timers?": "Doppelte Timer entfernen?",
   "Managed timers with the same channel, title and times are reduced to one each. Running recordings and external timers stay untouched.":
     "Von verwalteten Timern mit gleichem Sender, Titel und gleichen Zeiten bleibt jeweils einer. Laufende Aufnahmen und fremde Timer bleiben unberührt.",
@@ -526,8 +525,8 @@ export const de: Record<string, string> = {
   "Timer plan": "Timer-Plan",
   "Timer priority": "Timer-Priorität",
   Title: "Titel",
-  "Title or series": "Titel oder Serie",
   "Title or subtitle": "Titel oder Untertitel",
+  "Title or series": "Titel oder Serie",
   "Title, subtitle or series": "Titel, Untertitel oder Serie",
   To: "Bis",
   Trigger: "Auslöser",
@@ -582,7 +581,6 @@ export const de: Record<string, string> = {
   "{count} recordings": "{count} Aufnahmen",
   "scanned {when}": "gescannt {when}",
   "Page {page} of {pages}": "Seite {page} von {pages}",
-  "{shown} of {total} recordings": "{shown} von {total} Aufnahmen",
   "{shown} of {total} series": "{shown} von {total} Serien",
   "Showing {from}–{to} of {total}": "Treffer {from}–{to} von {total}",
   "{count} events": "{count} Sendungen",
@@ -967,8 +965,6 @@ export const de: Record<string, string> = {
     'Der Ordnername ist die Logzeile des Moduls: Avior-Go lehnt eine Neuaufnahme mit "new file too short for replacement" ab, wenn sie mehr als die Toleranz für ihre Länge kürzer lief als geplant. Verglichen wird ausschließlich mit dem Sendeplatz, nie mit einer anderen Kopie. Diese Karte misst jede Datei erneut gegen die geplante Dauer in ihrer .txt und fragt die Bibliothek getrennt ab: Ob der Film schon da ist, ist eine zweite Frage, und eine zu kurze Aufnahme ohne Kopie bleibt einzigartig. Eine Datei, die unter der alten Prozentregel hereinkam, kann diese Prüfung heute bestehen; deshalb stehen beide Gruppen in einer Tabelle.',
   "Unsaved changes": "Ungespeicherte Änderungen",
   When: "Wann",
-  "{shown} matching rows on this page. Genre, resolution, audio, log status, mark status, date, year and duration filters apply before pagination.":
-    "{shown} passende Zeilen auf dieser Seite. Filter für Genre, Auflösung, Audio, Log-Status, Markierungsstatus, Datum, Jahr und Dauer greifen vor der Seitenaufteilung.",
 
   // Navigation, appearance & topbar
   "Film database": "Filmdatenbank",
